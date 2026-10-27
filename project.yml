@@ -107,6 +107,10 @@ targets:
       - path: Resources/RouteShim
         type: folder
         buildPhase: resources
+      # Canonical opt-in skill source; never part of the unconditional ClaudePlugin manifest.
+      - path: Resources/CanvasSkill
+        type: folder
+        buildPhase: resources
       # Ship only the hashed production renderer; Task0 gallery/comparison output stays out.
       - path: Resources/Canvas/production
         type: folder
@@ -268,6 +272,9 @@ targets:
       # is this test bundle, not "Flight Deck.app", so ClaudePluginPayloadTests needs its
       # own copy of the folder reference rather than reaching the app target's.
       - path: Resources/ClaudePlugin
+        type: folder
+        buildPhase: resources
+      - path: Resources/CanvasSkill
         type: folder
         buildPhase: resources
     dependencies:

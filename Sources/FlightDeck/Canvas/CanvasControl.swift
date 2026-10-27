@@ -1,7 +1,7 @@
 import Foundation
 import FleetKit
 
-// Task8 can use this same default-off seam when managing account-scoped skill delivery.
+// Native authority is independent of skill delivery and any cached agent instructions.
 enum CanvasPreferences {
     static let enabledKey = "FlightDeckCanvasEnabled"
     static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: enabledKey) }
@@ -17,18 +17,26 @@ enum CanvasPreferences {
     private let root: URL
     private let resources: URL
     private let enabled: () -> Bool
+    private var lastEnablement: Bool
+    var onEnablementChanged: ((Bool) -> Void)?
+    var skillDeliveryStatus: (() -> String)?
     private let ownerProject: (UUID) -> UUID?
     private var registrations: [Registration]?
     private var coordinators: [String: CanvasEngineCoordinator] = [:]
     private var stores: [String: CanvasStorage] = [:]
     var runtimeFactory: ((CanvasStorageAuthority, CanvasStorage, @escaping () throws -> Void, @escaping () throws -> Void, @escaping () -> Void) throws -> CanvasEngineRuntime)?
     init(root: URL, resources: URL, enabled: @escaping () -> Bool, ownerProject: @escaping (UUID) -> UUID?) {
+        self.lastEnablement = enabled()
         self.root = root; self.resources = resources; self.enabled = enabled; self.ownerProject = ownerProject
     }
     var setPreference: ((Bool) -> Void)?
     var isEnabled: Bool { enabled() }
     func setEnabled(_ value: Bool) { setPreference?(value); refreshEnablement() }
-    func refreshEnablement() { if !enabled() { for coordinator in coordinators.values { coordinator.disable() } } }
+    func refreshEnablement() {
+        let value = enabled()
+        if !value { for coordinator in coordinators.values { coordinator.disable() } }
+        if value != lastEnablement { lastEnablement = value; onEnablementChanged?(value) }
+    }
     func request(_ request: WireCanvasRequest, caller: ControlCaller, scope: ControlScopeLevel) async throws -> String {
         guard caller != .invalid else { throw CanvasControlError(code: "out_of_scope", message: "Invalid local-control caller.") }
         try CanvasCommands.validate(request)

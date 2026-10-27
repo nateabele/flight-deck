@@ -132,8 +132,12 @@ struct DevicesSettingsTab: View {
                     get: { service.canvas?.isEnabled ?? false },
                     set: { service.canvas?.setEnabled($0); service.objectWillChange.send() }))
                     .accessibilityIdentifier("prefs-canvas-enabled")
-                Text("Create persistent previews with flightdeck canvas. Turning Canvas off blocks changes and retains readable history.")
+                Text("Enable the managed flightdeck-canvas skill for visual previews. Turning Canvas off removes unchanged managed files, blocks changes, and retains readable history.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+
+            if let message = service.canvas?.skillDeliveryStatus?(), !message.isEmpty {
+                Text(message).font(.caption).foregroundStyle(.secondary)
             }
 
             Section("Command Line") {
