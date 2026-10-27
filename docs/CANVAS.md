@@ -223,8 +223,8 @@ unavailable implementations stay read-only/exportable until an explicit migratio
 Ordinary edits do not enumerate checkpoint trees or repeat their blob-reference lists; periodic
 snapshots retain the complete reference closure. No history pruning is enabled.
 
-Task5 assets use kit1.2.0 (privacy/dependency declarations), renderer2.2.4 (capture/restore clock
-and state integration), and engine implementation `canvas-engine-1+checkpoints-1.0.4`. Profile v2
+Task5 assets use kit1.2.0 (privacy/dependency declarations), renderer2.2.5 (capture/restore clock
+and state integration, receipt-time stale catch-up prefix removal), and engine implementation `canvas-engine-1+checkpoints-1.0.5`. Profile v2
 and CSS bytes remain unchanged. All previous ledger entries remain frozen. These are
 implementation changes, not fresh native fidelity captures; Task4's evidence keeps its original
 version labels.

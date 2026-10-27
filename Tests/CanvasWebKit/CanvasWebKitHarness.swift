@@ -58,7 +58,7 @@ import Foundation
             // Test-only data channel drives the opaque frame's actual controls without
             // granting it native storage access or changing the shipped preview code.
             runtime.view.configuration.userContentController.addUserScript(WKUserScript(source: """
-            if(window!==top)window.addEventListener('message',e=>{if(e.source!==parent||e.data?.channel!=='task5-test-input')return;const input=document.querySelector('[data-node-id="'+e.data.nodeId+'"]');if(e.data.value!==undefined){input.value=e.data.value;input.dispatchEvent(new Event('input'));}parent.postMessage({channel:'task5-test-input-result',request:e.data.request,value:input.value},'*');});
+            if(window!==top)window.addEventListener('message',e=>{if(e.source!==parent||e.data?.channel!=='task5-test-input')return;const input=document.querySelector('[data-node-id="'+e.data.nodeId+'"]');if(e.data.composition)input.dispatchEvent(new CompositionEvent('compositionstart'));if(e.data.arm){window.r4Trace=[];const listener=event=>{if(event.data?.kind!=='revision'||event.data?.channel!=='canvas-preview-1')return;window.removeEventListener('message',listener);input.dispatchEvent(new CompositionEvent('compositionend'));queueMicrotask(()=>{window.r4Trace.push(input.value);input.value='new local input after IME';input.dispatchEvent(new Event('input'));window.r4Trace.push(input.value);});};window.addEventListener('message',listener);}if(e.data.value!==undefined){input.value=e.data.value;input.dispatchEvent(new Event('input'));}parent.postMessage({channel:'task5-test-input-result',request:e.data.request,value:input.value,trace:window.r4Trace},'*');});
             """, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
             lastRuntime = runtime
             return runtime
@@ -71,6 +71,10 @@ import Foundation
         try require(coordinator.state == .ready,"offscreen replay never became ready: \(coordinator.failure ?? "none")")
         guard let runtime = coordinator.runtime as? CanvasWebView else { throw Failure(description:"missing WebKit") }
         try require(runtime.view.window == nil, "offscreen boot created a window")
+        if CommandLine.arguments.contains("--composition-race") {
+            try await compositionRace(coordinator, runtime, storage)
+            coordinator.disable(); return
+        }
         if CommandLine.arguments.contains("--restore-ack") {
             try await ambiguousRestoreAcks(coordinator, runtime, storage, ackProbe!)
             coordinator.disable(); return
@@ -118,6 +122,32 @@ import Foundation
         coordinator.disable()
         try require(try storage.load(canvasId:"canvas").lastSeq == checkpointSequence,"disabled history unreadable")
         print("WebKit: offscreen ready; opaque preview; checkpoint/preview/restore through coordinator; exact bytes exported; real process termination/replay; original-intent duplicate retry; disabled read")
+    }
+    @MainActor static func compositionRace(_ coordinator: CanvasEngineCoordinator, _ runtime: CanvasWebView, _ storage: CanvasStorage) async throws {
+        func input(_ extra: String = "") async throws -> CanvasJSON {
+            let result = try await js(runtime, """
+            return await new Promise((resolve,reject)=>{const request=crypto.randomUUID(),f=document.querySelector('iframe');const listener=e=>{if(e.source===f.contentWindow&&e.data?.channel==='task5-test-input-result'&&e.data.request===request){window.removeEventListener('message',listener);clearTimeout(timer);resolve(JSON.stringify(e.data));}};const timer=setTimeout(()=>reject(Error('input timeout')),3000);window.addEventListener('message',listener);f.contentWindow.postMessage({channel:'task5-test-input',request,nodeId:'search',\(extra)},'*');});
+            """)
+            return try CanvasJSON.parse(Data(result.utf8))
+        }
+        let seed = try await js(runtime, "const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'seed',actorId:'test',scopeId:'root',branchId:'main',baseRevision:e.state.revision,transactionId:'seed',operations:[{op:'insert',parentId:'root',beforeId:null,node:{id:'search',type:'TextField',props:{value:'initial'},children:[]}}]});")
+        _ = try await coordinator.apply(seed)
+        _ = try await input("value:'composing',composition:true")
+        var command = ""
+        for value in ["first committed", "latest committed"] {
+            command = try await js(runtime, "const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'\(value)',actorId:'test',scopeId:'root',branchId:'main',baseRevision:e.state.revision,transactionId:'edit',operations:[{op:'setProps',nodeId:'search',set:{value:'\(value)'},unset:[]}]});")
+            let reply = try CanvasJSON.parse(Data(try await coordinator.apply(command).utf8))
+            try require(reply["rendered"]?["deferred"]?.json == "true", "composition did not defer")
+        }
+        _ = try await input("arm:true")
+        let retry = try CanvasJSON.parse(Data(try await coordinator.apply(command).utf8))
+        let after = try await input()
+        try require(after["trace"]?.json == "[\"latest committed\",\"new local input after IME\"]", "race interleaving not reached: " + after.json)
+        try require(retry["duplicate"]?.json == "true", "retry not duplicate")
+        try require(retry["rendered"]?["resets"]?.json == "[]", "stale catch-up repeated resets: " + retry.json)
+        try require(after["value"]?.text == "new local input after IME", "stale batch lost newer input")
+        try require(try storage.load(canvasId:"canvas").lastSeq == 3, "duplicate appended")
+        print("COMPOSITION RACE PASS: revision reply / IME drain / local input / stale batch; no resets or append")
     }
     @MainActor static func ambiguousRestoreAcks(_ coordinator: CanvasEngineCoordinator, _ runtime: CanvasWebView, _ storage: CanvasStorage, _ probe: AckLossProbe) async throws {
         func input(_ id: String, _ value: String? = nil) async throws -> String {

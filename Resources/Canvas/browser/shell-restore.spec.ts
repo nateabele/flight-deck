@@ -79,3 +79,40 @@ test('production catch-up drains multiple committed updates after IME ends', asy
   await expect(input).toHaveValue('latest committed');
   expect(await page.evaluate(() => (window as any).testHost.bundle.lastSeq)).toBe(3);
 });
+
+test('R4 production shell stale batch preserves typing after composition drains', async ({ page }) => {
+  await boot(page);
+  const revision = await page.evaluate(() => JSON.parse((window as any).flightdeckCanvas.inspect()).state.revision);
+  await apply(page, { eventId: 'seed', actorId: 'a', transactionId: 'seed', branchId: 'main', baseRevision: revision, scopeId: 'root', operations: [{ op: 'insert', parentId: 'root', beforeId: null, node: { id: 'search', type: 'TextField', props: { value: 'initial' }, children: [] } }] });
+  const input = page.frameLocator('iframe').locator('[data-node-id=search]'); await input.fill('composing');
+  await input.evaluate(e => e.dispatchEvent(new CompositionEvent('compositionstart')));
+  let command: unknown;
+  for (const value of ['first committed', 'latest committed']) {
+    const info = await apply(page, { kind: 'scope.inspect', scopeId: 'root' });
+    command = { eventId: value, actorId: 'a', transactionId: value, branchId: 'main', baseRevision: info.revision, scopeId: 'root', operations: [{ op: 'setProps', nodeId: 'search', set: { value }, unset: [] }] };
+    expect((await apply(page, command)).rendered.deferred).toBe(true);
+  }
+  // Production posts the revision reply before this later listener completes IME.
+  await input.evaluate(e => {
+    const trace: string[] = []; (window as any).r4Trace = trace;
+    const listener = (event: MessageEvent) => {
+      if (event.data?.kind !== 'revision' || event.data?.channel !== 'canvas-preview-1') return;
+      window.removeEventListener('message', listener);
+      e.dispatchEvent(new CompositionEvent('compositionend'));
+      queueMicrotask(() => {
+        trace.push((e as HTMLInputElement).value);
+        (e as HTMLInputElement).value = 'new local input after IME';
+        e.dispatchEvent(new Event('input', { bubbles: true }));
+        trace.push((e as HTMLInputElement).value);
+      });
+    };
+    window.addEventListener('message', listener);
+  });
+  const retry = await apply(page, command);
+  expect(await input.evaluate(() => (window as any).r4Trace)).toEqual(['latest committed', 'new local input after IME']);
+  expect(retry.duplicate).toBe(true);
+  expect(retry.rendered.resets).toEqual([]);
+  await expect(input).toHaveValue('new local input after IME');
+  expect(await page.evaluate(() => (window as any).testHost.bundle.lastSeq)).toBe(3);
+  expect(await page.evaluate(() => (window as any).testHost.receipts.size)).toBe(0);
+});

@@ -33,7 +33,15 @@ window.addEventListener('message', event => {
   let result: unknown;
   try {
     if (event.data.kind === 'revision') result = { revision: renderer.appliedRevision };
-    else if (event.data.kind === 'render-updates') { pendingUpdates = event.data.updates; result = drainUpdates(); }
+    else if (event.data.kind === 'render-updates') {
+      const updates: typeof pendingUpdates = event.data.updates;
+      // IME completion can drain the old queue after the shell reads our revision.
+      // Drop the entire applied prefix at receipt, so ordinary resets and captures
+      // cannot replay over input entered between that reply and this message.
+      const applied = updates.findIndex(update => update.state.revision === renderer.appliedRevision);
+      pendingUpdates = updates.slice(applied + 1);
+      result = drainUpdates();
+    }
     else if (event.data.kind === 'restore-state') {
       for (const snapshot of event.data.snapshots) renderer.restoreState(snapshot, event.data.scopeId);
       result = { resets: [...renderer.resets], revision: renderer.appliedRevision };
