@@ -49,3 +49,124 @@ test('text selection and explicit authored values have distinct preservation rul
   await expect(input).toHaveValue('explicit');
   expect(await page.evaluate(()=>(window as any).result.resets[0].reason)).toBe('explicit reset');
 });
+
+const lateConversions = [
+  ['Text', 'text'], ['Button', 'label'], ['TextField', 'defaultValue'],
+  ['TextField', 'value'], ['TextField', 'placeholder'], ['Option', 'value'],
+] as const;
+for (const [type, prop] of lateConversions) {
+  test(`late ${type}.${prop} refusal retains the whole DOM and interaction state`, async ({ page }) => {
+    await page.evaluate(() => {
+      const w = window as any;
+      w.state.nodes.sidebar.type = 'ScrollView';
+      w.state.nodes.sidebar.props = { height: 80 };
+      w.state.nodes.search.props = { height: 400 };
+      w.state.nodes.main = { id: 'main', type: 'Text', props: { text: 'last-good first' }, children: [] };
+      w.state.nodes.page.children.push('details', 'last');
+      w.state.nodes.details = { id: 'details', type: 'DisclosureGroup', props: {}, children: ['summary'] };
+      w.state.nodes.summary = { id: 'summary', type: 'Summary', props: { text: 'Details' }, children: [] };
+      w.state.nodes.last = { id: 'last', type: 'Text', props: { text: 'last-good last' }, children: [] };
+      w.renderer.apply(w.state);
+    });
+    const input = page.locator('[data-node-id="search"]');
+    await input.fill('unsent $&'); await input.focus();
+    await input.evaluate((element: HTMLInputElement) => element.setSelectionRange(1, 6, 'backward'));
+    const result = await page.evaluate(({ type, prop }) => {
+      const w = window as any;
+      const input = document.querySelector('[data-node-id="search"]') as HTMLInputElement;
+      const scroll = document.querySelector('[data-node-id="sidebar"]') as HTMLElement;
+      const details = document.querySelector('details')!;
+      scroll.scrollTop = 100; details.open = true;
+      const snapshot = () => ({
+        html: document.querySelector('main')!.innerHTML,
+        active: (document.activeElement as HTMLElement)?.dataset.nodeId,
+        value: input.value, start: input.selectionStart, end: input.selectionEnd,
+        direction: input.selectionDirection, scroll: scroll.scrollTop, expanded: details.open,
+      });
+      const before = snapshot();
+      const candidate = structuredClone(w.state);
+      candidate.nodes.sidebar.props.width = 240;
+      candidate.nodes.search.props.defaultValue = 'candidate default';
+      candidate.nodes.search.props.value = 'candidate reset';
+      candidate.nodes.search.props.valueReset = 'candidate-reset';
+      candidate.nodes.main.props.text = 'candidate leaked';
+      candidate.nodes.last = { id: 'last', type, props: { [prop]: { toString: 'not callable', valueOf: 'not callable' } }, children: [] };
+      let error = '';
+      try { w.renderer.apply(candidate); } catch (e) { error = String(e); }
+      const after = snapshot();
+      // A refusal must leave the renderer's compatibility/dirty records intact too.
+      w.state.nodes.search.props.defaultValue = 'later accepted default';
+      w.renderer.apply(w.state);
+      return { before, after, error, sameInput: input === document.querySelector('[data-node-id="search"]'), laterValue: input.value };
+    }, { type, prop });
+    expect(result.error).toContain('Cannot convert object to primitive value');
+    expect(result.after).toEqual(result.before);
+    expect(result.sameInput).toBe(true);
+    expect(result.laterValue).toBe('unsent $&');
+  });
+}
+
+test('Picker selects authored values after options mount and explicit updates override dirty selection', async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const w = window as any;
+    w.state.nodes.page.children.push('picker');
+    w.state.nodes.picker = { id: 'picker', type: 'Picker', props: { value: 'b' }, children: ['a', 'b'] };
+    w.state.nodes.a = { id: 'a', type: 'Option', props: { value: 'a', text: 'A' }, children: [] };
+    w.state.nodes.b = { id: 'b', type: 'Option', props: { value: 'b', text: 'B' }, children: [] };
+    w.renderer.apply(w.state);
+    const picker = document.querySelector('select')!;
+    const values = [picker.value];
+    w.state.nodes.picker.children.push('c');
+    w.state.nodes.c = { id: 'c', type: 'Option', props: { value: 'c', text: 'C' }, children: [] };
+    w.state.nodes.picker.props.value = 'c';
+    w.renderer.apply(w.state); values.push(picker.value);
+    picker.value = 'a'; picker.dispatchEvent(new Event('change'));
+    w.state.nodes.picker.props.value = 'b';
+    const update = w.renderer.apply(w.state); values.push(picker.value);
+    picker.value = 'c'; picker.dispatchEvent(new Event('change'));
+    w.state.nodes.sidebar.props.width = 240;
+    w.renderer.apply(w.state); values.push(picker.value);
+    return { values, resets: update.resets, samePicker: picker === document.querySelector('select') };
+  });
+  expect(result.values).toEqual(['b', 'c', 'b', 'c']);
+  expect(result.resets).toContainEqual({ nodeId: 'picker', reason: 'explicit reset' });
+  expect(result.samePicker).toBe(true);
+});
+
+test('leaf labels and keyed children reconcile both ways without replacing sibling controls', async ({ page }) => {
+  await page.evaluate(() => {
+    const w = window as any;
+    w.state.nodes.page.children.push('button');
+    w.state.nodes.button = { id: 'button', type: 'Button', props: { text: 'Old label' }, children: [] };
+    w.renderer.apply(w.state);
+  });
+  const input = page.locator('[data-node-id="search"]');
+  await input.fill('unsent'); await input.focus();
+  await input.evaluate((element: HTMLInputElement) => element.setSelectionRange(1, 4, 'backward'));
+  const result = await page.evaluate(() => {
+    const w = window as any;
+    const input = document.querySelector('[data-node-id="search"]') as HTMLInputElement;
+    const button = document.querySelector('button')!;
+    w.state.nodes.button.children = ['label'];
+    w.state.nodes.label = { id: 'label', type: 'Text', props: { text: 'New label' }, children: [] };
+    w.renderer.apply(w.state);
+    const labels = [button.textContent];
+    w.state.nodes.button.children = []; w.state.nodes.button.props.text = 'Leaf again';
+    delete w.state.nodes.label; w.state.tombstones.push('label');
+    w.renderer.apply(w.state); labels.push(button.textContent);
+    w.state.nodes.button.children = ['replacement'];
+    w.state.nodes.replacement = { id: 'replacement', type: 'Text', props: { text: 'Child again' }, children: [] };
+    w.renderer.apply(w.state); labels.push(button.textContent);
+    return {
+      labels, childNodes: button.childNodes.length,
+      sameButton: button === document.querySelector('button'), sameInput: input === document.querySelector('[data-node-id="search"]'),
+      value: input.value, focused: document.activeElement === input,
+      selection: [input.selectionStart, input.selectionEnd, input.selectionDirection],
+    };
+  });
+  expect(result.labels).toEqual(['New label', 'Leaf again', 'Child again']);
+  expect(result.childNodes).toBe(1);
+  expect(result.sameButton && result.sameInput && result.focused).toBe(true);
+  expect(result.value).toBe('unsent');
+  expect(result.selection).toEqual([1, 4, 'backward']);
+});
