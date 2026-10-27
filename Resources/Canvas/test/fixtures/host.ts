@@ -1,0 +1,43 @@
+import type { CanvasHost, AppendRequest, RecoveryBundle, DocumentState, EngineLease, CommitAck } from '../../src/engine/protocol.ts';
+import { appendRequestSchema, ENGINE_VERSION } from '../../src/engine/protocol.ts';
+import { hashJson } from '../../src/engine/hash.ts';
+import { hashBytes } from '../../src/host/storage.ts';
+export class MemoryCanvasHost implements CanvasHost {
+    lease = { instanceId: 'engine-a', generation: '1' };
+    enabled = true;
+    bundle: RecoveryBundle = { lastSeq: 0, snapshot: null, events: [] };
+    blobs = new Map<string, Uint8Array>();
+    requests = new Map<string, {
+        hash: string;
+        ack: CommitAck;
+    }>();
+    receipts = new Map<string, 'queued' | 'delivered' | 'acknowledged' | 'failed'>();
+    private failure: string | null = null;
+    loseAck = false;
+    seed(state: DocumentState) { const bytes = new TextEncoder().encode(JSON.stringify({ schemaVersion: 1, engineVersion: ENGINE_VERSION, canvasId: 'canvas-a', sessionId: 'session-a', throughSeq: 0, state, stateHash: hashJson(state), initialHash: hashJson(state), requests: [], events: [] })); const hash = hashBytes(bytes); this.blobs.set(hash, bytes); this.bundle.snapshot = { throughSeq: 0, ref: { hash, engineVersion: ENGINE_VERSION, schemaVersion: 1 } }; }
+    failNextAppend(reason: string) { this.failure = reason; }
+    private auth(id: string, lease = this.lease) { if (!this.enabled || id !== 'canvas-a' || lease.instanceId !== this.lease.instanceId || lease.generation !== this.lease.generation)
+        throw new Error('authority'); }
+    async load(id: string, lease: EngineLease) { this.auth(id, lease); const b = structuredClone(this.bundle); b.events = b.events.filter(e => e.seq > (b.snapshot?.throughSeq ?? 0)); return b; }
+    async append(input: AppendRequest) { const r = appendRequestSchema.parse(input); this.auth(r.canvasId, r.lease); if (hashJson(r.command) !== r.requestHash)
+        throw new Error('hash'); const old = this.requests.get(r.requestId); if (old) {
+        if (old.hash !== r.requestHash)
+            throw new Error('duplicate');
+        return { ...old.ack, duplicate: true };
+    } if (this.failure) {
+        const f = this.failure;
+        this.failure = null;
+        throw new Error(f);
+    } if (r.expectedSeq !== this.bundle.lastSeq)
+        throw new Error('CAS'); for (const hash of [...r.blobRefs, ...(r.snapshot ? [r.snapshot.hash] : []), ...r.deliveries.map(d => d.contextHash)])
+        await this.getBlob(r.canvasId, hash); const ack = { firstSeq: this.bundle.lastSeq + 1, lastSeq: this.bundle.lastSeq + r.events.length, duplicate: false }; const events = r.events.map((e, i) => ({ seq: ack.firstSeq + i, body: structuredClone(e.body) })); this.bundle.events.push(...events); this.bundle.lastSeq = ack.lastSeq; if (r.snapshot)
+        this.bundle.snapshot = { throughSeq: ack.lastSeq, ref: r.snapshot }; this.requests.set(r.requestId, { hash: r.requestHash, ack }); r.deliveries.forEach(d => this.receipts.set(d.messageId, 'queued')); if (this.loseAck) {
+        this.loseAck = false;
+        throw new Error('ack-lost');
+    } return ack; }
+    async putBlob(id: string, bytes: Uint8Array) { this.auth(id); const hash = hashBytes(bytes); this.blobs.set(hash, bytes.slice()); return hash; }
+    async getBlob(id: string, hash: string) { this.auth(id); const bytes = this.blobs.get(hash); if (!bytes || hashBytes(bytes) !== hash)
+        throw new Error('missing/corrupt blob'); return bytes.slice(); }
+    async deliveryStatus(id: string, messageId: string) { this.auth(id); const status = this.receipts.get(messageId); if (!status)
+        throw new Error('receipt'); return status; }
+}

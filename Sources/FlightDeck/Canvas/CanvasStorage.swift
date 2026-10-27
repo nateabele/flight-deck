@@ -1,0 +1,168 @@
+import Foundation
+import SQLite3
+
+// Native storage never decodes a document. A per-canvas lock covers authorization, lease
+// replacement and COMMIT, so a revoked callback cannot finish an in-flight append.
+final class CanvasStorage {
+    private let lock = NSRecursiveLock()
+    private var database: OpaquePointer?
+    private let blobs: CanvasBlobStore
+    private var authority: CanvasStorageAuthority
+    private let canRead: () -> Bool
+    private let canWrite: () -> Bool
+    private let authorizeDelivery: (CanvasDeliveryDescriptor) -> Bool
+    private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    // Tests can fail a statement inside the transaction to prove all records roll back.
+    var beforeCommit: (() throws -> Void)?
+    init(root: URL, authority: CanvasStorageAuthority, canRead: @escaping () -> Bool, canWrite: @escaping () -> Bool, authorizeDelivery: @escaping (CanvasDeliveryDescriptor) -> Bool = { _ in false }) throws {
+        self.authority = authority; self.canRead = canRead; self.canWrite = canWrite; self.authorizeDelivery = authorizeDelivery
+        blobs = try CanvasBlobStore(root: root.appendingPathComponent("blobs", isDirectory: true))
+        let url = root.appendingPathComponent("journal.sqlite")
+        guard !((try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) ?? false) else { throw CanvasStorageError.invalid("database symlink") }
+        guard sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { throw CanvasStorageError.database("open") }
+        do {
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            sqlite3_busy_timeout(database, 5000)
+            let version = try query("PRAGMA user_version").first?.first?.integer ?? -1
+            guard version == 0 || version == 1 else { throw CanvasStorageError.invalid("unknown database schema") }
+            try execute("PRAGMA journal_mode=WAL"); try execute("PRAGMA synchronous=FULL"); try execute("PRAGMA foreign_keys=ON")
+            if version == 0 {
+                // A version-zero existing database is not silently treated as an empty canvas.
+                guard try query("SELECT name FROM sqlite_master WHERE type='table'").isEmpty else { throw CanvasStorageError.invalid("unversioned database") }
+                try execute("BEGIN IMMEDIATE")
+                do {
+                    try execute("CREATE TABLE identity(canvas TEXT NOT NULL, document TEXT NOT NULL, session TEXT NOT NULL)")
+                    try execute("INSERT INTO identity VALUES(?,?,?)", [.text(authority.canvasId), .text(authority.documentId), .text(authority.sessionId)])
+                    try execute("CREATE TABLE events(seq INTEGER PRIMARY KEY, body BLOB NOT NULL, eventId TEXT NOT NULL UNIQUE)")
+                    try execute("CREATE TABLE requests(id TEXT PRIMARY KEY, hash TEXT NOT NULL, firstSeq INTEGER NOT NULL, lastSeq INTEGER NOT NULL, command BLOB NOT NULL)")
+                    try execute("CREATE TABLE snapshots(seq INTEGER PRIMARY KEY REFERENCES events(seq), ref BLOB NOT NULL)")
+                    try execute("CREATE TABLE refs(hash TEXT PRIMARY KEY)")
+                    try execute("CREATE TABLE outbox(id TEXT PRIMARY KEY, seq INTEGER NOT NULL REFERENCES events(seq), descriptor BLOB NOT NULL)")
+                    try execute("CREATE TABLE receipts(id TEXT PRIMARY KEY REFERENCES outbox(id), status TEXT NOT NULL CHECK(status IN ('queued','delivered','acknowledged','failed')))")
+                    try execute("PRAGMA user_version=1"); try execute("COMMIT")
+                } catch { try? execute("ROLLBACK"); throw error }
+            }
+            let identity = try query("SELECT canvas,document,session FROM identity")
+            guard identity.count == 1, identity[0].map(\.text) == [authority.canvasId,authority.documentId,authority.sessionId] else { throw CanvasStorageError.authority }
+            guard try query("PRAGMA quick_check").first?.first?.text == "ok" else { throw CanvasStorageError.database("integrity") }
+        } catch { sqlite3_close(database); database = nil; throw error }
+    }
+    deinit { sqlite3_close(database) }
+    private func synchronized<T>(_ work: () throws -> T) rethrows -> T { lock.lock(); defer { lock.unlock() }; return try work() }
+    func replaceLease(_ lease: CanvasEngineLease) { synchronized { authority = CanvasStorageAuthority(canvasId: authority.canvasId, documentId: authority.documentId, sessionId: authority.sessionId, lease: lease) } }
+    private func checkRead(_ canvasId: String) throws { guard canvasExact(canvasId,authority.canvasId), canRead() else { throw CanvasStorageError.authority } }
+    private func checkWrite(_ binding: CanvasStorageAuthority) throws {
+        guard canvasExact(binding.canvasId,authority.canvasId), canvasExact(binding.documentId,authority.documentId), canvasExact(binding.sessionId,authority.sessionId), canWrite() else { throw CanvasStorageError.authority }
+        guard binding.lease == authority.lease else { throw CanvasStorageError.lease }
+    }
+    func putBlob(_ bytes: Data, binding: CanvasStorageAuthority) throws -> String { try synchronized { try checkWrite(binding); return try blobs.put(bytes) } }
+    func getBlob(_ hash: String, canvasId: String) throws -> Data { try synchronized { try checkRead(canvasId); return try blobs.get(hash) } }
+    func append(_ request: CanvasAppendRequest, binding: CanvasStorageAuthority) throws -> CanvasCommitAck { try synchronized {
+        try checkWrite(binding)
+        guard canvasExact(request.canvasId,binding.canvasId), request.lease == binding.lease else { throw CanvasStorageError.authority }
+        guard request.command.hash == request.requestHash else { throw CanvasStorageError.invalid("command fingerprint") }
+        try execute("BEGIN IMMEDIATE")
+        do {
+            // Authorization and fingerprint precede dedup; CAS and derived records follow it.
+            if let old = try query("SELECT hash,firstSeq,lastSeq FROM requests WHERE id=?", [.text(request.requestId)]).first {
+                guard old[0].text == request.requestHash else { throw CanvasStorageError.duplicate }
+                try execute("COMMIT"); return CanvasCommitAck(firstSeq: old[1].integer!, lastSeq: old[2].integer!, duplicate: true)
+            }
+            let seq = try lastSequence()
+            guard seq == request.expectedSeq, seq <= 9007199254740991 - Int64(request.events.count) else { throw CanvasStorageError.conflict }
+            let references = request.blobRefs + (request.snapshot.map { [$0.hash] } ?? []) + request.deliveries.map(\.contextHash)
+            for hash in references { _ = try blobs.get(hash) }
+            var eventIDs = Set<[UInt16]>()
+            for (offset, event) in request.events.enumerated() {
+                guard event["schemaVersion"]?.integer == 1, canvasExact(event["canvasId"]?.text,binding.canvasId), canvasExact(event["documentId"]?.text,binding.documentId), canvasExact(event["sessionId"]?.text,binding.sessionId), event["seq"] == nil,
+                      let id = event["eventId"]?.text, !id.isEmpty, id.utf8.count <= 512, eventIDs.insert(Array(id.utf16)).inserted else { throw CanvasStorageError.invalid("event envelope") }
+                guard ["actorId","scopeId","branchId","baseRevision","revision","transactionId","kind"].allSatisfy({ key in guard let s = event[key]?.text else { return false }; return !s.isEmpty && s.utf8.count <= 512 }), event["payload"] != nil else { throw CanvasStorageError.invalid("event header") }
+                guard offset != 0 || canvasExact(id,request.requestId) else { throw CanvasStorageError.invalid("request/event identity") }
+                try execute("INSERT INTO events VALUES(?,?,?)", [.integer(seq + Int64(offset) + 1), .blob(event.data), .text(id)])
+            }
+            let final = seq + Int64(request.events.count)
+            if let snapshot = request.snapshot { try execute("INSERT INTO snapshots VALUES(?,?)", [.integer(final), .blob(try JSONEncoder().encode(snapshot))]) }
+            for hash in references { try execute("INSERT OR IGNORE INTO refs VALUES(?)", [.text(hash)]) }
+            for delivery in request.deliveries {
+                guard !delivery.messageId.isEmpty, delivery.messageId.utf8.count <= 512, !delivery.destinationSessionId.isEmpty, delivery.destinationSessionId.utf8.count <= 512, ["send-comments","revise-selection"].contains(delivery.action), authorizeDelivery(delivery) else { throw CanvasStorageError.authority }
+                try execute("INSERT INTO outbox VALUES(?,?,?)", [.text(delivery.messageId),.integer(final),.blob(try JSONEncoder().encode(delivery))])
+                try execute("INSERT INTO receipts VALUES(?,'queued')", [.text(delivery.messageId)])
+            }
+            try execute("INSERT INTO requests VALUES(?,?,?,?,?)", [.text(request.requestId),.text(request.requestHash),.integer(seq+1),.integer(final),.blob(request.command.data)])
+            try beforeCommit?(); try checkWrite(binding); try execute("COMMIT")
+            return CanvasCommitAck(firstSeq: seq+1, lastSeq: final, duplicate: false)
+        } catch { try? execute("ROLLBACK"); throw error }
+    } }
+    // Loading is a read permission, independent of opt-in/write readiness or a live engine.
+    func load(canvasId: String, fullReplay: Bool = false) throws -> CanvasRecoveryBundle { try synchronized {
+        try checkRead(canvasId); try execute("BEGIN")
+        do {
+            let seq = try lastSequence()
+            var snapshot: (throughSeq: Int64, ref: CanvasSnapshotRef)?
+            if !fullReplay, let row = try query("SELECT seq,ref FROM snapshots ORDER BY seq DESC LIMIT 1").first { snapshot = (row[0].integer!, try JSONDecoder().decode(CanvasSnapshotRef.self, from: row[1].bytes!)); _ = try blobs.get(snapshot!.ref.hash) }
+            let events = try query("SELECT seq,body FROM events WHERE seq>? ORDER BY seq", [.integer(snapshot?.throughSeq ?? 0)]).map { CanvasStoredEvent(seq: $0[0].integer!, body: $0[1].bytes!) }
+            try execute("COMMIT"); return CanvasRecoveryBundle(lastSeq:seq,snapshot:snapshot,events:events)
+        } catch { try? execute("ROLLBACK"); throw error }
+    } }
+    func deliveryStatus(_ messageId: String, canvasId: String) throws -> String { try synchronized {
+        try checkRead(canvasId); guard let status = try query("SELECT status FROM receipts WHERE id=?", [.text(messageId)]).first?.first?.text else { throw CanvasStorageError.invalid("receipt") }; return status
+    } }
+    // Native delivery workers call these only after checking current destination policy.
+    func pendingDeliveries(binding: CanvasStorageAuthority) throws -> [CanvasDeliveryDescriptor] { try synchronized {
+        try checkWrite(binding)
+        return try query("SELECT descriptor FROM outbox JOIN receipts ON outbox.id=receipts.id WHERE status='queued' ORDER BY seq").map { try JSONDecoder().decode(CanvasDeliveryDescriptor.self, from: $0[0].bytes!) }.filter(authorizeDelivery)
+    } }
+    func recordDelivery(_ messageId: String, status: String, binding: CanvasStorageAuthority) throws { try synchronized {
+        try checkWrite(binding); guard ["queued","delivered","acknowledged","failed"].contains(status), let row = try query("SELECT descriptor FROM outbox WHERE id=?", [.text(messageId)]).first, authorizeDelivery(try JSONDecoder().decode(CanvasDeliveryDescriptor.self, from: row[0].bytes!)) else { throw CanvasStorageError.authority }
+        try execute("UPDATE receipts SET status=? WHERE id=?", [.text(status),.text(messageId)])
+    } }
+    // Export is self-contained opaque data, including dedup commands/acks and every referenced blob.
+    func export(canvasId: String) throws -> Data { try synchronized {
+        try checkRead(canvasId); try execute("BEGIN")
+        do {
+            var tables: [(String, CanvasJSON)] = [("storageVersion",.number(1))]
+            for name in ["identity","events","requests","snapshots","refs","outbox","receipts"] {
+                let rows = try query("SELECT * FROM \(name)")
+                tables.append((name,.array(rows.map { .array($0.map { v in switch v { case .integer(let i): return .number(Double(i)); case .text(let s): return .string(s); case .blob(let b): return .string(b.base64EncodedString()) } }) })))
+            }
+            let content = try query("SELECT hash FROM refs").map { row -> (String,CanvasJSON) in let hash = row[0].text!; return (hash,.string(try blobs.get(hash).base64EncodedString())) }
+            tables.append(("blobs",.object(content))); try execute("COMMIT"); return CanvasJSON.object(tables).data
+        } catch { try? execute("ROLLBACK"); throw error }
+    } }
+    private func lastSequence() throws -> Int64 { try query("SELECT COALESCE(MAX(seq),0) FROM events")[0][0].integer! }
+    private enum Value {
+        case integer(Int64), text(String), blob(Data)
+        var integer: Int64? { if case .integer(let v) = self { return v }; return nil }
+        var text: String? { if case .text(let v) = self { return v }; return nil }
+        var bytes: Data? { if case .blob(let v) = self { return v }; return nil }
+    }
+    private func statement(_ sql: String, _ values: [Value]) throws -> OpaquePointer {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(database,sql,-1,&stmt,nil) == SQLITE_OK, let result = stmt else { throw CanvasStorageError.database(String(cString: sqlite3_errmsg(database))) }
+        for (index,value) in values.enumerated() {
+            let code: Int32
+            switch value {
+            case .integer(let v): code = sqlite3_bind_int64(result,Int32(index+1),v)
+            case .text(let v): code = v.withCString { sqlite3_bind_text(result,Int32(index+1),$0,Int32(v.utf8.count),transient) }
+            case .blob(let v): code = v.withUnsafeBytes { sqlite3_bind_blob(result,Int32(index+1),$0.baseAddress,Int32(v.count),transient) }
+            }
+            if code != SQLITE_OK { sqlite3_finalize(result); throw CanvasStorageError.database("bind") }
+        }
+        return result
+    }
+    private func execute(_ sql: String, _ values: [Value] = []) throws { let stmt = try statement(sql,values); defer { sqlite3_finalize(stmt) }; let code=sqlite3_step(stmt); guard code == SQLITE_DONE || code == SQLITE_ROW else { throw CanvasStorageError.database(String(cString: sqlite3_errmsg(database))) } }
+    private func query(_ sql: String, _ values: [Value] = []) throws -> [[Value]] {
+        let stmt = try statement(sql,values); defer { sqlite3_finalize(stmt) }; var rows: [[Value]] = []
+        while true { let code=sqlite3_step(stmt); if code == SQLITE_DONE { return rows }; guard code == SQLITE_ROW else { throw CanvasStorageError.database("query") }
+            var row: [Value] = []
+            for c in 0..<sqlite3_column_count(stmt) {
+                switch sqlite3_column_type(stmt,c) {
+                case SQLITE_INTEGER: row.append(.integer(sqlite3_column_int64(stmt,c)))
+                case SQLITE_TEXT: let count=Int(sqlite3_column_bytes(stmt,c)); row.append(.text(String(decoding: UnsafeBufferPointer(start:sqlite3_column_text(stmt,c),count:count),as:UTF8.self)))
+                case SQLITE_BLOB: row.append(.blob(Data(bytes:sqlite3_column_blob(stmt,c),count:Int(sqlite3_column_bytes(stmt,c)))))
+                default: throw CanvasStorageError.database("unexpected NULL/value")
+                }
+            }; rows.append(row)
+        }
+    }
+}
