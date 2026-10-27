@@ -1,0 +1,84 @@
+import { z } from 'zod';
+export type NodeId = string;
+export type RevisionId = string;
+export type BranchId = string;
+export type CheckpointId = string;
+export const SCHEMA_VERSION = 1;
+export const ENGINE_VERSION = 'canvas-engine-1';
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+export const jsonSchema: z.ZodType<Json> = z.lazy(() => z.union([z.null(), z.boolean(), z.number().finite(), z.string(), z.array(jsonSchema), z.record(z.string(), jsonSchema)]));
+const id = z.string().min(1);
+const hash = z.string().regex(/^[0-9a-f]{64}$/);
+const seq = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const props = z.record(z.string(), jsonSchema);
+export const nodeSchema = z.strictObject({ id, type: id, props, children: z.array(id) }).superRefine((n, ctx) => {
+  if (n.type === 'text' && (typeof n.props.text !== 'string' || Object.keys(n.props).length !== 1 || n.children.length)) ctx.addIssue({ code: 'custom', message: 'text nodes require only text and no children' });
+});
+export type PreviewNode = z.infer<typeof nodeSchema>;
+export const operationSchema = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('insert'), parentId: id, beforeId: id.nullable(), node: nodeSchema }),
+  z.strictObject({ op: z.literal('move'), nodeId: id, parentId: id, beforeId: id.nullable() }),
+  z.strictObject({ op: z.literal('remove'), nodeId: id }),
+  z.strictObject({ op: z.literal('setProps'), nodeId: id, set: props, unset: z.array(id) }),
+  z.strictObject({ op: z.literal('text'), nodeId: id, text: z.string() }),
+]);
+export type Operation = z.infer<typeof operationSchema>;
+export const commandSchema = z.strictObject({ eventId: id, actorId: id, scopeId: id, branchId: id, baseRevision: id, transactionId: id, operations: z.array(operationSchema).min(1) });
+export type Command = z.infer<typeof commandSchema>;
+export const documentSchema = z.strictObject({ documentId: id, revision: id, branchId: id, rootId: id, nodes: z.record(id, nodeSchema), tombstones: z.array(id) });
+export type DocumentState = z.infer<typeof documentSchema>;
+export const revisionSchema = z.strictObject({ id, parentRevision: id.nullable(), branchId: id, sourceCheckpointId: id.nullable(), treeHash: hash });
+export type DocumentRevision = z.infer<typeof revisionSchema>;
+export const scopedHistorySchema = z.strictObject({ id, scopeId: id, previousEntryId: id.nullable(), sourceCheckpointId: id, resultingRevision: id });
+export type ScopedHistoryEntry = z.infer<typeof scopedHistorySchema>;
+export const checkpointSchema = z.strictObject({ id, label: z.string(), scopeId: id, parentCheckpointId: id.nullable(), branchId: id, revision: id, seq, treeHash: hash, dependencyHash: hash, interactionSnapshotHash: hash.nullable() });
+export type Checkpoint = z.infer<typeof checkpointSchema>;
+export const statePolicySchema = z.enum(['preserve-compatible', 'restore-captured']);
+export type StatePolicy = z.infer<typeof statePolicySchema>;
+export const restoreRequestSchema = z.strictObject({ eventId: id, actorId: id, checkpointId: id, scopeId: id, expectedRevision: id, expectedScopeHash: hash, statePolicy: statePolicySchema, insertion: z.strictObject({ parentId: id, beforeId: id.nullable() }).nullable() });
+export type RestoreRequest = z.infer<typeof restoreRequestSchema>;
+export const conflictSchema = z.strictObject({ code: z.enum(['stale', 'identity', 'ownership', 'dependency', 'missing-parent']), nodeIds: z.array(id), explanation: z.string() });
+export type Conflict = z.infer<typeof conflictSchema>;
+export const restorePlanSchema = z.strictObject({ request: restoreRequestSchema, operations: z.array(operationSchema), conflicts: z.array(conflictSchema), beforeHash: hash, afterHash: hash, affectedIds: z.array(id), dependencyHash: hash });
+export type RestorePlan = z.infer<typeof restorePlanSchema>;
+export const resourceReferenceSchema = z.strictObject({ resourceId: id, version: id, hash });
+export const actionReferenceSchema = z.strictObject({ actionId: id, version: id });
+export const resourceSchema = z.strictObject({ ...resourceReferenceSchema.shape, kind: z.enum(['component', 'asset', 'font', 'tokens', 'provider', 'kit', 'engine']), dependencies: z.array(resourceReferenceSchema) });
+export const actionSchema = z.strictObject({ ...actionReferenceSchema.shape, kind: z.enum(['local', 'submit', 'send-comments', 'revise-selection']), resource: resourceReferenceSchema.nullable() });
+export type Resource = z.infer<typeof resourceSchema>;
+export type Action = z.infer<typeof actionSchema>;
+export const feedbackSchema = z.strictObject({ threadId: id, nodeId: id, subjectRevision: id, text: z.string(), status: z.enum(['open', 'resolved']), fallback: z.strictObject({ label: z.string(), ancestry: z.array(id), cropHash: hash.nullable() }) });
+export type Feedback = z.infer<typeof feedbackSchema>;
+export const leaseSchema = z.strictObject({ instanceId: id, generation: id });
+export type EngineLease = z.infer<typeof leaseSchema>;
+export const snapshotRefSchema = z.strictObject({ hash, engineVersion: id, schemaVersion: z.literal(1) });
+export type SnapshotRef = z.infer<typeof snapshotRefSchema>;
+export const deliverySchema = z.strictObject({ messageId: id, destinationSessionId: id, action: z.enum(['send-comments', 'revise-selection']), contextHash: hash });
+export type DeliveryDescriptor = z.infer<typeof deliverySchema>;
+export const storedEventSchema = z.strictObject({ seq: seq.positive(), body: jsonSchema });
+export type StoredEvent = z.infer<typeof storedEventSchema>;
+export type PendingEvent = { body: Json };
+export const appendRequestSchema = z.strictObject({ canvasId: id, lease: leaseSchema, requestId: id, command: jsonSchema, requestHash: hash, expectedSeq: seq, events: z.array(z.strictObject({ body: jsonSchema })).min(1), snapshot: snapshotRefSchema.nullable(), blobRefs: z.array(hash), deliveries: z.array(deliverySchema) });
+export type AppendRequest = z.infer<typeof appendRequestSchema>;
+export const commitAckSchema = z.strictObject({ firstSeq: seq.positive(), lastSeq: seq.positive(), duplicate: z.boolean() }).refine(a => a.lastSeq >= a.firstSeq);
+export type CommitAck = z.infer<typeof commitAckSchema>;
+export const recoveryBundleSchema = z.strictObject({ lastSeq: seq, snapshot: z.strictObject({ throughSeq: seq, ref: snapshotRefSchema }).nullable(), events: z.array(storedEventSchema) });
+export type RecoveryBundle = z.infer<typeof recoveryBundleSchema>;
+export interface CanvasHost {
+  load(canvasId: string, lease: EngineLease): Promise<RecoveryBundle>;
+  append(request: AppendRequest): Promise<CommitAck>;
+  putBlob(canvasId: string, bytes: Uint8Array): Promise<string>;
+  getBlob(canvasId: string, hash: string): Promise<Uint8Array>;
+  deliveryStatus(canvasId: string, messageId: string): Promise<'queued' | 'delivered' | 'acknowledged' | 'failed'>;
+}
+export const semanticSchemas = {
+  node: nodeSchema, document: documentSchema, command: commandSchema, operation: operationSchema,
+  revision: revisionSchema, scopedHistory: scopedHistorySchema, checkpoint: checkpointSchema,
+  restoreRequest: restoreRequestSchema, restorePlan: restorePlanSchema, conflict: conflictSchema,
+  resource: resourceSchema, resourceReference: resourceReferenceSchema, action: actionSchema,
+  actionReference: actionReferenceSchema, feedback: feedbackSchema,
+};
+// Persisted semantic records carry a version even when nested types do not.
+export function versionedSchema<K extends keyof typeof semanticSchemas>(kind: K) {
+  return z.strictObject({ schemaVersion: z.literal(1), engineVersion: z.literal(ENGINE_VERSION), kind: z.literal(kind), value: semanticSchemas[kind] });
+}

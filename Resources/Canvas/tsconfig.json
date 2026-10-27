@@ -8,9 +8,12 @@
       "ES2022",
       "DOM"
     ],
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true
   },
   "include": [
-    "spike/*.ts"
+    "spike/*.ts",
+    "src/engine/**/*.ts",
+    "test/**/*.ts"
   ]
 }

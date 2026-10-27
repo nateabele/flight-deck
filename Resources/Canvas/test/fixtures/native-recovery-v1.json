@@ -1,0 +1,41 @@
+{
+  "lastSeq": 1,
+  "snapshot": null,
+  "events": [
+    {
+      "seq": 1,
+      "body": {
+        "schemaVersion": 1,
+        "canvasId": "canvas-a",
+        "documentId": "document-a",
+        "sessionId": "session-a",
+        "eventId": "event-a",
+        "actorId": "actor-a",
+        "scopeId": "sidebar",
+        "branchId": "main",
+        "baseRevision": "d18c70ee49cbb47ead958bdda4d82a825fa42fb602cd1b3e9a30fdf5da028bfb",
+        "revision": "e7d95dcd1ac34e1851101407ffe2c9257a1585a76d66220360734f2df7008253",
+        "transactionId": "transaction-a",
+        "kind": "mutation",
+        "payload": {
+          "eventId": "event-a",
+          "actorId": "actor-a",
+          "scopeId": "sidebar",
+          "branchId": "main",
+          "baseRevision": "d18c70ee49cbb47ead958bdda4d82a825fa42fb602cd1b3e9a30fdf5da028bfb",
+          "transactionId": "transaction-a",
+          "operations": [
+            {
+              "op": "setProps",
+              "nodeId": "sidebar",
+              "set": {
+                "width": 240
+              },
+              "unset": []
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
