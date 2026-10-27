@@ -1,26 +1,28 @@
 import { z } from 'zod';
-import { commandSchema, feedbackSchema, checkpointSchema, resourceSchema, actionSchema, ENGINE_VERSION, checkpointCommandSchema, restoreCommandSchema } from './protocol.ts';
+import { commandSchema, feedbackSchema, checkpointSchema, resourceSchema, actionSchema, ENGINE_VERSION, checkpointCommandSchema, restoreCommandSchema, historyCommandSchema, forkCommandSchema, branchRecordSchema } from './protocol.ts';
 import type { Command, DocumentState, DocumentRevision } from './protocol.ts';
 import { reduce } from './reduce.ts';
 import { fail, validateDocument } from './model.ts';
 import { hashScope, hashJson } from './hash.ts';
 import { checkpointRecordSchema } from './checkpoints.ts';
 import type { HydratedCheckpoint } from './checkpoints.ts';
-import { restorePreviewSchema, planRestore, applyRestore } from './restore.ts';
+import { restorePreviewSchema, planRestore, applyRestore, currentScopeHash } from './restore.ts';
 import { captureDependencies, dependencyHash, registerDependency } from './dependencies.ts';
 import type { Resource, Action, Json, InteractionSnapshot } from './protocol.ts';
 import { validateKitManifest } from '../kit/resources.ts';
 import { canonicalType } from '../kit/catalog.ts';
 import { compatibleValue, constraintsFor } from '../kit/constraints.ts';
 import { captureIdentity, supportsCapture } from './checkpoints.ts';
+import { bindEditRevision, historyPlanSchema, projectHistory, forkRecord, forkRevision, selectHistoryTarget, planHistory, applyHistory, scopedEditEntries } from './branches.ts';
 const id = z.string().min(1);
 const common = {
   schemaVersion: z.literal(1), canvasId: id, documentId: id, sessionId: id,
   eventId: id, actorId: id, scopeId: id, branchId: id, baseRevision: id,
   revision: id, transactionId: id,
 };
+const lineageSchema = z.strictObject({ branch: branchRecordSchema, before: checkpointRecordSchema, beforeCursorId: id.nullable(), revisionPolicy: z.literal('fork-bound-v1').optional() });
 const variants = [
-  z.strictObject({ ...common, kind: z.literal('mutation'), payload: commandSchema }),
+  z.strictObject({ ...common, kind: z.literal('mutation'), payload: commandSchema, fork: branchRecordSchema.optional(), lineageVersion: z.literal(1).optional(), scopedEdits: z.array(z.strictObject({ scopeId: id, previousEntryId: id.nullable(), treeHash: z.string().regex(/^[a-f0-9]{64}$/) })).optional() }),
   z.strictObject({ ...common, kind: z.literal('feedback'), payload: feedbackSchema }),
   z.strictObject({ ...common, kind: z.literal('checkpoint'), payload: checkpointSchema }),
   z.strictObject({ ...common, kind: z.literal('resource'), payload: resourceSchema }),
@@ -28,7 +30,10 @@ const variants = [
   z.strictObject({ ...common, kind: z.literal('diagnostic'), payload: z.strictObject({ code: id, explanation: z.string() }) }),
   z.strictObject({ ...common, kind: z.literal('checkpoint.created'), originalIntent: checkpointCommandSchema, payload: checkpointRecordSchema }),
   z.strictObject({ ...common, kind: z.literal('restore.applied'), originalIntent: restoreCommandSchema,
-    payload: z.strictObject({ plan: restorePreviewSchema, sourceCheckpointId: id, previousEntryId: id.nullable() }) }),
+    payload: z.strictObject({ plan: restorePreviewSchema, sourceCheckpointId: id, previousEntryId: id.nullable(), lineage: lineageSchema.optional() }) }),
+  z.strictObject({ ...common, kind: z.literal('history.applied'), originalIntent: historyCommandSchema,
+    payload: lineageSchema.extend({ plan: historyPlanSchema, sourceCheckpointId: id, source: checkpointRecordSchema.nullable(), previousEntryId: id.nullable() }) }),
+  z.strictObject({ ...common, kind: z.literal('branch.forked'), originalIntent: forkCommandSchema, payload: branchRecordSchema }),
 ] as const;
 export const pendingEventSchema = z.discriminatedUnion('kind', variants);
 const sequence = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
@@ -41,6 +46,8 @@ export const eventEnvelopeSchema = z.discriminatedUnion('kind', [
   variants[5].extend({ seq: sequence }),
   variants[6].extend({ seq: sequence }),
   variants[7].extend({ seq: sequence }),
+  variants[8].extend({ seq: sequence }),
+  variants[9].extend({ seq: sequence }),
 ]);
 // Pending records omit the storage-assigned sequence; committed records require it.
 export type PendingEnvelope = z.infer<typeof pendingEventSchema>;
@@ -64,6 +71,15 @@ export function replay(initial: DocumentState, input: unknown[], throughSeq = 0,
   const events: EventEnvelope[] = [];
   const resources = new Map<string, Resource>(), actions = new Map<string, Action>(), seenCheckpoints = new Map<string, HydratedCheckpoint>(), scopedHeads = new Map<string, string>();
   const registered = new Map<string, Resource | Action>();
+  const states = new Map<string, DocumentState>([[initial.revision, initial]]);
+  const environment = (kit: unknown) => ({ resources: [...resources.values()], actions: [...actions.values()], kit: kit ? validateKitManifest(kit, 'retained') : null });
+  const validateCapture = (record: z.infer<typeof checkpointRecordSchema>, at: DocumentState) => {
+    const c = checkpoints.get(record.id);
+    if (!c || seenCheckpoints.has(record.id) || hashJson(c.checkpoint) !== hashJson(record) || record.documentId !== at.documentId || record.revision !== at.revision || record.branchId !== at.branchId || record.scopeId !== at.rootId || hashScope(at, at.rootId) !== record.treeHash) fail('identity', 'history before/source capture differs');
+    const deps = captureDependencies(at, at.rootId, environment(c.dependencies.kit), false, undefined, c.dependencies.schemaVersion);
+    if (dependencyHash(deps) !== record.dependencyHash) fail('hash', 'history capture dependencies differ');
+    seenCheckpoints.set(record.id, c);
+  };
   const captured = new Map<string, { revision: string; control: InteractionSnapshot['controls'][number] }>();
   const retainCompatibleCaptures = (next: DocumentState, restoring: boolean) => {
     for (const [id, saved] of captured) {
@@ -90,6 +106,14 @@ export function replay(initial: DocumentState, input: unknown[], throughSeq = 0,
       const c = event.payload;
       if (c.eventId !== event.eventId || c.actorId !== event.actorId || c.scopeId !== event.scopeId || c.branchId !== event.branchId || c.baseRevision !== event.baseRevision || c.transactionId !== event.transactionId) fail('identity', 'command/envelope mismatch');
       const next = reduce(state, c);
+      if ((event.scopedEdits || event.lineageVersion) && hashJson(event.scopedEdits ?? []) !== hashJson(scopedEditEntries(state, next, projectHistory(initial, events, checkpoints)))) fail('history', 'edit lineage differs');
+      if (event.fork) {
+        const projection = projectHistory(initial, events, checkpoints);
+        const source = [...projection.provenance.values()].at(-1)?.checkpointId ?? null;
+        if (!projection.needsFork || hashJson(event.fork) !== hashJson(forkRecord(state, event.eventId, source, 'Edit after restore'))) fail('branch', 'edit fork provenance differs');
+        next.branchId = event.fork.id;
+      }
+      if (event.lineageVersion) next.revision = bindEditRevision(next.revision, event.fork, event.scopedEdits);
       if (next.revision !== event.revision) fail('hash', 'derived revision differs');
       revisions.push({ id: next.revision, parentRevision: state.revision, branchId: next.branchId, sourceCheckpointId: null, treeHash: hashScope(next, next.rootId) });
       retainCompatibleCaptures(next, false); state = next;
@@ -100,10 +124,56 @@ export function replay(initial: DocumentState, input: unknown[], throughSeq = 0,
       const plan = planRestore(state, c, request, { resources: [...resources.values()], actions: [...actions.values()], kit: pinnedKit ? validateKitManifest(pinnedKit, 'retained') : null }, event.payload.plan.discardedState, event.payload.plan.dependencyResolution.schemaVersion);
       if (intent.planHash !== plan.planHash || hashJson(plan as unknown as Json) !== hashJson(event.payload.plan as unknown as Json)) fail('hash', 'restore plan differs');
       const next = applyRestore(state, c, plan);
+      if (event.payload.lineage) {
+        const meta = event.payload.lineage, projection = projectHistory(initial, events, checkpoints);
+        if (hashJson(meta.branch) !== hashJson(forkRecord(state, event.eventId, c.checkpoint.id, 'Restore')) || meta.beforeCursorId !== (projection.cursors.get(event.scopeId) ?? null)) fail('branch', 'restore fork/cursor differs');
+        validateCapture(meta.before, state); next.branchId = meta.branch.id;
+        if (meta.revisionPolicy === 'fork-bound-v1') next.revision = hashJson({ authoredRevision: next.revision, branch: meta.branch });
+      }
       if (event.revision !== next.revision) fail('hash', 'restore revision differs');
       revisions.push({ id: next.revision, parentRevision: state.revision, branchId: next.branchId, sourceCheckpointId: c.checkpoint.id, treeHash: hashScope(next, next.rootId) });
       retainCompatibleCaptures(next, true); rememberCapture(plan.interaction);
       scopedHeads.set(request.scopeId, event.eventId); state = next;
+    } else if (event.kind === 'branch.forked') {
+      const intent = event.originalIntent, b = event.payload;
+      if (event.scopeId !== state.rootId || event.transactionId !== event.eventId || intent.eventId !== event.eventId || intent.actorId !== event.actorId || intent.expectedRevision !== state.revision || intent.branchId !== b.id || intent.label !== b.label || b.parentBranchId !== state.branchId || b.forkRevision !== state.revision || b.sourceCheckpointId !== null || event.revision !== forkRevision(state, b)) fail('branch', 'explicit fork differs');
+      projectHistory(initial, [...events, event], checkpoints);
+      state = { ...state, branchId: b.id, revision: event.revision };
+      revisions.push({ id: state.revision, parentRevision: event.baseRevision, branchId: b.id, sourceCheckpointId: null, treeHash: hashScope(state, state.rootId) });
+    } else if (event.kind === 'history.applied') {
+      const intent = event.originalIntent, request = intent.request, p = event.payload, projection = projectHistory(initial, events, checkpoints);
+      if (request.eventId !== event.eventId || request.actorId !== event.actorId || request.scopeId !== event.scopeId || event.transactionId !== event.eventId || p.beforeCursorId !== (projection.cursors.get(event.scopeId) ?? null) || p.previousEntryId !== (scopedHeads.get(event.scopeId) ?? null)) fail('identity', 'history intent/provenance differs');
+      validateCapture(p.before, state);
+      let sourceId: string, cursorId: string | null;
+      if (request.direction === 'undo') {
+        const undo = projection.undos.get(request.scopeId);
+        if (!undo || request.targetId && request.targetId !== undo.eventId) fail('history', 'undo target differs');
+        const meta = undo.kind === 'history.applied' ? undo.payload : undo.kind === 'restore.applied' ? undo.payload.lineage : null;
+        if (!meta) fail('history', 'undo before-image unavailable');
+        sourceId = meta.before.id; cursorId = meta.beforeCursorId;
+      } else if (request.direction === 'branch') {
+        const branch = request.targetId ? projection.branches.get(request.targetId) : undefined, at = branch ? states.get(branch.tipRevision) : undefined;
+        if (!at || !p.source || p.source.revision !== at.revision) fail('branch', 'branch tip capture differs');
+        validateCapture(p.source, at); sourceId = p.source.id; cursorId = null;
+      } else {
+        const target = selectHistoryTarget(state, projection, request); cursorId = target.id;
+        if (target.synthetic) {
+          const at = states.get(target.revision); if (!at || !p.source) fail('history', 'retained edit source unavailable');
+          validateCapture(p.source, at); sourceId = p.source.id;
+        } else sourceId = target.checkpointId;
+      }
+      const source = seenCheckpoints.get(sourceId); if (!source || sourceId !== p.sourceCheckpointId || p.plan.cursorId !== cursorId) fail('identity', 'history source differs');
+      const pinned = p.plan.restore?.dependencyResolution.kit ?? null;
+      if (p.source && request.direction !== 'branch' && !(['back', 'forward', 'select'].includes(request.direction) && selectHistoryTarget(state, projection, request).synthetic)) fail('identity', 'unexpected embedded history source');
+      const restoreRequest = { eventId: request.eventId, actorId: request.actorId, checkpointId: source.checkpoint.id, scopeId: request.scopeId, expectedRevision: request.expectedRevision, expectedScopeHash: currentScopeHash(state, request.scopeId), statePolicy: request.statePolicy, insertion: request.insertion };
+      const restore = p.plan.restore ? planRestore(state, source, restoreRequest, environment(pinned), p.plan.restore.discardedState, p.plan.restore.dependencyResolution.schemaVersion) : undefined;
+      const plan = planHistory(state, source, request, cursorId, environment(pinned), restore);
+      if (intent.planHash !== plan.planHash || hashJson(plan as unknown as Json) !== hashJson(p.plan as unknown as Json) || hashJson(p.branch) !== hashJson(forkRecord(state, event.eventId, sourceId, 'Restore'))) fail('hash', 'history plan/branch differs');
+      const next = applyHistory(state, source, plan); next.branchId = p.branch.id;
+      if (next.revision !== event.revision) fail('hash', 'history revision differs');
+      revisions.push({ id: next.revision, parentRevision: state.revision, branchId: next.branchId, sourceCheckpointId: sourceId, treeHash: hashScope(next, next.rootId) });
+      retainCompatibleCaptures(next, true); rememberCapture(plan.restore?.interaction ?? null);
+      scopedHeads.set(event.scopeId, event.eventId); state = next;
     } else {
       if (event.revision !== state.revision) fail('revision', 'non-design event changed design revision');
       if (event.kind === 'resource') { registerDependency(registered, event.payload); resources.set(event.payload.resourceId, event.payload); }
@@ -122,6 +192,7 @@ export function replay(initial: DocumentState, input: unknown[], throughSeq = 0,
         rememberCapture(hydrated.interaction);
       }
     }
+    states.set(state.revision, state);
     seen.add(event.eventId); events.push(event); lastSeq = event.seq;
     observe?.(state, event);
   }

@@ -1,3 +1,5 @@
+import { HistoryPanel } from './history/panel.ts';
+import { selectionSchema } from './history/preview.ts';
 import { createBundledKitReader, captureKitResources } from './kit/resources.ts';
 import { CanvasEngine } from './engine/commit.ts';
 import { createDocument } from './engine/model.ts';
@@ -13,6 +15,7 @@ declare global { interface Window { flightdeckCanvas: typeof api; } }
 const native = window as unknown as { webkit: { messageHandlers: { canvas: { postMessage(value: string): Promise<string>; }; }; }; };
 let engine: CanvasEngine | undefined;
 let busy = false;
+let historyPanel: HistoryPanel | undefined;
 let readKit: ReturnType<typeof createBundledKitReader> | undefined;
 const frame = document.querySelector('iframe')!;
 const status = document.querySelector('#status')!;
@@ -24,6 +27,10 @@ const pending = new Map<number, { resolve: (value: unknown) => void; timer: Retu
 window.addEventListener('message', event => {
   if (event.source !== frame.contentWindow || event.origin !== 'null' || event.data?.channel !== 'canvas-preview-1' || event.data.nonce !== nonce) return;
   if (event.data.kind === 'loaded') { frameReady(); return; }
+  if (event.data.kind === 'selection.changed') {
+    const { channel: _, nonce: __, ...payload } = event.data; const selection = selectionSchema.safeParse(payload);
+    if (selection.success) historyPanel?.selection(selection.data); return;
+  }
   const task = pending.get(event.data.request);
   if (task) { clearTimeout(task.timer); pending.delete(event.data.request); task.resolve(event.data.result); }
 });
@@ -88,6 +95,8 @@ const api = {
           return result as RestorePreview['discardedState'];
         } });
       const rendered = await render();
+      historyPanel = new HistoryPanel(document.querySelector('#history')!, scope => ({ state: engine!.state, scopes: engine!.historyScopes, view: engine!.historyView(scope || engine!.state.rootId) }),
+        async command => JSON.parse(await api.apply(JSON.stringify(command))), previewCall);
       if (!engine.renderStatus.readOnly && engine.recoveredInteractions.length) {
         const recovered = await previewCall({ kind: 'restore-state', scopeId: engine.state.rootId, snapshots: engine.recoveredInteractions });
         if ((recovered as { error?: string })?.error) throw new Error(String((recovered as { error: string }).error));
@@ -101,19 +110,25 @@ const api = {
     try {
       const command = JSON.parse(json);
       const query = engineQuerySchema.safeParse(command);
-      if (query.success && query.data.kind === 'checkpoint.list') return JSON.stringify({ checkpoints: checkpointSummaries(), revision: engine.state.revision, lastSeq: engine.lastSeq });
+      if (query.success && query.data.kind === 'history.list') return JSON.stringify({ ...engine.historyView(query.data.scopeId), lastSeq: engine.lastSeq });
+      if (query.success && query.data.kind === 'history.preview') {
+        const plan = await engine.previewHistory(query.data.request);
+        return JSON.stringify({ plan, comparison: engine.historyComparison(plan.planHash), revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq });
+      }
+      if (query.success && query.data.kind === 'checkpoint.list') return JSON.stringify({ checkpoints: checkpointSummaries(), revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq });
       if (query.success && query.data.kind === 'checkpoint.inspect') {
-        return JSON.stringify({ ...await engine.inspectCheckpoint(query.data.checkpointId), revision: engine.state.revision, lastSeq: engine.lastSeq });
+        return JSON.stringify({ ...await engine.inspectCheckpoint(query.data.checkpointId), revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq });
       }
       if (query.success && query.data.kind === 'restore.preview') {
         const plan = await engine.previewRestore(query.data.request);
-        return JSON.stringify({ plan, revision: engine.state.revision, lastSeq: engine.lastSeq });
+        return JSON.stringify({ plan, revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq });
       }
-      if (query.success && query.data.kind === 'scope.inspect') return JSON.stringify({ scopeId: query.data.scopeId, scopeHash: currentScopeHash(engine.state, query.data.scopeId), revision: engine.state.revision, lastSeq: engine.lastSeq });
+      if (query.success && query.data.kind === 'scope.inspect') return JSON.stringify({ scopeId: query.data.scopeId, scopeHash: currentScopeHash(engine.state, query.data.scopeId), revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq });
       const ack = await engine.submit(command);
       // Rendering follows durable acceptance. A renderer refusal retains its last-good DOM.
       const rendered = await render();
-      return JSON.stringify({ ...ack, revision: engine.state.revision, rendered });
+      historyPanel?.refresh();
+      return JSON.stringify({ ...ack, revision: engine.state.revision, branchId: engine.state.branchId, rendered });
     } catch (error) {
       const refusal = error as { code?: string; message?: string; };
       status.textContent = `Refused: ${refusal.message ?? String(error)}`;

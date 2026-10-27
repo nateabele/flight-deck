@@ -23,7 +23,7 @@ export const metadataCommandSchema = z.discriminatedUnion('kind', [
 ]);
 export type MetadataCommand = z.infer<typeof metadataCommandSchema>;
 export function originalCommand(event: z.infer<typeof eventEnvelopeSchema> | z.infer<typeof pendingEventSchema>): Json {
-    if (event.kind === 'checkpoint.created' || event.kind === 'restore.applied') return event.originalIntent;
+    if (event.kind === 'checkpoint.created' || event.kind === 'restore.applied' || event.kind === 'history.applied' || event.kind === 'branch.forked') return event.originalIntent;
     if (event.kind === 'mutation')
         return event.payload;
     const { eventId, actorId, scopeId, transactionId, kind, payload } = event;
@@ -55,9 +55,9 @@ export async function recoverCanvas(host: CanvasHost, canvasId: string, lease: E
             fail('hash', 'snapshot state/genesis differs');
         let revision = initial.revision;
         for (const event of events) {
-            if (event.canvasId !== canvasId || event.sessionId !== sessionId || event.documentId !== initial.documentId || event.baseRevision !== revision || event.branchId !== initial.branchId)
+            if (event.canvasId !== canvasId || event.sessionId !== sessionId || event.documentId !== initial.documentId || event.baseRevision !== revision)
                 fail('identity', 'snapshot event identity/ancestry differs');
-            if (event.kind !== 'mutation' && event.kind !== 'restore.applied' && event.revision !== revision)
+            if (event.kind !== 'mutation' && event.kind !== 'restore.applied' && event.kind !== 'history.applied' && event.kind !== 'branch.forked' && event.revision !== revision)
                 fail('revision', 'snapshot metadata changed revision');
             revision = event.revision;
         }
@@ -88,9 +88,12 @@ export async function recoverCanvas(host: CanvasHost, canvasId: string, lease: E
         if (hashBytes(bytes) !== event.payload.blobHash || bytes.length !== event.payload.byteLength) fail('hash', 'registered resource blob differs');
     }
     const checkpoints = new Map<string, HydratedCheckpoint>();
-    for (const event of allEvents) if (event.kind === 'checkpoint.created') {
-        if (checkpoints.has(event.payload.id)) fail('identity', 'duplicate checkpoint ID');
-        checkpoints.set(event.payload.id, await loadCheckpoint(event.payload, hash => host.getBlob(canvasId, hash)));
+    for (const event of allEvents) {
+      const records = event.kind === 'checkpoint.created' ? [event.payload] : event.kind === 'history.applied' ? [event.payload.before, ...(event.payload.source ? [event.payload.source] : [])] : event.kind === 'restore.applied' && event.payload.lineage ? [event.payload.lineage.before] : [];
+      for (const record of records) {
+        if (checkpoints.has(record.id)) fail('identity', 'duplicate checkpoint ID');
+        checkpoints.set(record.id, await loadCheckpoint(record, hash => host.getBlob(canvasId, hash)));
+      }
     }
     // Materialized state is a cache, not a way around semantic/Merkle validation.
     // Replaying retained records also checks restore intent and source provenance.

@@ -99,8 +99,8 @@ flightdeck run --on m3 --screen -- ./scripts/test-canvas-webkit.sh
 Browser regressions run headlessly in installed Chrome; the WebKit harness runs on the
 paired dedicated test Mac. It compiles the production native host files and never launches
 another Flight Deck app. Its private WebKit termination selector exists only in the test
-harness. The kit comparison evidence records geometry and raster coverage separately. History
-navigation UI, delivery, and project adapters remain their approved later tasks.
+harness. The kit comparison evidence records geometry and raster coverage separately.
+Delivery and project adapters remain their approved later tasks.
 
 The canonical skill is `Resources/CanvasSkill`, packaged separately from the unconditional
 `ClaudePlugin/skills` source. Release delivers it to the stable writable
@@ -196,7 +196,8 @@ original intent separately from the derived plan, source checkpoint, scoped prev
 state policy and reset report. Later checkpoints and revisions remain addressable. Original
 command fingerprints survive both full journal and snapshot recovery; known retries cross native
 permission/lease checks and return the original acknowledgment before stale/preview/CAS checks.
-No deliveries or control actions are executed by restore/replay. Navigation/fork UI remains Task6.
+No deliveries or control actions are executed by restore/replay. The mounted History panel
+and the semantic commands below add navigation/fork/undo without Swift branch semantics.
 Catch-up rendering starts at the preview's actual applied revision and follows committed
 transitions with their recorded restore policies. An unseen ack-lost restore applies its policy;
 an already-rendered retry does not replay captured values or overwrite newer local typing.
@@ -220,11 +221,14 @@ outside labels cannot be left pointing at removed descendants. Historical v1 rec
 their original hashes and replay semantics; they are not silently rewritten as new captures.
 Missing retained bytes refuse recovery/restore explicitly; available historical bytes with
 unavailable implementations stay read-only/exportable until an explicit migration exists.
-Ordinary edits do not enumerate checkpoint trees or repeat their blob-reference lists; periodic
-snapshots retain the complete reference closure. No history pruning is enabled.
+Ordinary edits retain existing content-addressed bytes without repeating their blob-reference
+lists; periodic snapshots retain the complete reference closure. The TS history projection
+rebuilds metadata from retained records; its large-history cost remains a Task11 measurement.
+No history pruning is enabled.
 
-Task5 assets use kit1.2.0 (privacy/dependency declarations), renderer2.2.5 (capture/restore clock
-and state integration, receipt-time stale catch-up prefix removal), and engine implementation `canvas-engine-1+checkpoints-1.0.5`. Profile v2
+Current Task6 assets use kit1.2.0, renderer2.3.3 (the shared element channel and inert
+comparison DOM, retaining Task5 receipt-time prefix trimming), and engine implementation
+`canvas-engine-1+history-1.0.3`. Task5 renderer2.2.5 / checkpoints1.0.5 remain frozen historical pins. Profile v2
 and CSS bytes remain unchanged. All previous ledger entries remain frozen. These are
 implementation changes, not fresh native fidelity captures; Task4's evidence keeps its original
 version labels.
@@ -257,3 +261,38 @@ retained blobs for read/export, while incompatible implementation versions remai
 Fresh geometry and focused slider raster evidence are under `kit-evidence/review-r1`;
 the original 1.0.0 raster archive is historical and stale for current CSS. Current-OS
 visible raster/focus remains the Task11 gate.
+
+
+## Scope history UI and CLI
+
+Open a canvas to use the persistent History panel. Scope selection includes retained deleted
+nodes. Pick scope highlights the exact stable preview element and reports its rendered revision;
+IME/refusal may leave that behind the authored head. Checkpoint labels show containment groups,
+while Back/Forward follows the separate scoped logical graph. Edits from historic state become
+retained forward choices even without another named checkpoint. At forks, choose a forward
+lineage explicitly. The branch picker keeps original tips accessible for selective comparison.
+
+Checkpoint selection, Back/Forward, Undo restore and Compare branch tip prepare read-only
+Before/After views. The live DOM remains mounted, including private dirty values and caret.
+Leave comparison restores that view without writes. Only Apply comparison commits a subtree
+restore. Concrete conflicts, dependency versions, incompatible state resets and mixed source
+provenance are visible. A stale/expired comparison requires refresh, review and a separate Apply.
+A deleted root requires explicit existing parent/anchor selection; implicit ancestor resurrection
+is unavailable. Undo can reverse that resurrection without reverting newer siblings.
+
+The [checkpoint/history recipes](../Resources/CanvasSkill/references/checkpoints.md) document
+complete CLI JSON for `history.list`, `history.preview`, `history.apply` and `branch.fork` through
+`flightdeck canvas apply`. Preview directions are `back`, `forward`, `select`, `undo`, and `branch`.
+The latter adopts only the selected scope from an explicit retained branch tip; it does not merge.
+Mutation replies report the resulting `branchId`; use it for subsequent ordinary edits. All
+semantic calls retain the native apply permission/owner/lease/budget checks. Disabled raw
+read/export access stays independent of the semantic engine.
+
+Each restore appends one durable event and forks; the first edit after restore forks again.
+Original branch tips and immutable ancestor manifests remain addressable. Merkle before/source
+captures, branch provenance and logical pointers are opaque native records. Recovery verifies them
+against the journal, snapshots, original-intent index and exact pinned dependencies. Interrupted
+appends publish nothing; uncertain acknowledgments reload before planning a retry. Recovery and
+navigation invoke no control actions/deliveries. Plan caches are bounded to 64 history and 64
+legacy restore comparisons, with no automatic durable history pruning. Large-history projection
+and recovery budgets remain Task11 measurements; these tests are correctness evidence.

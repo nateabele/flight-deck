@@ -11,8 +11,9 @@ normal discovery and requested preview work need no additional approval.
 Read [commands](references/commands.md) for the current create/open/status/read/apply/stream/export
 recipes. Read [kit recipes](references/kit.md) when authoring Apple-style controls.
 Read [checkpoints and restore](references/checkpoints.md) for immutable scoped captures and
-previewed subtree restores through `canvas apply`. History navigation UI, fork/back/forward,
-comments/delivery and project adapters are not implemented.
+previewed subtree restores, Back/Forward, fork and selective branch adoption through the
+mounted History panel or `canvas apply`. Comments/delivery and project adapters are not
+implemented.
 
 No Node server is needed. Native registration binds the canvas to the originating tab and
 issues the writer lease internally. Never supply an engine instance/generation as a producer

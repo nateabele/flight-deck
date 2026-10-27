@@ -77,9 +77,21 @@ export const restoreRequestSchema = z.strictObject({ eventId: id, actorId: id, c
 export type RestoreRequest = z.infer<typeof restoreRequestSchema>;
 export const restoreCommandSchema = z.strictObject({ kind: z.literal('restore.apply'), request: restoreRequestSchema, planHash: hash });
 export type RestoreCommand = z.infer<typeof restoreCommandSchema>;
-export const engineCommandSchema = z.union([commandSchema, checkpointCommandSchema, restoreCommandSchema]);
+export const historyRequestSchema = z.strictObject({ eventId: id, actorId: id, scopeId: id,
+  direction: z.enum(['back', 'forward', 'select', 'undo', 'branch']), targetId: id.nullable(),
+  expectedRevision: id, statePolicy: statePolicySchema, insertion: restoreRequestSchema.shape.insertion });
+export type HistoryRequest = z.infer<typeof historyRequestSchema>;
+export const historyCommandSchema = z.strictObject({ kind: z.literal('history.apply'), request: historyRequestSchema, planHash: hash });
+export const forkCommandSchema = z.strictObject({ kind: z.literal('branch.fork'), eventId: id, actorId: id,
+  branchId: id, label: z.string().max(200), expectedRevision: id });
+export const branchRecordSchema = z.strictObject({ id, parentBranchId: id, forkRevision: id,
+  sourceCheckpointId: id.nullable(), label: z.string() });
+export type BranchRecord = z.infer<typeof branchRecordSchema>;
+export const engineCommandSchema = z.union([commandSchema, checkpointCommandSchema, restoreCommandSchema, historyCommandSchema, forkCommandSchema]);
 export type EngineCommand = z.infer<typeof engineCommandSchema>;
 export const engineQuerySchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('history.list'), scopeId: id }),
+  z.strictObject({ kind: z.literal('history.preview'), request: historyRequestSchema }),
   z.strictObject({ kind: z.literal('checkpoint.list') }),
   z.strictObject({ kind: z.literal('checkpoint.inspect'), checkpointId: id }),
   z.strictObject({ kind: z.literal('scope.inspect'), scopeId: id }),

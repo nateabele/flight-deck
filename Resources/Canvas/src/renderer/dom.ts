@@ -17,6 +17,7 @@ export class DOMRenderer {
   private pending?: { state: DocumentState; presentation?: RestorePresentation | null; };
   private appliedState?: DocumentState;
   get appliedRevision() { return this.appliedState?.revision ?? null; }
+  resolveElement(nodeId: string) { return this.entries.get(nodeId)?.element; }
   readonly resets: Reset[] = [];
   onInteraction?: (event: Interaction) => void;
   constructor(readonly container: HTMLElement) { }

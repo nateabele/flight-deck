@@ -2694,3 +2694,22 @@ before commit and captures only fully applied revision-bound supported scalar st
 recover explicitly captured compatible values without resurrecting state deleted in between.
 All transitive blob hashes cross native append for export indexing; Swift still owns authority
 and opaque bytes only. Historical implementation mismatches are explicit read-only states.
+
+
+`engine/branches.ts` projects scoped logical cursors independently of checkpoint containment
+and chronological restore provenance. Restores/edits from history fork while retaining original
+branch tips. `history.applied` and `branch.forked` retain stable original intent like checkpoints;
+embedded Merkle before-images make restores undoable, including deleting a resurrected scope.
+A retained edit becomes an explicit forward choice before another named checkpoint. Branch-tip
+adoption stores its capture only on explicit Apply, using the same dependency/identity/placement rules.
+Recovery replays branch transitions and validates before/source snapshots, logical edit links,
+original requests and the materialized state; Swift remains an opaque authority/storage boundary.
+
+`history/panel.ts` lives in the trusted mounted shell with its own CSS. Before/After uses inert
+comparison DOM inside the opaque preview while the live keyed renderer stays mounted with its
+private dirty state. Only Apply enters the native commit route. `history/preview.ts` provides one
+stable element/bounds/selection channel for history and later annotations, bound to the exact
+frame, opaque origin and mount nonce. Selection stamps the actual applied revision and uses
+frame-local CSS rectangles. Comparison revisions never replace the committed renderer cursor;
+receipt-time prefix trimming and ordered IME catch-up retain their existing behavior. History
+and legacy restore caches each retain at most 64 plans; expired tokens require fresh comparison.

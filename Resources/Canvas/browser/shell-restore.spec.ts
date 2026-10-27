@@ -26,7 +26,7 @@ for (const statePolicy of ['preserve-compatible', 'restore-captured'] as const) 
     await apply(page, { kind: 'checkpoint.create', eventId: 'cp', actorId: 'a', checkpointId: 'C1', scopeId: 'sidebar', expectedRevision: c1.revision, label: 'C1', parentCheckpointId: null, capture: statePolicy === 'restore-captured' ? 'supported' : null });
     const edit = async (id: string, value: string) => {
       const info = await apply(page, { kind: 'scope.inspect', scopeId: 'sidebar' });
-      return apply(page, { eventId: id, actorId: 'a', transactionId: id, branchId: 'main', baseRevision: info.revision, scopeId: 'sidebar', operations: [{ op: 'setProps', nodeId: 'search', set: { value }, unset: [] }] });
+      return apply(page, { eventId: id, actorId: 'a', transactionId: id, branchId: info.branchId, baseRevision: info.revision, scopeId: 'sidebar', operations: [{ op: 'setProps', nodeId: 'search', set: { value }, unset: [] }] });
     };
     await edit('C2', 'C2 default'); await input.fill('unsent current');
     await input.evaluate((e: HTMLInputElement) => e.setSelectionRange(2, 6, 'backward'));
@@ -72,7 +72,7 @@ test('production catch-up drains multiple committed updates after IME ends', asy
   await input.evaluate(e => e.dispatchEvent(new CompositionEvent('compositionstart')));
   for (const value of ['first committed', 'latest committed']) {
     const info = await apply(page, { kind: 'scope.inspect', scopeId: 'root' });
-    const ack = await apply(page, { eventId: value, actorId: 'a', transactionId: value, branchId: 'main', baseRevision: info.revision, scopeId: 'root', operations: [{ op: 'setProps', nodeId: 'search', set: { value }, unset: [] }] });
+    const ack = await apply(page, { eventId: value, actorId: 'a', transactionId: value, branchId: info.branchId, baseRevision: info.revision, scopeId: 'root', operations: [{ op: 'setProps', nodeId: 'search', set: { value }, unset: [] }] });
     expect(ack.rendered.deferred).toBe(true); await expect(input).toHaveValue('composing');
   }
   await input.evaluate(e => e.dispatchEvent(new CompositionEvent('compositionend')));
@@ -89,7 +89,7 @@ test('R4 production shell stale batch preserves typing after composition drains'
   let command: unknown;
   for (const value of ['first committed', 'latest committed']) {
     const info = await apply(page, { kind: 'scope.inspect', scopeId: 'root' });
-    command = { eventId: value, actorId: 'a', transactionId: value, branchId: 'main', baseRevision: info.revision, scopeId: 'root', operations: [{ op: 'setProps', nodeId: 'search', set: { value }, unset: [] }] };
+    command = { eventId: value, actorId: 'a', transactionId: value, branchId: info.branchId, baseRevision: info.revision, scopeId: 'root', operations: [{ op: 'setProps', nodeId: 'search', set: { value }, unset: [] }] };
     expect((await apply(page, command)).rendered.deferred).toBe(true);
   }
   // Production posts the revision reply before this later listener completes IME.

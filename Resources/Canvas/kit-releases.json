@@ -116,6 +116,38 @@
     "builtin.engine@canvas-engine-1+checkpoints-1.0.5": {
       "blobHash": "ba566ccd52a55b98cf3f047577418a1279102d1ecf10a8ddb89fdbd880df063c",
       "dependencyHash": "370ac1873c6a29657410cabdc6f91764000acceaf3293b876e4924b8be842750"
+    },
+    "builtin.renderer@canvas-renderer-2.3.0": {
+      "blobHash": "7d1b19e29dd5790644d8b39e6be769d3b3f28c690dba5e7c6e37994cb692d8e7",
+      "dependencyHash": "67905912c9bbbf6ef0c9592c6d6efedd12d9b2172e820a08bf56e7f64002e118"
+    },
+    "builtin.engine@canvas-engine-1+history-1.0.0": {
+      "blobHash": "16d12579e4c26ab373ecdc40bd2f0743258383e3d9bdb9ed94af8619ee8f7462",
+      "dependencyHash": "c711646f478339d915eb48ed6aed92c224e628427a7d98922b466f7b596e6303"
+    },
+    "builtin.renderer@canvas-renderer-2.3.1": {
+      "blobHash": "9ac4c574669cadeee772bbda66e7deb3883b4e1f224a381cd4cee8e676cf6eec",
+      "dependencyHash": "b2468b6687180ef0900187958cc21c4b8fbbcc50db66a56a72c42d0b2775cbfc"
+    },
+    "builtin.engine@canvas-engine-1+history-1.0.1": {
+      "blobHash": "6da6c81c75674b725480a3bd2e2c0c6b49d2803f95ea8f5b7f046005886fc124",
+      "dependencyHash": "e9437fcac8bd1c08fd34f2f825f0bd83751abdbf11139072b36fd7bf1bc230d8"
+    },
+    "builtin.renderer@canvas-renderer-2.3.2": {
+      "blobHash": "0d71affbec3ffa45636002960f479f98f727f2bea52412ed8ac3b5c1319d13df",
+      "dependencyHash": "6e25a9df9f5ebde4ef519f4b112525d7082899abafeebca1ed4facb147324c53"
+    },
+    "builtin.engine@canvas-engine-1+history-1.0.2": {
+      "blobHash": "ef23c518e86de7c3149eedaf1198d7e2e60cd966fd5f424020539e40a82f80a5",
+      "dependencyHash": "8c17e34e9ebe15df313b162c5998b9fb759ed0fc89e36505c6c059302d07fc2f"
+    },
+    "builtin.renderer@canvas-renderer-2.3.3": {
+      "blobHash": "bb71c81363e01809c1eb162d74340552607a7e931be76c19197a0219f6c3f09f",
+      "dependencyHash": "51043c3391ed78739d3bfd775f5f2bdbbabffdc2f8d8e70ae933cc6eff762f08"
+    },
+    "builtin.engine@canvas-engine-1+history-1.0.3": {
+      "blobHash": "968dcf50533d68c4cb8f36e7fbd4f579c822cbabfa45d9587dbfad232059281f",
+      "dependencyHash": "d33d61eec87756a4e18ab215d7d7b0acde718006ada3cc7ca3f358a8e5ed45dd"
     }
   }
 }

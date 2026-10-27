@@ -6,7 +6,9 @@
 > skill delivery and Task4 Apple-style kit are implemented, including explicit OS profiles,
 > native reference evidence and immutable resource-byte hooks. Task5 adds immutable hierarchical
 > checkpoints, dependency comparison and previewed subtree restore through `canvas apply`.
-> History navigation/fork UI remains Task6. Current assets use kit1.2 / renderer2.2 / v2 profiles.
+> Task6 adds the mounted scope/history panel, read-only comparison/Apply, Back/Forward,
+> undoable restores, retained branch tips and selective branch adoption through the same
+> opaque CLI route. Current assets use kit1.2 / renderer2.3.3 / v2 profiles.
 
 > **Native cross-tab peer messaging (2026-10-23 UTC).** The bundled native helper,
 > app-owned inbox routing, and `flightdeck peer list|send|receive|mcp` connect agent

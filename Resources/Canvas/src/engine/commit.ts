@@ -1,9 +1,10 @@
-import { engineCommandSchema, commitAckSchema, ENGINE_VERSION } from './protocol.ts';
-import type { CanvasHost, EngineLease, EngineCommand, DocumentState, CommitAck, Json, RecoveryBundle, RestoreRequest, InteractionSnapshot, Resource, Action } from './protocol.ts';
+import { engineCommandSchema, commitAckSchema, ENGINE_VERSION, historyRequestSchema } from './protocol.ts';
+import type { CanvasHost, EngineLease, EngineCommand, DocumentState, CommitAck, Json, RecoveryBundle, RestoreRequest, InteractionSnapshot, Resource, Action, HistoryRequest } from './protocol.ts';
 import { prepareMutation, pendingEventSchema, replay } from './events.ts';
 import type { PendingEnvelope, EventEnvelope } from './events.ts';
+import { reduce } from './reduce.ts';
 import { fail } from './model.ts';
-import { hashJson } from './hash.ts';
+import { hashJson, hashScope } from './hash.ts';
 import { recoverCanvas, metadataCommandSchema, originalCommand } from './recovery.ts';
 import type { EngineSnapshot, MetadataCommand, RequestRecord } from './recovery.ts';
 import { hashBytes } from '../host/storage.ts';
@@ -13,6 +14,8 @@ import { captureDependencies, compareDependencies, registerDependency, inherited
 import type { DependencyEnvironment } from './dependencies.ts';
 import { planRestore, applyRestore, sealRestorePlan } from './restore.ts';
 import type { RestorePreview } from './restore.ts';
+import { bindEditRevision, projectHistory, historyView, selectHistoryTarget, forkRecord, forkRevision, planHistory, applyHistory, scopedEditEntries } from './branches.ts';
+import type { HistoryPlan } from './branches.ts';
 import { captureKitResources, validateKitManifest } from '../kit/resources.ts';
 
 export type EngineOptions = {
@@ -22,13 +25,15 @@ export type EngineOptions = {
   preflight?: (state: DocumentState) => void;
   previewInteraction?: (revision: string, state: DocumentState, scopeId: string, interaction: InteractionSnapshot | null) => Promise<RestorePreview['discardedState']>;
 };
-type Prepared = { event: PendingEnvelope; blobs?: BlobWrite[]; checkpoint?: HydratedCheckpoint; };
+type Prepared = { event: PendingEnvelope; blobs?: BlobWrite[]; checkpoint?: HydratedCheckpoint; checkpoints?: HydratedCheckpoint[]; };
 export class CanvasEngine {
   private current!: EngineSnapshot;
   private requestIndex = new Map<string, RequestRecord>();
   private eventIndex = new Map<string, EventEnvelope>();
   private checkpointIndex = new Map<string, HydratedCheckpoint>();
+  private historyPreviews = new Map<string, { plan: HistoryPlan; source: HydratedCheckpoint; blobs: BlobWrite[] }>();
   private previews = new Map<string, RestorePreview>();
+  private uncertainAppend = false;
   private readOnlyReasons: string[] = [];
   private recoveredCaptures: InteractionSnapshot[] = [];
   private queue: Promise<unknown> = Promise.resolve();
@@ -44,19 +49,22 @@ export class CanvasEngine {
   get lastSeq(): number { return this.current.throughSeq; }
   get renderStatus() { return { readOnly: this.readOnlyReasons.length > 0, reasons: [...this.readOnlyReasons] }; }
   get recoveredInteractions() { return structuredClone(this.recoveredCaptures); }
-  get checkpoints() { return structuredClone([...this.checkpointIndex.values()].map(c => c.checkpoint)); }
-  get history() { return this.current.events.flatMap(e => e.kind === 'restore.applied' ? [{ id: e.eventId, scopeId: e.scopeId, previousEntryId: e.payload.previousEntryId, sourceCheckpointId: e.payload.sourceCheckpointId, resultingRevision: e.revision }] : []); }
+  get checkpoints() { return structuredClone(this.current.events.flatMap(e => e.kind === 'checkpoint.created' ? [e.payload] : [])); }
+  get history() { return this.current.events.flatMap(e => e.kind === 'restore.applied' || e.kind === 'history.applied' ? [{ id: e.eventId, scopeId: e.scopeId, previousEntryId: e.payload.previousEntryId, sourceCheckpointId: e.payload.sourceCheckpointId, resultingRevision: e.revision }] : []); }
   private serialize<T>(work: () => Promise<T>): Promise<T> { const next = this.queue.then(work); this.queue = next.catch(() => {}); return next; }
   private async reload(bundle?: RecoveryBundle) {
     const next = await recoverCanvas(this.host, this.canvasId, this.options.lease, this.options.initial, this.options.sessionId, bundle);
     const checkpoints = new Map<string, HydratedCheckpoint>();
-    for (const e of next.events) if (e.kind === 'checkpoint.created') checkpoints.set(e.payload.id, await loadCheckpoint(e.payload, hash => this.host.getBlob(this.canvasId, hash)));
-    const pinned = [...next.events].reverse().find(e => e.kind === 'checkpoint.created' || e.kind === 'restore.applied');
-    const kit = pinned?.kind === 'checkpoint.created' ? checkpoints.get(pinned.payload.id)!.dependencies.kit : pinned?.kind === 'restore.applied' ? pinned.payload.plan.dependencyResolution.kit : null;
+    for (const e of next.events) {
+      const records = e.kind === 'checkpoint.created' ? [e.payload] : e.kind === 'history.applied' ? [e.payload.before, ...(e.payload.source ? [e.payload.source] : [])] : e.kind === 'restore.applied' && e.payload.lineage ? [e.payload.lineage.before] : [];
+      for (const record of records) checkpoints.set(record.id, await loadCheckpoint(record, hash => this.host.getBlob(this.canvasId, hash)));
+    }
+    const pinned = [...next.events].reverse().find(e => e.kind === 'checkpoint.created' || e.kind === 'restore.applied' || e.kind === 'history.applied');
+    const kit = pinned?.kind === 'checkpoint.created' ? checkpoints.get(pinned.payload.id)!.dependencies.kit : pinned?.kind === 'restore.applied' ? pinned.payload.plan.dependencyResolution.kit : pinned?.kind === 'history.applied' ? checkpoints.get(pinned.payload.before.id)!.dependencies.kit : null;
     const readOnlyReasons = kit ? compareDependencies({ resources: [], actions: [], kit, nodeReferences: [] }, await this.dependencies(next.events), next.state, new Set()).map(c => c.explanation) : [];
     const captures = replay(this.options.initial, next.events, 0, { canvasId: this.canvasId, sessionId: this.options.sessionId }, checkpoints).capturedInteractions;
     this.current = next; this.checkpointIndex = checkpoints; this.readOnlyReasons = readOnlyReasons; this.recoveredCaptures = captures;
-    this.requestIndex = new Map(next.requests.map(r => [r.requestId, r])); this.eventIndex = new Map(next.events.map(e => [e.eventId, e])); this.previews.clear();
+    this.requestIndex = new Map(next.requests.map(r => [r.requestId, r])); this.eventIndex = new Map(next.events.map(e => [e.eventId, e])); this.previews.clear(); this.historyPreviews.clear();
   }
   recover(bundle?: RecoveryBundle): Promise<void> { const copy = bundle ? structuredClone(bundle) : undefined; return this.serialize(() => this.reload(copy)); }
   private async dependencies(events = this.current.events): Promise<DependencyEnvironment> {
@@ -86,9 +94,72 @@ export class CanvasEngine {
       return structuredClone({ checkpoint: checkpoint.checkpoint, dependencies: checkpoint.dependencies, availability: { readOnly: reasons.length > 0, reasons } });
     });
   }
-  private async deriveRestore(c: HydratedCheckpoint, request: RestoreRequest): Promise<RestorePreview> {
+  private projection() { return projectHistory(this.options.initial, this.current.events, this.checkpointIndex); }
+  historyView(scopeId: string) { return structuredClone(historyView(this.current.state, this.projection(), scopeId)); }
+  get historyScopes() { return [...new Set([...Object.keys(this.current.state.nodes), ...[...this.checkpointIndex.values()].flatMap(c => Object.keys(c.nodes))])]; }
+  private async captureHistory(state: DocumentState, eventId: string, purpose: string) {
+    const environment = await this.dependencies();
+    const result = captureCheckpoint(state, state.rootId, { id: `history-${hashJson({ eventId, purpose })}`, label: `${purpose} ${eventId}`,
+      parentCheckpointId: null, seq: this.lastSeq + 1, dependencies: captureDependencies(state, state.rootId, environment), interaction: null });
+    const kit = environment.kit ? await captureKitResources(environment.kit, this.options.resourceReader!) : null;
+    return { ...result, blobs: [...result.blobs, ...(kit?.blobs.map(b => ({ hash: b.pin.blobHash, bytes: b.bytes })) ?? [])] };
+  }
+  private async historySource(request: HistoryRequest) {
+    const projection = this.projection();
+    if (request.expectedRevision !== this.current.state.revision) fail('stale', 'history revision changed; refresh comparison');
+    if (request.direction === 'undo') {
+      const event = projection.undos.get(request.scopeId);
+      if (!event || request.targetId && request.targetId !== event.eventId) fail('history', 'undo target is no longer current');
+      const meta = event.kind === 'history.applied' ? event.payload : event.kind === 'restore.applied' ? event.payload.lineage : null;
+      if (!meta) fail('history', 'undo before-image unavailable');
+      return { source: this.checkpointIndex.get(meta.before.id)!, cursorId: meta.beforeCursorId, blobs: [] as BlobWrite[], embedded: false };
+    }
+    if (request.direction === 'branch') {
+      const branch = request.targetId ? projection.branches.get(request.targetId) : undefined;
+      if (!branch) fail('branch', 'select an explicit retained branch');
+      let target: DocumentState | undefined;
+      if (this.options.initial.revision === branch.tipRevision) target = this.options.initial;
+      replay(this.options.initial, this.current.events, 0, { canvasId: this.canvasId, sessionId: this.options.sessionId }, this.checkpointIndex, state => { if (state.revision === branch.tipRevision) target = state; });
+      if (!target) fail('branch', 'retained branch tip is unavailable');
+      const captured = await this.captureHistory(target, request.eventId, 'Branch source');
+      return { source: captured.hydrated, cursorId: null, blobs: captured.blobs, embedded: true };
+    }
+    const selected = selectHistoryTarget(this.current.state, projection, request);
+    if (selected.synthetic) {
+      let target: DocumentState | undefined;
+      replay(this.options.initial, this.current.events, 0, { canvasId: this.canvasId, sessionId: this.options.sessionId }, this.checkpointIndex, state => { if (state.revision === selected.revision) target = state; });
+      if (!target) fail('history', 'retained edit revision unavailable');
+      const captured = await this.captureHistory(target, request.eventId, 'Edit source');
+      return { source: captured.hydrated, cursorId: selected.id, blobs: captured.blobs, embedded: true };
+    }
+    return { source: this.checkpointIndex.get(selected.checkpointId)!, cursorId: selected.id, blobs: [] as BlobWrite[], embedded: false };
+  }
+  private async deriveHistory(request: HistoryRequest) {
+    const selected = await this.historySource(request);
+    const restore = Object.hasOwn(selected.source.nodes, request.scopeId) ? await this.deriveRestore(selected.source, {
+      eventId: request.eventId, actorId: request.actorId, checkpointId: selected.source.checkpoint.id, scopeId: request.scopeId,
+      expectedRevision: request.expectedRevision, expectedScopeHash: Object.hasOwn(this.current.state.nodes, request.scopeId) ? hashScope(this.current.state, request.scopeId) : hashJson(null),
+      statePolicy: request.statePolicy, insertion: request.insertion }, selected.blobs) : undefined;
+    const plan = planHistory(this.current.state, selected.source, request, selected.cursorId, await this.dependencies(), restore);
+    if (!plan.conflicts.length) this.options.preflight?.(applyHistory(this.current.state, selected.source, plan));
+    return { ...selected, plan };
+  }
+  previewHistory(input: HistoryRequest): Promise<HistoryPlan> {
+    const request = historyRequestSchema.parse(structuredClone(input));
+    return this.serialize(async () => {
+      const selected = await this.deriveHistory(request);
+      this.historyPreviews.set(selected.plan.planHash, selected);
+      if (this.historyPreviews.size > 64) this.historyPreviews.delete(this.historyPreviews.keys().next().value!);
+      return structuredClone(selected.plan);
+    });
+  }
+  historyComparison(planHash: string) {
+    const selected = this.historyPreviews.get(planHash); if (!selected) fail('stale', 'comparison expired; refresh');
+    return { before: this.state, after: selected.plan.conflicts.length ? null : applyHistory(this.current.state, selected.source, selected.plan) };
+  }
+  private async deriveRestore(c: HydratedCheckpoint, request: RestoreRequest, ephemeral: BlobWrite[] = []): Promise<RestorePreview> {
     let plan = planRestore(this.current.state, c, request, await this.dependencies());
-    try { await loadCheckpoint(c.checkpoint, hash => this.host.getBlob(this.canvasId, hash)); }
+    try { const pending = new Map(ephemeral.map(b => [b.hash, b.bytes])); await loadCheckpoint(c.checkpoint, async hash => pending.get(hash) ?? await this.host.getBlob(this.canvasId, hash)); }
     catch (error) { plan.conflicts.push({ code: 'dependency', nodeIds: [], explanation: `missing/corrupt checkpoint resource: ${String(error)}; read-only/export or explicit migration required` }); }
     if (!plan.conflicts.length) {
       const candidate = applyRestore(this.current.state, c, plan);
@@ -104,7 +175,7 @@ export class CanvasEngine {
   }
   restorePresentation(eventId: string) {
     const event = this.eventIndex.get(eventId);
-    return event?.kind === 'restore.applied' ? structuredClone({ scopeId: event.scopeId, statePolicy: event.originalIntent.request.statePolicy, interaction: event.payload.plan.interaction }) : null;
+    return event?.kind === 'restore.applied' || event?.kind === 'history.applied' ? structuredClone({ scopeId: event.scopeId, statePolicy: event.originalIntent.request.statePolicy, interaction: event.kind === 'restore.applied' ? event.payload.plan.interaction : event.payload.plan.restore?.interaction ?? null }) : null;
   }
   presentationUpdates(appliedRevision: string | null) {
     if (appliedRevision === this.current.state.revision) return [];
@@ -113,14 +184,14 @@ export class CanvasEngine {
     // than replaying an ever-growing journal for every render. Replay is catch-up only.
     for (let index = this.current.events.length - 1; index >= 0; index--) {
       const event = this.current.events[index];
-      if (event.kind !== 'mutation' && event.kind !== 'restore.applied') continue;
+      if (event.kind !== 'mutation' && event.kind !== 'restore.applied' && event.kind !== 'history.applied' && event.kind !== 'branch.forked') continue;
       if (event.baseRevision === appliedRevision) return [{ state: this.state, presentation: this.restorePresentation(event.eventId) }];
       break;
     }
     const updates: { state: DocumentState; presentation: ReturnType<CanvasEngine['restorePresentation']> }[] = [];
     let found = appliedRevision === this.options.initial.revision;
     replay(this.options.initial, this.current.events, 0, { canvasId: this.canvasId, sessionId: this.options.sessionId }, this.checkpointIndex, (state, event) => {
-      if (event.kind !== 'mutation' && event.kind !== 'restore.applied') return;
+      if (event.kind !== 'mutation' && event.kind !== 'restore.applied' && event.kind !== 'history.applied' && event.kind !== 'branch.forked') return;
       if (found) updates.push({ state: structuredClone(state), presentation: this.restorePresentation(event.eventId) });
       if (state.revision === appliedRevision) found = true;
     });
@@ -130,10 +201,35 @@ export class CanvasEngine {
   async submit(input: EngineCommand): Promise<CommitAck> {
     const command = engineCommandSchema.parse(structuredClone(input));
     return this.serialize(() => this.commit(command, async () => {
-      if (!('kind' in command)) return { event: prepareMutation(this.current.state, command, { canvasId: this.canvasId, sessionId: this.options.sessionId }) };
+      if (!('kind' in command)) {
+        const event = prepareMutation(this.current.state, command, { canvasId: this.canvasId, sessionId: this.options.sessionId });
+        const projection = this.projection();
+        if (event.kind === 'mutation') { const edits = scopedEditEntries(this.current.state, reduce(this.current.state, command), projection); if (edits.length) event.scopedEdits = edits; }
+        if (event.kind === 'mutation' && projection.needsFork) event.fork = forkRecord(this.current.state, command.eventId, [...projection.provenance.values()].at(-1)?.checkpointId ?? null, 'Edit after restore');
+        if (event.kind === 'mutation' && (event.fork || event.scopedEdits)) { event.lineageVersion = 1; event.revision = bindEditRevision(event.revision, event.fork, event.scopedEdits); }
+        return { event };
+      }
       const state = this.current.state;
       const common = { schemaVersion: 1, canvasId: this.canvasId, sessionId: this.options.sessionId, documentId: state.documentId,
         branchId: state.branchId, baseRevision: state.revision, revision: state.revision };
+      if (command.kind === 'branch.fork') {
+        if (command.expectedRevision !== state.revision) fail('stale', 'fork revision changed');
+        if (this.projection().branches.has(command.branchId)) fail('branch', 'branch ID already retained');
+        const branch = { id: command.branchId, parentBranchId: state.branchId, forkRevision: state.revision, sourceCheckpointId: null, label: command.label };
+        return { event: pendingEventSchema.parse({ ...common, kind: 'branch.forked', eventId: command.eventId, actorId: command.actorId, scopeId: state.rootId, transactionId: command.eventId, revision: forkRevision(state, branch), originalIntent: command, payload: branch }) };
+      }
+      if (command.kind === 'history.apply') {
+        const cached = this.historyPreviews.get(command.planHash);
+        if (!cached || hashJson(cached.plan.request) !== hashJson(command.request)) fail('stale', 'comparison expired; refresh before Apply');
+        const selected = await this.deriveHistory(command.request);
+        if (selected.plan.conflicts.length) fail('restore-conflict', JSON.stringify(selected.plan.conflicts));
+        if (selected.plan.planHash !== command.planHash) fail('stale', 'history comparison changed; refresh before Apply');
+        const before = await this.captureHistory(state, command.request.eventId, 'Before restore'), next = applyHistory(state, selected.source, selected.plan);
+        const branch = forkRecord(state, command.request.eventId, selected.source.checkpoint.id, 'Restore');
+        return { event: pendingEventSchema.parse({ ...common, revision: next.revision, kind: 'history.applied', eventId: command.request.eventId, actorId: command.request.actorId, scopeId: command.request.scopeId, transactionId: command.request.eventId, originalIntent: command,
+          payload: { plan: selected.plan, sourceCheckpointId: selected.source.checkpoint.id, source: selected.embedded ? selected.source.checkpoint : null, branch, before: before.checkpoint, beforeCursorId: this.projection().cursors.get(command.request.scopeId) ?? null, previousEntryId: this.history.filter(h => h.scopeId === command.request.scopeId).at(-1)?.id ?? null } }),
+          checkpoints: [before.hydrated, ...(selected.embedded ? [selected.source] : [])], blobs: [...before.blobs, ...selected.blobs] };
+      }
       if (command.kind === 'checkpoint.create') {
         if (command.expectedRevision !== state.revision) fail('stale', 'checkpoint authored revision changed');
         if (this.checkpointIndex.has(command.checkpointId)) fail('identity', 'checkpoint ID already exists');
@@ -157,22 +253,25 @@ export class CanvasEngine {
           originalIntent: command, payload: prepared.checkpoint }), checkpoint: prepared.hydrated, blobs: [...prepared.blobs, ...(captured?.blobs.map(b => ({ hash: b.pin.blobHash, bytes: b.bytes })) ?? [])] };
       }
       const previous = this.previews.get(command.planHash);
-      if (!previous || hashJson(previous.request) !== hashJson(command.request)) fail('preview', 'preview this exact restore request before apply');
+      if (!previous || hashJson(previous.request) !== hashJson(command.request)) fail('stale', 'comparison expired or request differs; refresh before Apply');
       const c = this.checkpointIndex.get(command.request.checkpointId); if (!c) fail('identity', 'unknown checkpoint');
       const plan = await this.deriveRestore(c, command.request);
       if (plan.conflicts.length) fail('restore-conflict', JSON.stringify(plan.conflicts));
       if (plan.planHash !== command.planHash) fail('stale', 'restore plan changed; preview again');
       const next = applyRestore(state, c, plan);
-      return { event: pendingEventSchema.parse({ ...common, revision: next.revision, kind: 'restore.applied', eventId: command.request.eventId, actorId: command.request.actorId,
+      const before = await this.captureHistory(state, command.request.eventId, 'Before restore');
+      const lineage = { revisionPolicy: 'fork-bound-v1' as const, branch: forkRecord(state, command.request.eventId, c.checkpoint.id, 'Restore'), before: before.checkpoint, beforeCursorId: this.projection().cursors.get(command.request.scopeId) ?? null };
+      next.revision = hashJson({ authoredRevision: next.revision, branch: lineage.branch });
+      return { checkpoints: [before.hydrated], blobs: before.blobs, event: pendingEventSchema.parse({ ...common, revision: next.revision, kind: 'restore.applied', eventId: command.request.eventId, actorId: command.request.actorId,
         scopeId: command.request.scopeId, transactionId: command.request.eventId, originalIntent: command,
-        payload: { plan, sourceCheckpointId: c.checkpoint.id, previousEntryId: this.history.filter(h => h.scopeId === command.request.scopeId).at(-1)?.id ?? null } }) };
+        payload: { plan, lineage, sourceCheckpointId: c.checkpoint.id, previousEntryId: this.history.filter(h => h.scopeId === command.request.scopeId).at(-1)?.id ?? null } }) };
     }));
   }
   async submitEvent(input: PendingEnvelope): Promise<CommitAck> {
     const event = pendingEventSchema.parse(structuredClone(input));
     if (event.canvasId !== this.canvasId || event.sessionId !== this.options.sessionId || event.documentId !== this.options.initial.documentId) fail('identity', 'foreign event');
     if (event.kind === 'mutation') return this.submit(event.payload);
-    if (event.kind === 'checkpoint.created' || event.kind === 'restore.applied') return this.submit(event.originalIntent);
+    if (event.kind === 'checkpoint.created' || event.kind === 'restore.applied' || event.kind === 'history.applied' || event.kind === 'branch.forked') return this.submit(event.originalIntent);
     return this.submitMetadata(metadataCommandSchema.parse(originalCommand(event)));
   }
   async submitMetadata(input: MetadataCommand): Promise<CommitAck> {
@@ -192,7 +291,15 @@ export class CanvasEngine {
     }));
   }
   private async commit(command: EngineCommand | MetadataCommand, prepare: () => Promise<Prepared>): Promise<CommitAck> {
-    const requestId = 'kind' in command && command.kind === 'restore.apply' ? command.request.eventId : command.eventId;
+    // An append failure can mean a lost durable acknowledgment. Reload before any
+    // fresh planning/capture so the original retry reaches native dedup first.
+    if (this.uncertainAppend) {
+      const seq = this.lastSeq, previews = this.previews, historyPreviews = this.historyPreviews;
+      this.previews = new Map(); this.historyPreviews = new Map();
+      await this.reload(); this.uncertainAppend = false;
+      if (seq === this.lastSeq) { this.previews = previews; this.historyPreviews = historyPreviews; }
+    }
+    const requestId = 'kind' in command && (command.kind === 'restore.apply' || command.kind === 'history.apply') ? command.request.eventId : command.eventId;
     const requestHash = hashJson(command), known = this.requestIndex.get(requestId);
     if (known && known.requestHash !== requestHash) fail('duplicate', 'request ID reused');
     // Known retries bypass stale planning/capture but still cross native authorization.
@@ -200,13 +307,15 @@ export class CanvasEngine {
     const prepared = known ? undefined : await prepare(), event = prepared?.event;
     let snapshot = null, candidate: EngineSnapshot | undefined, committedEvent: EventEnvelope | undefined, requestRecord: RequestRecord | undefined;
     const checkpoints = new Map(this.checkpointIndex); if (prepared?.checkpoint) checkpoints.set(prepared.checkpoint.checkpoint.id, prepared.checkpoint);
+    for (const c of prepared?.checkpoints ?? []) checkpoints.set(c.checkpoint.id, c);
     let blobRefs = prepared?.checkpoint ? checkpointBlobRefs(prepared.checkpoint)
       : event?.kind === 'restore.applied' ? checkpointBlobRefs(checkpoints.get(event.payload.sourceCheckpointId)!)
         : event?.kind === 'resource' && event.payload.blobHash ? [event.payload.blobHash] : [];
+    blobRefs = [...new Set([...blobRefs, ...(prepared?.checkpoints ?? []).flatMap(checkpointBlobRefs), ...(event?.kind === 'history.applied' ? checkpointBlobRefs(checkpoints.get(event.payload.sourceCheckpointId)!) : [])])];
     if (event) {
       if (event.canvasId !== this.canvasId || event.sessionId !== this.options.sessionId || event.documentId !== this.current.state.documentId || event.baseRevision !== this.current.state.revision || event.branchId !== this.current.state.branchId) fail('identity', 'event does not describe current canvas');
       const nextSeq = this.current.throughSeq + 1, record = { ...event, seq: nextSeq };
-      const validated = event.kind === 'checkpoint.created' || event.kind === 'restore.applied'
+      const validated = event.kind === 'checkpoint.created' || event.kind === 'restore.applied' || event.kind === 'history.applied' || event.kind === 'branch.forked' || event.kind === 'mutation' && (!!event.fork || !!event.scopedEdits)
         ? replay(this.options.initial, [...this.current.events, record], 0, { canvasId: this.canvasId, sessionId: this.options.sessionId }, checkpoints)
         : replay(this.current.state, [record], this.current.throughSeq, { canvasId: this.canvasId, sessionId: this.options.sessionId });
       committedEvent = validated.events.at(-1)!;
@@ -225,8 +334,9 @@ export class CanvasEngine {
     }
     const previous = this.eventIndex.get(requestId)!;
     const body = event ?? (({ seq: _, ...rest }) => rest)(previous);
-    const ack = commitAckSchema.parse(await this.host.append({ canvasId: this.canvasId, lease: this.options.lease, requestId, command, requestHash,
-      expectedSeq: this.current.throughSeq, events: [{ body }], snapshot, blobRefs, deliveries: [] }));
+    let ack: CommitAck;
+    try { ack = commitAckSchema.parse(await this.host.append({ canvasId: this.canvasId, lease: this.options.lease, requestId, command, requestHash,
+      expectedSeq: this.current.throughSeq, events: [{ body }], snapshot, blobRefs, deliveries: [] })); } catch (error) { this.uncertainAppend = true; throw error; }
     if (ack.duplicate) { await this.reload(); return ack; }
     if (known || ack.firstSeq !== this.current.throughSeq + 1 || ack.lastSeq !== ack.firstSeq) fail('sequence', 'invalid storage acknowledgment');
     candidate!.events.push(committedEvent!); candidate!.requests.push(requestRecord!);

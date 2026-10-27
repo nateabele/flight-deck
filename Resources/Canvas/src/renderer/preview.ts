@@ -1,3 +1,4 @@
+import { ElementChannel } from '../history/preview.ts';
 import { DOMRenderer } from './dom.ts';
 import type { RestorePresentation } from './dom.ts';
 import type { DocumentState } from '../engine/protocol.ts';
@@ -23,16 +24,34 @@ function drainUpdates() {
 document.addEventListener('compositionend', () => queueMicrotask(drainUpdates), true);
 const origin = location.protocol === 'canvas:' ? 'canvas://app' : location.origin;
 let nonce: string | undefined;
+const elements = new ElementChannel(renderer, selection => parent.postMessage({ ...selection, channel: 'canvas-preview-1', nonce }, '*'));
+const comparison = document.createElement('section'); comparison.id = 'history-comparison'; document.body.append(comparison);
+function endComparison() { comparison.replaceChildren(); renderer.container.hidden = false; elements.paint(); }
+function compare(before: DocumentState, after: DocumentState, scopeId: string) {
+  endComparison();
+  for (const [label, state] of [['Before', before], ['After', after]] as const) {
+    const section = document.createElement('section'), title = document.createElement('h2'), content = document.createElement('div');
+    title.textContent = label; content.inert = true; section.append(title, content); comparison.append(section);
+    const comparisonRenderer = new DOMRenderer(content); comparisonRenderer.apply(state);
+    const selected = comparisonRenderer.resolveElement(scopeId); if (selected) selected.style.outline = '2px solid #007aff';
+  }
+  renderer.container.hidden = true; elements.paint();
+}
 window.addEventListener('message', event => {
   if (event.source !== parent || (event.origin !== origin && !(location.protocol === 'canvas:' && event.origin === 'null')) || event.data?.channel !== 'canvas-preview-1') return;
   if (event.data.kind === 'connect' && typeof event.data.nonce === 'string' && event.data.nonce.length <= 128) {
     nonce = event.data.nonce;
+    elements.paint();
     parent.postMessage({ channel: 'canvas-preview-1', kind: 'loaded', nonce }, '*'); return;
   }
-  if (!['render', 'capture', 'restore-preview', 'restore-state', 'revision', 'render-updates'].includes(event.data.kind) || !nonce || event.data.nonce !== nonce) return;
+  if (!['render', 'capture', 'restore-preview', 'restore-state', 'revision', 'render-updates', 'selection-mode', 'highlight', 'comparison', 'comparison-end'].includes(event.data.kind) || !nonce || event.data.nonce !== nonce) return;
   let result: unknown;
   try {
-    if (event.data.kind === 'revision') result = { revision: renderer.appliedRevision };
+    if (event.data.kind === 'comparison') { compare(event.data.before, event.data.after, event.data.scopeId); result = { comparisonRevision: event.data.after.revision, revision: renderer.appliedRevision }; }
+    else if (event.data.kind === 'comparison-end') { endComparison(); result = { revision: renderer.appliedRevision }; }
+    else if (event.data.kind === 'selection-mode') { elements.selecting = event.data.enabled === true; result = { enabled: elements.selecting }; }
+    else if (event.data.kind === 'highlight') result = elements.highlight(typeof event.data.nodeId === 'string' ? event.data.nodeId : null);
+    else if (event.data.kind === 'revision') result = { revision: renderer.appliedRevision };
     else if (event.data.kind === 'render-updates') {
       const updates: typeof pendingUpdates = event.data.updates;
       // IME completion can drain the old queue after the shell reads our revision.
@@ -49,5 +68,6 @@ window.addEventListener('message', event => {
     : event.data.kind === 'restore-preview' ? renderer.previewRestore(event.data.revision, event.data.state, event.data.scopeId, event.data.interaction)
       : { ...renderer.apply(event.data.state, event.data.presentation), revision: renderer.appliedRevision }; }
   catch (error) { result = { error: String(error) }; }
+  elements.paint();
   parent.postMessage({ channel: 'canvas-preview-1', nonce, request: event.data.request, result }, '*');
 });

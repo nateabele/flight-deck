@@ -20,7 +20,9 @@ Apply one complete command (substitute the canvas ID and actual revision):
 flightdeck canvas apply CANVAS_ID '{"eventId":"title-1","actorId":"producer","scopeId":"root","branchId":"main","baseRevision":"REVISION_FROM_STATUS","transactionId":"tx-1","operations":[{"op":"insert","parentId":"root","beforeId":null,"node":{"id":"title","type":"text","props":{"text":"Hello"},"children":[]}}]}'
 ```
 
-For subsequent edits retain stable node IDs. Operations are insert(parentId,beforeId,node),
+For subsequent edits retain stable node IDs. After a restore/fork, use the returned
+`branchId` and `revision` for the next edit; `main` is only the initial branch.
+`history.list` (in the checkpoint/history reference) also reports the current branch. Operations are insert(parentId,beforeId,node),
 move(nodeId,parentId,beforeId), remove(nodeId), setProps(nodeId,set,unset), setType(nodeId,type),
 and text(nodeId,text). Every intermediate operation must leave a valid document.
 The built-in Apple-style kit adds semantic controls, lists/tables, window chrome,

@@ -46,7 +46,7 @@ import Foundation
             let runtime = try CanvasWebView(binding: binding, storage: storage, resources: assets,
                 validate: { try coordinator.check(lease) }, canMutate: { coordinator.state == .ready }, replaying: { if coordinator.state == .loading { try coordinator.replaying(lease) } },
                 processLoss: { coordinator.processLost(lease) })
-            if CommandLine.arguments.contains("--restore-ack") {
+            if CommandLine.arguments.contains("--restore-ack") || CommandLine.arguments.contains("--history") {
                 let probe = AckLossProbe(runtime.bridge); ackProbe = probe
                 runtime.view.configuration.userContentController.removeScriptMessageHandler(forName: "canvas", contentWorld: .page)
                 runtime.view.configuration.userContentController.addScriptMessageHandler(probe, contentWorld: .page, name: "canvas")
@@ -77,6 +77,10 @@ import Foundation
         }
         if CommandLine.arguments.contains("--restore-ack") {
             try await ambiguousRestoreAcks(coordinator, runtime, storage, ackProbe!)
+            coordinator.disable(); return
+        }
+        if CommandLine.arguments.contains("--history") {
+            try await history(coordinator, runtime, storage, ackProbe!)
             coordinator.disable(); return
         }
         let resources = try await js(runtime, "return await window.flightdeckCanvas.kitResourceStatus();")
@@ -123,6 +127,57 @@ import Foundation
         try require(try storage.load(canvasId:"canvas").lastSeq == checkpointSequence,"disabled history unreadable")
         print("WebKit: offscreen ready; opaque preview; checkpoint/preview/restore through coordinator; exact bytes exported; real process termination/replay; original-intent duplicate retry; disabled read")
     }
+    @MainActor static func history(_ coordinator: CanvasEngineCoordinator, _ runtime: CanvasWebView, _ storage: CanvasStorage, _ probe: AckLossProbe) async throws {
+        func apply(_ script: String) async throws -> CanvasJSON {
+            let command = try await js(runtime, script)
+            let reply = try CanvasJSON.parse(Data(try await coordinator.apply(command).utf8))
+            if let refusal = reply["refusal"] { throw Failure(description: refusal.json) }
+            return reply
+        }
+        _ = try await apply("const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'seed-history',actorId:'test',scopeId:'root',branchId:e.state.branchId,baseRevision:e.state.revision,transactionId:'seed',operations:[{op:'insert',parentId:'root',beforeId:null,node:{id:'side',type:'VStack',props:{},children:[]}},{op:'insert',parentId:'side',beforeId:null,node:{id:'field',type:'TextField',props:{value:'C1'},children:[]}},{op:'insert',parentId:'root',beforeId:null,node:{id:'sibling',type:'text',props:{text:'original'},children:[]}}]});")
+        _ = try await apply("const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({kind:'checkpoint.create',eventId:'cp1',actorId:'test',checkpointId:'C1',scopeId:'root',expectedRevision:e.state.revision,label:'C1',parentCheckpointId:null,capture:null});")
+        _ = try await apply("const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'wide',actorId:'test',scopeId:'root',branchId:e.state.branchId,baseRevision:e.state.revision,transactionId:'wide',operations:[{op:'setProps',nodeId:'field',set:{value:'C2'},unset:[]},{op:'text',nodeId:'sibling',text:'retained sibling'}]});")
+        _ = try await apply("const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({kind:'checkpoint.create',eventId:'cp2',actorId:'test',checkpointId:'C2',scopeId:'root',expectedRevision:e.state.revision,label:'C2',parentCheckpointId:null,capture:null});")
+        let before = try storage.load(canvasId:"canvas").lastSeq
+        let restore = try await js(runtime, "const e=JSON.parse(window.flightdeckCanvas.inspect());const request={eventId:'back-history',actorId:'test',scopeId:'side',direction:'back',targetId:null,expectedRevision:e.state.revision,statePolicy:'preserve-compatible',insertion:null};const reply=JSON.parse(await window.flightdeckCanvas.apply(JSON.stringify({kind:'history.preview',request})));if(reply.refusal)throw Error(JSON.stringify(reply));return JSON.stringify({kind:'history.apply',request,planHash:reply.plan.planHash});")
+        try require(try storage.load(canvasId:"canvas").lastSeq == before, "history preview committed")
+        probe.loseNextAck = true
+        do { _ = try await coordinator.apply(restore); throw Failure(description:"history ack loss did not refuse") }
+        catch let error as CanvasControlError { try require(error.message.contains("ack-lost"), "unexpected history refusal") }
+        try require(try storage.load(canvasId:"canvas").lastSeq == before + 1, "history not durable before lost ack")
+        let retry = try CanvasJSON.parse(Data(try await coordinator.apply(restore).utf8))
+        if case .bool(true)? = retry["duplicate"] {} else { throw Failure(description:"history original retry not deduplicated") }
+        try require(try await js(runtime,"const e=JSON.parse(window.flightdeckCanvas.inspect());return e.state.nodes.field.props.value+'|'+e.state.nodes.sibling.props.text;") == "C1|retained sibling", "scoped history reverted sibling")
+        // Drive the persistent trusted-shell controls, with the same native bridge as CLI.
+        _ = try await js(runtime,"const scope=document.querySelector('#history select');scope.value='side';scope.dispatchEvent(new Event('change'));document.querySelectorAll('#history button').forEach(b=>{if(b.textContent==='Forward')b.click()});return 'clicked';")
+        for _ in 0..<100 {
+            if try await js(runtime,"return String([...document.querySelectorAll('#history button')].some(b=>b.textContent==='Apply comparison'&&!b.disabled));") == "true" { break }
+            try await Task.sleep(nanoseconds:50_000_000)
+        }
+        try require(try storage.load(canvasId:"canvas").lastSeq == before + 1,"UI comparison committed before Apply")
+        _ = try await js(runtime,"const b=[...document.querySelectorAll('#history button')].find(b=>b.textContent==='Apply comparison');if(b.disabled)throw Error(document.querySelector('#history [role=status]').textContent);b.click();return 'clicked';")
+        for _ in 0..<100 {
+            if try storage.load(canvasId:"canvas").lastSeq == before + 2 { break }
+            try await Task.sleep(nanoseconds:50_000_000)
+        }
+        try require(try storage.load(canvasId:"canvas").lastSeq == before + 2,"UI Apply did not commit")
+        try require(try await js(runtime,"return JSON.parse(window.flightdeckCanvas.inspect()).state.nodes.field.props.value;") == "C2", "UI forward did not reach C2")
+        let old = coordinator.lease!
+        let pid = (runtime.view.value(forKey:"_webProcessIdentifier") as? NSNumber)?.int32Value ?? 0
+        try require(pid > 0 && pid != getpid(),"invalid owned WebContent PID")
+        try require(kill(pid,SIGKILL) == 0,"owned history WebContent termination failed")
+        for _ in 0..<200 {
+            if coordinator.lease != old && coordinator.state == .ready { break }
+            try await Task.sleep(nanoseconds:100_000_000)
+        }
+        try require(coordinator.lease != old && coordinator.state == .ready,"history recovery failed")
+        let duplicate = try CanvasJSON.parse(Data(try await coordinator.apply(restore).utf8))
+        if case .bool(true)? = duplicate["duplicate"] {} else { throw Failure(description:"history retry after actual process loss not deduplicated") }
+        try require(try storage.load(canvasId:"canvas").lastSeq == before + 2,"recovered retry appended")
+        guard let recovered = coordinator.runtime as? CanvasWebView else { throw Failure(description:"missing recovered history runtime") }
+        try require(try await js(recovered,"const e=JSON.parse(window.flightdeckCanvas.inspect());const h=JSON.parse(await window.flightdeckCanvas.apply(JSON.stringify({kind:'history.list',scopeId:'side'})));return e.state.nodes.field.props.value+'|'+h.branches.find(b=>b.id==='main').tipRevision+'|'+h.forward.length;").hasPrefix("C2|"),"recovered history head differs")
+        print("HISTORY PASS: native opaque preview/apply; lost ack/original retry; persistent UI forward/Apply; scoped sibling; retained tips; actual WebContent crash/recovery; no extra append")
+    }
     @MainActor static func compositionRace(_ coordinator: CanvasEngineCoordinator, _ runtime: CanvasWebView, _ storage: CanvasStorage) async throws {
         func input(_ extra: String = "") async throws -> CanvasJSON {
             let result = try await js(runtime, """
@@ -130,12 +185,12 @@ import Foundation
             """)
             return try CanvasJSON.parse(Data(result.utf8))
         }
-        let seed = try await js(runtime, "const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'seed',actorId:'test',scopeId:'root',branchId:'main',baseRevision:e.state.revision,transactionId:'seed',operations:[{op:'insert',parentId:'root',beforeId:null,node:{id:'search',type:'TextField',props:{value:'initial'},children:[]}}]});")
+        let seed = try await js(runtime, "const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'seed',actorId:'test',scopeId:'root',branchId:e.state.branchId,baseRevision:e.state.revision,transactionId:'seed',operations:[{op:'insert',parentId:'root',beforeId:null,node:{id:'search',type:'TextField',props:{value:'initial'},children:[]}}]});")
         _ = try await coordinator.apply(seed)
         _ = try await input("value:'composing',composition:true")
         var command = ""
         for value in ["first committed", "latest committed"] {
-            command = try await js(runtime, "const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'\(value)',actorId:'test',scopeId:'root',branchId:'main',baseRevision:e.state.revision,transactionId:'edit',operations:[{op:'setProps',nodeId:'search',set:{value:'\(value)'},unset:[]}]});")
+            command = try await js(runtime, "const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'\(value)',actorId:'test',scopeId:'root',branchId:e.state.branchId,baseRevision:e.state.revision,transactionId:'edit',operations:[{op:'setProps',nodeId:'search',set:{value:'\(value)'},unset:[]}]});")
             let reply = try CanvasJSON.parse(Data(try await coordinator.apply(command).utf8))
             try require(reply["rendered"]?["deferred"]?.json == "true", "composition did not defer")
         }
@@ -161,13 +216,13 @@ import Foundation
             do {
                 let side = "ack-side-\(index)", field = "ack-field-\(index)", cp = "ack-cp-\(index)"
                 let ids = "const side='\(side)',field='\(field)',cp='\(cp)';"
-                let seed = try await js(runtime, ids + "const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'seed-'+field,actorId:'test',scopeId:'root',branchId:'main',baseRevision:e.state.revision,transactionId:'seed',operations:[{op:'insert',parentId:'root',beforeId:null,node:{id:side,type:'VStack',props:{},children:[]}},{op:'insert',parentId:side,beforeId:null,node:{id:field,type:'TextField',props:{value:'C1 default',captureValue:\(policy == "restore-captured" ? "true" : "false")},children:[]}}]});")
+                let seed = try await js(runtime, ids + "const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'seed-'+field,actorId:'test',scopeId:'root',branchId:e.state.branchId,baseRevision:e.state.revision,transactionId:'seed',operations:[{op:'insert',parentId:'root',beforeId:null,node:{id:side,type:'VStack',props:{},children:[]}},{op:'insert',parentId:side,beforeId:null,node:{id:field,type:'TextField',props:{value:'C1 default',captureValue:\(policy == "restore-captured" ? "true" : "false")},children:[]}}]});")
                 _ = try await coordinator.apply(seed)
                 if policy == "restore-captured" { _ = try await input(field, "captured C1") }
                 let capture = try await js(runtime, ids + "const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({kind:'checkpoint.create',eventId:'cp-'+field,actorId:'test',checkpointId:cp,scopeId:side,expectedRevision:e.state.revision,label:cp,parentCheckpointId:null,capture:\(policy == "restore-captured" ? "'supported'" : "null")});")
                 _ = try await coordinator.apply(capture)
                 func edit(_ suffix: String, _ value: String) async throws {
-                    let command = try await js(runtime, ids + "const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'\(suffix)-'+field,actorId:'test',scopeId:side,branchId:'main',baseRevision:e.state.revision,transactionId:'edit',operations:[{op:'setProps',nodeId:field,set:{value:\(CanvasJSON.string(value).json)},unset:[]}]});")
+                    let command = try await js(runtime, ids + "const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'\(suffix)-'+field,actorId:'test',scopeId:side,branchId:e.state.branchId,baseRevision:e.state.revision,transactionId:'edit',operations:[{op:'setProps',nodeId:field,set:{value:\(CanvasJSON.string(value).json)},unset:[]}]});")
                     _ = try await coordinator.apply(command)
                 }
                 try await edit("C2", "C2 default"); _ = try await input(field, "unsent current")
@@ -199,7 +254,7 @@ import Foundation
             return reply
         }
         _ = try await apply("""
-        const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'seed',actorId:'test',scopeId:'root',branchId:'main',baseRevision:e.state.revision,transactionId:'seed',operations:[
+        const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'seed',actorId:'test',scopeId:'root',branchId:e.state.branchId,baseRevision:e.state.revision,transactionId:'seed',operations:[
         {op:'insert',parentId:'root',beforeId:null,node:{id:'sidebar',type:'VStack',props:{width:160},children:[]}},
         {op:'insert',parentId:'sidebar',beforeId:null,node:{id:'search',type:'TextField',props:{captureValue:true,defaultValue:'captured native'},children:[]}}]});
         """)
@@ -207,7 +262,7 @@ import Foundation
         const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({kind:'checkpoint.create',eventId:'cp1',actorId:'test',checkpointId:'C1',scopeId:'root',expectedRevision:e.state.revision,label:'Document C1',parentCheckpointId:null,capture:'supported'});
         """)
         _ = try await apply("""
-        const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'C2-edit',actorId:'test',scopeId:'root',branchId:'main',baseRevision:e.state.revision,transactionId:'C2-edit',operations:[{op:'setProps',nodeId:'sidebar',set:{width:320},unset:[]},{op:'setProps',nodeId:'search',set:{placeholder:'C2'},unset:[]},{op:'text',nodeId:'literal',text:'Main C2'}]});
+        const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'C2-edit',actorId:'test',scopeId:'root',branchId:e.state.branchId,baseRevision:e.state.revision,transactionId:'C2-edit',operations:[{op:'setProps',nodeId:'sidebar',set:{width:320},unset:[]},{op:'setProps',nodeId:'search',set:{placeholder:'C2'},unset:[]},{op:'text',nodeId:'literal',text:'Main C2'}]});
         """)
         _ = try await apply("""
         const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({kind:'checkpoint.create',eventId:'cp2',actorId:'test',checkpointId:'C2',scopeId:'root',expectedRevision:e.state.revision,label:'Document C2',parentCheckpointId:null,capture:null});
