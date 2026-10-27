@@ -56,6 +56,34 @@
     "builtin.notices@apple-kit-1.1.0": {
       "blobHash": "8873888ae340fcd4cdcb83e181b5898d0279e11100812994ada14aa7b05902ae",
       "dependencyHash": "8e5dc5ae48a3adff40ccfa25294c31dc1ff96b2f6450b7dd7f1859bd02acccea"
+    },
+    "builtin.kit.css@apple-kit-1.2.0": {
+      "blobHash": "086da62b04a644271a57622242831d18878ff77357cf1a35a8fbf300e68f51fd",
+      "dependencyHash": "7494703628c4e3361caf1eaff63e47729cd01ae8a866b156c995d67211f41ff5"
+    },
+    "builtin.kit.catalog@apple-kit-1.2.0": {
+      "blobHash": "6e2255f3c32c5393d85d71e9fa0cdcbbacea336ae9441b05bb8d83d63015c7b4",
+      "dependencyHash": "2a40c08b55fd0b787e59ab4cebc7124a975d39e9d2c7754309bf43aa75fc60c8"
+    },
+    "builtin.renderer@canvas-renderer-2.2.0": {
+      "blobHash": "5657a6814a179e6235b93049de483c04d418cdff95897e748d4aba449eb9b9fd",
+      "dependencyHash": "8a1cac9b21df7f897ccb0ce1257136b0e3847ca3aaa1e9b67ca60f1af748e566"
+    },
+    "builtin.engine@canvas-engine-1+checkpoints-1.0.0": {
+      "blobHash": "02afdfc395872d5b277cf4992c47769b966ef5b3ed182d50e0f95168f7c76430",
+      "dependencyHash": "b3da4e051a7219308e9f9a33d46b9fe807003b1f19a8ef9f8293d817b5725054"
+    },
+    "builtin.notices@apple-kit-1.2.0": {
+      "blobHash": "8873888ae340fcd4cdcb83e181b5898d0279e11100812994ada14aa7b05902ae",
+      "dependencyHash": "28647c6955ac011a0b28aee49f2f49e5dec403e1d2e2d8066d46fb7e2d9855a6"
+    },
+    "builtin.renderer@canvas-renderer-2.2.1": {
+      "blobHash": "bc7d941cb8451ee2d868a4b7cd6a90c667f84400e67d4e2d2985b51795fb39bf",
+      "dependencyHash": "1a04d9c2377d9ac195746f102ab8c3fee302607af972f817a077dc585c23c8a0"
+    },
+    "builtin.engine@canvas-engine-1+checkpoints-1.0.1": {
+      "blobHash": "fedaca0030ee33fd69ce7a2ecabd9c9534f1919af1d1c391509f8c57a69bef4a",
+      "dependencyHash": "f2e4a7dc3f7a80002394079aac10ac7f870d7175ed05ada23de7996d7c69a98b"
     }
   }
 }

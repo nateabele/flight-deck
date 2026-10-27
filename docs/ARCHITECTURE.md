@@ -2675,5 +2675,22 @@ shell owns the engine and the only authorized native bridge. `bundledResource` e
 hash-verified bundled bytes to that registered shell under its current lease; it is not a file
 API and grants no preview authority. TS distinguishes semantic dependency fingerprints from
 native raw-byte blob hashes. `kit-manifest.json`, `kit-lock.json` and the append-only release
-ledger preserve exact implementation/profile/CSS/notices versions for Task5 checkpoint work.
+ledger preserve exact implementation/profile/CSS/notices versions for checkpoint work.
 See [CANVAS.md](CANVAS.md) for the byte hook, evidence and remaining effect gaps.
+
+`engine/checkpoints.ts` captures immutable scoped Merkle manifests and supported interaction
+serializers; `dependencies.ts` captures/compares immutable resource/action closures and external
+node references; `restore.ts` prepares explicit whole-subtree plans and applies them atomically.
+The same TS engine accepts high-level checkpoint/preview/apply commands through the existing
+native opaque apply route. A checkpoint can supply any contained scope. Current placement and
+sibling state survive; deleted roots need explicit insertion. Grouping, revision ancestry and
+scoped source/previous history are separate metadata. Restores append history, never rewrite it.
+
+`checkpoint.created` and `restore.applied` events retain stable typed `originalIntent` apart from
+their derived sequence/hash/plan payloads. The one-request/one-event invariant remains intact.
+Recovery validates the request index against full retained intent, raw and semantic blob hashes,
+checkpoint creation state and restore provenance. The renderer reports compatibility resets
+before commit and captures only fully applied revision-bound supported scalar state. Replay can
+recover explicitly captured compatible values without resurrecting state deleted in between.
+All transitive blob hashes cross native append for export indexing; Swift still owns authority
+and opaque bytes only. Historical implementation mismatches are explicit read-only states.

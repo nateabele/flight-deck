@@ -1,4 +1,4 @@
-# Apple-style kit recipes (apple-kit-1.1.0)
+# Apple-style kit recipes (apple-kit-1.2.0)
 
 Use these types through the existing `canvas apply` operation API in commands.md.
 Every child is a separate authored node with its own stable ID. Button `title` and
@@ -65,4 +65,5 @@ constraints preserve in-progress editing. An explicit expanded change overrides 
 disclosure expansion; unrelated patches preserve it. Slider fill follows its local value.
 
 This release uses v2 profiles. v1 pins remain immutable and are not silently mapped to v2;
-missing old resources/profiles produce diagnostics. Historical byte restoration is Task5.
+missing old resources/profiles produce explicit read-only/export/migration diagnostics.
+Read [checkpoints](checkpoints.md) for implemented pinned-byte capture and subtree restore.

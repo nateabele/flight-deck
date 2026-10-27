@@ -21,7 +21,8 @@ flightdeck canvas apply CANVAS_ID '{"eventId":"title-1","actorId":"producer","sc
 ```
 
 For subsequent edits retain stable node IDs. Operations are insert(parentId,beforeId,node),
-move(nodeId,parentId,beforeId), remove(nodeId), setProps(nodeId,set,unset), and text(nodeId,text).
+move(nodeId,parentId,beforeId), remove(nodeId), setProps(nodeId,set,unset), setType(nodeId,type),
+and text(nodeId,text). Every intermediate operation must leave a valid document.
 The built-in Apple-style kit adds semantic controls, lists/tables, window chrome,
 and explicit macOS profiles; read [kit recipes](kit.md) when needed. Unknown components,
 props and styles refuse rendering. Authored
@@ -53,6 +54,10 @@ retains durable bytes. Save these to files and inspect only relevant bounded por
 do not dump long history into model context. Status/read/export remain available when disabled,
 subject to caller scope/ownership. Closing/reopening retains the writer and authored history;
 engine recovery replays committed state, not uncaptured private keystrokes.
+
+For checkpoints and whole-subtree restore, read [checkpoints](checkpoints.md). Those typed
+commands use this same `canvas apply` route. Preview is read-only; applying requires its exact
+request and plan hash. A restore appends history and retains later checkpoints.
 
 Claude adopted tabs receive a safe deferred /reload-plugins when active and idle. Current
 Codex shared-daemon tabs refresh their account skill cache natively without starting a turn.

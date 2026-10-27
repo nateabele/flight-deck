@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "resources": {
+    "builtin.kit.css@apple-kit-1.0.0": {
+      "blobHash": "ea93f9f3ac36cb96d982853168c148e8624b414ec6147d27ee2a386daee14bd6",
+      "dependencyHash": "7d3c9306b2a884d28c118160af4b7e2a81d654539868af97fa2a81775803da0d"
+    },
+    "builtin.kit.catalog@apple-kit-1.0.0": {
+      "blobHash": "929e94b821c1a01c8edb9c56d7afe64aed089930ebaee065824dd00550a2f75b",
+      "dependencyHash": "207ef046f587df2d62218b458b8aa02cdd2bed4686fd7a438f74b2c1eacc856e"
+    },
+    "builtin.profile.macOS-15-v1@macOS-15-v1": {
+      "blobHash": "ecbad3ba3768edda08b93fd833a8800b43388723c22e0c8330d43972d01c5e77",
+      "dependencyHash": "5c4825cec056cc7e7abe273e58e41325abc8552af34907fc83c7c7eb3e94ec7d"
+    },
+    "builtin.profile.macOS-26-v1@macOS-26-v1": {
+      "blobHash": "d5d14f28b67499b1cd33a59ef6ecf2100616634068f423e18285c5035a5e9efb",
+      "dependencyHash": "5e1cb116128eefb446ce5a36b9ed255d071abf576c96359090ec33231a943d16"
+    },
+    "builtin.renderer@canvas-renderer-2.0.0": {
+      "blobHash": "f44b05062aca4dcb05deb023ba96fd97c7f8ac90d4e734de8975519475eba628",
+      "dependencyHash": "cf317784a17171a1ca14fb347d913bd867a91cab7c174ae41e1548bb5997d835"
+    },
+    "builtin.engine@canvas-engine-1+kit-1.0.0": {
+      "blobHash": "344affe48be10b4ca79bea92d9bb5b1c8926e54d1c5dd966efe350ef57de453a",
+      "dependencyHash": "392b324756508ef1e6b81e10b259557c8f663435e537a4ec9db641c7622d002c"
+    },
+    "builtin.notices@apple-kit-1.0.0": {
+      "blobHash": "8873888ae340fcd4cdcb83e181b5898d0279e11100812994ada14aa7b05902ae",
+      "dependencyHash": "efe0b8da797aad5f4a6125a83d663ed42ef6edf612c21407c4ab543906054d67"
+    },
+    "builtin.kit.css@apple-kit-1.1.0": {
+      "blobHash": "086da62b04a644271a57622242831d18878ff77357cf1a35a8fbf300e68f51fd",
+      "dependencyHash": "c429bc94c91b425e3cf5426731b47b1ea6cc0a741993713129f061e4233afed1"
+    },
+    "builtin.kit.catalog@apple-kit-1.1.0": {
+      "blobHash": "e6871bae7de3dd451ca7ede01f3a3c6c2aac85cb1fd6e178ba37657a4b2f37d1",
+      "dependencyHash": "17e878237b85ffaea9523c684b3646f588a218d8144dabe5728a2165b3c03823"
+    },
+    "builtin.profile.macOS-15-v2@macOS-15-v2": {
+      "blobHash": "f9aa9893febdf8250a89925af6f654c904d9d8ff2742c27b796710e7e01f17b3",
+      "dependencyHash": "2065e7d1578d76438cd64bc8c176fbaf46ab9442b56e7515650c9634c7f112a6"
+    },
+    "builtin.profile.macOS-26-v2@macOS-26-v2": {
+      "blobHash": "14709536e82a368d5213987d40ce4dca62c06608aeaa041eba86482b4084bc7f",
+      "dependencyHash": "be8c37a84f3d5174ef79de5e1784f20f251b70036c34021b2bc4aa6a47ac3861"
+    },
+    "builtin.renderer@canvas-renderer-2.1.0": {
+      "blobHash": "e1ed8174e835023efb74b841440a430f260bc9a0385234d85d6410a2284220f5",
+      "dependencyHash": "b7cc2914af1ed70d84cc1b66b6f834a9877e03df24980c3a194b9877c1207bbe"
+    },
+    "builtin.engine@canvas-engine-1+kit-1.1.0": {
+      "blobHash": "941cb0dc73cfd685a7c0bb42a4dfbf26d4dfd8180b1bb24e08df34edc9bf7b81",
+      "dependencyHash": "bd511a775ad6c1d4fe76806c0836fee347c2cfba44bbe23d6bf29619563def97"
+    },
+    "builtin.notices@apple-kit-1.1.0": {
+      "blobHash": "8873888ae340fcd4cdcb83e181b5898d0279e11100812994ada14aa7b05902ae",
+      "dependencyHash": "8e5dc5ae48a3adff40ccfa25294c31dc1ff96b2f6450b7dd7f1859bd02acccea"
+    }
+  }
+}

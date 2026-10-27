@@ -5,6 +5,8 @@ import { replay, eventEnvelopeSchema, pendingEventSchema } from './events.ts';
 import { hashJson } from './hash.ts';
 import { hashBytes } from '../host/storage.ts';
 import { validateDocument, fail } from './model.ts';
+import { loadCheckpoint } from './checkpoints.ts';
+import type { HydratedCheckpoint } from './checkpoints.ts';
 export const requestRecordSchema = z.strictObject({ requestId: z.string().min(1), requestHash: z.string().regex(/^[a-f0-9]{64}$/), ack: commitAckSchema });
 export type RequestRecord = z.infer<typeof requestRecordSchema>;
 export const snapshotSchema = z.strictObject({ schemaVersion: z.literal(1), engineVersion: z.literal(ENGINE_VERSION), canvasId: z.string().min(1), sessionId: z.string().min(1), throughSeq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), state: documentSchema, stateHash: z.string().regex(/^[a-f0-9]{64}$/), initialHash: z.string().regex(/^[a-f0-9]{64}$/), requests: z.array(requestRecordSchema), events: z.array(eventEnvelopeSchema) });
@@ -21,6 +23,7 @@ export const metadataCommandSchema = z.discriminatedUnion('kind', [
 ]);
 export type MetadataCommand = z.infer<typeof metadataCommandSchema>;
 export function originalCommand(event: z.infer<typeof eventEnvelopeSchema> | z.infer<typeof pendingEventSchema>): Json {
+    if (event.kind === 'checkpoint.created' || event.kind === 'restore.applied') return event.originalIntent;
     if (event.kind === 'mutation')
         return event.payload;
     const { eventId, actorId, scopeId, transactionId, kind, payload } = event;
@@ -54,7 +57,7 @@ export async function recoverCanvas(host: CanvasHost, canvasId: string, lease: E
         for (const event of events) {
             if (event.canvasId !== canvasId || event.sessionId !== sessionId || event.documentId !== initial.documentId || event.baseRevision !== revision || event.branchId !== initial.branchId)
                 fail('identity', 'snapshot event identity/ancestry differs');
-            if (event.kind !== 'mutation' && event.revision !== revision)
+            if (event.kind !== 'mutation' && event.kind !== 'restore.applied' && event.revision !== revision)
                 fail('revision', 'snapshot metadata changed revision');
             revision = event.revision;
         }
@@ -74,11 +77,29 @@ export async function recoverCanvas(host: CanvasHost, canvasId: string, lease: E
     }
     if (requests.length !== events.length)
         fail('identity', 'extra snapshot request');
-    const result = replay(state, bundle.events.map(e => {
+    const tail = bundle.events.map(e => {
         if (!e.body || typeof e.body !== 'object' || Array.isArray(e.body) || Object.hasOwn(e.body, 'seq'))
             fail('schema', 'invalid pending body');
         return { ...e.body, seq: e.seq };
-    }), throughSeq, { canvasId, sessionId });
+    });
+    const allEvents = [...events, ...tail.map(e => eventEnvelopeSchema.parse(e))];
+    for (const event of allEvents) if (event.kind === 'resource' && event.payload.blobHash) {
+        const bytes = await host.getBlob(canvasId, event.payload.blobHash);
+        if (hashBytes(bytes) !== event.payload.blobHash || bytes.length !== event.payload.byteLength) fail('hash', 'registered resource blob differs');
+    }
+    const checkpoints = new Map<string, HydratedCheckpoint>();
+    for (const event of allEvents) if (event.kind === 'checkpoint.created') {
+        if (checkpoints.has(event.payload.id)) fail('identity', 'duplicate checkpoint ID');
+        checkpoints.set(event.payload.id, await loadCheckpoint(event.payload, hash => host.getBlob(canvasId, hash)));
+    }
+    // Materialized state is a cache, not a way around semantic/Merkle validation.
+    // Replaying retained records also checks restore intent and source provenance.
+    if (events.length) {
+        const validated = replay(initial, events, 0, { canvasId, sessionId }, checkpoints);
+        if (hashJson(validated.state) !== hashJson(state)) fail('hash', 'snapshot state differs from committed history');
+    }
+    const full = replay(initial, allEvents, 0, { canvasId, sessionId }, checkpoints);
+    const result = { ...full, events: full.events.slice(events.length) };
     for (const event of result.events) {
         if (index.has(event.eventId))
             fail('identity', 'duplicate across snapshot');

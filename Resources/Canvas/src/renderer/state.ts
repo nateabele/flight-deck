@@ -1,8 +1,9 @@
 import type { PreviewNode } from '../engine/protocol.ts';
 import { updateChoice } from '../kit/state.ts';
+import { captureIdentity } from '../engine/checkpoints.ts';
 export type Reset = { nodeId: string; reason: string; };
 export function controlIdentity(node: PreviewNode): string {
-  return JSON.stringify([node.type, node.props.inputType ?? '', node.props.bindingId ?? null, node.props.serializerVersion ?? 1, node.props.captureValue ?? false]);
+  return captureIdentity(node);
 }
 export type LocalState = {
   identity: string; dirty: boolean; composing: boolean; reset: unknown;

@@ -284,10 +284,16 @@ in `Resources/Canvas/kit-evidence/README.md` and remain Task11 acceptance work.
 
 **Consumes:** Model/hash/commit APIs and kit resource manifests. **Produces:** `createCheckpoint(state, scopeId, options): Checkpoint`, `planRestore(state, checkpoint, request, dependencies): RestorePlan`, restore command preparation through `CanvasEngine.submit`.
 
-- [ ] Add failing regression: checkpoint C1 sidebar; C2 edits sidebar and main; restore sidebar to C1; all sidebar descendants restore, main remains at C2, compatible current input persists, and C2 remains reachable.
-- [ ] Implement structurally shared immutable subtree/dependency snapshots; parent checkpoint grouping never mutates existing ancestor manifests. TS plans explicit before/after operations and compares hashes; Swift only commits opaque results.
-- [ ] Test moved-out descendant ownership, deleted root with/without explicit insertion, missing ancestor, ID collision, foreign document, missing resource, changed shared token/provider/action and concurrent edit between preview/apply. No partial publication or storage on conflict.
-- [ ] Default to current compatible state; historical state only uses explicitly captured serializers. Restore follows candidate→commit→publish and cannot execute external effects. Run engine/browser restore tests and native blob round-trip tests; commit.
+- [x] Add failing regression: checkpoint C1 sidebar; C2 edits sidebar and main; restore sidebar to C1; all sidebar descendants restore, main remains at C2, compatible current input persists, and C2 remains reachable.
+- [x] Implement structurally shared immutable subtree/dependency snapshots; parent checkpoint grouping never mutates existing ancestor manifests. TS plans explicit before/after operations and compares hashes; Swift only commits opaque results.
+- [x] Test moved-out descendant ownership, deleted root with/without explicit insertion, missing ancestor, ID collision, foreign document, missing resource, changed shared token/provider/action and concurrent edit between preview/apply. No partial publication or storage on conflict.
+- [x] Default to current compatible state; historical state only uses explicitly captured serializers. Restore follows candidate→commit→publish and cannot execute external effects. Run engine/browser restore tests and native blob round-trip tests; commit.
+
+As built (2026-10-27): one typed original-intent event per checkpoint/restore request; inherited
+ancestor profile/resource/action context is compared as well as scoped explicit dependencies.
+Engine 79/79, browser 39/39, filtered remote native units 44/44, and dedicated-Mac WebKit
+coordinator/process-recovery plus exact resource/checkpoint blob-export gates passed. Current
+versioned assets retain all original release pins; no history/fork UI or delivery was added.
 
 ## Task 6: TS branches and per-element history UI
 

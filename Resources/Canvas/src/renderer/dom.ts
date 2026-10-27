@@ -1,4 +1,6 @@
-import type { DocumentState } from '../engine/protocol.ts';
+import type { DocumentState, InteractionSnapshot, StatePolicy } from '../engine/protocol.ts';
+import { descendants } from '../engine/model.ts';
+import { supportsCapture, validateInteraction } from '../engine/checkpoints.ts';
 import { capture, restore, captureSelection } from './state.ts';
 import type { LocalState, Reset } from './state.ts';
 import { createRenderPlan } from './plan.ts';
@@ -9,33 +11,38 @@ import { updateChoice, updateSliderPaint } from '../kit/state.ts';
 import type { Interaction } from '../kit/state.ts';
 
 type Entry = { element: HTMLElement; state: LocalState; rendered: RenderNode; };
+export type RestorePresentation = { scopeId: string; statePolicy: StatePolicy; interaction: InteractionSnapshot | null; };
 export class DOMRenderer {
   private entries = new Map<string, Entry>();
-  private pending?: DocumentState;
+  private pending?: { state: DocumentState; presentation?: RestorePresentation | null; };
+  private appliedState?: DocumentState;
+  get appliedRevision() { return this.appliedState?.revision ?? null; }
   readonly resets: Reset[] = [];
   onInteraction?: (event: Interaction) => void;
   constructor(readonly container: HTMLElement) { }
   validate(state: DocumentState) { createRenderPlan(state); }
 
-  apply(input: DocumentState): { deferred: boolean; resets: Reset[]; } {
+  apply(input: DocumentState, presentation?: RestorePresentation | null): { deferred: boolean; resets: Reset[]; } {
     const plan = createRenderPlan(input);
+    if (presentation?.statePolicy === 'restore-captured' && presentation.interaction) validateInteraction(presentation.interaction, plan.state, presentation.scopeId, false);
     // Preflight must finish even when composition defers the patch. An invalid command
     // must not replace a valid pending patch or clear last-good reset/dirty records.
     this.resets.length = 0;
     if ([...this.entries.values()].some(e => e.state.composing)) {
-      this.pending = plan.state;
+      this.pending = { state: plan.state, presentation };
       return { deferred: true, resets: [] };
     }
     const restoreSelection = captureSelection(this.container);
     const active = this.container.ownerDocument.activeElement as HTMLElement | null;
     const states = new Map([...this.entries].map(([id, e]) => [id, capture(e.element, e.state)]));
     const next = new Map<string, Entry>();
+    const restoreScope = presentation ? descendants(plan.state, presentation.scopeId) : new Set<string>();
     const visit = (id: string): HTMLElement => {
       const rendered = plan.nodes.get(id)!;
       const { node, identity } = rendered;
       const old = this.entries.get(id), saved = states.get(id);
       const compatible = old && saved?.identity === identity;
-      const explicitReset = old && rendered.resetFingerprint.some((value, index) => value !== old.rendered.resetFingerprint[index]);
+      const explicitReset = old && !restoreScope.has(id) && rendered.resetFingerprint.some((value, index) => value !== old.rendered.resetFingerprint[index]);
       const entry = compatible ? old : this.create(rendered);
       if (old && !compatible) this.resets.push({ nodeId: id, reason: 'control/binding/serializer changed' });
       if (explicitReset) this.resets.push({ nodeId: id, reason: 'explicit reset' });
@@ -101,7 +108,59 @@ export class DOMRenderer {
     }
     for (const entry of next.values()) updateSliderPaint(entry.element);
     restoreSelection?.();
+    this.appliedState = plan.state;
+    if (presentation?.statePolicy === 'restore-captured' && presentation.interaction) this.restoreState(presentation.interaction, presentation.scopeId);
     return { deferred: false, resets: [...this.resets] };
+  }
+
+  captureState(expectedRevision: string, scopeId: string): InteractionSnapshot {
+    if (!this.appliedState || this.appliedRevision !== expectedRevision || [...this.entries.values()].some(e => e.state.composing)) throw new Error('capture revision is not fully rendered');
+    const controls: InteractionSnapshot['controls'] = [];
+    for (const id of descendants(this.appliedState, scopeId)) {
+      const entry = this.entries.get(id)!;
+      if (!supportsCapture(entry.rendered.node)) continue;
+      const state = capture(entry.element, entry.state), type = entry.rendered.type;
+      const value = ['Toggle', 'Checkbox'].includes(type) ? state.checked : state.value;
+      if (value !== undefined) controls.push({ nodeId: id, identity: state.identity, serializerVersion: 1, value });
+    }
+    return { schemaVersion: 1, revision: expectedRevision, controls };
+  }
+  previewRestore(expectedRevision: string, candidate: DocumentState, scopeId: string, historical: InteractionSnapshot | null): Reset[] {
+    if (!this.appliedState || this.appliedRevision !== expectedRevision || [...this.entries.values()].some(e => e.state.composing)) throw new Error('restore preview revision is not fully rendered');
+    const plan = createRenderPlan(candidate), selected = descendants(candidate, scopeId), resets: Reset[] = [];
+    const oldSelected = Object.hasOwn(this.appliedState.nodes, scopeId) ? descendants(this.appliedState, scopeId) : new Set<string>();
+    for (const id of oldSelected) {
+      const old = this.entries.get(id)!, next = plan.nodes.get(id);
+      if (!selected.has(id) || !next) { resets.push({ nodeId: id, reason: 'removed' }); continue; }
+      if (old.state.identity !== next.identity) { resets.push({ nodeId: id, reason: 'control/binding/serializer changed' }); continue; }
+      const saved = capture(old.element, old.state);
+      if (saved.dirty && saved.value !== undefined && !compatibleValue(saved.value, next.props.constraints)) resets.push({ nodeId: id, reason: 'constraints changed: incompatible dirty value' });
+      if (saved.dirty && ((next.type === 'Picker' || next.type === 'PopUpButton') && !next.node.children.some(child => String(candidate.nodes[child].props.value ?? '') === saved.value) || saved.choice !== undefined && !next.node.children.some(child => String(candidate.nodes[child].props.value ?? child) === saved.choice))) resets.push({ nodeId: id, reason: 'selected option removed' });
+    }
+    if (historical) {
+      validateInteraction(historical, candidate, scopeId, false);
+      for (const control of historical.controls) {
+        const next = plan.nodes.get(control.nodeId)!;
+        if (typeof control.value === 'string' && (!compatibleValue(control.value, next.props.constraints) || ['Picker', 'PopUpButton'].includes(next.type) && !next.node.children.some(child => String(candidate.nodes[child].props.value ?? '') === control.value))) resets.push({ nodeId: control.nodeId, reason: 'captured value incompatible with constraints/options' });
+      }
+    }
+    return resets;
+  }
+  restoreState(snapshot: InteractionSnapshot, scopeId: string) {
+    if (!this.appliedState) throw new Error('no applied revision');
+    const allowed = descendants(this.appliedState, scopeId);
+    // Historical revision is deliberately retained on the capture; compatibility is
+    // tested against the newly restored authored bindings, never relabeled as fresh.
+    validateInteraction(snapshot, this.appliedState, scopeId, false);
+    for (const control of snapshot.controls) {
+      const entry = this.entries.get(control.nodeId);
+      if (!entry || !allowed.has(control.nodeId)) continue;
+      const e = entry.element, value = control.value;
+      const compatible = typeof value !== 'string' || (compatibleValue(value, entry.rendered.props.constraints) && (!(e instanceof HTMLSelectElement) || [...e.options].some(o => o.value === value)));
+      if (!compatible) { this.resets.push({ nodeId: control.nodeId, reason: 'captured value incompatible with constraints/options' }); continue; }
+      entry.state = { ...entry.state, dirty: true, ...(typeof value === 'boolean' ? { checked: value } : { value }) };
+      restore(e, entry.state); updateSliderPaint(e);
+    }
   }
 
   private create(rendered: RenderNode): Entry {
@@ -115,7 +174,7 @@ export class DOMRenderer {
     element.addEventListener('compositionstart', () => { entry.state.composing = true; });
     element.addEventListener('compositionend', () => {
       entry.state.composing = false; entry.state.dirty = true;
-      if (this.pending) { const pending = this.pending; this.pending = undefined; this.apply(pending); }
+      if (this.pending) { const pending = this.pending; this.pending = undefined; this.apply(pending.state, pending.presentation); }
     });
     return entry;
   }

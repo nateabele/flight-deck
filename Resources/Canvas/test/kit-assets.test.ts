@@ -19,6 +19,13 @@ test('every implementation version matches its immutable release ledger', async 
   const releases = JSON.parse(await readFile(new URL('kit-releases.json', root), 'utf8'));
   for (const pin of lock.resources) assert.deepEqual(releases.resources[`${pin.resource.resourceId}@${pin.resource.version}`], { blobHash: pin.blobHash, dependencyHash: pin.resource.hash });
 });
+test('Task5 appends versions without changing any frozen 1.0 or 1.1 resource entry', async () => {
+  const frozen = JSON.parse(await readFile(new URL('test/fixtures/kit-releases-pre-task5.json', root), 'utf8'));
+  const releases = JSON.parse(await readFile(new URL('kit-releases.json', root), 'utf8'));
+  assert.ok(Object.keys(frozen.resources).some(key => key.includes('1.0.0')));
+  assert.ok(Object.keys(frozen.resources).some(key => key.includes('1.1.0')));
+  for (const [key, entry] of Object.entries(frozen.resources)) assert.deepEqual(releases.resources[key], entry, key);
+});
 test('Puppertino sources and license match the pinned import provenance', async () => {
   const provenance = JSON.parse(await readFile(new URL('third-party/Puppertino/provenance.json', root), 'utf8'));
   assert.equal(provenance.revision, '71faf544f9815355d525c77d4af7f1ae32d5ce3c');

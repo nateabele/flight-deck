@@ -1,8 +1,9 @@
+import { resourceReferenceSchema } from '../engine/protocol.ts';
 import type { PreviewNode, Json } from '../engine/protocol.ts';
-export const KIT_VERSION = 'apple-kit-1.1.0';
-export const RENDERER_VERSION = 'canvas-renderer-2.1.0';
+export const KIT_VERSION = 'apple-kit-1.2.0';
+export const RENDERER_VERSION = 'canvas-renderer-2.2.1';
 export const PROFILE_IDS = ['macOS-15-v2', 'macOS-26-v2'] as const;
-type Rule = 'string' | 'boolean' | 'number' | 'value' | 'length' | 'id' | 'color' | readonly string[];
+type Rule = 'string' | 'boolean' | 'number' | 'value' | 'length' | 'id' | 'color' | 'resources' | 'nodes' | readonly string[];
 type Recipe = { tag: string; props?: Record<string, Rule>; styles?: readonly string[]; parent?: readonly string[]; children?: readonly string[]; leaf?: boolean; upstream?: string; };
 const value = { value: 'value', defaultValue: 'value' } as const;
 const field = { ...value, placeholder: 'string', readOnly: 'boolean', maxLength: 'length' } as const;
@@ -54,7 +55,7 @@ const common: Record<string, Rule> = {
   alignment: ['leading', 'center', 'trailing', 'stretch'], distribution: ['start', 'center', 'end', 'spaceBetween'],
   appearance: ['light', 'dark', 'system'], osProfile: PROFILE_IDS, controlSize: ['mini', 'small', 'regular', 'large'], accent: 'color',
   enabled: 'boolean', disabled: 'boolean', focused: 'boolean', pressed: 'boolean', windowActive: 'boolean', reducedMotion: 'boolean', reducedTransparency: 'boolean',
-  action: 'id', bindingId: 'id', serializerVersion: 'number', captureValue: 'boolean', valueReset: 'value',
+  action: 'id', bindingId: 'id', serializerVersion: 'number', captureValue: 'boolean', private: 'boolean', valueReset: 'value', resourceRefs: 'resources', nodeRefs: 'nodes',
 };
 export function canonicalType(type: string): string { return Object.hasOwn(aliases, type) ? aliases[type] : type; }
 export function validateKitNode(node: PreviewNode): Recipe {
@@ -69,7 +70,9 @@ export function validateKitNode(node: PreviewNode): Recipe {
     const rule = recipe.props?.[key] ?? common[key];
     if (!rule) throw new Error(`unsupported_prop: ${node.id}.${key}`);
     const valid = Array.isArray(rule) ? rule.includes(v as string)
-      : rule === 'value' ? ['string', 'number', 'boolean'].includes(typeof v)
+      : rule === 'resources' ? Array.isArray(v) && v.every(r => resourceReferenceSchema.safeParse(r).success)
+        : rule === 'nodes' ? Array.isArray(v) && v.every(id => typeof id === 'string' && id.length > 0)
+        : rule === 'value' ? ['string', 'number', 'boolean'].includes(typeof v)
         : rule === 'length' ? typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 10000
           : rule === 'number' ? typeof v === 'number' && Number.isFinite(v)
             : rule === 'color' ? typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v)

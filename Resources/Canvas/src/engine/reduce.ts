@@ -27,7 +27,9 @@ export function reduce(state: DocumentState, input: Command): DocumentState {
       place(op.parentId, op.beforeId, op.node.id); allowed.add(op.node.id);
     } else {
       requireScope(op.nodeId);
-      if (op.op === 'setProps') {
+      if (op.op === 'setType') {
+        next.nodes[op.nodeId].type = op.type;
+      } else if (op.op === 'setProps') {
         for (const key of op.unset) delete next.nodes[op.nodeId].props[key];
         for (const [key, value] of Object.entries(op.set)) Object.defineProperty(next.nodes[op.nodeId].props, key, { value: structuredClone(value), enumerable: true, configurable: true, writable: true });
       } else if (op.op === 'text') {

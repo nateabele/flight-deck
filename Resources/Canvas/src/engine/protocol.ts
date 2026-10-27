@@ -8,7 +8,7 @@ export const ENGINE_VERSION = 'canvas-engine-1';
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 // Zod records omit __proto__, changing valid commands and their fingerprints.
 // Define every parsed own key as data so cloning cannot invoke prototype setters.
-function losslessRecord<T>(valueSchema: z.ZodType<T>, keySchema = z.string()): z.ZodType<Record<string, T>> {
+export function losslessRecord<T>(valueSchema: z.ZodType<T>, keySchema = z.string()): z.ZodType<Record<string, T>> {
   return z.unknown().transform((input, ctx) => {
     if (input === null || typeof input !== 'object' || Array.isArray(input) ||
         (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null)) {
@@ -42,6 +42,7 @@ export const nodeSchema = z.strictObject({ id, type: id, props, children: z.arra
 });
 export type PreviewNode = z.infer<typeof nodeSchema>;
 export const operationSchema = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('setType'), nodeId: id, type: id }),
   z.strictObject({ op: z.literal('insert'), parentId: id, beforeId: id.nullable(), node: nodeSchema }),
   z.strictObject({ op: z.literal('move'), nodeId: id, parentId: id, beforeId: id.nullable() }),
   z.strictObject({ op: z.literal('remove'), nodeId: id }),
@@ -61,15 +62,37 @@ export const checkpointSchema = z.strictObject({ id, label: z.string(), scopeId:
 export type Checkpoint = z.infer<typeof checkpointSchema>;
 export const statePolicySchema = z.enum(['preserve-compatible', 'restore-captured']);
 export type StatePolicy = z.infer<typeof statePolicySchema>;
+// Durable UI state is deliberately narrower than the renderer's ephemeral state.
+// Passwords, caret/selection, browser objects and unregistered serializers never cross it.
+export const capturedControlSchema = z.strictObject({ nodeId: id, identity: z.string(), serializerVersion: z.literal(1),
+  value: z.union([z.string(), z.boolean()]) });
+export const interactionSnapshotSchema = z.strictObject({ schemaVersion: z.literal(1), revision: id,
+  controls: z.array(capturedControlSchema) });
+export type InteractionSnapshot = z.infer<typeof interactionSnapshotSchema>;
+export const checkpointCommandSchema = z.strictObject({ kind: z.literal('checkpoint.create'), eventId: id, actorId: id,
+  checkpointId: id, scopeId: id, expectedRevision: id, label: z.string(), parentCheckpointId: id.nullable(),
+  capture: z.literal('supported').nullable().default(null) });
+export type CheckpointCommand = z.infer<typeof checkpointCommandSchema>;
 export const restoreRequestSchema = z.strictObject({ eventId: id, actorId: id, checkpointId: id, scopeId: id, expectedRevision: id, expectedScopeHash: hash, statePolicy: statePolicySchema, insertion: z.strictObject({ parentId: id, beforeId: id.nullable() }).nullable() });
 export type RestoreRequest = z.infer<typeof restoreRequestSchema>;
+export const restoreCommandSchema = z.strictObject({ kind: z.literal('restore.apply'), request: restoreRequestSchema, planHash: hash });
+export type RestoreCommand = z.infer<typeof restoreCommandSchema>;
+export const engineCommandSchema = z.union([commandSchema, checkpointCommandSchema, restoreCommandSchema]);
+export type EngineCommand = z.infer<typeof engineCommandSchema>;
+export const engineQuerySchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('checkpoint.list') }),
+  z.strictObject({ kind: z.literal('checkpoint.inspect'), checkpointId: id }),
+  z.strictObject({ kind: z.literal('scope.inspect'), scopeId: id }),
+  z.strictObject({ kind: z.literal('restore.preview'), request: restoreRequestSchema }),
+]);
+export type EngineQuery = z.infer<typeof engineQuerySchema>;
 export const conflictSchema = z.strictObject({ code: z.enum(['stale', 'identity', 'ownership', 'dependency', 'missing-parent']), nodeIds: z.array(id), explanation: z.string() });
 export type Conflict = z.infer<typeof conflictSchema>;
 export const restorePlanSchema = z.strictObject({ request: restoreRequestSchema, operations: z.array(operationSchema), conflicts: z.array(conflictSchema), beforeHash: hash, afterHash: hash, affectedIds: z.array(id), dependencyHash: hash });
 export type RestorePlan = z.infer<typeof restorePlanSchema>;
 export const resourceReferenceSchema = z.strictObject({ resourceId: id, version: id, hash });
 export const actionReferenceSchema = z.strictObject({ actionId: id, version: id });
-export const resourceSchema = z.strictObject({ ...resourceReferenceSchema.shape, kind: z.enum(['component', 'asset', 'font', 'tokens', 'provider', 'kit', 'engine']), dependencies: z.array(resourceReferenceSchema) });
+export const resourceSchema = z.strictObject({ ...resourceReferenceSchema.shape, kind: z.enum(['component', 'asset', 'font', 'tokens', 'provider', 'kit', 'engine']), dependencies: z.array(resourceReferenceSchema), blobHash: hash.optional(), byteLength: seq.optional() }).refine(r => (r.blobHash === undefined) === (r.byteLength === undefined), 'blob address and byte length must be supplied together');
 export const actionSchema = z.strictObject({ ...actionReferenceSchema.shape, kind: z.enum(['local', 'submit', 'send-comments', 'revise-selection']), resource: resourceReferenceSchema.nullable() });
 export type Resource = z.infer<typeof resourceSchema>;
 export type Action = z.infer<typeof actionSchema>;

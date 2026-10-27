@@ -9,7 +9,7 @@ export const bundledResourceDefinitions: ReadonlyArray<{ file: string; resourceI
   { file: 'kit-catalog.json', resourceId: 'builtin.kit.catalog', version: KIT_VERSION, kind: 'component' },
   ...PROFILE_IDS.map(id => ({ file: `${id}.json`, resourceId: `builtin.profile.${id}`, version: id, kind: 'tokens' as const })),
   { file: 'preview.js', resourceId: 'builtin.renderer', version: RENDERER_VERSION, kind: 'provider' },
-  { file: 'shell.js', resourceId: 'builtin.engine', version: 'canvas-engine-1+kit-1.1.0', kind: 'engine' },
+  { file: 'shell.js', resourceId: 'builtin.engine', version: 'canvas-engine-1+checkpoints-1.0.1', kind: 'engine' },
   { file: 'NOTICES.txt', resourceId: 'builtin.notices', version: KIT_VERSION, kind: 'asset' },
 ];
 export type PinnedResource = { resource: Resource; file: string; blobHash: string; byteLength: number; };
@@ -17,14 +17,25 @@ export type KitManifest = { schemaVersion: 1; kitVersion: string; rendererVersio
 export function resourceDependencyHash(pin: Omit<PinnedResource, 'resource'> & { resource: Omit<Resource, 'hash'>; }): string {
   return hashJson({ resource: pin.resource, file: pin.file, blobHash: pin.blobHash, byteLength: pin.byteLength } as Json);
 }
-export function validateKitManifest(input: unknown): KitManifest {
+export function validateKitManifest(input: unknown, mode: 'current' | 'retained' = 'current'): KitManifest {
   const m = input as KitManifest;
-  if (!m || m.schemaVersion !== 1 || m.kitVersion !== KIT_VERSION || m.rendererVersion !== RENDERER_VERSION || !Array.isArray(m.resources) || m.resources.length !== 7 || !m.profiles || Object.keys(m.profiles).sort().join() !== [...PROFILE_IDS].sort().join()) throw new Error('missing_kit_version: read-only until exact kit resources are available');
+  if (!m || m.schemaVersion !== 1 || !/^apple-kit-\d+\.\d+\.\d+$/.test(m.kitVersion) || !/^canvas-renderer-\d+\.\d+\.\d+$/.test(m.rendererVersion) || !Array.isArray(m.resources) || m.resources.length !== 7 || !m.profiles || Object.keys(m.profiles).length !== 2) throw new Error('missing_kit_version: read-only until exact kit resources are available');
+  if (mode === 'current' && (m.kitVersion !== KIT_VERSION || m.rendererVersion !== RENDERER_VERSION || Object.keys(m.profiles).sort().join() !== [...PROFILE_IDS].sort().join())) throw new Error('missing_kit_version: read-only until exact kit resources are available');
   const ids = new Set<string>(), files = new Set<string>();
   for (const pin of m.resources) {
     const resource = resourceSchema.parse(pin.resource);
     const definition = bundledResourceDefinitions.find(d => d.file === pin.file);
-    if (!definition || resource.resourceId !== definition.resourceId || resource.version !== definition.version || resource.kind !== definition.kind) throw new Error('invalid_kit_manifest: substituted resource');
+    if (mode === 'current' && (!definition || resource.resourceId !== definition.resourceId || resource.version !== definition.version || resource.kind !== definition.kind)) throw new Error('invalid_kit_manifest: substituted resource');
+    if (mode === 'retained') {
+      const expected = pin.file.startsWith('macOS-') && Object.hasOwn(m.profiles, pin.file.slice(0, -5))
+        ? { resourceId: m.profiles[pin.file.slice(0, -5)], kind: 'tokens', version: pin.file.slice(0, -5) }
+        : ({ 'kit.css': { resourceId: 'builtin.kit.css', kind: 'kit', version: m.kitVersion },
+          'kit-catalog.json': { resourceId: 'builtin.kit.catalog', kind: 'component', version: m.kitVersion },
+          'preview.js': { resourceId: 'builtin.renderer', kind: 'provider', version: m.rendererVersion },
+          'shell.js': { resourceId: 'builtin.engine', kind: 'engine', version: resource.version },
+          'NOTICES.txt': { resourceId: 'builtin.notices', kind: 'asset', version: m.kitVersion } } as Record<string, { resourceId: string; kind: string; version: string }>)[pin.file];
+      if (!expected || resource.resourceId !== expected.resourceId || resource.kind !== expected.kind || resource.version !== expected.version) throw new Error('invalid_kit_manifest: substituted retained resource');
+    }
     if (!/^[\w.-]+$/.test(pin.file) || !/^[a-f0-9]{64}$/.test(pin.blobHash) || !Number.isSafeInteger(pin.byteLength) || pin.byteLength < 0 || ids.has(resource.resourceId) || files.has(pin.file)) throw new Error('invalid_kit_manifest');
     const { hash, ...metadata } = resource;
     if (hash !== resourceDependencyHash({ ...pin, resource: metadata })) throw new Error('kit_dependency_hash_mismatch');
@@ -33,7 +44,7 @@ export function validateKitManifest(input: unknown): KitManifest {
   for (const pin of m.resources) for (const ref of pin.resource.dependencies) {
     if (!m.resources.some(other => other.resource.resourceId === ref.resourceId && other.resource.version === ref.version && other.resource.hash === ref.hash)) throw new Error('missing_kit_dependency');
   }
-  for (const profile of PROFILE_IDS) if (m.profiles[profile] !== `builtin.profile.${profile}` || !ids.has(m.profiles[profile])) throw new Error('missing_kit_profile');
+  for (const profile of Object.keys(m.profiles)) if (!/^macOS-(15|26)(-v\d+)?$/.test(profile) || m.profiles[profile] !== `builtin.profile.${profile}` || !ids.has(m.profiles[profile])) throw new Error('missing_kit_profile');
   return structuredClone(m);
 }
 // Task5 calls putBlob(bytes) on these exact bytes. Resource.hash is an FD-C14N-1

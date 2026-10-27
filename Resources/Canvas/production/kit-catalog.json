@@ -1,5 +1,5 @@
 {
-  "version": "apple-kit-1.1.0",
+  "version": "apple-kit-1.2.0",
   "aliases": {
     "NSButton": "Button",
     "NSTextField": "TextField",
@@ -492,6 +492,9 @@
     "bindingId": "id",
     "serializerVersion": "number",
     "captureValue": "boolean",
-    "valueReset": "value"
+    "private": "boolean",
+    "valueReset": "value",
+    "resourceRefs": "resources",
+    "nodeRefs": "nodes"
   }
 }

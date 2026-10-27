@@ -7,8 +7,10 @@ import { profiles } from './src/kit/profiles.ts';
 import { resourceDependencyHash, validateKitManifest, bundledResourceDefinitions } from './src/kit/resources.ts';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const output = `${root}production`;
+// Resolve module names from this root so invoking the build from another directory
+// cannot mint different implementation bytes under an already frozen version.
 await rm(output, { recursive: true, force: true }); await mkdir(output, { recursive: true });
-const runtime=await build({ metafile:true, entryPoints: { shell: `${root}src/shell.ts`, preview: `${root}src/renderer/preview.ts` }, outdir: output, bundle: true, format: 'iife', target: 'safari17', minify: true, legalComments: 'inline' });
+const runtime=await build({ absWorkingDir:root, metafile:true, entryPoints: { shell: `${root}src/shell.ts`, preview: `${root}src/renderer/preview.ts` }, outdir: output, bundle: true, format: 'iife', target: 'safari17', minify: true, legalComments: 'inline' });
 if(Object.keys(runtime.metafile.inputs).some(path=>/node_modules\/(vue|@vue|@macvue)\//.test(path))) throw new Error('Comparison-only framework in runtime bundle');
 const provenance=JSON.parse(await readFile(`${root}third-party/Puppertino/provenance.json`,'utf8'));
 for(const [file,pin] of Object.entries(provenance.files)) {
@@ -22,7 +24,7 @@ await writeFile(`${output}/preview.html`, `<!doctype html><html><head><meta char
 await writeFile(`${output}/canvas.css`, `:root{color-scheme:light dark;font:13px -apple-system,BlinkMacSystemFont,sans-serif}body{margin:0;background:Canvas;color:CanvasText}header{padding:12px;border-bottom:1px solid GrayText}#status{font-size:11px;color:GrayText;margin-left:16px}iframe{width:100%;height:calc(100vh - 45px);border:0}`);
 // Only audited CSS source files, without upstream JS, webfonts or symbol files. The
 // preview owns this entire cascade; the native shell never imports it.
-await build({ stdin:{contents:`@import './third-party/Puppertino/dist/css/buttons.css';@import './third-party/Puppertino/dist/css/forms.css';@import './src/kit/tokens.css';@import './src/kit/native-overrides.css';`,resolveDir:root,loader:'css'},bundle:true,write:true,outfile:`${output}/kit.css`,minify:true,target:'safari17',legalComments:'inline' });
+await build({ absWorkingDir:root, stdin:{contents:`@import './third-party/Puppertino/dist/css/buttons.css';@import './third-party/Puppertino/dist/css/forms.css';@import './src/kit/tokens.css';@import './src/kit/native-overrides.css';`,resolveDir:root,loader:'css'},bundle:true,write:true,outfile:`${output}/kit.css`,minify:true,target:'safari17',legalComments:'inline' });
 const notices = await Promise.all(['zod', '@noble/hashes'].map(async name => `${name}\n${await readFile(`${root}node_modules/${name}/LICENSE`, 'utf8')}`));
 notices.push(`Puppertino CSS, commit 71faf544f9815355d525c77d4af7f1ae32d5ce3c\n${await readFile(`${root}third-party/Puppertino/LICENSE`,'utf8')}`);
 await writeFile(`${output}/NOTICES.txt`, notices.join('\n\n'));

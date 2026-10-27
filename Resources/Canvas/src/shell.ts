@@ -3,7 +3,12 @@ import { CanvasEngine } from './engine/commit.ts';
 import { createDocument } from './engine/model.ts';
 import { createCanvasHost } from './host/bridge.ts';
 import type { NativeTransport } from './host/bridge.ts';
-import type { EngineLease, Command } from './engine/protocol.ts';
+import { engineQuerySchema, interactionSnapshotSchema } from './engine/protocol.ts';
+import type { EngineLease } from './engine/protocol.ts';
+import { createRenderPlan } from './renderer/plan.ts';
+import type { RestorePreview } from './engine/restore.ts';
+import { currentScopeHash } from './engine/restore.ts';
+import type { RestorePresentation } from './renderer/dom.ts';
 
 declare global { interface Window { flightdeckCanvas: typeof api; } }
 const native = window as unknown as { webkit: { messageHandlers: { canvas: { postMessage(value: string): Promise<string>; }; }; }; };
@@ -27,14 +32,22 @@ window.addEventListener('message', event => {
 // opaque; bind the channel to this exact frame and a per-mount nonce, never native authority.
 frame.addEventListener('load', () => frame.contentWindow!.postMessage({ channel: 'canvas-preview-1', kind: 'connect', nonce }, '*'));
 frame.src = 'preview.html';
-async function render() {
+async function previewCall(message: Record<string, unknown>) {
   await loaded;
   const id = ++request;
   const result = await new Promise<unknown>(resolve => {
-    const timer = setTimeout(() => { pending.delete(id); resolve({ error: 'render_timeout' }); }, 5000);
+    const timer = setTimeout(() => { pending.delete(id); resolve({ error: 'preview_timeout' }); }, 5000);
     pending.set(id, { resolve, timer });
-    frame.contentWindow!.postMessage({ channel: 'canvas-preview-1', kind: 'render', nonce, request: id, state: engine!.state }, '*');
+    frame.contentWindow!.postMessage({ ...message, channel: 'canvas-preview-1', nonce, request: id }, '*');
   });
+  return result;
+}
+async function render(presentation?: RestorePresentation | null) {
+  if (engine!.renderStatus.readOnly) {
+    status.textContent = 'Read-only: ' + engine!.renderStatus.reasons.join('; ');
+    return { readOnly: true, reasons: engine!.renderStatus.reasons };
+  }
+  const result = await previewCall({ kind: 'render', state: engine!.state, presentation });
   const report = result as { error?: string; resets?: unknown[]; deferred?: boolean; revision?: string; };
   status.textContent = `Committed ${engine!.lastSeq} · ` + (report.error ? `Render refused: ${report.error} (previous preview retained)` : report.deferred ? 'Waiting for text composition' : report.resets?.length ? `${report.resets.length} interaction state reset(s)` : engine!.state.revision);
   return result;
@@ -52,7 +65,7 @@ const api = {
     const result = await captureKitResources(manifest, readKit);
     return JSON.stringify({ manifest: result.manifest, dependencyHash: result.dependencyHash, count: result.blobs.length });
   },
-  inspect() { if (!engine) throw new Error("engine_not_ready"); return JSON.stringify({ state: engine.state, lastSeq: engine.lastSeq }); },
+  inspect() { if (!engine) throw new Error("engine_not_ready"); return JSON.stringify({ state: engine.state, lastSeq: engine.lastSeq, checkpoints: checkpointSummaries(), history: engine.history, renderStatus: engine.renderStatus }); },
   async boot(input: { canvasId: string; documentId: string; sessionId: string; lease: EngineLease; }) {
     if (engine || busy) throw new Error('engine already booted');
     busy = true;
@@ -60,8 +73,22 @@ const api = {
       const host = createCanvasHost(input.canvasId, input.lease, transport);
       readKit = createBundledKitReader(input.canvasId, input.lease, transport);
       // Initial document and every replay rule live in TS. Swift supplies only registered IDs.
-      engine = await CanvasEngine.open(host, input.canvasId, { lease: input.lease, initial: createDocument(input.documentId), sessionId: input.sessionId });
+      engine = await CanvasEngine.open(host, input.canvasId, { lease: input.lease, initial: createDocument(input.documentId), sessionId: input.sessionId, resourceReader: readKit,
+        captureInteraction: async (revision, scopeId) => {
+          const result = await previewCall({ kind: 'capture', revision, scopeId });
+          if ((result as { error?: string })?.error) throw new Error(String((result as { error: string }).error));
+          return interactionSnapshotSchema.parse(result);
+        }, preflight: state => { createRenderPlan(state); },
+        previewInteraction: async (revision, state, scopeId, interaction) => {
+          const result = await previewCall({ kind: 'restore-preview', revision, state, scopeId, interaction });
+          if ((result as { error?: string })?.error) throw new Error(String((result as { error: string }).error));
+          return result as RestorePreview['discardedState'];
+        } });
       const rendered = await render();
+      if (!engine.renderStatus.readOnly && engine.recoveredInteractions.length) {
+        const recovered = await previewCall({ kind: 'restore-state', scopeId: engine.state.rootId, snapshots: engine.recoveredInteractions });
+        if ((recovered as { error?: string })?.error) throw new Error(String((recovered as { error: string }).error));
+      }
       return JSON.stringify({ validated: true, seq: engine.lastSeq, revision: engine.state.revision, rendered });
     } finally { busy = false; }
   },
@@ -69,10 +96,20 @@ const api = {
     if (!engine || busy) throw Object.assign(new Error('Retry after ready'), { code: 'engine_not_ready' });
     busy = true;
     try {
-      const command = JSON.parse(json) as Command;
+      const command = JSON.parse(json);
+      const query = engineQuerySchema.safeParse(command);
+      if (query.success && query.data.kind === 'checkpoint.list') return JSON.stringify({ checkpoints: checkpointSummaries(), revision: engine.state.revision, lastSeq: engine.lastSeq });
+      if (query.success && query.data.kind === 'checkpoint.inspect') {
+        return JSON.stringify({ ...await engine.inspectCheckpoint(query.data.checkpointId), revision: engine.state.revision, lastSeq: engine.lastSeq });
+      }
+      if (query.success && query.data.kind === 'restore.preview') {
+        const plan = await engine.previewRestore(query.data.request);
+        return JSON.stringify({ plan, revision: engine.state.revision, lastSeq: engine.lastSeq });
+      }
+      if (query.success && query.data.kind === 'scope.inspect') return JSON.stringify({ scopeId: query.data.scopeId, scopeHash: currentScopeHash(engine.state, query.data.scopeId), revision: engine.state.revision, lastSeq: engine.lastSeq });
       const ack = await engine.submit(command);
       // Rendering follows durable acceptance. A renderer refusal retains its last-good DOM.
-      const rendered = await render();
+      const rendered = await render(!ack.duplicate && command.kind === 'restore.apply' ? engine.restorePresentation(command.request.eventId) : null);
       return JSON.stringify({ ...ack, revision: engine.state.revision, rendered });
     } catch (error) {
       const refusal = error as { code?: string; message?: string; };
@@ -81,4 +118,5 @@ const api = {
     } finally { busy = false; }
   },
 };
+function checkpointSummaries() { return engine!.checkpoints.map(({ nodes, ...checkpoint }) => ({ ...checkpoint, nodeCount: Object.keys(nodes).length })); }
 window.flightdeckCanvas = api;

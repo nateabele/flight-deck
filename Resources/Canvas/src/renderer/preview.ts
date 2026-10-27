@@ -8,9 +8,15 @@ window.addEventListener('message', event => {
     nonce = event.data.nonce;
     parent.postMessage({ channel: 'canvas-preview-1', kind: 'loaded', nonce }, '*'); return;
   }
-  if (event.data.kind !== 'render' || !nonce || event.data.nonce !== nonce) return;
+  if (!['render', 'capture', 'restore-preview', 'restore-state'].includes(event.data.kind) || !nonce || event.data.nonce !== nonce) return;
   let result: unknown;
-  try { result = { ...renderer.apply(event.data.state), revision: event.data.state.revision }; }
+  try {
+    if (event.data.kind === 'restore-state') {
+      for (const snapshot of event.data.snapshots) renderer.restoreState(snapshot, event.data.scopeId);
+      result = { resets: [...renderer.resets], revision: renderer.appliedRevision };
+    } else result = event.data.kind === 'capture' ? renderer.captureState(event.data.revision, event.data.scopeId)
+    : event.data.kind === 'restore-preview' ? renderer.previewRestore(event.data.revision, event.data.state, event.data.scopeId, event.data.interaction)
+      : { ...renderer.apply(event.data.state, event.data.presentation), revision: renderer.appliedRevision }; }
   catch (error) { result = { error: String(error) }; }
   parent.postMessage({ channel: 'canvas-preview-1', nonce, request: event.data.request, result }, '*');
 });

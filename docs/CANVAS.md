@@ -40,7 +40,7 @@ engines immediately; native `read`, `export`, and `status` still work. `read` re
 and an opaque replay journal, not a second Swift reduction of the document. Status reports the
 latest live engine acknowledgment when one exists. History survives closing the originating tab.
 
-The built-in `apple-kit-1.1.0` supplies semantic SwiftUI-style names with bounded AppKit
+The built-in `apple-kit-1.2.0` supplies semantic SwiftUI-style names with bounded AppKit
 aliases: Button/NSButton, text/search/secure fields and editor, checkbox/radio/toggle,
 slider/stepper, segments/popup, progress, keyed lists/tables, toolbar/sidebar/window,
 sheet/popover, NavigationSplitView, stacks/forms/group boxes/text, scrolling and disclosure. See the bounded
@@ -68,7 +68,7 @@ fallback clamped/snapped to numeric constraints or truncated to maxLength. Expli
 Rows, cells, segments and options remain individually authored keyed nodes. No opaque table
 array hides their identity. `action` IDs produce local events only; they grant no native or
 agent-delivery authority. Private values are omitted by default, and secure values are always
-excluded. Historical interaction-state integration remains Task5.
+excluded. Checkpoints explicitly capture and restore supported scalar state; see below.
 
 The trusted shell owns the TS engine. Its preview is a stable sandboxed frame loaded only
 from bundled fixed code. Native messages/replies carry JSON strings, preserving exact Unicode
@@ -99,8 +99,8 @@ flightdeck run --on m3 --screen -- ./scripts/test-canvas-webkit.sh
 Browser regressions run headlessly in installed Chrome; the WebKit harness runs on the
 paired dedicated test Mac. It compiles the production native host files and never launches
 another Flight Deck app. Its private WebKit termination selector exists only in the test
-harness. The kit comparison evidence records geometry and raster coverage separately. Checkpoints/
-history, delivery, and project adapters remain their approved later tasks.
+harness. The kit comparison evidence records geometry and raster coverage separately. History
+navigation UI, delivery, and project adapters remain their approved later tasks.
 
 The canonical skill is `Resources/CanvasSkill`, packaged separately from the unconditional
 `ClaudePlugin/skills` source. Release delivers it to the stable writable
@@ -132,7 +132,7 @@ this is not a direct TUI end-to-end test. History can retain prior skill text, s
 checks remain authoritative. Older independent stdio/TUI paths may need a new tab or a convenient
 terminal restart if discovery is missing; Flight Deck never kills sessions to refresh skills.
 
-## Immutable kit dependencies and exact bytes (Task5 integration)
+## Immutable kit dependencies and exact bytes
 
 `production/kit-manifest.json` is both allowlisted and hash-verified natively. Its seven
 pinned byte resources cover CSS, catalog, both OS profiles, renderer implementation,
@@ -163,10 +163,61 @@ TS hooks in `src/kit/resources.ts`:
 fingerprint; `pin.blobHash` is SHA-256 of the raw immutable bytes, as native blob storage
 requires. Store every returned `bytes` via `host.putBlob`; its returned hash must equal
 `pin.blobHash`. Never pass the semantic dependency hash as a native blob address. The
-manifest's aggregate dependencyHash is also semantic. Task5 owns checkpoint metadata,
+manifest's aggregate dependencyHash is also semantic. TS owns checkpoint metadata,
 manifest serialization/blob storage, reuse/restore and missing-version read-only behavior;
 no Swift checkpoint or document reducer was added. Missing versions or corrupted resources
 are explicit errors, with no fallback to whatever CSS happens to be installed.
+
+## Checkpoints and restore
+
+The TS command protocol supports `checkpoint.create`, `checkpoint.list`, `checkpoint.inspect`,
+`scope.inspect`, `restore.preview` and `restore.apply` through the existing opaque
+`flightdeck canvas apply` route. See the runnable [checkpoint recipes](../Resources/CanvasSkill/references/checkpoints.md).
+No Swift checkpoint/tree reducer or additional native semantic API exists.
+
+Captures freeze an entire selected subtree as shared Merkle node blobs, plus a dependency
+manifest and optional supported interaction blob. Document/screen/component/element scopes
+use the same stable node identities. Grouping under an immutable containing ancestor checkpoint
+never updates that ancestor's manifest. The revision parent, checkpoint grouping parent and
+scoped previous/source pointers remain distinct.
+
+A document checkpoint can supply a contained sidebar. Explicit preview compares the expected
+authored revision and current scope hash, the full replacement operations, before/after hashes,
+affected IDs, dependency resolution and discarded interaction state. Apply rechecks them in the
+serialized commit queue and requires the preview's exact request/plan hash. A surviving root
+retains its current parent/slot; a deleted root needs an explicit existing parent/anchor. Moved-out
+descendants, identity collisions, missing ancestors/resources/cross-node references, foreign
+documents, changed shared tokens/providers/actions, inherited profile/provider/action context and intervening edits refuse before storage
+writes/publication. Compatible pinned dependencies are reused without changing outside scopes.
+
+Restore appends one durable event and a new authored revision. Its event retains the typed
+original intent separately from the derived plan, source checkpoint, scoped previous entry,
+state policy and reset report. Later checkpoints and revisions remain addressable. Original
+command fingerprints survive both full journal and snapshot recovery; known retries cross native
+permission/lease checks and return the original acknowledgment before stale/preview/CAS checks.
+No deliveries or control actions are executed by restore/replay. Navigation/fork UI remains Task6.
+
+The default preserves compatible current dirty controls even when restoring authored values.
+Explicit capture requires `capture:"supported"`, an applied DOM revision equal to the checkpoint,
+`captureValue:true` and a supported version-1 scalar serializer. Secure/private controls and
+opaque browser state are excluded. `restore-captured` affects only those explicit captured
+values. Recovery retains their original capture revision, discards incompatible/deleted control
+state and never revives it through a later default restore. Uncaptured keystrokes, caret and
+browser state do not survive WebKit loss. IME/refused renders cannot be labeled as the latest
+authored capture; restore previews also wait for the applied revision to catch up.
+
+Every transitive raw blob address (node, dependency, interaction, manifest and resource) is
+passed to native append for export indexing; native code never traverses semantic Merkle edges.
+TS verifies raw hashes, semantic hashes, source subtree identity and request coverage on recovery.
+Missing retained bytes refuse recovery/restore explicitly; available historical bytes with
+unavailable implementations stay read-only/exportable until an explicit migration exists.
+Ordinary edits do not enumerate checkpoint trees or repeat their blob-reference lists; periodic
+snapshots retain the complete reference closure. No history pruning is enabled.
+
+Task5 assets use kit1.2.0 (privacy/dependency declarations), renderer2.2.1 (capture/restore clock
+and state integration), and engine implementation `canvas-engine-1+checkpoints-1.0.1`. Profile v2
+and CSS bytes remain unchanged. The 1.0/1.1 ledger entries and the initial Task5 candidate entries remain frozen. These are implementation
+changes, not fresh native fidelity captures; Task4's evidence keeps its original version labels.
 
 ## Kit reference evidence
 
@@ -191,7 +242,8 @@ editing keys, constraint compatibility, nested appearance scopes, slider value/s
 and disclosure updates. The fixes use kit 1.1.0, renderer 2.1.0, engine implementation
 `canvas-engine-1+kit-1.1.0` and v2 profiles; the original v1 release ledger entries are
 retained byte-for-byte. v1 descriptors are explicit missing-version/profile errors in the
-v2 path, never silently interpreted with new CSS. Task5 owns replay from retained blobs.
+current path, never silently interpreted with new CSS. Historical descriptors validate from
+retained blobs for read/export, while incompatible implementation versions remain read-only.
 Fresh geometry and focused slider raster evidence are under `kit-evidence/review-r1`;
 the original 1.0.0 raster archive is historical and stale for current CSS. Current-OS
 visible raster/focus remains the Task11 gate.
