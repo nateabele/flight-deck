@@ -29,7 +29,7 @@ export function hashJson(value: Json): string {
 export function hashScope(state: DocumentState, nodeId: string): string {
   const visit = (id: string, path: Set<string>): Json => {
     const node = state.nodes[id];
-    if (!node || path.has(id)) throw new Error('invalid scope graph');
+    if (!Object.hasOwn(state.nodes, id) || path.has(id)) throw new Error('invalid scope graph');
     return { id: node.id, type: node.type, props: node.props, children: node.children.map(c => visit(c, new Set([...path, id]))) };
   };
   return hashJson(visit(nodeId, new Set()));

@@ -60,3 +60,15 @@ request deduplication across snapshots is the Task 2 recovery index. The returne
 revision ancestry is separate from checkpoint grouping and scoped lineage.
 Engine/resource versions are explicit in snapshot and resource records; migration
 and durable publication are Task 2 responsibilities. No host calls occur here.
+
+## Lossless prototype-named keys (R1)
+
+All JSON own string keys remain supported, including `__proto__`, `constructor`,
+`prototype`, `toString`, `hasOwnProperty`, and empty keys. Runtime record parsing
+clones each value and defines own data properties; it never assigns keys through
+prototype setters or drops them. Node IDs may also use these names (except empty
+IDs, which remain invalid). Node lookup checks ownership rather than inheritance.
+The `prototype-names` canonical vector is independently encoded and hashed in
+Python. Both native envelope fixtures now contain that value in props, plus a
+node insert with ID `__proto__`, so native transport tests exercise these keys as
+opaque JSON. Canonical scheme/version and existing vectors have not changed.

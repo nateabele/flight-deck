@@ -6,11 +6,37 @@ export type CheckpointId = string;
 export const SCHEMA_VERSION = 1;
 export const ENGINE_VERSION = 'canvas-engine-1';
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
-export const jsonSchema: z.ZodType<Json> = z.lazy(() => z.union([z.null(), z.boolean(), z.number().finite(), z.string(), z.array(jsonSchema), z.record(z.string(), jsonSchema)]));
+// Zod records omit __proto__, changing valid commands and their fingerprints.
+// Define every parsed own key as data so cloning cannot invoke prototype setters.
+function losslessRecord<T>(valueSchema: z.ZodType<T>, keySchema = z.string()): z.ZodType<Record<string, T>> {
+  return z.unknown().transform((input, ctx) => {
+    if (input === null || typeof input !== 'object' || Array.isArray(input) ||
+        (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null)) {
+      ctx.addIssue({ code: 'custom', message: 'expected a JSON object' });
+      return z.NEVER;
+    }
+    const output: Record<string, T> = {};
+    for (const key of Object.keys(input)) {
+      const parsedKey = keySchema.safeParse(key);
+      const parsedValue = valueSchema.safeParse((input as Record<string, unknown>)[key]);
+      if (!parsedKey.success) {
+        for (const issue of parsedKey.error.issues) ctx.addIssue({ code: 'custom', message: issue.message, path: [key, ...issue.path] });
+      }
+      if (!parsedValue.success) {
+        for (const issue of parsedValue.error.issues) ctx.addIssue({ code: 'custom', message: issue.message, path: [key, ...issue.path] });
+      }
+      if (parsedKey.success && parsedValue.success) {
+        Object.defineProperty(output, key, { value: parsedValue.data, enumerable: true, writable: true, configurable: true });
+      }
+    }
+    return output;
+  });
+}
+export const jsonSchema: z.ZodType<Json> = z.lazy(() => z.union([z.null(), z.boolean(), z.number().finite(), z.string(), z.array(jsonSchema), losslessRecord(jsonSchema)]));
 const id = z.string().min(1);
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
 const seq = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-const props = z.record(z.string(), jsonSchema);
+const props = losslessRecord(jsonSchema);
 export const nodeSchema = z.strictObject({ id, type: id, props, children: z.array(id) }).superRefine((n, ctx) => {
   if (n.type === 'text' && (typeof n.props.text !== 'string' || Object.keys(n.props).length !== 1 || n.children.length)) ctx.addIssue({ code: 'custom', message: 'text nodes require only text and no children' });
 });
@@ -25,7 +51,7 @@ export const operationSchema = z.discriminatedUnion('op', [
 export type Operation = z.infer<typeof operationSchema>;
 export const commandSchema = z.strictObject({ eventId: id, actorId: id, scopeId: id, branchId: id, baseRevision: id, transactionId: id, operations: z.array(operationSchema).min(1) });
 export type Command = z.infer<typeof commandSchema>;
-export const documentSchema = z.strictObject({ documentId: id, revision: id, branchId: id, rootId: id, nodes: z.record(id, nodeSchema), tombstones: z.array(id) });
+export const documentSchema = z.strictObject({ documentId: id, revision: id, branchId: id, rootId: id, nodes: losslessRecord(nodeSchema, id), tombstones: z.array(id) });
 export type DocumentState = z.infer<typeof documentSchema>;
 export const revisionSchema = z.strictObject({ id, parentRevision: id.nullable(), branchId: id, sourceCheckpointId: id.nullable(), treeHash: hash });
 export type DocumentRevision = z.infer<typeof revisionSchema>;

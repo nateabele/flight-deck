@@ -15,7 +15,7 @@ export function descendants(state: DocumentState, id: string): Set<string> {
   const visit = (key: string) => {
     if (result.has(key)) fail('cycle', 'node visited twice');
     const node = state.nodes[key];
-    if (!node) fail('missing-node', key);
+    if (!Object.hasOwn(state.nodes, key)) fail('missing-node', key);
     result.add(key); node.children.forEach(visit);
   };
   visit(id); return result;
