@@ -10,10 +10,13 @@
     "build": "tsc --noEmit && node spike/build.mjs",
     "test": "node --test spike/transport.test.mjs",
     "test:engine": "node --experimental-strip-types --test test/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:production": "tsc --noEmit && node build-production.mjs",
+    "test:browser": "playwright test"
   },
   "devDependencies": {
     "@macvue/core": "0.1.0",
+    "@playwright/test": "^1.56.1",
     "@types/node": "22.18.6",
     "esbuild": "0.28.2",
     "typescript": "5.9.3",

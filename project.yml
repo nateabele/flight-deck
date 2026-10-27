@@ -107,6 +107,10 @@ targets:
       - path: Resources/RouteShim
         type: folder
         buildPhase: resources
+      # Ship only the hashed production renderer; Task0 gallery/comparison output stays out.
+      - path: Resources/Canvas/production
+        type: folder
+        buildPhase: resources
       # The bundled OpenTofu presets (`aws-linux`, `gcp-linux`) that `infra up` copies into a
       # workdir (spec §5.1). A folder reference so each preset keeps its own directory — and
       # its tests/ and .terraform.lock.hcl — at `Contents/Resources/Infra/presets/<name>/`.
@@ -122,6 +126,10 @@ targets:
           copyFiles:
             destination: wrapper
             subpath: Contents/Library/LaunchAgents
+    preBuildScripts:
+      - name: Build Canvas production assets
+        script: '"${SRCROOT}/scripts/build-canvas-production.sh"'
+        basedOnDependencyAnalysis: false
     dependencies:
       - framework: vendor/ghostty-artifacts/GhosttyKit.xcframework
         embed: false

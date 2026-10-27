@@ -20,13 +20,27 @@ export function createCanvasHost(canvasId: string, leaseInput: EngineLease, tran
         async append(input: AppendRequest) { const r = appendRequestSchema.parse(input); check(r.canvasId); if (r.lease.instanceId !== lease.instanceId || r.lease.generation !== lease.generation)
             throw new Error('lease mismatch'); return commitAckSchema.parse(await call('append', r)); },
         async putBlob(id, bytes) { check(id); if (bytes.length > 16 * 1024 * 1024)
-            throw new Error('blob limit'); const hash = await call('putBlob', Array.from(bytes)); if (hash !== hashBytes(bytes))
+            throw new Error('blob limit'); const hash = await call('putBlob', { encoding: 'base64', data: encodeBytes(bytes) }); if (hash !== hashBytes(bytes))
             throw new Error('blob hash'); return hash as string; },
         async getBlob(id, hash) { check(id); if (!/^[0-9a-f]{64}$/.test(hash))
-            throw new Error('blob hash'); const raw = await call('getBlob', hash); if (!Array.isArray(raw) || raw.length > 16 * 1024 * 1024 || !raw.every(v => Number.isInteger(v) && v >= 0 && v <= 255))
-            throw new Error('blob bytes'); const bytes = Uint8Array.from(raw); if (hashBytes(bytes) !== hash)
+            throw new Error('blob hash'); const raw = await call('getBlob', hash); const bytes = decodeBytes(raw); if (hashBytes(bytes) !== hash)
             throw new Error('blob hash'); return bytes; },
         async deliveryStatus(id, messageId) { check(id); const status = await call('deliveryStatus', messageId); if (!['queued', 'delivered', 'acknowledged', 'failed'].includes(status as string))
             throw new Error('receipt'); return status as 'queued' | 'delivered' | 'acknowledged' | 'failed'; },
     };
+}
+
+// Avoid sixteen million boxed numbers and their ~60MiB JSON representation.
+export function encodeBytes(bytes: Uint8Array): string {
+    const pieces: string[] = [];
+    for (let i = 0; i < bytes.length; i += 32768) pieces.push(String.fromCharCode(...bytes.subarray(i, i + 32768)));
+    return btoa(pieces.join(''));
+}
+export function decodeBytes(raw: unknown): Uint8Array {
+    const value = raw as { encoding?: string; data?: string } | null;
+    if (!value || value.encoding !== 'base64' || typeof value.data !== 'string' || value.data.length > 22369624 ||
+        value.data.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(value.data)) throw new Error('blob bytes');
+    const binary = atob(value.data);
+    if (binary.length > 16 * 1024 * 1024) throw new Error('blob limit');
+    return Uint8Array.from(binary, c => c.charCodeAt(0));
 }

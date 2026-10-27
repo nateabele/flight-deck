@@ -4,3 +4,8 @@ spike/.build/
 spike/__pycache__/
 spike/evidence/journal.sqlite*
 spike/evidence/rules/
+test-results/
+playwright-report/
+
+# Generated runtime bundles must not be parsed by source intelligence.
+production/

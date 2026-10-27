@@ -23,6 +23,7 @@ public enum CLIAnswerChoice: Equatable {
 /// always ready to execute, never a partial parse that still needs checking.
 public enum CLICommand: Equatable {
     case help
+    case canvas(CanvasCommand)
     case ls(project: String?)
     case tail(session: String?, since: Int?, noSnapshot: Bool)
     case wait(session: String, condition: String, timeout: TimeInterval?)
@@ -135,6 +136,7 @@ public enum CLIArguments {
 
     private static func parseVerb(_ verb: String, _ c: inout Cursor) throws -> CLICommand {
         switch verb {
+        case "canvas": return .canvas(try CanvasArguments.parse(&c))
         case "ls":
             // `ls P` and `ls --project P` both name the project; giving it twice is an error.
             var project = c.optionalPositional()

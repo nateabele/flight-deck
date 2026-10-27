@@ -127,6 +127,15 @@ struct DevicesSettingsTab: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            Section("Canvas") {
+                Toggle("Enable Flight Deck Canvas", isOn: Binding(
+                    get: { service.canvas?.isEnabled ?? false },
+                    set: { service.canvas?.setEnabled($0); service.objectWillChange.send() }))
+                    .accessibilityIdentifier("prefs-canvas-enabled")
+                Text("Create persistent previews with flightdeck canvas. Turning Canvas off blocks changes and retains readable history.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             Section("Command Line") {
                 // Read at launch, like `FlightDeckAnswerTrigger`: a socket that appeared and
                 // vanished under a running app would be a second lifetime to reason about.

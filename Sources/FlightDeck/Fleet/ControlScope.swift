@@ -122,6 +122,12 @@ enum ControlScope {
     /// reads and is always allowed.
     static func permits(_ request: FleetRequest, level: ControlScopeLevel, caller: ControlCaller) -> Bool {
         switch request {
+        case .canvas(let canvas):
+            if caller == .invalid { return false }
+            if canvas.isReadOnly { return true }
+            if level == .full || caller == .human { return true }
+            guard case .session = caller else { return false }
+            return level == .ownSession
         case .peer(let peer):
             if caller == .invalid { return false }
             if peer.operation == "list" || peer.operation == "receive" { return true }

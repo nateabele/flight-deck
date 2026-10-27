@@ -6,7 +6,8 @@
     "strict": true,
     "lib": [
       "ES2022",
-      "DOM"
+      "DOM",
+      "DOM.Iterable"
     ],
     "skipLibCheck": true,
     "allowImportingTsExtensions": true
@@ -14,6 +15,7 @@
   "include": [
     "spike/*.ts",
     "src/engine/**/*.ts",
-    "test/**/*.ts"
+    "test/**/*.ts",
+    "src/**/*.ts"
   ]
 }

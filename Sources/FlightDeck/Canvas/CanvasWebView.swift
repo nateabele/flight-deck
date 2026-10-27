@@ -1,0 +1,106 @@
+import AppKit
+import WebKit
+
+@MainActor final class CanvasWebView: NSObject, CanvasEngineRuntime, WKNavigationDelegate {
+    private(set) var information: String?
+    let view: WKWebView
+    let bridge: CanvasBridge
+    let bootstrap: String
+    var onProcessLoss: () -> Void
+    private var panel: CanvasWindow?
+    private var navigation: CheckedContinuation<Void, Error>?
+    private var timeout: Task<Void, Never>?
+    private var stopped = false
+    private var evaluation: (UUID, CheckedContinuation<String, Error>)?
+    private var evaluationTimeout: Task<Void, Never>?
+    init(binding: CanvasStorageAuthority, storage: CanvasStorage, resources: URL,
+         validate: @escaping () throws -> Void, canMutate: @escaping () -> Bool = { true }, replaying: @escaping () throws -> Void, processLoss: @escaping () -> Void) throws {
+        bridge = CanvasBridge(binding: binding, storage: storage, validateAuthority: validate, didLoad: replaying, canMutate: canMutate)
+        onProcessLoss = processLoss
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.setURLSchemeHandler(try CanvasResourceHandler(root: resources), forURLScheme: "canvas")
+        config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "canvas")
+        view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 720), configuration: config)
+        bootstrap = CanvasJSON.object([("canvasId", .string(binding.canvasId)), ("documentId", .string(binding.documentId)), ("sessionId", .string(binding.sessionId)), ("lease", try CanvasJSON.parse(JSONEncoder().encode(binding.lease)))]).json
+        super.init(); bridge.webView = view; view.navigationDelegate = self
+    }
+    func boot() async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            navigation = continuation
+            timeout = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.finishNavigation(CanvasControlError(code: "engine_timeout", message: "Canvas shell did not load."))
+            }
+            view.load(URLRequest(url: URL(string: "canvas://app/index.html")!))
+        }
+        let json = try await evaluate("return await window.flightdeckCanvas.boot(JSON.parse(input));", input: bootstrap)
+        information = json
+        let value = try CanvasJSON.parse(Data(json.utf8))
+        guard case .bool(true)? = value["validated"], value["seq"]?.integer != nil else { throw CanvasControlError.notReady }
+    }
+    func submit(_ command: String) async throws -> String {
+        let reply = try await evaluate("return await window.flightdeckCanvas.apply(input);", input: command)
+        let value = try CanvasJSON.parse(Data(reply.utf8))
+        if let code = value["refusal"]?["code"]?.text { throw CanvasControlError(code: code, message: value["refusal"]?["message"]?.text ?? "Command refused") }
+        information = reply
+        return reply
+    }
+    private func evaluate(_ script: String, input: String) async throws -> String {
+        guard !stopped else { throw CanvasControlError.notReady }
+        // Opaque JSON crosses as a String argument and reply, never a Swift keyed dictionary.
+        guard evaluation == nil else { throw CanvasControlError.notReady }
+        return try await withCheckedThrowingContinuation { continuation in
+            let id = UUID(); evaluation = (id, continuation)
+            evaluationTimeout = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.finishEvaluation(id, .failure(CanvasControlError(code: "engine_timeout", message: "Canvas engine did not reply. Retry the same event ID after recovery.")))
+            }
+            view.callAsyncJavaScript(script, arguments: ["input": input], in: nil, in: .page) { [weak self] result in
+                self?.finishEvaluation(id, result.flatMap { value in
+                    guard let text = value as? String else { return .failure(CanvasControlError.notReady) }
+                    return .success(text)
+                })
+            }
+        }
+    }
+    private func finishEvaluation(_ id: UUID, _ result: Result<String, Error>) {
+        guard let active = evaluation, active.0 == id else { return }
+        evaluation = nil; evaluationTimeout?.cancel(); evaluationTimeout = nil
+        active.1.resume(with: result)
+    }
+
+    var isVisible: Bool { panel?.window?.isVisible == true }
+    func show() {
+        if panel == nil { panel = CanvasWindow(content: view) }
+        panel?.showWindow(nil); panel?.window?.makeKeyAndOrderFront(nil)
+    }
+    func closeView() { panel?.window?.orderOut(nil) }
+    func stop() {
+        stopped = true; finishNavigation(CanvasControlError.notReady)
+        if let id = evaluation?.0 { finishEvaluation(id, .failure(CanvasControlError.notReady)) }
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "canvas", contentWorld: .page)
+        view.stopLoading(); panel?.close(); panel = nil
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finishNavigation(nil) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finishNavigation(error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finishNavigation(error) }
+    private func finishNavigation(_ error: Error?) {
+        timeout?.cancel(); timeout = nil
+        guard let pending = navigation else { return }; navigation = nil
+        if let error { pending.resume(throwing: error) } else { pending.resume() }
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        finishNavigation(CanvasControlError.notReady)
+        if let id = evaluation?.0 { finishEvaluation(id, .failure(CanvasControlError.notReady)) }
+        onProcessLoss()
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let path = navigationAction.request.url?.path
+        let allowed = navigationAction.request.url?.scheme == "canvas" && navigationAction.request.url?.host == "app" &&
+            ((navigationAction.targetFrame?.isMainFrame == true && path == "/index.html") || (navigationAction.targetFrame?.isMainFrame == false && path == "/preview.html"))
+        decisionHandler(allowed ? .allow : .cancel)
+    }
+}

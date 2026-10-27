@@ -1,5 +1,10 @@
 # Flight Deck — Session Handoff
 
+> **Canvas M1 foundation (2026-10-27, `feat/canvas-ts-engine`).** Default-off app-owned
+> WebKit canvas, native lease/replay lifecycle, local-control CLI, durable read/export,
+> and persistent declarative DOM. See [CANVAS.md](CANVAS.md). Managed skill delivery
+> and the full Apple-style kit remain Tasks8 and4.
+
 > **Native cross-tab peer messaging (2026-10-23 UTC).** The bundled native helper,
 > app-owned inbox routing, and `flightdeck peer list|send|receive|mcp` connect agent
 > tabs through Claude's native protocol. No model/runtime runs in the helper.

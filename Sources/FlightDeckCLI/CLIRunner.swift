@@ -76,6 +76,7 @@ final class CLIRunner {
     private var delegateRunner: DelegateCommandRunner?
     /// The `infra` verb in flight, whose `up` and `down` stream progress.
     private var infraRunner: InfraCommandRunner?
+    private var canvasRunner: CanvasCommandRunner?
     /// Raw run output to the CLI's own stdout/stderr, and `route-exec`'s exec of the real binary.
     private let write: (String, Data) throws -> Void
     private let execReal: (String, [String]) -> Void
@@ -114,6 +115,8 @@ final class CLIRunner {
         switch invocation.command {
         case .help:
             return finish(0)
+        case .canvas(let command) where command.operation == "help":
+            out(CanvasArguments.help); return finish(0)
         case .raw(let text):
             guard let frame = try? JSONDecoder().decode(ClientFrame.self, from: Data(text.utf8)) else {
                 return usage("raw: not a client frame: \(text)")
@@ -313,6 +316,13 @@ final class CLIRunner {
             raw()
         case .delegate(let command):
             delegate(command)
+        case .canvas(let command):
+            var origin: UUID? = context.selfID
+            if let token = command.session { guard let id = sessionID(token) else { return }; origin = id }
+            let runner = CanvasCommandRunner(command: command, session: origin, hooks: CanvasRunnerHooks(
+                send: { self.transport.send($0) }, expect: { cid, handler in self.replies[cid] = handler },
+                out: out, err: err, finish: { self.finish($0) }, schedule: schedule))
+            canvasRunner = runner; runner.start()
         case .infra(let command):
             let runner = InfraCommandRunner(
                 command: command, cwd: context.cwd, wantsJSON: wantsJSON,
@@ -623,6 +633,7 @@ final class CLIRunner {
         replies[cid] = { frame in
             // No `default`: a new reply case must be given an output before this compiles.
             switch frame {
+            case .canvas(_, let json): self.out(json)
             case .peer(_, let json): self.out(json)
             case .err(_, let code, let message): return self.fail(code, message)
             case .page(_, let page): self.out(CLIOutput.json(page))

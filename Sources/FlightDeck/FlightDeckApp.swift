@@ -303,6 +303,13 @@ struct FlightDeckApp: App {
         // Before either socket starts, like delegation below, so no `infra.*` request is ever
         // answered `infra_unavailable` by a fleet that had not been handed its service yet.
         service.infra = infra
+        let canvas = CanvasControl(
+            root: (stateDirectory() ?? FileSessionPersistence.defaultDirectory()).appendingPathComponent("Canvas", isDirectory: true),
+            resources: Bundle.main.resourceURL!.appendingPathComponent("production", isDirectory: true),
+            enabled: { !isResettingState && CanvasPreferences.isEnabled() },
+            ownerProject: { [weak store] session in store?.repos.first(where: { $0.sessions.contains(where: { $0.id == session }) })?.id })
+        if !isResettingState { canvas.setPreference = { UserDefaults.standard.set($0, forKey: CanvasPreferences.enabledKey) } }
+        service.canvas = canvas
         fleetRef.fleet = service
         // The UITest gate is hermetic: a listener advertising this Mac on the real LAN
         // during a GUI test would be a live service, not a test fixture.

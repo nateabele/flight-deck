@@ -4,8 +4,8 @@ import CryptoKit
 // Object pairs must never enter a Swift keyed dictionary: String equality normalizes Unicode.
 indirect enum CanvasJSON {
     case null, bool(Bool), number(Double), string(String), array([CanvasJSON]), object([(String, CanvasJSON)])
-    static func parse(_ bytes: Data) throws -> CanvasJSON {
-        guard bytes.count <= 16 * 1024 * 1024, String(data: bytes, encoding: .utf8) != nil else { throw CanvasStorageError.invalid("JSON size/encoding") }
+    static func parse(_ bytes: Data, maxBytes: Int = 16 * 1024 * 1024) throws -> CanvasJSON {
+        guard bytes.count <= maxBytes, String(data: bytes, encoding: .utf8) != nil else { throw CanvasStorageError.invalid("JSON size/encoding") }
         var parser = Parser(bytes: Array(bytes)); let value = try parser.value(0); parser.space()
         guard parser.i == parser.bytes.count else { throw CanvasStorageError.invalid("trailing JSON") }; return value
     }
@@ -34,7 +34,11 @@ indirect enum CanvasJSON {
         case .null: return "null"
         case .bool(let b): return b ? "true" : "false"
         case .number(let d): return String(d == 0 ? 0.0 : d)
-        case .string(let s): return String(data: try! JSONEncoder().encode(s), encoding: .utf8)!
+        case .string(let s):
+            // Base64 may consist almost entirely of '/'. Escaping each slash would double
+            // a bounded 16MiB blob reply past the bridge's 24MiB frame budget.
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.withoutEscapingSlashes]
+            return String(data: try! encoder.encode(s), encoding: .utf8)!
         case .array(let a): return "[" + a.map(\.json).joined(separator: ",") + "]"
         case .object(let p): return "{" + p.map { CanvasJSON.string($0.0).json + ":" + $0.1.json }.joined(separator: ",") + "}"
         }

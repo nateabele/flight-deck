@@ -187,12 +187,14 @@ ship() {  # rsync args…: any failure ends the run
   fi
 }
 remote "$ROOT" <<<'mkdir -p "$1"'
-# The checkout: sources, tests, fixtures, scripts, docs. DerivedData goes separately; .git and
-# the other worktrees are not tests' business; the vendor artifacts are symlinks in a worktree
-# and travel as real directories below; local.env holds the host and is not needed there.
+# The checkout: sources, tests, fixtures, scripts, docs. DerivedData goes separately.
+# Qartez's transient index can exceed a GiB and its WAL disappears between scans;
+# neither is test input. Git metadata and other worktrees are not tests' business.
+# Vendor artifacts are symlinks in a worktree and travel as real directories below;
+# local.env holds the host and is not needed there.
 ship --delete \
   --exclude '/.git' --exclude '/.claude' --exclude '/.superpowers' --exclude '/DerivedData' \
-  --exclude '/Packages/*/.build' \
+  --exclude '/Packages/*/.build' --exclude '/.qartez' \
   --exclude '/FlightDeck.xcodeproj' --exclude '/vendor/*-artifacts' --exclude '/scripts/local.env' \
   --exclude '.DS_Store' \
   ./ "$HOST:$ROOT/"
