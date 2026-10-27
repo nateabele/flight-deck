@@ -98,3 +98,66 @@ extension CanvasStorageTests {
         XCTAssertEqual(actual.canonical,try CanvasJSON.parse(fixture("native-recovery-v1")).canonical)
     }
 }
+
+extension CanvasStorageTests {
+    private func withPopulatedUnicodeIdentity(_ check: (URL, CanvasStorageAuthority) throws -> Void) throws {
+        let url = root()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let original = CanvasStorageAuthority(
+            canvasId: "canvas-\u{e9}", documentId: "document-\u{e9}", sessionId: "session-\u{e9}",
+            lease: binding.lease)
+        do {
+            let store = try CanvasStorage(root: url, authority: original, canRead: { true }, canWrite: { true })
+            let source = String(decoding: try fixture("native-append-v1"), as: UTF8.self)
+                .replacingOccurrences(of: "canvas-a", with: original.canvasId)
+                .replacingOccurrences(of: "document-a", with: original.documentId)
+                .replacingOccurrences(of: "session-a", with: original.sessionId)
+            let ack = try store.append(CanvasAppendRequest(data: Data(source.utf8)), binding: original)
+            XCTAssertEqual(ack.lastSeq, 1)
+        }
+        try check(url, original)
+    }
+
+    private func assertReopenRefusesDistinctIdentity(field: Int) throws {
+        try withPopulatedUnicodeIdentity { url, original in
+            var ids = [original.canvasId, original.documentId, original.sessionId]
+            let stored = ids[field]
+            ids[field] = stored.replacingOccurrences(of: "\u{e9}", with: "e\u{301}")
+            XCTAssertEqual(stored, ids[field]) // Prove ordinary Swift equality cannot authorize this reopen.
+            XCTAssertFalse(canvasExact(stored, ids[field]))
+            let changed = CanvasStorageAuthority(canvasId: ids[0], documentId: ids[1], sessionId: ids[2], lease: original.lease)
+            XCTAssertThrowsError(try CanvasStorage(root: url, authority: changed, canRead: { true }, canWrite: { true })) { error in
+                guard case CanvasStorageError.authority = error else {
+                    return XCTFail("expected persisted identity refusal, got \(error)")
+                }
+            }
+            let exact = try CanvasStorage(root: url, authority: original, canRead: { true }, canWrite: { true })
+            XCTAssertEqual(try exact.load(canvasId: original.canvasId).lastSeq, 1)
+        }
+    }
+
+    func testReopenRefusesUTF16DistinctCanvasIdentity() throws {
+        try assertReopenRefusesDistinctIdentity(field: 0)
+    }
+
+    func testReopenRefusesUTF16DistinctDocumentIdentity() throws {
+        try assertReopenRefusesDistinctIdentity(field: 1)
+    }
+
+    func testReopenRefusesUTF16DistinctSessionIdentity() throws {
+        try assertReopenRefusesDistinctIdentity(field: 2)
+    }
+
+    func testReopenAcceptsExactPersistedUnicodeIdentity() throws {
+        try withPopulatedUnicodeIdentity { url, original in
+            let exact = try CanvasStorage(root: url, authority: original, canRead: { true }, canWrite: { true })
+            let recovered = try exact.load(canvasId: original.canvasId)
+            XCTAssertEqual(recovered.lastSeq, 1)
+            XCTAssertEqual(recovered.events.count, 1)
+            let body = try CanvasJSON.parse(XCTUnwrap(recovered.events.first).body)
+            XCTAssertTrue(canvasExact(body["canvasId"]?.text, original.canvasId))
+            XCTAssertTrue(canvasExact(body["documentId"]?.text, original.documentId))
+            XCTAssertTrue(canvasExact(body["sessionId"]?.text, original.sessionId))
+        }
+    }
+}

@@ -43,7 +43,12 @@ final class CanvasStorage {
                 } catch { try? execute("ROLLBACK"); throw error }
             }
             let identity = try query("SELECT canvas,document,session FROM identity")
-            guard identity.count == 1, identity[0].map(\.text) == [authority.canvasId,authority.documentId,authority.sessionId] else { throw CanvasStorageError.authority }
+            // Swift String equality normalizes Unicode; accepting equivalent spellings here
+            // would rebind a persisted journal to a different exact registered authority.
+            guard identity.count == 1,
+                  canvasExact(identity[0][0].text, authority.canvasId),
+                  canvasExact(identity[0][1].text, authority.documentId),
+                  canvasExact(identity[0][2].text, authority.sessionId) else { throw CanvasStorageError.authority }
             guard try query("PRAGMA quick_check").first?.first?.text == "ok" else { throw CanvasStorageError.database("integrity") }
         } catch { sqlite3_close(database); database = nil; throw error }
     }
