@@ -459,8 +459,8 @@ struct FlightDeckApp: App {
                 stillStale: PluginReload.staleTabs(in: .standard),
                 save: { PluginReload.recordStale($0, in: .standard) })
         }
-        canvasSkills?.onReconciled = { [weak store] root, changed in
-            store?.canvasSkillsReconciled(skillsRoot: root, changed: changed)
+        canvasSkills?.onReconciled = { [weak store] root, changed, reconciliation in
+            store?.canvasSkillsReconciled(skillsRoot: root, changed: changed, isCurrent: reconciliation.isCurrent)
         }
         canvasSkills?.register(skillsRoot: ClaudePluginLocation.materializedDirectory.appendingPathComponent("skills"))
         // Clean up a previously used account even when its last tab was closed before quit.

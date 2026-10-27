@@ -136,11 +136,16 @@ enum CanvasSkill {
                 if entry == nil && disk != nil { continue }
                 if disk != bytes {
                     guard isCurrent() else { return changed }
+                    // Persist ownership BEFORE mkdir: cancellation at mkdir must not strand
+                    // an unmarked app-created folder that later looks user-owned. The existing
+                    // unmarked-folder refusal above still protects genuine user directories.
+                    manifest.files[path] = Entry(hash: hash(bytes), state: "pending", previousHash: disk.map(hash))
+                    // Missing while mkdir is pending is app absence, not a user tombstone.
+                    manifest.directoryRemovedByApp = !fm.fileExists(atPath: folder.path)
+                    try save(manifest, to: marker)
+                    guard isCurrent() else { return changed }
                     try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                     guard isCurrent() else { return changed }
-                    // A cancelled install between this intent and publication is NOT a user
-                    // deletion. Cleanup can remove pending bytes and re-enable can retry them.
-                    manifest.files[path] = Entry(hash: hash(bytes), state: "pending", previousHash: disk.map(hash))
                     manifest.directoryRemovedByApp = false
                     try save(manifest, to: marker)
                     guard isCurrent() else { return changed }
@@ -216,7 +221,12 @@ enum CanvasSkill {
     private(set) var enabled: Bool
     private(set) var status = ""
     var onStatus: ((String) -> Void)?
-    var onReconciled: ((URL, Bool) -> Void)?
+    /// Deferred consumers must retain this epoch check across their own suspension points;
+    /// native enabled state is separate, since a current disable must also refresh removals.
+    struct Reconciliation {
+        let isCurrent: () -> Bool
+    }
+    var onReconciled: ((URL, Bool, Reconciliation) -> Void)?
     // Tests can stop a read before publication without using a slow real network volume.
     var beforeReconcile: (() -> Void)?
 
@@ -277,7 +287,7 @@ enum CanvasSkill {
                     switch result {
                     case .success(let changed):
                         self.failures[root] = nil
-                        self.onReconciled?(root, changed)
+                        self.onReconciled?(root, changed, Reconciliation(isCurrent: current))
                     case .failure(let error):
                         self.failures[root] = "Canvas skill delivery/cleanup failed: \(error). Retry by toggling Canvas or reopening a tab."
                     }
@@ -309,8 +319,9 @@ enum CanvasSkill {
 /// History can retain old text, so CanvasControl must still gate every mutation natively.
 @MainActor enum CanvasSkillRefresh {
     @discardableResult
-    static func codex(rpc: CodexRPC, shared: Bool, cwds: [String], timeout: Double = 2) async -> Bool {
-        guard shared, !cwds.isEmpty else { return false }
+    static func codex(rpc: CodexRPC, shared: Bool, cwds: [String], timeout: Double = 2,
+                      isCurrent: () -> Bool = { true }) async -> Bool {
+        guard shared, !cwds.isEmpty, isCurrent() else { return false }
         do {
             _ = try await rpc.request("skills/list", ["cwds": Array(Set(cwds)).sorted(), "forceReload": true], timeoutSeconds: timeout)
             return true

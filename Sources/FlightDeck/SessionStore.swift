@@ -4318,7 +4318,8 @@ final class SessionStore: ObservableObject {
 
     /// Called after materialization/reconciliation, including startup with adopted tabs.
     /// Never builds a stack just to refresh it: only the account's existing connection is used.
-    func canvasSkillsReconciled(skillsRoot: URL, changed: Bool) {
+    func canvasSkillsReconciled(skillsRoot: URL, changed: Bool, isCurrent: @escaping () -> Bool) {
+        guard isCurrent() else { return }
         if CanvasSkill.sameRoot(skillsRoot, ClaudePluginLocation.materializedDirectory.appendingPathComponent("skills")) {
             if changed {
                 let tabs = Set(repos.flatMap(\.sessions).filter { $0.agent == .claude }.map(\.id))
@@ -4333,20 +4334,34 @@ final class SessionStore: ObservableObject {
                       let handshake = self.codexHandshake[account] else { return }
                 // Startup registration can finish while initialize is still in flight. Wait
                 // for that SAME handshake; never send skills/list into an unopened transport.
-                do { try await handshake.value } catch { return }
-                guard self.codexStacks[account] === stack else { return }
-                await self.refreshCanvasSkills(account: account, stack: stack)
+                await Self.refreshCanvasSkillsAfterHandshake({ try await handshake.value }, isCurrent: isCurrent) {
+                    guard self.codexStacks[account] === stack else { return }
+                    await self.refreshCanvasSkills(account: account, stack: stack, isCurrent: isCurrent)
+                }
             }
         }
     }
 
-    private func refreshCanvasSkills(account: UUID?, stack: CodexStack) async {
+    /// Shared with the in-memory deferred-handshake regression; no process/stack is built here.
+    static func refreshCanvasSkillsAfterHandshake(_ handshake: () async throws -> Void,
+                                                  isCurrent: () -> Bool,
+                                                  refresh: () async -> Void) async {
+        guard isCurrent() else { return }
+        do { try await handshake() } catch { return }
+        // The same stack can survive a disable while initialize is suspended. Its identity
+        // does not authorize a refresh from the superseded enable generation.
+        guard isCurrent() else { return }
+        await refresh()
+    }
+
+    private func refreshCanvasSkills(account: UUID?, stack: CodexStack, isCurrent: () -> Bool = { true }) async {
+        guard isCurrent() else { return }
         let cwds = repos.flatMap(\.sessions).filter {
             instance(for: $0) == AgentInstance(agent: .codex, account: account)
         }.map(\.transcriptDirectory)
         let refreshed = await CanvasSkillRefresh.codex(rpc: stack.rpc,
-            shared: stack.transport.sharedSocketPath != nil, cwds: cwds)
-        if !refreshed && !cwds.isEmpty {
+            shared: stack.transport.sharedSocketPath != nil, cwds: cwds, isCurrent: isCurrent)
+        if !refreshed && !cwds.isEmpty && isCurrent() {
             NSLog("[CanvasSkill] Codex skill refresh unavailable; if missing, open a new tab or restart the terminal when convenient. Existing sessions were retained.")
         }
     }

@@ -103,6 +103,38 @@ final class CanvasSkillTests: XCTestCase {
         XCTAssertEqual(try text(target()), "user owned")
         XCTAssertFalse(FileManager.default.fileExists(atPath: target("references/commands.md").path))
     }
+    func testCancellationImmediatelyAfterInitialMkdirRecoversAcrossDisableAndRestart() throws {
+        let fm = FileManager.default
+        let folder = target().deletingLastPathComponent()
+        let marker = skills.appendingPathComponent(CanvasSkill.manifestName)
+        _ = try CanvasSkill.reconcile(source: source, skillsRoot: skills, enabled: true,
+                                      isCurrent: { !(fm.fileExists(atPath: folder.path) && !fm.fileExists(atPath: marker.path)) })
+        // This predicate is the exact pre-intent interruption reproduced by review R1.
+        XCTAssertFalse(fm.fileExists(atPath: folder.path) && !fm.fileExists(atPath: marker.path))
+        try sync(false)
+        // No in-memory owner is reused: recovery must rely only on the external manifest.
+        try CanvasSkill.reconcile(source: source, skillsRoot: skills, enabled: true)
+        XCTAssertEqual(try text(target()), "v1")
+        XCTAssertEqual(try text(target("references/commands.md")), "recipe1")
+    }
+    func testInterruptedInitialIntentBeforeMkdirRecoversAfterRestart() throws {
+        let fm = FileManager.default
+        let folder = target().deletingLastPathComponent()
+        let marker = skills.appendingPathComponent(CanvasSkill.manifestName)
+        _ = try CanvasSkill.reconcile(source: source, skillsRoot: skills, enabled: true,
+                                      isCurrent: { !(fm.fileExists(atPath: marker.path) && !fm.fileExists(atPath: folder.path)) })
+        try sync(false)
+        try CanvasSkill.reconcile(source: source, skillsRoot: skills, enabled: true)
+        XCTAssertEqual(try text(target()), "v1")
+    }
+    func testUnmarkedEmptyUserFolderIsNeverAdoptedOrRemoved() throws {
+        let folder = target().deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try sync(); try sync(false); try sync()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: skills.appendingPathComponent(CanvasSkill.manifestName).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target().path))
+    }
     func testRevokedGenerationCannotPublishFiles() throws {
         XCTAssertFalse(try CanvasSkill.reconcile(source: source, skillsRoot: skills, enabled: true, isCurrent: { false }))
         XCTAssertFalse(FileManager.default.fileExists(atPath: skills.path))

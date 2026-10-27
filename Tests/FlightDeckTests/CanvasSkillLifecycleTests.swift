@@ -54,7 +54,7 @@ final class CanvasSkillLifecycleTests: XCTestCase {
         XCTAssertTrue(lifecycle.status.contains("pending"))
         lifecycle.beforeReconcile = nil
         var deliveredStates: [Bool] = []
-        lifecycle.onReconciled = { [weak lifecycle] _, _ in deliveredStates.append(lifecycle?.enabled ?? true) }
+        lifecycle.onReconciled = { [weak lifecycle] _, _, _ in deliveredStates.append(lifecycle?.enabled ?? true) }
         lifecycle.setEnabled(false)
         release.signal()
         await lifecycle.prepare(skillsRoot: skills)
@@ -73,7 +73,7 @@ final class CanvasSkillLifecycleTests: XCTestCase {
         try Data("skill-v2".utf8).write(to: source.appendingPathComponent("SKILL.md"))
         let restored = CanvasSkillLifecycle(source: source, enabled: true, temporaryRoot: root)
         var refreshed = false
-        restored.onReconciled = { _, changed in refreshed = changed }
+        restored.onReconciled = { _, changed, _ in refreshed = changed }
         await restored.prepare(skillsRoot: skills)
         XCTAssertTrue(refreshed)
         XCTAssertEqual(try String(contentsOf: target), "skill-v2")
@@ -91,7 +91,7 @@ final class CanvasSkillLifecycleTests: XCTestCase {
         let second = store.newSession(in: root).id
         store.armPluginReload(pluginChanged: true, adopted: [first])
         store.applyRegistryForTesting([first: SessionStatus(activity: .idle), second: SessionStatus(activity: .idle)])
-        store.canvasSkillsReconciled(skillsRoot: ClaudePluginLocation.materializedDirectory.appendingPathComponent("skills"), changed: true)
+        store.canvasSkillsReconciled(skillsRoot: ClaudePluginLocation.materializedDirectory.appendingPathComponent("skills"), changed: true, isCurrent: { true })
         store.selectedSessionID = first
         XCTAssertEqual(store.pluginReloadsDue(), [first])
         store.selectedSessionID = second
@@ -139,6 +139,63 @@ final class CanvasSkillLifecycleTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: skills.appendingPathComponent("flightdeck-canvas/" + path)),
                            try Data(contentsOf: source.appendingPathComponent(path)))
         }
+    }
+
+    private final class HandshakeGate {
+        private var continuation: CheckedContinuation<Void, Never>?
+        private var released = false
+        func wait() async {
+            if released { return }
+            await withCheckedContinuation { continuation = $0 }
+        }
+        func release() { released = true; continuation?.resume(); continuation = nil }
+    }
+    func testDeferredEnableRefreshIsRevokedButCurrentDisableRefreshStillRuns() async throws {
+        let (root, source, skills) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lifecycle = CanvasSkillLifecycle(source: source, enabled: true, temporaryRoot: root)
+        var delivered: CanvasSkillLifecycle.Reconciliation?
+        lifecycle.onReconciled = { _, _, context in delivered = context }
+        await lifecycle.prepare(skillsRoot: skills)
+        let enabled = try XCTUnwrap(delivered)
+        let transport = Transport(), rpc = CodexRPC(transport: transport)
+        let gate = HandshakeGate()
+        let handshake = Task<Void, Error> { await gate.wait() }
+        let waiting = expectation(description: "enabled refresh awaiting the same account handshake")
+        let oldRefresh = Task { @MainActor in
+            await SessionStore.refreshCanvasSkillsAfterHandshake({
+                waiting.fulfill()
+                try await handshake.value
+            }, isCurrent: enabled.isCurrent) {
+                _ = await CanvasSkillRefresh.codex(rpc: rpc, shared: true, cwds: ["/live/account"])
+            }
+        }
+        await fulfillment(of: [waiting], timeout: 2)
+        let cleanupEntered = expectation(description: "current disable cleanup held pending")
+        let cleanup = DispatchSemaphore(value: 0)
+        defer { cleanup.signal(); gate.release() }
+        lifecycle.beforeReconcile = { cleanupEntered.fulfill(); _ = cleanup.wait(timeout: .now() + 5) }
+        lifecycle.setEnabled(false)
+        await fulfillment(of: [cleanupEntered], timeout: 2)
+        XCTAssertFalse(enabled.isCurrent())
+        XCTAssertTrue(FileManager.default.fileExists(atPath: skills.appendingPathComponent("flightdeck-canvas/SKILL.md").path))
+        gate.release()
+        await oldRefresh.value
+        XCTAssertTrue(transport.messages.isEmpty, "old enable cannot refresh cached bytes after disable while the same handshake/stack survives")
+        lifecycle.beforeReconcile = nil
+        cleanup.signal()
+        await lifecycle.prepare(skillsRoot: skills)
+        let disabled = try XCTUnwrap(delivered)
+        XCTAssertTrue(disabled.isCurrent())
+        XCTAssertFalse(lifecycle.enabled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: skills.appendingPathComponent("flightdeck-canvas/SKILL.md").path))
+        await SessionStore.refreshCanvasSkillsAfterHandshake({ try await handshake.value }, isCurrent: disabled.isCurrent) {
+            _ = await CanvasSkillRefresh.codex(rpc: rpc, shared: true, cwds: ["/live/account"])
+        }
+        XCTAssertEqual(transport.messages.count, 1, "the current DISABLE generation must refresh removals")
+        XCTAssertEqual(transport.messages.last?["method"] as? String, "skills/list")
+        let params = try XCTUnwrap(transport.messages.last?["params"] as? [String: Any])
+        XCTAssertEqual(params["forceReload"] as? Bool, true)
     }
 
     final class Transport: CodexTransport {
