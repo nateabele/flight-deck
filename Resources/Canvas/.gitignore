@@ -1,0 +1,5 @@
+node_modules/
+dist/
+spike/.build/
+spike/evidence/journal.sqlite*
+spike/evidence/rules/

@@ -1,0 +1,31 @@
+{
+  "Puppertino": {
+    "repository": "https://github.com/codedgar/Puppertino",
+    "revision": "71faf544f9815355d525c77d4af7f1ae32d5ce3c",
+    "scope": "dist/css and LICENSE; no fonts, icons, images or JS helpers"
+  },
+  "MacVue": {
+    "repository": "https://github.com/antonreshetov/macvue",
+    "revision": "611498cf113b8ceed4de7fe84030f9d092671c66",
+    "npm": "@macvue/core@0.1.0",
+    "scope": "source/tokens archive and LICENSE; gallery uses locked npm distribution. Latest researched head 7a9cc21515e3522e63d91d70690a94eecec50564 not used."
+  },
+  "artifacts": {
+    "MacVue.LICENSE": {
+      "sha256": "51d71143dee039e67fe89fc958d239401f1f18367d8c47ea1290feca04d1fbe5",
+      "bytes": 1071
+    },
+    "Puppertino.LICENSE": {
+      "sha256": "a82239687742375c71ef1cc05b9351f86db937b0dba8120c1f0a02e2b444508b",
+      "bytes": 1069
+    },
+    "macvue-611498cf.tar.gz": {
+      "sha256": "c9586b31e5d79b1909d97dee05b68bdd68b9127cd1cf2a711f05b9aa13afa6da",
+      "bytes": 45979
+    },
+    "puppertino-71faf544.tar.gz": {
+      "sha256": "4a76e343f663eb58777225a4aebaa08b3f06fe8290ab33236577c3cd7a3c01ea",
+      "bytes": 326513
+    }
+  }
+}
