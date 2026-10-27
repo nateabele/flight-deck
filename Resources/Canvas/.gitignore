@@ -1,5 +1,6 @@
 node_modules/
 dist/
 spike/.build/
+spike/__pycache__/
 spike/evidence/journal.sqlite*
 spike/evidence/rules/
