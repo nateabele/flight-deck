@@ -19,7 +19,7 @@ test('every kit recipe, supported style and AppKit alias has a strict working re
       assert.ok(createRenderPlan(state).nodes.get('control'), `${type}/${style}`);
     }
   }
-  assert.equal(KIT_VERSION, 'apple-kit-1.0.0');
+  assert.equal(KIT_VERSION, 'apple-kit-1.1.0');
 });
 
 test('all recipes reject unsupported styles, props and executable/URL attributes', () => {
@@ -58,9 +58,9 @@ test('semantic component/alias references depend on a pinned catalog and explici
   const manifest = JSON.parse(await readFile(new URL('../production/kit-manifest.json', import.meta.url), 'utf8'));
   assert.deepEqual(componentResource(manifest, 'NSButton'), componentResource(manifest, 'Button'));
   assert.equal(componentResource(manifest, 'Button').dependencies[0].resourceId, 'builtin.kit.catalog');
-  const refs = kitDependencyReferences(manifest, 'macOS-15-v1');
-  assert.equal(refs.length, 6); assert.ok(refs.some(r => r.resourceId === 'builtin.profile.macOS-15-v1'));
-  assert.ok(!refs.some(r => r.resourceId === 'builtin.profile.macOS-26-v1'));
+  const refs = kitDependencyReferences(manifest, 'macOS-15-v2');
+  assert.equal(refs.length, 6); assert.ok(refs.some(r => r.resourceId === 'builtin.profile.macOS-15-v2'));
+  assert.ok(!refs.some(r => r.resourceId === 'builtin.profile.macOS-26-v2'));
   assert.throws(() => kitDependencyReferences(manifest, 'latest'), /missing_kit_profile/);
   const calls: any[] = [];
   const reader = createBundledKitReader('canvas', { instanceId: 'a', generation: '1' }, async request => { calls.push(request); return { encoding: 'base64', data: 'a2l0' }; });

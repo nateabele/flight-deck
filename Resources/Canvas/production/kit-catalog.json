@@ -1,5 +1,5 @@
 {
-  "version": "apple-kit-1.0.0",
+  "version": "apple-kit-1.1.0",
   "aliases": {
     "NSButton": "Button",
     "NSTextField": "TextField",
@@ -26,6 +26,15 @@
     "NSBox": "GroupBox"
   },
   "catalog": {
+    "NavigationSplitView": {
+      "tag": "div",
+      "props": {
+        "columnVisibility": [
+          "all",
+          "detailOnly"
+        ]
+      }
+    },
     "document": {
       "tag": "main"
     },
@@ -462,8 +471,8 @@
       "system"
     ],
     "osProfile": [
-      "macOS-15-v1",
-      "macOS-26-v1"
+      "macOS-15-v2",
+      "macOS-26-v2"
     ],
     "controlSize": [
       "mini",

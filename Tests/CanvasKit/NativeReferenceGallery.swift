@@ -30,7 +30,7 @@ import CryptoKit
     }
 }
 @main struct NativeReferenceGallery {
-    static let types = ["Button","Checkbox","TextField","SearchField","SecureField","PopUpButton","SegmentedControl","Slider","Stepper","Toggle"]
+    static var types: [String] { CommandLine.arguments.contains("--sliders-only") ? ["Slider"] : ["Button","Checkbox","TextField","SearchField","SecureField","PopUpButton","SegmentedControl","Slider","Stepper","Toggle"] }
     static let sizes: [(String, NSControl.ControlSize)] = [("mini",.mini),("small",.small),("regular",.regular),("large",.large)]
     struct Failure: Error { let message: String }
     @MainActor static func main() {
@@ -79,7 +79,8 @@ import CryptoKit
         let cwd=URL(fileURLWithPath:FileManager.default.currentDirectoryPath)
         let osMajor=ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         let raster = !CommandLine.arguments.contains("--geometry-only")
-        let out=cwd.appendingPathComponent("build/canvas-kit/\(raster ? "evidence" : "geometry")-mac\(osMajor)")
+        let slidersOnly=CommandLine.arguments.contains("--sliders-only")
+        let out=cwd.appendingPathComponent("build/canvas-kit/\(slidersOnly ? "slider" : (raster ? "evidence" : "geometry"))-mac\(osMajor)")
         try? FileManager.default.removeItem(at:out)
         try FileManager.default.createDirectory(at:out,withIntermediateDirectories:true)
         let native=NSWindow(contentRect:NSRect(x:gui ? 20 : -10000,y:gui ? 20 : -10000,width:960,height:720),styleMask:[.titled,.closable],backing:.buffered,defer:false)
@@ -96,13 +97,13 @@ import CryptoKit
             try await Task.sleep(nanoseconds:50_000_000)
         }
         guard ready else {throw Failure(message:"gallery failed to load")}
-        let profile=ProcessInfo.processInfo.operatingSystemVersion.majorVersion>=26 ? "macOS-26-v1" : "macOS-15-v1"
+        let profile=ProcessInfo.processInfo.operatingSystemVersion.majorVersion>=26 ? "macOS-26-v2" : "macOS-15-v2"
         var rows:[[String:Any]]=[], failures:[String]=[], stateCoverage:[[String:Any]]=[], snapshotGaps:[String]=[]
         var skipWebSnapshots=false
         for appearance in ["light","dark"] {
             let appearanceValue=NSAppearance(named:appearance=="dark" ? .darkAqua : .aqua)!
             native.appearance=appearanceValue;webWindow.appearance=appearanceValue;background.dark=appearance=="dark"
-            for state in ["inactive","active","disabled","selected","pressed","focus"] {
+            for state in slidersOnly ? ["inactive","disabled","active"] : ["inactive","active","disabled","selected","pressed","focus"] {
                 for child in background.subviews {child.removeFromSuperview()}
                 let active=gui && state != "inactive"
                 if active { native.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true) } else {native.orderOut(nil);webWindow.orderOut(nil)}
@@ -130,8 +131,8 @@ import CryptoKit
                     }
                 }
                 background.needsDisplay=true;background.layoutSubtreeIfNeeded();background.displayIfNeeded()
-                let script="return window.kitGallery.scene(profile,appearance,state,active)"
-                let result=try await wk.callAsyncJavaScript(script,arguments:["profile":profile,"appearance":appearance,"state":state,"active":native.isKeyWindow],in:nil,contentWorld:.page) as! String
+                let script="return window.kitGallery.scene(profile,appearance,state,active,slidersOnly)"
+                let result=try await wk.callAsyncJavaScript(script,arguments:["profile":profile,"appearance":appearance,"state":state,"active":native.isKeyWindow,"slidersOnly":slidersOnly],in:nil,contentWorld:.page) as! String
                 let web=try JSONSerialization.jsonObject(with:Data(result.utf8)) as! [[String:Any]]
                 for (index,n) in reference.enumerated() {
                     let w=web[index],delta=abs((n["height"] as! Double)-(w["height"] as! Double))
@@ -159,6 +160,9 @@ import CryptoKit
                 }
             }
         }
+        let sliderInteractionJSON=try await wk.callAsyncJavaScript("return window.kitGallery.sliderInteraction()",arguments:[:],in:nil,contentWorld:.page) as! String
+        let sliderInteraction=try JSONSerialization.jsonObject(with:Data(sliderInteractionJSON.utf8)) as! [[String:Any]]
+        if sliderInteraction.count != 4 || !sliderInteraction.allSatisfy({($0["value"] as? Double)==0.8 && ($0["ratio"] as? Double)==0.8}) {failures.append("WK local slider value/paint did not survive patch")}
         let titleJSON=try await wk.callAsyncJavaScript("return window.kitGallery.buttonTitles(profile)",arguments:["profile":profile],in:nil,contentWorld:.page) as! String
         let titleWeb=try JSONSerialization.jsonObject(with:Data(titleJSON.utf8)) as! [[String:Any]]
         var buttonTitleSamples:[[String:Any]]=[]
@@ -171,7 +175,7 @@ import CryptoKit
             buttonTitleSamples.append(["title":title,"controlSize":sizeName,"nativeWidth":Double(nativeWidth),"webWidth":sample["width"]!,"widthDelta":delta])
             if delta>1 {failures.append("Button/\(title)/\(sizeName) widthΔ=\(delta)")}
         }
-        if raster {
+        if raster && !slidersOnly {
         let dataSource=ReferenceRows(), toolbarDelegate=ReferenceToolbar()
         let toolbar=NSToolbar(identifier:"CanvasReferenceToolbar");toolbar.delegate=toolbarDelegate;native.toolbar=toolbar
         for appearance in ["light","dark"] {
@@ -222,7 +226,7 @@ import CryptoKit
         guard visible==0 else {throw Failure(message:"fixture left visible windows")}
         let cssBytes=try Data(contentsOf:cwd.appendingPathComponent("build/canvas-kit/gallery/kit.css"))
         let cssHash=SHA256.hash(data:cssBytes).map {String(format:"%02x",$0)}.joined()
-        let report:[String:Any]=["durationSeconds":Date().timeIntervalSince(started),"galleryCSSHash":cssHash,"os":ProcessInfo.processInfo.operatingSystemVersionString,"profile":profile,"rasterRequested":raster,"rows":rows,"buttonTitleSamples":buttonTitleSamples,"snapshotGaps":snapshotGaps,"failures":failures,"stateCoverage":stateCoverage,"visibleWindowsAfter":NSApp.windows.filter(\.isVisible).count,"method":"alignment height/width/x/y ±1 logical px (Stepper width excluded); font ±0.1 pt; opaque matched #f6f6f6/#292929, sRGB PNG, 1x/2x. Visual images retained separately; no universal fidelity percentage.","gaps":["Stepper is an editable browser spinbox, not an isolated NSStepper", "Checkbox reference excludes title; width is not a label-width comparison", "CSS synthetic focus/pressed are reference states, not native responder equivalence", "Toolbar/sidebar/sheet/popover are contained previews; no native window-server material or Liquid Glass", "macOS14 unmeasured; explicit baseline profile is macOS15"]]
+        let report:[String:Any]=["durationSeconds":Date().timeIntervalSince(started),"galleryCSSHash":cssHash,"os":ProcessInfo.processInfo.operatingSystemVersionString,"profile":profile,"rasterRequested":raster,"slidersOnly":slidersOnly,"sliderInteraction":sliderInteraction,"rows":rows,"buttonTitleSamples":buttonTitleSamples,"snapshotGaps":snapshotGaps,"failures":failures,"stateCoverage":stateCoverage,"visibleWindowsAfter":NSApp.windows.filter(\.isVisible).count,"method":"alignment height/width/x/y ±1 logical px (Stepper width excluded); font ±0.1 pt; opaque matched #f6f6f6/#292929, sRGB PNG, 1x/2x. Visual images retained separately; no universal fidelity percentage.","gaps":["Stepper is an editable browser spinbox, not an isolated NSStepper", "Checkbox reference excludes title; width is not a label-width comparison", "CSS synthetic focus/pressed are reference states, not native responder equivalence", "Toolbar/sidebar/sheet/popover are contained previews; no native window-server material or Liquid Glass", "macOS14 unmeasured; explicit baseline profile is macOS15"]]
         try JSONSerialization.data(withJSONObject:report,options:[.prettyPrinted,.sortedKeys]).write(to:out.appendingPathComponent("measurements.json"))
         print("Reference rows=\(rows.count) geometryFailures=\(failures.count) gui=\(gui) windowsAfter=\(visible)")
         guard failures.isEmpty else {throw Failure(message:failures.prefix(12).joined(separator:"\n"))}

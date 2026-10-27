@@ -1,7 +1,7 @@
 import type { PreviewNode, Json } from '../engine/protocol.ts';
-export const KIT_VERSION = 'apple-kit-1.0.0';
-export const RENDERER_VERSION = 'canvas-renderer-2.0.0';
-export const PROFILE_IDS = ['macOS-15-v1', 'macOS-26-v1'] as const;
+export const KIT_VERSION = 'apple-kit-1.1.0';
+export const RENDERER_VERSION = 'canvas-renderer-2.1.0';
+export const PROFILE_IDS = ['macOS-15-v2', 'macOS-26-v2'] as const;
 type Rule = 'string' | 'boolean' | 'number' | 'value' | 'length' | 'id' | 'color' | readonly string[];
 type Recipe = { tag: string; props?: Record<string, Rule>; styles?: readonly string[]; parent?: readonly string[]; children?: readonly string[]; leaf?: boolean; upstream?: string; };
 const value = { value: 'value', defaultValue: 'value' } as const;
@@ -9,6 +9,7 @@ const field = { ...value, placeholder: 'string', readOnly: 'boolean', maxLength:
 const range = { ...value, min: 'number', max: 'number', step: 'number' } as const;
 const choice = { ...value, selected: 'boolean' } as const;
 export const catalog: Record<string, Recipe> = {
+  NavigationSplitView: { tag: 'div', props: { columnVisibility: ['all', 'detailOnly'] } },
   document: { tag: 'main' }, VStack: { tag: 'div' }, HStack: { tag: 'div' }, ZStack: { tag: 'div' },
   Form: { tag: 'section', styles: ['grouped', 'plain'] }, GroupBox: { tag: 'fieldset' },
   Text: { tag: 'span', styles: ['body', 'headline', 'title', 'caption', 'monospaced'] }, text: { tag: 'span', leaf: true },
@@ -78,11 +79,13 @@ export function validateKitNode(node: PreviewNode): Recipe {
     // including objects whose conversion happens to work. Never coerce authored objects.
     if (!valid) throw new Error(`invalid_prop: ${node.id}.${key}${typeof v === 'object' ? '; Cannot convert object to primitive value' : ''}`);
   }
+  if (node.props.maxLength !== undefined && !Number.isInteger(node.props.maxLength)) throw new Error(`invalid_prop: ${node.id}.maxLength`);
+  if (type === 'NavigationSplitView' && node.children.length > 3) throw new Error(`invalid_children: ${node.id}; at most three authored panes`);
   if (recipe.leaf && node.children.length) throw new Error(`invalid_children: ${node.id}`);
   if (node.props.serializerVersion !== undefined && (!Number.isInteger(node.props.serializerVersion) || Number(node.props.serializerVersion) < 1)) throw new Error(`invalid_prop: ${node.id}.serializerVersion`);
   if (['Slider', 'Stepper', 'ProgressView'].includes(type)) {
     const min = Number(node.props.min ?? 0), max = Number(node.props.max ?? 1);
-    if (min >= max || Number(node.props.step ?? 0.1) <= 0 || (node.props.value !== undefined && (typeof node.props.value !== 'number' || node.props.value < min || node.props.value > max))) throw new Error(`invalid_prop: ${node.id}.range`);
+    if (min >= max || !Number.isFinite(max - min) || Number(node.props.step ?? 0.1) <= 0 || (node.props.value !== undefined && (typeof node.props.value !== 'number' || node.props.value < min || node.props.value > max))) throw new Error(`invalid_prop: ${node.id}.range`);
   }
   if (['TextField', 'SearchField', 'SecureField', 'TextEditor'].includes(type)) {
     for (const key of ['value', 'defaultValue']) if (node.props[key] !== undefined && typeof node.props[key] !== 'string') throw new Error(`invalid_prop: ${node.id}.${key}; Cannot convert object to primitive value`);

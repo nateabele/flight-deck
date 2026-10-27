@@ -1,0 +1,6 @@
+flightdeck: r15923 running on m3
+flightdeck: waiting for a free checkout on m3
+Reference rows=24 geometryFailures=0 gui=true windowsAfter=0
+CANVAS KIT REFERENCE PASS
+Reference rows=480 geometryFailures=0 gui=false windowsAfter=0
+CANVAS KIT REFERENCE PASS

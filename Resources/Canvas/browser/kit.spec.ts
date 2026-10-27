@@ -36,7 +36,7 @@ test('keyboard selection, dirty segments/list/table values and Escape survive pa
   await expect(page.locator('[data-node-id="sheet"]')).toBeHidden();
 });
 test('preview-only profiles, appearance, reduced preferences, enabled state and progress values apply', async ({ page }) => {
-  const result = await page.evaluate(() => { const w = window as any; w.state.nodes.root.props = { appearance: 'dark', osProfile: 'macOS-26-v1', accent: '#af52de', reducedMotion: true, reducedTransparency: true, windowActive: false }; w.state.nodes.save.props.enabled = false; w.state.nodes.save.props.controlSize = 'small'; w.renderer.apply(w.state); const b = document.querySelector('[data-node-id="save"]')!; return { height: b.getBoundingClientRect().height, font: getComputedStyle(b).fontSize, progress: (document.querySelector('progress') as HTMLProgressElement).value }; });
+  const result = await page.evaluate(() => { const w = window as any; w.state.nodes.root.props = { appearance: 'dark', osProfile: 'macOS-26-v2', accent: '#af52de', reducedMotion: true, reducedTransparency: true, windowActive: false }; w.state.nodes.save.props.enabled = false; w.state.nodes.save.props.controlSize = 'small'; w.renderer.apply(w.state); const b = document.querySelector('[data-node-id="save"]')!; return { height: b.getBoundingClientRect().height, font: getComputedStyle(b).fontSize, progress: (document.querySelector('progress') as HTMLProgressElement).value }; });
   expect(result.height).toBe(20); expect(result.font).toBe('11px'); expect(result.progress).toBe(0.5);
   await expect(page.locator('[data-node-id="save"]')).toBeDisabled();
 });

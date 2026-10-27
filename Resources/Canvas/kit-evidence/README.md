@@ -1,5 +1,10 @@
 # Task 4 kit evidence — 2026-10-27
 
+**Historical 1.0.0 evidence below.** Current review-round-1 kit 1.1.0/v2-profile evidence
+is in [review-r1](review-r1/README.md). CSS changed: the original raster/geometry archives
+are not current acceptance evidence. Fresh geometry and a focused slider paint gate are
+retained separately; current-OS visible raster/focus still belongs to Task11.
+
 The runtime is `apple-kit-1.0.0`, renderer `canvas-renderer-2.0.0`, with explicit
 `macOS-15-v1` / `macOS-26-v1` profiles. This evidence distinguishes layout checks,
 reference captures, and unsupported effects. It is not a universal visual-fidelity score.

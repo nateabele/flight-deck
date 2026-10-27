@@ -16,7 +16,7 @@ export function createRenderPlan(input: DocumentState): RenderPlan {
     if (recipe.parent && parentType !== null && !recipe.parent.includes(parentType)) throw new Error(`invalid_parent: ${id}`);
     if (recipe.children && node.children.some(child => !recipe.children!.includes(canonicalType(state.nodes[child].type)))) throw new Error(`invalid_children: ${id}`);
     const env = environment(node, parentEnv);
-    nodes.set(id, { node, type, tag: recipe.tag, identity: controlIdentity({ ...node, type }), resetFingerprint: ['valueReset', 'value', 'checked', 'selected', 'open'].map(k => JSON.stringify(node.props[k] ?? null)), props: prepareControl(node, type, env) });
+    nodes.set(id, { node, type, tag: recipe.tag, identity: controlIdentity({ ...node, type }), resetFingerprint: ['valueReset', 'value', 'checked', 'selected', 'open', 'expanded'].map(k => JSON.stringify(node.props[k] ?? null)), props: prepareControl(node, type, env) });
     if (type === 'TableRow' && node.children.every(child => canonicalType(state.nodes[child].type) === 'TableHeader')) {
       for (const attr of ['data-kit-option', 'tabindex', 'aria-selected']) delete nodes.get(id)!.props.attributes[attr];
     }

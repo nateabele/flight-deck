@@ -3,14 +3,14 @@
   "files": {
     "index.html": "d15952f5a1ad3d2e1ca8e6841f0cf5881c9312e108fdcf95bc716363fa23d74d",
     "preview.html": "24e683db459af19f6b7c0f537d3068d3af86c9a214bbb620061acc3b8d6923ba",
-    "shell.js": "344affe48be10b4ca79bea92d9bb5b1c8926e54d1c5dd966efe350ef57de453a",
-    "preview.js": "f44b05062aca4dcb05deb023ba96fd97c7f8ac90d4e734de8975519475eba628",
+    "shell.js": "941cb0dc73cfd685a7c0bb42a4dfbf26d4dfd8180b1bb24e08df34edc9bf7b81",
+    "preview.js": "e1ed8174e835023efb74b841440a430f260bc9a0385234d85d6410a2284220f5",
     "canvas.css": "fc85b223405ba3a40eeb6238d7abe4cc61cea8fd8fe14fb871e5edd3fc9f877d",
-    "kit.css": "ea93f9f3ac36cb96d982853168c148e8624b414ec6147d27ee2a386daee14bd6",
-    "kit-catalog.json": "929e94b821c1a01c8edb9c56d7afe64aed089930ebaee065824dd00550a2f75b",
-    "kit-manifest.json": "18cecadff1ae94fe714271db22e6017698979db6b885a0e0fb7457f884f3d2a3",
-    "macOS-15-v1.json": "ecbad3ba3768edda08b93fd833a8800b43388723c22e0c8330d43972d01c5e77",
-    "macOS-26-v1.json": "d5d14f28b67499b1cd33a59ef6ecf2100616634068f423e18285c5035a5e9efb",
+    "kit.css": "086da62b04a644271a57622242831d18878ff77357cf1a35a8fbf300e68f51fd",
+    "kit-catalog.json": "e6871bae7de3dd451ca7ede01f3a3c6c2aac85cb1fd6e178ba37657a4b2f37d1",
+    "kit-manifest.json": "8c1fe3c4c2c64a98749e8089b32796f98d54e3b91db70c02fbeba215d2b14a24",
+    "macOS-15-v2.json": "f9aa9893febdf8250a89925af6f654c904d9d8ff2742c27b796710e7e01f17b3",
+    "macOS-26-v2.json": "14709536e82a368d5213987d40ce4dca62c06608aeaa041eba86482b4084bc7f",
     "NOTICES.txt": "8873888ae340fcd4cdcb83e181b5898d0279e11100812994ada14aa7b05902ae"
   }
 }

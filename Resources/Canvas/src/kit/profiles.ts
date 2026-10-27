@@ -3,7 +3,7 @@
 // Stepper with configured min/max/increment reports a 20pt alignment height at all sizes.
 // The parent default-value probe's zero-height large stepper is not a usable control.
 export const profiles = {
-  "macOS-15-v1": {
+  "macOS-15-v2": {
     "Button": {
       "mini": {
         "height": 13,
@@ -166,22 +166,34 @@ export const profiles = {
       "mini": {
         "height": 13,
         "width": 156,
-        "font": 9
+        "font": 9,
+        "thumbWidth": 13,
+        "thumbHeight": 13,
+        "trackHeight": 3
       },
       "small": {
         "height": 16,
         "width": 156,
-        "font": 11
+        "font": 11,
+        "thumbWidth": 16,
+        "thumbHeight": 16,
+        "trackHeight": 4
       },
       "regular": {
         "height": 20,
         "width": 156,
-        "font": 13
+        "font": 13,
+        "thumbWidth": 20,
+        "thumbHeight": 20,
+        "trackHeight": 4
       },
       "large": {
         "height": 20,
         "width": 156,
-        "font": 13
+        "font": 13,
+        "thumbWidth": 20,
+        "thumbHeight": 20,
+        "trackHeight": 4
       }
     },
     "Stepper": {
@@ -229,7 +241,7 @@ export const profiles = {
       }
     }
   },
-  "macOS-26-v1": {
+  "macOS-26-v2": {
     "Button": {
       "mini": {
         "height": 16,
@@ -392,22 +404,34 @@ export const profiles = {
       "mini": {
         "height": 12,
         "width": 160,
-        "font": 9
+        "font": 9,
+        "thumbWidth": 16,
+        "thumbHeight": 12,
+        "trackHeight": 4
       },
       "small": {
         "height": 14,
         "width": 160,
-        "font": 11
+        "font": 11,
+        "thumbWidth": 18,
+        "thumbHeight": 14,
+        "trackHeight": 4
       },
       "regular": {
         "height": 16,
         "width": 160,
-        "font": 13
+        "font": 13,
+        "thumbWidth": 20,
+        "thumbHeight": 16,
+        "trackHeight": 6
       },
       "large": {
         "height": 20,
         "width": 160,
-        "font": 13
+        "font": 13,
+        "thumbWidth": 24,
+        "thumbHeight": 20,
+        "trackHeight": 6
       }
     },
     "Stepper": {

@@ -1,8 +1,10 @@
-/* apple-kit-1.0.0. Explicit profiles never follow the host OS silently. */
+/* apple-kit-1.1.0. Explicit profiles never follow the host OS silently. */
 :root { color-scheme: light dark; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; }
-body { margin: 0; background: #f6f6f6; color: #202020; }
-.kit-node { --kit-accent:#007aff; --kit-bg:#f6f6f6; --kit-field:#fff; --kit-ink:#202020; --kit-muted:#737373; --kit-border:#c7c7c7; --kit-fill:#e8e8e8; --kit-plate:#fff; --kit-font-size:13px; --kit-control-height:20px; }
-.kit-node .kit-node { --kit-accent:inherit; --kit-bg:inherit; --kit-field:inherit; --kit-ink:inherit; --kit-muted:inherit; --kit-border:inherit; --kit-fill:inherit; --kit-plate:inherit; }
-[data-kit-appearance="light"] { color-scheme:light; --kit-bg:#f6f6f6; --kit-field:#fff; --kit-ink:#202020; --kit-muted:#737373; --kit-border:#c7c7c7; --kit-fill:#e8e8e8; --kit-plate:#fff; }
-[data-kit-appearance="dark"] { color-scheme:dark; --kit-bg:#292929; --kit-field:#1e1e1e; --kit-ink:#f1f1f1; --kit-muted:#a8a8a8; --kit-border:#555; --kit-fill:#454545; --kit-plate:#585858; }
-@media(prefers-color-scheme:dark) { :root { background:#292929; color:#f1f1f1; } .kit-node:not([data-kit-appearance="light"]) { } [data-kit-appearance="system"] { --kit-bg:#292929;--kit-field:#1e1e1e;--kit-ink:#f1f1f1;--kit-muted:#a8a8a8;--kit-border:#555;--kit-fill:#454545;--kit-plate:#585858; } }
+body { margin: 0; background: #f6f6f6; color: #202020; --kit-accent:#007aff; --kit-tahoe-slider-thumb-fill:#fff; --kit-bg:#f6f6f6; --kit-field:#fff; --kit-ink:#202020; --kit-muted:#737373; --kit-border:#c7c7c7; --kit-fill:#e8e8e8; --kit-plate:#fff; }
+[data-kit-appearance="light"],[data-kit-appearance="system"] { color-scheme:light; --kit-tahoe-slider-thumb-fill:#fff; --kit-bg:#f6f6f6; --kit-field:#fff; --kit-ink:#202020; --kit-muted:#737373; --kit-border:#c7c7c7; --kit-fill:#e8e8e8; --kit-plate:#fff; }
+[data-kit-appearance="dark"] { color-scheme:dark; --kit-tahoe-slider-thumb-fill:#dedede; --kit-bg:#292929; --kit-field:#1e1e1e; --kit-ink:#f1f1f1; --kit-muted:#a8a8a8; --kit-border:#555; --kit-fill:#454545; --kit-plate:#585858; }
+@media(prefers-color-scheme:dark) { :root { background:#292929; color:#f1f1f1; } [data-kit-appearance="system"] { --kit-tahoe-slider-thumb-fill:#dedede; --kit-bg:#292929;--kit-field:#1e1e1e;--kit-ink:#f1f1f1;--kit-muted:#a8a8a8;--kit-border:#555;--kit-fill:#454545;--kit-plate:#585858; } }
+
+/* Color tokens inherit normally. Explicit nested appearance scopes must win; forcing
+   inheritance on every descendant would outrank the scope attribute selectors. */
+.kit-node { --kit-font-size:13px; --kit-control-height:20px; }

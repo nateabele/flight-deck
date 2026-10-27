@@ -23,3 +23,12 @@ export function updateChoice(element: HTMLElement, value: string) {
     else if (role === 'option' || child.tagName === 'TR') child.setAttribute('aria-selected', String(selected));
   }
 }
+
+// Paint follows the current local value, including dirty restoration and keyboard input.
+// It is presentation only: no authored revision or private-value persistence is produced.
+export function updateSliderPaint(element: HTMLElement) {
+  if (!(element instanceof HTMLInputElement) || element.type !== 'range') return;
+  const min = Number(element.min || 0), max = Number(element.max || 1), span = max - min;
+  const ratio = (element.valueAsNumber - min) / span;
+  element.style.setProperty('--kit-slider-ratio', String(Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0));
+}

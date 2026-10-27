@@ -40,16 +40,16 @@ engines immediately; native `read`, `export`, and `status` still work. `read` re
 and an opaque replay journal, not a second Swift reduction of the document. Status reports the
 latest live engine acknowledgment when one exists. History survives closing the originating tab.
 
-The built-in `apple-kit-1.0.0` supplies semantic SwiftUI-style names with bounded AppKit
+The built-in `apple-kit-1.1.0` supplies semantic SwiftUI-style names with bounded AppKit
 aliases: Button/NSButton, text/search/secure fields and editor, checkbox/radio/toggle,
 slider/stepper, segments/popup, progress, keyed lists/tables, toolbar/sidebar/window,
-sheet/popover, stacks/forms/group boxes/text, scrolling and disclosure. See the bounded
+sheet/popover, NavigationSplitView, stacks/forms/group boxes/text, scrolling and disclosure. See the bounded
 [producer recipes](../Resources/CanvasSkill/references/kit.md). An AppKit alias is a recipe,
 not an Objective-C interpreter. Unknown components, props and styles refuse the whole render
 plan with diagnostics before any live DOM patch. Strings remain literal text; raw HTML,
 executable string handlers, arbitrary attributes/URLs and project JS are unavailable.
 
-Use explicit `macOS-15-v1` or `macOS-26-v1` profiles, mini/small/regular/large control sizes,
+Use explicit `macOS-15-v2` or `macOS-26-v2` profiles, mini/small/regular/large control sizes,
 light/dark/system appearance and a six-digit accent. The default profile remains macOS15;
 it never follows an OS update implicitly. Reduced-motion/transparency and active/inactive,
 disabled, selected, pressed and focus presentation are supported. The controls use normal
@@ -61,7 +61,10 @@ Compatible keyed controls retain dirty values, focus/caret, scroll, selection, a
 Helpers attach once and read current action/binding/serializer metadata after each patch.
 Changes to type, input type, binding ID, serializer version or capture privacy reset
 incompatible state with diagnostics. Default values preserve dirty edits; explicit `value`,
-`checked`, or `valueReset` changes override them. IME defers patches until composition ends.
+`checked`, or `valueReset` changes override them. IME defers patches until composition ends. Changed min/max/step/maxLength preserve a dirty
+value only if it remains valid; otherwise a reset diagnostic accompanies an authored/default
+fallback clamped/snapped to numeric constraints or truncated to maxLength. Explicit
+`expanded` changes override local disclosure state; unrelated patches retain it.
 Rows, cells, segments and options remain individually authored keyed nodes. No opaque table
 array hides their identity. `action` IDs produce local events only; they grant no native or
 agent-delivery authority. Private values are omitted by default, and secure values are always
@@ -181,3 +184,14 @@ sRGB and explicit 1x/2x pixel dimensions avoid treating translucent bezel alpha 
 The ±1 logical pixel geometry target is scoped to the recorded controls/conditions, with
 Stepper width excluded because the web recipe includes its editable value. Raster captures
 and active/focus coverage are recorded independently; there is no universal accuracy score.
+
+Task4 review round 1 adds bounded `NavigationSplitView` (up to three authored panes,
+`columnVisibility: all | detailOnly`) and fixes finite derived progress preflight, nested
+editing keys, constraint compatibility, nested appearance scopes, slider value/size paint
+and disclosure updates. The fixes use kit 1.1.0, renderer 2.1.0, engine implementation
+`canvas-engine-1+kit-1.1.0` and v2 profiles; the original v1 release ledger entries are
+retained byte-for-byte. v1 descriptors are explicit missing-version/profile errors in the
+v2 path, never silently interpreted with new CSS. Task5 owns replay from retained blobs.
+Fresh geometry and focused slider raster evidence are under `kit-evidence/review-r1`;
+the original 1.0.0 raster archive is historical and stale for current CSS. Current-OS
+visible raster/focus remains the Task11 gate.

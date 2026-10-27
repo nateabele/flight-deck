@@ -4,7 +4,8 @@ import type { LocalState, Reset } from './state.ts';
 import { createRenderPlan } from './plan.ts';
 import type { RenderNode } from './plan.ts';
 import { attachBindings } from '../kit/bindings.ts';
-import { updateChoice } from '../kit/state.ts';
+import { compatibleValue } from '../kit/constraints.ts';
+import { updateChoice, updateSliderPaint } from '../kit/state.ts';
 import type { Interaction } from '../kit/state.ts';
 
 type Entry = { element: HTMLElement; state: LocalState; rendered: RenderNode; };
@@ -62,6 +63,10 @@ export class DOMRenderer {
         updateChoice(e, value);
       }
       let preserve = compatible && saved && !explicitReset;
+      if (preserve && saved && saved.dirty && saved.value !== undefined && old && JSON.stringify(rendered.props.constraints) !== JSON.stringify(old.rendered.props.constraints) && !compatibleValue(saved.value, rendered.props.constraints)) {
+        preserve = false;
+        this.resets.push({ nodeId: id, reason: 'constraints changed: incompatible dirty value' });
+      }
       if (preserve && saved?.choice && ![...e.children].some(c => (c as HTMLElement).dataset.kitOption === saved.choice)) {
         preserve = false;
         this.resets.push({ nodeId: id, reason: 'selected option removed' });
@@ -94,6 +99,7 @@ export class DOMRenderer {
         restore(entry.element, { ...saved, value: saved.dirty ? saved.value : undefined, checked: saved.dirty ? saved.checked : undefined, choice: saved.dirty ? saved.choice : undefined });
       }
     }
+    for (const entry of next.values()) updateSliderPaint(entry.element);
     restoreSelection?.();
     return { deferred: false, resets: [...this.resets] };
   }
@@ -140,6 +146,6 @@ export class DOMRenderer {
       e.value = p.field.value;
     }
     if (e instanceof HTMLOptionElement && p.optionValue !== null) e.value = p.optionValue;
-    if (e instanceof HTMLDetailsElement && !this.entries.has(rendered.node.id)) e.open = p.expanded;
+    if (e instanceof HTMLDetailsElement) e.open = p.expanded;
   }
 }

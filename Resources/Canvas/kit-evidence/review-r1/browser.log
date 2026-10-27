@@ -1,0 +1,52 @@
+
+> flightdeck-canvas-spike@0.0.0 test:browser
+> playwright test
+
+(node:53637) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[2m[WebServer] [22m(node:53650) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[2m[WebServer] [22m(Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 34 tests using 1 worker
+
+(node:53744) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:53744) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(node:53744) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓   1 browser/kit.spec.ts:13:1 › complete gallery has stable, semantic controls, rows, cells and accessible labels (754ms)
+  ✓   2 browser/kit.spec.ts:38:1 › local bindings and actions read current metadata after same-ID patches and attach once (353ms)
+  ✓   3 browser/kit.spec.ts:76:1 › keyboard selection, dirty segments/list/table values and Escape survive patches (480ms)
+  ✓   4 browser/kit.spec.ts:95:1 › preview-only profiles, appearance, reduced preferences, enabled state and progress values apply (356ms)
+  ✓   5 browser/kit.spec.ts:123:1 › unsupported final style cannot leak earlier changes or discard a dirty field (349ms)
+  ✓   6 browser/kit.spec.ts:147:1 › checkbox, toggle, numeric, popup and radio controls support native keyboard paths (484ms)
+  ✓   7 browser/kit.spec.ts:178:1 › private secure values cannot escape, action patches keep dirty inputs and removed choices diagnose resets (328ms)
+  ✓   8 browser/kit.spec.ts:228:1 › explicit selection updates, default changes and removed appearance props clear stale state (385ms)
+  ✓   9 browser/kit.spec.ts:248:1 › button actions work through keyed labels and radio groups have an initial keyboard entry (300ms)
+  ✓  10 browser/renderer.spec.ts:12:1 › keyed patches preserve dirty values, focus, caret, literal text and moved identity (316ms)
+  ✓  11 browser/renderer.spec.ts:34:1 › explicit reset and type/binding/serializer changes report discarded state (352ms)
+  ✓  12 browser/renderer.spec.ts:72:1 › invalid render retains whole last-good DOM and IME defers structural changes (298ms)
+  ✓  13 browser/renderer.spec.ts:100:1 › scroll, expansion, selection survive hidden patches and reattachment (326ms)
+  ✓  14 browser/renderer.spec.ts:144:1 › text selection and explicit authored values have distinct preservation rules (298ms)
+  ✓  15 browser/renderer.spec.ts:167:3 › late Text.text refusal retains the whole DOM and interaction state (316ms)
+  ✓  16 browser/renderer.spec.ts:167:3 › late Button.label refusal retains the whole DOM and interaction state (292ms)
+  ✓  17 browser/renderer.spec.ts:167:3 › late TextField.defaultValue refusal retains the whole DOM and interaction state (286ms)
+  ✓  18 browser/renderer.spec.ts:167:3 › late TextField.value refusal retains the whole DOM and interaction state (326ms)
+  ✓  19 browser/renderer.spec.ts:167:3 › late TextField.placeholder refusal retains the whole DOM and interaction state (321ms)
+  ✓  20 browser/renderer.spec.ts:167:3 › late Option.value refusal retains the whole DOM and interaction state (344ms)
+  ✓  21 browser/renderer.spec.ts:284:1 › Picker selects authored values after options mount and explicit updates override dirty selection (311ms)
+  ✓  22 browser/renderer.spec.ts:355:1 › leaf labels and keyed children reconcile both ways without replacing sibling controls (340ms)
+  ✓  23 browser/review-r1.spec.ts:13:1 › R1 overflowing derived progress refuses validate/apply before touching any DOM or dirty state (299ms)
+  ✓  24 browser/review-r1.spec.ts:44:52 › R2 row-general embedded editor keeps editing keys and already-handled group keys (317ms)
+  ✓  25 browser/review-r1.spec.ts:44:52 › R2 cell-name embedded editor keeps editing keys and already-handled group keys (330ms)
+  ✓  26 browser/review-r1.spec.ts:94:59 › R3 changed max resets incompatible dirty state with a diagnostic (285ms)
+  ✓  27 browser/review-r1.spec.ts:94:59 › R3 changed min resets incompatible dirty state with a diagnostic (306ms)
+  ✓  28 browser/review-r1.spec.ts:94:59 › R3 changed step resets incompatible dirty state with a diagnostic (269ms)
+  ✓  29 browser/review-r1.spec.ts:94:59 › R3 changed maxLength resets incompatible dirty state with a diagnostic (287ms)
+  ✓  30 browser/review-r1.spec.ts:139:1 › R4 nested light/dark/system scopes override tokens and patch without replacing the field (290ms)
+  ✓  31 browser/review-r1.spec.ts:162:1 › R5 NavigationSplitView keeps keyed panes and dirty detail edits across column-visibility patches (274ms)
+  ✓  32 browser/review-r1.spec.ts:199:1 › R6 slider paints local fill and profile/size thumbs through input and compatible patches (300ms)
+  ✓  33 browser/review-r1.spec.ts:225:1 › R7 explicit authored disclosure changes override local expansion but unrelated patches preserve it (294ms)
+  ✓  34 browser/review-r1.spec.ts:278:1 › R3 compatible dirty values survive changed constraints without a reset (262ms)
+
+  34 passed (14.4s)

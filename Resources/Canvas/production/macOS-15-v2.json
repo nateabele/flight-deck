@@ -1,5 +1,5 @@
 {
-  "profile": "macOS-15-v1",
+  "profile": "macOS-15-v2",
   "metrics": {
     "Button": {
       "mini": {
@@ -163,22 +163,34 @@
       "mini": {
         "height": 13,
         "width": 156,
-        "font": 9
+        "font": 9,
+        "thumbWidth": 13,
+        "thumbHeight": 13,
+        "trackHeight": 3
       },
       "small": {
         "height": 16,
         "width": 156,
-        "font": 11
+        "font": 11,
+        "thumbWidth": 16,
+        "thumbHeight": 16,
+        "trackHeight": 4
       },
       "regular": {
         "height": 20,
         "width": 156,
-        "font": 13
+        "font": 13,
+        "thumbWidth": 20,
+        "thumbHeight": 20,
+        "trackHeight": 4
       },
       "large": {
         "height": 20,
         "width": 156,
-        "font": 13
+        "font": 13,
+        "thumbWidth": 20,
+        "thumbHeight": 20,
+        "trackHeight": 4
       }
     },
     "Stepper": {

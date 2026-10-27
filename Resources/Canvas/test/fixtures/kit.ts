@@ -5,7 +5,7 @@ export function kitFixture(): DocumentState {
   const add = (id: string, type: string, props: Record<string, Json> = {}, parent = 'root') => {
     s.nodes[id] = { id, type, props, children: [] }; s.nodes[parent].children.push(id);
   };
-  s.nodes.root.props = { appearance: 'light', osProfile: 'macOS-15-v1', accent: '#007aff', padding: 20, gap: 12 };
+  s.nodes.root.props = { appearance: 'light', osProfile: 'macOS-15-v2', accent: '#007aff', padding: 20, gap: 12 };
   add('window', 'Window', { title: 'Canvas Controls' });
   add('toolbar', 'Toolbar', {}, 'window');
   add('save', 'NSButton', { title: 'Save', role: 'default', action: 'save' }, 'toolbar');
