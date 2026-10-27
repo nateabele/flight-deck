@@ -1,7 +1,9 @@
 """Fixture local-control pipe: fragmented request, bounded reply, no runtime Node."""
 import subprocess, sys, json
+from probe_result import validate_result
 binary, assets, evidence = sys.argv[1:]
-for request, expected in [(b"x"*4097, "frame_too_large"), (b"{\n", "invalid_request")]:
+for request, expected in [(b"x"*4097, "frame_too_large"), (b"{\n", "invalid_request"),
+                          (b'{"op":"probe"}', "incomplete_frame")]:
     p = subprocess.run([binary, assets, evidence], input=request, capture_output=True, timeout=10)
     assert p.returncode == 3, p.stderr
     assert json.loads(p.stdout.splitlines()[-1])["error"] == expected
@@ -15,4 +17,6 @@ lines = []
 for line in p.stdout:
     sys.stdout.buffer.write(line); sys.stdout.flush(); lines.append(line)
 assert p.wait(timeout=100) == 0
-assert json.loads(lines[-1])["status"] == "completed"
+reply = json.loads(lines[-1])
+assert reply["status"] == "completed"
+validate_result(reply['result'])

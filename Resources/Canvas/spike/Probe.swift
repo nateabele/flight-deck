@@ -206,12 +206,14 @@ final class Lifecycle: NSObject, WKNavigationDelegate {
 }
 // A bounded fixture local-control pipe. App integration must retain caller/scope policy.
 emit(["transport":"ready","maxFrameBytes":4096,"maxInflight":1])
-var frame = Data()
+var frame = Data(), delimited = false
 while let byte = try FileHandle.standardInput.read(upToCount:1), !byte.isEmpty {
-    if byte[0] == 10 { break }
+    if byte[0] == 10 { delimited = true; break }
     frame.append(byte)
     if frame.count > 4096 { emit(["error":"frame_too_large"]); exit(3) }
 }
+// EOF is not a command boundary: accepting it would turn a truncated producer write into work.
+guard delimited else { emit(["error":"incomplete_frame"]); exit(3) }
 guard let request = try? JSONSerialization.jsonObject(with:frame) as? [String:Any], request["op"] as? String == "probe" else { emit(["error":"invalid_request"]); exit(3) }
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
