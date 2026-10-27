@@ -8,7 +8,6 @@ import type { EngineLease } from './engine/protocol.ts';
 import { createRenderPlan } from './renderer/plan.ts';
 import type { RestorePreview } from './engine/restore.ts';
 import { currentScopeHash } from './engine/restore.ts';
-import type { RestorePresentation } from './renderer/dom.ts';
 
 declare global { interface Window { flightdeckCanvas: typeof api; } }
 const native = window as unknown as { webkit: { messageHandlers: { canvas: { postMessage(value: string): Promise<string>; }; }; }; };
@@ -42,12 +41,16 @@ async function previewCall(message: Record<string, unknown>) {
   });
   return result;
 }
-async function render(presentation?: RestorePresentation | null) {
+async function render() {
   if (engine!.renderStatus.readOnly) {
     status.textContent = 'Read-only: ' + engine!.renderStatus.reasons.join('; ');
     return { readOnly: true, reasons: engine!.renderStatus.reasons };
   }
-  const result = await previewCall({ kind: 'render', state: engine!.state, presentation });
+  const applied = await previewCall({ kind: 'revision' }) as { revision: string | null };
+  const updates = engine!.presentationUpdates(applied.revision);
+  // Catch up committed transitions, not the retried command: an ack-lost restore may
+  // be unseen, already rendered, or followed by newer edits. Captures apply only once.
+  const result = await previewCall({ kind: 'render-updates', updates });
   const report = result as { error?: string; resets?: unknown[]; deferred?: boolean; revision?: string; };
   status.textContent = `Committed ${engine!.lastSeq} · ` + (report.error ? `Render refused: ${report.error} (previous preview retained)` : report.deferred ? 'Waiting for text composition' : report.resets?.length ? `${report.resets.length} interaction state reset(s)` : engine!.state.revision);
   return result;
@@ -109,7 +112,7 @@ const api = {
       if (query.success && query.data.kind === 'scope.inspect') return JSON.stringify({ scopeId: query.data.scopeId, scopeHash: currentScopeHash(engine.state, query.data.scopeId), revision: engine.state.revision, lastSeq: engine.lastSeq });
       const ack = await engine.submit(command);
       // Rendering follows durable acceptance. A renderer refusal retains its last-good DOM.
-      const rendered = await render(!ack.duplicate && command.kind === 'restore.apply' ? engine.restorePresentation(command.request.eventId) : null);
+      const rendered = await render();
       return JSON.stringify({ ...ack, revision: engine.state.revision, rendered });
     } catch (error) {
       const refusal = error as { code?: string; message?: string; };

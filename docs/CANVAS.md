@@ -187,8 +187,9 @@ affected IDs, dependency resolution and discarded interaction state. Apply reche
 serialized commit queue and requires the preview's exact request/plan hash. A surviving root
 retains its current parent/slot; a deleted root needs an explicit existing parent/anchor. Moved-out
 descendants, identity collisions, missing ancestors/resources/cross-node references, foreign
-documents, changed shared tokens/providers/actions, inherited profile/provider/action context and intervening edits refuse before storage
-writes/publication. Compatible pinned dependencies are reused without changing outside scopes.
+documents, changed shared tokens/providers/actions, inherited profile/accent/provider/action
+context and intervening edits refuse before storage writes/publication. Compatible pinned
+dependencies are reused without changing outside scopes.
 
 Restore appends one durable event and a new authored revision. Its event retains the typed
 original intent separately from the derived plan, source checkpoint, scoped previous entry,
@@ -196,6 +197,10 @@ state policy and reset report. Later checkpoints and revisions remain addressabl
 command fingerprints survive both full journal and snapshot recovery; known retries cross native
 permission/lease checks and return the original acknowledgment before stale/preview/CAS checks.
 No deliveries or control actions are executed by restore/replay. Navigation/fork UI remains Task6.
+Catch-up rendering starts at the preview's actual applied revision and follows committed
+transitions with their recorded restore policies. An unseen ack-lost restore applies its policy;
+an already-rendered retry does not replay captured values or overwrite newer local typing.
+Later ordinary edits retain their own reset behavior, even when reached through an old retry.
 
 The default preserves compatible current dirty controls even when restoring authored values.
 Explicit capture requires `capture:"supported"`, an applied DOM revision equal to the checkpoint,
@@ -209,15 +214,20 @@ authored capture; restore previews also wait for the applied revision to catch u
 Every transitive raw blob address (node, dependency, interaction, manifest and resource) is
 passed to native append for export indexing; native code never traverses semantic Merkle edges.
 TS verifies raw hashes, semantic hashes, source subtree identity and request coverage on recovery.
+Dependency v2 records effective inherited accent and supported semantic node references, including
+Label.forId. Restore checks every incoming/outgoing reference against the complete candidate;
+outside labels cannot be left pointing at removed descendants. Historical v1 records retain
+their original hashes and replay semantics; they are not silently rewritten as new captures.
 Missing retained bytes refuse recovery/restore explicitly; available historical bytes with
 unavailable implementations stay read-only/exportable until an explicit migration exists.
 Ordinary edits do not enumerate checkpoint trees or repeat their blob-reference lists; periodic
 snapshots retain the complete reference closure. No history pruning is enabled.
 
-Task5 assets use kit1.2.0 (privacy/dependency declarations), renderer2.2.1 (capture/restore clock
-and state integration), and engine implementation `canvas-engine-1+checkpoints-1.0.1`. Profile v2
-and CSS bytes remain unchanged. The 1.0/1.1 ledger entries and the initial Task5 candidate entries remain frozen. These are implementation
-changes, not fresh native fidelity captures; Task4's evidence keeps its original version labels.
+Task5 assets use kit1.2.0 (privacy/dependency declarations), renderer2.2.4 (capture/restore clock
+and state integration), and engine implementation `canvas-engine-1+checkpoints-1.0.4`. Profile v2
+and CSS bytes remain unchanged. All previous ledger entries remain frozen. These are
+implementation changes, not fresh native fidelity captures; Task4's evidence keeps its original
+version labels.
 
 ## Kit reference evidence
 

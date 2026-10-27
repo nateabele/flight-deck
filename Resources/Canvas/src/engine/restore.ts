@@ -3,7 +3,7 @@ import { restoreRequestSchema, restorePlanSchema, interactionSnapshotSchema } fr
 import type { DocumentState, RestoreRequest, RestorePlan, Conflict, Operation, InteractionSnapshot } from './protocol.ts';
 import type { HydratedCheckpoint } from './checkpoints.ts';
 import { captureIdentity } from './checkpoints.ts';
-import { compareDependencies, captureDependencies, dependencyHash, dependencySnapshotSchema, inheritedContext, compareInheritedContext, withNodeContext } from './dependencies.ts';
+import { compareDependencies, captureDependencies, dependencyHash, dependencySnapshotSchema, inheritedContext, compareInheritedContext, withNodeContext, danglingReferences } from './dependencies.ts';
 import type { DependencyEnvironment, DependencySnapshot } from './dependencies.ts';
 import { descendants, fail, validateDocument } from './model.ts';
 import { hashJson, hashScope } from './hash.ts';
@@ -19,7 +19,7 @@ export function sealRestorePlan(plan: Omit<RestorePreview, 'planHash'> | Restore
 }
 export function currentScopeHash(state: DocumentState, id: string): string { return Object.hasOwn(state.nodes, id) ? hashScope(state, id) : hashJson(null); }
 function checkpointState(c: HydratedCheckpoint): DocumentState { return { documentId: c.checkpoint.documentId, revision: c.checkpoint.revision, branchId: c.checkpoint.branchId, rootId: c.checkpoint.scopeId, nodes: c.nodes, tombstones: [] }; }
-export function planRestore(state: DocumentState, checkpoint: HydratedCheckpoint, input: RestoreRequest, dependencies: DependencyEnvironment, reportedDiscards: RestorePreview['discardedState'] = []): RestorePreview {
+export function planRestore(state: DocumentState, checkpoint: HydratedCheckpoint, input: RestoreRequest, dependencies: DependencyEnvironment, reportedDiscards: RestorePreview['discardedState'] = [], replayVersion: 1 | 2 = 2): RestorePreview {
   const request = restoreRequestSchema.parse(structuredClone(input));
   const conflicts: Conflict[] = [], operations: Operation[] = [], affectedIds: string[] = [], discardedState: RestorePreview['discardedState'] = [];
   const conflict = (code: Conflict['code'], nodeIds: string[], explanation: string) => conflicts.push({ code, nodeIds, explanation });
@@ -42,14 +42,19 @@ export function planRestore(state: DocumentState, checkpoint: HydratedCheckpoint
     const pinnedKit = checkpoint.dependencies.kit as DependencyEnvironment['kit'];
     // Scoped manifests retain reference identities, not copies of their external trees.
     // Existence is checked against the live candidate below, never the partial capture.
-    resolution = captureDependencies(source, scope, { resources: checkpoint.dependencies.resources, actions: checkpoint.dependencies.actions, kit: null }, true, checkpoint.dependencies.inheritedContext);
+    resolution = captureDependencies(source, scope, { resources: checkpoint.dependencies.resources, actions: checkpoint.dependencies.actions, kit: null }, true, checkpoint.dependencies.inheritedContext, replayVersion);
     resolution.kit = pinnedKit;
     conflicts.push(...compareDependencies(resolution, dependencies, state, selected));
-    if (exists) conflicts.push(...compareInheritedContext(resolution.inheritedContext, inheritedContext(state, scope), checkpoint.nodes[scope]));
+    if (exists) conflicts.push(...compareInheritedContext(resolution.inheritedContext, inheritedContext(state, scope, undefined, replayVersion), checkpoint.nodes[scope], replayVersion));
     else if (request.insertion && Object.hasOwn(state.nodes, request.insertion.parentId)) {
       const parentId = request.insertion.parentId;
-      conflicts.push(...compareInheritedContext(resolution.inheritedContext, withNodeContext(inheritedContext(state, parentId), state.nodes[parentId]), checkpoint.nodes[scope]));
+      conflicts.push(...compareInheritedContext(resolution.inheritedContext, withNodeContext(inheritedContext(state, parentId, undefined, replayVersion), state.nodes[parentId], replayVersion), checkpoint.nodes[scope], replayVersion));
     }
+  }
+  if (replayVersion === 2 && selected.size && conflicts.every(c => c.code === 'dependency')) {
+    // Validate both directions against the whole candidate. Outside nodes can refer to
+    // newer descendants that this restore removes; checking captured outbound refs misses them.
+    conflicts.push(...danglingReferences(replacementCandidate(state, checkpoint, request)));
   }
   if (request.statePolicy === 'restore-captured' && !checkpoint.interaction) conflict('dependency', [scope], 'no explicit supported interaction snapshot was captured');
   for (const id of new Set([...owned, ...selected])) {
@@ -86,18 +91,22 @@ export function planRestore(state: DocumentState, checkpoint: HydratedCheckpoint
 export function applyRestore(state: DocumentState, checkpoint: HydratedCheckpoint, plan: RestorePreview): DocumentState {
   if (plan.conflicts.length) fail('restore-conflict', JSON.stringify(plan.conflicts));
   if (state.revision !== plan.request.expectedRevision || currentScopeHash(state, plan.request.scopeId) !== plan.beforeHash) fail('stale', 'restore comparison changed');
-  const scope = plan.request.scopeId, source = checkpointState(checkpoint), restored = descendants(source, scope);
+  const scope = plan.request.scopeId, next = replacementCandidate(state, checkpoint, plan.request);
+  if (hashScope(next, scope) !== plan.afterHash) fail('hash', 'restore result differs from preview');
+  next.revision = hashJson({ parent: state.revision, restore: plan.request as unknown as Json, planHash: plan.planHash, treeHash: hashScope(next, next.rootId), tombstones: next.tombstones });
+  return next;
+}
+function replacementCandidate(state: DocumentState, checkpoint: HydratedCheckpoint, request: RestoreRequest): DocumentState {
+  const scope = request.scopeId, source = checkpointState(checkpoint), restored = descendants(source, scope);
   const next = structuredClone(state), removed = Object.hasOwn(state.nodes, scope) ? descendants(state, scope) : new Set<string>();
   for (const id of removed) { delete next.nodes[id]; if (!restored.has(id)) next.tombstones.push(id); }
   for (const id of restored) Object.defineProperty(next.nodes, id, { value: structuredClone(checkpoint.nodes[id]), enumerable: true, configurable: true, writable: true });
   next.tombstones = [...new Set(next.tombstones.filter(id => !restored.has(id)))].sort();
   if (!removed.size) {
-    const { parentId, beforeId } = plan.request.insertion!;
+    const { parentId, beforeId } = request.insertion!;
     const children = next.nodes[parentId].children;
     children.splice(beforeId === null ? children.length : children.indexOf(beforeId), 0, scope);
   }
   validateDocument(next);
-  if (hashScope(next, scope) !== plan.afterHash) fail('hash', 'restore result differs from preview');
-  next.revision = hashJson({ parent: state.revision, restore: plan.request as unknown as Json, planHash: plan.planHash, treeHash: hashScope(next, next.rootId), tombstones: next.tombstones });
   return next;
 }

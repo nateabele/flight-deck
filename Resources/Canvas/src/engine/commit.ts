@@ -106,6 +106,27 @@ export class CanvasEngine {
     const event = this.eventIndex.get(eventId);
     return event?.kind === 'restore.applied' ? structuredClone({ scopeId: event.scopeId, statePolicy: event.originalIntent.request.statePolicy, interaction: event.payload.plan.interaction }) : null;
   }
+  presentationUpdates(appliedRevision: string | null) {
+    if (appliedRevision === this.current.state.revision) return [];
+    if (appliedRevision === null) return [{ state: this.state, presentation: null }];
+    // Ordinary streaming is one revision behind: use the already validated head rather
+    // than replaying an ever-growing journal for every render. Replay is catch-up only.
+    for (let index = this.current.events.length - 1; index >= 0; index--) {
+      const event = this.current.events[index];
+      if (event.kind !== 'mutation' && event.kind !== 'restore.applied') continue;
+      if (event.baseRevision === appliedRevision) return [{ state: this.state, presentation: this.restorePresentation(event.eventId) }];
+      break;
+    }
+    const updates: { state: DocumentState; presentation: ReturnType<CanvasEngine['restorePresentation']> }[] = [];
+    let found = appliedRevision === this.options.initial.revision;
+    replay(this.options.initial, this.current.events, 0, { canvasId: this.canvasId, sessionId: this.options.sessionId }, this.checkpointIndex, (state, event) => {
+      if (event.kind !== 'mutation' && event.kind !== 'restore.applied') return;
+      if (found) updates.push({ state: structuredClone(state), presentation: this.restorePresentation(event.eventId) });
+      if (state.revision === appliedRevision) found = true;
+    });
+    if (!found) fail('revision', 'applied preview revision is not in committed history');
+    return updates;
+  }
   async submit(input: EngineCommand): Promise<CommitAck> {
     const command = engineCommandSchema.parse(structuredClone(input));
     return this.serialize(() => this.commit(command, async () => {

@@ -55,7 +55,7 @@ export function prepareMutation(state: DocumentState, command: Command, identity
     branchId: command.branchId, baseRevision: command.baseRevision, revision: candidate.revision,
     transactionId: command.transactionId, payload: command });
 }
-export function replay(initial: DocumentState, input: unknown[], throughSeq = 0, identity?: { canvasId: string; sessionId: string }, checkpoints = new Map<string, HydratedCheckpoint>()) {
+export function replay(initial: DocumentState, input: unknown[], throughSeq = 0, identity?: { canvasId: string; sessionId: string }, checkpoints = new Map<string, HydratedCheckpoint>(), observe?: (state: DocumentState, event: EventEnvelope) => void) {
   validateDocument(initial);
   let state = initial, lastSeq = throughSeq;
   let origin = identity;
@@ -97,7 +97,7 @@ export function replay(initial: DocumentState, input: unknown[], throughSeq = 0,
       const intent = event.originalIntent, request = intent.request, c = seenCheckpoints.get(request.checkpointId);
       if (!c || request.eventId !== event.eventId || request.actorId !== event.actorId || request.scopeId !== event.scopeId || event.transactionId !== event.eventId || event.payload.sourceCheckpointId !== c.checkpoint.id || event.payload.previousEntryId !== (scopedHeads.get(request.scopeId) ?? null)) fail('identity', 'restore intent/provenance mismatch');
       const pinnedKit = event.payload.plan.dependencyResolution.kit;
-      const plan = planRestore(state, c, request, { resources: [...resources.values()], actions: [...actions.values()], kit: pinnedKit ? validateKitManifest(pinnedKit, 'retained') : null }, event.payload.plan.discardedState);
+      const plan = planRestore(state, c, request, { resources: [...resources.values()], actions: [...actions.values()], kit: pinnedKit ? validateKitManifest(pinnedKit, 'retained') : null }, event.payload.plan.discardedState, event.payload.plan.dependencyResolution.schemaVersion);
       if (intent.planHash !== plan.planHash || hashJson(plan as unknown as Json) !== hashJson(event.payload.plan as unknown as Json)) fail('hash', 'restore plan differs');
       const next = applyRestore(state, c, plan);
       if (event.revision !== next.revision) fail('hash', 'restore revision differs');
@@ -116,13 +116,14 @@ export function replay(initial: DocumentState, input: unknown[], throughSeq = 0,
           if (!parent || parent.checkpoint.scopeId === c.scopeId || !Object.hasOwn(parent.nodes, c.scopeId)) fail('identity', 'checkpoint grouping parent is not a containing ancestor');
         }
         if (hashScope(state, c.scopeId) !== c.treeHash) fail('hash', 'checkpoint differs from authored subtree');
-        const deps = captureDependencies(state, c.scopeId, { resources: [...resources.values()], actions: [...actions.values()], kit: null }); deps.kit = hydrated.dependencies.kit;
+        const deps = captureDependencies(state, c.scopeId, { resources: [...resources.values()], actions: [...actions.values()], kit: null }, false, undefined, hydrated.dependencies.schemaVersion); deps.kit = hydrated.dependencies.kit;
         if (dependencyHash(deps) !== c.dependencyHash) fail('hash', 'checkpoint dependencies differ');
         seenCheckpoints.set(c.id, hydrated);
         rememberCapture(hydrated.interaction);
       }
     }
     seen.add(event.eventId); events.push(event); lastSeq = event.seq;
+    observe?.(state, event);
   }
   const captureGroups = new Map<string, InteractionSnapshot>();
   for (const saved of captured.values()) {

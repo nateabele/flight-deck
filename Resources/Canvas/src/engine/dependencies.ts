@@ -5,13 +5,15 @@ import { descendants, fail } from './model.ts';
 import { hashJson } from './hash.ts';
 import { validateKitManifest, componentResource } from '../kit/resources.ts';
 import type { KitManifest } from '../kit/resources.ts';
+import { canonicalType } from '../kit/catalog.ts';
 
 const inheritedContextSchema = z.strictObject({ osProfile: z.string(), controlSize: z.string(), appearance: z.string(), disabled: z.boolean(),
-  resources: z.array(resourceReferenceSchema), actions: z.array(z.string()), nodeRefs: z.array(z.string()) });
+  accent: z.string().nullable().optional(), resources: z.array(resourceReferenceSchema), actions: z.array(z.string()), nodeRefs: z.array(z.string()) });
 export type InheritedContext = z.infer<typeof inheritedContextSchema>;
-export const defaultContext = (): InheritedContext => ({ osProfile: 'macOS-15-v2', controlSize: 'regular', appearance: 'system', disabled: false, resources: [], actions: [], nodeRefs: [] });
-export const dependencySnapshotSchema = z.strictObject({ schemaVersion: z.literal(1), resources: z.array(resourceSchema),
-  actions: z.array(actionSchema), kit: jsonSchema.nullable(), nodeReferences: z.array(z.strictObject({ from: z.string(), to: z.string() })), inheritedContext: inheritedContextSchema.default(defaultContext) });
+export const defaultContext = (): InheritedContext => ({ osProfile: 'macOS-15-v2', controlSize: 'regular', appearance: 'system', disabled: false, accent: null, resources: [], actions: [], nodeRefs: [] });
+export const dependencySnapshotSchema = z.strictObject({ schemaVersion: z.union([z.literal(1), z.literal(2)]), resources: z.array(resourceSchema),
+  actions: z.array(actionSchema), kit: jsonSchema.nullable(), nodeReferences: z.array(z.strictObject({ from: z.string(), to: z.string() })), inheritedContext: inheritedContextSchema.default(defaultContext) })
+  .refine(snapshot => snapshot.schemaVersion === 1 || snapshot.inheritedContext.accent !== undefined, 'v2 captures require an explicit effective accent context');
 export type DependencySnapshot = z.infer<typeof dependencySnapshotSchema>;
 export type DependencySnapshotInput = z.input<typeof dependencySnapshotSchema>;
 export type DependencyEnvironment = { resources: Resource[]; actions: Action[]; kit: KitManifest | null; };
@@ -29,32 +31,46 @@ export function registerDependency(index: Map<string, Resource | Action>, value:
   if (existing && hashJson(existing) !== hashJson(value)) fail('dependency', 'registered dependency versions are immutable');
   index.set(key, value);
 }
-export function withNodeContext(context: InheritedContext, node: PreviewNode): InheritedContext {
+// v1 is only for validating already committed history under its recorded semantics.
+// New capture and restore planning always use v2; old hashes must never be rewritten.
+export function semanticNodeReferences(node: PreviewNode, version: 1 | 2 = 2): string[] {
+  const refs = node.props.nodeRefs === undefined ? [] : z.array(z.string().min(1)).parse(node.props.nodeRefs);
+  if (version === 2 && canonicalType(node.type) === 'Label' && typeof node.props.forId === 'string') refs.push(node.props.forId);
+  // v1 persisted repeated edges verbatim; deduplicating them changes old blob hashes.
+  return version === 1 ? refs : [...new Set(refs)];
+}
+export function danglingReferences(state: DocumentState): Conflict[] {
+  return Object.values(state.nodes).flatMap(node => semanticNodeReferences(node).flatMap(to => Object.hasOwn(state.nodes, to) ? [] : [{ code: 'dependency' as const, nodeIds: [node.id, to], explanation: `cross-node reference ${node.id} -> ${to} would be dangling; explicitly expand scope, repair the binding, or cancel` }]));
+}
+export function withNodeContext(context: InheritedContext, node: PreviewNode, version: 1 | 2 = 2): InheritedContext {
   const resources = new Map(context.resources.map(ref => [ref.resourceId, ref]));
   if (node.props.resourceRefs !== undefined) for (const ref of z.array(resourceReferenceSchema).parse(node.props.resourceRefs)) resources.set(ref.resourceId, ref);
   return { osProfile: typeof node.props.osProfile === 'string' ? node.props.osProfile : context.osProfile,
     controlSize: typeof node.props.controlSize === 'string' ? node.props.controlSize : context.controlSize,
     appearance: typeof node.props.appearance === 'string' ? node.props.appearance : context.appearance,
+    ...(version === 2 ? { accent: typeof node.props.accent === 'string' ? node.props.accent.toLowerCase() : context.accent ?? null } : {}),
     disabled: context.disabled || node.props.disabled === true || node.props.enabled === false,
     resources: [...resources.values()].sort((a, b) => a.resourceId < b.resourceId ? -1 : a.resourceId > b.resourceId ? 1 : 0),
     actions: [...new Set([...context.actions, ...(typeof node.props.action === 'string' ? [node.props.action] : [])])].sort(),
-    nodeRefs: [...new Set([...context.nodeRefs, ...(node.props.nodeRefs === undefined ? [] : z.array(z.string()).parse(node.props.nodeRefs))])].sort() };
+    nodeRefs: [...new Set([...context.nodeRefs, ...semanticNodeReferences(node, version)])].sort() };
 }
-export function inheritedContext(state: DocumentState, scopeId: string, initial = defaultContext()): InheritedContext {
+export function inheritedContext(state: DocumentState, scopeId: string, initial = defaultContext(), version: 1 | 2 = 2): InheritedContext {
   const parents = new Map<string, string>();
   for (const node of Object.values(state.nodes)) for (const child of node.children) parents.set(child, node.id);
   const ancestry: string[] = []; let id = parents.get(scopeId);
   while (id !== undefined) { ancestry.push(id); id = parents.get(id); }
-  return ancestry.reverse().reduce((context, id) => withNodeContext(context, state.nodes[id]), structuredClone(initial));
+  const result = ancestry.reverse().reduce((context, id) => withNodeContext(context, state.nodes[id], version), structuredClone(initial));
+  if (version === 1) delete result.accent;
+  return result;
 }
-export function compareInheritedContext(expected: InheritedContext, current: InheritedContext, root: PreviewNode): Conflict[] {
-  const before = withNodeContext(expected, root), after = withNodeContext(current, root);
+export function compareInheritedContext(expected: InheritedContext, current: InheritedContext, root: PreviewNode, version: 1 | 2 = 2): Conflict[] {
+  const before = withNodeContext(expected, root, version), after = withNodeContext(current, root, version);
   const fields = (Object.keys(before) as (keyof InheritedContext)[]).filter(key => hashJson(before[key] as Json) !== hashJson(after[key] as Json));
   return fields.length ? [{ code: 'dependency', nodeIds: [root.id], explanation: `inherited profile/provider/token/action context changed (${fields.join(', ')}); expand scope or explicitly isolate pinned dependencies` }] : [];
 }
-export function captureDependencies(state: DocumentState, scopeId: string, environment: DependencyEnvironment, retainedExternalReferences = false, initialContext = defaultContext()): DependencySnapshot {
+export function captureDependencies(state: DocumentState, scopeId: string, environment: DependencyEnvironment, retainedExternalReferences = false, initialContext = defaultContext(), version: 1 | 2 = 2): DependencySnapshot {
   const resources = new Map<string, Resource>(), actions = new Map<string, Action>();
-  const context = inheritedContext(state, scopeId, initialContext);
+  const context = inheritedContext(state, scopeId, initialContext, version);
   const add = (reference: z.infer<typeof resourceReferenceSchema>) => {
     const found = environment.resources.find(r => r.resourceId === reference.resourceId && r.version === reference.version && r.hash === reference.hash);
     if (!found) fail('dependency', `missing resource ${reference.resourceId}@${reference.version}`);
@@ -78,13 +94,13 @@ export function captureDependencies(state: DocumentState, scopeId: string, envir
       // Kit actions may be local UI signals without a registered external action.
       addAction(node.props.action);
     }
-    if (node.props.nodeRefs !== undefined) for (const to of z.array(z.string().min(1)).parse(node.props.nodeRefs)) {
+    for (const to of semanticNodeReferences(node, version)) {
       if (!retainedExternalReferences && !Object.hasOwn(state.nodes, to)) fail('dependency', `missing cross-node reference ${to}`);
       nodeReferences.push({ from: id, to });
     }
     if (environment.kit) componentResource(environment.kit, node.type);
   }
-  return dependencySnapshotSchema.parse(structuredClone({ schemaVersion: 1,
+  return dependencySnapshotSchema.parse(structuredClone({ schemaVersion: version,
     resources: [...resources.values()].sort((a, b) => a.resourceId < b.resourceId ? -1 : a.resourceId > b.resourceId ? 1 : 0),
     actions: [...actions.values()].sort((a, b) => a.actionId < b.actionId ? -1 : a.actionId > b.actionId ? 1 : 0),
     kit: environment.kit, nodeReferences, inheritedContext: context }));

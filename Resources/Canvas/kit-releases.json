@@ -84,6 +84,30 @@
     "builtin.engine@canvas-engine-1+checkpoints-1.0.1": {
       "blobHash": "fedaca0030ee33fd69ce7a2ecabd9c9534f1919af1d1c391509f8c57a69bef4a",
       "dependencyHash": "f2e4a7dc3f7a80002394079aac10ac7f870d7175ed05ada23de7996d7c69a98b"
+    },
+    "builtin.renderer@canvas-renderer-2.2.2": {
+      "blobHash": "f8f5af5ea361b5171da182c135dcf467291fbf79a7308134db4aafd382e83f2d",
+      "dependencyHash": "00f60d0fa5f758b8ab9003a079e331de1c7e73363dad9a7a356b0dab82e2b640"
+    },
+    "builtin.engine@canvas-engine-1+checkpoints-1.0.2": {
+      "blobHash": "b787f2a0a781b778374966462187ade1e3016df157235d274561ef577f86c8da",
+      "dependencyHash": "838dd24f0af2f510607a4df8f8d0f5a18f1d5d68767a3e9d47025d8ed2c4236b"
+    },
+    "builtin.renderer@canvas-renderer-2.2.3": {
+      "blobHash": "8883d4857c53588ef6939ab1311f8081fac98af8d25cb3dddc53ff4a26d7abea",
+      "dependencyHash": "0548329f72db9f16c0cb2698851b88ee216e33563c9a8c6c2fc6520d25e2aec1"
+    },
+    "builtin.engine@canvas-engine-1+checkpoints-1.0.3": {
+      "blobHash": "e53dc02400bd483c098d075f0c76c0a84945eb881cf78bbf64b086dd3e72bfba",
+      "dependencyHash": "764980672339dc0ca21191f08aa6550b916496dbdacc0eeffeee1fdef265a636"
+    },
+    "builtin.renderer@canvas-renderer-2.2.4": {
+      "blobHash": "ff97cac060c5b17a177e2b0ade6a62adc7a81fd6981c0715b9aec1641deaae57",
+      "dependencyHash": "ed1ad2f8dd9f55a0e6dbe04398b13b6af29b94a71831d3d167c9d5a56aa1c4ff"
+    },
+    "builtin.engine@canvas-engine-1+checkpoints-1.0.4": {
+      "blobHash": "9f96f82eee6e0cb3dd73fc01fae735a773c4f5eabad45f9ec18cba971c7260f3",
+      "dependencyHash": "38c8ce4d6e1e46e620a3d4bd92c5a4f5925659080ef247cc36eadf461659926f"
     }
   }
 }

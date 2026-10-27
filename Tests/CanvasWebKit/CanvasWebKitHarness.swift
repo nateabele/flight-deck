@@ -12,6 +12,20 @@ import Foundation
         app.run()
     }
     struct Failure: Error, CustomStringConvertible { let description: String }
+    @MainActor final class AckLossProbe: NSObject, WKScriptMessageHandlerWithReply {
+        let bridge: CanvasBridge
+        var loseNextAck = false
+        init(_ bridge: CanvasBridge) { self.bridge = bridge }
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+            bridge.userContentController(controller, didReceive: message) { [self] response, error in
+                let method = (message.body as? String).flatMap { try? CanvasJSON.parse(Data($0.utf8)) }?["method"]?.text
+                let ack = (response as? String).flatMap { try? CanvasJSON.parse(Data($0.utf8)) }?["firstSeq"]?.integer
+                if loseNextAck && method == "append" && ack != nil {
+                    loseNextAck = false; replyHandler(nil, "ack-lost")
+                } else { replyHandler(response, error) }
+            }
+        }
+    }
     @MainActor static func require(_ condition: Bool, _ message: String) throws { if !condition { throw Failure(description: message) } }
     @MainActor static func js(_ runtime: CanvasWebView, _ script: String) async throws -> String {
         let value = try await runtime.view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
@@ -25,16 +39,27 @@ import Foundation
         var coordinator: CanvasEngineCoordinator!
         var made = 0
         var lastRuntime: CanvasWebView?
+        var ackProbe: AckLossProbe?
         coordinator = CanvasEngineCoordinator(storage: storage, enabled: {true}) { lease in
             made += 1
             let binding = CanvasStorageAuthority(canvasId:"canvas",documentId:"document",sessionId:"session",lease:lease)
             let runtime = try CanvasWebView(binding: binding, storage: storage, resources: assets,
                 validate: { try coordinator.check(lease) }, canMutate: { coordinator.state == .ready }, replaying: { if coordinator.state == .loading { try coordinator.replaying(lease) } },
                 processLoss: { coordinator.processLost(lease) })
+            if CommandLine.arguments.contains("--restore-ack") {
+                let probe = AckLossProbe(runtime.bridge); ackProbe = probe
+                runtime.view.configuration.userContentController.removeScriptMessageHandler(forName: "canvas", contentWorld: .page)
+                runtime.view.configuration.userContentController.addScriptMessageHandler(probe, contentWorld: .page, name: "canvas")
+            }
             runtime.view.configuration.userContentController.addUserScript(WKUserScript(source: "window.canvasDiagnostics=[];window.addEventListener('message',e=>window.canvasDiagnostics.push({origin:e.origin,channel:e.data?.channel,kind:e.data?.kind,reply:e.data?.reply}));window.addEventListener('error',e=>window.canvasDiagnostics.push({error:e.message}));", injectionTime: .atDocumentStart, forMainFrameOnly: true))
             let probe = CanvasJSON.object([("transportVersion",.number(1)),("canvasId",.string("canvas")),("lease",try CanvasJSON.parse(JSONEncoder().encode(lease))),("method",.string("load")),("payload",.null)]).json
             let probeScript = "if(window!==top && location.pathname==='/preview.html'){const h=window.webkit?.messageHandlers?.canvas;if(h){h.postMessage(" + CanvasJSON.string(probe).json + ").then(reply=>parent.postMessage({channel:'test-bridge-refusal',reply},'*'));}else{parent.postMessage({channel:'test-bridge-refusal',reply:'absent'},'*');}}"
             runtime.view.configuration.userContentController.addUserScript(WKUserScript(source: probeScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+            // Test-only data channel drives the opaque frame's actual controls without
+            // granting it native storage access or changing the shipped preview code.
+            runtime.view.configuration.userContentController.addUserScript(WKUserScript(source: """
+            if(window!==top)window.addEventListener('message',e=>{if(e.source!==parent||e.data?.channel!=='task5-test-input')return;const input=document.querySelector('[data-node-id="'+e.data.nodeId+'"]');if(e.data.value!==undefined){input.value=e.data.value;input.dispatchEvent(new Event('input'));}parent.postMessage({channel:'task5-test-input-result',request:e.data.request,value:input.value},'*');});
+            """, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
             lastRuntime = runtime
             return runtime
         }
@@ -46,6 +71,10 @@ import Foundation
         try require(coordinator.state == .ready,"offscreen replay never became ready: \(coordinator.failure ?? "none")")
         guard let runtime = coordinator.runtime as? CanvasWebView else { throw Failure(description:"missing WebKit") }
         try require(runtime.view.window == nil, "offscreen boot created a window")
+        if CommandLine.arguments.contains("--restore-ack") {
+            try await ambiguousRestoreAcks(coordinator, runtime, storage, ackProbe!)
+            coordinator.disable(); return
+        }
         let resources = try await js(runtime, "return await window.flightdeckCanvas.kitResourceStatus();")
         let resourceStatus = try CanvasJSON.parse(Data(resources.utf8))
         try require(resourceStatus["count"]?.integer == 7, "exact kit byte hook failed: " + resources)
@@ -89,6 +118,48 @@ import Foundation
         coordinator.disable()
         try require(try storage.load(canvasId:"canvas").lastSeq == checkpointSequence,"disabled history unreadable")
         print("WebKit: offscreen ready; opaque preview; checkpoint/preview/restore through coordinator; exact bytes exported; real process termination/replay; original-intent duplicate retry; disabled read")
+    }
+    @MainActor static func ambiguousRestoreAcks(_ coordinator: CanvasEngineCoordinator, _ runtime: CanvasWebView, _ storage: CanvasStorage, _ probe: AckLossProbe) async throws {
+        func input(_ id: String, _ value: String? = nil) async throws -> String {
+            let valueJSON = value.map { CanvasJSON.string($0).json } ?? "undefined"
+            return try await js(runtime, """
+            return await new Promise((resolve,reject)=>{const request=crypto.randomUUID(),f=document.querySelector('iframe');const listener=e=>{if(e.source===f.contentWindow&&e.data?.channel==='task5-test-input-result'&&e.data.request===request){window.removeEventListener('message',listener);clearTimeout(timer);resolve(e.data.value);}};const timer=setTimeout(()=>{window.removeEventListener('message',listener);reject(Error('input probe timeout'));},3000);window.addEventListener('message',listener);f.contentWindow.postMessage({channel:'task5-test-input',request,nodeId:\(CanvasJSON.string(id).json),value:\(valueJSON)},'*');});
+            """)
+        }
+        var failures: [String] = []
+        for (index, policy) in ["preserve-compatible", "restore-captured"].enumerated() {
+            do {
+                let side = "ack-side-\(index)", field = "ack-field-\(index)", cp = "ack-cp-\(index)"
+                let ids = "const side='\(side)',field='\(field)',cp='\(cp)';"
+                let seed = try await js(runtime, ids + "const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'seed-'+field,actorId:'test',scopeId:'root',branchId:'main',baseRevision:e.state.revision,transactionId:'seed',operations:[{op:'insert',parentId:'root',beforeId:null,node:{id:side,type:'VStack',props:{},children:[]}},{op:'insert',parentId:side,beforeId:null,node:{id:field,type:'TextField',props:{value:'C1 default',captureValue:\(policy == "restore-captured" ? "true" : "false")},children:[]}}]});")
+                _ = try await coordinator.apply(seed)
+                if policy == "restore-captured" { _ = try await input(field, "captured C1") }
+                let capture = try await js(runtime, ids + "const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({kind:'checkpoint.create',eventId:'cp-'+field,actorId:'test',checkpointId:cp,scopeId:side,expectedRevision:e.state.revision,label:cp,parentCheckpointId:null,capture:\(policy == "restore-captured" ? "'supported'" : "null")});")
+                _ = try await coordinator.apply(capture)
+                func edit(_ suffix: String, _ value: String) async throws {
+                    let command = try await js(runtime, ids + "const e=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({eventId:'\(suffix)-'+field,actorId:'test',scopeId:side,branchId:'main',baseRevision:e.state.revision,transactionId:'edit',operations:[{op:'setProps',nodeId:field,set:{value:\(CanvasJSON.string(value).json)},unset:[]}]});")
+                    _ = try await coordinator.apply(command)
+                }
+                try await edit("C2", "C2 default"); _ = try await input(field, "unsent current")
+                let restore = try await js(runtime, ids + "const scope=JSON.parse(await window.flightdeckCanvas.apply(JSON.stringify({kind:'scope.inspect',scopeId:side})));const request={eventId:'restore-'+field,actorId:'test',checkpointId:cp,scopeId:side,expectedRevision:scope.revision,expectedScopeHash:scope.scopeHash,statePolicy:'\(policy)',insertion:null};const preview=JSON.parse(await window.flightdeckCanvas.apply(JSON.stringify({kind:'restore.preview',request})));return JSON.stringify({kind:'restore.apply',request,planHash:preview.plan.planHash});")
+                let before = try storage.load(canvasId:"canvas").lastSeq
+                probe.loseNextAck = true
+                do { _ = try await coordinator.apply(restore); throw Failure(description:"lost ack did not refuse") }
+                catch let error as CanvasControlError { try require(error.message.contains("ack-lost"), "unexpected refusal: \(error)") }
+                try require(try storage.load(canvasId:"canvas").lastSeq == before + 1, "restore was not durably committed before ack loss")
+                try require(try await input(field) == "unsent current", "ack loss mutated private preview")
+                let retry = try CanvasJSON.parse(Data(try await coordinator.apply(restore).utf8))
+                if case .bool(true)? = retry["duplicate"] {} else { throw Failure(description:"retry not deduplicated") }
+                try require(try await input(field) == (policy == "restore-captured" ? "captured C1" : "unsent current"), "\(policy) catch-up discarded committed state policy")
+                _ = try await input(field, "newer typing"); _ = try await coordinator.apply(restore)
+                try require(try await input(field) == "newer typing", "already-rendered duplicate replayed historical values")
+                try await edit("later", "later authored"); _ = try await input(field, "latest typing"); _ = try await coordinator.apply(restore)
+                try require(try await input(field) == "latest typing", "old retry after later edit changed current typing")
+                try require(try storage.load(canvasId:"canvas").lastSeq == before + 2, "duplicate appended another event")
+                print("RESTORE ACK PASS: \(policy); surviving preview catch-up, rendered retry and later-edit retry")
+            } catch { failures.append("\(policy): \(error)") }
+        }
+        try require(failures.isEmpty, failures.joined(separator:"\n"))
     }
     @MainActor static func checkpoints(_ coordinator: CanvasEngineCoordinator, _ runtime: CanvasWebView, _ storage: CanvasStorage) async throws -> String {
         func apply(_ script: String) async throws -> CanvasJSON {

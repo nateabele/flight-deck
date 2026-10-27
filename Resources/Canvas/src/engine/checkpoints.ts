@@ -45,6 +45,7 @@ export function captureCheckpoint(state: DocumentState, scopeId: string, options
   validateDocument(state);
   const dependencies = validateDependencies(options.dependencies), interaction = options.interaction ? interactionSnapshotSchema.parse(structuredClone(options.interaction)) : null;
   dependencies.inheritedContext = inheritedContext(state, scopeId);
+  dependencies.schemaVersion = 2;
   if (interaction) validateInteraction(interaction, state, scopeId);
   const nodes: HydratedCheckpoint['nodes'] = Object.create(null), refs: CheckpointRecord['nodes'] = Object.create(null), blobs: BlobWrite[] = [];
   const visit = (id: string): { hash: string; blobHash: string } => {
