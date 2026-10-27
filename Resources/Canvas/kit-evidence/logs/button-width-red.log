@@ -1,0 +1,39 @@
+✔ every kit recipe, supported style and AppKit alias has a strict working render plan (28.270375ms)
+✔ all recipes reject unsupported styles, props and executable/URL attributes (6.46375ms)
+✔ unsupported props in the final node refuse a complete plan (0.759041ms)
+✔ checkpoint hook supplies exact bytes, distinct semantic hashes, immutable versions and corruption refusal (62.274542ms)
+✔ semantic component/alias references depend on a pinned catalog and explicit OS profile (5.188458ms)
+✖ button chrome uses measured padding for every title without a fixture-only width (1.438375ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 5
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 510.5355
+
+✖ failing tests:
+
+test at Resources/Canvas/test/kit.test.ts:72:1
+✖ button chrome uses measured padding for every title without a fixture-only width (1.438375ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+
+  + '50px'
+  - undefined
+
+      at TestContext.<anonymous> (file:///private/tmp/flightdeck-canvas-20261027/Resources/Canvas/test/kit.test.ts:76:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '50px',
+    expected: undefined,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

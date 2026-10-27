@@ -268,11 +268,15 @@ await expect(canvas.locator('[data-node-id="search"]')).toBeFocused();
 
 **Consumes:** Task 0 kit decision and renderer. **Produces:** versioned semantic catalog, SwiftUI names/AppKit aliases, appearance/profile/resource manifests.
 
-- [ ] Write failing fixture coverage for Button/NSButton, fields/search/secure field, checkbox/radio/toggle, slider/stepper, segmented/pop-up control, progress, list/table, toolbar/sidebar/window, sheet/popover and layout stacks. Unknown styles produce diagnostics.
-- [ ] Wrap selected pinned CSS/helpers behind semantic props; preserve license notices and separately verify asset permissions. Helpers attach once per stable node. Do not expose upstream class names as the generation API or introduce Vue solely for a metric reference.
-- [ ] Implement light/dark, accent, OS profile, control sizes, enabled/focus/pressed/selected/inactive states and keyboard/reduced-motion/transparency behavior. Project recipes/tokens override defaults explicitly.
-- [ ] Compare against native fixture tolerances on matched OS/scale settings. Record unsupported effects and calibrate CSS. Test dirty value/binding preservation during patches; add restore integration after Task 5. Include immutable kit and engine resource versions in checkpoints, not just token values.
-- [ ] Run headless and actual WKWebView/native comparison gates, retain measurement results and notices, and commit M2 kit resources.
+- [x] Write failing fixture coverage for Button/NSButton, fields/search/secure field, checkbox/radio/toggle, slider/stepper, segmented/pop-up control, progress, list/table, toolbar/sidebar/window, sheet/popover and layout stacks. Unknown styles produce diagnostics.
+- [x] Wrap selected pinned CSS/helpers behind semantic props; preserve license notices and separately verify asset permissions. Helpers attach once per stable node. Do not expose upstream class names as the generation API or introduce Vue solely for a metric reference.
+- [x] Implement light/dark, accent, OS profile, control sizes, enabled/focus/pressed/selected/inactive states and keyboard/reduced-motion/transparency behavior. Project recipes/tokens override defaults explicitly.
+- [x] Compare against native fixture tolerances on matched OS/scale settings. Record unsupported effects and calibrate CSS. Test dirty value/binding preservation during patches; restore integration remains explicitly assigned to Task 5. Include immutable kit and engine resource versions in checkpoints, not just token values.
+- [x] Run headless and actual WKWebView/native comparison gates, retain measurement results and notices, and commit M2 kit resources.
+
+Implementation completed 2026-10-27; parent review pending. Scoped native geometry and
+actual WK gates pass; raster/effect exclusions and current-OS visible coverage are recorded
+in `Resources/Canvas/kit-evidence/README.md` and remain Task11 acceptance work.
 
 ## Task 5: TS checkpoints, dependency comparison and subtree restore
 

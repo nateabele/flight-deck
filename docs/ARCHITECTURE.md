@@ -2659,3 +2659,21 @@ fleet state behind a type whose every mutator records its own event
 ([spec](superpowers/specs/2026-08-18-fleet-state-encapsulation-design.md)). The `#if DEBUG`
 drift assertion described above is the interim measure standing in for it, and must not be
 removed before it lands.
+
+
+## Canvas Apple-style kit
+
+The default-off Canvas renderer remains TS-owned. `Resources/Canvas/src/kit/` defines the
+strict semantic catalog, aliases, inherited layout/profile environment, prepared safe DOM
+props, local interaction bindings and immutable resource hooks. `renderer/plan.ts` validates
+the complete document before `DOMRenderer` changes live nodes; durable acceptance and applied
+preview revision remain distinct. Compatible keyed DOM state stays local through patches,
+while actions/bindings always read the latest metadata. No Swift semantic model was added.
+
+Only the sandboxed preview imports the pinned Puppertino/owned CSS cascade. The trusted
+shell owns the engine and the only authorized native bridge. `bundledResource` exposes fixed,
+hash-verified bundled bytes to that registered shell under its current lease; it is not a file
+API and grants no preview authority. TS distinguishes semantic dependency fingerprints from
+native raw-byte blob hashes. `kit-manifest.json`, `kit-lock.json` and the append-only release
+ledger preserve exact implementation/profile/CSS/notices versions for Task5 checkpoint work.
+See [CANVAS.md](CANVAS.md) for the byte hook, evidence and remaining effect gaps.

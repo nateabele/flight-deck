@@ -1,0 +1,17 @@
+flightdeck: r15897 running on m3
+Reference rows=480 geometryFailures=0 gui=true windowsAfter=0
+CANVAS KIT REFERENCE PASS
+Sources/FlightDeck/Canvas/CanvasBridge.swift:2:1: warning: add '@preconcurrency' to suppress 'Sendable'-related warnings from module 'WebKit'
+ 1 | import Foundation
+ 2 | import WebKit
+   | `- warning: add '@preconcurrency' to suppress 'Sendable'-related warnings from module 'WebKit'
+ 3 |
+ 4 | // Only the app's fixed main-frame shell receives this handler. Preview frames have opaque
+Sources/FlightDeck/Canvas/CanvasWebView.swift:2:1: warning: add '@preconcurrency' to suppress 'Sendable'-related warnings from module 'WebKit'
+  1 | import AppKit
+  2 | import WebKit
+    | `- warning: add '@preconcurrency' to suppress 'Sendable'-related warnings from module 'WebKit'
+  3 |
+  4 | @MainActor final class CanvasWebView: NSObject, CanvasEngineRuntime, WKNavigationDelegate {
+WebKit: offscreen ready; opaque preview; committed seq1; close/reopen one writer; real process termination/replay; duplicate retry; disabled read
+CANVAS WEBKIT PASS

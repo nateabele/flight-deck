@@ -1,0 +1,22 @@
+{
+  "repository": "https://github.com/codedgar/Puppertino",
+  "revision": "71faf544f9815355d525c77d4af7f1ae32d5ce3c",
+  "license": "MIT",
+  "archive": "spike/vendor/puppertino-71faf544.tar.gz",
+  "archiveSHA256": "4a76e343f663eb58777225a4aebaa08b3f06fe8290ab33236577c3cd7a3c01ea",
+  "files": {
+    "LICENSE": {
+      "sha256": "a82239687742375c71ef1cc05b9351f86db937b0dba8120c1f0a02e2b444508b",
+      "bytes": 1069
+    },
+    "dist/css/buttons.css": {
+      "sha256": "1b0bf9816cd9f5e4d0fdfe45c3d71a50d213ffc1f9c43e881af244468b71e3af",
+      "bytes": 46380
+    },
+    "dist/css/forms.css": {
+      "sha256": "f5eb0f4baf983a113d162ebaa56d26a44813963d6f2c6e6f35ecad1efcd69e40",
+      "bytes": 107819
+    }
+  },
+  "scope": "Unmodified CSS only. No JS, fonts, SF Symbol files, or external images. Embedded CSS geometric masks retain upstream MIT attribution. MacVue 0.1.0 remains Task0 comparison-only."
+}

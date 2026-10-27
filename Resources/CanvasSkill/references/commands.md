@@ -22,10 +22,9 @@ flightdeck canvas apply CANVAS_ID '{"eventId":"title-1","actorId":"producer","sc
 
 For subsequent edits retain stable node IDs. Operations are insert(parentId,beforeId,node),
 move(nodeId,parentId,beforeId), remove(nodeId), setProps(nodeId,set,unset), and text(nodeId,text).
-The fixed base renderer supports document, VStack/HStack/ZStack, text, Button,
-TextField/SearchField/SecureField/TextEditor, Toggle/Checkbox, Picker/Option,
-DisclosureGroup/Summary, ScrollView, Divider, ProgressView and Spacer. This is the initial
-renderer, not a full calibrated Apple kit. Unknown components refuse rendering. Authored
+The built-in Apple-style kit adds semantic controls, lists/tables, window chrome,
+and explicit macOS profiles; read [kit recipes](kit.md) when needed. Unknown components,
+props and styles refuse rendering. Authored
 strings are data; raw HTML, executable handlers, arbitrary navigation and project scripts
 are unavailable. Compatible keyed controls retain private edits, focus/caret and scroll;
 explicit value/checked/valueReset changes reset their values. Defaults preserve dirty edits.

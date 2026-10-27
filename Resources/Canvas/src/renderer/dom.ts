@@ -3,16 +3,20 @@ import { capture, restore, captureSelection } from './state.ts';
 import type { LocalState, Reset } from './state.ts';
 import { createRenderPlan } from './plan.ts';
 import type { RenderNode } from './plan.ts';
+import { attachBindings } from '../kit/bindings.ts';
+import { updateChoice } from '../kit/state.ts';
+import type { Interaction } from '../kit/state.ts';
 
-type Entry = { element: HTMLElement; state: LocalState; rendered: RenderNode };
+type Entry = { element: HTMLElement; state: LocalState; rendered: RenderNode; };
 export class DOMRenderer {
   private entries = new Map<string, Entry>();
   private pending?: DocumentState;
   readonly resets: Reset[] = [];
-  constructor(readonly container: HTMLElement) {}
+  onInteraction?: (event: Interaction) => void;
+  constructor(readonly container: HTMLElement) { }
   validate(state: DocumentState) { createRenderPlan(state); }
 
-  apply(input: DocumentState): { deferred: boolean; resets: Reset[] } {
+  apply(input: DocumentState): { deferred: boolean; resets: Reset[]; } {
     const plan = createRenderPlan(input);
     // Preflight must finish even when composition defers the patch. An invalid command
     // must not replace a valid pending patch or clear last-good reset/dirty records.
@@ -35,7 +39,7 @@ export class DOMRenderer {
       if (old && !compatible) this.resets.push({ nodeId: id, reason: 'control/binding/serializer changed' });
       if (explicitReset) this.resets.push({ nodeId: id, reason: 'explicit reset' });
       const e = entry.element;
-      this.props(e, rendered);
+      this.props(e, rendered, entry.rendered);
       const desired: Node[] = node.children.map(visit);
       if (rendered.props.text !== null) {
         const text = e.firstChild?.nodeType === Node.TEXT_NODE
@@ -53,13 +57,21 @@ export class DOMRenderer {
       // A selection cannot take effect until its Option children (including new ones)
       // exist. Apply it before compatible dirty restoration so explicit resets win.
       if (e instanceof HTMLSelectElement && rendered.props.selection !== null) e.value = rendered.props.selection;
+      if (['List', 'Table', 'RadioGroup', 'SegmentedControl'].includes(rendered.type)) {
+        const value = rendered.props.selection ?? [...e.children].find(c => c.getAttribute('aria-checked') === 'true' || c.getAttribute('aria-selected') === 'true')?.getAttribute('data-kit-option') ?? '';
+        updateChoice(e, value);
+      }
       let preserve = compatible && saved && !explicitReset;
+      if (preserve && saved?.choice && ![...e.children].some(c => (c as HTMLElement).dataset.kitOption === saved.choice)) {
+        preserve = false;
+        this.resets.push({ nodeId: id, reason: 'selected option removed' });
+      }
       if (preserve && saved && e instanceof HTMLSelectElement && saved.value !== undefined && ![...e.options].some(o => o.value === saved.value)) {
         preserve = false;
         this.resets.push({ nodeId: id, reason: 'selected option removed' });
       }
       if (preserve && saved) {
-        restore(e, { ...saved, value: saved.dirty ? saved.value : undefined, checked: saved.dirty ? saved.checked : undefined });
+        restore(e, { ...saved, value: saved.dirty ? saved.value : undefined, checked: saved.dirty ? saved.checked : undefined, choice: saved.dirty ? saved.choice : undefined });
         entry.state = saved;
       } else {
         entry.state = { identity, dirty: false, composing: false, reset: node.props.valueReset, scrollTop: 0, scrollLeft: 0 };
@@ -79,7 +91,7 @@ export class DOMRenderer {
     for (const entry of next.values()) {
       const saved = states.get(entry.rendered.node.id);
       if (saved && saved.identity === entry.state.identity && !this.resets.some(r => r.nodeId === entry.rendered.node.id)) {
-        restore(entry.element, { ...saved, value: saved.dirty ? saved.value : undefined, checked: saved.dirty ? saved.checked : undefined });
+        restore(entry.element, { ...saved, value: saved.dirty ? saved.value : undefined, checked: saved.dirty ? saved.checked : undefined, choice: saved.dirty ? saved.choice : undefined });
       }
     }
     restoreSelection?.();
@@ -93,8 +105,7 @@ export class DOMRenderer {
       element, rendered,
       state: { identity: rendered.identity, dirty: false, composing: false, reset: undefined, scrollTop: 0, scrollLeft: 0 },
     };
-    element.addEventListener('input', () => { entry.state.dirty = true; });
-    element.addEventListener('change', () => { entry.state.dirty = true; });
+    attachBindings(element, () => entry.rendered.node, event => this.onInteraction?.(event), () => { entry.state.dirty = true; });
     element.addEventListener('compositionstart', () => { entry.state.composing = true; });
     element.addEventListener('compositionend', () => {
       entry.state.composing = false; entry.state.dirty = true;
@@ -103,11 +114,20 @@ export class DOMRenderer {
     return entry;
   }
 
-  private props(e: HTMLElement, rendered: RenderNode) {
+  private props(e: HTMLElement, rendered: RenderNode, previous: RenderNode) {
     const p = rendered.props;
     e.className = p.className;
-    for (const key of Object.keys(p.styles) as (keyof typeof p.styles)[]) e.style[key] = p.styles[key];
-    if (p.accessibilityLabel !== null) e.setAttribute('aria-label', p.accessibilityLabel); else e.removeAttribute('aria-label');
+    for (const key of Object.keys(previous.props.styles)) if (!(key in p.styles)) e.style.removeProperty(key);
+    for (const [key, value] of Object.entries(p.styles)) e.style.setProperty(key, value);
+    for (const key of Object.keys(previous.props.attributes)) if (!(key in p.attributes)) e.removeAttribute(key);
+    for (const [key, value] of Object.entries(p.attributes)) e.setAttribute(key, value);
+    e.id = `canvas-node-${rendered.node.id}`;
+    if (['Sheet', 'Popover'].includes(rendered.type)) e.hidden = !p.open;
+    if (e instanceof HTMLButtonElement) e.type = 'button';
+    if (e instanceof HTMLProgressElement && p.progress) {
+      e.max = p.progress.max;
+      if (p.progress.value === null) e.removeAttribute('value'); else e.value = p.progress.value;
+    }
     if (e instanceof HTMLInputElement && p.input) {
       if (e.type !== p.input.type) e.type = p.input.type;
       e.defaultValue = p.input.defaultValue;
@@ -116,6 +136,7 @@ export class DOMRenderer {
     if (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement || e instanceof HTMLSelectElement || e instanceof HTMLButtonElement) e.disabled = p.disabled;
     if ((e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) && p.field) {
       e.placeholder = p.field.placeholder;
+      e.readOnly = p.field.readOnly;
       e.value = p.field.value;
     }
     if (e instanceof HTMLOptionElement && p.optionValue !== null) e.value = p.optionValue;

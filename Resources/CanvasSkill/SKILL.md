@@ -9,8 +9,9 @@ mutating; never set preferences, auto-enable it, or bypass local-control flags. 
 normal discovery and requested preview work need no additional approval.
 
 Read [commands](references/commands.md) for the current create/open/status/read/apply/stream/export
-recipes. Use only these implemented capabilities. Unknown commands/components are unavailable;
-do not invent kit, checkpoint/history, comments/delivery, or project adapter APIs.
+recipes. Read [kit recipes](references/kit.md) when authoring Apple-style controls.
+Use only implemented capabilities; do not invent checkpoint/history, comments/delivery,
+or project adapter APIs.
 
 No Node server is needed. Native registration binds the canvas to the originating tab and
 issues the writer lease internally. Never supply an engine instance/generation as a producer

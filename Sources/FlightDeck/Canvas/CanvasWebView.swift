@@ -19,7 +19,12 @@ import WebKit
         onProcessLoss = processLoss
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        config.setURLSchemeHandler(try CanvasResourceHandler(root: resources), forURLScheme: "canvas")
+        let resourceHandler = try CanvasResourceHandler(root: resources)
+        bridge.readBundledResource = { name in
+            guard CanvasResourceHandler.names.contains(name) else { throw CanvasStorageError.authority }
+            return try resourceHandler.resource(URL(string: "canvas://app/" + name)!).0
+        }
+        config.setURLSchemeHandler(resourceHandler, forURLScheme: "canvas")
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: "canvas")
         view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 720), configuration: config)
         bootstrap = CanvasJSON.object([("canvasId", .string(binding.canvasId)), ("documentId", .string(binding.documentId)), ("sessionId", .string(binding.sessionId)), ("lease", try CanvasJSON.parse(JSONEncoder().encode(binding.lease)))]).json

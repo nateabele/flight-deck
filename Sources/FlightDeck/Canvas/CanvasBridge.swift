@@ -11,6 +11,7 @@ import WebKit
     var validateAuthority: () throws -> Void
     var didLoad: () throws -> Void
     var canMutate: () -> Bool
+    var readBundledResource: (String) throws -> Data = { _ in throw CanvasStorageError.authority }
     init(binding: CanvasStorageAuthority, storage: CanvasStorage, validateAuthority: @escaping () throws -> Void, didLoad: @escaping () throws -> Void, canMutate: @escaping () -> Bool = { true }) {
         self.binding = binding; self.storage = storage; self.validateAuthority = validateAuthority; self.didLoad = didLoad; self.canMutate = canMutate
     }
@@ -58,6 +59,12 @@ import WebKit
         case "getBlob":
             guard let hash = payload.text else { throw CanvasStorageError.invalid("blob hash") }
             result = .object([("encoding", .string("base64")), ("data", .string(try storage.getBlob(hash, canvasId: binding.canvasId).base64EncodedString()))])
+        case "bundledResource":
+            guard let name = payload.text, CanvasResourceHandler.names.contains(name) else { throw CanvasStorageError.authority }
+            // Fixed signed bytes only. No producer paths, document semantics or filesystem API.
+            let bytes = try readBundledResource(name)
+            guard bytes.count <= 16 * 1024 * 1024 else { throw CanvasStorageError.invalid("resource bounds") }
+            result = .object([("encoding", .string("base64")), ("data", .string(bytes.base64EncodedString()))])
         case "deliveryStatus":
             guard let id = payload.text, id.utf8.count <= 512 else { throw CanvasStorageError.invalid("message ID") }
             result = .string(try storage.deliveryStatus(id, canvasId: binding.canvasId))

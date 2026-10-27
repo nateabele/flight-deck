@@ -1,0 +1,39 @@
+
+> flightdeck-canvas-spike@0.0.0 test:browser
+> playwright test --grep button actions
+
+(node:32267) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[WebServer] (node:32532) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 1 test using 1 worker
+
+(node:32747) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:32747) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(node:32747) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  1 browser/kit.spec.ts:248:1 › button actions work through keyed labels and radio groups have an initial keyboard entry (961ms)
+
+
+  1) browser/kit.spec.ts:248:1 › button actions work through keyed labels and radio groups have an initial keyboard entry
+
+    Error: expect(received).toHaveLength(expected)
+
+    Expected length: 1
+    Received length: 0
+    Received array:  []
+
+      90 |     return {events,entry:(entry as HTMLElement)?.dataset.nodeId};
+      91 |   });
+    > 92 |   expect(result.events).toHaveLength(1);expect(result.events[0].action).toBe('save');expect(result.entry).toBe('radio-one');
+         |                         ^
+      93 | });
+      94 |
+        at /private/tmp/flightdeck-canvas-20261027/Resources/Canvas/browser/kit.spec.ts:92:25
+
+    Error Context: test-results/kit-button-actions-work-th-c76ce-e-an-initial-keyboard-entry/error-context.md
+
+  1 failed
+    browser/kit.spec.ts:248:1 › button actions work through keyed labels and radio groups have an initial keyboard entry

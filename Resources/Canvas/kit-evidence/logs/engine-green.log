@@ -1,0 +1,63 @@
+
+> flightdeck-canvas-spike@0.0.0 test:engine
+> node --experimental-strip-types --test test/*.test.ts
+
+✔ blob codec is bounded base64, lossless at 16MiB, and verifies hashes (3863.007334ms)
+✔ failed persistence cannot publish candidate state (60.625125ms)
+✔ retry retains original acknowledgment after comment, mutation and snapshot restart (165.14ms)
+✔ ack loss retries original sequence and never exposes candidate early (22.268333ms)
+✔ recovery refuses corrupt snapshot and incomplete journal without publication (8.366541ms)
+✔ simultaneous commands serialize and invalid candidates never reach append (4.958ms)
+✔ queued feedback retains original subject but derives journal base inside queue (29.976625ms)
+✔ normal acknowledgment publishes candidate without loading history again (5.179083ms)
+✔ snapshot write failure cannot append or publish a candidate (2.275084ms)
+✔ sidebar edit preserves main and the input state (26.613792ms)
+✔ rejects duplicate ID (14.537208ms)
+✔ rejects cycle (0.947916ms)
+✔ rejects missing anchor (1.057417ms)
+✔ rejects root removal (0.628625ms)
+✔ rejects scope escape (0.315833ms)
+✔ stale base and wrong branch refuse without changes (0.379208ms)
+✔ invalid later operation is atomic (2.58825ms)
+✔ deleted descendants become tombstones and cannot be reused (15.038917ms)
+✔ text edits, insertion and moves preserve stable identity (1.933958ms)
+✔ invalid graphs and malformed text nodes are rejected (1.343625ms)
+✔ canonical hashing is key-order independent, finite and scope-local (1.552167ms)
+✔ replay separates journal sequence and design revisions (25.786667ms)
+✔ snapshot plus tail reconstructs full replay and feedback preserves a fresh base (9.254583ms)
+✔ JSON and authored props preserve prototype-named keys at every nesting level (21.837167ms)
+✔ opaque append parsing preserves original command fingerprint and event body (25.278042ms)
+✔ __proto__ node survives insert, edit, snapshot, decoded event and replay (33.53175ms)
+✔ inherited prototype names never masquerade as missing node identities (1.225125ms)
+✔ prototype-named node dictionaries survive later commands and snapshot parsing (21.224333ms)
+✔ production files match the native allowlist manifest and CSS stays in the preview (162.09125ms)
+✔ every implementation version matches its immutable release ledger (20.689458ms)
+✔ Puppertino sources and license match the pinned import provenance (61.291375ms)
+✔ canonical skill kit example uses the real command and render APIs (101.124791ms)
+✔ every kit recipe, supported style and AppKit alias has a strict working render plan (61.788833ms)
+✔ all recipes reject unsupported styles, props and executable/URL attributes (10.348417ms)
+✔ unsupported props in the final node refuse a complete plan (0.547625ms)
+✔ checkpoint hook supplies exact bytes, distinct semantic hashes, immutable versions and corruption refusal (221.199792ms)
+✔ semantic component/alias references depend on a pinned catalog and explicit OS profile (21.3125ms)
+✔ button chrome uses measured padding for every title without a fixture-only width (0.717375ms)
+✔ manifest rejects substituted implementation versions and mismatched resource roles (7.532ms)
+✔ controlSize applies system-font sizes to radio, editor and container recipes (0.648666ms)
+✔ native envelope fixture, missing refs, hash mismatch, identity, dedup-before-CAS (30.998292ms)
+✔ bridge binds native-issued lease and canvas, validates replies and versions transport (51.739125ms)
+✔ recovery refuses corrupt request index before publication (77.643375ms)
+✔ recovery refuses corrupt request hash before publication (12.333333ms)
+✔ recovery refuses corrupt state hash before publication (32.77275ms)
+✔ recovery refuses corrupt foreign identity before publication (9.000792ms)
+✔ recovery refuses corrupt unsupported version before publication (14.954ms)
+✔ recovery rejects missing tail and does not query or execute delivery effects (34.613084ms)
+✔ strict semantic schemas reject unknown keys, invalid text and nonfinite JSON (14.785042ms)
+✔ shared native append and recovery fixtures decode versioned opaque bodies (13.128708ms)
+✔ canonical vectors match exact ASCII bytes and independent SHA256 (17.1475ms)
+ℹ tests 51
+ℹ suites 0
+ℹ pass 51
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4585.619209

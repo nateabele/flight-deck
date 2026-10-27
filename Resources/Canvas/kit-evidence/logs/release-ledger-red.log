@@ -1,0 +1,17 @@
+✔ production files match the native allowlist manifest and CSS stays in the preview (40.296208ms)
+✖ every implementation version matches its immutable release ledger (9.275458ms)
+✔ Puppertino sources and license match the pinned import provenance (4.848458ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 2
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 458.749167
+
+✖ failing tests:
+
+test at Resources/Canvas/test/kit-assets.test.ts:17:1
+✖ every implementation version matches its immutable release ledger (9.275458ms)
+  [Error: ENOENT: no such file or directory, open '/private/tmp/flightdeck-canvas-20261027/Resources/Canvas/kit-releases.json'] { errno: -2, code: 'ENOENT', syscall: 'open', path: '/private/tmp/flightdeck-canvas-20261027/Resources/Canvas/kit-releases.json' }

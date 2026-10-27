@@ -46,6 +46,9 @@ import Foundation
         try require(coordinator.state == .ready,"offscreen replay never became ready: \(coordinator.failure ?? "none")")
         guard let runtime = coordinator.runtime as? CanvasWebView else { throw Failure(description:"missing WebKit") }
         try require(runtime.view.window == nil, "offscreen boot created a window")
+        let resources = try await js(runtime, "return await window.flightdeckCanvas.kitResourceStatus();")
+        let resourceStatus = try CanvasJSON.parse(Data(resources.utf8))
+        try require(resourceStatus["count"]?.integer == 7, "exact kit byte hook failed: " + resources)
         let refusal = try await js(runtime, "return JSON.stringify(window.canvasDiagnostics.filter(e=>e.channel==='test-bridge-refusal'));" )
         try require(refusal.contains("bridge_authority") || refusal.contains("absent"), "preview frame reached native storage: " + refusal)
         let info = try CanvasJSON.parse(Data(try await js(runtime,"return window.flightdeckCanvas.inspect();").utf8))

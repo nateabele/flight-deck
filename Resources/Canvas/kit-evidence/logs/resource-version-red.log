@@ -1,0 +1,31 @@
+✔ every kit recipe, supported style and AppKit alias has a strict working render plan (23.794458ms)
+✔ all recipes reject unsupported styles, props and executable/URL attributes (4.3515ms)
+✔ unsupported props in the final node refuse a complete plan (0.566375ms)
+✔ checkpoint hook supplies exact bytes, distinct semantic hashes, immutable versions and corruption refusal (41.951ms)
+✔ semantic component/alias references depend on a pinned catalog and explicit OS profile (6.184125ms)
+✔ button chrome uses measured padding for every title without a fixture-only width (0.91775ms)
+✖ manifest rejects substituted implementation versions and mismatched resource roles (2.692583ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 6
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 397.147375
+
+✖ failing tests:
+
+test at Resources/Canvas/test/kit.test.ts:82:1
+✖ manifest rejects substituted implementation versions and mismatched resource roles (2.692583ms)
+  AssertionError [ERR_ASSERTION]: Missing expected exception.
+      at TestContext.<anonymous> (file:///private/tmp/flightdeck-canvas-20261027/Resources/Canvas/test/kit.test.ts:87:12)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: /invalid_kit_manifest|missing_kit_version/,
+    operator: 'throws',
+    diff: 'simple'
+  }

@@ -1,0 +1,3 @@
+# Preserve the exact upstream CSS bytes (including legacy trailing spaces) for
+# provenance checks. Flight Deck-owned sources keep the normal whitespace checks.
+Puppertino/dist/css/*.css whitespace=-blank-at-eol

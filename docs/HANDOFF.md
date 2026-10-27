@@ -2,8 +2,9 @@
 
 > **Canvas M1 foundation (2026-10-27, `feat/canvas-ts-engine`).** Default-off app-owned
 > WebKit canvas, native lease/replay lifecycle, local-control CLI, durable read/export,
-> and persistent declarative DOM. See [CANVAS.md](CANVAS.md). Task8 initial managed
-> opt-in skill delivery is implemented; the full Apple-style kit remains Task4.
+> and persistent declarative DOM. See [CANVAS.md](CANVAS.md). Task8 managed opt-in
+> skill delivery and Task4 Apple-style kit are implemented, including explicit OS profiles,
+> native reference evidence and immutable resource-byte hooks. History remains Tasks5–6.
 
 > **Native cross-tab peer messaging (2026-10-23 UTC).** The bundled native helper,
 > app-owned inbox routing, and `flightdeck peer list|send|receive|mcp` connect agent

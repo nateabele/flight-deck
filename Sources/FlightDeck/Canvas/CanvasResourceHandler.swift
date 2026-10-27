@@ -2,7 +2,7 @@ import Foundation
 import WebKit
 
 final class CanvasResourceHandler: NSObject, WKURLSchemeHandler {
-    static let names: Set<String> = ["index.html", "preview.html", "shell.js", "preview.js", "canvas.css", "NOTICES.txt"]
+    static let names: Set<String> = ["index.html", "preview.html", "shell.js", "preview.js", "canvas.css", "kit.css", "kit-catalog.json", "kit-manifest.json", "macOS-15-v1.json", "macOS-26-v1.json", "NOTICES.txt"]
     let root: URL
     let hashes: [String: String]
     init(root: URL) throws {

@@ -40,15 +40,32 @@ engines immediately; native `read`, `export`, and `status` still work. `read` re
 and an opaque replay journal, not a second Swift reduction of the document. Status reports the
 latest live engine acknowledgment when one exists. History survives closing the originating tab.
 
-The fixed declarative renderer currently supports `document`, stacks, text, Button,
-TextField/SearchField/SecureField/TextEditor, Toggle/Checkbox, Picker/Option,
-DisclosureGroup/Summary, ScrollView, Divider, ProgressView, and Spacer. This is the M1 base,
-not Task4's calibrated Apple-style kit. Unknown components visibly refuse rendering. No raw
-HTML, executable string handlers, project scripts, file access, or arbitrary navigation is
-accepted. Compatible keyed controls retain dirty values, focus/caret, scroll, selection, and
-expansion. Changes to type, input type, binding ID or serializer version reset incompatible
-state with diagnostics. Default values preserve dirty edits; explicit `value`, `checked`, or
-`valueReset` changes override them. IME defers patches until composition ends.
+The built-in `apple-kit-1.0.0` supplies semantic SwiftUI-style names with bounded AppKit
+aliases: Button/NSButton, text/search/secure fields and editor, checkbox/radio/toggle,
+slider/stepper, segments/popup, progress, keyed lists/tables, toolbar/sidebar/window,
+sheet/popover, stacks/forms/group boxes/text, scrolling and disclosure. See the bounded
+[producer recipes](../Resources/CanvasSkill/references/kit.md). An AppKit alias is a recipe,
+not an Objective-C interpreter. Unknown components, props and styles refuse the whole render
+plan with diagnostics before any live DOM patch. Strings remain literal text; raw HTML,
+executable string handlers, arbitrary attributes/URLs and project JS are unavailable.
+
+Use explicit `macOS-15-v1` or `macOS-26-v1` profiles, mini/small/regular/large control sizes,
+light/dark/system appearance and a six-digit accent. The default profile remains macOS15;
+it never follows an OS update implicitly. Reduced-motion/transparency and active/inactive,
+disabled, selected, pressed and focus presentation are supported. The controls use normal
+keyboard paths; groups add arrow/Home/End selection and contained sheets/popovers dismiss
+locally with Escape. Native materials, titlebar services and Liquid Glass are approximations;
+macOS14 has not been measured.
+
+Compatible keyed controls retain dirty values, focus/caret, scroll, selection, and expansion.
+Helpers attach once and read current action/binding/serializer metadata after each patch.
+Changes to type, input type, binding ID, serializer version or capture privacy reset
+incompatible state with diagnostics. Default values preserve dirty edits; explicit `value`,
+`checked`, or `valueReset` changes override them. IME defers patches until composition ends.
+Rows, cells, segments and options remain individually authored keyed nodes. No opaque table
+array hides their identity. `action` IDs produce local events only; they grant no native or
+agent-delivery authority. Private values are omitted by default, and secure values are always
+excluded. Historical interaction-state integration remains Task5.
 
 The trusted shell owns the TS engine. Its preview is a stable sandboxed frame loaded only
 from bundled fixed code. Native messages/replies carry JSON strings, preserving exact Unicode
@@ -59,7 +76,9 @@ a Task11 measurement; this is not a performance claim.
 
 Production assets are reproducibly built by `scripts/build-canvas-production.sh` in both
 Debug and Release, with a SHA-256 allowlist and runtime MIT notices. Only
-`Resources/Canvas/production` ships. Task0 gallery, Vue comparison, fixtures, sources,
+`Resources/Canvas/production` ships. Puppertino CSS is imported only by preview.html; the
+trusted shell/history cascade stays separate. `third-party/Puppertino/provenance.json`
+pins the unmodified MIT CSS and license bytes. No Apple font or SF Symbol files ship. Task0 gallery, Vue comparison, fixtures, sources,
 node_modules, and Node itself do not ship as Canvas runtime assets. The existing
 `scripts/build-canvas.sh` continues to build the independent Task0 spike.
 
@@ -77,8 +96,8 @@ flightdeck run --on m3 --screen -- ./scripts/test-canvas-webkit.sh
 Browser regressions run headlessly in installed Chrome; the WebKit harness runs on the
 paired dedicated test Mac. It compiles the production native host files and never launches
 another Flight Deck app. Its private WebKit termination selector exists only in the test
-harness. Full control fidelity, checkpoints/history, delivery, and project adapters remain
-their approved later tasks.
+harness. The kit comparison evidence records geometry and raster coverage separately. Checkpoints/
+history, delivery, and project adapters remain their approved later tasks.
 
 The canonical skill is `Resources/CanvasSkill`, packaged separately from the unconditional
 `ClaudePlugin/skills` source. Release delivers it to the stable writable
@@ -109,3 +128,56 @@ probe established that the same loaded thread's next skill block reflects additi
 this is not a direct TUI end-to-end test. History can retain prior skill text, so native disable
 checks remain authoritative. Older independent stdio/TUI paths may need a new tab or a convenient
 terminal restart if discovery is missing; Flight Deck never kills sessions to refresh skills.
+
+## Immutable kit dependencies and exact bytes (Task5 integration)
+
+`production/kit-manifest.json` is both allowlisted and hash-verified natively. Its seven
+pinned byte resources cover CSS, catalog, both OS profiles, renderer implementation,
+engine implementation and shipped notices. `kit-lock.json` records the complete manifest;
+`kit-releases.json` locks each resource ID/version to its content. The build rejects byte
+changes under an existing version even with `--update-kit-lock`. A new version requires an
+explicit version bump and `--record-kit-release --update-kit-lock`; existing release entries
+must be retained. `ENGINE_VERSION` still identifies the unchanged semantic journal engine;
+the separate engine resource pins its exact executable implementation bytes.
+
+TS hooks in `src/kit/resources.ts`:
+
+- `createBundledKitReader(canvasId, lease, transport)` returns exact bytes through the
+  main-frame-only `bundledResource` bridge method. The native handler accepts only fixed
+  resource names and verifies their production-manifest hashes; it cannot read arbitrary
+  filesystem paths. The captured lease and native enablement still apply. CSP can remain
+  `connect-src 'none'` and the preview cannot access this method.
+- `captureKitResources(manifest, read)` validates versions/dependencies and returns
+  `{ manifest, dependencyHash, blobs: [{ pin, bytes }] }`. Use the reader for
+  `kit-manifest.json`, decode/parse that JSON, then pass it and the reader to capture.
+- `kitDependencyReferences(manifest, profileId)` returns existing `ResourceReference`-shaped
+  values for the selected profile plus shared implementation/style/catalog/notices.
+- `componentResource(manifest, type)` returns an existing `Resource`-shaped immutable
+  component dependency; aliases resolve to the same canonical resource. It depends on the
+  pinned catalog blob, so the catalog's bytes must also be retained.
+
+**Hashes are deliberately distinct.** `pin.resource.hash` is an FD-C14N-1 semantic dependency
+fingerprint; `pin.blobHash` is SHA-256 of the raw immutable bytes, as native blob storage
+requires. Store every returned `bytes` via `host.putBlob`; its returned hash must equal
+`pin.blobHash`. Never pass the semantic dependency hash as a native blob address. The
+manifest's aggregate dependencyHash is also semantic. Task5 owns checkpoint metadata,
+manifest serialization/blob storage, reuse/restore and missing-version read-only behavior;
+no Swift checkpoint or document reducer was added. Missing versions or corrupted resources
+are explicit errors, with no fallback to whatever CSS happens to be installed.
+
+## Kit reference evidence
+
+Build the standalone shareable gallery with `node Resources/Canvas/build-kit-gallery.mjs`
+after building production assets. Run `./scripts/test-canvas-kit.sh --headless` for safe
+current-OS offscreen references, or run that script with `--gui` through
+`flightdeck run --on m3 --screen` on the dedicated GUI host. Include the generated gallery
+with `--include build/canvas-kit/gallery`; fetch the appropriate `evidence-mac15/*` output.
+The fixture is outside app Sources and has no native message handler.
+
+Retained measurements, captures, timing and effect gaps are in
+[`Resources/Canvas/kit-evidence`](../Resources/Canvas/kit-evidence/README.md). Geometry compares
+native alignment rectangles, not raw AppKit frames; opaque backgrounds, local system fonts,
+sRGB and explicit 1x/2x pixel dimensions avoid treating translucent bezel alpha as text bounds.
+The ±1 logical pixel geometry target is scoped to the recorded controls/conditions, with
+Stepper width excluded because the web recipe includes its editable value. Raster captures
+and active/focus coverage are recorded independently; there is no universal accuracy score.
