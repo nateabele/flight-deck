@@ -10,7 +10,7 @@ import { pageFixture } from './fixtures/page.ts';
 // The shell sends the same preview messages whichever renderer is active; these are the isolated translations.
 async function rig(stateCapture = true) {
   const native = new FakeNativeAdapter(), committed = pageFixture(), picked: ElementSelection[] = [];
-  const adapter = new IsolatedWebAdapter(native, parseAdapterManifest(new TextEncoder().encode(JSON.stringify({ schemaVersion: 1, name: 'Orders', capabilities: { stateCapture } }))), 'bundle', () => committed);
+  const adapter = new IsolatedWebAdapter(native, parseAdapterManifest(new TextEncoder().encode(JSON.stringify({ schemaVersion: 1, name: 'Orders', capabilities: { stateCapture } }))), 'bundle', { hash: '0'.repeat(64), files: [] }, () => committed);
   await adapter.mount();
   const preview = new IsolatedPreview(adapter, s => picked.push(s), (() => 0) as never);
   return { native, adapter, preview, committed, picked };

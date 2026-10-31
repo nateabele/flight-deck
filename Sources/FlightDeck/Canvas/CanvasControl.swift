@@ -34,6 +34,9 @@ enum CanvasPreferences {
     private var stores: [String: CanvasStorage] = [:]
     /// Project ID to its folder, provided by the app. Without it, canvases have no project access.
     var projectRoot: ((UUID) -> URL?)?
+    /// Asks the user before project code runs. Production shows a native alert; tests inject a double. Without one,
+    /// the isolated adapter refuses with `adapter_consent_required`.
+    var adapterPrompter: CanvasAdapterPrompting?
     var runtimeFactory: ((CanvasStorageAuthority, CanvasStorage, @escaping () throws -> Void, @escaping () throws -> Void, @escaping () -> Void) throws -> CanvasEngineRuntime)?
     init(root: URL, resources: URL, enabled: @escaping () -> Bool, ownerProject: @escaping (UUID) -> UUID?) {
         self.lastEnablement = enabled()
@@ -134,7 +137,15 @@ enum CanvasPreferences {
                 view.bridge.projectAccess = self.projectAccess(registration: registration)
                 // The isolated project adapter: a separate web view, mounted only when the shell asks for a named
                 // build folder of THIS canvas's project. It stops with this runtime.
-                let adapters = CanvasProjectAdapterHost(makeAccess: { [weak self] dir in self?.projectAccess(registration: registration, prefix: dir, limits: .adapter) }, validate: validate)
+                let consent = CanvasAdapterConsentGate(canvasId: registration.canvasId, store: CanvasAdapterConsentFile(root: self.root), prompter: self.adapterPrompter,
+                    projectName: { [weak self] in self?.projectRoot?(registration.projectId)?.lastPathComponent ?? "this project" },
+                    context: { [weak self] in
+                        // Valid only while Canvas is on, this engine lease is current and the tab still lives in the project.
+                        try validate()
+                        guard let self, self.ownerProject(registration.sessionId) == registration.projectId else { throw CanvasControlError(code: "project_foreign", message: "The originating tab no longer belongs to this canvas's project.") }
+                        return "\(registration.canvasId)|\(registration.projectId)|\(registration.sessionId)|\(lease.generation)"
+                    })
+                let adapters = CanvasProjectAdapterHost(makeAccess: { [weak self] dir in self?.projectAccess(registration: registration, prefix: dir, limits: .adapter) }, validate: validate, consent: consent)
                 adapters.onViewChanged = { [weak view] adapter in view?.attachAdapter(adapter) }
                 view.bridge.adapterHost = adapters; view.onStop = { [weak adapters] in adapters?.dispose() }
                 if let delivery = self.deliveries[registration.canvasId] {

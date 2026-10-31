@@ -44,6 +44,8 @@
   var applied = null;
   async function handle(json) {
     var req = JSON.parse(json), p = req.payload || {};
+    // Hostile project code: a promise that never settles, for the kinds the test names.
+    if (window.__hang && window.__hang.indexOf(req.kind) >= 0) return new Promise(function () {});
     try {
       if (req.kind === 'mount') {
         document.documentElement.setAttribute('data-theme', provider.theme);
@@ -56,8 +58,9 @@
         return reply(req, 'state', { revision: p.revision, controls: controls });
       }
       if (req.kind === 'restore') {
-        p.snapshot.controls.forEach(function (c) { var i = root.querySelector('[data-fd-node="' + CSS.escape(c.nodeId) + '"]'); if (i) i.value = c.value; });
-        return reply(req, 'restored');
+        var restored = [];
+        p.snapshot.controls.forEach(function (c) { var i = root.querySelector('[data-fd-node="' + CSS.escape(c.nodeId) + '"]'); if (i) { i.value = c.value; restored.push(c.nodeId); } });
+        return reply(req, 'restored', { nodeIds: restored });
       }
       if (req.kind === 'dispose') { root.replaceChildren(); return reply(req, 'disposed'); }
       return reply(req, 'error', { message: 'unknown request ' + req.kind });

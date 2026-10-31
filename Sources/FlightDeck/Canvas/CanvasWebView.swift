@@ -10,6 +10,8 @@ import WebKit
     /// Called when this runtime stops, so anything it hosts (the adapter view) stops with it.
     var onStop: (() -> Void)?
     private weak var adapterView: WKWebView?
+    /// Where the shell said the preview area is; a replacement adapter view is placed there again.
+    private var adapterRect: CGRect?
     private var panel: CanvasWindow?
     private var navigation: CheckedContinuation<Void, Error>?
     private var timeout: Task<Void, Never>?
@@ -99,9 +101,10 @@ import WebKit
     /// its own process; the shell only reports where the preview area is.
     func attachAdapter(_ adapter: WKWebView?) {
         adapterView?.removeFromSuperview(); adapterView = adapter
-        if let adapter { view.addSubview(adapter) }
+        if let adapter { view.addSubview(adapter); if let adapterRect { placeAdapter(adapterRect) } }
     }
     func placeAdapter(_ rect: CGRect) {
+        adapterRect = rect
         guard let adapter = adapterView else { return }
         let bounds = view.bounds, clamped = rect.intersection(CGRect(origin: .zero, size: bounds.size))
         guard !clamped.isNull else { adapter.frame = .zero; return }

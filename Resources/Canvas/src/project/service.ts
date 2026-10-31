@@ -6,6 +6,7 @@ import { adapterResource, selectAdapter } from './adapter.ts';
 import { parseAdapterManifest } from './adapter-manifest.ts';
 import type { AdapterManifest } from './adapter-manifest.ts';
 import { hashBundle } from './bundle.ts';
+import type { PinnedBundle } from './isolated.ts';
 import type { AdapterId } from './adapter.ts';
 import { discoverProject } from './discover.ts';
 import type { ProjectReader } from './discover.ts';
@@ -33,7 +34,7 @@ const NOT_RUNNING = 'Project adapter selected earlier is not running. Select it 
 /** What the shell offers for running the project's own code: native mounts the separate view, the shell drives it. */
 export interface IsolatedHost {
   readonly available: boolean;
-  activate(buildDir: string, manifest: AdapterManifest): Promise<void>;
+  activate(buildDir: string, manifest: AdapterManifest, bundle: PinnedBundle): Promise<void>;
   deactivate(): Promise<void>;
 }
 type Options = { reader: ProjectReader; engine: Pick<CanvasEngine, 'submitMetadata' | 'diagnostics'>; host: Pick<CanvasHost, 'putBlob'>; canvasId: string; actorId: string; scopeId: () => string; installed?: ReadonlySet<AdapterId>; isolated?: IsolatedHost };
@@ -106,20 +107,20 @@ export class ProjectService {
         }
         const manifest = this.need(), pinned = manifestResource(manifest);
         const extras: { resource: Resource; blob: { hash: string; bytes: Uint8Array } }[] = [pinned];
-        let isolatedInfo: { adapterManifest: AdapterManifest; bundleHash: string; dir: string } | null = null;
+        let isolatedInfo: { adapterManifest: AdapterManifest; bundle: PinnedBundle; bundleHash: string; dir: string } | null = null;
         if (chosen.selection.adapter === 'isolated-web') {
           if (!buildDir) throw new CanvasError('build_dir_required', 'name the build output folder to run, for example {"buildDir":"dist"}; nothing is built or installed');
           if (!safeRelativeDir(buildDir)) throw new CanvasError('adapter_request', 'buildDir is a relative folder path without . or .. parts');
           const adapterManifest = parseAdapterManifest(await this.opts.reader.read(`${buildDir}/fd-adapter.json`));
           const bundle = await hashBundle(this.opts.reader, buildDir);
           extras.push(bundleResource(bundle));
-          isolatedInfo = { adapterManifest, bundleHash: bundle.hash, dir: buildDir };
+          isolatedInfo = { adapterManifest, bundle: { hash: bundle.hash, files: bundle.files }, bundleHash: bundle.hash, dir: buildDir };
         }
         const adapter = adapterResource(chosen.selection, manifest, extras.map(e => ref(e.resource)), isolatedInfo?.bundleHash);
         // Mount first: a build that fails to load records nothing. The choice is then recorded as resources, so a
         // checkpoint can pin the adapter, the manifest it was chosen against and the exact build output it ran.
         await this.leave();
-        if (isolatedInfo) { await this.opts.isolated!.activate(isolatedInfo.dir, isolatedInfo.adapterManifest); this.running = isolatedInfo.adapterManifest.name; }
+        if (isolatedInfo) { await this.opts.isolated!.activate(isolatedInfo.dir, isolatedInfo.adapterManifest, isolatedInfo.bundle); this.running = isolatedInfo.adapterManifest.name; }
         const meta = { actorId: this.opts.actorId, scopeId: this.opts.scopeId() };
         for (const { blob } of extras) await this.opts.host.putBlob(this.opts.canvasId, blob.bytes);
         for (const resource of [...extras.map(e => e.resource), adapter]) {

@@ -11,7 +11,7 @@ type Lines = { lines: string[] };
 // Node plays native code: it owns a second page (the "separate web view") that serves ONLY the project's build
 // output, with the same envelope checks native code makes. The shell reaches it only through exposed bridge calls.
 class AdapterHost {
-  page: Page | null = null; n = 0; instanceId = ''; nonce = ''; buildDir = ''; mounts = 0; regions: unknown[] = []; context: BrowserContext;
+  mountPayloads: any[] = []; page: Page | null = null; n = 0; instanceId = ''; nonce = ''; buildDir = ''; mounts = 0; regions: unknown[] = []; context: BrowserContext;
   constructor(context: BrowserContext) { this.context = context; }
   async spawn() {
     await this.page?.close().catch(() => {});
@@ -34,7 +34,7 @@ class AdapterHost {
     const refuse = (code: string, message: string) => ({ __error: code, message });
     if (method === 'adapterInfo') return this.page ? this.info() : { available: true };
     if (method === 'adapterCurrent') return this.page ? this.info() : refuse('adapter_unavailable', 'No adapter is mounted');
-    if (method === 'adapterMount') { this.buildDir = payload.buildDir; await this.spawn(); return this.info(); }
+    if (method === 'adapterMount') { this.mountPayloads.push(payload); this.buildDir = payload.buildDir; await this.spawn(); return this.info(); }
     if (method === 'adapterDispose') { await this.page?.close().catch(() => {}); this.page = null; return {}; }
     if (method === 'adapterRegion') { this.regions.push(payload); return {}; }
     if (method !== 'adapterCall' || !this.page) return refuse('adapter_request', 'unknown');
@@ -149,4 +149,69 @@ test('switching back to the built-in kit stops the adapter and the committed scr
   expect(back.refusal).toBeUndefined(); expect(host.page).toBeNull();
   expect(await page.locator('iframe').evaluate(e => getComputedStyle(e).visibility)).toBe('visible');
   await expect(page.frameLocator('iframe').locator('[data-node-id=save]')).toHaveText('Edited in adapter');
+});
+
+test('F1: the shell asks native code to mount exactly the pinned bundle: every file hash, bound to the recorded resource', async ({ page, context }) => {
+  const host = await boot(page, context);
+  await stream(page, [{ id: 'seed', ops: [{ op: 'add', to: 'root', ...kitScreen }] }]);
+  const chosen = await select(page, { confirm: true, buildDir: 'bundle' });
+  const payload = host.mountPayloads[0];
+  expect(payload.buildDir).toBe('bundle');
+  expect(payload.files.length).toBeGreaterThanOrEqual(5);
+  expect(payload.files.map((f: { path: string }) => f.path)).toContain('fixtures/orders.json');
+  expect(payload.files.every((f: { sha256: string; bytes: number }) => /^[0-9a-f]{64}$/.test(f.sha256) && f.bytes > 0)).toBe(true);
+  expect(chosen.refs.find((r: { resourceId: string }) => r.resourceId === 'project.bundle').version).toBe(`sha256:${payload.bundleHash.slice(0, 16)}`);
+});
+test('F2: when the adapter process is replaced the committed screen returns by itself, with no new command', async ({ page, context }) => {
+  const host = await boot(page, context);
+  await stream(page, [{ id: 'seed', ops: [{ op: 'add', to: 'root', ...screen }] }]);
+  await select(page, { confirm: true, buildDir: 'bundle' });
+  const seqBefore = await page.evaluate(() => JSON.parse((window as any).flightdeckCanvas.inspect()).lastSeq);
+  await host.spawn();                                              // native: new, empty instance after the process ended
+  await expect(host.page!.locator('[data-fd-node=save]')).toHaveText('Save', { timeout: 8000 });
+  await expect(host.page!.locator('[data-fd-node=orders] tr')).toHaveCount(2);
+  expect(await page.evaluate(() => JSON.parse((window as any).flightdeckCanvas.inspect()).lastSeq)).toBe(seqBefore);
+  await expect(page.locator('#status')).not.toContainText('Recovering');
+});
+async function restoreScenario(page: Page, context: BrowserContext, policy: 'restore-captured' | 'preserve-compatible') {
+  const host = await boot(page, context);
+  const form = { id: 'screen', type: 'VStack', kids: [{ id: 'name', type: 'TextField', props: { placeholder: 'Customer', captureValue: true } }, { id: 'save', type: 'Button', props: { title: 'Save' } }] };
+  await stream(page, [{ id: 'seed', ops: [{ op: 'add', to: 'root', ...form }] }]);
+  await select(page, { confirm: true, buildDir: 'bundle' });
+  const field = host.page!.locator('[data-fd-node=name]');
+  await field.fill('A');
+  const revision = await page.evaluate(() => JSON.parse((window as any).flightdeckCanvas.inspect()).state.revision);
+  expect((await apply(page, { kind: 'checkpoint.create', eventId: 'cp', actorId: 'a', checkpointId: 'C1', scopeId: 'screen', expectedRevision: revision, label: 'C1', parentCheckpointId: null, capture: 'supported' })).refusal).toBeUndefined();
+  await field.fill('B');
+  await stream(page, [{ id: 'later', ops: [{ op: 'set', id: 'save', props: { title: 'Later' } }] }]);
+  const scope = await apply(page, { kind: 'scope.inspect', scopeId: 'screen' });
+  const request = { eventId: 'restore', actorId: 'a', checkpointId: 'C1', scopeId: 'screen', expectedRevision: scope.revision, expectedScopeHash: scope.scopeHash, statePolicy: policy, insertion: null };
+  const preview = await apply(page, { kind: 'restore.preview', request });
+  expect(preview.plan.conflicts).toEqual([]);
+  const done = await apply(page, { kind: 'restore.apply', request, planHash: preview.plan.planHash });
+  expect(done.refusal).toBeUndefined();
+  return { host, value: () => host.page!.locator('[data-fd-node=name]').inputValue(), done };
+}
+test('F5: restore-captured through the real restore pipeline puts the captured value back in the adapter', async ({ page, context }) => {
+  const { value } = await restoreScenario(page, context, 'restore-captured');
+  await expect.poll(value).toBe('A');
+});
+test('F5: preserve-compatible keeps the value the user has now', async ({ page, context }) => {
+  const { value } = await restoreScenario(page, context, 'preserve-compatible');
+  expect(await value()).toBe('B');
+});
+test('F6: Send comments after an isolated render freezes the revision the adapter actually rendered', async ({ page, context }) => {
+  const host = await boot(page, context);
+  await stream(page, [{ id: 'seed', ops: [{ op: 'add', to: 'root', ...kitScreen }] }]);
+  await select(page, { confirm: true, buildDir: 'bundle' });
+  await stream(page, [{ id: 'more', ops: [{ op: 'add', to: 'screen', id: 'extra', type: 'Text', props: { text: 'Added in the adapter' } }] }]);
+  await expect(host.page!.locator('[data-fd-node=extra]')).toHaveText('Added in the adapter');
+  const revision = await page.evaluate(() => JSON.parse((window as any).flightdeckCanvas.inspect()).state.revision);
+  const comment = await apply(page, { kind: 'annotation.create', eventId: 'c1', actorId: 'canvas-user', threadId: 't1', nodeId: 'extra', subjectRevision: revision, text: 'Looks right', cropHash: null });
+  expect(comment.refusal).toBeUndefined();
+  await page.locator('#annotations button', { hasText: 'Send comments' }).click();
+  await expect.poll(() => page.evaluate(() => JSON.parse((window as any).flightdeckCanvas.inspect()).feedback.length)).toBe(1);
+  const contextHash = await page.evaluate(() => JSON.parse((window as any).flightdeckCanvas.inspect()).feedback[0].contextHash);
+  const context1 = JSON.parse(await page.evaluate(h => new TextDecoder().decode((window as any).testHost.blobs.get(h)), contextHash));
+  expect(context1.subjectRevision).toBe(revision);
 });

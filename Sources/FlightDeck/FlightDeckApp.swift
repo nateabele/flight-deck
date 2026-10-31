@@ -309,6 +309,7 @@ struct FlightDeckApp: App {
             enabled: { !isResettingState && CanvasPreferences.isEnabled() },
             ownerProject: { [weak store] session in store?.repos.first(where: { $0.sessions.contains(where: { $0.id == session }) })?.id })
         canvas.projectRoot = { [weak store] id in store?.repos.first(where: { $0.id == id })?.url }
+        canvas.adapterPrompter = CanvasAdapterAlertPrompter()
         if !isResettingState {
             canvas.setPreference = { value in
                 UserDefaults.standard.set(value, forKey: CanvasPreferences.enabledKey)

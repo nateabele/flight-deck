@@ -94,7 +94,7 @@ test('host messages are data-only, bound to the instance and nonce, numbered and
 const manifestOf = (stateCapture: boolean) => parseAdapterManifest(new TextEncoder().encode(JSON.stringify({ schemaVersion: 1, name: 'Orders', capabilities: { stateCapture, perControlHistory: false } })));
 async function isolated(stateCapture = true) {
   const native = new FakeNativeAdapter(), committed = pageFixture();
-  const adapter = new IsolatedWebAdapter(native, manifestOf(stateCapture), 'bundle', () => committed);
+  const adapter = new IsolatedWebAdapter(native, manifestOf(stateCapture), 'bundle', { hash: '0'.repeat(64), files: [] }, () => committed);
   return { native, adapter, committed };
 }
 test('the isolated adapter implements the full adapter interface through validated, numbered envelopes', async () => {
@@ -236,4 +236,60 @@ test('capture keeps the engine\'s privacy rules: only opted-in, supported contro
   assert.deepEqual((await adapter.captureState(state.revision, 'main')).controls, [], 'outside the scope');
   native.tamper = r => ({ ...r, revision: 'other' });
   await assert.rejects(adapter.captureState(state.revision, 'page'), (e: { code?: string }) => e.code === 'adapter_reply');
+});
+
+// Fix round 2.
+const raceWithin = <T>(work: Promise<T>, ms: number) => Promise.race([work, new Promise<'timed out'>(resolve => setTimeout(() => resolve('timed out'), ms))]);
+test('F4: disposing an adapter whose page never answers is bounded and still tears the view down', async () => {
+  const { native, adapter } = await isolated();
+  await adapter.mount(); await adapter.apply(pageFixture());
+  native.hang.add('dispose');
+  const outcome = await raceWithin(adapter.dispose(), 4000);
+  assert.notEqual(outcome, 'timed out', 'dispose waited for project cleanup that never finishes');
+  assert.equal(native.disposeCalls, 1, 'native teardown did not depend on the project');
+  assert.equal(native.disposed, true);
+});
+const presentation = (interaction: unknown, scopeId = 'page', statePolicy = 'restore-captured') => ({ scopeId, statePolicy, interaction });
+test('F5: a restore-captured render hands the captured values to the adapter and reports only what it restored', async () => {
+  const { native, adapter } = await isolated();
+  native.restoreReportsIds = true;
+  const state = pageFixture(); state.nodes.search.props = { captureValue: true };
+  await adapter.mount();
+  const captured = { schemaVersion: 1 as const, revision: 'older', controls: [{ nodeId: 'search', identity: captureIdentity(state.nodes.search), serializerVersion: 1 as const, value: 'captured A' }] };
+  const result = await adapter.apply(state, presentation(captured));
+  assert.equal(native.restores.length, 1, 'restoreState was never called for a restore-captured transition');
+  assert.deepEqual(native.restores[0].controls.map(c => c.nodeId), ['search']);
+  assert.deepEqual(result.resets, []);
+  // The preserve-compatible policy keeps current values: nothing is restored.
+  const again = await adapter.apply({ ...state, revision: 'r2' }, presentation(captured, 'page', 'preserve-compatible'));
+  assert.equal(native.restores.length, 1); assert.deepEqual(again.resets, []);
+});
+test('F5: incompatible, deleted and out-of-scope captured controls are reported as resets, and an adapter that restored less is not believed', async () => {
+  const { native, adapter } = await isolated();
+  native.restoreReportsIds = true;
+  const state = pageFixture(); state.nodes.search.props = { captureValue: true };
+  await adapter.mount();
+  const good = { nodeId: 'search', identity: captureIdentity(state.nodes.search), serializerVersion: 1 as const, value: 'A' };
+  const captured = { schemaVersion: 1 as const, revision: 'older', controls: [good,
+    { ...good, nodeId: 'gone', identity: 'whatever' }, { nodeId: 'main', identity: 'x', serializerVersion: 1 as const, value: 'y' }] };
+  const result = await adapter.apply(state, presentation(captured, 'sidebar'));
+  assert.deepEqual(native.restores[0].controls.map(c => c.nodeId), ['search'], 'only compatible controls in scope are sent');
+  assert.deepEqual(result.resets.map(r => r.nodeId).sort(), ['gone', 'main']);
+  native.restores.length = 0;
+  const wrongIdentity = { ...captured, controls: [{ ...good, identity: 'changed identity' }] };
+  assert.deepEqual((await adapter.apply({ ...state, revision: 'r3' }, presentation(wrongIdentity, 'sidebar'))).resets.map(r => r.reason.includes('incompatible')), [true]);
+  assert.equal(native.restores.length, 0);
+  // The adapter claims to restore nothing: the shell does not acknowledge a value that is still wrong.
+  const real = native.call.bind(native);
+  native.call = async envelope => { const out = JSON.parse(await real(envelope)); if (out.kind === 'restored') out.nodeIds = []; return JSON.stringify(out); };
+  const partial = await adapter.apply({ ...state, revision: 'r4' }, presentation(captured, 'sidebar'));
+  assert.ok(partial.resets.some(r => r.nodeId === 'search' && /did not restore/.test(r.reason)), JSON.stringify(partial.resets));
+});
+test('F5: an adapter without state capture reports every captured control as not restored instead of pretending', async () => {
+  const { adapter } = await isolated(false);
+  const state = pageFixture(); state.nodes.search.props = { captureValue: true };
+  await adapter.mount();
+  const captured = { schemaVersion: 1 as const, revision: 'older', controls: [{ nodeId: 'search', identity: captureIdentity(state.nodes.search), serializerVersion: 1 as const, value: 'A' }] };
+  const result = await adapter.apply(state, presentation(captured));
+  assert.deepEqual(result.resets.map(r => [r.nodeId, /does not restore/.test(r.reason)]), [['search', true]]);
 });

@@ -67,7 +67,12 @@ frame.addEventListener('load', () => frame.contentWindow!.postMessage({ channel:
 frame.src = 'preview.html';
 async function previewCall(message: Record<string, unknown>) {
   // While an isolated project adapter is selected, the preview is its separate view, not this frame.
-  if (isolatedPreview) return isolatedPreview.call(message);
+  if (isolatedPreview) {
+    const result = await isolatedPreview.call(message);
+    // What the adapter confirmed it rendered, validated like any reply, is the revision the user is looking at.
+    if (['render', 'render-updates', 'revision'].includes(String(message.kind)) && !(result as { error?: string })?.error && typeof (result as { revision?: unknown })?.revision === 'string') renderedRevision = (result as { revision: string }).revision;
+    return result;
+  }
   await loaded;
   const id = ++request;
   const result = await new Promise<unknown>(resolve => {
@@ -110,13 +115,14 @@ const transport: NativeTransport = async message => {
   return value;
 };
 let regionObserver: ResizeObserver | undefined;
+let stopWatching: (() => void) | undefined;
 // Native owns the adapter's view, instance IDs and nonces. Replies are validated by IsolatedWebAdapter, never trusted here.
 function adapterApi(canvasId: string, lease: EngineLease): NativeAdapterApi {
   const call = (method: string, payload: unknown) => transport({ transportVersion: 1, canvasId, lease: { ...lease }, method, payload }) as Promise<Record<string, unknown>>;
   return {
     async available() { try { return (await call('adapterInfo', null)).available === true; } catch { return false; } },
     async current() { const r = await call('adapterCurrent', null); return { instanceId: String(r.instanceId), nonce: String(r.nonce) }; },
-    async mount(buildDir) { const r = await call('adapterMount', { buildDir }); return { instanceId: String(r.instanceId), nonce: String(r.nonce) }; },
+    async mount(buildDir, bundle) { const r = await call('adapterMount', { buildDir, bundleHash: bundle.hash, files: bundle.files }); return { instanceId: String(r.instanceId), nonce: String(r.nonce) }; },
     async call(envelope) { const r = await call('adapterCall', envelope); if (typeof r !== 'string') throw new Error('adapter reply is not text'); return r; },
     async dispose() { await call('adapterDispose', null); },
     async region(rect) { await call('adapterRegion', rect); },
@@ -154,17 +160,28 @@ const api = {
       const offered = await nativeAdapter.available();
       // Native code mounts a separate, unprivileged web view; the shell only drives it and never loads project code itself.
       const isolatedHost: IsolatedHost = { available: offered,
-        async activate(buildDir, manifest) {
-          const adapter = new IsolatedWebAdapter(nativeAdapter, manifest, buildDir, () => engine!.state);
-          try { await adapter.mount(); await adapter.apply(engine!.state); } catch (error) { await nativeAdapter.dispose().catch(() => {}); throw error; }
-          isolatedPreview?.stop();
+        async activate(buildDir, manifest, bundle) {
+          const adapter = new IsolatedWebAdapter(nativeAdapter, manifest, buildDir, bundle, () => engine!.state);
+          // A mount native code refused (for example while the user has not allowed it yet) holds nothing: tearing down would also drop the open consent prompt.
+          try { await adapter.mount(); await adapter.apply(engine!.state); } catch (error) { if (adapter.mounted) await nativeAdapter.dispose().catch(() => {}); throw error; }
+          isolatedPreview?.stop(); stopWatching?.();
           isolatedPreview = new IsolatedPreview(adapter, selection => { historyPanel?.selection(selection); annotationPanel?.selection(selection); annotationPanel?.geometry(selection); });
+          renderedRevision = adapter.appliedRevision;
           frame.style.visibility = 'hidden';
           const place = () => { const r = frame.getBoundingClientRect(); void nativeAdapter.region({ x: r.x, y: r.y, width: r.width, height: r.height }).catch(() => {}); };
           regionObserver?.disconnect(); regionObserver = new ResizeObserver(place); regionObserver.observe(frame); window.addEventListener('resize', place); place();
+          // A replaced web process comes back to the committed screen by itself: native code mounts the new
+          // instance of the pinned build, and this brings it to the committed revision with no new command.
+          adapter.onRecovery = (state, detail) => {
+            if (state === 'recovering') status.textContent = 'Project adapter restarted. Restoring the committed screen…';
+            else if (state === 'failed') status.textContent = `Project adapter unavailable: ${detail ?? 'recovery failed'}`;
+            else { renderedRevision = adapter.appliedRevision; status.textContent = `Committed ${engine!.lastSeq} · ${project?.statusNote ?? ''}`; }
+          };
+          const timer = setInterval(() => { if (!busy) void adapter.reconnect().catch(() => {}); }, 1000);
+          stopWatching = () => clearInterval(timer);
         },
         async deactivate() {
-          const preview = isolatedPreview; isolatedPreview = undefined; preview?.stop();
+          const preview = isolatedPreview; isolatedPreview = undefined; preview?.stop(); stopWatching?.(); stopWatching = undefined;
           regionObserver?.disconnect(); regionObserver = undefined; frame.style.visibility = '';
           await nativeAdapter.dispose().catch(() => {});
           await render().catch(() => {});

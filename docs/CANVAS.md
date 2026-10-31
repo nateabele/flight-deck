@@ -500,17 +500,64 @@ canvas's own project that holds `fd-adapter.json`. Nothing is built or installed
 mounts anything. `fd-adapter.json` (`schemaVersion` 1, `name`, `entry`, up to 32 `fixtures`, `capabilities`) says
 what the bundle is and which network responses it may see. TypeScript hashes every file of the folder (at most
 150 files and 64 MiB; a symbolic link refuses the selection) and records the bundle with the manifest and the
-adapter as resources, so a checkpoint pins exactly what ran.
+adapter as resources. Native code receives that list (path, SHA-256, size per file) with the bundle hash, recomputes
+the hash itself, and pins the build to it, so the build that runs is the build that was selected (see "Pinned bundle").
+
+### The user decides first
+
+`confirm: true` from an agent only names what the agent wants. Project code runs only after the user allows it in a
+native Flight Deck prompt that names the project, the build folder and the pinned bundle hash (Allow or Cancel;
+Cancel is the default button).
+
+1. The first selection of a bundle in a canvas answers `adapter_consent_required`: Flight Deck is asking the user.
+   Nothing of the project has loaded, not even the entry page. Tell the user to answer the prompt, then select again.
+2. After Allow, the next selection mounts. The decision is remembered durably (`adapter-consent.json` inside the
+   canvas's own folder, hashes only), for this canvas and this bundle hash, not for a path. A rebuilt or changed
+   bundle has a new hash and asks again; the earlier hash stays allowed.
+3. After Cancel the selection answers `adapter_consent_denied` and nothing runs. Cancel is not a ban: selecting the
+   same bundle again asks again.
+4. A prompt nobody answers expires (5 minutes) and leaves the build unrun. A prompt answered after Canvas was disabled,
+   the canvas was disposed, the engine lease was revoked or replaced, or the project or originating tab changed is
+   discarded: it starts nothing and records nothing.
+5. A build of Flight Deck that cannot ask refuses with `adapter_consent_required`. A crash remount never asks: it
+   needs the recorded decision for the same pinned hash.
+
+The injected-prompter tests (`CanvasAdapterConsentTests`, the WebKit `--adapter-cases` consent cases) prove this policy.
+They are not evidence about the real dialog, which is on the GUI checklist below.
+
+### Pinned bundle
+
+At selection every file is hashed. Native serves only pinned files whose bytes still match; a file that is not in the
+pin (new, or a symbolic link) is refused with `adapter_bundle_unpinned` (HTTP 403), and one whose bytes changed or that
+disappeared with `adapter_bundle_changed`. Every pinned file is verified before a mount or remount loads anything. A
+rebuild of the project folder therefore does not change what runs: select the build again to run the new one, which
+also asks the user again because its hash is new.
+
+### GUI checklist: the real consent prompt
+
+Agents cannot click a native alert, so this is the maintainer's check on a real Flight Deck window:
+
+- Select `isolated-web` for a build on a canvas: the alert names the project, the build folder and the bundle hash;
+  the canvas keeps showing the built-in kit and the build has not run (no adapter view).
+- Cancel: the selection reports `adapter_consent_denied` and nothing runs; selecting again shows the alert again.
+- Allow, then select again: the adapter mounts and shows the project's components. Quit and relaunch, select the same
+  build: no alert.
+- Rebuild the project (different bytes) and select the new build: the alert returns with a different hash.
+- Leave the alert unanswered while disabling Canvas or closing the canvas, then answer Allow: nothing mounts and the
+  next selection asks again.
+- Return is Cancel (Cancel is the default button).
 
 What native code builds (`CanvasProjectAdapter.swift`):
 
 - A SEPARATE `WKWebView` with its own non-persistent website data store, its own web process and an empty
   user content controller: no script message handler, no user script, no bridge, no local-control token, no
-  control socket. `window.webkit` does not exist in it. Its view is placed over the shell's preview area; the
-  shell only reports where that area is.
-- It loads only from `fdproject://app/`. The scheme handler reads the build folder through
+  control socket. `window.webkit` does not exist in it. A non-persistent store keeps website data off disk and apart
+  from the shell's; it does not prove that every transient storage API (in-memory cookies, local storage for the page's
+  lifetime, caches) is disabled, and none of them is blocked on purpose. Its view is placed over the shell's preview
+  area; the shell only reports where that area is.
+- It loads only from `fdproject://app/`. The scheme handler reads the pinned files of the build folder through
   `CanvasProjectAccess` (same no-follow walk, secret-name refusal, size and count caps, read-only; 8 MiB per
-  file, 4096 reads and 128 MiB per mount). Only GET and HEAD are served. A path the build does not contain is a 404.
+  file, 4096 reads and 128 MiB per mount). Only GET and HEAD are served. A path outside the pin is refused (403).
 - Network is denied three ways: every response carries a content security policy (`default-src 'none'`,
   `connect-src 'self' fdproject:`, no frames, objects or forms), a content rule list blocks http(s),
   websockets and ftp, and the navigation delegate cancels everything outside the scheme (file:, http(s):,
@@ -525,9 +572,19 @@ What native code builds (`CanvasProjectAdapter.swift`):
 - Element mapping: rendered elements carry `data-fd-node`. Resolve, pick and highlight run in an isolated content
   world, so page-world prototypes cannot change them. While picking, the user's click in the adapter view is held
   for the shell and never reaches the page. Comments and history use the same selection path as the built-in preview.
-- Recovery: when the adapter's web process ends, native code mounts a NEW instance of the same build and the shell
-  mounts it at the committed revision before anything else. The shell engine, the journal and its lease are never
+- Recovery: when the adapter's web process ends, native code mounts a NEW instance of the same pinned build
+  (needing the recorded consent for that hash, never asking again). The shell then re-mounts the committed revision
+  by itself (a one-second watch while it is idle), restores the region and the pick mode, and shows "adapter
+  recovering", "adapter recovered" or "adapter failed" as it is. The engine, the journal and its lease are never
   involved, and a report or request from the old instance is ignored.
+- Races and time: every mount carries a generation. Each await re-checks it, a pending view is torn down when it is
+  superseded, disposed or loses its lease, and a stale mount can neither replace a newer instance nor publish after
+  disposal. A request that the page never answers times out on its own timer, so the timeout does not depend on
+  WebKit settling its promise, and dispose is bounded (1.5 s) even if the page hangs.
+- Presentations: `restore-captured` really calls the adapter's `restore`, and the shell acknowledges only the nodes
+  the adapter reports as restored; a node it did not restore is reset and said so, and an adapter without
+  `stateCapture` resets with "adapter does not restore captured state". Every render the adapter acknowledges updates
+  the shell's rendered revision, so Send comments without a selection freezes the revision that is on screen.
 
 The project contract is one function, `window.flightdeckAdapter.handle(requestJSON)`, returning a promise of the
 reply JSON (see `Resources/Canvas/test/fixtures/adapter-project/bundle/adapter.js`). The adapter renders the document's
@@ -541,7 +598,8 @@ policy, so the build must use script files. There is no history comparison view 
 state for this adapter. Capture and restore work only if the manifest declares `stateCapture`, and the engine still
 decides which controls may be captured. The adapter view's placement over the shell was checked in a windowless
 offscreen view; it has not been looked at in a visible window. There is no per-control history. A project whose
-build needs a dev server, a service worker, cookies or storage is out of scope: storage does not persist. The
+build needs a dev server, a service worker, cookies or storage is out of scope: the website data store is
+non-persistent, and the transient APIs are not otherwise disabled. The
 bundled WebKit tests ran on macOS 15.7.2 only. The earlier named-content-world probe was not adopted, because the DOM is shared.
 
 ## Managed HTML
@@ -599,17 +657,17 @@ compare rendered appearance or a live model.
 
 
 Current Task9 assets: `apple-kit-1.3.0` (the catalog gained `ManagedHTML`, and the kit CSS its frame rule),
-`canvas-renderer-2.5.1` and `canvas-engine-1+project-1.1.0` (stream sessions and intent binding, project
-queries, the isolated adapter's shell side, and the engine's `head`, `committedEvent` and `diagnostics`
-getters). `macOS-15-v2` and `macOS-26-v2` are unchanged. Seven ledger entries were appended in all (70) and every
-earlier entry is untouched, so a checkpoint that pinned `apple-kit-1.2.0`, renderer 2.4.x or engine
-`feedback-1.0.x` still finds its exact bytes. These checks are not new native kit fidelity captures or Task11
-latency measurements.
+`canvas-renderer-2.5.2` and `canvas-engine-1+project-1.2.0` (stream sessions and intent binding, project
+queries, the isolated adapter's shell side with pinned-bundle mounting, automatic recovery and bounded timeouts, and the
+engine's `head`, `committedEvent` and `diagnostics` getters). `macOS-15-v2` and `macOS-26-v2` are unchanged. Nine ledger
+entries were appended in all (72) and every earlier entry is untouched, so a checkpoint that pinned `apple-kit-1.2.0`,
+renderer 2.4.x or engine `feedback-1.0.x` still finds its exact bytes. These checks are not new native kit fidelity
+captures or Task11 latency measurements.
 
 Serialize app/Xcode builds with Node and Playwright checks: the native Canvas asset phase runs
 npm ci and replaces node_modules. Compile the standalone windowless WK harness after assets
 are final, then run each targeted process separately. Native unit class names include
 CanvasCoordinatorTests, CanvasBridgeTests, CanvasControlTests, CanvasCLITests, CanvasStorageTests,
 CanvasDeliveryTests, CanvasDeliveryCodexTests, CanvasSkillTests, CanvasSkillLifecycleTests,
-CanvasProjectAccessTests and CanvasProjectAdapterTests.
+CanvasProjectAccessTests, CanvasProjectAdapterTests and CanvasAdapterConsentTests.
 New XCTest declarations keep @MainActor on its own line so the source-based runner discovers them.

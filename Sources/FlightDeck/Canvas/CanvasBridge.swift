@@ -86,7 +86,8 @@ import WebKit
         case "adapterCurrent": return infoJSON(try await host.currentInfo())
         case "adapterMount":
             guard let dir = payload["buildDir"]?.text, dir.utf8.count <= 1024 else { throw CanvasControlError(code: "adapter_request", message: "adapterMount needs a buildDir.") }
-            return infoJSON(try await host.mount(buildDir: dir))
+            let pin = try CanvasAdapterPin.parse(hash: payload["bundleHash"]?.text, files: payload["files"])
+            return infoJSON(try await host.mount(buildDir: dir, pin: pin))
         case "adapterCall":
             guard let envelope = payload.text else { throw CanvasControlError(code: "adapter_request", message: "adapterCall needs an envelope string.") }
             return CanvasJSON.string(try await host.call(envelope)).json
@@ -94,7 +95,8 @@ import WebKit
         case "adapterRegion":
             guard case .number(let x)? = payload["x"], case .number(let y)? = payload["y"], case .number(let w)? = payload["width"], case .number(let h)? = payload["height"],
                   [x, y, w, h].allSatisfy({ $0.isFinite && abs($0) < 100_000 }), w >= 0, h >= 0 else { throw CanvasControlError(code: "adapter_request", message: "adapterRegion needs a finite rectangle.") }
-            adapterRegion?(CGRect(x: x, y: y, width: w, height: h)); return CanvasJSON.object([]).json
+            let rect = CGRect(x: x, y: y, width: w, height: h)
+            host.region(rect); adapterRegion?(rect); return CanvasJSON.object([]).json
         default: throw CanvasControlError(code: "adapter_request", message: "Unknown adapter method.")
         }
     }

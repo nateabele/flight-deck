@@ -53,10 +53,47 @@ struct CanvasAdapterReply: Equatable { let status: Int; let headers: [String: St
 /// (fixture) responses.
 let canvasAdapterPolicy = "default-src 'none'; script-src 'self' fdproject:; style-src 'self' fdproject: 'unsafe-inline'; img-src 'self' fdproject: data: blob:; font-src 'self' fdproject: data:; media-src 'self' fdproject:; connect-src 'self' fdproject:; worker-src 'self' fdproject: blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
 
+/// The selected build, pinned: every file's SHA-256 and size as TypeScript recorded them at selection. Only
+/// these files are ever served, and only while their bytes still match, so the build that runs is the build
+/// that was selected, on first load and on every remount. A rebuilt, edited or added file is refused.
+struct CanvasAdapterPin: Equatable {
+    struct File: Equatable { let sha256: String; let bytes: Int }
+    static let maxFiles = 400
+    let hash: String
+    let files: [String: File]
+    static func parse(hash: String?, files list: CanvasJSON?) throws -> CanvasAdapterPin {
+        func bad(_ why: String) -> CanvasControlError { CanvasControlError(code: "adapter_request", message: "Adapter pin: " + why) }
+        guard let hash, CanvasBlobStore.validHash(hash), let items = list?.list, !items.isEmpty, items.count <= maxFiles else { throw bad("a bundle hash and at most \(maxFiles) files are required") }
+        var files: [String: File] = [:], canonical: [CanvasJSON] = []
+        for item in items {
+            guard let path = item["path"]?.text, !path.isEmpty, path.utf8.count <= 256, !path.hasPrefix("/"), !path.contains("\\"), !path.utf8.contains(0),
+                  path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+                  let sha = item["sha256"]?.text, CanvasBlobStore.validHash(sha), let bytes = item["bytes"]?.integer, bytes <= 8 << 20, files[path] == nil else { throw bad("each file needs a unique relative path, sha256 and size") }
+            files[path] = File(sha256: sha, bytes: Int(bytes))
+            canonical.append(.object([("path", .string(path)), ("sha256", .string(sha)), ("bytes", .number(Double(bytes)))]))
+        }
+        guard files["fd-adapter.json"] != nil else { throw bad("the adapter manifest must be pinned") }
+        guard CanvasJSON.array(canonical).hash == hash else { throw bad("the file list does not match its bundle hash") }
+        return CanvasAdapterPin(hash: hash, files: files)
+    }
+    /// Reads a pinned file and refuses it unless it still has the pinned size and bytes.
+    @MainActor func read(_ path: String, from access: CanvasProjectAccess) throws -> Data {
+        func changed(_ why: String) -> CanvasControlError { CanvasControlError(code: "adapter_bundle_changed", message: "\(path) \(why) since this build was selected; select it again.") }
+        guard let pinned = files[path] else { throw CanvasControlError(code: "adapter_bundle_unpinned", message: "\(path) is not part of the selected build.") }
+        let bytes: Data
+        do { bytes = try access.read(path) } catch let error as CanvasControlError where error.code == "project_not_found" { throw changed("is gone") }
+        guard bytes.count == pinned.bytes, CanvasBlobStore.hash(bytes) == pinned.sha256 else { throw changed("changed") }
+        return bytes
+    }
+    /// Every pinned file, before anything runs. A differing build never mounts under an old selection.
+    @MainActor func verifyAll(with access: CanvasProjectAccess) throws { for path in files.keys.sorted() { _ = try read(path, from: access) } }
+}
+
 @MainActor final class CanvasProjectSchemeHandler: NSObject, WKURLSchemeHandler {
     let access: CanvasProjectAccess
     let manifest: CanvasAdapterNativeManifest
-    init(access: CanvasProjectAccess, manifest: CanvasAdapterNativeManifest) { self.access = access; self.manifest = manifest }
+    let pin: CanvasAdapterPin
+    init(access: CanvasProjectAccess, manifest: CanvasAdapterNativeManifest, pin: CanvasAdapterPin) { self.access = access; self.manifest = manifest; self.pin = pin }
     static func mime(_ path: String) -> String {
         switch (path as NSString).pathExtension.lowercased() {
         case "html", "htm": return "text/html; charset=utf-8"
@@ -89,7 +126,10 @@ let canvasAdapterPolicy = "default-src 'none'; script-src 'self' fdproject:; sty
     /// The whole policy in one pure function: method, scheme and host, then declared fixtures, then confined
     /// build files. A request the manifest does not declare and the build does not contain is a 404, never a
     /// network fetch.
+    /// Counts requests the handler has answered, so tests can prove that nothing loaded before consent.
+    static var served = 0
     func reply(method: String, url: URL) -> CanvasAdapterReply {
+        Self.served += 1
         guard method == "GET" || method == "HEAD" else { return Self.failure(405, "method") }
         guard url.scheme == canvasAdapterScheme, url.host == "app", url.port == nil, url.user == nil, url.password == nil else { return Self.failure(400, "origin") }
         let path = url.path.isEmpty ? "/" : url.path
@@ -97,11 +137,12 @@ let canvasAdapterPolicy = "default-src 'none'; script-src 'self' fdproject:; sty
             let (file, type, status): (String, String, Int)
             if let fixture = manifest.fixtures.first(where: { $0.path == path }) { (file, type, status) = (fixture.file, fixture.contentType, fixture.status) }
             else { let name = path == "/" ? manifest.entry : String(path.dropFirst()); (file, type, status) = (name, Self.mime(name), 200) }
-            let bytes = try access.read(file)
+            let bytes = try pin.read(file, from: access)
             return CanvasAdapterReply(status: status, headers: Self.headers(type, count: bytes.count), body: method == "HEAD" ? Data() : bytes)
         } catch let error as CanvasControlError {
             switch error.code {
             case "project_not_found", "project_not_regular": return Self.failure(404, error.code)
+            case "adapter_bundle_unpinned", "adapter_bundle_changed": return Self.failure(403, error.code)
             case "project_too_large": return Self.failure(413, error.code)
             case "project_limit": return Self.failure(503, error.code)
             case "canvas_disabled", "project_foreign", "project_unavailable": return Self.failure(503, error.code)
@@ -138,6 +179,7 @@ final class CanvasAdapterWebView: WKWebView {
     static let hostKinds: Set<String> = ["resolve", "pick", "highlight", "pickmode", "takepick"]
     let id = UUID().uuidString.lowercased(), nonce = UUID().uuidString.lowercased()
     let buildDir: String
+    let pin: CanvasAdapterPin
     let view: CanvasAdapterWebView
     var onTerminate: ((String) -> Void)?
     private var navigation: CheckedContinuation<Void, Error>?
@@ -159,16 +201,16 @@ final class CanvasAdapterWebView: WKWebView {
         }
         blockList = list; return list
     }
-    init(buildDir: String, access: CanvasProjectAccess, manifest: CanvasAdapterNativeManifest, frame: NSRect) async throws {
-        self.buildDir = buildDir
+    init(buildDir: String, pin: CanvasAdapterPin, access: CanvasProjectAccess, manifest: CanvasAdapterNativeManifest, frame: NSRect) async throws {
+        self.buildDir = buildDir; self.pin = pin
         let config = WKWebViewConfiguration()
-        // Own data store (nothing persists, nothing is shared with the shell), own web process, and an EMPTY
+        // Own non-persistent data store (not shared with the shell; this does not prove every transient storage API is off), own web process, and an EMPTY
         // user content controller: no message handlers, no scripts, only the network block list.
         config.websiteDataStore = .nonPersistent()
         config.userContentController = WKUserContentController()
         config.userContentController.add(try await Self.networkBlockList())
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
-        config.setURLSchemeHandler(CanvasProjectSchemeHandler(access: access, manifest: manifest), forURLScheme: canvasAdapterScheme)
+        config.setURLSchemeHandler(CanvasProjectSchemeHandler(access: access, manifest: manifest, pin: pin), forURLScheme: canvasAdapterScheme)
         view = CanvasAdapterWebView(frame: frame, configuration: config)
         super.init()
         view.navigationDelegate = self; view.uiDelegate = self
@@ -208,16 +250,25 @@ final class CanvasAdapterWebView: WKWebView {
         onTerminate?(id)
     }
     // MARK: driving the page
+    /// The page's promise can never settle. The call therefore completes on whichever of the page's answer or the
+    /// timeout comes first, and a late answer from the page is ignored; nothing here waits for WebKit to finish.
     private func run(_ script: String, _ args: [String: Any], world: WKContentWorld) async throws -> String {
-        try await withThrowingTaskGroup(of: String.self) { group in
-            group.addTask { @MainActor in
-                let value = try await self.view.callAsyncJavaScript(script, arguments: args, in: nil, contentWorld: world)
-                guard let text = value as? String, text.utf8.count <= Self.replyLimit else { throw CanvasControlError(code: "adapter_reply", message: "The adapter returned no bounded text reply.") }
-                return text
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
+            var settled = false
+            let settle: (Result<String, Error>) -> Void = { result in
+                guard !settled else { return }; settled = true; continuation.resume(with: result)
             }
-            group.addTask { try await Task.sleep(nanoseconds: Self.timeout); throw CanvasControlError(code: "adapter_timeout", message: "The adapter did not reply in time.") }
-            defer { group.cancelAll() }
-            return try await group.next()!
+            Task { @MainActor in
+                do {
+                    let value = try await self.view.callAsyncJavaScript(script, arguments: args, in: nil, contentWorld: world)
+                    guard let text = value as? String, text.utf8.count <= Self.replyLimit else { settle(.failure(CanvasControlError(code: "adapter_reply", message: "The adapter returned no bounded text reply."))); return }
+                    settle(.success(text))
+                } catch { settle(.failure(error)) }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: Self.timeout)
+                settle(.failure(CanvasControlError(code: "adapter_timeout", message: "The adapter did not reply in time.")))
+            }
         }
     }
     /// The project's own code, in the page world. Its reply is forwarded to the shell as text and validated there.
@@ -269,45 +320,70 @@ final class CanvasAdapterWebView: WKWebView {
     }
 }
 
-/// Owns at most one adapter per canvas. Selection is explicit (the shell asks to mount a named build folder),
-/// and nothing mounts on its own.
+/// Owns at most one adapter per canvas. Selection is explicit (the shell asks to mount a named build folder with
+/// its pinned file list), the user must have allowed that exact bundle, and nothing mounts on its own.
 @MainActor final class CanvasProjectAdapterHost {
     struct Info: Equatable { let instanceId: String; let nonce: String; let buildDir: String }
     typealias AccessFactory = (_ buildDir: String) -> CanvasProjectAccess?
     private let makeAccess: AccessFactory
     private let validate: () throws -> Void
+    let consent: CanvasAdapterConsentGate
     private(set) var current: CanvasProjectAdapterInstance?
+    private var pending: CanvasProjectAdapterInstance?
+    private var generation = 0
     private var remount: Task<Void, Never>?
     private(set) var failure: String?
     private(set) var staleTerminationsIgnored = 0
     private(set) var recoveries = 0
-    var onViewChanged: ((WKWebView?) -> Void)?
+    /// What the shell last asked for, so a replacement instance comes back as it was.
+    private var pickModeWanted = false
     var frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+    var onViewChanged: ((WKWebView?) -> Void)?
+    /// Deterministic seam for lifecycle races: runs after a mount has loaded and before it would be published.
+    var beforePublish: (() async -> Void)?
     /// `validate` throws unless Canvas is enabled and the engine lease the shell holds is still current.
-    init(makeAccess: @escaping AccessFactory, validate: @escaping () throws -> Void) { self.makeAccess = makeAccess; self.validate = validate }
+    init(makeAccess: @escaping AccessFactory, validate: @escaping () throws -> Void, consent: CanvasAdapterConsentGate) { self.makeAccess = makeAccess; self.validate = validate; self.consent = consent }
     var info: Info? { current.map { Info(instanceId: $0.id, nonce: $0.nonce, buildDir: $0.buildDir) } }
-    func mount(buildDir: String) async throws -> Info {
+    func region(_ rect: CGRect) { frame = NSRect(origin: .zero, size: rect.size); current?.view.setFrameSize(rect.size) }
+    private func begin() -> Int { generation += 1; pending?.stop(); pending = nil; return generation }
+    private func stale() -> CanvasControlError { CanvasControlError(code: "adapter_stale_instance", message: "This mount was superseded, disposed or lost its authority before it finished.") }
+    func mount(buildDir: String, pin: CanvasAdapterPin, prompt: Bool = true) async throws -> Info {
         try validate()
-        guard let access = makeAccess(buildDir) else { throw CanvasControlError(code: "project_unavailable", message: "Project files are not available to this canvas.") }
-        let manifest = try CanvasAdapterNativeManifest.parse(try access.read("fd-adapter.json"))
-        teardown()
-        let instance = try await CanvasProjectAdapterInstance(buildDir: buildDir, access: access, manifest: manifest, frame: frame)
+        guard let access = makeAccess(buildDir), let check = makeAccess(buildDir) else { throw CanvasControlError(code: "project_unavailable", message: "Project files are not available to this canvas.") }
+        // The pinned build, before anything of it runs: a changed manifest or file refuses the mount.
+        try pin.verifyAll(with: check)
+        let manifest = try CanvasAdapterNativeManifest.parse(try pin.read("fd-adapter.json", from: access))
+        // The user decides before any page or script of the build loads.
+        switch try consent.decide(buildDir: buildDir, bundleHash: pin.hash, prompt: prompt) {
+        case .allowed: break
+        case .pending: throw CanvasControlError(code: "adapter_consent_required", message: "Flight Deck is asking the user to allow running this build. Select it again after they answer.")
+        case .denied: throw CanvasControlError(code: "adapter_consent_denied", message: "The user did not allow running this build.")
+        }
+        let token = begin()
+        let instance = try await CanvasProjectAdapterInstance(buildDir: buildDir, pin: pin, access: access, manifest: manifest, frame: frame)
+        guard generation == token else { instance.stop(); throw stale() }
+        pending = instance
+        do { try await instance.load() } catch { instance.stop(); if pending === instance { pending = nil }; throw error }
+        await beforePublish?()
+        // Every await above can outlive the situation that started it: disposal, a newer mount, a revoked lease.
+        guard generation == token, pending === instance, (try? validate()) != nil else { instance.stop(); if pending === instance { pending = nil }; throw stale() }
+        teardown(); pending = nil
         instance.onTerminate = { [weak self] id in self?.terminated(id) }
-        do { try await instance.load() } catch { instance.stop(); throw error }
         current = instance; failure = nil
         onViewChanged?(instance.view)
+        if pickModeWanted { _ = try? await instance.callHost(kind: "pickmode", payload: .object([("enabled", .bool(true))])) }
         return Info(instanceId: instance.id, nonce: instance.nonce, buildDir: buildDir)
     }
-    /// After a web-process loss the adapter is mounted again, as a NEW instance, and the shell re-applies the
-    /// committed revision. A report from any instance other than the current one is stale and ignored.
+    /// After a web-process loss the adapter is mounted again, as a NEW instance of the SAME pinned build, and the
+    /// shell re-applies the committed revision. A report from any instance other than the current one is stale.
     func terminated(_ id: String) {
         guard let instance = current, instance.id == id else { staleTerminationsIgnored += 1; return }
-        let dir = instance.buildDir
+        let dir = instance.buildDir, pin = instance.pin
         instance.stop(); current = nil; onViewChanged?(nil)
         recoveries += 1
         remount = Task { [weak self] in
             guard let self else { return }
-            do { _ = try await self.mount(buildDir: dir) } catch { self.failure = String(describing: error) }
+            do { _ = try await self.mount(buildDir: dir, pin: pin, prompt: false) } catch { if self.current == nil { self.failure = (error as? CanvasControlError).map { "\($0.code): \($0.message)" } ?? String(describing: error) } }
         }
     }
     /// The live instance, waiting for a recovery in progress.
@@ -316,7 +392,15 @@ final class CanvasAdapterWebView: WKWebView {
         guard let info else { throw CanvasControlError(code: "adapter_unavailable", message: failure ?? "No adapter is mounted for this canvas.") }
         return info
     }
-    func dispose() { remount?.cancel(); remount = nil; teardown() }
+    /// Stops the live instance AND anything still being mounted or remounted, and drops open consent prompts.
+    func dispose() {
+        generation += 1
+        pending?.stop(); pending = nil
+        remount?.cancel(); remount = nil
+        consent.cancelAll()
+        pickModeWanted = false
+        teardown()
+    }
     private func teardown() {
         guard let instance = current else { return }
         instance.stop(); current = nil; onViewChanged?(nil)
@@ -333,6 +417,7 @@ final class CanvasAdapterWebView: WKWebView {
         guard live.nonce == nonce else { throw CanvasControlError(code: "adapter_request", message: "Adapter nonce mismatch.") }
         if CanvasProjectAdapterInstance.pageKinds.contains(kind) { return try await live.callPage(envelope) }
         guard CanvasProjectAdapterInstance.hostKinds.contains(kind) else { throw CanvasControlError(code: "adapter_request", message: "Unknown adapter request kind.") }
+        if kind == "pickmode" { if case .bool(true)? = json["payload"]?["enabled"] { pickModeWanted = true } else { pickModeWanted = false } }
         guard case .object(let pairs) = try await live.callHost(kind: kind, payload: json["payload"]) else { throw CanvasControlError(code: "adapter_reply", message: "Host reply was not an object.") }
         let replyKind = ["resolve": "resolved", "pick": "picked", "takepick": "picked", "highlight": "highlighted", "pickmode": "pickmode"][kind]!
         return CanvasJSON.object([("channel", .string("canvas-project-1")), ("nonce", .string(nonce)), ("instance", .string(instance)), ("id", .number(Double(id))), ("kind", .string(replyKind))] + pairs).json

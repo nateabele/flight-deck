@@ -93,7 +93,8 @@ const fromAdapter = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('applied'), revision: id, resets: z.array(reset).max(256).optional() }),
   // The adapter reports raw control values only; the shell decides which controls may be captured and under what identity.
   z.strictObject({ kind: z.literal('state'), revision: id, controls: z.array(z.strictObject({ nodeId: id, value: z.union([z.string().max(65536), z.boolean()]) })).max(1024) }),
-  z.strictObject({ kind: z.literal('restored') }),
+  // The controls the adapter actually put back. The shell never acknowledges a restore it was not told happened.
+  z.strictObject({ kind: z.literal('restored'), nodeIds: z.array(id).max(1024) }),
   z.strictObject({ kind: z.literal('disposed') }),
   z.strictObject({ kind: z.literal('resolved'), nodeId: id, bounds: bounds.nullable() }),
   z.strictObject({ kind: z.literal('picked'), nodeId: id.nullable(), bounds: bounds.nullable() }),

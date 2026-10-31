@@ -129,8 +129,8 @@ test('R5: the latest selection wins across recoveries, and choosing the current 
 import { adapterProjectFiles } from './fixtures/adapter-project.ts';
 import type { IsolatedHost } from '../src/project/service.ts';
 class FakeIsolatedHost implements IsolatedHost {
-  available = true; activations: { dir: string; name: string }[] = []; deactivations = 0; failure: Error | null = null;
-  async activate(dir: string, manifest: { name: string }) { if (this.failure) throw this.failure; this.activations.push({ dir, name: manifest.name }); }
+  available = true; activations: { dir: string; name: string }[] = []; bundles: ({ hash: string; files: { path: string; sha256: string; bytes: number }[] } | undefined)[] = []; deactivations = 0; failure: Error | null = null;
+  async activate(dir: string, manifest: { name: string }, bundle?: { hash: string; files: { path: string; sha256: string; bytes: number }[] }) { if (this.failure) throw this.failure; this.activations.push({ dir, name: manifest.name }); this.bundles.push(bundle); }
   async deactivate() { this.deactivations++; }
 }
 async function isolatedRig(files: Files = adapterProjectFiles(), isolated = new FakeIsolatedHost()) {
@@ -197,4 +197,14 @@ test('a failed mount records nothing; switching away unmounts; recovery never re
   assert.equal(recovered.statusNote, null);
   await service.handle({ kind: 'project.adapter', adapter: 'builtin-kit' });
   assert.equal(isolated.deactivations, 1);
+});
+
+test('F1: the exact pinned bundle (every file hash) is what the host is asked to mount, and it matches the recorded resource', async () => {
+  const { service, isolated, hash } = await isolatedRig();
+  const out = await service.handle({ kind: 'project.adapter', adapter: 'isolated-web', manifestHash: hash, confirm: true, buildDir: 'bundle' }) as { refs: { resourceId: string; version: string }[] };
+  const pinned = isolated.bundles[0];
+  assert.ok(pinned && pinned.files.length >= 5, 'the host was not given the pinned file list');
+  assert.deepEqual(pinned.files.map(f => f.path), [...pinned.files.map(f => f.path)].sort());
+  assert.ok(pinned.files.some(f => f.path === 'fd-adapter.json') && pinned.files.some(f => f.path === 'fixtures/orders.json') && pinned.files.every(f => /^[0-9a-f]{64}$/.test(f.sha256) && f.bytes > 0));
+  assert.equal(out.refs.find(r => r.resourceId === 'project.bundle')!.version, `sha256:${pinned.hash.slice(0, 16)}`);
 });

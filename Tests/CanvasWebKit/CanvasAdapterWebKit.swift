@@ -57,7 +57,8 @@ extension CanvasWebKitHarness {
             let validate = { try coordinator.check(lease) }
             let runtime = try CanvasWebView(binding: binding, storage: storage, resources: resources, validate: validate, canMutate: { coordinator.state == .ready }, replaying: { if coordinator.state == .loading { try coordinator.replaying(lease) } }, processLoss: { coordinator.processLost(lease) })
             runtime.bridge.projectAccess = CanvasProjectAccess(root: { projectDir }, authorize: {})
-            let host = CanvasProjectAdapterHost(makeAccess: { dir in CanvasProjectAccess(root: { projectDir }, limits: .adapter, prefix: dir, authorize: {}) }, validate: validate)
+            let gate = CanvasAdapterConsentGate(canvasId: "canvas", store: ConsentToAnything(), prompter: nil, projectName: { "Orders" }, context: { try validate(); return lease.generation })
+            let host = CanvasProjectAdapterHost(makeAccess: { dir in CanvasProjectAccess(root: { projectDir }, limits: .adapter, prefix: dir, authorize: {}) }, validate: validate, consent: gate)
             host.onViewChanged = { [weak runtime] view in runtime?.attachAdapter(view) }
             runtime.bridge.adapterHost = host; runtime.onStop = { [weak host] in host?.dispose() }
             adapterHost = host
@@ -141,7 +142,7 @@ extension CanvasWebKitHarness {
         try require(value("webkit") == "undefined" && probe["messageHandlers"]?.list?.isEmpty == true, "window.webkit.messageHandlers is reachable: " + probeText)
         try require(value("forgedPostMessage") == "self-only", "the adapter has a parent or top to message: " + probeText)
         try require(value("fixtureOrders") == "200:2", "declared fixture response missing: " + probeText)
-        try require(value("undeclaredApi") == "404" && ["403", "404"].contains(value("traversal")) && value("dotEnv") == "403" && value("postFixture") == "405", "undeclared, traversal, secret or POST requests were not refused: " + probeText)
+        try require(value("undeclaredApi") == "403" && ["403", "404"].contains(value("traversal")) && value("dotEnv") == "403" && value("postFixture") == "405", "undeclared, traversal, secret or POST requests were not refused: " + probeText)
         try await Task.sleep(nanoseconds: 700_000_000)
         try require(counter.connections == 0, "project code reached the network (\(counter.connections) connection(s))")
         // The shell's own built-in preview frame posts canvas-preview-1 messages; nothing else may arrive.

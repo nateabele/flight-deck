@@ -57,7 +57,7 @@ flightdeck canvas apply CANVAS_ID '{"kind":"project.adapter","adapter":"project-
   approximation, and the label shows in the canvas status line.
 - `native-recipes` uses recipes on the HTML kit, labeled as not native execution.
 - `isolated-web` runs the project's own prebuilt web components in a separate, unprivileged web view. See
-  the next section. It needs `"confirm":true` and a `buildDir`.
+  the next section. It needs `"confirm":true` and a `buildDir`, and the user's approval in a Flight Deck prompt.
 
 A choice other than the default records `project.manifest` (the exact manifest bytes) and
 `project.adapter` as resources, and the choice itself durably. The reply has their `refs`. Put them
@@ -75,6 +75,12 @@ already be built, and it must hold an `fd-adapter.json`. Nothing is built or ins
 until this call. The folder is a prebuilt static bundle inside the canvas's own project. It runs in its own
 web view with no access to Flight Deck: no file, no network (only the fixture responses its
 `fd-adapter.json` declares), no navigation away, no native calls.
+
+`"confirm":true` is not the user's consent. The first time a canvas selects a build, the reply is the error
+`adapter_consent_required` and Flight Deck shows the user a prompt naming the project, the build folder and the
+bundle hash. Nothing has run. Tell the user to answer it, then send the same call again. `adapter_consent_denied`
+means they cancelled: do not retry on your own, ask them first. A rebuilt build has a new hash and asks again. The
+build you select is pinned: files that change or appear afterwards are refused until you select the build again.
 
 `fd-adapter.json`:
 
