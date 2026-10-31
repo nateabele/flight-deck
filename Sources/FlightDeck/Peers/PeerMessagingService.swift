@@ -367,6 +367,7 @@ final class PeerMessagingService {
             sourceID = id
         case .human: sourceID = request.source
         case .invalid: throw PeerFailure.invalid("invalid tab token")
+        case .intakeRunner: throw PeerFailure.invalid("an intake runner is not a tab and cannot use peer messaging")
         }
         synchronize()
         let result: Any

@@ -45,7 +45,11 @@ import WebKit
                         let grant = try await mint(descriptor)
                         try validateAuthority()
                         replyHandler(String(decoding: try JSONEncoder().encode(grant), as: UTF8.self), nil)
-                    } catch { replyHandler(CanvasJSON.object([("error",.string("delivery_authority")),("message",.string(String(describing: error)))]).json, nil) }
+                    } catch {
+                        // An intake canvas with no thread to deliver to says so (`threads_unavailable`), as the panel shows it.
+                        let code = (error as? CanvasControlError)?.code ?? "delivery_authority"
+                        replyHandler(CanvasJSON.object([("error",.string(code)),("message",.string(String(describing: error)))]).json, nil)
+                    }
                 }
                 return
             }

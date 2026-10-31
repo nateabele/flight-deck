@@ -20,6 +20,10 @@ import type { RestorePreview } from './restore.ts';
 import { bindEditRevision, projectHistory, historyView, selectHistoryTarget, forkRecord, forkRevision, planHistory, applyHistory, scopedEditEntries } from './branches.ts';
 import type { HistoryPlan } from './branches.ts';
 import { captureKitResources, validateKitManifest } from '../kit/resources.ts';
+import { declarationOf } from './screens.ts';
+import { buildCheckpointExport, STATIC_STYLESHEET } from './export.ts';
+import { renderStaticPage } from '../renderer/static.ts';
+import { createRenderPlan } from '../renderer/plan.ts';
 
 export type EngineOptions = {
   lease: EngineLease; initial: DocumentState; sessionId: string; snapshotEvery?: number;
@@ -71,7 +75,9 @@ export class CanvasEngine {
   }
   freezeFeedback(subjectRevision: string, selection: FeedbackContext['selection'], action: DeliveryDescriptor['action']) {
     const threads = [...this.threads().values()].filter(t => t.status === 'open' && (action === 'send-comments' || t.nodeId === selection?.nodeId));
-    const frozen = freezeFeedback(this.canvasId, subjectRevision, selection, threads, action);
+    // The latest retained checkpoint of the subject revision, so a message can name what was reviewed.
+    const checkpointId = this.checkpoints.filter(c => c.revision === subjectRevision).at(-1)?.id;
+    const frozen = freezeFeedback(this.canvasId, subjectRevision, selection, threads, action, checkpointId);
     validateFrozenFeedback(frozen.context, this.canvasId, this.threads(), (revision, nodeId) => { const at = this.subject(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId)); });
     return frozen;
   }
@@ -121,7 +127,36 @@ export class CanvasEngine {
       if (Object.hasOwn(this.current.state.nodes, checkpoint.checkpoint.scopeId)) reasons.push(...compareInheritedContext(checkpoint.dependencies.inheritedContext, inheritedContext(this.current.state, checkpoint.checkpoint.scopeId), checkpoint.nodes[checkpoint.checkpoint.scopeId]).map(c => c.explanation));
       try { await loadCheckpoint(checkpoint.checkpoint, hash => this.host.getBlob(this.canvasId, hash)); }
       catch (error) { reasons.push(`missing/corrupt retained bytes: ${String(error)}; export or explicit migration required`); }
-      return structuredClone({ checkpoint: checkpoint.checkpoint, dependencies: checkpoint.dependencies, availability: { readOnly: reasons.length > 0, reasons } });
+      return structuredClone({ checkpoint: checkpoint.checkpoint, dependencies: checkpoint.dependencies, ...this.captured(checkpoint), availability: { readOnly: reasons.length > 0, reasons } });
+    });
+  }
+  /** Screens, viewports and defaults as the checkpoint froze them. Only a checkpoint of the document root carries a declaration. */
+  private captured(checkpoint: HydratedCheckpoint) {
+    const scope = checkpoint.checkpoint.scopeId;
+    return scope === this.options.initial.rootId ? declarationOf(checkpoint.nodes[scope], checkpoint.nodes) : declarationOf(undefined, {});
+  }
+  /** `checkpoint.list`: every checkpoint with its captured declaration. */
+  checkpointSummaries() {
+    return structuredClone(this.current.events.flatMap(e => {
+      if (e.kind !== 'checkpoint.created') return [];
+      const { nodes, ...checkpoint } = e.payload, hydrated = this.checkpointIndex.get(e.payload.id);
+      return [{ ...checkpoint, nodeCount: Object.keys(nodes).length, ...(hydrated ? this.captured(hydrated) : declarationOf(undefined, {})) }];
+    }));
+  }
+  /** The CURRENT state of one declared screen at one viewport as the same static page an export holds, for the attachment's edit preview. */
+  staticPage(screenId: string, viewportId: string) {
+    const state = this.current.state, declared = declarationOf(state.nodes[state.rootId], state.nodes);
+    const screen = declared.screens.find(s => s.id === screenId), viewport = declared.viewports.find(v => v.id === viewportId);
+    if (!screen || !viewport) fail('unknown_screen', `no declared screen ${screenId} at viewport ${viewportId}`);
+    return { revision: state.revision, branchId: state.branchId, path: `${screen.id}@${viewport.id}.html`,
+      html: renderStaticPage(state, { screenId: screen.id, viewport, title: `${screen.label} (${viewport.id})`, stylesheet: STATIC_STYLESHEET }, createRenderPlan(state)) };
+  }
+  /** Read-only: pages, assets and checkpoint.json of one retained checkpoint. Never touches the head, a branch or the journal. */
+  exportCheckpoint(id: string) {
+    return this.serialize(async () => {
+      const checkpoint = this.checkpointIndex.get(id);
+      if (!checkpoint) fail('checkpoint_missing', `no checkpoint named ${id}`);
+      return buildCheckpointExport(checkpoint, hash => this.host.getBlob(this.canvasId, hash));
     });
   }
   private projection() { return projectHistory(this.options.initial, this.current.events, this.checkpointIndex); }
@@ -251,6 +286,8 @@ export class CanvasEngine {
         const bytes = contextBytes(command.context);
         if (hashBytes(bytes) !== command.descriptor.contextHash) fail('feedback-context', 'context bytes changed');
         if (command.context.action !== undefined && command.context.action !== command.descriptor.action) fail('feedback-context', 'context action differs from descriptor');
+        const named = command.context.checkpointId, retained = named ? this.checkpointIndex.get(named) : undefined;
+        if (named && retained?.checkpoint.revision !== command.context.subjectRevision) fail('feedback-context', 'context names a checkpoint that is not of its subject revision');
         return { event: pendingEventSchema.parse({ ...common, kind: 'feedback.sent', eventId: command.eventId, actorId: command.actorId, scopeId: state.rootId, transactionId: command.eventId, originalIntent: command, payload: command.descriptor }),
           blobs: [{ hash: command.descriptor.contextHash, bytes }], blobRefs: [command.descriptor.contextHash, ...feedbackBlobRefs(command.context)], deliveries: [command.descriptor] };
       }

@@ -4,15 +4,27 @@ import FleetKit
 // Validate only transport shape and budgets here. Element operations, revisions, history,
 // and every semantic refusal belong to the TS engine, including JSON command validation.
 enum CanvasCommands {
-    static let operations: Set<String> = ["create", "open", "read", "export", "apply", "status", "stream"]
+    static let operations: Set<String> = ["create", "open", "read", "export", "apply", "status", "stream", "export-checkpoint", "snapshot"]
+    /// Visual, screen and viewport IDs: short words, safe in a file name.
+    static func isSafeID(_ value: String) -> Bool { CanvasArtifact.isSafeID(value) }
     static func validate(_ request: WireCanvasRequest) throws {
         guard request.version == 1, operations.contains(request.operation) else {
             throw CanvasControlError(code: "canvas_request", message: "Unsupported Canvas transport version or operation.")
         }
+        let writes = ["export-checkpoint", "snapshot"].contains(request.operation)
         if request.operation == "create" {
-            guard request.canvasId == nil, request.json == nil else { throw CanvasStorageError.invalid("create fields") }
+            guard request.canvasId == nil, request.json == nil, request.checkpointId == nil, request.out == nil, request.screens == nil, request.viewports == nil,
+                  (request.intake == nil) == (request.visual == nil), request.intake == nil || request.session == nil,
+                  request.visual.map({ isSafeID($0) }) ?? true else { throw CanvasStorageError.invalid("create fields") }
         } else {
-            guard let id = request.canvasId, !id.isEmpty, id.utf8.count <= 128, request.session == nil else { throw CanvasStorageError.invalid("canvas identity fields") }
+            guard let id = request.canvasId, !id.isEmpty, id.utf8.count <= 128, request.session == nil, request.intake == nil, request.visual == nil else { throw CanvasStorageError.invalid("canvas identity fields") }
+        }
+        if writes {
+            guard let checkpoint = request.checkpointId, !checkpoint.isEmpty, checkpoint.utf8.count <= 128, let out = request.out, !out.isEmpty, out.utf8.count <= 1024, request.json == nil,
+                  (request.screens ?? []).count <= 32, (request.viewports ?? []).count <= 16, (request.screens ?? []).allSatisfy(isSafeID), (request.viewports ?? []).allSatisfy(isSafeID),
+                  request.operation == "snapshot" || (request.screens == nil && request.viewports == nil) else { throw CanvasControlError(code: "canvas_request", message: "\(request.operation) needs a checkpoint ID and an --out folder (snapshot also takes screens and viewports).") }
+        } else {
+            guard request.checkpointId == nil, request.out == nil, request.screens == nil, request.viewports == nil else { throw CanvasStorageError.invalid("unexpected export fields") }
         }
         if request.operation == "apply" {
             guard let json = request.json, json.utf8.count <= 1024 * 1024 else {

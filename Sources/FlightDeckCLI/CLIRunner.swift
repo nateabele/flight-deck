@@ -215,6 +215,7 @@ final class CLIRunner {
             return finish(125)
         }
         // The 69 message names the socket path, which only the main program knows.
+        if !reachedMac, case .canvas(let command) = invocation.command, command.operation != "help" { err("flightdeck: \(CanvasArguments.appAbsent)") }
         guard reachedMac else { return finish(69) }
         if let delegateRunner {
             guard delegateRunner.disconnected() else { return fail("disconnected") }
@@ -319,7 +320,10 @@ final class CLIRunner {
         case .canvas(let command):
             var origin: UUID? = context.selfID
             if let token = command.session { guard let id = sessionID(token) else { return }; origin = id }
-            let runner = CanvasCommandRunner(command: command, session: origin, hooks: CanvasRunnerHooks(
+            // The app's working directory is not the caller's: a relative --out becomes absolute here.
+            var resolved = command
+            if let out = command.out, !out.hasPrefix("/") { resolved.out = URL(fileURLWithPath: out, relativeTo: URL(fileURLWithPath: context.cwd, isDirectory: true)).standardizedFileURL.path }
+            let runner = CanvasCommandRunner(command: resolved, session: origin, hooks: CanvasRunnerHooks(
                 send: { self.transport.send($0) }, expect: { cid, handler in self.replies[cid] = handler },
                 out: out, err: err, finish: { self.finish($0) }, schedule: schedule))
             canvasRunner = runner; runner.start()

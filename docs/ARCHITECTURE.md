@@ -2734,3 +2734,17 @@ and supported native endpoints, with no general peer flush or terminal typing fa
 state persists before RPC; ambiguous handoff remains uncertain and never blindly retries. Native
 receipts do not advance journal clocks. See [CANVAS.md](CANVAS.md) for statuses, restart/disable
 policy, export privacy, runtime boundaries and the windowless fake-channel WK target.
+
+### Canvas comps for Flight Control v2
+
+A comp is a canvas an intake owns (`CanvasControl.Registration.owner`, bound to the intake's UUID), not a tab's. The control socket has a fourth caller,
+`ControlCaller.intakeRunner(UUID)`, verified against `IntakeRunnerTokens` (the app populates it; Planning v2's P1 will mint the tokens, nothing does yet);
+`CanvasControl.authorize` lets an intake canvas be used only by that runner and by in-process callers (`appRequest`). TypeScript still owns every document
+decision: the root's `screens`/`viewports` declaration is validated in `validateDocument` (`engine/screens.ts`) and frozen by root checkpoints;
+`engine/export.ts` and `renderer/static.ts` turn one retained checkpoint into script-less pages plus its pinned kit bytes (`checkpoint.export`), and
+`CanvasExportWriter`/`CanvasConfinedFolder` write that plan, confined to the caller's `--out` folder. `CanvasSnapshotter` rasterizes the exported pages in an
+offscreen WKWebView after `CanvasLayoutProof` shows layout final (no `requestAnimationFrame`). `CanvasAttachmentModel` (modes `.readOnly`, `.edit`,
+`.annotate`, limits enforced by `CanvasAttachmentPolicy` where commands are sent) sits under `CanvasAttachmentView`, the component Planning v2's `VisualBlockView`
+will embed. `CanvasProvider` is the default-off rollout seam with legacy fallback. An intake canvas's comments leave through the `intakeThread` outbox
+destination and `IntakeThreadInbox`, which IntakeKit's owner of `commands.jsonl` will implement; with none installed the click is refused `threads_unavailable`.
+See [CANVAS.md](CANVAS.md) "Flight Control v2 comps".

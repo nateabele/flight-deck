@@ -1,0 +1,80 @@
+import type { DocumentState, Json } from './protocol.ts';
+import { fail } from './model.ts';
+import { loadCheckpoint, jsonBytes } from './checkpoints.ts';
+import type { HydratedCheckpoint } from './checkpoints.ts';
+import { declarationOf } from './screens.ts';
+import type { Screen, Viewport } from './screens.ts';
+import { validateKitManifest, bundledResourceDefinitions } from '../kit/resources.ts';
+import { KIT_VERSION } from '../kit/catalog.ts';
+import { createRenderPlan } from '../renderer/plan.ts';
+import { renderStaticPage } from '../renderer/static.ts';
+import { hashBytes } from '../host/storage.ts';
+// Export of ONE checkpoint: static, script-less pages (one per screen x viewport) beside the exact kit bytes the
+// checkpoint pinned. Nothing here reads the live document, so later edits cannot change it, and nothing falls back
+// to the bundled kit: a checkpoint whose pinned kit this build cannot draw (or whose bytes are gone) is refused with
+// `version_missing`. Swift only writes the files this plan names, confined to the folder the user chose.
+export const EXPORT_FORMAT = 'flightdeck-checkpoint-export';
+export const STATIC_STYLESHEET = 'assets/kit.css';
+export const MAX_PAGES = 256, MAX_HTML_BYTES = 8 * 1024 * 1024, MAX_ASSET_BYTES = 32 * 1024 * 1024;
+// The scripts are the engine and the live renderer; a static page needs neither, so neither is exported.
+const SHIPPED = new Set(['kit.css', 'kit-catalog.json', 'NOTICES.txt']);
+const IMPLICIT_SCREEN: Screen = { id: 'root', label: 'Document' };
+const IMPLICIT_VIEWPORT: Viewport = { id: 'default', profile: 'default', width: 1000, height: 720 };
+export type CheckpointExport = {
+  checkpointId: string; treeHash: string; entry: string; pages: Record<string, string>;
+  html: { path: string; html: string }[]; assets: { path: string; blobHash: string; byteLength: number }[]; checkpointJson: string;
+};
+const stable = (value: unknown) => new TextDecoder().decode(jsonBytes(value)) + '\n';
+export async function buildCheckpointExport(source: HydratedCheckpoint, read: (hash: string) => Promise<Uint8Array>): Promise<CheckpointExport> {
+  const missing = (why: string) => fail('version_missing', `${why}; this checkpoint cannot be exported until its pinned resources are available (the current kit is never substituted)`);
+  const record = source.checkpoint;
+  let checkpoint: HydratedCheckpoint;
+  try { checkpoint = await loadCheckpoint(record, read); } catch (error) { return missing(`retained checkpoint bytes are missing or differ: ${String(error)}`); }
+  if (!checkpoint.dependencies.kit) return missing('the checkpoint pinned no kit');
+  let manifest;
+  try { manifest = validateKitManifest(checkpoint.dependencies.kit, 'retained'); } catch (error) { return missing(`the pinned kit manifest is unusable: ${String(error)}`); }
+  if (manifest.kitVersion !== KIT_VERSION) return missing(`the checkpoint pinned ${manifest.kitVersion}, but this build draws ${KIT_VERSION}`);
+  const assets: CheckpointExport['assets'] = [], files: Record<string, string> = {};
+  let assetBytes = 0;
+  const take = async (path: string, blobHash: string, byteLength: number) => {
+    const bytes = await read(blobHash).catch(() => null);
+    if (!bytes || bytes.length !== byteLength || hashBytes(bytes) !== blobHash) return missing(`pinned bytes for ${path} are missing or differ`);
+    assetBytes += byteLength;
+    if (assetBytes > MAX_ASSET_BYTES) fail('export_too_large', `pinned assets exceed ${MAX_ASSET_BYTES} bytes`);
+    assets.push({ path: `assets/${path}`, blobHash, byteLength }); files[`assets/${path}`] = blobHash;
+  };
+  for (const pin of manifest.resources) if (SHIPPED.has(pin.file) || Object.hasOwn(manifest.profiles, pin.file.replace(/\.json$/, ''))) await take(pin.file, pin.blobHash, pin.byteLength);
+  for (const resource of checkpoint.dependencies.resources) if (resource.blobHash) await take(`blobs/${resource.blobHash}`, resource.blobHash, resource.byteLength!);
+  const scopeId = record.scopeId, nodes = checkpoint.nodes;
+  const state: DocumentState = { documentId: record.documentId, revision: record.revision, branchId: record.branchId, rootId: scopeId, nodes, tombstones: [] };
+  const declared = declarationOf(nodes[scopeId], nodes);
+  const implicitScreens = declared.screens.length === 0, implicitViewports = declared.viewports.length === 0;
+  const screens = implicitScreens ? [IMPLICIT_SCREEN] : declared.screens, viewports = implicitViewports ? [IMPLICIT_VIEWPORT] : declared.viewports;
+  const defaultScreen = implicitScreens ? IMPLICIT_SCREEN.id : declared.defaultScreen!, defaultViewport = implicitViewports ? IMPLICIT_VIEWPORT.id : declared.defaultViewport!;
+  if (screens.length * viewports.length > MAX_PAGES) fail('export_too_large', `more than ${MAX_PAGES} pages`);
+  let plan;
+  try { plan = createRenderPlan(state); } catch (error) { return fail('render_refused', `this checkpoint cannot be drawn statically: ${String(error)}`); }
+  const html: CheckpointExport['html'] = [], pages: Record<string, string> = {};
+  let htmlBytes = 0;
+  for (const screen of screens) for (const viewport of viewports) {
+    const path = `${screen.id}@${viewport.id}.html`;
+    const page = renderStaticPage(state, { screenId: implicitScreens ? scopeId : screen.id, viewport, title: `${screen.label} (${viewport.id})`, stylesheet: STATIC_STYLESHEET }, plan);
+    const bytes = new TextEncoder().encode(page);
+    htmlBytes += bytes.length;
+    if (htmlBytes > MAX_HTML_BYTES) fail('export_too_large', `pages exceed ${MAX_HTML_BYTES} bytes`);
+    html.push({ path, html: page }); pages[`${screen.id}@${viewport.id}`] = path; files[path] = hashBytes(bytes);
+  }
+  const engine = bundledResourceDefinitions.find(d => d.resourceId === 'builtin.engine')!.version;
+  const notices = assets.find(a => a.path === 'assets/NOTICES.txt')!;
+  const entry = `${defaultScreen}@${defaultViewport}.html`;
+  const checkpointJson = stable({
+    format: EXPORT_FORMAT, formatVersion: 1, checkpointId: record.id, label: record.label, documentId: record.documentId, scopeId, revision: record.revision, branchId: record.branchId,
+    document: { rootId: scopeId, nodes }, manifest,
+    hashes: { treeHash: record.treeHash, dependencyHash: record.dependencyHash, files },
+    versions: { kit: manifest.kitVersion, renderer: manifest.rendererVersion, profiles: Object.keys(manifest.profiles).sort(), exporter: engine,
+      engine: manifest.resources.find(p => p.file === 'shell.js')!.resource.version },
+    licenses: [{ file: notices.path, sha256: notices.blobHash }],
+    screens, viewports, defaultScreen, defaultViewport, implicit: implicitScreens || implicitViewports, pages, entry,
+  } as unknown as Json);
+  return { checkpointId: record.id, treeHash: record.treeHash, entry, pages, html, assets, checkpointJson };
+}

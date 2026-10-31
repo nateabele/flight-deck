@@ -675,3 +675,70 @@ CanvasCoordinatorTests, CanvasBridgeTests, CanvasControlTests, CanvasCLITests, C
 CanvasDeliveryTests, CanvasDeliveryCodexTests, CanvasSkillTests, CanvasSkillLifecycleTests,
 CanvasProjectAccessTests, CanvasProjectAdapterTests and CanvasAdapterConsentTests.
 New XCTest declarations keep @MainActor on its own line so the source-based runner discovers them.
+
+## Flight Control v2 comps (Task 10)
+
+Planning v2's comps are canvases an **intake** owns, not a tab. The interfaces below were agreed with the Planning v2 session against its
+approved spec (§7 and §8 of `2026-10-31-flight-control-planning-v2-design.md`). Nothing here changes what a tab's canvas does, and the
+whole path is **off by default**: the rollout switch `FlightDeckCanvasCompsProvider` (`CanvasPreferences.compsProviderKey`) is separate from
+Settings → Devices → Canvas, and while it is off `CanvasProvider` answers `.legacy(.rolloutOff)` without creating anything. No VisualBlockView,
+ThreadRunner, `thread.message` or `ProviderHost` exists in this branch (checked with Qartez over `IntakeKit` and `Sources/FlightDeck/Intake`);
+`CanvasAttachmentView` is the standalone component that `VisualBlockView` embeds, and `IntakeService` is used for one thing only, the intake's project.
+
+**Create.** `flightdeck canvas create --intake UUID --visual ID` returns `{canvasId, documentId, owner:{kind:"intake", intakeId, visualId, projectId},
+state, engine}`. One (intake, visual) is one canvas, also after an app restart; each revision of the visual is a checkpoint `<visualID>-r<n>` in it.
+Closing a tab never touches an intake's canvas or any canvas's history. The registration's `owner` is additive (`canvases.json` records from before
+load with none), and an intake canvas is bound to the intake's UUID where a tab canvas is bound to the tab's.
+
+**Who may use it.** `ControlCaller.intakeRunner(UUID)` is the detached runner of one intake, proven by a token the app makes for it
+(`IntakeRunnerTokens`, opaque, at least 16 characters, never derived from an intake ID). An intake canvas accepts that intake's runner and callers inside the
+app (`CanvasControl.appRequest`, which crosses no socket) and refuses every other caller with `out_of_scope`: a tab's token, another intake's runner, a bare
+shell, an invalid token, at every scope level. A tab's canvas refuses runners. Under the read-only scope a runner's writes are refused like any agent's.
+**Token minting is Planning v2's P1 and is not in this branch**: nothing registers a token in a shipping build, and the tests register fixture tokens, so they show
+that a registered token verifies as `.intakeRunner`, not that P1's tokens reach the socket.
+
+**Screens and viewports.** Declared in the root's props (`screens`, `viewports`, `defaultScreen`, `defaultViewport`; see the skill's `commands.md`). The engine
+refuses a screen ID that names no node, an unsafe or duplicate ID, a nested screen, the root as a screen, a viewport outside 100-4096 x 100-8192 or past 32 screens and
+16 viewports. The declaration is document metadata, not a kit prop, so the catalog and kit version are unchanged. A checkpoint of the root freezes it;
+`checkpoint.inspect` and each entry of `checkpoint.list` return `screens`, `viewports`, `defaultScreen` and `defaultViewport` as captured.
+
+**Export one checkpoint.** `canvas export-checkpoint CANVAS CHECKPOINT --out DIR` writes one script-less page per screen x viewport named `<screen>@<viewport>.html`,
+`assets/` (the pinned `kit.css`, kit catalog, both profile JSONs and `NOTICES.txt`, plus any resource blobs, all linked by relative path) and `checkpoint.json` (the frozen
+document, kit manifest, hashes of every file, versions, licenses, `pages` and `entry`). The reply is `{entry, files, checkpointId, treeHash}`. TypeScript builds the markup
+from the same render plan the live renderer applies (`src/renderer/static.ts`; a browser test compares the two DOM trees for the whole kit gallery); Swift writes the files.
+The pages' policy is `default-src 'none'; script-src 'none'`. Fonts: the kit uses the system font stack and ships no font files, so there is none to export. A checkpoint with no
+declaration exports one implicit page `root@default`. `version_missing` is returned when the checkpoint pinned no kit, pinned a kit version this build does not draw,
+or a pinned byte is missing or differs; the current kit is never substituted. Nothing reads the live document, so later edits cannot change an export, and an export never moves a
+branch head. Confinement: `--out` must be absolute (the CLI resolves a relative one against the caller's folder), is created if absent, must be empty or an earlier export of the same
+checkpoint, is never followed through a symlink, and only the plan's names (validated, at most 3 path parts) are written, the manifest last. Bounds: 256 pages, 8 MiB of HTML,
+32 MiB of assets (`export_too_large`).
+
+**Snapshots.** `canvas snapshot CANVAS CHECKPOINT --out DIR [--screen ID]... [--viewport ID]...` and `CanvasSnapshotter.render(artifact:screens:viewports:to:)` write
+`snapshot@<screen>-<viewport>.png`. Default set: every screen at the default viewport plus the default screen at every other viewport; `--screen` alone means those screens at the
+default viewport, `--viewport` alone the default screen at those, both their product. The offscreen view loads the export folder (the pages the phone and a release load),
+never the live engine view, so capturing cannot disturb a canvas someone is editing or move a head. **Layout is proved final by measurement, not by a frame:** an offscreen WKWebView
+runs no `requestAnimationFrame` (measured on macOS 15.7.2: 0 callbacks in 0.8 s), so before each capture `CanvasLayoutProof` needs three consecutive identical samples, at least 50 ms apart,
+of `document.fonts.status == "loaded"`, `readyState == "complete"`, every linked stylesheet applied, and a hash of every node's box plus the scroll size; after the capture the layout is measured
+again and must equal the proven one, or the capture repeats (up to 3). A page whose stylesheet never loads is refused `layout_not_final` after 8 s and no PNG is written.
+
+**Attachment.** `struct CanvasArtifact: Codable` is the durable `canvas.ref.json` model (`canvasID, documentID, branchID, checkpointID, screens, viewports, createdBy, intakeID, visualID, revision`),
+never a URL. `CanvasAttachmentView(artifact:mode:screen:viewport:nextCheckpointID:onSave:)` takes the app's canvas from the environment (`\.canvasAttachmentEngine`) and says Canvas is unavailable without it.
+`.readOnly` mounts the exact checkpoint's export folder (`loadFileURL` scoped to it, JavaScript off) and its model sends queries only. `.edit` accepts text operations only (`text`, or `setProps` of
+`text`, `title` or `label` with string values, in the document scope) and local screen/viewport switching; it starts from the artifact's checkpoint (restoring to it on a new branch if the document moved on),
+previews with `render.static`, and `save()` creates `nextCheckpointID` once (a retry reuses it) then calls `onSave`. `.annotate` adds annotations on the checkpoint's own revision. The limits are enforced
+where commands are sent (`CanvasAttachmentPolicy`), not by hiding controls. The AppKit/SwiftUI layer has no UI test; that gate is pending for Task 11.
+
+**Comments to the intake's thread.** An intake canvas's outbox destination is `{kind:"intakeThread", intakeId, threadId}` (optional `destination` on the descriptor; the app names the thread, the page cannot).
+`protocol IntakeThreadInbox { func deliver(_ m: IntakeThreadMessage) throws }` is the hook; `IntakeThreadMessage` is `{intakeID, threadID, text, source:"canvas", action, canvasID, checkpointID, elementID, subjectRevision, messageID}`.
+The canvas never writes `commands.jsonl`. With no inbox installed (the state of this branch) the click is refused `threads_unavailable` and nothing is queued. The drain records the receipt only after `deliver` returns;
+a throw leaves the row queued and retries the same `messageID` (five generic failures end as `uncertain`; `IntakeThreadInboxError.rejected` ends as `failed`); a crash or lost acknowledgment redelivers it. That is
+exactly-once only because the receiver drops a repeated `messageID`; the tests use a fixture receiver for that and cannot show P1's does. The frozen feedback context also names `checkpointId` when a checkpoint exists at the subject revision.
+
+**Legacy HTML import.** `{"kind":"html.import","importId":"...","html":"...","title":"..."}` makes a new branch `legacy-<importId>` labeled "Imported legacy HTML: ..." holding one `ManagedHTML` node. It has no source
+checkpoint and no restore or history event, so it claims no ancestry; both steps use event IDs derived from `importId`, so a retry or a restart between them finishes the same import.
+
+**Provider and fallback.** `CanvasProvider.canvas(intake:visual:)` returns `.canvas` or `.legacy(reason)` (`rollout_off`, `canvas_disabled`, `app_absent`, `engine_not_ready`, `version_missing`, `refused`) and never
+fails the round. With the app socket absent the CLI exits 69 and says `open Flight Deck to make comps`.
+
+Versions: `apple-kit-1.3.0` and the profiles are unchanged; `canvas-renderer-2.5.4` and `canvas-engine-1+project-1.4.0` (the validation in the shared model changed the renderer bytes; the engine gained static pages,
+export, legacy import and the feedback checkpoint ID). Two ledger entries were appended and no earlier one changed.

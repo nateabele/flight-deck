@@ -5,6 +5,7 @@ import { canonicalType, validateKitNode } from '../kit/catalog.ts';
 import { defaultEnvironment, environment } from '../kit/layout.ts';
 import type { Environment } from '../kit/layout.ts';
 import { prepareControl } from '../kit/controls.ts';
+import { DECLARATION_KEYS } from '../engine/screens.ts';
 export type RenderNode = { node: PreviewNode; type: string; tag: string; identity: string; resetFingerprint: string[]; props: ReturnType<typeof prepareControl>; };
 export type RenderPlan = { state: DocumentState; nodes: Map<string, RenderNode>; };
 export function createRenderPlan(input: DocumentState): RenderPlan {
@@ -12,7 +13,9 @@ export function createRenderPlan(input: DocumentState): RenderPlan {
   const state = structuredClone(input); validateDocument(state);
   const nodes = new Map<string, RenderNode>();
   const visit = (id: string, parentType: string | null, parentEnv: Environment) => {
-    const node = state.nodes[id], type = canonicalType(node.type), recipe = validateKitNode(node);
+    const node = state.nodes[id], type = canonicalType(node.type);
+    // The root's screen/viewport declaration is document metadata the engine validates, not a kit prop.
+    const recipe = validateKitNode(parentType === null ? { ...node, props: Object.fromEntries(Object.entries(node.props).filter(([key]) => !(DECLARATION_KEYS as readonly string[]).includes(key))) } : node);
     if (recipe.parent && parentType !== null && !recipe.parent.includes(parentType)) throw new Error(`invalid_parent: ${id}`);
     if (recipe.children && node.children.some(child => !recipe.children!.includes(canonicalType(state.nodes[child].type)))) throw new Error(`invalid_children: ${id}`);
     const env = environment(node, parentEnv);

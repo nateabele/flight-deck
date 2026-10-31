@@ -11,9 +11,22 @@ enum CanvasPreferences {
     struct Registration: Codable {
         let canvasId: String
         let documentId: String
+        /// The identity the canvas's storage and engine are bound to: the originating tab, or, for an intake's canvas, the intake.
         let sessionId: UUID
         let projectId: UUID
+        /// Absent on every canvas made before comps: a tab's canvas. Present for a canvas an intake owns.
+        var owner: Owner? = nil
     }
+    /// `{kind:"intake", intakeId, visualId, projectId}`. The canvas outlives any tab: closing one deletes nothing.
+    struct Owner: Codable, Equatable {
+        let kind: String
+        let intakeId: UUID
+        let visualId: String
+        let projectId: UUID
+    }
+    /// Who is asking. A socket caller is verified by the control socket; `.app` is the app itself (a view or the provider
+    /// host in this process), which holds no token because it never crosses the socket.
+    enum Authority { case socket(ControlCaller, ControlScopeLevel), app }
     private let root: URL
     private let resources: URL
     private let enabled: () -> Bool
@@ -34,6 +47,13 @@ enum CanvasPreferences {
     private var stores: [String: CanvasStorage] = [:]
     /// Project ID to its folder, provided by the app. Without it, canvases have no project access.
     var projectRoot: ((UUID) -> URL?)?
+    /// An intake's project, or nil for an intake that does not exist. Without it no intake can own a canvas.
+    var intakeProject: ((UUID) -> UUID?)?
+    /// Where an intake canvas's comments go. Planning v2 installs both; until then `threads_unavailable`.
+    var intakeInbox: IntakeThreadInbox?
+    var intakeThread: ((UUID, String) -> String?)?
+    /// Draws exported pages to PNGs. Tests inject a double; production is `CanvasSnapshotter`.
+    var snapshotRenderer: CanvasSnapshotRendering?
     /// Asks the user before project code runs. Production shows a native alert; tests inject a double. Without one,
     /// the isolated adapter refuses with `adapter_consent_required`.
     var adapterPrompter: CanvasAdapterPrompting?
@@ -52,19 +72,35 @@ enum CanvasPreferences {
         if value { startDeliveryTimer() }
     }
     func request(_ request: WireCanvasRequest, caller: ControlCaller, scope: ControlScopeLevel) async throws -> String {
-        guard caller != .invalid else { throw CanvasControlError(code: "out_of_scope", message: "Invalid local-control caller.") }
+        try await perform(request, authority: .socket(caller, scope))
+    }
+    /// The same operations for a caller inside the app, with no token: the attachment view and the provider host.
+    func appRequest(_ request: WireCanvasRequest) async throws -> String { try await perform(request, authority: .app) }
+    private func perform(_ request: WireCanvasRequest, authority: Authority) async throws -> String {
+        var scope = ControlScopeLevel.full, caller = ControlCaller.human
+        if case .socket(let who, let level) = authority {
+            guard who != .invalid else { throw CanvasControlError(code: "out_of_scope", message: "Invalid local-control caller.") }
+            caller = who; scope = level
+        }
         try CanvasCommands.validate(request)
-        guard ControlScope.permits(.canvas(request), level: scope, caller: caller) else { throw CanvasControlError(code: "out_of_scope", message: "Canvas operation exceeds local-control scope.") }
+        if case .socket = authority, !ControlScope.permits(.canvas(request), level: scope, caller: caller) { throw CanvasControlError(code: "out_of_scope", message: "Canvas operation exceeds local-control scope.") }
         if !request.isReadOnly && !enabled() { refreshEnablement(); throw CanvasControlError(code: "canvas_disabled", message: "Enable Canvas in Settings → Devices.") }
         try loadRegistrations()
+        if request.operation == "create", request.intake != nil { return try await createIntakeCanvas(request, authority: authority) }
         if request.operation == "create" {
             let session: UUID
-            switch caller {
-            case .session(let id):
-                guard request.session == nil || request.session == id else { throw CanvasStorageError.authority }; session = id
-            case .human:
-                guard let id = request.session else { throw CanvasControlError(code: "session_required", message: "canvas create requires --session outside a tab.") }; session = id
-            case .invalid: throw CanvasStorageError.authority
+            switch authority {
+            case .app:
+                guard let id = request.session else { throw CanvasControlError(code: "session_required", message: "canvas create needs a session.") }; session = id
+            case .socket:
+                switch caller {
+                case .session(let id):
+                    guard request.session == nil || request.session == id else { throw CanvasStorageError.authority }; session = id
+                case .human:
+                    guard let id = request.session else { throw CanvasControlError(code: "session_required", message: "canvas create requires --session outside a tab.") }; session = id
+                case .invalid: throw CanvasStorageError.authority
+                case .intakeRunner: throw CanvasControlError(code: "out_of_scope", message: "An intake runner makes canvases with --intake.")
+                }
             }
             guard let project = ownerProject(session) else { throw CanvasControlError(code: "unknown_session", message: "Canvas requires an existing originating tab.") }
             let registration = Registration(canvasId: UUID().uuidString.lowercased(), documentId: UUID().uuidString.lowercased(), sessionId: session, projectId: project)
@@ -75,7 +111,9 @@ enum CanvasPreferences {
         }
         guard let id = request.canvasId, let registration = registrations!.first(where: { canvasExact($0.canvasId, id) }) else { throw CanvasControlError(code: "unknown_canvas", message: "No registered canvas has that ID.") }
         // Ownership applies to reads too: scope policy cannot know a canvas's owner.
-        if case .session(let session) = caller, scope != .full, session != registration.sessionId { throw CanvasControlError(code: "out_of_scope", message: "Canvas belongs to another tab.") }
+        try authorize(registration, authority: authority)
+        if request.operation == "export-checkpoint" { return try await exportCheckpoint(registration, request) }
+        if request.operation == "snapshot" { return try await snapshot(registration, request) }
         if request.operation == "read" {
             let replay = try CanvasJSON.parse(storage(for: registration).load(canvasId: id, fullReplay: true).wireData())
             return CanvasJSON.object([("registration", metadata(registration, coordinator: coordinators[id])), ("recovery", replay)]).json
@@ -87,6 +125,76 @@ enum CanvasPreferences {
         guard let json = request.json else { throw CanvasControlError(code: "canvas_request", message: "apply requires a complete semantic JSON command.") }
         if request.operation == "stream" { return try await coordinator.stream(json) }
         return try await coordinator.apply(json)
+    }
+    /// An intake's canvas accepts that intake's runner and the app, whatever the scope level, and refuses every other caller:
+    /// a tab's token, another intake's runner, a bare shell. A tab's canvas keeps its old rule and refuses runners.
+    private func authorize(_ registration: Registration, authority: Authority) throws {
+        if let owner = registration.owner {
+            if case .app = authority { return }
+            if case .socket(.intakeRunner(let intake), _) = authority, intake == owner.intakeId { return }
+            throw CanvasControlError(code: "out_of_scope", message: "This canvas belongs to an intake; only that intake's runner can use it.")
+        }
+        guard case .socket(let caller, let scope) = authority else { return }
+        if case .intakeRunner = caller { throw CanvasControlError(code: "out_of_scope", message: "Canvas belongs to a tab.") }
+        if case .session(let session) = caller, scope != .full, session != registration.sessionId { throw CanvasControlError(code: "out_of_scope", message: "Canvas belongs to another tab.") }
+    }
+    /// The project a canvas's origin lives in now: its tab's, or its intake's. Nil when the origin is gone.
+    private func originProject(_ registration: Registration) -> UUID? {
+        if let owner = registration.owner { return intakeProject?(owner.intakeId) }
+        return ownerProject(registration.sessionId)
+    }
+    /// One canvas per (intake, visual): a repeat returns it, also after a restart. Closing a tab never touches it.
+    private func createIntakeCanvas(_ request: WireCanvasRequest, authority: Authority) async throws -> String {
+        guard let intake = request.intake, let visual = request.visual else { throw CanvasStorageError.invalid("create fields") }
+        switch authority {
+        case .app: break
+        case .socket(let caller, _):
+            guard case .intakeRunner(let id) = caller, id == intake else { throw CanvasControlError(code: "out_of_scope", message: "Only that intake's runner can make its canvases.") }
+        }
+        guard let project = intakeProject?(intake) else { throw CanvasControlError(code: "out_of_scope", message: "No such intake for this caller.") }
+        let registration: Registration
+        if let existing = registrations!.first(where: { $0.owner?.intakeId == intake && $0.owner?.visualId == visual }) { registration = existing }
+        else {
+            registration = Registration(canvasId: UUID().uuidString.lowercased(), documentId: UUID().uuidString.lowercased(), sessionId: intake, projectId: project,
+                owner: Owner(kind: "intake", intakeId: intake, visualId: visual, projectId: project))
+            var next = registrations!; next.append(registration)
+            try save(next); registrations = next
+        }
+        let coordinator = try coordinator(for: registration); coordinator.start()
+        return metadata(registration, coordinator: coordinator).json
+    }
+    // Both write only into a folder the caller named, and only after TypeScript produced the plan from the retained checkpoint.
+    private func exportPlan(_ registration: Registration, checkpointId: String) async throws -> CanvasCheckpointExportPlan {
+        let coordinator = try coordinator(for: registration)
+        let query = CanvasJSON.object([("kind", .string("checkpoint.export")), ("checkpointId", .string(checkpointId))]).json
+        return try CanvasCheckpointExportPlan(reply: try await coordinator.apply(query))
+    }
+    private func exportCheckpoint(_ registration: Registration, _ request: WireCanvasRequest) async throws -> String {
+        let plan = try await exportPlan(registration, checkpointId: request.checkpointId!)
+        let store = try storage(for: registration)
+        let files = try CanvasExportWriter.write(plan, to: request.out!) { try store.getBlob($0, canvasId: registration.canvasId) }
+        return CanvasJSON.object([("entry", .string(plan.entry)), ("files", .array(files.map(CanvasJSON.string))), ("checkpointId", .string(plan.checkpointId)), ("treeHash", .string(plan.treeHash))]).json
+    }
+    /// The verified export folder of one checkpoint, reused by snapshots and the attachment view. Exports are immutable, so a folder whose
+    /// listed files still hash correctly is the checkpoint; otherwise it is written again.
+    func exportFolder(canvasId: String, checkpointId: String) async throws -> URL {
+        try loadRegistrations()
+        guard let registration = registrations?.first(where: { canvasExact($0.canvasId, canvasId) }) else { throw CanvasControlError(code: "unknown_canvas", message: "No registered canvas has that ID.") }
+        let cache = CanvasExportCache(root: root.appendingPathComponent("exports", isDirectory: true))
+        let folder = cache.folder(canvasId: canvasId, checkpointId: checkpointId)
+        if cache.verified(folder, checkpointId: checkpointId) != nil { return folder }
+        let plan = try await exportPlan(registration, checkpointId: checkpointId)
+        let store = try storage(for: registration)
+        try CanvasExportWriter.write(plan, to: folder.path) { try store.getBlob($0, canvasId: canvasId) }
+        return folder
+    }
+    private func snapshot(_ registration: Registration, _ request: WireCanvasRequest) async throws -> String {
+        let folder = try await exportFolder(canvasId: registration.canvasId, checkpointId: request.checkpointId!)
+        let renderer = snapshotRenderer ?? CanvasSnapshotter()
+        let results = try await renderer.render(folder: folder, screens: request.screens ?? [], viewports: request.viewports ?? [], to: try CanvasConfinedFolder.destination(request.out!))
+        let manifest = try CanvasExportManifest.read(folder)
+        return CanvasJSON.object([("files", .array(results.map { .string($0.file) })), ("checkpointId", .string(request.checkpointId!)), ("treeHash", .string(manifest.hashes.treeHash)),
+            ("captures", .array(results.map { .object([("screen", .string($0.screen)), ("viewport", .string($0.viewport)), ("file", .string($0.file)), ("pixelWidth", .number(Double($0.pixelWidth))), ("pixelHeight", .number(Double($0.pixelHeight))), ("samples", .number(Double($0.samples))), ("layout", .string($0.layout))]) }))]).json
     }
     private func loadRegistrations() throws {
         if registrations != nil { return }
@@ -108,6 +216,10 @@ enum CanvasPreferences {
         let delivery = deliveryChannel.map { CanvasDelivery(channel: $0, enabled: enabled) }
         let store = try CanvasStorage(root: root.appendingPathComponent(registration.canvasId), authority: authority, canRead: { true }, canWrite: enabled)
         if let delivery {
+            if let owner = registration.owner {
+                delivery.intake = CanvasIntakeBinding(intakeId: owner.intakeId, visualId: owner.visualId,
+                    inbox: { [weak self] in self?.intakeInbox }, thread: { [weak self] in self?.intakeThread?(owner.intakeId, owner.visualId) })
+            }
             store.validateDeliveryIntent = { [weak delivery] descriptor, token, binding in
                 delivery?.authority.validate(descriptor, token: token, binding: binding) ?? false
             }
@@ -142,7 +254,7 @@ enum CanvasPreferences {
                     context: { [weak self] in
                         // Valid only while Canvas is on, this engine lease is current and the tab still lives in the project.
                         try validate()
-                        guard let self, self.ownerProject(registration.sessionId) == registration.projectId else { throw CanvasControlError(code: "project_foreign", message: "The originating tab no longer belongs to this canvas's project.") }
+                        guard let self, self.originProject(registration) == registration.projectId else { throw CanvasControlError(code: "project_foreign", message: "The originating tab or intake no longer belongs to this canvas's project.") }
                         return "\(registration.canvasId)|\(registration.projectId)|\(registration.sessionId)|\(lease.generation)"
                     })
                 let adapters = CanvasProjectAdapterHost(makeAccess: { [weak self] dir in self?.projectAccess(registration: registration, prefix: dir, limits: .adapter) }, validate: validate, consent: consent)
@@ -179,7 +291,7 @@ enum CanvasPreferences {
         guard let provider = projectRoot else { return nil }
         return CanvasProjectAccess(root: { provider(registration.projectId) }, limits: limits, prefix: prefix, authorize: { [weak self] in
             guard let self, self.enabled() else { throw CanvasControlError(code: "canvas_disabled", message: "Enable Canvas in Settings → Devices.") }
-            guard self.ownerProject(registration.sessionId) == registration.projectId else {
+            guard self.originProject(registration) == registration.projectId else {
                 throw CanvasControlError(code: "project_foreign", message: "The originating tab no longer belongs to this canvas's project.")
             }
         })
@@ -190,9 +302,9 @@ enum CanvasPreferences {
         return { [weak self] descriptor in
             // A closed origin may retain a local failed/inbox row. A moved live
             // tab cannot authorize delivery into a different project's context.
-            func originStillOwns() -> Bool {
+            @MainActor func originStillOwns() -> Bool {
                 guard let self else { return false }
-                let current = self.ownerProject(registration.sessionId)
+                let current = self.originProject(registration)
                 return current == nil || current == registration.projectId
             }
             guard originStillOwns() else { throw CanvasStorageError.authority }
@@ -231,6 +343,7 @@ enum CanvasPreferences {
         }
     }
     private func metadata(_ r: Registration, coordinator: CanvasEngineCoordinator?) -> CanvasJSON {
-        .object([("canvasId", .string(r.canvasId)), ("documentId", .string(r.documentId)), ("sessionId", .string(r.sessionId.uuidString)), ("projectId", .string(r.projectId.uuidString)), ("state", .string(enabled() ? (coordinator?.state.rawValue ?? "stopped") : "disabled")), ("engine", coordinator?.runtime?.information.flatMap { try? CanvasJSON.parse(Data($0.utf8)) } ?? .null), ("failure", coordinator?.failure.map(CanvasJSON.string) ?? .null)])
+        let owner: CanvasJSON = r.owner.map { .object([("kind", .string($0.kind)), ("intakeId", .string($0.intakeId.uuidString)), ("visualId", .string($0.visualId)), ("projectId", .string($0.projectId.uuidString))]) } ?? .null
+        return .object([("owner", owner), ("canvasId", .string(r.canvasId)), ("documentId", .string(r.documentId)), ("sessionId", .string(r.sessionId.uuidString)), ("projectId", .string(r.projectId.uuidString)), ("state", .string(enabled() ? (coordinator?.state.rawValue ?? "stopped") : "disabled")), ("engine", coordinator?.runtime?.information.flatMap { try? CanvasJSON.parse(Data($0.utf8)) } ?? .null), ("failure", coordinator?.failure.map(CanvasJSON.string) ?? .null)])
     }
 }

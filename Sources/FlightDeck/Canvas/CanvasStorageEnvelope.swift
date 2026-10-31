@@ -12,10 +12,22 @@ struct CanvasStorageAuthority: Equatable {
     let canvasId: String; let documentId: String; let sessionId: String; let lease: CanvasEngineLease
 }
 struct CanvasSnapshotRef: Codable { let hash: String; let engineVersion: String; let schemaVersion: Int }
+/// Where a canvas owned by an intake delivers: one of that intake's threads, not a terminal session.
+struct CanvasDeliveryTarget: Codable, Equatable {
+    static let intakeThread = "intakeThread"
+    let kind: String; let intakeId: String; let threadId: String
+}
 struct CanvasDeliveryDescriptor: Codable {
     let messageId: String; let destinationSessionId: String; let action: String; let contextHash: String
     var destinationGeneration: String? = nil
-    var fingerprint: String { CanvasJSON.array([.string(messageId),.string(destinationSessionId),.string(action),.string(contextHash),destinationGeneration.map(CanvasJSON.string) ?? .null]).hash }
+    /// Absent for a tab's canvas (its destination is `destinationSessionId`). Native fills it for an intake's canvas.
+    var destination: CanvasDeliveryTarget? = nil
+    // A descriptor with no destination hashes exactly as it did before destinations existed.
+    var fingerprint: String {
+        var parts: [CanvasJSON] = [.string(messageId),.string(destinationSessionId),.string(action),.string(contextHash),destinationGeneration.map(CanvasJSON.string) ?? .null]
+        if let destination { parts.append(.array([.string(destination.kind),.string(destination.intakeId),.string(destination.threadId)])) }
+        return CanvasJSON.array(parts).hash
+    }
 }
 struct CanvasCommitAck: Codable, Equatable { let firstSeq: Int64; let lastSeq: Int64; let duplicate: Bool }
 struct CanvasStoredEvent { let seq: Int64; let body: Data }

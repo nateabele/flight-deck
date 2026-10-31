@@ -303,6 +303,9 @@ final class DelegationService {
         switch caller {
         case .human: owner = nil
         case .session(let id): owner = id
+        case .intakeRunner:
+            return reply(.err(cid: cid, code: "out_of_scope",
+                              message: "an intake runner has no tab to own a delegated run"))
         case .invalid:
             // A token that names no tab could own nothing it starts and see nothing it asks
             // about, so every answer would be wrong; refused like a scoped write is.

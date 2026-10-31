@@ -198,6 +198,8 @@ export function replay(initial: DocumentState, input: unknown[], throughSeq = 0,
       if (event.kind === 'feedback.sent') {
         const c = event.originalIntent;
         validateFrozenFeedback(c.context, event.canvasId, annotations, (revision, nodeId) => { const at = states.get(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId)); }, thread => annotationVersions.get(thread.threadId)?.has(hashJson(thread)) ?? false);
+        const named = c.context.checkpointId;
+        if (named && seenCheckpoints.get(named)?.checkpoint.revision !== c.context.subjectRevision) fail('feedback-context', 'context names a checkpoint that is not of its subject revision');
         if (event.eventId !== c.eventId || event.actorId !== c.actorId || event.scopeId !== state.rootId || event.transactionId !== c.eventId || hashJson(c.descriptor) !== hashJson(event.payload) || hashBytes(contextBytes(c.context)) !== c.descriptor.contextHash || c.descriptor.action === 'revise-selection' && !c.context.selection || c.context.action !== undefined && c.context.action !== c.descriptor.action) fail('feedback-context', 'feedback intent/descriptor differs');
       }
       if (event.kind === 'resource') { registerDependency(registered, event.payload); resources.set(event.payload.resourceId, event.payload); }

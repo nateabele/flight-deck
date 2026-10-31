@@ -144,4 +144,51 @@ private extension XCTestExpectation {
         func poll() { if condition() { fulfill() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.005, execute: poll) } }
         DispatchQueue.main.async(execute: poll); return self
     }
+
+    // MARK: Task 10: comps
+    func testParserTakesIntakeOwnedCreateExportCheckpointAndSnapshot() throws {
+        let intake = UUID()
+        guard case .canvas(let create) = try CLIArguments.parse(["canvas", "create", "--intake", intake.uuidString, "--visual", "pairing"]).command else { return XCTFail() }
+        XCTAssertEqual(create.intake, intake); XCTAssertEqual(create.visual, "pairing"); XCTAssertNil(create.session)
+        guard case .canvas(let export) = try CLIArguments.parse(["canvas", "export-checkpoint", "cid", "pairing-r1", "--out", "/tmp/x"]).command else { return XCTFail() }
+        XCTAssertEqual(export.canvasId, "cid"); XCTAssertEqual(export.checkpointId, "pairing-r1"); XCTAssertEqual(export.out, "/tmp/x")
+        guard case .canvas(let snap) = try CLIArguments.parse(["canvas", "snapshot", "cid", "pairing-r1", "--out", "d", "--screen", "home", "--screen", "settings", "--viewport", "phone"]).command else { return XCTFail() }
+        XCTAssertEqual(snap.screens, ["home", "settings"]); XCTAssertEqual(snap.viewports, ["phone"])
+        for bad in [["canvas", "create", "--intake", intake.uuidString], ["canvas", "create", "--visual", "v"], ["canvas", "create", "--intake", "nope", "--visual", "v"],
+                    ["canvas", "create", "--intake", intake.uuidString, "--visual", "v", "--session", "self"], ["canvas", "export-checkpoint", "cid", "cp"], ["canvas", "export-checkpoint", "cid"],
+                    ["canvas", "export-checkpoint", "cid", "cp", "--out", "a", "--out", "b"], ["canvas", "export-checkpoint", "cid", "cp", "--out", "a", "--screen", "x"],
+                    ["canvas", "snapshot", "cid", "cp"], ["canvas", "status", "cid", "--out", "x"]] {
+            XCTAssertThrowsError(try CLIArguments.parse(bad), bad.joined(separator: " "))
+        }
+    }
+    func testIntakeCreateSendsTheIntakeAndNeverATab() throws {
+        let intake = UUID(), t = FakeTransport(); var failure: Int32?
+        let invocation = try CLIArguments.parse(["canvas", "create", "--intake", intake.uuidString, "--visual", "pairing"])
+        CLIRunner(invocation: invocation, transport: t, context: CLIContext(selfID: UUID(), cwd: "/w", json: true, isTTY: false), out: { _ in }, err: { _ in }, finish: { failure = $0 }, schedule: { _, _ in }).run()
+        t.ready()
+        guard case .req(_, .canvas(let wire)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        XCTAssertEqual(wire.operation, "create"); XCTAssertEqual(wire.intake, intake); XCTAssertEqual(wire.visual, "pairing"); XCTAssertNil(wire.session, "the intake is the owner, not the caller's tab")
+        XCTAssertNil(failure)
+    }
+    func testARelativeOutBecomesAbsoluteAgainstTheCallersFolder() throws {
+        let t = FakeTransport()
+        let invocation = try CLIArguments.parse(["canvas", "snapshot", "cid", "cp", "--out", "shots/a"])
+        CLIRunner(invocation: invocation, transport: t, context: CLIContext(selfID: nil, cwd: "/Users/me/work", json: true, isTTY: false), out: { _ in }, err: { _ in }, finish: { _ in }, schedule: { _, _ in }).run()
+        t.ready()
+        guard case .req(_, .canvas(let wire)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        XCTAssertEqual(wire.out, "/Users/me/work/shots/a"); XCTAssertEqual(wire.checkpointId, "cp"); XCTAssertNil(wire.screens)
+    }
+    func testWithTheAppAbsentTheCLIExitsNonZeroAndSaysToOpenFlightDeck() throws {
+        for args in [["canvas", "create", "--intake", UUID().uuidString, "--visual", "v"], ["canvas", "export-checkpoint", "c", "p", "--out", "/tmp/x"], ["canvas", "snapshot", "c", "p", "--out", "/tmp/x"]] {
+            let t = FakeTransport(); var code: Int32?, err: [String] = []
+            CLIRunner(invocation: try CLIArguments.parse(args), transport: t, context: CLIContext(selfID: nil, cwd: "/w", json: true, isTTY: false), out: { _ in }, err: { err.append($0) }, finish: { code = $0 }, schedule: { _, _ in }).run()
+            t.onDisconnect?(nil)
+            XCTAssertEqual(code, 69, args.joined(separator: " ")); XCTAssertTrue(err.contains("flightdeck: open Flight Deck to make comps"), "\(err)")
+        }
+        // Other commands keep their old behavior: no comps hint.
+        let t = FakeTransport(); var err: [String] = []
+        CLIRunner(invocation: try CLIArguments.parse(["ls"]), transport: t, context: CLIContext(selfID: nil, cwd: "/w", json: true, isTTY: false), out: { _ in }, err: { err.append($0) }, finish: { _ in }, schedule: { _, _ in }).run()
+        t.onDisconnect?(nil)
+        XCTAssertTrue(err.isEmpty)
+    }
 }

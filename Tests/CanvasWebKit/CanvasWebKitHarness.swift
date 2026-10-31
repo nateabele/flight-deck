@@ -7,7 +7,7 @@ import Foundation
         let app = NSApplication.shared; app.setActivationPolicy(.prohibited)
         Task { @MainActor in
             // The default run (no target flag) also covers streaming, project access and managed HTML.
-            do { try await exercise(); if CommandLine.arguments.count == 1 { try await project(); try await adapter(); try await adapterCases() }; print("CANVAS WEBKIT PASS"); exit(0) }
+            do { try await exercise(); if CommandLine.arguments.count == 1 { try await project(); try await adapter(); try await adapterCases(); try await snapshots() }; print("CANVAS WEBKIT PASS"); exit(0) }
             catch { fputs("CANVAS WEBKIT FAIL: \(error)\n", stderr); exit(1) }
         }
         app.run()
@@ -45,6 +45,7 @@ import Foundation
         if CommandLine.arguments.contains("--project") { try await project(); return }
         if CommandLine.arguments.contains("--adapter") { try await adapter(); return }
         if CommandLine.arguments.contains("--adapter-cases") { try await adapterCases(); return }
+        if CommandLine.arguments.contains("--snapshots") { try await snapshots(); return }
 
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("canvas-webkit-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

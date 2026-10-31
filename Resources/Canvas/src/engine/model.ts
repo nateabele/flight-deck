@@ -1,6 +1,7 @@
 import { documentSchema } from './protocol.ts';
 import type { DocumentState } from './protocol.ts';
 import { hashJson } from './hash.ts';
+import { declarationIssue } from './screens.ts';
 export class CanvasError extends Error {
   code: string;
   constructor(code: string, message: string) { super(message); this.code = code; }
@@ -28,4 +29,6 @@ export function validateDocument(state: DocumentState): void {
   for (const [id, node] of Object.entries(state.nodes)) {
     if (id !== node.id || state.tombstones.includes(id)) fail('identity', 'node key mismatch or reused tombstone');
   }
+  const issue = declarationIssue(state.nodes[state.rootId], state.nodes);
+  if (issue) fail('screens', issue);
 }

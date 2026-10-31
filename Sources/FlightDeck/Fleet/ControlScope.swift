@@ -36,6 +36,32 @@ enum ControlCaller: Equatable {
     /// different secret. Treated the same as a caller with no standing at all: scoped levels
     /// fail closed rather than falling back to `.human`'s trust.
     case invalid
+    /// The detached `ThreadRunner` of one intake, proven by a token the app made for that intake and nothing else
+    /// (`IntakeRunnerTokens`). It has no tab: it reaches only the canvases its intake owns.
+    case intakeRunner(UUID)
+}
+
+/// Runner tokens and the intakes they speak for. The app makes one token per intake and hands it to that intake's
+/// ThreadRunner in `FLIGHT_DECK_CALLER`; the control socket resolves it here to `ControlCaller.intakeRunner`.
+///
+/// Minting belongs to Planning v2 (P1). Until it lands nothing registers a token in a shipping build, so no runner
+/// can reach the socket as one; tests register fixture tokens to exercise the verification path. Tokens are opaque,
+/// compared whole, and never derived from an intake id, so a token for one intake cannot be altered into another's.
+final class IntakeRunnerTokens: @unchecked Sendable {
+    private let lock = NSLock()
+    private var intakes: [String: UUID] = [:]
+    /// False for a token that is too short to resist guessing or that could be mistaken for a codex-thread suffix.
+    @discardableResult
+    func register(_ token: String, for intake: UUID) -> Bool {
+        guard token.utf8.count >= 16, token.utf8.count <= 256,
+              token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "._~-".contains($0)) }) else { return false }
+        lock.lock(); defer { lock.unlock() }
+        intakes[token] = intake
+        return true
+    }
+    func revoke(_ token: String) { lock.lock(); intakes[token] = nil; lock.unlock() }
+    func revoke(intake: UUID) { lock.lock(); intakes = intakes.filter { $0.value != intake }; lock.unlock() }
+    func intake(forToken token: String) -> UUID? { lock.lock(); defer { lock.unlock() }; return intakes[token] }
 }
 
 /// A pure policy for whether a `flightdeck` CLI caller may issue a given fleet command or
@@ -69,8 +95,9 @@ enum ControlScope {
     /// `nil` means no token was presented (`.human`); a token that fails to resolve is
     /// `.invalid` rather than `.human` — a forged or stale token should fail closed under a
     /// scoped level, not fall back to a human's unrestricted trust.
-    static func caller(token: String?, secret: Data) -> ControlCaller {
+    static func caller(token: String?, secret: Data, runnerTokens: IntakeRunnerTokens? = nil) -> ControlCaller {
         guard let token else { return .human }
+        if let intake = runnerTokens?.intake(forToken: token) { return .intakeRunner(intake) }
         guard let session = ControlEnvironment.session(forToken: token, secret: secret) else {
             return .invalid
         }
@@ -126,8 +153,12 @@ enum ControlScope {
             if caller == .invalid { return false }
             if canvas.isReadOnly { return true }
             if level == .full || caller == .human { return true }
-            guard case .session = caller else { return false }
-            return level == .ownSession
+            // A tab's agent, or an intake's runner: each reaches only what it owns (the app checks which), and only when
+            // the user has not narrowed scope to read-only.
+            switch caller {
+            case .session, .intakeRunner: return level == .ownSession
+            case .human, .invalid: return false
+            }
         case .peer(let peer):
             if caller == .invalid { return false }
             if peer.operation == "list" || peer.operation == "receive" { return true }

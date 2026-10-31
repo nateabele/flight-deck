@@ -103,12 +103,17 @@ export const annotationSchema = z.strictObject({ threadId: id, nodeId: id, subje
   // Author of the root comment. Absent on records written before it was stored.
   actorId: id.optional() });
 export type Annotation = z.infer<typeof annotationSchema>;
-export const deliverySchema = z.strictObject({ messageId: id, destinationSessionId: id, action: z.enum(['send-comments', 'revise-selection']), contextHash: hash, destinationGeneration: id.optional() });
+// A canvas owned by an intake delivers to one of its threads, not to a terminal session: the destination names it.
+export const deliveryDestinationSchema = z.strictObject({ kind: z.literal('intakeThread'), intakeId: id, threadId: id });
+export type DeliveryDestination = z.infer<typeof deliveryDestinationSchema>;
+export const deliverySchema = z.strictObject({ messageId: id, destinationSessionId: id, action: z.enum(['send-comments', 'revise-selection']), contextHash: hash, destinationGeneration: id.optional(), destination: deliveryDestinationSchema.optional() });
 export type DeliveryDescriptor = z.infer<typeof deliverySchema>;
 export const feedbackContextSchema = z.strictObject({ schemaVersion: z.literal(1), canvasId: id, subjectRevision: id,
   selection: z.strictObject({ nodeId: id, subjectRevision: id }).nullable(), threads: z.array(annotationSchema).max(256),
   // The requested action. Absent on contexts frozen before it was recorded.
-  action: z.enum(['send-comments', 'revise-selection']).optional() });
+  action: z.enum(['send-comments', 'revise-selection']).optional(),
+  // The retained checkpoint of the subject revision, when one exists: a comp's comments name the revision they review.
+  checkpointId: id.optional() });
 export type FeedbackContext = z.infer<typeof feedbackContextSchema>;
 export const feedbackCommandSchema = z.strictObject({ kind: z.literal('feedback.send'), eventId: id, actorId: id,
   descriptor: deliverySchema, context: feedbackContextSchema });
@@ -123,6 +128,8 @@ export const engineQuerySchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('history.preview'), request: historyRequestSchema }),
   z.strictObject({ kind: z.literal('checkpoint.list') }),
   z.strictObject({ kind: z.literal('checkpoint.inspect'), checkpointId: id }),
+  z.strictObject({ kind: z.literal('checkpoint.export'), checkpointId: id }),
+  z.strictObject({ kind: z.literal('render.static'), screen: id, viewport: id }),
   z.strictObject({ kind: z.literal('scope.inspect'), scopeId: id }),
   z.strictObject({ kind: z.literal('restore.preview'), request: restoreRequestSchema }),
 ]);

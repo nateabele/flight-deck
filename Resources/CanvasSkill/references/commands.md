@@ -118,3 +118,25 @@ Claude adopted tabs receive a safe deferred /reload-plugins when active and idle
 Codex shared-daemon tabs refresh their account skill cache natively without starting a turn.
 If an older independent Codex terminal still misses the skill, open a new tab or restart it
 when convenient; do not kill sessions or restart a daemon to force discovery.
+
+## Comps: screens, viewports, export and snapshots
+
+A comp for a Flight Control plan is one canvas per visual, owned by the intake (made by `flightdeck canvas create --intake UUID --visual ID`,
+the same canvas every time). Declare what it shows in the root's props, after the screen nodes exist:
+
+```json
+{"op":"setProps","nodeId":"root","set":{"screens":[{"id":"home","label":"Home"}],"viewports":[{"id":"phone","profile":"iPhone 15","width":390,"height":844}],"defaultScreen":"home","defaultViewport":"phone"},"unset":[]}
+```
+
+Every screen ID must name an existing node (not the root, and not inside another screen); IDs are 1-64 letters, digits, `-` or `_`.
+The engine refuses anything else, and refuses removing a declared screen's node until the declaration drops it. Save each revision as
+checkpoint `<visualID>-r<n>`; `checkpoint.list` and `checkpoint.inspect` return the screens, viewports and defaults it captured.
+
+```sh
+flightdeck canvas export-checkpoint CANVAS_ID pairing-r2 --out DIR          # home@phone.html ..., assets/, checkpoint.json
+flightdeck canvas snapshot CANVAS_ID pairing-r2 --out DIR [--screen ID]... [--viewport ID]...
+```
+
+Both read one retained checkpoint and never change the canvas. They refuse `version_missing` when the checkpoint's pinned kit is not the one
+this build draws (the current kit is never substituted), `checkpoint_missing` for an unknown ID, and `engine_not_ready` while the engine loads.
+`--out` must be empty or an earlier export of the same checkpoint (snapshots only add `snapshot@SCREEN-VIEWPORT.png`).

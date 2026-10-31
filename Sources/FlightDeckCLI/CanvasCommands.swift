@@ -4,14 +4,36 @@ import FleetKit
 public struct CanvasCommand: Equatable {
     public let operation: String
     public let canvasId: String?
-    public let session: String?
+    public var session: String?
     public let json: String?
+    /// `create --intake UUID --visual ID`.
+    public var intake: UUID?
+    public var visual: String?
+    /// `export-checkpoint` and `snapshot`: the checkpoint, the output folder as typed, and (snapshot) what to capture.
+    public var checkpointId: String?
+    public var out: String?
+    public var screens: [String] = []
+    public var viewports: [String] = []
+    public init(operation: String, canvasId: String?, session: String?, json: String?, intake: UUID? = nil, visual: String? = nil,
+                checkpointId: String? = nil, out: String? = nil, screens: [String] = [], viewports: [String] = []) {
+        self.operation = operation; self.canvasId = canvasId; self.session = session; self.json = json; self.intake = intake; self.visual = visual
+        self.checkpointId = checkpointId; self.out = out; self.screens = screens; self.viewports = viewports
+    }
 }
 enum CanvasArguments {
+    /// What the CLI says when the app is not running: a comp is made by the app's canvas engine, so there is nothing to wait for.
+    public static let appAbsent = "open Flight Deck to make comps"
     static let help = """
     flightdeck canvas — persistent app-owned previews (enable in Settings → Devices)
 
       create [--session self|ID]   register a canvas; boot without opening a window
+      create --intake UUID --visual ID
+                                  the canvas an intake owns for one visual (the same one every time)
+      export-checkpoint ID CHECKPOINT --out DIR
+                                  static pages, assets/ and checkpoint.json of one retained checkpoint
+      snapshot ID CHECKPOINT --out DIR [--screen ID]... [--viewport ID]...
+                                  snapshot@SCREEN-VIEWPORT.png per page (default: every screen at the default
+                                  viewport, plus the default screen at every viewport)
       open ID                     show the existing canvas window
       status ID                   lifecycle, validated engine revision and sequence
       read ID                     registration and committed replay journal (works disabled)
@@ -32,15 +54,28 @@ enum CanvasArguments {
             if let flag = cursor.nextFlag(), flag != "--help" && flag != "-h" { throw CLIUsageError("canvas: unknown flag \(flag)") }
             return CanvasCommand(operation: "help", canvasId: nil, session: nil, json: nil)
         }
-        guard ["create", "open", "read", "export", "status", "apply", "stream"].contains(op) else { throw CLIUsageError("canvas: unknown operation \(op)") }
+        guard ["create", "open", "read", "export", "status", "apply", "stream", "export-checkpoint", "snapshot"].contains(op) else { throw CLIUsageError("canvas: unknown operation \(op)") }
         let id = op == "create" ? nil : try cursor.requirePositional("canvas \(op) requires a canvas ID")
+        let writes = op == "export-checkpoint" || op == "snapshot"
+        let checkpoint = writes ? try cursor.requirePositional("canvas \(op) requires a checkpoint ID") : nil
         let json = op == "apply" ? try cursor.requirePositional("canvas apply requires JSON or - for stdin") : nil
-        var session: String?
+        var command = CanvasCommand(operation: op, canvasId: id, session: nil, json: json, checkpointId: checkpoint)
         while let flag = cursor.nextFlag() {
-            guard op == "create", flag == "--session", session == nil else { throw CLIUsageError("canvas \(op): unexpected flag \(flag)") }
-            session = try cursor.require(after: flag)
+            switch (op, flag) {
+            case ("create", "--session") where command.session == nil && command.intake == nil: command.session = try cursor.require(after: flag)
+            case ("create", "--intake") where command.intake == nil && command.session == nil:
+                guard let uuid = UUID(uuidString: try cursor.require(after: flag)) else { throw CLIUsageError("canvas create: --intake needs an intake UUID") }
+                command.intake = uuid
+            case ("create", "--visual") where command.visual == nil: command.visual = try cursor.require(after: flag)
+            case ("export-checkpoint", "--out"), ("snapshot", "--out"): guard command.out == nil else { throw CLIUsageError("canvas \(op): --out given twice") }; command.out = try cursor.require(after: flag)
+            case ("snapshot", "--screen"): command.screens.append(try cursor.require(after: flag))
+            case ("snapshot", "--viewport"): command.viewports.append(try cursor.require(after: flag))
+            default: throw CLIUsageError("canvas \(op): unexpected flag \(flag)")
+            }
         }
-        return CanvasCommand(operation: op, canvasId: id, session: session, json: json)
+        if op == "create", (command.intake == nil) != (command.visual == nil) { throw CLIUsageError("canvas create: --intake and --visual go together") }
+        if writes, command.out == nil { throw CLIUsageError("canvas \(op) requires --out DIR") }
+        return command
     }
 }
 
@@ -152,7 +187,11 @@ final class CanvasCommandRunner {
         send(#"{"v":1,"stream":"\#(streamId)","seq":\#(seq),\#(action)}"#)
     }
     private func send(_ json: String?) {
-        let requestCID = hooks.send(.canvas(WireCanvasRequest(operation: command.operation, canvasId: command.canvasId, session: command.operation == "create" ? session : nil, json: json)))
+        // Creating for an intake never names a tab: the intake is the owner.
+        let origin = command.operation == "create" && command.intake == nil ? session : nil
+        let requestCID = hooks.send(.canvas(WireCanvasRequest(operation: command.operation, canvasId: command.canvasId, session: origin, json: json,
+            intake: command.intake, visual: command.visual, checkpointId: command.checkpointId, out: command.out,
+            screens: command.screens.isEmpty ? nil : command.screens, viewports: command.viewports.isEmpty ? nil : command.viewports)))
         pendingCID = requestCID
         hooks.expect(requestCID) { frame in
             guard !self.finished, self.pendingCID == requestCID else { return }

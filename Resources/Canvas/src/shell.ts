@@ -9,6 +9,7 @@ import { CanvasEngine } from './engine/commit.ts';
 import { createDocument } from './engine/model.ts';
 import { createCanvasHost, createProjectReader } from './host/bridge.ts';
 import { ProjectService, isProjectKind } from './project/service.ts';
+import { importLegacyHtml } from './project/legacy-import.ts';
 import type { IsolatedHost } from './project/service.ts';
 import { IsolatedWebAdapter } from './project/isolated.ts';
 import type { NativeAdapterApi } from './project/isolated.ts';
@@ -224,6 +225,11 @@ async function applyInternal(json: string, deliveryIntent?: string) {
     busy = true;
     try {
       const command = JSON.parse(json);
+      if (command?.kind === 'html.import') {
+        const { importId, html, title } = command;
+        const result = await importLegacyHtml({ submit: next => commitAndRender(next as { kind?: string }), head: () => engine!.head, committed: id => engine!.committedEvent(id) }, { importId, html, title, actorId: 'legacy-import' });
+        return JSON.stringify(result);
+      }
       if (isProjectKind(command?.kind)) {
         const result = await project!.handle(command);
         if (command.kind === 'project.adapter') status.textContent = project!.statusNote ?? 'Built-in kit';
@@ -237,6 +243,8 @@ async function applyInternal(json: string, deliveryIntent?: string) {
         const plan = await engine.previewHistory(query.data.request);
         return JSON.stringify({ plan, comparison: engine.historyComparison(plan.planHash), revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq });
       }
+      if (query.success && query.data.kind === 'render.static') return JSON.stringify({ ...engine.staticPage(query.data.screen, query.data.viewport), lastSeq: engine.lastSeq });
+      if (query.success && query.data.kind === 'checkpoint.export') return JSON.stringify({ ...await engine.exportCheckpoint(query.data.checkpointId), lastSeq: engine.lastSeq });
       if (query.success && query.data.kind === 'checkpoint.list') return JSON.stringify({ checkpoints: checkpointSummaries(), revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq });
       if (query.success && query.data.kind === 'checkpoint.inspect') {
         return JSON.stringify({ ...await engine.inspectCheckpoint(query.data.checkpointId), revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq });
@@ -285,5 +293,5 @@ async function streamInternal(json: string) {
     return JSON.stringify({ refusal: { code: refusal.code ?? 'stream_refused', message: refusal.message ?? String(error) } });
   } finally { busy = false; }
 }
-function checkpointSummaries() { return engine!.checkpoints.map(({ nodes, ...checkpoint }) => ({ ...checkpoint, nodeCount: Object.keys(nodes).length })); }
+function checkpointSummaries() { return engine!.checkpointSummaries(); }
 window.flightdeckCanvas = api;

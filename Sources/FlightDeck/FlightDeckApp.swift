@@ -310,6 +310,13 @@ struct FlightDeckApp: App {
             ownerProject: { [weak store] session in store?.repos.first(where: { $0.sessions.contains(where: { $0.id == session }) })?.id })
         canvas.projectRoot = { [weak store] id in store?.repos.first(where: { $0.id == id })?.url }
         canvas.adapterPrompter = CanvasAdapterAlertPrompter()
+        // An intake's project, for canvases an intake owns. Inbox and thread lookup stay unset until Planning v2 installs them,
+        // so comments from an intake canvas refuse with `threads_unavailable` rather than queue.
+        canvas.intakeProject = { [weak store] id in
+            guard let store, let intake = store.intakeService.intakes.first(where: { $0.id == id }) else { return nil }
+            let key = IntakeService.projectKey(intake.projectPath)
+            return store.repos.first(where: { IntakeService.projectKey($0.url.path) == key })?.id
+        }
         if !isResettingState {
             canvas.setPreference = { value in
                 UserDefaults.standard.set(value, forKey: CanvasPreferences.enabledKey)
