@@ -39,6 +39,8 @@ export class IsolatedWebAdapter implements PreviewAdapter {
   private bundle: PinnedBundle;
   private committed: () => DocumentState;
   private instance = '';
+  /** The instance that has been brought to the committed screen. A bound instance that is not ready is retried. */
+  private ready = '';
   private source: object = {};
   private channel?: AdapterChannel;
   private outgoing = '';
@@ -67,6 +69,7 @@ export class IsolatedWebAdapter implements PreviewAdapter {
   async mount() {
     this.bind(await this.api.mount(this.buildDir, this.bundle));
     await this.exchange({ kind: 'mount', payload: {} }, 'ready');
+    this.ready = this.instance;
   }
   /** One request and its validated reply. A reply from any other instance, source, nonce or request is refused. */
   private async exchange<K extends AdapterMessage['kind']>(message: HostMessage, expected: K): Promise<Reply<K>> {
@@ -91,14 +94,16 @@ export class IsolatedWebAdapter implements PreviewAdapter {
     let current: { instanceId: string; nonce: string };
     try { current = await this.api.current(); }
     catch (error) { this.onRecovery?.('failed', String((error as Error).message ?? error)); throw error; }
-    if (current.instanceId === this.instance) return;
+    if (current.instanceId === this.ready) return;
     this.onRecovery?.('recovering');
     try {
       this.bind(current); this.recoveries++;
       await this.exchange({ kind: 'mount', payload: {} }, 'ready');
       const state = this.committed();
-      await this.exchange({ kind: 'apply', payload: { state } }, 'applied');
-      this.applied = state.revision; this.appliedState = structuredClone(state);
+      const reply = await this.exchange({ kind: 'apply', payload: { state } }, 'applied');
+      // The same acknowledgment check as an ordinary apply: nothing is published for a revision the page did not render.
+      if (reply.revision !== state.revision) throw new CanvasError('adapter_reply', 'the adapter rendered another revision');
+      this.applied = state.revision; this.appliedState = structuredClone(state); this.ready = current.instanceId;
     } catch (error) { this.onRecovery?.('failed', String((error as Error).message ?? error)); throw error; }
     this.onRecovery?.('recovered');
   }
@@ -111,7 +116,7 @@ export class IsolatedWebAdapter implements PreviewAdapter {
       catch (error) {
         // The instance can be replaced between the check and the call. Recover once and retry.
         if ((error as { code?: string }).code !== 'adapter_stale_instance') throw error;
-        this.instance = ''; await this.live();
+        this.ready = ''; await this.live();
         return this.exchange(message, expected);
       }
     });

@@ -576,10 +576,14 @@ What native code builds (`CanvasProjectAdapter.swift`):
   (needing the recorded consent for that hash, never asking again). The shell then re-mounts the committed revision
   by itself (a one-second watch while it is idle), restores the region and the pick mode, and shows "adapter
   recovering", "adapter recovered" or "adapter failed" as it is. The engine, the journal and its lease are never
-  involved, and a report or request from the old instance is ignored.
+  involved, and a report or request from the old instance is ignored. Recovery counts as done only when the new instance
+  acknowledges the committed revision (the same check as an ordinary apply); a mismatch is reported as failed, publishes
+  nothing, and leaves the instance marked incomplete so the next one-second pass retries it.
 - Races and time: every mount carries a generation. Each await re-checks it, a pending view is torn down when it is
   superseded, disposed or loses its lease, and a stale mount can neither replace a newer instance nor publish after
-  disposal. A request that the page never answers times out on its own timer, so the timeout does not depend on
+  disposal. A recovery remount is queued with the generation current when the process was lost, and refuses
+  before any side effect if it was disposed or another selection was made since, so a queued remount cannot reload the
+  project after `dispose`. A request that the page never answers times out on its own timer, so the timeout does not depend on
   WebKit settling its promise, and dispose is bounded (1.5 s) even if the page hangs.
 - Presentations: `restore-captured` really calls the adapter's `restore`, and the shell acknowledges only the nodes
   the adapter reports as restored; a node it did not restore is reset and said so, and an adapter without
@@ -657,10 +661,10 @@ compare rendered appearance or a live model.
 
 
 Current Task9 assets: `apple-kit-1.3.0` (the catalog gained `ManagedHTML`, and the kit CSS its frame rule),
-`canvas-renderer-2.5.2` and `canvas-engine-1+project-1.2.0` (stream sessions and intent binding, project
+`canvas-renderer-2.5.3` and `canvas-engine-1+project-1.3.0` (stream sessions and intent binding, project
 queries, the isolated adapter's shell side with pinned-bundle mounting, automatic recovery and bounded timeouts, and the
-engine's `head`, `committedEvent` and `diagnostics` getters). `macOS-15-v2` and `macOS-26-v2` are unchanged. Nine ledger
-entries were appended in all (72) and every earlier entry is untouched, so a checkpoint that pinned `apple-kit-1.2.0`,
+engine's `head`, `committedEvent` and `diagnostics` getters). `macOS-15-v2` and `macOS-26-v2` are unchanged. Eleven ledger
+entries were appended in all (74) and every earlier entry is untouched, so a checkpoint that pinned `apple-kit-1.2.0`,
 renderer 2.4.x or engine `feedback-1.0.x` still finds its exact bytes. These checks are not new native kit fidelity
 captures or Task11 latency measurements.
 

@@ -347,7 +347,10 @@ final class CanvasAdapterWebView: WKWebView {
     func region(_ rect: CGRect) { frame = NSRect(origin: .zero, size: rect.size); current?.view.setFrameSize(rect.size) }
     private func begin() -> Int { generation += 1; pending?.stop(); pending = nil; return generation }
     private func stale() -> CanvasControlError { CanvasControlError(code: "adapter_stale_instance", message: "This mount was superseded, disposed or lost its authority before it finished.") }
-    func mount(buildDir: String, pin: CanvasAdapterPin, prompt: Bool = true) async throws -> Info {
+    /// `ticket` is the generation a queued recovery was scheduled under. A mount that is not the newest thing the
+    /// host was asked to do (disposed, or superseded by another selection since) refuses before it touches anything.
+    func mount(buildDir: String, pin: CanvasAdapterPin, prompt: Bool = true, ticket: Int? = nil) async throws -> Info {
+        if let ticket, ticket != generation || Task.isCancelled { throw stale() }
         try validate()
         guard let access = makeAccess(buildDir), let check = makeAccess(buildDir) else { throw CanvasControlError(code: "project_unavailable", message: "Project files are not available to this canvas.") }
         // The pinned build, before anything of it runs: a changed manifest or file refuses the mount.
@@ -381,9 +384,13 @@ final class CanvasAdapterWebView: WKWebView {
         let dir = instance.buildDir, pin = instance.pin
         instance.stop(); current = nil; onViewChanged?(nil)
         recoveries += 1
+        // Captured now: the task body runs later, and a dispose or newer selection in between has moved the generation on.
+        let ticket = generation
         remount = Task { [weak self] in
             guard let self else { return }
-            do { _ = try await self.mount(buildDir: dir, pin: pin, prompt: false) } catch { if self.current == nil { self.failure = (error as? CanvasControlError).map { "\($0.code): \($0.message)" } ?? String(describing: error) } }
+            do { _ = try await self.mount(buildDir: dir, pin: pin, prompt: false, ticket: ticket) }
+            catch let error as CanvasControlError where error.code == "adapter_stale_instance" { return }
+            catch { if self.current == nil { self.failure = (error as? CanvasControlError).map { "\($0.code): \($0.message)" } ?? String(describing: error) } }
         }
     }
     /// The live instance, waiting for a recovery in progress.

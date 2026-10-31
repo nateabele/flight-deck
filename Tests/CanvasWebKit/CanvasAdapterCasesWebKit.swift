@@ -44,7 +44,7 @@ struct ConsentToAnything: CanvasAdapterConsentStoring {
         let authority = CanvasStorageAuthority(canvasId: "canvas", documentId: "document", sessionId: "session", lease: .init(instanceId: "stopped", generation: "0"))
         let world = AdapterWorld(base: base, projectDir: projectDir, storage: try CanvasStorage(root: base.appendingPathComponent("store"), authority: authority, canRead: { true }, canWrite: { true }))
         let resources = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/Canvas/production")
-        world.coordinator = CanvasEngineCoordinator(storage: world.storage, enabled: { true }) { [unowned world] lease in
+        world.coordinator = CanvasEngineCoordinator(storage: world.storage, enabled: { true }) { [world] lease in
             let binding = CanvasStorageAuthority(canvasId: "canvas", documentId: "document", sessionId: "session", lease: lease)
             let validate = { try world.coordinator.check(lease) }
             let runtime = try CanvasWebView(binding: binding, storage: world.storage, resources: resources, validate: validate, canMutate: { world.coordinator.state == .ready }, replaying: { if world.coordinator.state == .loading { try world.coordinator.replaying(lease) } }, processLoss: { world.coordinator.processLost(lease) })
@@ -61,7 +61,9 @@ struct ConsentToAnything: CanvasAdapterConsentStoring {
         return world
     }
     private init(base: URL, projectDir: URL, storage: CanvasStorage) { self.base = base; self.projectDir = projectDir; self.storage = storage }
-    func cleanup() { try? FileManager.default.removeItem(at: base) }
+    /// Stops the runtime. The factory holds the world strongly on purpose: a bridge call already in flight when a case ends
+    /// must find a live world, not trap on a freed one (a harness-only cycle; the process exits).
+    func cleanup() { coordinator.disable(); try? FileManager.default.removeItem(at: base) }
     static let screen = #"{"op":"add","to":"root","id":"screen","type":"VStack","props":{"gap":8},"kids":[{"id":"card","type":"GroupBox","props":{"title":"Orders"},"kids":[{"id":"orders","type":"OrdersTable"}]},{"id":"row","type":"HStack","kids":[{"id":"name","type":"TextField","props":{"placeholder":"Customer","captureValue":true}},{"id":"save","type":"Button","props":{"title":"Save","role":"default"}}]}]}"#
     func record(_ id: String, _ node: String) -> String { #"{"id":"\#(id)","ops":[\#(node)]}"# }
     func stream(_ lines: [String]) async throws -> String {
@@ -102,9 +104,14 @@ extension CanvasWebKitHarness {
     static func check(_ condition: Bool, _ message: @autoclosure () -> String, line: UInt = #line) throws {
         if !condition { throw Failure(description: "CanvasAdapterCasesWebKit.swift:\(line): " + message()) }
     }
+    static func XCTUnwrapCase<T>(_ value: T?, _ what: String, line: UInt = #line) throws -> T {
+        guard let value else { throw Failure(description: "CanvasAdapterCasesWebKit.swift:\(line): missing \(what)") }
+        return value
+    }
     @MainActor static func adapterCases() async throws {
         var failures: [String] = []
         func run(_ name: String, _ body: () async throws -> Void) async {
+            print("CASE START: \(name)")
             do { try await body(); print("CASE PASS: \(name)") }
             catch { print("CASE FAIL: \(name): \(error)"); failures.append(name) }
         }
@@ -153,7 +160,8 @@ extension CanvasWebKitHarness {
             let old = live.instanceId
             try w.killAdapterProcess()
             let restored = try await w.wait(15) { guard w.host.current?.id != nil, w.host.current?.id != old else { return false }; return (try? await w.page("return String(document.querySelectorAll('[data-fd-node=orders] tr').length);")) == "2" }
-            try check(restored, "the recovered adapter never showed the committed screen without a new command")
+            let status = (try? await js(w.runtime, "return document.querySelector('#status')?.textContent ?? '';")) ?? "?"
+            try check(restored, "the recovered adapter never showed the committed screen without a new command (instance \(String(describing: w.host.current?.id)), host failure \(String(describing: w.host.failure)), shell status \(status))")
             let frame = w.host.current!.view.frame
             try check(frame == placed, "the region was not restored: \(frame) instead of \(placed)")
             let node = try await w.page("return document.querySelector('[data-fd-node=save]').getBoundingClientRect().x + ',' + document.querySelector('[data-fd-node=save]').getBoundingClientRect().y;")
@@ -214,6 +222,36 @@ extension CanvasWebKitHarness {
             let newer = w.host.current?.id
             release?.resume(); try await Task.sleep(nanoseconds: 1_500_000_000)
             try check(newer != nil && w.host.current?.id == newer, "the stale remount replaced the newer instance")
+        }
+        // F3, queued part: a termination schedules its remount, and what happens in the same turn decides it.
+        await run("F3 a termination followed by dispose in the same turn never starts the remount") {
+            let w = try await AdapterWorld.make(store: anything, prompter: nil); defer { w.cleanup() }
+            try await w.seed()
+            let chosen = await w.select(); try check(chosen == "ok", "selection: " + chosen)
+            let old = try XCTUnwrapCase(w.host.info?.instanceId, "mounted instance")
+            let served = CanvasProjectSchemeHandler.served
+            w.viewEvents.removeAll()
+            w.host.terminated(old); w.host.dispose()      // valid lease, consent remembered, no await between them
+            for _ in 0..<50 { await Task.yield() }
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            try check(w.host.current == nil && w.host.info == nil, "a remount scheduled before dispose created an instance afterwards")
+            try check(!w.viewEvents.contains(true), "an adapter view was attached after dispose")
+            try check(CanvasProjectSchemeHandler.served == served, "the project was loaded after dispose (\(CanvasProjectSchemeHandler.served - served) requests)")
+        }
+        await run("F3 a termination followed by a newer selection in the same turn leaves only the newer instance") {
+            let w = try await AdapterWorld.make(store: anything, prompter: nil); defer { w.cleanup() }
+            try await w.seed()
+            let chosen = await w.select(); try check(chosen == "ok", "selection: " + chosen)
+            let old = try XCTUnwrapCase(w.host.info?.instanceId, "mounted instance"), pin = try XCTUnwrapCase(w.host.current?.pin, "pin")
+            w.host.terminated(old)
+            var made: CanvasProjectAdapterHost.Info?
+            do { made = try await w.host.mount(buildDir: "bundle", pin: pin) }   // runs up to its first await before the queued remount starts
+            catch { try check(false, "the newer selection was displaced by the queued remount: \(error)") }
+            let newer = try XCTUnwrapCase(made, "newer instance")
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            try check(w.host.current?.id == newer.instanceId, "the queued remount replaced the newer selection")
+            try check(w.host.recoveries == 1, "recoveries counted")
+            w.host.dispose()
         }
         // F4: a page that never answers cannot wedge the host.
         await run("F4 a never-settling apply and dispose are bounded and cannot wedge the canvas") {

@@ -166,6 +166,35 @@ test('after the adapter web process is replaced, the new instance is mounted at 
   await assert.rejects(native.call(JSON.stringify({ channel: 'canvas-project-1', nonce: 'x', instance: oldInstance, id: 1, kind: 'apply', payload: { state: { ...committed, revision: 'old-instance-write' } } })), refusal('adapter_stale_instance'));
   assert.equal(native.page!.revision, before);
 });
+test('B: a replacement that applies the wrong revision is not recovered, is retried by the next reconnect, and publishes nothing until it is right', async () => {
+  const { native, adapter, committed } = await isolated();
+  const events: string[] = [];
+  adapter.onRecovery = state => { events.push(state); };
+  await adapter.mount(); await adapter.apply(committed);
+  const shown = adapter.appliedRevision;
+  native.crash();
+  committed.revision = 'committed-while-down';
+  let wrong = true;
+  const real = native.call.bind(native);
+  native.call = async envelope => {
+    const out = await real(envelope);
+    const reply = JSON.parse(out) as Record<string, unknown>;
+    return wrong && reply.kind === 'applied' ? JSON.stringify({ ...reply, revision: 'some-other-revision' }) : out;
+  };
+  await assert.rejects(adapter.reconnect(), (e: { code?: string }) => e.code === 'adapter_reply', 'a mismatching acknowledgment is refused');
+  assert.deepEqual(events, ['recovering', 'failed'], 'no recovery success is reported');
+  assert.equal(adapter.appliedRevision, shown, 'the revision the shell treats as rendered does not advance');
+  // The instance is incomplete, not ready: another reconnect must not take the same-instance early return.
+  await assert.rejects(adapter.reconnect(), (e: { code?: string }) => e.code === 'adapter_reply', 'an incomplete instance is retried, not believed');
+  assert.deepEqual(events, ['recovering', 'failed', 'recovering', 'failed']);
+  wrong = false;
+  await adapter.reconnect();
+  assert.deepEqual(events, ['recovering', 'failed', 'recovering', 'failed', 'recovering', 'recovered']);
+  assert.equal(adapter.appliedRevision, 'committed-while-down');
+  assert.equal(native.page!.revision, 'committed-while-down');
+  await adapter.reconnect();
+  assert.equal(events.length, 6, 'a recovered instance is left alone');
+});
 test('a crash between the instance check and the call is recovered once, without involving the engine', async () => {
   const { native, adapter, committed } = await isolated();
   await adapter.mount(); await adapter.apply(committed);
