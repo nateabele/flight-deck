@@ -35,6 +35,9 @@ struct CodexPeerInbox {
         case notAttached
     }
 
+    /// Thrown when a failure happens before anything was injected, so nothing was handed off.
+    struct NotSent: Error { let underlying: Error }
+
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "codex")
     /// How often a busy thread is re-read while a message waits to be seen. `thread/read`
     /// without turns is a small request; a turn can run for an hour.
@@ -47,7 +50,9 @@ struct CodexPeerInbox {
     func deliver(id: String, text: String, permitted: @escaping () -> Bool = { true }) async throws -> Outcome {
         guard permitted() else { return .notAttached }
         let threadID = thread.uuidString.lowercased()
-        guard let status = try await status(threadID) else { return .notAttached }
+        let read: String?
+        do { read = try await status(threadID) } catch { throw NotSent(underlying: error) }
+        guard let status = read else { return .notAttached }
         guard permitted() else { return .notAttached }
         let call = Self.callID(for: id)
         // Where this message's lines will start, so the follow-up reads from here rather than
@@ -190,5 +195,16 @@ struct CodexPeerInbox {
             }
         }
         return .unread
+    }
+}
+
+// Canvas feedback delivery: this file is compiled with CanvasDelivery.swift in the app and
+// the delivery harness; the WebKit harness compiles CanvasDelivery.swift without it.
+extension CodexPeerInbox {
+    /// Failures before the inject call (permission, thread status read) are `.unavailable`.
+    /// Only the inject/wake handoff, or what follows it, throws and becomes uncertain.
+    func deliverCanvas(id: String, text: String, permitted: @escaping () -> Bool) async throws -> CanvasDeliveryOutcome {
+        do { return try await deliver(id: id, text: text, permitted: permitted) == .delivered ? .accepted : .unavailable }
+        catch is CodexPeerInbox.NotSent { return .unavailable }
     }
 }

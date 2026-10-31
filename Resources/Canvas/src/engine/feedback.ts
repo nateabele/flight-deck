@@ -10,8 +10,8 @@ export function contextBytes(input: FeedbackContext): Uint8Array {
   if (bytes.length > MAX_FEEDBACK_BYTES) fail('feedback-bounds', 'Feedback exceeds 256 KiB; send fewer comments.');
   return bytes;
 }
-export function freezeFeedback(canvasId: string, subjectRevision: string, selection: FeedbackContext['selection'], threads: Annotation[]) {
-  const context = feedbackContextSchema.parse(structuredClone({ schemaVersion: 1, canvasId, subjectRevision, selection, threads }));
+export function freezeFeedback(canvasId: string, subjectRevision: string, selection: FeedbackContext['selection'], threads: Annotation[], action: NonNullable<FeedbackContext['action']>) {
+  const context = feedbackContextSchema.parse(structuredClone({ schemaVersion: 1, canvasId, subjectRevision, selection, threads, action }));
   return { context, contextHash: hashBytes(contextBytes(context)) };
 }
 export function validateFrozenFeedback(context: FeedbackContext, canvasId: string, threads: Map<string, Annotation>, hasAnchor: (revision: string, nodeId?: string) => boolean, knownThread?: (thread: Annotation) => boolean) {

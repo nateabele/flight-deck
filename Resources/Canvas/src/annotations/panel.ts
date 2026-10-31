@@ -3,9 +3,14 @@ import type { AnnotationCommand, DeliveryDescriptor, EngineCommand } from '../en
 import type { ElementSelection } from '../history/preview.ts';
 import { AnnotationOverlay } from './overlay.ts';
 type ViewThread = CanvasEngine['annotations'][number];
+const TERMINAL = new Set(['delivered', 'acknowledged', 'failed', 'uncertain']);
+const EXPLANATIONS: Record<string, string> = { queued: 'waiting for a supported receiver; retained locally', attempting: 'handoff in progress', delivered: 'channel accepted; receiver acknowledgment unavailable', acknowledged: 'receiver acknowledgment recorded', failed: 'receiver unavailable, unsupported or changed; retained in Canvas inbox', uncertain: 'handoff may have occurred; automatic retry disabled' };
 export class AnnotationPanel {
   private picked: ElementSelection | null = null;
   private mode = false;
+  private sending = false;
+  private authorityButtons: HTMLButtonElement[] = [];
+  private statuses = new Map<string, string>();
   private draft = document.createElement('textarea');
   private label = document.createElement('p');
   private list = document.createElement('div');
@@ -19,20 +24,30 @@ export class AnnotationPanel {
     private receipt: (id: string) => Promise<string>) {
     this.overlay = new AnnotationOverlay(frame);
     const title = document.createElement('h2'); title.textContent = 'Comments';
-    const mode = this.button('Comment mode', async () => { this.mode = !this.mode; mode.setAttribute('aria-pressed', String(this.mode)); await preview({ kind: 'selection-mode', enabled: this.mode }); if (!this.mode) this.overlay.update(null); });
+    const mode = this.button('Comment mode', async () => { this.mode = !this.mode; mode.setAttribute('aria-pressed', String(this.mode)); await preview({ kind: 'selection-mode', enabled: this.mode });
+      // A pick belongs to Comment mode: leaving it drops the anchor and its label.
+      if (!this.mode) { this.picked = null; this.label.textContent = ''; this.overlay.update(null); } });
     mode.setAttribute('aria-pressed', 'false');
     this.draft.setAttribute('aria-label', 'Comment text'); this.draft.maxLength = 8192;
     const add = this.button('Add comment', async () => {
-      if (!this.picked) throw new Error('Select an element in Comment mode first.');
+      if (!this.mode || !this.picked) throw new Error('Select an element in Comment mode first.');
       await this.apply({ kind: 'annotation.create', eventId: crypto.randomUUID(), actorId: 'canvas-user', threadId: crypto.randomUUID(), nodeId: this.picked.nodeId,
         subjectRevision: this.picked.subjectRevision, text: this.draft.value, cropHash: null }); this.draft.value = ''; this.refresh();
     });
-    const sendButton = this.button('Send comments', () => this.send('send-comments', this.picked), true);
-    const revise = this.button('Revise selection', () => this.send('revise-selection', this.picked), true);
+    const sendButton = this.button('Send comments', () => this.deliver('send-comments'), true);
+    const revise = this.button('Revise selection', () => this.deliver('revise-selection'), true);
+    this.authorityButtons = [sendButton, revise];
     this.status.setAttribute('role', 'status');
     const inboxTitle = document.createElement('h3'); inboxTitle.textContent = 'Canvas inbox';
     root.append(title, mode, this.label, this.draft, add, this.list, sendButton, revise, this.status, inboxTitle, this.button('Check delivery status', async () => { this.refresh(); }), this.inbox);
     this.refresh();
+  }
+  // The guard is set synchronously at the click, before any await, and cleared on every path.
+  private async deliver(action: DeliveryDescriptor['action']) {
+    if (this.sending) return;
+    this.sending = true; for (const button of this.authorityButtons) button.disabled = true;
+    try { await this.send(action, this.picked); }
+    finally { this.sending = false; for (const button of this.authorityButtons) button.disabled = false; }
   }
   private button(label: string, action: () => Promise<void>, authority = false) {
     const button = document.createElement('button'); button.type = 'button'; button.textContent = label;
@@ -45,7 +60,9 @@ export class AnnotationPanel {
   }
   geometry(selection: ElementSelection) { if (this.mode && this.picked?.nodeId === selection.nodeId) this.overlay.update(selection); }
   clearGeometry() { this.overlay.update(null); }
-  selection(selection: ElementSelection) { this.picked = structuredClone(selection); this.label.textContent = `${selection.nodeId} · rendered ${selection.subjectRevision}`; if (this.mode) this.overlay.update(selection); }
+  // Shell pick events reach every panel. Only Comment mode may take one as its anchor.
+  selection(selection: ElementSelection) { if (this.mode) this.pick(selection); }
+  private pick(selection: ElementSelection) { this.picked = structuredClone(selection); this.label.textContent = `${selection.nodeId} · rendered ${selection.subjectRevision}`; if (this.mode) this.overlay.update(selection); }
   refresh() {
     for (const thread of this.engine.annotations) this.row(thread);
     this.inbox.replaceChildren();
@@ -53,10 +70,16 @@ export class AnnotationPanel {
       const row = document.createElement('details'), summary = document.createElement('summary'), body = document.createElement('pre');
       summary.textContent = `${message.action} · ${message.messageId} · checking status`; row.append(summary, body); this.inbox.append(row);
       // Context remains in the semantic event and durable blob; inbox pickup is explicit.
-      body.textContent = JSON.stringify(this.engine.feedbackContext(message.messageId), null, 2);
-      void this.receipt(message.messageId).then(status => { const explanations: Record<string, string> = { queued: 'waiting for a supported receiver; retained locally', attempting: 'handoff in progress', delivered: 'channel accepted; receiver acknowledgment unavailable', acknowledged: 'receiver acknowledgment recorded', failed: 'receiver unavailable, unsupported or changed; retained in Canvas inbox', uncertain: 'handoff may have occurred; automatic retry disabled' };
-        summary.textContent = `${message.action} · ${status} (${explanations[status] ?? 'retained locally'})`; }).catch(() => { summary.textContent = `${message.action} · status unavailable; retained in Canvas inbox`; });
+      // The JSON is rendered when the row is opened, not on every refresh.
+      row.addEventListener('toggle', () => { if (row.open && !body.textContent) body.textContent = JSON.stringify(this.engine.feedbackContext(message.messageId), null, 2); });
+      const known = this.statuses.get(message.messageId);
+      if (known && TERMINAL.has(known)) { summary.textContent = this.describe(message.action, known); continue; }
+      void this.receipt(message.messageId).then(status => { this.statuses.set(message.messageId, status); summary.textContent = this.describe(message.action, status); })
+        .catch(() => { summary.textContent = `${message.action} · status unavailable; retained in Canvas inbox`; });
     }
+  }
+  private describe(action: string, status: string) {
+    return `${action} · ${status} (${EXPLANATIONS[status] ?? 'retained locally'})`;
   }
   private row(thread: ViewThread) {
     let row = this.rows.get(thread.threadId);
@@ -65,7 +88,7 @@ export class AnnotationPanel {
       draft.setAttribute('aria-label', 'Reply text'); draft.maxLength = 8192;
       const reply = this.button('Reply', async () => { await this.change({ kind: 'annotation.reply', eventId: crypto.randomUUID(), actorId: 'canvas-user', threadId: thread.threadId, text: draft.value }); draft.value = ''; });
       const resolve = this.button('Resolve', async () => { const current = this.engine.annotations.find(t => t.threadId === thread.threadId)!; await this.change({ kind: current.status === 'open' ? 'annotation.resolve' : 'annotation.reopen', eventId: crypto.randomUUID(), actorId: 'canvas-user', threadId: thread.threadId }); });
-      const anchor = this.button('Show anchor', async () => { const result = await this.preview({ kind: 'highlight', nodeId: thread.nodeId }); if (result) this.selection(result as ElementSelection); });
+      const anchor = this.button('Show anchor', async () => { const result = await this.preview({ kind: 'highlight', nodeId: thread.nodeId }); if (result) this.pick(result as ElementSelection); });
       root.append(text, state, replies, draft, reply, resolve, anchor); this.list.append(root);
       row = { root, text, state, replies, resolve, draft }; this.rows.set(thread.threadId, row);
     }

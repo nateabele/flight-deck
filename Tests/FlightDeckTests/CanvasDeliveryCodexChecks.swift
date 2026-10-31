@@ -11,12 +11,17 @@ import Foundation
         var onInject: (() -> Void)?
         var status = "idle"
         var failWake = true
+        var failRead = false
+        var failInject = false
         func send(_ line: String) {
             guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], let method = object["method"] as? String, let id = object["id"] as? Int else { return }
             calls.append(method)
             if method == "thread/read" {
-                onRead?(); onLine?(#"{"id":\#(id),"result":{"thread":{"status":{"type":"\#(status)"}}}}"#)
+                onRead?()
+                if failRead { onLine?(#"{"id":\#(id),"error":{"code":-32000,"message":"thread read failed"}}"#); return }
+                onLine?(#"{"id":\#(id),"result":{"thread":{"status":{"type":"\#(status)"}}}}"#)
             } else if method == "turn/start" && failWake { onLine?(#"{"id":\#(id),"error":{"code":-32000,"message":"wake acknowledgment lost"}}"#) }
+            else if method == "thread/inject_items" && failInject { onInject?(); onLine?(#"{"id":\#(id),"error":{"code":-32000,"message":"inject failed"}}"#) }
             else { if method == "thread/inject_items" { onInject?() }; onLine?(#"{"id":\#(id),"result":{}}"#) }
         }
     }
@@ -29,10 +34,7 @@ import Foundation
         }
         func destination(sessionId: String) async -> CanvasDeliveryDestination { .init(generation: "conversation-one", availability: .ready) }
         func deliver(_ descriptor: CanvasDeliveryDescriptor, receiverId: String, context: Data) async throws -> CanvasDeliveryOutcome {
-            switch try await inbox.deliver(id: receiverId, text: String(decoding: context, as: UTF8.self), permitted: permitted) {
-            case .delivered: return .accepted
-            case .notAttached: return .unavailable
-            }
+            try await inbox.deliverCanvas(id: receiverId, text: String(decoding: context, as: UTF8.self), permitted: permitted)
         }
     }
     static func fixture() throws -> (CanvasDeliveryChecks.Fixture, Transport) {
@@ -65,5 +67,16 @@ import Foundation
         try await Task.sleep(nanoseconds: 40_000_000)
         try CanvasDeliveryChecks.require(t.calls == ["thread/read", "thread/inject_items", "thread/read"], "disabled follow-up kept polling or woke/reinjected")
     }
-    static let scenarios: [(String, @MainActor () async throws -> Void)] = [("codexWakeFailure", wakeFailure), ("revokeBeforeInjection", revokeBeforeInjection), ("revokeAfterInjection", revokeAfterInjection), ("revokedFollowUp", revokedFollowUp)]
+    static func statusReadFailureIsNotHandedOff() async throws {
+        let (f, t) = try fixture(); t.failRead = true
+        let grant = try await f.grant(); try f.commit(grant); await f.drain()
+        try CanvasDeliveryChecks.require(t.calls == ["thread/read"], "injected after a failed status read")
+        try CanvasDeliveryChecks.require(try f.status() == "failed", "pre-handoff read failure was recorded uncertain")
+    }
+    static func injectFailureIsUncertain() async throws {
+        let (f, t) = try fixture(); t.failInject = true
+        let grant = try await f.grant(); try f.commit(grant); await f.drain()
+        try CanvasDeliveryChecks.require(try f.status() == "uncertain", "failed inject call was not uncertain")
+    }
+    static let scenarios: [(String, @MainActor () async throws -> Void)] = [("codexWakeFailure", wakeFailure), ("revokeBeforeInjection", revokeBeforeInjection), ("revokeAfterInjection", revokeAfterInjection), ("revokedFollowUp", revokedFollowUp), ("statusReadFailureIsNotHandedOff", statusReadFailureIsNotHandedOff), ("injectFailureIsUncertain", injectFailureIsUncertain)]
 }

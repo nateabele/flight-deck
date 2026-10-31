@@ -188,7 +188,9 @@ export function replay(initial: DocumentState, input: unknown[], throughSeq = 0,
       if (event.revision !== state.revision) fail('revision', 'non-design event changed design revision');
       if (event.kind === 'annotation.changed') {
         const c = event.originalIntent;
-        const expected = changeAnnotation(annotations, c, c.kind === 'annotation.create' ? states.get(c.subjectRevision) : undefined);
+        let expected = changeAnnotation(annotations, c, c.kind === 'annotation.create' ? states.get(c.subjectRevision) : undefined);
+        // Records written before root authors were stored keep their original hash.
+        if (c.kind === 'annotation.create' && event.payload.actorId === undefined) { const { actorId: _, ...legacy } = expected; expected = legacy; }
         if (event.eventId !== c.eventId || event.actorId !== c.actorId || event.scopeId !== expected.nodeId || event.transactionId !== event.eventId || hashJson(expected) !== hashJson(event.payload)) fail('annotation', 'annotation intent/record differs');
         annotations.set(expected.threadId, expected);
         const versions = annotationVersions.get(expected.threadId) ?? new Set<string>(); versions.add(hashJson(expected)); annotationVersions.set(expected.threadId, versions);
@@ -196,7 +198,7 @@ export function replay(initial: DocumentState, input: unknown[], throughSeq = 0,
       if (event.kind === 'feedback.sent') {
         const c = event.originalIntent;
         validateFrozenFeedback(c.context, event.canvasId, annotations, (revision, nodeId) => { const at = states.get(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId)); }, thread => annotationVersions.get(thread.threadId)?.has(hashJson(thread)) ?? false);
-        if (event.eventId !== c.eventId || event.actorId !== c.actorId || event.scopeId !== state.rootId || event.transactionId !== c.eventId || hashJson(c.descriptor) !== hashJson(event.payload) || hashBytes(contextBytes(c.context)) !== c.descriptor.contextHash || c.descriptor.action === 'revise-selection' && !c.context.selection) fail('feedback-context', 'feedback intent/descriptor differs');
+        if (event.eventId !== c.eventId || event.actorId !== c.actorId || event.scopeId !== state.rootId || event.transactionId !== c.eventId || hashJson(c.descriptor) !== hashJson(event.payload) || hashBytes(contextBytes(c.context)) !== c.descriptor.contextHash || c.descriptor.action === 'revise-selection' && !c.context.selection || c.context.action !== undefined && c.context.action !== c.descriptor.action) fail('feedback-context', 'feedback intent/descriptor differs');
       }
       if (event.kind === 'resource') { registerDependency(registered, event.payload); resources.set(event.payload.resourceId, event.payload); }
       if (event.kind === 'action') { registerDependency(registered, event.payload); actions.set(event.payload.actionId, event.payload); }

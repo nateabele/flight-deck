@@ -310,13 +310,14 @@ final class PeerMessagingService {
         return matches.count == 1 ? matches[0]["address"] as? String : nil
     }
     func deliverCanvasNative(tab: UUID, conversation: UUID, expectedGeneration: String,
-                             generation: (String) -> String, text: String, enabled: () -> Bool) async throws -> CanvasDeliveryOutcome {
+                             generation: () -> String, text: String, enabled: () -> Bool) async throws -> CanvasDeliveryOutcome {
         guard enabled(), let session = tabs.first(where: { $0.id == tab && $0.agent == .claude && $0.pinnedConversationID == conversation }),
-              let endpoint = await canvasNativeEndpoint(tab: tab, conversation: conversation), generation(endpoint) == expectedGeneration else { return .unavailable }
-        let source = try await helper(for: session)
+              let endpoint = await canvasNativeEndpoint(tab: tab, conversation: conversation), generation() == expectedGeneration else { return .unavailable }
+        // Failing to start the helper happens before any send, so it is not a handoff.
+        guard let source = try? await helper(for: session) else { return .unavailable }
         guard enabled(), tabs.first(where: { $0.id == tab })?.pinnedConversationID == conversation,
               let current = await canvasNativeEndpoint(tab: tab, conversation: conversation),
-              current == endpoint, generation(current) == expectedGeneration else { return .unavailable }
+              current == endpoint, generation() == expectedGeneration else { return .unavailable }
         // The endpoint lookup above suspends; recheck native permission after it.
         guard enabled() else { return .unavailable }
         _ = try await source.call("send", ["to": current, "message": text, "session_id": conversation.uuidString.lowercased()])

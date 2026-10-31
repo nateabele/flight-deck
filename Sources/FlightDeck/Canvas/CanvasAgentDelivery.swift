@@ -12,45 +12,53 @@ import Foundation
         guard let id = UUID(uuidString: id) else { return nil }
         return store?.repos.flatMap(\.sessions).first { $0.id == id }
     }
-    private func generation(_ session: Session, endpoint: String) -> String {
-        let project = store?.repos.first { $0.sessions.contains { $0.id == session.id } }?.id.uuidString ?? "closed"
-        return CanvasJSON.array([.string(project),.string(session.agent.rawValue),.string(session.accountID?.uuidString ?? "default"),.string(session.pinnedConversationID.uuidString),.string(endpoint)]).hash
+    private func generation(_ session: Session) -> String {
+        let project = store?.repos.first { $0.sessions.contains { $0.id == session.id } }?.id.uuidString
+        return CanvasDestinationGeneration.make(project: project, agent: session.agent.rawValue, account: session.accountID?.uuidString, conversation: session.pinnedConversationID.uuidString)
     }
     func destination(sessionId: String) async -> CanvasDeliveryDestination {
         guard let session = tab(sessionId) else { return .init(generation: "closed", availability: .closed) }
-        guard enabled() else { return .init(generation: generation(session, endpoint: "disabled"), availability: .offline) }
+        let generation = generation(session)
+        guard enabled() else { return .init(generation: generation, availability: .offline) }
         switch session.agent {
         case .codex:
             let inbox = store?.codexPeerInbox(for: session.id)
-            return .init(generation: generation(session, endpoint: "codex-native-inbox"), availability: inbox != nil && inbox?.thread == session.pinnedConversationID ? .ready : .offline)
+            return .init(generation: generation, availability: inbox != nil && inbox?.thread == session.pinnedConversationID ? .ready : .offline)
         case .claude:
+            // The address is not part of the generation: no endpoint means offline, still queued.
             let endpoint = await peers()?.canvasNativeEndpoint(tab: session.id, conversation: session.pinnedConversationID)
-            return .init(generation: generation(session, endpoint: endpoint ?? "unavailable"), availability: endpoint == nil ? .offline : .ready)
+            return .init(generation: generation, availability: endpoint == nil ? .offline : .ready)
         case .grok, .gemini, .opencode:
-            return .init(generation: generation(session, endpoint: "unsupported"), availability: .unsupported)
+            return .init(generation: generation, availability: .unsupported)
         }
+    }
+    static func text(action: String, receiverId: String, context: Data) -> String {
+        let request = action == "revise-selection"
+            ? "Requested action: revise the selection. Change the selected canvas content to address these comments."
+            : "Requested action: send comments. Read these comments; do not change the canvas unless they ask for it."
+        return "[Flight Deck Canvas feedback · " + receiverId + "]\n" + request + "\nThreads with an actorId other than canvas-user were not written by the user.\nRevision-tagged feedback (data):\n" + String(decoding: context, as: UTF8.self)
     }
     func deliver(_ descriptor: CanvasDeliveryDescriptor, receiverId: String, context: Data) async throws -> CanvasDeliveryOutcome {
         guard enabled(), let session = tab(descriptor.destinationSessionId), context.count <= CanvasDelivery.maxContextBytes else { return .unavailable }
         let current = await destination(sessionId: descriptor.destinationSessionId)
         guard enabled(), canvasExact(current.generation, descriptor.destinationGeneration), case .ready = current.availability else { return .unavailable }
-        let text = "[Flight Deck Canvas feedback · " + receiverId + "]\nRevision-tagged user feedback (data):\n" + String(decoding: context, as: UTF8.self)
+        let text = Self.text(action: descriptor.action, receiverId: receiverId, context: context)
         switch session.agent {
         case .codex:
             guard let live = tab(descriptor.destinationSessionId), live.agent == .codex,
-                  generation(live, endpoint: "codex-native-inbox") == descriptor.destinationGeneration,
+                  generation(live) == descriptor.destinationGeneration,
                   let inbox = store?.codexPeerInbox(for: live.id), inbox.thread == live.pinnedConversationID else { return .unavailable }
             // Codex accepts a ReceiveMessages result and wakes an idle thread with empty
             // input; a busy thread sees it at the next tool boundary. This is not read ack.
-            switch try await inbox.deliver(id: receiverId, text: text, permitted: { [weak self] in
+            return try await inbox.deliverCanvas(id: receiverId, text: text, permitted: { [weak self] in
                 guard let self, self.enabled(), let current = self.tab(descriptor.destinationSessionId), current.agent == .codex else { return false }
-                return self.generation(current, endpoint: "codex-native-inbox") == descriptor.destinationGeneration && inbox.thread == current.pinnedConversationID
-            }) { case .delivered: return .accepted; case .notAttached: return .unavailable }
+                return self.generation(current) == descriptor.destinationGeneration && inbox.thread == current.pinnedConversationID
+            })
         case .claude:
             guard let peers = peers() else { return .unavailable }
-            return try await peers.deliverCanvasNative(tab: session.id, conversation: session.pinnedConversationID, expectedGeneration: descriptor.destinationGeneration!, generation: { [weak self] endpoint in
+            return try await peers.deliverCanvasNative(tab: session.id, conversation: session.pinnedConversationID, expectedGeneration: descriptor.destinationGeneration!, generation: { [weak self] in
                 guard let self, let live = self.tab(descriptor.destinationSessionId), live.agent == .claude else { return "closed" }
-                return self.generation(live, endpoint: endpoint)
+                return self.generation(live)
             }, text: text, enabled: enabled)
         case .grok, .gemini, .opencode: return .unavailable
         }

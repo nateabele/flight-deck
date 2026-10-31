@@ -63,7 +63,7 @@ export class CanvasEngine {
   }
   freezeFeedback(subjectRevision: string, selection: FeedbackContext['selection'], action: DeliveryDescriptor['action']) {
     const threads = [...this.threads().values()].filter(t => t.status === 'open' && (action === 'send-comments' || t.nodeId === selection?.nodeId));
-    const frozen = freezeFeedback(this.canvasId, subjectRevision, selection, threads);
+    const frozen = freezeFeedback(this.canvasId, subjectRevision, selection, threads, action);
     validateFrozenFeedback(frozen.context, this.canvasId, this.threads(), (revision, nodeId) => { const at = this.subject(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId)); });
     return frozen;
   }
@@ -242,6 +242,7 @@ export class CanvasEngine {
       if (command.kind === 'feedback.send') {
         const bytes = contextBytes(command.context);
         if (hashBytes(bytes) !== command.descriptor.contextHash) fail('feedback-context', 'context bytes changed');
+        if (command.context.action !== undefined && command.context.action !== command.descriptor.action) fail('feedback-context', 'context action differs from descriptor');
         return { event: pendingEventSchema.parse({ ...common, kind: 'feedback.sent', eventId: command.eventId, actorId: command.actorId, scopeId: state.rootId, transactionId: command.eventId, originalIntent: command, payload: command.descriptor }),
           blobs: [{ hash: command.descriptor.contextHash, bytes }], blobRefs: [command.descriptor.contextHash, ...feedbackBlobRefs(command.context)], deliveries: [command.descriptor] };
       }

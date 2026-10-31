@@ -17,4 +17,15 @@ final class CanvasDeliveryTests: XCTestCase {
     func testBoundedContextAndWrongSession() async throws { try await CanvasDeliveryChecks.boundedContextAndWrongSession() }
     func testFrozenContextAndExport() async throws { try await CanvasDeliveryChecks.frozenContextAndExport() }
     func testReceiverIdNamespace() async throws { try CanvasDeliveryChecks.receiverIdNamespace() }
+    func testOfflineThenNewAddress() async throws { try await CanvasDeliveryChecks.offlineThenNewAddress() }
+    func testRestartWithNewAddressWhileQueued() async throws { try await CanvasDeliveryChecks.restartWithNewAddressWhileQueued() }
+    func testGenerationIgnoresEndpointButNotBinding() throws { try CanvasDeliveryChecks.generationIgnoresEndpointButNotBinding() }
+    func testPreHandoffUnavailableIsFailedNotUncertain() async throws { try await CanvasDeliveryChecks.preHandoffUnavailableIsFailedNotUncertain() }
+    func testDeliveredTextStatesTheRequestedAction() {
+        let context = Data("{}".utf8)
+        let revise = CanvasAgentDelivery.text(action: "revise-selection", receiverId: "r", context: context)
+        let send = CanvasAgentDelivery.text(action: "send-comments", receiverId: "r", context: context)
+        XCTAssertTrue(revise.contains("Requested action: revise the selection"))
+        XCTAssertTrue(send.contains("Requested action: send comments"))
+    }
 }

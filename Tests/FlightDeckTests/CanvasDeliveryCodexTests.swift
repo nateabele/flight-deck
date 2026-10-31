@@ -6,4 +6,6 @@ final class CanvasDeliveryCodexTests: XCTestCase {
     func testRevocationDuringReadinessPreventsInjection() async throws { try await CanvasDeliveryCodexChecks.revokeBeforeInjection() }
     func testRevocationAfterInjectionPreventsWakeAndRemainsUncertain() async throws { try await CanvasDeliveryCodexChecks.revokeAfterInjection() }
     func testDisabledFollowUpCannotPollWakeOrReinject() async throws { try await CanvasDeliveryCodexChecks.revokedFollowUp() }
+    func testStatusReadFailureIsNotHandedOff() async throws { try await CanvasDeliveryCodexChecks.statusReadFailureIsNotHandedOff() }
+    func testInjectFailureIsUncertain() async throws { try await CanvasDeliveryCodexChecks.injectFailureIsUncertain() }
 }

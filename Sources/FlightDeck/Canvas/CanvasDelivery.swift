@@ -10,6 +10,14 @@ enum CanvasDeliveryOutcome { case accepted, acknowledged, unavailable }
     func destination(sessionId: String) async -> CanvasDeliveryDestination
     func deliver(_ descriptor: CanvasDeliveryDescriptor, receiverId: String, context: Data) async throws -> CanvasDeliveryOutcome
 }
+// A destination generation names the binding only: project, agent, account and pinned
+// conversation. An endpoint address is resolved at delivery time, so a tab that is offline
+// at intent, or comes back at a new address, keeps its queued rows.
+enum CanvasDestinationGeneration {
+    static func make(project: String?, agent: String, account: String?, conversation: String) -> String {
+        CanvasJSON.array([.string(project ?? "closed"),.string(agent),.string(account ?? "default"),.string(conversation)]).hash
+    }
+}
 struct CanvasDeliveryGrant: Codable { let descriptor: CanvasDeliveryDescriptor; let intent: String }
 
 // Capabilities live only in native memory. Attempt-specific tokens are excluded from

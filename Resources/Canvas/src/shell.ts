@@ -19,6 +19,7 @@ declare global { interface Window { flightdeckCanvas: typeof api; } }
 const native = window as unknown as { webkit: { messageHandlers: { canvas: { postMessage(value: string): Promise<string>; }; }; }; };
 let engine: CanvasEngine | undefined;
 let busy = false;
+let sending = false;
 let submittedRenderRevision: string | null = null;
 let renderedRevision: string | null = null;
 let historyPanel: HistoryPanel | undefined;
@@ -129,18 +130,21 @@ const api = {
       annotationPanel = new AnnotationPanel(document.querySelector('#annotations')!, engine, frame,
         async command => { const result = JSON.parse(await applyInternal(JSON.stringify(command))); if (result.refusal) throw new Error(result.refusal.message); }, panelPreview('comments'),
         async (action, selection) => {
-          if (busy) throw new Error('Wait for the current commit, then send again.');
+          if (busy || sending) throw new Error('Wait for the current commit, then send again.');
           if (action === 'revise-selection' && !selection) throw new Error('Select an element first.');
           // Freeze synchronously at the trusted click, before any native await or producer edit.
           if (!renderedRevision) throw new Error('Wait for the preview to render before sending.');
-          const frozen = engine!.freezeFeedback(selection?.subjectRevision ?? renderedRevision, selection ? { nodeId: selection.nodeId, subjectRevision: selection.subjectRevision } : null, action);
-          const messageId = crypto.randomUUID();
-          const descriptor = { messageId, destinationSessionId: input.sessionId, action, contextHash: frozen.contextHash };
-          await host.putBlob(input.canvasId, contextBytes(frozen.context));
-          const approval = await transport({ transportVersion: 1, canvasId: input.canvasId, lease: input.lease, method: 'deliveryIntent', payload: descriptor }) as { descriptor: unknown; intent: string };
-          const command: EngineCommand = { kind: 'feedback.send', eventId: messageId, actorId: 'canvas-user', descriptor: deliverySchema.parse(approval.descriptor), context: frozen.context };
-          const result = JSON.parse(await applyInternal(JSON.stringify(command), approval.intent));
-          if (result.refusal) throw new Error(result.refusal.message);
+          sending = true;
+          try {
+            const frozen = engine!.freezeFeedback(selection?.subjectRevision ?? renderedRevision, selection ? { nodeId: selection.nodeId, subjectRevision: selection.subjectRevision } : null, action);
+            const messageId = crypto.randomUUID();
+            const descriptor = { messageId, destinationSessionId: input.sessionId, action, contextHash: frozen.contextHash };
+            await host.putBlob(input.canvasId, contextBytes(frozen.context));
+            const approval = await transport({ transportVersion: 1, canvasId: input.canvasId, lease: input.lease, method: 'deliveryIntent', payload: descriptor }) as { descriptor: unknown; intent: string };
+            const command: EngineCommand = { kind: 'feedback.send', eventId: messageId, actorId: 'canvas-user', descriptor: deliverySchema.parse(approval.descriptor), context: frozen.context };
+            const result = JSON.parse(await applyInternal(JSON.stringify(command), approval.intent));
+            if (result.refusal) throw new Error(result.refusal.message);
+          } finally { sending = false; }
         }, id => host.deliveryStatus(input.canvasId, id));
       if (!engine.renderStatus.readOnly && engine.recoveredInteractions.length) {
         const recovered = await previewCall({ kind: 'restore-state', scopeId: engine.state.rootId, snapshots: engine.recoveredInteractions });

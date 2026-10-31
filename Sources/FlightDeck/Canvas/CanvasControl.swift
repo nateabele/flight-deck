@@ -26,6 +26,7 @@ enum CanvasPreferences {
     private var deliveries: [String: CanvasDelivery] = [:]
     var deliveryChannel: CanvasDeliveryChannel?
     private var deliveryTimer: Task<Void, Never>?
+    private var deliveryDelay = 5
     private var stores: [String: CanvasStorage] = [:]
     var runtimeFactory: ((CanvasStorageAuthority, CanvasStorage, @escaping () throws -> Void, @escaping () throws -> Void, @escaping () -> Void) throws -> CanvasEngineRuntime)?
     init(root: URL, resources: URL, enabled: @escaping () -> Bool, ownerProject: @escaping (UUID) -> UUID?) {
@@ -121,17 +122,11 @@ enum CanvasPreferences {
             if let factory = self.runtimeFactory { return try factory(binding, storage, validate, replaying, lost) }
             let runtime = try CanvasWebView(binding: binding, storage: storage, resources: resources, validate: validate, canMutate: { [weak owner] in owner?.state == .ready }, replaying: replaying, processLoss: lost)
             if let delivery = self.deliveries[registration.canvasId] {
-                runtime.bridge.deliveryIntent = { [weak self] descriptor in
-                    guard let self else { throw CanvasStorageError.authority }
-                    let currentProject = self.ownerProject(registration.sessionId)
-                    // A closed origin may retain a local failed/inbox row. A moved live
-                    // tab cannot authorize delivery into a different project's context.
-                    guard currentProject == nil || currentProject == registration.projectId else { throw CanvasStorageError.authority }
-                    return try await delivery.intent(descriptor, binding: binding, storage: storage)
-                }
-                runtime.bridge.didAppend = { request in
+                runtime.bridge.deliveryIntent = self.deliveryIntentHandler(registration: registration, binding: binding, storage: storage, delivery: delivery)
+                runtime.bridge.didAppend = { [weak self] request in
                     delivery.authority.consume(request.deliveryIntents)
                     Task { await delivery.drain(storage: storage, binding: binding) }
+                    self?.startDeliveryTimer()
                 }
                 Task { await delivery.drain(storage: storage, binding: binding) }
             }
@@ -139,18 +134,48 @@ enum CanvasPreferences {
         }
         coordinators[registration.canvasId] = coordinator; return coordinator
     }
+    // Shared by the real bridge and fake-channel tests of native scope across awaits.
+    func deliveryIntentHandler(registration: Registration, binding: CanvasStorageAuthority, storage: CanvasStorage, delivery: CanvasDelivery) -> (CanvasDeliveryDescriptor) async throws -> CanvasDeliveryGrant {
+        return { [weak self] descriptor in
+            // A closed origin may retain a local failed/inbox row. A moved live
+            // tab cannot authorize delivery into a different project's context.
+            func originStillOwns() -> Bool {
+                guard let self else { return false }
+                let current = self.ownerProject(registration.sessionId)
+                return current == nil || current == registration.projectId
+            }
+            guard originStillOwns() else { throw CanvasStorageError.authority }
+            let grant = try await delivery.intent(descriptor, binding: binding, storage: storage)
+            // Destination lookup suspends; the tab can move projects meanwhile. Check
+            // again and withdraw the unused grant so it can never back an outbox row.
+            guard originStillOwns() else {
+                delivery.authority.consume([grant.intent])
+                throw CanvasStorageError.authority
+            }
+            return grant
+        }
+    }
+    // Polls only while queued rows exist. Each idle pass doubles the wait (5 s up to 60 s);
+    // a new commit or a newly opened canvas restarts it.
     private func startDeliveryTimer() {
+        deliveryDelay = 5
         guard deliveryTimer == nil else { return }
         deliveryTimer = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard let delay = self?.deliveryDelay else { return }
+                try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
                 guard let self else { return }
-                guard self.enabled() else { continue }
-                for (id, delivery) in self.deliveries {
-                    guard let registration = self.registrations?.first(where: { $0.canvasId == id }), let storage = self.stores[id], let lease = self.coordinators[id]?.lease else { continue }
-                    let binding = CanvasStorageAuthority(canvasId: id, documentId: registration.documentId, sessionId: registration.sessionId.uuidString, lease: lease)
-                    await delivery.drain(storage: storage, binding: binding)
-                }
+                var queued = 0
+                if self.enabled() {
+                    for (id, delivery) in self.deliveries {
+                        guard let registration = self.registrations?.first(where: { $0.canvasId == id }), let storage = self.stores[id], let lease = self.coordinators[id]?.lease else { continue }
+                        let binding = CanvasStorageAuthority(canvasId: id, documentId: registration.documentId, sessionId: registration.sessionId.uuidString, lease: lease)
+                        await delivery.drain(storage: storage, binding: binding)
+                        queued += (try? storage.pendingDeliveries(binding: binding).count) ?? 0
+                    }
+                } else { queued = 1 } // Disabled: rows stay queued for later, so keep a slow check.
+                if queued == 0 { self.deliveryTimer = nil; return }
+                self.deliveryDelay = min(self.deliveryDelay * 2, 60)
             }
         }
     }

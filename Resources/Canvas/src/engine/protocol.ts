@@ -99,12 +99,16 @@ export const annotationCommandSchema = z.discriminatedUnion('kind', [
 export type AnnotationCommand = z.infer<typeof annotationCommandSchema>;
 export const annotationSchema = z.strictObject({ threadId: id, nodeId: id, subjectRevision: id, text: commentText,
   status: z.enum(['open', 'resolved']), fallback: z.strictObject({ label: z.string().max(1024), ancestry: z.array(id).max(256), cropHash: hash.nullable() }),
-  replies: z.array(z.strictObject({ id, actorId: id, text: commentText })).max(512) });
+  replies: z.array(z.strictObject({ id, actorId: id, text: commentText })).max(512),
+  // Author of the root comment. Absent on records written before it was stored.
+  actorId: id.optional() });
 export type Annotation = z.infer<typeof annotationSchema>;
 export const deliverySchema = z.strictObject({ messageId: id, destinationSessionId: id, action: z.enum(['send-comments', 'revise-selection']), contextHash: hash, destinationGeneration: id.optional() });
 export type DeliveryDescriptor = z.infer<typeof deliverySchema>;
 export const feedbackContextSchema = z.strictObject({ schemaVersion: z.literal(1), canvasId: id, subjectRevision: id,
-  selection: z.strictObject({ nodeId: id, subjectRevision: id }).nullable(), threads: z.array(annotationSchema).max(256) });
+  selection: z.strictObject({ nodeId: id, subjectRevision: id }).nullable(), threads: z.array(annotationSchema).max(256),
+  // The requested action. Absent on contexts frozen before it was recorded.
+  action: z.enum(['send-comments', 'revise-selection']).optional() });
 export type FeedbackContext = z.infer<typeof feedbackContextSchema>;
 export const feedbackCommandSchema = z.strictObject({ kind: z.literal('feedback.send'), eventId: id, actorId: id,
   descriptor: deliverySchema, context: feedbackContextSchema });

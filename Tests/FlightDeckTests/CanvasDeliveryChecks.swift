@@ -154,11 +154,50 @@ import Foundation
         let ids = [CanvasDelivery.receiverID(canvasId: "one", descriptor: a), CanvasDelivery.receiverID(canvasId: "two", descriptor: a), CanvasDelivery.receiverID(canvasId: "one", descriptor: b)]
         try require(Set(ids).count == 3 && ids.allSatisfy { $0.count == 71 && $0.allSatisfy { $0.isLowercase || $0.isNumber || $0 == "-" } }, "receiver ID lowercase/filter collision")
     }
+    // Same generation rule as CanvasAgentDelivery: binding only, endpoint resolved per attempt.
+    final class EndpointChannel: CanvasDeliveryChannel {
+        var endpoint: String?
+        var sent: [String] = []
+        let generation = CanvasDestinationGeneration.make(project: "project", agent: "claude", account: nil, conversation: "conversation")
+        func destination(sessionId: String) async -> CanvasDeliveryDestination { .init(generation: generation, availability: endpoint == nil ? .offline : .ready) }
+        func deliver(_ descriptor: CanvasDeliveryDescriptor, receiverId: String, context: Data) async throws -> CanvasDeliveryOutcome {
+            guard let endpoint else { return .unavailable }
+            sent.append(endpoint); return .accepted
+        }
+    }
+    static func endpointFixture() throws -> (Fixture, EndpointChannel) {
+        let f = try Fixture(), channel = EndpointChannel()
+        f.worker = CanvasDelivery(channel: channel, enabled: { [weak f] in f?.enabled == true }); f.storage = try f.open(); return (f, channel)
+    }
+    static func offlineThenNewAddress() async throws {
+        let (f, channel) = try endpointFixture(); let grant = try await f.grant(); try f.commit(grant)
+        await f.drain(); try require(try f.status() == "queued" && channel.sent.isEmpty, "offline row left the queue")
+        channel.endpoint = "uds:/new-address"; await f.drain(); await f.drain()
+        try require(try f.status() == "delivered" && channel.sent == ["uds:/new-address"], "offline then online did not deliver once")
+    }
+    static func restartWithNewAddressWhileQueued() async throws {
+        let (f, channel) = try endpointFixture(); channel.endpoint = "uds:/old"; let grant = try await f.grant(); try f.commit(grant)
+        channel.endpoint = "uds:/after-restart"; f.worker = CanvasDelivery(channel: channel, enabled: { f.enabled }); f.storage = try f.open()
+        await f.drain(); await f.drain()
+        try require(try f.status() == "delivered" && channel.sent == ["uds:/after-restart"], "restart with new address failed or duplicated")
+    }
+    static func generationIgnoresEndpointButNotBinding() throws {
+        let a = CanvasDestinationGeneration.make(project: "p", agent: "claude", account: nil, conversation: "c")
+        try require(a == CanvasDestinationGeneration.make(project: "p", agent: "claude", account: nil, conversation: "c"), "unstable generation")
+        try require(a != CanvasDestinationGeneration.make(project: "p", agent: "claude", account: nil, conversation: "d"), "repin kept generation")
+        try require(a != CanvasDestinationGeneration.make(project: "p", agent: "claude", account: "x", conversation: "c"), "account switch kept generation")
+    }
+    static func preHandoffUnavailableIsFailedNotUncertain() async throws {
+        let f = try Fixture(), grant = try await f.grant(); try f.commit(grant); f.channel.outcome = .unavailable
+        await f.drain(); try require(try f.status() == "failed", "pre-handoff unavailable was not failed")
+    }
     static let scenarios: [(String, @MainActor () async throws -> Void)] = [
         ("atomicCommitAndAttempt", atomicCommitAndAttempt), ("nativeAuthority", nativeAuthority), ("expiredAndDuplicate", expiredAndDuplicate),
         ("expiredUncommittedIntent", expiredUncommittedIntent), ("repinnedDestination", repinnedDestination), ("unavailableFallback", unavailableFallback), ("busyOfflineResume", busyOfflineResume),
         ("lostAcknowledgment", lostAcknowledgment), ("restartAfterAttempt", restartAfterAttempt), ("restartBeforeAttempt", restartBeforeAttempt),
         ("disablePolicy", disablePolicy), ("receiptAfterLeaseLoss", receiptAfterLeaseLoss), ("boundedContextAndWrongSession", boundedContextAndWrongSession),
-        ("frozenContextAndExport", frozenContextAndExport), ("receiverIdNamespace", { try receiverIdNamespace() })
+        ("frozenContextAndExport", frozenContextAndExport), ("receiverIdNamespace", { try receiverIdNamespace() }),
+        ("offlineThenNewAddress", offlineThenNewAddress), ("restartWithNewAddressWhileQueued", restartWithNewAddressWhileQueued),
+        ("generationIgnoresEndpointButNotBinding", { try generationIgnoresEndpointButNotBinding() }), ("preHandoffUnavailableIsFailedNotUncertain", preHandoffUnavailableIsFailedNotUncertain)
     ]
 }

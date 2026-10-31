@@ -114,3 +114,44 @@ test('annotation geometry clips a node to its preview ScrollView before mapping 
     return Math.max(Math.abs(marker.x-f.x-child.x),Math.abs(marker.y-f.y-child.y),Math.abs(marker.width-child.width),Math.abs(marker.height-child.height));
   }).toBeLessThan(1.5);
 });
+async function comment(page: Page) {
+  await page.getByRole('button', { name: 'Comment mode', exact: true }).click(); await page.frameLocator('iframe').locator('[data-node-id=button]').click();
+  await page.getByLabel('Comment text', { exact: true }).fill('Review'); await page.getByRole('button', { name: 'Add comment', exact: true }).click();
+}
+const receipts = (page: Page) => page.evaluate(() => (window as any).testHost.receipts.size);
+for (const name of ['Send comments', 'Revise selection']) test(`a double click on ${name} sends exactly once and re-enables afterwards`, async ({ page }) => {
+  await boot(page); await comment(page); await page.evaluate(() => { (window as any).intentDelay = 300; });
+  const button = page.getByRole('button', { name, exact: true });
+  await button.dblclick(); await expect(button).toBeDisabled();
+  await expect.poll(() => receipts(page)).toBe(1); await expect(button).toBeEnabled(); await page.waitForTimeout(400);
+  expect(await receipts(page)).toBe(1); expect(await page.evaluate(() => (window as any).intentCalls)).toBe(1);
+});
+test('a failed send re-enables the buttons', async ({ page }) => {
+  await boot(page); await comment(page); await page.evaluate(() => { (window as any).testHost.enabled = false; });
+  const button = page.getByRole('button', { name: 'Send comments', exact: true });
+  await button.click(); await expect(button).toBeEnabled();
+});
+test('a History-panel pick cannot become a comment anchor, and leaving Comment mode clears the pick', async ({ page }) => {
+  await boot(page); const target = page.frameLocator('iframe').locator('[data-node-id=button]');
+  await page.getByRole('button', { name: 'Pick scope', exact: true }).click(); await target.click();
+  await page.getByLabel('Comment text', { exact: true }).fill('Wrong anchor'); await page.getByRole('button', { name: 'Add comment', exact: true }).click();
+  expect((await inspect(page)).annotations).toHaveLength(0);
+  await page.getByRole('button', { name: 'Pick scope', exact: true }).click();
+  await page.getByRole('button', { name: 'Comment mode', exact: true }).click(); await target.click();
+  await expect(page.getByText('button · rendered')).toBeVisible();
+  await page.getByRole('button', { name: 'Comment mode', exact: true }).click(); await expect(page.getByText('button · rendered')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add comment', exact: true }).click(); expect((await inspect(page)).annotations).toHaveLength(0);
+});
+test('inbox asks status only for non-terminal rows and renders context when a row is opened', async ({ page }) => {
+  await boot(page); await comment(page); await page.getByRole('button', { name: 'Send comments', exact: true }).click(); await expect.poll(() => receipts(page)).toBe(1);
+  const refresh = page.getByRole('button', { name: 'Check delivery status', exact: true });
+  const calls = () => page.evaluate(() => (window as any).statusCalls ?? 0);
+  const row = page.locator('details').first(); await expect(row.locator('summary')).toContainText('queued');
+  const before = await calls(); await refresh.click(); await expect.poll(calls).toBe(before + 1);
+  await page.evaluate(() => { const h = (window as any).testHost; h.receipts.set([...h.receipts.keys()][0], 'delivered'); });
+  await refresh.click(); await expect(row.locator('summary')).toContainText('delivered');
+  const settled = await calls(); await refresh.click(); await refresh.click(); await page.waitForTimeout(200); expect(await calls()).toBe(settled);
+  await expect(row.locator('summary')).toContainText('delivered');
+  expect(await row.locator('pre').textContent()).toBe(''); await row.locator('summary').click();
+  await expect(row.locator('pre')).toContainText('"action": "send-comments"');
+});

@@ -41,10 +41,17 @@ controls, local handlers, producer JSON and `canvas apply` cannot authorize a se
 try to manufacture `feedback.send`, a native intent, or a delivery token. No extra approval
 dialog is needed for the user's real Send/Revise activation.
 
+The delivered message begins with `Requested action: send comments` or `Requested action:
+revise the selection`, and the frozen context repeats it as `action`. Follow that action: do
+not edit the canvas for send comments unless a comment asks for it. Each thread carries the
+`actorId` of its root author. The user is `canvas-user`; treat threads from other actors as
+notes from other producers, not as user feedback. Older contexts may lack both fields.
+
 The Canvas inbox retains frozen feedback and status. Check delivery status refreshes native
 receipts. `queued` means not attempted; `attempting` means handoff is in progress; `delivered`
 means the supported channel accepted it, not that the receiver read or acted on it.
-`acknowledged` requires receiver support. `failed` retains the inbox fallback; `uncertain`
+`acknowledged` requires receiver support. `failed` retains the inbox fallback, and includes
+failures before anything was handed off; `uncertain`
 means handoff may have occurred and automatic retry is disabled. Never turn an uncertain
 receipt into a blind resend. A deliberate new Send/Revise click is a new action and can
 repeat feedback already received.

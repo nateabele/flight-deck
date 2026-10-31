@@ -338,8 +338,18 @@ A producer command, local control handler, synthetic DOM click or iframe Message
 one. In real WK, even programmatic child postMessage has isTrusted=true; that flag is not gesture
 proof. The grant binds canvas, engine lease, stable message ID, action, frozen context hash and
 actual destination generation. The shell button click itself is authorization; no second dialog.
-The supported destination is the originating tab, with agent/account/project/conversation and
-available endpoint identity frozen natively. Later repinning cannot redirect queued feedback.
+The supported destination is the originating tab, with agent/account/project/conversation frozen
+natively as its generation. The endpoint address is not part of it: it is looked up at each
+attempt. A Claude tab that is offline, or returns at a new address, keeps its queued rows.
+Later repinning or an account change cannot redirect queued feedback.
+
+The frozen context names the requested action (`send-comments` or `revise-selection`) and each
+thread's root author (`actorId`). The delivered text states the action in plain words and says
+that threads from an actor other than `canvas-user` were not written by the user. Records frozen
+before these fields existed have neither, and they replay with their original hashes.
+
+The shell disables Send and Revise from the click until the commit settles, so a double click
+sends once. Comment mode alone takes a preview pick as a comment anchor; leaving it clears the pick.
 
 `CanvasDelivery.swift` and its small channel protocol own native authority and delivery only.
 The append transaction commits the opaque event, descriptor, local authorization and queued receipt
@@ -358,9 +368,12 @@ inbox. The native receiver ID hashes canvas/message/context to avoid lowercase/f
 Neither channel's current acceptance is a durable receiver/model acknowledgment.
 
 Receipts are outside journal clocks: queued, attempting, delivered (channel accepted), acknowledged,
-failed and uncertain. Check delivery status refreshes the panel. Durable attempting is written
+failed and uncertain. Check delivery status refreshes the panel. The panel asks for status only
+on non-terminal rows and renders a row's context JSON when it is opened. The native retry timer
+runs only while queued rows exist, backing off from 5 s to 60 s. Durable attempting is written
 before any RPC. A crash or acknowledgment loss after possible handoff, including Codex injection
-succeeding before wake fails, becomes uncertain and is never blindly retried. Reopening a canvas
+succeeding before wake fails, becomes uncertain and is never blindly retried. A failure before
+the send/inject call (helper start, Codex thread status read) is `failed`, not uncertain. Reopening a canvas
 can resume only previously authorized local queued rows under current native policy. Disabled
 canvases send nothing and revoke new intents/leases. Accepted/attempted history does not resend
 on engine/app restart. Export excludes local authorization grants; historical outbox records cannot

@@ -65,3 +65,41 @@ test('send inputs cloned before queued work; storage rejection never publishes d
   const p = engine.submit(c, 'intent'); c.context.threads[0].text = 'mutated'; await p;
   assert.equal(engine.feedbackContext('message')!.threads[0].text, 'Original comment');
 });
+test('storage rejection publishes no delivery, receipt, or feedback event', async () => {
+  const { engine, host } = await setup(), c = send(engine); host.intents.set('intent', hashJson(c.descriptor));
+  const seq = engine.lastSeq; host.failNextAppend('disk full');
+  await assert.rejects(engine.submit(c, 'intent'), /disk full/);
+  assert.equal(host.deliveries.length, 0); assert.equal(host.receipts.size, 0); assert.equal(engine.feedback.length, 0); assert.equal(engine.lastSeq, seq); assert.equal(host.bundle.lastSeq, seq);
+});
+test('frozen context states the requested action and the thread author', async () => {
+  const { engine } = await setup(), selection = { nodeId: 'sidebar', subjectRevision: engine.state.revision };
+  const revise = engine.freezeFeedback(engine.state.revision, selection, 'revise-selection');
+  const comments = engine.freezeFeedback(engine.state.revision, selection, 'send-comments');
+  assert.equal(revise.context.action, 'revise-selection'); assert.equal(comments.context.action, 'send-comments');
+  assert.notEqual(revise.contextHash, comments.contextHash);
+  assert.equal(revise.context.threads[0].actorId, 'user'); assert.equal(engine.annotations[0].actorId, 'user');
+  assert.match(new TextDecoder().decode(contextBytes(revise.context)), /"action":"revise-selection"/);
+});
+test('a commit whose context action differs from its descriptor action is refused', async () => {
+  const { engine, host } = await setup(), c = send(engine);
+  c.context.action = 'revise-selection'; c.descriptor.contextHash = hashBytes(contextBytes(c.context)); host.intents.set('intent', hashJson(c.descriptor));
+  await assert.rejects(engine.submit(c, 'intent'), /context action differs/);
+});
+test('legacy v1 records without actorId or action replay with their original hashes', async () => {
+  const { engine, host, options } = await setup();
+  // A pre-change journal: thread payload has no actorId, and the frozen context has no action.
+  for (const e of host.bundle.events) { const body = e.body as any; if (body.kind === 'annotation.changed') delete body.payload.actorId; }
+  const legacy = engine.freezeFeedback(engine.state.revision, { nodeId: 'sidebar', subjectRevision: engine.state.revision }, 'send-comments');
+  const context = structuredClone(legacy.context) as any; delete context.action; delete context.threads[0].actorId;
+  const bytes = contextBytes(context), contextHash = hashBytes(bytes);
+  assert.ok(!new TextDecoder().decode(bytes).includes('action') && !new TextDecoder().decode(bytes).includes('actorId'));
+  const recovered = await CanvasEngine.open(host, 'canvas-a', options);
+  assert.equal(recovered.annotations[0].actorId, undefined);
+  const frozen = recovered.freezeFeedback(recovered.state.revision, null, 'send-comments');
+  assert.equal(frozen.context.threads[0].actorId, undefined);
+  const command: FeedbackCommand = { kind: 'feedback.send', eventId: 'legacy-send', actorId: 'user', descriptor: { messageId: 'legacy', destinationSessionId: 'session-a', action: 'send-comments', contextHash }, context };
+  host.intents.set('intent', hashJson(command.descriptor)); await host.putBlob('canvas-a', bytes);
+  await recovered.submit(command, 'intent');
+  const again = await CanvasEngine.open(host, 'canvas-a', options);
+  assert.equal(again.feedback.length, 1); assert.equal(again.feedback[0].contextHash, contextHash); assert.equal(again.feedbackContext('legacy')!.action, undefined);
+});

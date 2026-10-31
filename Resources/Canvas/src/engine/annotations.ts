@@ -26,7 +26,7 @@ export function changeAnnotation(threads: Map<string, Annotation>, command: Anno
     if (previous) fail('annotation-identity', 'thread ID already exists');
     if (!subject || subject.revision !== command.subjectRevision) fail('annotation-anchor', 'unknown rendered subjectRevision');
     return annotationSchema.parse({ threadId: command.threadId, nodeId: command.nodeId, subjectRevision: command.subjectRevision,
-      text: command.text, status: 'open', fallback: authoredFallback(subject, command.nodeId, command.cropHash), replies: [] });
+      text: command.text, status: 'open', fallback: authoredFallback(subject, command.nodeId, command.cropHash), replies: [], actorId: command.actorId });
   }
   if (!previous) fail('annotation-identity', 'unknown thread');
   const next = structuredClone(previous);
