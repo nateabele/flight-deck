@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import type { Json } from '../engine/protocol.ts';
+import type { CanvasEngine } from '../engine/commit.ts';
 import { CanvasError } from '../engine/model.ts';
+import { hashJson } from '../engine/hash.ts';
 import { NdjsonDecoder, MAX_LINE_BYTES } from './decode.ts';
 import type { DecodedEvent } from './decode.ts';
 import { expandRecord, expandStagesRecord, parseCompactRecord } from './compact.ts';
@@ -14,7 +16,19 @@ export type StreamHost = {
   committed(eventId: string): { seq: number; baseRevision: string; branchId: string; revision: string } | undefined;
   /** Commits one engine command and renders the result. Throws a refusal; never acknowledges uncommitted work. */
   commit(command: Json): Promise<{ firstSeq: number; lastSeq: number; duplicate: boolean; revision: string; rendered?: Json }>;
+  /**
+   * Journals the binding of a staged record's parent ID to the hash of its complete original record.
+   * The same ID and hash answer as a duplicate; the same ID with another hash is refused as `duplicate`.
+   */
+  bind(eventId: string, intentHash: string): Promise<{ firstSeq: number; lastSeq: number; duplicate: boolean }>;
 };
+/** The standard binding: a journaled diagnostic keyed by the parent record ID. Retries reuse the engine's own request-hash dedup. */
+export function engineBind(engine: Pick<CanvasEngine, 'submitMetadata' | 'head'>): StreamHost['bind'] {
+  return async (eventId, intentHash) => {
+    const ack = await engine.submitMetadata({ eventId, actorId: 'producer', scopeId: engine.head.rootId, transactionId: eventId, kind: 'diagnostic', payload: { code: 'stream.stages', explanation: intentHash } });
+    return { firstSeq: ack.firstSeq, lastSeq: ack.lastSeq, duplicate: ack.duplicate };
+  };
+}
 export type RecordResult =
   | { line: number; status: 'committed'; eventId: string; firstSeq: number; lastSeq: number; duplicate: boolean; revision: string; rendered?: Json; stage?: Stage }
   | { line: number; status: 'rejected'; code: string; message: string }
@@ -82,8 +96,21 @@ export class StreamSession {
       if (this.halted) { this.counts.halted++; results.push({ line: event.line, status: 'halted', code: 'stream_halted', message: 'an earlier record was refused with an uncertain or stale base; open a new stream and resend from the first unacknowledged record ID' }); continue; }
       // A `stages` record expands, in place, into small records that commit one by one.
       if (!('stage' in event) && Object.hasOwn(event.value, 'stages')) {
-        try { this.queue.unshift(...expandStagesRecord(event.value).map(({ stage, record }) => ({ kind: 'record' as const, line: event.line, value: record as unknown as Extract<DecodedEvent, { kind: 'record' }>['value'], bytes: event.bytes, stage }))); }
-        catch (error) { this.counts.rejected++; results.push({ line: event.line, status: 'rejected', code: 'invalid_compact', message: refusalOf(error).message }); }
+        let expanded: ReturnType<typeof expandStagesRecord>;
+        try { expanded = expandStagesRecord(event.value); }
+        catch (error) { this.counts.rejected++; results.push({ line: event.line, status: 'rejected', code: 'invalid_compact', message: refusalOf(error).message }); continue; }
+        // The parent ID is bound to the whole original record before its first child commits, so a
+        // retry can resume it but never splice different content into an acknowledged prefix.
+        const parent = String(event.value.id);
+        commits++;
+        try { await this.host.bind(parent, hashJson(event.value)); }
+        catch (error) {
+          const { code, message } = refusalOf(error);
+          if (!recordLevel.has(code)) this.halted = true;
+          this.counts.refused++; results.push({ line: event.line, status: 'refused', eventId: parent, code, message });
+          continue;
+        }
+        this.queue.unshift(...expanded.map(({ stage, record }) => ({ kind: 'record' as const, line: event.line, value: record as unknown as Extract<DecodedEvent, { kind: 'record' }>['value'], bytes: event.bytes, stage })));
         continue;
       }
       commits++;

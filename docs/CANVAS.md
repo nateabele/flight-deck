@@ -42,14 +42,19 @@ engines immediately; native `read`, `export`, and `status` still work. `read` re
 and an opaque replay journal, not a second Swift reduction of the document. Status reports the
 latest live engine acknowledgment when one exists. History survives closing the originating tab.
 
-The built-in `apple-kit-1.2.0` supplies semantic SwiftUI-style names with bounded AppKit
+The built-in `apple-kit-1.3.0` supplies semantic SwiftUI-style names with bounded AppKit
 aliases: Button/NSButton, text/search/secure fields and editor, checkbox/radio/toggle,
 slider/stepper, segments/popup, progress, keyed lists/tables, toolbar/sidebar/window,
-sheet/popover, NavigationSplitView, stacks/forms/group boxes/text, scrolling and disclosure. See the bounded
+sheet/popover, NavigationSplitView, stacks/forms/group boxes/text, scrolling and disclosure, and the
+`ManagedHTML` escape hatch. See the bounded
 [producer recipes](../Resources/CanvasSkill/references/kit.md). An AppKit alias is a recipe,
 not an Objective-C interpreter. Unknown components, props and styles refuse the whole render
-plan with diagnostics before any live DOM patch. Strings remain literal text; raw HTML,
-executable string handlers, arbitrary attributes/URLs and project JS are unavailable.
+plan with diagnostics before any live DOM patch. Strings remain literal text. Executable string
+handlers and arbitrary attributes and URLs are unavailable. Markup is only accepted as a
+`ManagedHTML` node, which shows it in a script-less, network-less sandboxed frame (see "Managed
+HTML" below). Project JavaScript runs in exactly one place: the isolated project adapter's own web
+view, which the user selects explicitly (see "The isolated project adapter" below). It never runs in
+the shell or the built-in preview.
 
 Use explicit `macOS-15-v2` or `macOS-26-v2` profiles, mini/small/regular/large control sizes,
 light/dark/system appearance and a six-digit accent. The default profile remains macOS15;
@@ -421,6 +426,10 @@ expires after 60 s. At most four streams are open.
 - A retry derives its command from the committed event's original base, so the engine answers
   `duplicate: true` with the original sequence. The same ID with different content is refused.
   Cross-run retries work because the journal holds the original command, not the compact form.
+  A `stages` parent ID is bound the same way: its first commit journals a `stream.stages` record holding
+  the hash of the whole original record, before any child. The same ID and hash resume (the committed
+  children answer as duplicates); the same ID with any other content is refused as `duplicate` before any
+  new child commits, including after an engine reopen.
 - Backpressure: the app commits at most 8 records per round trip. It refuses a new chunk while
   records are pending (`stream_backpressure`), so there is no queue beyond one chunk. A cut
   stream drops its unfinished record. Committed records stay.
@@ -437,10 +446,14 @@ before the harness emits them.
 Swift authorizes and bounds file access (`CanvasProjectAccess.swift`). It never interprets a
 byte. The shell reaches it through the main-frame-only `projectList` and `projectRead` bridge
 methods. Every call checks that Canvas is enabled and that the originating tab still lives in
-the canvas's project. The path must be relative, with no `.`, `..` or empty part, and the walk
-opens one component at a time without following any symbolic link, so a link inside or outside
-the project is refused. Only regular files and folders are available. Caps are 1 MiB per file,
-512 reads and 16 MiB per engine lease, 1000 entries per folder, 1024 path bytes and 32
+the canvas's project. The path must be relative, with no `.`, `..` or empty part. The project root is
+resolved once (a configured alias is followed by `realpath`, that one time) and then opened from `/` one
+component at a time with `O_NOFOLLOW`, and its device and inode are remembered for this engine's access. A link
+substituted for the root or an ancestor after that fails the open, and a different directory at the
+same path fails the identity check. Below the root the walk opens one component at a time without
+following any symbolic link, so a link inside or outside the project is refused. Only regular files and folders are available. Caps are 1 MiB per file,
+512 reads and 16 MiB per engine lease (the total counts the bytes actually read, so a file that
+grows while it is read cannot overrun it, and a refused read spends nothing), 1000 entries per folder, 1024 path bytes and 32
 components. `.git`, `.env*`, `.ssh`, key and certificate files are hidden and refused. There is
 no write path. Listings include a modified time so TS can skip unchanged files.
 
@@ -467,15 +480,69 @@ canvas status line. A choice records `project.manifest` (the exact manifest byte
 asset files. Versions are content hashes. A checkpoint pins what it was made with, and a changed
 file blocks a restore with a dependency conflict, as for any shared resource.
 
-**What is not real yet.** Real project web components do not run in the canvas. The adapter
-interface (`mount`, `apply`, `captureState`, `restoreState`, `resolveElement`, `dispose`), the
-capability declarations, the policy and the validated message channel exist, with a fixture
-adapter that answers through that channel and renders nothing. `isolated-web` needs an explicit
-`confirm` and an installed implementation, and this build installs none, so it is refused.
-`mountInShell` refuses any adapter that runs project code. The separate unprivileged web view,
-its content security policy, filesystem and network limits, and its recovery are not built. A
-probe showed a named WKContentWorld handler can be isolated from the page, but that is
-feasibility only: the DOM is shared, so it is not adopted.
+The selection itself is journaled as a `project.adapter.selected` record (adapter, label, manifest
+hash and, for the isolated adapter, the build folder and bundle hash). A recovered canvas reads the
+latest record, so the status line keeps the approximation label it showed before, and switching back
+to the built-in kit is just as durable. Recovery never starts project code: after a restart an isolated
+adapter shows "selected earlier, not running" until it is selected again.
+
+## The isolated project adapter
+
+`isolated-web` runs the project's own prebuilt web components. It is selected per canvas and per project,
+never automatically:
+
+```sh
+flightdeck canvas apply CANVAS_ID '{"kind":"project.adapter","adapter":"isolated-web","manifestHash":"HASH","confirm":true,"buildDir":"dist"}'
+```
+
+It needs the discovered manifest hash, `confirm: true`, and a `buildDir`: a build output folder of the
+canvas's own project that holds `fd-adapter.json`. Nothing is built or installed, and discovery alone never
+mounts anything. `fd-adapter.json` (`schemaVersion` 1, `name`, `entry`, up to 32 `fixtures`, `capabilities`) says
+what the bundle is and which network responses it may see. TypeScript hashes every file of the folder (at most
+150 files and 64 MiB; a symbolic link refuses the selection) and records the bundle with the manifest and the
+adapter as resources, so a checkpoint pins exactly what ran.
+
+What native code builds (`CanvasProjectAdapter.swift`):
+
+- A SEPARATE `WKWebView` with its own non-persistent website data store, its own web process and an empty
+  user content controller: no script message handler, no user script, no bridge, no local-control token, no
+  control socket. `window.webkit` does not exist in it. Its view is placed over the shell's preview area; the
+  shell only reports where that area is.
+- It loads only from `fdproject://app/`. The scheme handler reads the build folder through
+  `CanvasProjectAccess` (same no-follow walk, secret-name refusal, size and count caps, read-only; 8 MiB per
+  file, 4096 reads and 128 MiB per mount). Only GET and HEAD are served. A path the build does not contain is a 404.
+- Network is denied three ways: every response carries a content security policy (`default-src 'none'`,
+  `connect-src 'self' fdproject:`, no frames, objects or forms), a content rule list blocks http(s),
+  websockets and ftp, and the navigation delegate cancels everything outside the scheme (file:, http(s):,
+  about:, data:, popups). The only "network" is a fixture response the manifest declares: a URL path mapped to
+  a file of the build folder, with a status and content type.
+- Native never interprets the page's replies. The shell sends a schema-checked envelope
+  `{channel, nonce, instance, id, kind, payload}` of at most 4 MiB, bound to the canvas and engine lease (every
+  bridge call is) and to the native-issued instance ID and nonce. It carries mount, apply, capture, restore,
+  dispose, plus resolve, pick, highlight and pick-mode for element mapping and geometry. The shell validates every
+  reply with a strict schema, the same instance, nonce and request number, and bounded geometry. A reply naming
+  another instance, a native-effect kind or an extra field is refused.
+- Element mapping: rendered elements carry `data-fd-node`. Resolve, pick and highlight run in an isolated content
+  world, so page-world prototypes cannot change them. While picking, the user's click in the adapter view is held
+  for the shell and never reaches the page. Comments and history use the same selection path as the built-in preview.
+- Recovery: when the adapter's web process ends, native code mounts a NEW instance of the same build and the shell
+  mounts it at the committed revision before anything else. The shell engine, the journal and its lease are never
+  involved, and a report or request from the old instance is ignored.
+
+The project contract is one function, `window.flightdeckAdapter.handle(requestJSON)`, returning a promise of the
+reply JSON (see `Resources/Canvas/test/fixtures/adapter-project/bundle/adapter.js`). The adapter renders the document's
+nodes with the project's components, so node types may be the project's own component names. Those documents do not
+render in the built-in kit. A checkpoint of such a document needs each custom type registered with
+`project.register` (resource `project.component:TYPE`), and refuses with a clear message otherwise.
+
+Limits. This is isolation by a separate process, data store and scheme, not a claim that arbitrary code is harmless:
+project code runs, with CPU and memory of a web process, inside the build you named. Inline scripts are blocked by the
+policy, so the build must use script files. There is no history comparison view and no restore preview of discarded
+state for this adapter. Capture and restore work only if the manifest declares `stateCapture`, and the engine still
+decides which controls may be captured. The adapter view's placement over the shell was checked in a windowless
+offscreen view; it has not been looked at in a visible window. There is no per-control history. A project whose
+build needs a dev server, a service worker, cookies or storage is out of scope: storage does not persist. The
+bundled WebKit tests ran on macOS 15.7.2 only. The earlier named-content-world probe was not adopted, because the DOM is shared.
 
 ## Managed HTML
 
@@ -488,7 +555,7 @@ navigation delegate cancels every navigation but the bundled shell and preview, 
 own `about:srcdoc` frame; real WebKit cancelled the managed frame until that was allowed. Script
 state is never preserved. The analysis (`analyzeHtml`) counts scripts, handlers, script URLs and
 embeds for labels and refusals. It is not what contains the markup: the sandbox is. The node is
-one commentable element. Running scripts needs an isolated project adapter, which is not installed.
+one commentable element. Scripts run only in the isolated project adapter's own web view, never in this frame.
 
 ## Measured costs (Task 9)
 
@@ -532,16 +599,17 @@ compare rendered appearance or a live model.
 
 
 Current Task9 assets: `apple-kit-1.3.0` (the catalog gained `ManagedHTML`, and the kit CSS its frame rule),
-`canvas-renderer-2.5.0` and `canvas-engine-1+project-1.0.0` (stream sessions, project queries and the
-engine's `head` and `committedEvent` getters). `macOS-15-v2` and `macOS-26-v2` are unchanged. Five new
-ledger entries were appended (68 in all) and every earlier entry is untouched, so a checkpoint that pinned
-`apple-kit-1.2.0`, renderer 2.4.x or engine `feedback-1.0.x` still finds its exact bytes. These checks are
-not new native kit fidelity captures or Task11 latency measurements.
+`canvas-renderer-2.5.1` and `canvas-engine-1+project-1.1.0` (stream sessions and intent binding, project
+queries, the isolated adapter's shell side, and the engine's `head`, `committedEvent` and `diagnostics`
+getters). `macOS-15-v2` and `macOS-26-v2` are unchanged. Seven ledger entries were appended in all (70) and every
+earlier entry is untouched, so a checkpoint that pinned `apple-kit-1.2.0`, renderer 2.4.x or engine
+`feedback-1.0.x` still finds its exact bytes. These checks are not new native kit fidelity captures or Task11
+latency measurements.
 
 Serialize app/Xcode builds with Node and Playwright checks: the native Canvas asset phase runs
 npm ci and replaces node_modules. Compile the standalone windowless WK harness after assets
 are final, then run each targeted process separately. Native unit class names include
 CanvasCoordinatorTests, CanvasBridgeTests, CanvasControlTests, CanvasCLITests, CanvasStorageTests,
-CanvasDeliveryTests, CanvasDeliveryCodexTests, CanvasSkillTests, CanvasSkillLifecycleTests and
-CanvasProjectAccessTests.
+CanvasDeliveryTests, CanvasDeliveryCodexTests, CanvasSkillTests, CanvasSkillLifecycleTests,
+CanvasProjectAccessTests and CanvasProjectAdapterTests.
 New XCTest declarations keep @MainActor on its own line so the source-based runner discovers them.

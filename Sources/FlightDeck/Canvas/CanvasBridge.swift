@@ -16,6 +16,10 @@ import WebKit
     var readBundledResource: (String) throws -> Data = { _ in throw CanvasStorageError.authority }
     /// Read-only project files for TS discovery. Set only for a live engine of an enabled canvas.
     var projectAccess: CanvasProjectAccess?
+    /// The isolated project adapter, if this canvas has one. The adapter's content never reaches this bridge:
+    /// the shell drives the adapter view through these methods and validates every reply itself.
+    var adapterHost: CanvasProjectAdapterHost?
+    var adapterRegion: ((CGRect) -> Void)?
     init(binding: CanvasStorageAuthority, storage: CanvasStorage, validateAuthority: @escaping () throws -> Void, didLoad: @escaping () throws -> Void, canMutate: @escaping () -> Bool = { true }) {
         self.binding = binding; self.storage = storage; self.validateAuthority = validateAuthority; self.didLoad = didLoad; self.canMutate = canMutate
     }
@@ -45,12 +49,53 @@ import WebKit
                 }
                 return
             }
+            if let method = value["method"]?.text, method.hasPrefix("adapter"), let payload = value["payload"] {
+                Task { @MainActor in
+                    do {
+                        try validateAuthority()
+                        let reply = try await adapterRequest(method, payload)
+                        try validateAuthority()
+                        replyHandler(reply, nil)
+                    } catch {
+                        let code = (error as? CanvasControlError)?.code ?? "adapter_refused"
+                        replyHandler(CanvasJSON.object([("error", .string(code)), ("message", .string(String(describing: error)))]).json, nil)
+                    }
+                }
+                return
+            }
             let response = try request(json)
             guard response.utf8.count <= Self.maxFrameBytes else { throw CanvasControlError(code: "bridge_limit", message: "Bridge reply exceeds 24 MiB.") }
             replyHandler(response, nil)
         } catch {
             let refusal = CanvasJSON.object([("error", .string((error as? CanvasControlError)?.code ?? "storage_refused")), ("message", .string(String(describing: error)))])
             replyHandler(refusal.json, nil)
+        }
+    }
+    /// Adapter methods. `adapterInfo` answers even when there is no adapter, so the shell can tell whether this
+    /// build offers one; every other method needs a ready engine and a host for this canvas.
+    func adapterRequest(_ method: String, _ payload: CanvasJSON) async throws -> String {
+        // Availability is only a fact about this build, asked once while the engine boots. Everything else needs a ready engine.
+        if method == "adapterInfo", canMutate() == false || adapterHost == nil { return CanvasJSON.object([("available", .bool(adapterHost != nil))]).json }
+        guard canMutate() else { throw CanvasControlError.notReady }
+        guard let host = adapterHost else { throw CanvasControlError(code: "adapter_unavailable", message: "This canvas has no project adapter host.") }
+        func infoJSON(_ info: CanvasProjectAdapterHost.Info?) -> String {
+            CanvasJSON.object([("available", .bool(true))] + (info.map { [("instanceId", .string($0.instanceId)), ("nonce", .string($0.nonce)), ("buildDir", .string($0.buildDir))] } ?? [])).json
+        }
+        switch method {
+        case "adapterInfo": return infoJSON(host.info)
+        case "adapterCurrent": return infoJSON(try await host.currentInfo())
+        case "adapterMount":
+            guard let dir = payload["buildDir"]?.text, dir.utf8.count <= 1024 else { throw CanvasControlError(code: "adapter_request", message: "adapterMount needs a buildDir.") }
+            return infoJSON(try await host.mount(buildDir: dir))
+        case "adapterCall":
+            guard let envelope = payload.text else { throw CanvasControlError(code: "adapter_request", message: "adapterCall needs an envelope string.") }
+            return CanvasJSON.string(try await host.call(envelope)).json
+        case "adapterDispose": host.dispose(); return CanvasJSON.object([]).json
+        case "adapterRegion":
+            guard case .number(let x)? = payload["x"], case .number(let y)? = payload["y"], case .number(let w)? = payload["width"], case .number(let h)? = payload["height"],
+                  [x, y, w, h].allSatisfy({ $0.isFinite && abs($0) < 100_000 }), w >= 0, h >= 0 else { throw CanvasControlError(code: "adapter_request", message: "adapterRegion needs a finite rectangle.") }
+            adapterRegion?(CGRect(x: x, y: y, width: w, height: h)); return CanvasJSON.object([]).json
+        default: throw CanvasControlError(code: "adapter_request", message: "Unknown adapter method.")
         }
     }
     private func validatedRequest(_ json: String) throws -> CanvasJSON {

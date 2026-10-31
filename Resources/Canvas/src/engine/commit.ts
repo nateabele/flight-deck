@@ -53,6 +53,8 @@ export class CanvasEngine {
     for (const e of this.current.events) if (e.kind === 'annotation.changed') threads.set(e.payload.threadId, e.payload);
     return threads;
   }
+  /** Journaled diagnostic records in order. Producers use them for durable bindings (stream intents, adapter selection). */
+  get diagnostics() { return this.current.events.flatMap(e => e.kind === 'diagnostic' ? [{ eventId: e.eventId, seq: e.seq, code: e.payload.code, explanation: e.payload.explanation }] : []); }
   get head() { return { revision: this.current.state.revision, branchId: this.current.state.branchId, rootId: this.current.state.rootId }; }
   /** The committed event for a producer-chosen event ID, so a retry can reuse its original base. */
   committedEvent(eventId: string) {

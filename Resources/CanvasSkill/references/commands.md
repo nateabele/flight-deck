@@ -28,8 +28,8 @@ and text(nodeId,text). Every intermediate operation must leave a valid document.
 The built-in Apple-style kit adds semantic controls, lists/tables, window chrome,
 and explicit macOS profiles; read [kit recipes](kit.md) when needed. Unknown components,
 props and styles refuse rendering. Authored
-strings are data; raw HTML, executable handlers, arbitrary navigation and project scripts
-are unavailable. Compatible keyed controls retain private edits, focus/caret and scroll;
+strings are data; executable handlers and arbitrary navigation are unavailable. Markup goes in a
+ManagedHTML node (script-less), and project code runs only in the isolated adapter ([project](project.md)). Compatible keyed controls retain private edits, focus/caret and scroll;
 explicit value/checked/valueReset changes reset their values. Defaults preserve dirty edits.
 
 ## Stream many small edits

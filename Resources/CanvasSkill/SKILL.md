@@ -15,8 +15,8 @@ previewed subtree restores, Back/Forward, fork and selective branch adoption thr
 mounted History panel or `canvas apply`. Read [comments and feedback](references/feedback.md)
 when reviewing user comments, replying/resolving threads, or explaining Send comments and
 Revise selection. Read [project](references/project.md) when the user's tokens or components
-should shape a mockup, or when you need an HTML escape hatch. Running a project's own code in
-the canvas is not available.
+should shape a mockup, when the user wants to see their real prebuilt components in an isolated
+view, or when you need an HTML escape hatch.
 
 No Node server is needed. Native registration binds the canvas to the originating tab and
 issues the writer lease internally. Never supply an engine instance/generation as a producer

@@ -137,7 +137,7 @@ test('one stages record renders as skeleton, content, then polish, each its own 
   const preview = page.frameLocator('iframe');
   await expect(preview.locator('[data-node-id=save]')).toHaveAttribute('data-kit-role', 'default');
   await expect(preview.locator('[data-node-id=win]')).toHaveAttribute('data-kit-appearance', 'dark');
-  expect(out.engine.lastSeq).toBe(3);
+  expect(out.engine.lastSeq).toBe(4);                     // the intent binding plus three staged records
 });
 test('discovery reads through the bounded host, never executes, and a native recipe renders', async ({ page }) => {
   await boot(page);

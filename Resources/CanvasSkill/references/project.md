@@ -56,13 +56,45 @@ flightdeck canvas apply CANVAS_ID '{"kind":"project.adapter","adapter":"project-
 - `project-tokens` is the built-in kit with the project accent color. It is labeled an
   approximation, and the label shows in the canvas status line.
 - `native-recipes` uses recipes on the HTML kit, labeled as not native execution.
-- `isolated-web` would run the project's own components in a separate unprivileged web view.
-  It needs `"confirm":true` and an installed adapter. This build installs none, so it is refused
-  with `adapter_unavailable`. Do not work around that: project code never runs in the canvas shell.
+- `isolated-web` runs the project's own prebuilt web components in a separate, unprivileged web view. See
+  the next section. It needs `"confirm":true` and a `buildDir`.
 
-A choice other than the default records two resources: `project.manifest` (the exact manifest
-bytes) and `project.adapter`. The reply has their `refs`. Put them in a node's `resourceRefs`
-if a checkpoint should pin them.
+A choice other than the default records `project.manifest` (the exact manifest bytes) and
+`project.adapter` as resources, and the choice itself durably. The reply has their `refs`. Put them
+in a node's `resourceRefs` if a checkpoint should pin them. After a restart the canvas still shows
+which adapter was selected, with its approximation label, but never restarts project code on its own.
+
+## Run the project's own components (isolated-web)
+
+```sh
+flightdeck canvas apply CANVAS_ID '{"kind":"project.adapter","adapter":"isolated-web","manifestHash":"HASH","confirm":true,"buildDir":"dist"}'
+```
+
+Use this only when the user wants to see their real components. Ask which build folder to run: it must
+already be built, and it must hold an `fd-adapter.json`. Nothing is built or installed, and nothing runs
+until this call. The folder is a prebuilt static bundle inside the canvas's own project. It runs in its own
+web view with no access to Flight Deck: no file, no network (only the fixture responses its
+`fd-adapter.json` declares), no navigation away, no native calls.
+
+`fd-adapter.json`:
+
+```json
+{"schemaVersion":1,"name":"Orders dashboard","entry":"index.html",
+ "fixtures":[{"path":"/api/orders","status":200,"contentType":"application/json","file":"fixtures/orders.json"}],
+ "capabilities":{"stateCapture":true,"perControlHistory":false}}
+```
+
+The bundle exposes `window.flightdeckAdapter.handle(requestJSON)`, which answers each request with a
+reply JSON (mount, apply, capture, restore, dispose) and renders nodes with `data-fd-node="NODE_ID"`.
+Author nodes whose `type` is a component name the bundle knows, for example
+`{"op":"add","to":"root","id":"orders","type":"OrdersTable"}`. These do not render in the built-in kit,
+so use them only while this adapter runs. A checkpoint of such a document needs each custom type registered
+with `project.register` first.
+
+The reply has the adapter's `capabilities` and `refs` (the manifest, the build output hashes and the adapter).
+Inline scripts are blocked: the build must use script files. There is no history comparison view for this
+adapter. `{"kind":"project.adapter","adapter":"builtin-kit"}` stops it and returns to the built-in preview.
+If the adapter's web process dies, it is mounted again at the committed revision. You do not need to do anything.
 
 ## Register files so a checkpoint can pin them
 
@@ -88,4 +120,4 @@ with no script permission and no network. Scripts, inline handlers and `javascri
 not run. Changing `html` reloads the frame, and the render reports `managed HTML reloaded`.
 Other prop changes keep it. The node is one commentable element; the markup inside is not.
 `{"kind":"html.analyze","html":"..."}` tells you the mode and what would be blocked.
-Running scripts needs an isolated project adapter, which is not installed.
+Scripts run only in the isolated project adapter's own web view, never in this frame.

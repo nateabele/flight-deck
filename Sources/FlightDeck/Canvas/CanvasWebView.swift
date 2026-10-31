@@ -7,6 +7,9 @@ import WebKit
     let bridge: CanvasBridge
     let bootstrap: String
     var onProcessLoss: () -> Void
+    /// Called when this runtime stops, so anything it hosts (the adapter view) stops with it.
+    var onStop: (() -> Void)?
+    private weak var adapterView: WKWebView?
     private var panel: CanvasWindow?
     private var navigation: CheckedContinuation<Void, Error>?
     private var timeout: Task<Void, Never>?
@@ -29,6 +32,7 @@ import WebKit
         view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 720), configuration: config)
         bootstrap = CanvasJSON.object([("canvasId", .string(binding.canvasId)), ("documentId", .string(binding.documentId)), ("sessionId", .string(binding.sessionId)), ("lease", try CanvasJSON.parse(JSONEncoder().encode(binding.lease)))]).json
         super.init(); bridge.webView = view; view.navigationDelegate = self
+        bridge.adapterRegion = { [weak self] rect in self?.placeAdapter(rect) }
     }
     func boot() async throws {
         try await withCheckedThrowingContinuation { continuation in
@@ -91,7 +95,20 @@ import WebKit
         panel?.showWindow(nil); panel?.window?.makeKeyAndOrderFront(nil)
     }
     func closeView() { panel?.window?.orderOut(nil) }
+    /// The isolated adapter's view is a sibling subview at the preview's place. It is a separate web view with
+    /// its own process; the shell only reports where the preview area is.
+    func attachAdapter(_ adapter: WKWebView?) {
+        adapterView?.removeFromSuperview(); adapterView = adapter
+        if let adapter { view.addSubview(adapter) }
+    }
+    func placeAdapter(_ rect: CGRect) {
+        guard let adapter = adapterView else { return }
+        let bounds = view.bounds, clamped = rect.intersection(CGRect(origin: .zero, size: bounds.size))
+        guard !clamped.isNull else { adapter.frame = .zero; return }
+        adapter.frame = view.isFlipped ? clamped : NSRect(x: clamped.minX, y: bounds.height - clamped.maxY, width: clamped.width, height: clamped.height)
+    }
     func stop() {
+        onStop?(); onStop = nil
         stopped = true; finishNavigation(CanvasControlError.notReady)
         if let id = evaluation?.0 { finishEvaluation(id, .failure(CanvasControlError.notReady)) }
         view.configuration.userContentController.removeScriptMessageHandler(forName: "canvas", contentWorld: .page)

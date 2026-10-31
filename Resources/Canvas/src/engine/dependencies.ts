@@ -5,7 +5,7 @@ import { descendants, fail } from './model.ts';
 import { hashJson } from './hash.ts';
 import { validateKitManifest, componentResource } from '../kit/resources.ts';
 import type { KitManifest } from '../kit/resources.ts';
-import { canonicalType } from '../kit/catalog.ts';
+import { canonicalType, catalog } from '../kit/catalog.ts';
 
 const inheritedContextSchema = z.strictObject({ osProfile: z.string(), controlSize: z.string(), appearance: z.string(), disabled: z.boolean(),
   accent: z.string().nullable().optional(), resources: z.array(resourceReferenceSchema), actions: z.array(z.string()), nodeRefs: z.array(z.string()) });
@@ -98,7 +98,14 @@ export function captureDependencies(state: DocumentState, scopeId: string, envir
       if (!retainedExternalReferences && !Object.hasOwn(state.nodes, to)) fail('dependency', `missing cross-node reference ${to}`);
       nodeReferences.push({ from: id, to });
     }
-    if (environment.kit) componentResource(environment.kit, node.type);
+    if (Object.hasOwn(catalog, canonicalType(node.type))) { if (environment.kit) componentResource(environment.kit, node.type); }
+    else {
+      // A project component (rendered by the isolated adapter) is pinned as the resource registered under its type name.
+      // Without the kit manifest (journal replay) an unregistered type is not this function's to refuse.
+      const project = environment.resources.find(r => r.resourceId === `project.component:${node.type}`);
+      if (project) add({ resourceId: project.resourceId, version: project.version, hash: project.hash });
+      else if (environment.kit) fail('dependency', `component ${node.type} is not in the built-in kit; register it with project.register so a checkpoint can pin it`);
+    }
   }
   return dependencySnapshotSchema.parse(structuredClone({ schemaVersion: version,
     resources: [...resources.values()].sort((a, b) => a.resourceId < b.resourceId ? -1 : a.resourceId > b.resourceId ? 1 : 0),

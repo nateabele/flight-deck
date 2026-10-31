@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CanvasEngine } from '../src/engine/commit.ts';
 import type { EngineCommand, Json } from '../src/engine/protocol.ts';
-import { StreamRegistry, StreamSession } from '../src/stream/producer.ts';
+import { StreamRegistry, StreamSession, engineBind } from '../src/stream/producer.ts';
 import type { StreamHost, RecordResult } from '../src/stream/producer.ts';
 import { MemoryCanvasHost } from './fixtures/host.ts';
 import { pageFixture } from './fixtures/page.ts';
@@ -17,7 +17,7 @@ async function harness() {
   let inflight = 0, peak = 0;
   const stream: StreamHost = {
     head: () => ({ revision: engine.state.revision, branchId: engine.state.branchId, rootId: engine.state.rootId }),
-    committed: id => engine.committedEvent(id),
+    committed: id => engine.committedEvent(id), bind: engineBind(engine),
     async commit(command: Json) {
       inflight++; peak = Math.max(peak, inflight);
       try {
@@ -88,7 +88,7 @@ test('a retry after a lost acknowledgment returns the original ack and commits n
   // A new stream resumes from the same record IDs against the recovered engine.
   const recovered = await reopen();
   const resumed: StreamHost = { ...stream, head: () => ({ revision: recovered.state.revision, branchId: recovered.state.branchId, rootId: recovered.state.rootId }),
-    committed: id => recovered.committedEvent(id),
+    committed: id => recovered.committedEvent(id), bind: engineBind(recovered),
     async commit(command) { const ack = await recovered.submit(command as EngineCommand); return { ...ack, revision: recovered.state.revision }; } };
   const retry = new StreamSession(resumed);
   const done = await retry.write(bytes(rec('a', 'one') + '\n' + rec('b', 'two') + '\n'));
@@ -263,20 +263,20 @@ test('a stages record retried after a cut commits each record once', async () =>
   const { stream, engine } = await harness();
   const first = new StreamSession(stream, { maxCommitsPerCall: 2 });
   await first.write(bytes(stagesLine() + '\n'));
-  assert.equal(engine.lastSeq, 2);
+  assert.equal(engine.lastSeq, 2);                        // the intent binding, then the first skeleton record
   first.abort();                                          // disconnect with records still pending
   const retry = new StreamSession(stream);
   const out = await retry.write(bytes(stagesLine() + '\n'));
   const flags = out.results.map(r => r.status === 'committed' && r.duplicate);
-  assert.deepEqual(flags.slice(0, 2), [true, true]); assert.ok(flags.slice(2).every(f => f === false));
-  assert.equal(engine.lastSeq, out.results.length);
+  assert.deepEqual(flags.slice(0, 1), [true]); assert.ok(flags.slice(1).every(f => f === false));
+  assert.equal(engine.lastSeq, out.results.length + 1);
   assert.equal(Object.keys(engine.state.nodes).filter(id => id === 'save').length, 1);
 });
 test('a stages record respects the per-call budget and a malformed or oversized one is rejected whole', async () => {
   const { stream, engine } = await harness();
   const session = new StreamSession(stream, { maxCommitsPerCall: 2 });
   const first = await session.write(bytes(stagesLine() + '\n'));
-  assert.equal(first.results.length, 2); assert.ok(first.pending > 0);
+  assert.equal(first.results.length, 1); assert.ok(first.pending > 0);   // the binding used one of the two commits
   await assert.rejects(session.write(bytes('{}\n')), (e: { code?: string }) => e.code === 'stream_backpressure');
   while (session.pending) await session.drain();
   const kids = Array.from({ length: 600 }, (_, i) => ({ id: `k${i}`, type: 'Text', props: { text: 'x' } }));

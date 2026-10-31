@@ -16,31 +16,44 @@ import Darwin
         var maxTotalBytes = 16 << 20
         var maxPathBytes = 1024
         var maxComponents = 32
+        /// A project build is many more and larger files than discovery reads.
+        static let adapter = Limits(maxFileBytes: 8 << 20, maxListEntries: 1000, maxReads: 4096, maxTotalBytes: 128 << 20, maxPathBytes: 1024, maxComponents: 32)
     }
     /// `modified` is milliseconds since the epoch, so TS can tell an unchanged file without reading it.
+    /// Deterministic seams for filesystem races. Production leaves them nil.
+    struct Hooks {
+        var afterRootResolved: ((String) -> Void)?
+        var afterStat: ((String) -> Void)?
+        init(afterRootResolved: ((String) -> Void)? = nil, afterStat: ((String) -> Void)? = nil) { self.afterRootResolved = afterRootResolved; self.afterStat = afterStat }
+    }
     struct Entry: Equatable { let name: String; let kind: String; let size: Int64; let modified: Int64 }
     private let rootProvider: () -> URL?
     private let limits: Limits
     private let authorize: () throws -> Void
+    private let hooks: Hooks
+    private let prefix: String
     private var reads = 0
     private var totalBytes = 0
-    /// `authorize` throws unless Canvas is enabled and the originating tab still lives in the
+    /// `prefix` confines every call to a subfolder of the project (a build output), through the same
+    /// no-follow walk. `authorize` throws unless Canvas is enabled and the originating tab still lives in the
     /// canvas's project. `root` is resolved on every call, because the project can go away.
-    init(root: @escaping () -> URL?, limits: Limits = Limits(), authorize: @escaping () throws -> Void) {
-        self.rootProvider = root; self.limits = limits; self.authorize = authorize
+    init(root: @escaping () -> URL?, limits: Limits = Limits(), hooks: Hooks = Hooks(), prefix: String = "", authorize: @escaping () throws -> Void) {
+        self.rootProvider = root; self.limits = limits; self.hooks = hooks; self.prefix = prefix; self.authorize = authorize
     }
     private func refuse(_ code: String, _ message: String) -> CanvasControlError { CanvasControlError(code: code, message: message) }
 
     func read(_ path: String) throws -> Data {
         try authorize()
-        let parts = try components(path, allowEmpty: false)
+        let parts = try components(prefix, allowEmpty: true) + components(path, allowEmpty: false)
         let fd = try open(parts, directory: false)
         defer { close(fd) }
         var status = stat()
         guard fstat(fd, &status) == 0, (status.st_mode & S_IFMT) == S_IFREG else { throw refuse("project_not_regular", "Only regular project files can be read.") }
+        hooks.afterStat?(path)
         let size = Int(status.st_size)
         guard size <= limits.maxFileBytes else { throw refuse("project_too_large", "Project file exceeds \(limits.maxFileBytes) bytes.") }
-        guard reads < limits.maxReads, totalBytes + size <= limits.maxTotalBytes else { throw refuse("project_limit", "Project read budget is spent for this canvas engine.") }
+        let remaining = max(0, limits.maxTotalBytes - totalBytes)
+        guard reads < limits.maxReads, size <= remaining else { throw refuse("project_limit", "Project read budget is spent for this canvas engine.") }
         var data = Data(capacity: size)
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
@@ -50,6 +63,8 @@ import Darwin
             data.append(contentsOf: buffer[0..<count])
             // A file that grew while it was read is still bounded by the per-file cap.
             if data.count > limits.maxFileBytes { throw refuse("project_too_large", "Project file exceeds \(limits.maxFileBytes) bytes.") }
+            // The budget covers the bytes actually read, whatever the metadata said. A refused read spends nothing.
+            if data.count > remaining { throw refuse("project_limit", "Project read budget is spent for this canvas engine.") }
         }
         reads += 1; totalBytes += data.count
         return data
@@ -57,7 +72,7 @@ import Darwin
 
     func list(_ path: String) throws -> [Entry] {
         try authorize()
-        let parts = try components(path, allowEmpty: true)
+        let parts = try components(prefix, allowEmpty: true) + components(path, allowEmpty: true)
         let fd = try open(parts, directory: true)
         guard let directory = fdopendir(fd) else { close(fd); throw refuse("project_unreadable", "Project directory could not be read.") }
         defer { closedir(directory) }
@@ -92,14 +107,37 @@ import Darwin
         return parts
     }
 
+    private var authorizedRoot: (path: String, device: dev_t, inode: ino_t)?
+    /// Resolves the root once, then opens it from `/` one component at a time with O_NOFOLLOW. A configured
+    /// alias is followed exactly once, by `realpath`. A link substituted for the root or any ancestor after
+    /// that fails the open, and a different directory at the same path fails the identity check against the
+    /// device and inode recorded when this canvas's access first opened it.
+    private func openRoot() throws -> Int32 {
+        guard let url = rootProvider(), let resolved = realpath(url.path, nil) else { throw refuse("project_unavailable", "The canvas's project folder is not available.") }
+        let path = String(cString: resolved); free(resolved)
+        hooks.afterRootResolved?(path)
+        var fd = Darwin.open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard fd >= 0 else { throw refuse("project_unavailable", "The canvas's project folder is not available.") }
+        for name in path.split(separator: "/") {
+            let next = openat(fd, String(name), O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC)
+            let code = errno
+            close(fd)
+            guard next >= 0 else { throw code == ELOOP || code == ENOTDIR ? refuse("project_symlink", "The project folder changed while it was being opened.") : refuse("project_unavailable", "The canvas's project folder is not available.") }
+            fd = next
+        }
+        var status = stat()
+        guard fstat(fd, &status) == 0 else { close(fd); throw refuse("project_unavailable", "The canvas's project folder is not available.") }
+        if let known = authorizedRoot, known.path == path {
+            guard known.device == status.st_dev, known.inode == status.st_ino else { close(fd); throw refuse("project_unavailable", "The project folder was replaced since this canvas opened it.") }
+        } else { authorizedRoot = (path, status.st_dev, status.st_ino) }
+        return fd
+    }
+
     /// Walks from a directory handle on the resolved root, one component at a time. Each step
     /// classifies the entry without following links, then opens it with O_NOFOLLOW so a swap
     /// after the check cannot redirect the walk.
     private func open(_ parts: [String], directory: Bool) throws -> Int32 {
-        guard let url = rootProvider(), let resolved = realpath(url.path, nil) else { throw refuse("project_unavailable", "The canvas's project folder is not available.") }
-        defer { free(resolved) }
-        var fd = Darwin.open(resolved, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        guard fd >= 0 else { throw refuse("project_unavailable", "The canvas's project folder is not available.") }
+        var fd = try openRoot()
         for (index, name) in parts.enumerated() {
             let last = index == parts.count - 1
             guard !Self.denied(name) else { close(fd); throw refuse("project_denied", "That project path is not available to Canvas.") }

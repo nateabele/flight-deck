@@ -272,6 +272,14 @@
     "builtin.notices@apple-kit-1.3.0": {
       "blobHash": "8873888ae340fcd4cdcb83e181b5898d0279e11100812994ada14aa7b05902ae",
       "dependencyHash": "6d437a47fd581af38764f337a199e0b3942532b69c7a1120207d0b97a3d9f7fb"
+    },
+    "builtin.renderer@canvas-renderer-2.5.1": {
+      "blobHash": "156cb4a2b7eda1cb8539f7260163de9754d05e10fbb89566cd2730547a47d2cd",
+      "dependencyHash": "9d316e8338708ce25c4e0679633758243b0df42ebeac72e887500481c2b90e9f"
+    },
+    "builtin.engine@canvas-engine-1+project-1.1.0": {
+      "blobHash": "794c3350ca30f91a93db5706e1baebf31bc8662d7112433bdead84f2360ee290",
+      "dependencyHash": "544663734fb346f941e6a4eca6678f43800e6ade4a15c45e500017a575fbd76a"
     }
   }
 }

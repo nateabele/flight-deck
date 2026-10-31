@@ -7,7 +7,7 @@ import { createDocument } from '../src/engine/model.ts';
 import { reduce } from '../src/engine/reduce.ts';
 import { createRenderPlan } from '../src/renderer/plan.ts';
 import { ProjectService } from '../src/project/service.ts';
-import { StreamSession } from '../src/stream/producer.ts';
+import { StreamSession, engineBind } from '../src/stream/producer.ts';
 import { expandRecord } from '../src/stream/compact.ts';
 import { MemoryCanvasHost } from './fixtures/host.ts';
 import { memoryProject, swiftProject, webProject } from './fixtures/project.ts';
@@ -18,7 +18,7 @@ async function rig(files = webProject) {
   const host = new MemoryCanvasHost(), initial = createDocument('document-a');
   const engine = await CanvasEngine.open(host, 'canvas-a', { lease: host.lease, initial, sessionId: 'session-a' });
   const service = new ProjectService({ reader: memoryProject(files).reader, engine, host, canvasId: 'canvas-a', actorId: 'producer', scopeId: () => engine.head.rootId });
-  const session = new StreamSession({ head: () => engine.head, committed: id => engine.committedEvent(id), async commit(command) { const ack = await engine.submit(command as EngineCommand); return { ...ack, revision: engine.head.revision }; } });
+  const session = new StreamSession({ head: () => engine.head, committed: id => engine.committedEvent(id), bind: engineBind(engine), async commit(command) { const ack = await engine.submit(command as EngineCommand); return { ...ack, revision: engine.head.revision }; } });
   return { engine, service, session };
 }
 const examples = (text: string) => [...text.matchAll(/canvas apply CANVAS_ID '(.*)'/g)].map(m => JSON.parse(m[1]));
@@ -39,7 +39,7 @@ test('every kind of project query in project.md is accepted as written', async (
   let seen = 0;
   for (const example of examples(text)) {
     const command = JSON.parse(JSON.stringify(example).replace('"HASH"', JSON.stringify(discovered.hash)));
-    if (command.kind === 'project.recipe') continue;   // needs a native project; covered below
+    if (command.kind === 'project.recipe' || command.adapter === 'isolated-web') continue;   // need a native project or a build folder; covered below
     const reply = await service.handle(command) as Record<string, unknown>;
     assert.ok(reply && typeof reply === 'object', command.kind); seen++;
   }
@@ -74,4 +74,20 @@ test('the stages example in commands.md commits as skeleton, content and polish'
   assert.deepEqual(reply.results.map(r => r.status === 'committed' && r.stage), ['skeleton', 'content', 'polish']);
   assert.deepEqual(engine.state.nodes.save.props, { title: 'Save', role: 'default' });
   createRenderPlan(engine.state);
+});
+test('the isolated-web example in project.md selects a prebuilt build folder as written', async () => {
+  const text = await read('references/project.md');
+  const example = examples(text).find(e => e.adapter === 'isolated-web');
+  assert.ok(example && example.confirm === true && example.buildDir === 'dist');
+  const { adapterProjectFiles } = await import('./fixtures/adapter-project.ts');
+  const host = new MemoryCanvasHost(), engine = await CanvasEngine.open(host, 'canvas-a', { lease: host.lease, initial: createDocument('document-a'), sessionId: 'session-a' });
+  const activations: string[] = [];
+  const service = new ProjectService({ reader: memoryProject(adapterProjectFiles()).reader, engine, host, canvasId: 'canvas-a', actorId: 'producer', scopeId: () => engine.head.rootId,
+    isolated: { available: true, async activate(dir) { activations.push(dir); }, async deactivate() {} } });
+  const discovered = await service.handle({ kind: 'project.discover' }) as { hash: string };
+  const out = await service.handle({ ...example, manifestHash: discovered.hash, buildDir: 'bundle' }) as { refs: unknown[] };   // the doc's "dist" is the folder name in a real project
+  assert.deepEqual(activations, ['bundle']); assert.equal(out.refs.length, 3);
+  const fm = JSON.parse(/```json\n(\{"schemaVersion":1,"name":"Orders dashboard"[\s\S]*?\})\n```/.exec(text)![1]);
+  const { parseAdapterManifest } = await import('../src/project/adapter-manifest.ts');
+  assert.doesNotThrow(() => parseAdapterManifest(new TextEncoder().encode(JSON.stringify(fm))));
 });

@@ -132,6 +132,11 @@ enum CanvasPreferences {
             else {
                 let view = try CanvasWebView(binding: binding, storage: storage, resources: resources, validate: validate, canMutate: { [weak owner] in owner?.state == .ready }, replaying: replaying, processLoss: lost)
                 view.bridge.projectAccess = self.projectAccess(registration: registration)
+                // The isolated project adapter: a separate web view, mounted only when the shell asks for a named
+                // build folder of THIS canvas's project. It stops with this runtime.
+                let adapters = CanvasProjectAdapterHost(makeAccess: { [weak self] dir in self?.projectAccess(registration: registration, prefix: dir, limits: .adapter) }, validate: validate)
+                adapters.onViewChanged = { [weak view] adapter in view?.attachAdapter(adapter) }
+                view.bridge.adapterHost = adapters; view.onStop = { [weak adapters] in adapters?.dispose() }
                 if let delivery = self.deliveries[registration.canvasId] {
                     view.bridge.deliveryIntent = self.deliveryIntentHandler(registration: registration, binding: binding, storage: storage, delivery: delivery)
                     view.bridge.didAppend = { [weak self] request in
@@ -159,9 +164,9 @@ enum CanvasPreferences {
         guard let registration = registrations?.first(where: { canvasExact($0.canvasId, canvasId) }) else { return nil }
         return projectAccess(registration: registration)
     }
-    private func projectAccess(registration: Registration) -> CanvasProjectAccess? {
+    private func projectAccess(registration: Registration, prefix: String = "", limits: CanvasProjectAccess.Limits = .init()) -> CanvasProjectAccess? {
         guard let provider = projectRoot else { return nil }
-        return CanvasProjectAccess(root: { provider(registration.projectId) }, authorize: { [weak self] in
+        return CanvasProjectAccess(root: { provider(registration.projectId) }, limits: limits, prefix: prefix, authorize: { [weak self] in
             guard let self, self.enabled() else { throw CanvasControlError(code: "canvas_disabled", message: "Enable Canvas in Settings → Devices.") }
             guard self.ownerProject(registration.sessionId) == registration.projectId else {
                 throw CanvasControlError(code: "project_foreign", message: "The originating tab no longer belongs to this canvas's project.")

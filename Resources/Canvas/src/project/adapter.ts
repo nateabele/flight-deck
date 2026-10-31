@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { hashJson } from '../engine/hash.ts';
 import { CanvasError } from '../engine/model.ts';
-import { interactionSnapshotSchema, resourceSchema } from '../engine/protocol.ts';
+import { resourceSchema } from '../engine/protocol.ts';
 import type { DocumentState, InteractionSnapshot, Resource } from '../engine/protocol.ts';
 import type { Manifest } from './manifest.ts';
 // Preview adapters. The built-in kit is the default and needs no project tooling. A project
@@ -57,20 +57,21 @@ export function selectAdapter(request: unknown, manifest: Manifest | null, insta
   return accept();
 }
 /** The provider resource that records which adapter, against which manifest, a canvas was built with. */
-export function adapterResource(selection: AdapterSelection, manifest: Manifest, dependencies: Resource['dependencies'] = []): Resource {
-  const body = { resourceId: 'project.adapter', version: `${selection.adapter}@${manifest.hash.slice(0, 16)}`, kind: 'provider' as const, dependencies };
+export function adapterResource(selection: AdapterSelection, manifest: Manifest, dependencies: Resource['dependencies'] = [], bundleHash?: string): Resource {
+  const body = { resourceId: 'project.adapter', version: `${selection.adapter}@${manifest.hash.slice(0, 16)}${bundleHash ? `+${bundleHash.slice(0, 16)}` : ''}`, kind: 'provider' as const, dependencies };
   return resourceSchema.parse({ ...body, hash: hashJson(body) });
 }
 // The adapter surface named by the design: mount, apply, captureState, restoreState,
-// resolveElement and dispose.
+// resolveElement and dispose, plus element picking for comments and history.
+export type Bounds = { x: number; y: number; width: number; height: number };
 export type ApplyResult = { deferred: boolean; resets: { nodeId: string; reason: string }[]; revision: string };
 export interface PreviewAdapter {
   readonly capabilities: Capabilities;
-  mount(target: { nonce: string }): Promise<void>;
+  mount(): Promise<void>;
   apply(state: DocumentState, presentation?: unknown): Promise<ApplyResult>;
   captureState(revision: string, scopeId: string): Promise<InteractionSnapshot>;
   restoreState(snapshot: InteractionSnapshot, scopeId: string): Promise<void>;
-  resolveElement(nodeId: string): Promise<{ nodeId: string; bounds: { x: number; y: number; width: number; height: number } | null } | null>;
+  resolveElement(nodeId: string): Promise<{ nodeId: string; bounds: Bounds | null } | null>;
   dispose(): Promise<void>;
 }
 /** An adapter that runs project code is refused here. It belongs in the unprivileged view. */
@@ -78,25 +79,40 @@ export function mountInShell<T extends Pick<PreviewAdapter, 'capabilities'>>(ada
   if (adapter.capabilities.runsProjectCode) throw new CanvasError('isolation_required', 'project code runs only in a separate unprivileged web view, never in the shell document');
   return adapter;
 }
-// The channel between the shell and an isolated adapter. Both directions carry plain data
-// only. Project code can say what it rendered or selected; it cannot name a native effect.
+// The channel between the shell and an isolated adapter. Both directions carry plain data only.
+// Every request names the canvas-bound adapter instance and nonce that native code issued and a
+// request number; a reply must echo all three. Project code can say what it rendered or where an
+// element is. It cannot name a native effect, and a reply from another instance is discarded.
 const CHANNEL = 'canvas-project-1';
 const id = z.string().min(1).max(256);
+const finite = z.number().finite().min(-1e6).max(1e6);
+const bounds = z.strictObject({ x: finite, y: finite, width: finite.nonnegative(), height: finite.nonnegative() });
+const reset = z.strictObject({ nodeId: id, reason: z.string().max(200) });
 const fromAdapter = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('ready') }),
-  z.strictObject({ kind: z.literal('applied'), revision: id }),
-  z.strictObject({ kind: z.literal('selection'), nodeId: id, revision: id }),
-  z.strictObject({ kind: z.literal('state'), snapshot: interactionSnapshotSchema }),
+  z.strictObject({ kind: z.literal('applied'), revision: id, resets: z.array(reset).max(256).optional() }),
+  // The adapter reports raw control values only; the shell decides which controls may be captured and under what identity.
+  z.strictObject({ kind: z.literal('state'), revision: id, controls: z.array(z.strictObject({ nodeId: id, value: z.union([z.string().max(65536), z.boolean()]) })).max(1024) }),
+  z.strictObject({ kind: z.literal('restored') }),
+  z.strictObject({ kind: z.literal('disposed') }),
+  z.strictObject({ kind: z.literal('resolved'), nodeId: id, bounds: bounds.nullable() }),
+  z.strictObject({ kind: z.literal('picked'), nodeId: id.nullable(), bounds: bounds.nullable() }),
+  z.strictObject({ kind: z.literal('highlighted') }),
+  z.strictObject({ kind: z.literal('pickmode'), enabled: z.boolean() }),
   z.strictObject({ kind: z.literal('error'), message: z.string().max(500) }),
 ]);
 export type AdapterMessage = z.infer<typeof fromAdapter>;
 const toAdapter = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('mount') }),
-  z.strictObject({ kind: z.literal('apply'), state: z.unknown(), presentation: z.unknown().optional() }),
-  z.strictObject({ kind: z.literal('capture'), revision: id, scopeId: id }),
-  z.strictObject({ kind: z.literal('restore'), snapshot: z.unknown(), scopeId: id }),
-  z.strictObject({ kind: z.literal('resolve'), nodeId: id }),
-  z.strictObject({ kind: z.literal('dispose') }),
+  z.strictObject({ kind: z.literal('mount'), payload: z.strictObject({}) }),
+  z.strictObject({ kind: z.literal('apply'), payload: z.strictObject({ state: z.unknown(), presentation: z.unknown().optional() }) }),
+  z.strictObject({ kind: z.literal('capture'), payload: z.strictObject({ revision: id, scopeId: id }) }),
+  z.strictObject({ kind: z.literal('restore'), payload: z.strictObject({ snapshot: z.unknown(), scopeId: id }) }),
+  z.strictObject({ kind: z.literal('dispose'), payload: z.strictObject({}) }),
+  z.strictObject({ kind: z.literal('resolve'), payload: z.strictObject({ nodeId: id }) }),
+  z.strictObject({ kind: z.literal('pick'), payload: z.strictObject({ x: finite, y: finite }) }),
+  z.strictObject({ kind: z.literal('highlight'), payload: z.strictObject({ nodeId: id.nullable() }) }),
+  z.strictObject({ kind: z.literal('pickmode'), payload: z.strictObject({ enabled: z.boolean() }) }),
+  z.strictObject({ kind: z.literal('takepick'), payload: z.strictObject({}) }),
 ]);
 export type HostMessage = z.infer<typeof toAdapter>;
 function plainData(value: unknown, depth = 0, budget = { nodes: 0 }): boolean {
@@ -108,10 +124,11 @@ function plainData(value: unknown, depth = 0, budget = { nodes: 0 }): boolean {
   const proto = Object.getPrototypeOf(value);
   return (proto === Object.prototype || proto === null) && Object.values(value as object).every(v => plainData(v, depth + 1, budget));
 }
-export type AcceptResult = { ok: true; message: AdapterMessage } | { ok: false; reason: 'source' | 'origin' | 'nonce' | 'schema' | 'size' };
+export type AcceptResult = { ok: true; message: AdapterMessage; id: number } | { ok: false; reason: 'source' | 'origin' | 'instance' | 'nonce' | 'schema' | 'size' };
 export class AdapterChannel {
-  private opts: { source: unknown; origin: string; nonce: string; maxBytes: number; post: (message: unknown) => void };
-  constructor(opts: { source: unknown; origin: string; nonce: string; maxBytes?: number; post: (message: unknown) => void }) { this.opts = { maxBytes: 1024 * 1024, ...opts }; }
+  private opts: { source: unknown; origin: string; nonce: string; instance: string; maxBytes: number; post: (message: unknown) => void };
+  private sequence = 0;
+  constructor(opts: { source: unknown; origin: string; nonce: string; instance: string; maxBytes?: number; post: (message: unknown) => void }) { this.opts = { maxBytes: 4 * 1024 * 1024, ...opts }; }
   accept(event: { source: unknown; origin: string; data: unknown }): AcceptResult {
     if (event.source !== this.opts.source) return { ok: false, reason: 'source' };
     if (event.origin !== this.opts.origin) return { ok: false, reason: 'origin' };
@@ -120,63 +137,21 @@ export class AdapterChannel {
     if (size > this.opts.maxBytes) return { ok: false, reason: 'size' };
     const data = event.data as Record<string, unknown> | null;
     if (data === null || typeof data !== 'object' || Array.isArray(data) || data.channel !== CHANNEL) return { ok: false, reason: 'schema' };
+    if (data.instance !== this.opts.instance) return { ok: false, reason: 'instance' };
     if (data.nonce !== this.opts.nonce) return { ok: false, reason: 'nonce' };
-    const { channel: _c, nonce: _n, ...rest } = data;
+    const { channel: _c, nonce: _n, instance: _i, id: replyId, ...rest } = data;
+    if (!Number.isSafeInteger(replyId) || (replyId as number) < 1) return { ok: false, reason: 'schema' };
     const parsed = fromAdapter.safeParse(rest);
-    return parsed.success ? { ok: true, message: parsed.data } : { ok: false, reason: 'schema' };
+    return parsed.success ? { ok: true, message: parsed.data, id: replyId as number } : { ok: false, reason: 'schema' };
   }
-  send(message: HostMessage): void {
+  /** Posts one request and returns its request number. */
+  send(message: HostMessage): number {
     const parsed = toAdapter.safeParse(message);
     if (!parsed.success || !plainData(message)) throw new CanvasError('adapter_message', 'host messages are known kinds carrying plain data only');
-    const data = { channel: CHANNEL, nonce: this.opts.nonce, ...JSON.parse(JSON.stringify(message)) };
+    const requestId = ++this.sequence;
+    const data = { channel: CHANNEL, nonce: this.opts.nonce, instance: this.opts.instance, id: requestId, ...JSON.parse(JSON.stringify(message)) };
     if (JSON.stringify(data).length > this.opts.maxBytes) throw new CanvasError('adapter_message', 'host message exceeds the channel bound');
     this.opts.post(data);
+    return requestId;
   }
-}
-/**
- * A protocol fixture standing in for the unprivileged project view. It answers through the
- * same validated channel a real adapter would use, which is what the tests exercise. It
- * renders nothing and runs no project code: it is not a real project renderer.
- */
-export class FixtureWebAdapter implements PreviewAdapter {
-  readonly capabilities: Capabilities = declare({ ...declarations['isolated-web'], fidelity: 'fixture', label: 'Fixture web adapter', approximation: true, approximationLabel: 'Fixture adapter: a protocol fixture, not a real project renderer.' });
-  private port: { post(message: unknown): void };
-  private channel?: AdapterChannel;
-  private state?: DocumentState;
-  private disposed = false;
-  private frame = {};
-  constructor(port: { post(message: unknown): void }) { this.port = port; }
-  private live() { if (this.disposed) throw new CanvasError('adapter_disposed', 'adapter is disposed'); if (!this.channel) throw new CanvasError('adapter_unmounted', 'mount the adapter first'); return this.channel; }
-  // The fixture frame's side of the conversation.
-  private reply(message: unknown): AdapterMessage {
-    const result = this.channel!.accept({ source: this.frame, origin: 'fixture', data: { channel: CHANNEL, nonce: this.nonce, ...(message as object) } });
-    if (!result.ok) throw new CanvasError('adapter_message', `adapter reply refused: ${result.reason}`);
-    return result.message;
-  }
-  private nonce = '';
-  async mount(target: { nonce: string }) {
-    this.nonce = target.nonce;
-    this.channel = new AdapterChannel({ source: this.frame, origin: 'fixture', nonce: target.nonce, post: m => this.port.post(m) });
-    this.channel.send({ kind: 'mount' }); this.reply({ kind: 'ready' });
-  }
-  async apply(state: DocumentState, presentation?: unknown): Promise<ApplyResult> {
-    this.live().send({ kind: 'apply', state, ...(presentation !== undefined ? { presentation } : {}) });
-    this.reply({ kind: 'applied', revision: state.revision });
-    this.state = structuredClone(state);
-    return { deferred: false, resets: [], revision: state.revision };
-  }
-  async captureState(revision: string, scopeId: string): Promise<InteractionSnapshot> {
-    const channel = this.live();
-    if (!this.state || this.state.revision !== revision) throw new CanvasError('revision', 'capture revision is not fully rendered');
-    channel.send({ kind: 'capture', revision, scopeId });
-    const snapshot = { schemaVersion: 1, revision, controls: [] };
-    const message = this.reply({ kind: 'state', snapshot });
-    return interactionSnapshotSchema.parse(message.kind === 'state' ? message.snapshot : snapshot);
-  }
-  async restoreState(snapshot: InteractionSnapshot, scopeId: string) { this.live().send({ kind: 'restore', snapshot, scopeId }); }
-  async resolveElement(nodeId: string) {
-    this.live().send({ kind: 'resolve', nodeId });
-    return this.state && Object.hasOwn(this.state.nodes, nodeId) ? { nodeId, bounds: null } : null;
-  }
-  async dispose() { if (this.channel && !this.disposed) this.channel.send({ kind: 'dispose' }); this.disposed = true; this.state = undefined; }
 }

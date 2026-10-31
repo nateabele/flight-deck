@@ -11,8 +11,8 @@ xcrun swiftc -swift-version 5 -parse-as-library -framework AppKit -framework Web
   Sources/FlightDeck/Canvas/CanvasStorage.swift Sources/FlightDeck/Canvas/CanvasBlobStore.swift \
   Sources/FlightDeck/Canvas/CanvasEngineCoordinator.swift Sources/FlightDeck/Canvas/CanvasBridge.swift \
   Sources/FlightDeck/Canvas/CanvasResourceHandler.swift Sources/FlightDeck/Canvas/CanvasWindow.swift \
-  Sources/FlightDeck/Canvas/CanvasProjectAccess.swift \
+  Sources/FlightDeck/Canvas/CanvasProjectAccess.swift Sources/FlightDeck/Canvas/CanvasProjectAdapter.swift \
   Sources/FlightDeck/Canvas/CanvasWebView.swift Tests/CanvasWebKit/CanvasWebKitHarness.swift \
-  Tests/CanvasWebKit/CanvasFeedbackWebKit.swift Tests/CanvasWebKit/CanvasProjectWebKit.swift Tests/FlightDeckTests/CanvasDeliveryChecks.swift \
+  Tests/CanvasWebKit/CanvasFeedbackWebKit.swift Tests/CanvasWebKit/CanvasProjectWebKit.swift Tests/CanvasWebKit/CanvasAdapterWebKit.swift Tests/FlightDeckTests/CanvasDeliveryChecks.swift \
   -o build/canvas-webkit/harness
 if [ "${1:-}" != "--build-only" ]; then build/canvas-webkit/harness "$@"; fi

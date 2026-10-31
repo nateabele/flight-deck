@@ -8,7 +8,7 @@ import type { Command, DocumentState, EngineCommand } from '../src/engine/protoc
 import { createRenderPlan } from '../src/renderer/plan.ts';
 import { discoverProject } from '../src/project/discover.ts';
 import { compactManifest, queryTokens } from '../src/project/manifest.ts';
-import { StreamSession } from '../src/stream/producer.ts';
+import { StreamSession, engineBind } from '../src/stream/producer.ts';
 import { expandRecord, expandStagesRecord, generateStages } from '../src/stream/compact.ts';
 import type { CompactRecord } from '../src/stream/compact.ts';
 import { MemoryCanvasHost } from '../test/fixtures/host.ts';
@@ -44,7 +44,7 @@ async function runWorkload(w: (typeof workloads)[number]) {
   // The canvas path runs through the real engine and stream session.
   const host = new MemoryCanvasHost(), initial = createDocument('document-a');
   const engine = await CanvasEngine.open(host, 'canvas-a', { lease: host.lease, initial, sessionId: 'session-a', snapshotEvery: 1000 });
-  const session = new StreamSession({ head: () => engine.head, committed: id => engine.committedEvent(id),
+  const session = new StreamSession({ head: () => engine.head, committed: id => engine.committedEvent(id), bind: engineBind(engine),
     async commit(command) { const ack = await engine.submit(command as EngineCommand); return { ...ack, revision: engine.head.revision }; } });
   const write = async (record: CompactRecord) => {
     const started = performance.now();

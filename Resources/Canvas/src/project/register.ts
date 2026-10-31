@@ -51,3 +51,9 @@ export function manifestResource(manifest: Manifest): { resource: Resource; blob
   const body = { resourceId: 'project.manifest', version: `sha256:${blobHash.slice(0, 16)}`, kind: 'asset' as const, dependencies: [], blobHash, byteLength: bytes.length };
   return { resource: { ...body, hash: hashJson(body) }, blob: { hash: blobHash, bytes } };
 }
+/** The build output the isolated adapter runs, as hashes of every file, so the selection pins exactly what it ran. */
+export function bundleResource(bundle: { files: unknown[]; hash: string }): { resource: Resource; blob: { hash: string; bytes: Uint8Array } } {
+  const bytes = new TextEncoder().encode(JSON.stringify(bundle.files)), blobHash = hashBytes(bytes);
+  const body = { resourceId: 'project.bundle', version: `sha256:${bundle.hash.slice(0, 16)}`, kind: 'asset' as const, dependencies: [], blobHash, byteLength: bytes.length };
+  return { resource: { ...body, hash: hashJson(body) }, blob: { hash: blobHash, bytes } };
+}

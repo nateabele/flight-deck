@@ -18,6 +18,12 @@ w.webkit = { messageHandlers: { canvas: { async postMessage(json: string) {
     else if (m.method === 'deliveryStatus') { w.statusCalls = (w.statusCalls ?? 0) + 1; result = await host.deliveryStatus(m.canvasId, m.payload); }
     else if (m.method === 'projectList') result = { entries: await w.testProject.reader.list(m.payload) };
     else if (m.method === 'projectRead') result = { encoding: 'base64', data: encodeBytes(await w.testProject.reader.read(m.payload)) };
+    else if (m.method.startsWith('adapter')) {
+      // Native owns the adapter view; the spec's Node side stands in for it through this exposed function.
+      const reply = await w.adapterBridge(m.method, m.payload);
+      if (reply?.__error) throw Object.assign(new Error(reply.message), { code: reply.__error });
+      result = reply;
+    }
     else if (m.method === 'bundledResource') result = { encoding: 'base64', data: w.testResourceBytes[m.payload] };
     else throw new Error('unsupported test method');
     return JSON.stringify(result);

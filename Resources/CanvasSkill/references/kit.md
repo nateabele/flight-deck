@@ -50,7 +50,7 @@ are approximations, and the macOS14 appearance has not been measured.
 Layout lengths are finite numbers from 0 to 10000 (logical CSS pixels), not CSS strings.
 Use alignment leading/center/trailing/stretch and distribution start/center/end/spaceBetween.
 Unknown components, props, styles, upstream class names, arbitrary attributes, URLs and
-executable handlers are refused with diagnostics. There is no raw HTML or project JS API.
+executable handlers are refused with diagnostics. Markup is only accepted in a ManagedHTML node (project.md), and project code runs only in the isolated adapter.
 
 For edits, retain the same node ID. Changing action metadata preserves a dirty compatible
 control; changing type, bindingId, serializerVersion, or captureValue resets incompatible

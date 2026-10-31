@@ -173,4 +173,69 @@ final class CanvasProjectAccessTests: XCTestCase {
         ready = false
         XCTAssertThrowsError(try bridge.request(message("projectRead", .string("src/theme.css"))), "not while the engine is not ready or Canvas is disabled")
     }
+
+    // R3: the root is resolved once and then opened. A link substituted for the root or an ancestor in
+    // between must be refused, never followed, and a replaced root directory must not be read as the project.
+    private func evilTree() throws -> URL {
+        let evil = root.deletingLastPathComponent().appendingPathComponent("evil")
+        try FileManager.default.createDirectory(at: evil.appendingPathComponent("project/src"), withIntermediateDirectories: true)
+        try Data("OUTSIDE-SENTINEL".utf8).write(to: evil.appendingPathComponent("project/src/theme.css"))
+        return evil
+    }
+    func testRootSwappedForASymlinkAfterResolutionIsRefusedNotFollowed() throws {
+        let evil = try evilTree()
+        var swapped = false
+        let hooks = CanvasProjectAccess.Hooks(afterRootResolved: { _ in
+            guard !swapped else { return }; swapped = true
+            let moved = self.root.deletingLastPathComponent().appendingPathComponent("project-moved")
+            try? FileManager.default.moveItem(at: self.root, to: moved)
+            try? FileManager.default.createSymbolicLink(at: self.root, withDestinationURL: evil.appendingPathComponent("project"))
+        })
+        let project = CanvasProjectAccess(root: { self.root }, hooks: hooks, authorize: {})
+        XCTAssertNotNil(code(try project.read("src/theme.css")), "the substituted root must be refused")
+        XCTAssertTrue(swapped)
+    }
+    func testAncestorSwappedForASymlinkAfterResolutionIsRefusedNotFollowed() throws {
+        let evil = try evilTree()
+        let base = root.deletingLastPathComponent()
+        var swapped = false
+        let hooks = CanvasProjectAccess.Hooks(afterRootResolved: { _ in
+            guard !swapped else { return }; swapped = true
+            let moved = base.deletingLastPathComponent().appendingPathComponent(base.lastPathComponent + "-moved")
+            try? FileManager.default.moveItem(at: base, to: moved)
+            try? FileManager.default.createSymbolicLink(at: base, withDestinationURL: moved.appendingPathComponent("evil"))
+        })
+        let project = CanvasProjectAccess(root: { self.root }, hooks: hooks, authorize: {})
+        let outcome = Result { try project.read("src/theme.css") }
+        if case .success(let data) = outcome { XCTFail("read through a swapped ancestor: " + String(decoding: data, as: UTF8.self)) }
+        // Put the tree back so tearDown removes everything it created.
+        try? FileManager.default.removeItem(at: base)
+        try? FileManager.default.moveItem(at: base.deletingLastPathComponent().appendingPathComponent(base.lastPathComponent + "-moved"), to: base)
+        _ = evil
+    }
+    func testRootReplacedByAnotherDirectoryAfterAuthorizationIsRefused() throws {
+        let project = access()
+        XCTAssertEqual(try project.read("src/theme.css"), Data(":root{--accent:#07f}".utf8))
+        let moved = root.deletingLastPathComponent().appendingPathComponent("project-original")
+        try FileManager.default.moveItem(at: root, to: moved)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try Data("REPLACED".utf8).write(to: root.appendingPathComponent("src/theme.css"))
+        XCTAssertEqual(code(try project.read("src/theme.css")), "project_unavailable", "a different directory at the authorized path is not the authorized root")
+    }
+    // R4: the total budget applies to the bytes actually read, whatever the metadata said.
+    func testAFileGrowingAfterStatCannotExceedTheTotalByteBudget() throws {
+        let grow = root.appendingPathComponent("src/grow.txt")
+        try Data(repeating: 0x61, count: 8).write(to: grow)
+        var grown = false
+        let hooks = CanvasProjectAccess.Hooks(afterStat: { path in
+            guard path == "src/grow.txt", !grown else { return }; grown = true
+            if let handle = try? FileHandle(forWritingTo: grow) { handle.seekToEndOfFile(); handle.write(Data(repeating: 0x62, count: 40)); try? handle.close() }
+        })
+        let project = CanvasProjectAccess(root: { self.root }, limits: .init(maxFileBytes: 64, maxListEntries: 10, maxReads: 10, maxTotalBytes: 25), hooks: hooks, authorize: {})
+        XCTAssertEqual(code(try project.read("src/grow.txt")), "project_limit", "48 bytes arrived against a 25 byte total budget")
+        XCTAssertTrue(grown)
+        // A refused read spends nothing: the full 25 bytes remain for honest reads.
+        XCTAssertEqual(try project.read("src/theme.css").count, 20)
+        XCTAssertEqual(code(try project.read("src/theme.css")), "project_limit", "20 + 20 exceeds 25")
+    }
 }

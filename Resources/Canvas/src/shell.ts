@@ -9,11 +9,15 @@ import { CanvasEngine } from './engine/commit.ts';
 import { createDocument } from './engine/model.ts';
 import { createCanvasHost, createProjectReader } from './host/bridge.ts';
 import { ProjectService, isProjectKind } from './project/service.ts';
+import type { IsolatedHost } from './project/service.ts';
+import { IsolatedWebAdapter } from './project/isolated.ts';
+import type { NativeAdapterApi } from './project/isolated.ts';
+import { IsolatedPreview } from './project/isolated-preview.ts';
 import type { NativeTransport } from './host/bridge.ts';
 import { engineQuerySchema, interactionSnapshotSchema } from './engine/protocol.ts';
 import type { EngineLease } from './engine/protocol.ts';
 import { createRenderPlan } from './renderer/plan.ts';
-import { StreamRegistry, wireString } from './stream/producer.ts';
+import { StreamRegistry, engineBind, wireString } from './stream/producer.ts';
 import type { RestorePreview } from './engine/restore.ts';
 import { currentScopeHash } from './engine/restore.ts';
 
@@ -28,6 +32,7 @@ let historyPanel: HistoryPanel | undefined;
 let annotationPanel: AnnotationPanel | undefined;
 let readKit: ReturnType<typeof createBundledKitReader> | undefined;
 let project: ProjectService | undefined;
+let isolatedPreview: IsolatedPreview | undefined;
 const frame = document.querySelector('iframe')!;
 const status = document.querySelector('#status')!;
 let frameReady: () => void;
@@ -61,6 +66,8 @@ window.addEventListener('message', event => {
 frame.addEventListener('load', () => frame.contentWindow!.postMessage({ channel: 'canvas-preview-1', kind: 'connect', nonce }, '*'));
 frame.src = 'preview.html';
 async function previewCall(message: Record<string, unknown>) {
+  // While an isolated project adapter is selected, the preview is its separate view, not this frame.
+  if (isolatedPreview) return isolatedPreview.call(message);
   await loaded;
   const id = ++request;
   const result = await new Promise<unknown>(resolve => {
@@ -93,7 +100,7 @@ async function render() {
   submittedRenderRevision = engine!.state.revision;
   const report = result as { error?: string; resets?: unknown[]; deferred?: boolean; revision?: string; };
   status.textContent = `Committed ${engine!.lastSeq} · ` + (report.error ? `Render refused: ${report.error} (previous preview retained)` : report.deferred ? 'Waiting for text composition' : report.resets?.length ? `${report.resets.length} interaction state reset(s)` : engine!.state.revision)
-    + (project?.approximationLabel ? ` · ${project.approximationLabel}` : '');
+    + (project?.statusNote ? ` · ${project.statusNote}` : '');
   return result;
 }
 const transport: NativeTransport = async message => {
@@ -102,6 +109,19 @@ const transport: NativeTransport = async message => {
   if (value.error) throw Object.assign(new Error(value.message), { code: value.error });
   return value;
 };
+let regionObserver: ResizeObserver | undefined;
+// Native owns the adapter's view, instance IDs and nonces. Replies are validated by IsolatedWebAdapter, never trusted here.
+function adapterApi(canvasId: string, lease: EngineLease): NativeAdapterApi {
+  const call = (method: string, payload: unknown) => transport({ transportVersion: 1, canvasId, lease: { ...lease }, method, payload }) as Promise<Record<string, unknown>>;
+  return {
+    async available() { try { return (await call('adapterInfo', null)).available === true; } catch { return false; } },
+    async current() { const r = await call('adapterCurrent', null); return { instanceId: String(r.instanceId), nonce: String(r.nonce) }; },
+    async mount(buildDir) { const r = await call('adapterMount', { buildDir }); return { instanceId: String(r.instanceId), nonce: String(r.nonce) }; },
+    async call(envelope) { const r = await call('adapterCall', envelope); if (typeof r !== 'string') throw new Error('adapter reply is not text'); return r; },
+    async dispose() { await call('adapterDispose', null); },
+    async region(rect) { await call('adapterRegion', rect); },
+  };
+}
 const api = {
   async kitResourceStatus() {
     if (!readKit) throw new Error('engine_not_ready');
@@ -123,13 +143,33 @@ const api = {
           const result = await previewCall({ kind: 'capture', revision, scopeId });
           if ((result as { error?: string })?.error) throw new Error(String((result as { error: string }).error));
           return interactionSnapshotSchema.parse(result);
-        }, preflight: state => { createRenderPlan(state); },
+        }, // The adapter validates what it renders when it applies it; the kit's plan would refuse project component types.
+        preflight: state => { if (!isolatedPreview) createRenderPlan(state); },
         previewInteraction: async (revision, state, scopeId, interaction) => {
           const result = await previewCall({ kind: 'restore-preview', revision, state, scopeId, interaction });
           if ((result as { error?: string })?.error) throw new Error(String((result as { error: string }).error));
           return result as RestorePreview['discardedState'];
         } });
-      project = new ProjectService({ reader: readProject, engine, host, canvasId: input.canvasId, actorId: 'producer', scopeId: () => engine!.head.rootId });
+      const nativeAdapter = adapterApi(input.canvasId, input.lease);
+      const offered = await nativeAdapter.available();
+      // Native code mounts a separate, unprivileged web view; the shell only drives it and never loads project code itself.
+      const isolatedHost: IsolatedHost = { available: offered,
+        async activate(buildDir, manifest) {
+          const adapter = new IsolatedWebAdapter(nativeAdapter, manifest, buildDir, () => engine!.state);
+          try { await adapter.mount(); await adapter.apply(engine!.state); } catch (error) { await nativeAdapter.dispose().catch(() => {}); throw error; }
+          isolatedPreview?.stop();
+          isolatedPreview = new IsolatedPreview(adapter, selection => { historyPanel?.selection(selection); annotationPanel?.selection(selection); annotationPanel?.geometry(selection); });
+          frame.style.visibility = 'hidden';
+          const place = () => { const r = frame.getBoundingClientRect(); void nativeAdapter.region({ x: r.x, y: r.y, width: r.width, height: r.height }).catch(() => {}); };
+          regionObserver?.disconnect(); regionObserver = new ResizeObserver(place); regionObserver.observe(frame); window.addEventListener('resize', place); place();
+        },
+        async deactivate() {
+          const preview = isolatedPreview; isolatedPreview = undefined; preview?.stop();
+          regionObserver?.disconnect(); regionObserver = undefined; frame.style.visibility = '';
+          await nativeAdapter.dispose().catch(() => {});
+          await render().catch(() => {});
+        } };
+      project = new ProjectService({ reader: readProject, engine, host, canvasId: input.canvasId, actorId: 'producer', scopeId: () => engine!.head.rootId, isolated: isolatedHost });
       const rendered = await render();
       historyPanel = new HistoryPanel(document.querySelector('#history')!, scope => ({ state: engine!.state, scopes: engine!.historyScopes, view: engine!.historyView(scope || engine!.state.rootId) }),
         async command => JSON.parse(await api.apply(JSON.stringify(command))), panelPreview('history'));
@@ -169,7 +209,7 @@ async function applyInternal(json: string, deliveryIntent?: string) {
       const command = JSON.parse(json);
       if (isProjectKind(command?.kind)) {
         const result = await project!.handle(command);
-        if (command.kind === 'project.adapter') status.textContent = project!.approximationLabel ?? 'Built-in kit';
+        if (command.kind === 'project.adapter') status.textContent = project!.statusNote ?? 'Built-in kit';
         return JSON.stringify(result);
       }
       const query = engineQuerySchema.safeParse(command);
@@ -210,6 +250,8 @@ async function commitAndRender(command: { kind?: string }, deliveryIntent?: stri
 const streams = new StreamRegistry(() => ({
   head: () => engine!.head,
   committed: id => engine!.committedEvent(id),
+  bind: (eventId, intentHash) => engineBind(engine!)(eventId, intentHash),
+
   async commit(command) {
     const result = await commitAndRender(command as { kind?: string });
     const rendered = result.rendered as { error?: string; deferred?: boolean; resets?: unknown[] } | undefined;
