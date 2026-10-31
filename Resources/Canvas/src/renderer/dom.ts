@@ -49,6 +49,8 @@ export class DOMRenderer {
       const entry = compatible ? old : this.create(rendered);
       if (old && !compatible) this.resets.push({ nodeId: id, reason: 'control/binding/serializer changed' });
       if (explicitReset) this.resets.push({ nodeId: id, reason: 'explicit reset' });
+      // Changed managed markup reloads its frame: a document, not a patch. Script state is not preserved.
+      if (compatible && old.rendered.props.managed && old.rendered.props.managed.srcdoc !== rendered.props.managed?.srcdoc) this.resets.push({ nodeId: id, reason: 'managed HTML reloaded' });
       const e = entry.element;
       this.props(e, rendered, entry.rendered);
       const desired: Node[] = node.children.map(visit);
@@ -209,5 +211,6 @@ export class DOMRenderer {
     }
     if (e instanceof HTMLOptionElement && p.optionValue !== null) e.value = p.optionValue;
     if (e instanceof HTMLDetailsElement) e.open = p.expanded;
+    if (e instanceof HTMLIFrameElement && p.managed && e.srcdoc !== p.managed.srcdoc) e.srcdoc = p.managed.srcdoc;
   }
 }

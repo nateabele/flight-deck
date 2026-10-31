@@ -1,4 +1,4 @@
-# Apple-style kit recipes (apple-kit-1.2.0)
+# Apple-style kit recipes (apple-kit-1.3.0)
 
 Use these types through the existing `canvas apply` operation API in commands.md.
 Every child is a separate authored node with its own stable ID. Button `title` and
@@ -14,7 +14,7 @@ flightdeck canvas apply CANVAS_ID '{"eventId":"form-1","actorId":"producer","sco
 `action` is a local event identifier. It cannot send to an agent, execute code, call a
 native method, or invoke a shell command. Bindings retain local edits; they do not mutate
 authored revisions. `captureValue` defaults to false. Secure values are excluded even if
-capture is requested. History/state capture and actual delivery are not available yet.
+capture is requested. State capture is covered in checkpoints.md and delivery in feedback.md.
 
 Implemented families:
 
@@ -38,6 +38,7 @@ Implemented families:
 | VStack / NSStackView; HStack / NSSplitView; ZStack | Keyed layout children, numeric gap/padding/width/height |
 | Text; Label; Form; GroupBox / NSBox | Text body/headline/title/caption/monospaced; Form grouped/plain |
 | ScrollView / NSScrollView; DisclosureGroup/Summary; Divider; Spacer | Scroll axes vertical/horizontal/both; expanded; stable children |
+| ManagedHTML | `html` (at most 256 KiB), `mode` fragment/document. Script-less sandboxed frame; see project.md |
 
 Use `controlSize`: mini/small/regular/large, `enabled`, `appearance`: light/dark/system,
 `accent`: six-digit #RRGGBB, and explicit `osProfile`: macOS-15-v2 or macOS-26-v2.
@@ -55,8 +56,8 @@ For edits, retain the same node ID. Changing action metadata preserves a dirty c
 control; changing type, bindingId, serializerVersion, or captureValue resets incompatible
 state with a diagnostic. Changes to value/checked/valueReset override local edits; changes
 to defaults preserve dirty edits. Picker options and list/table/segment rows must keep their
-own IDs so future scoped editing can address them. No compact recipe/manifest-query CLI
-is implemented yet; use the explicit operations above.
+own IDs so scoped editing can address them. To send many small edits, use compact stream
+records (commands.md). To reuse the user's project, see project.md.
 
 Changed min/max/step/maxLength constraints preserve dirty values only when still valid.
 An incompatible draft resets to the new authored/default value, clamped/snapped to the

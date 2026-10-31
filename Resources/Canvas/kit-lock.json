@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "kitVersion": "apple-kit-1.2.0",
-  "rendererVersion": "canvas-renderer-2.4.11",
+  "kitVersion": "apple-kit-1.3.0",
+  "rendererVersion": "canvas-renderer-2.5.0",
   "profiles": {
     "macOS-15-v2": "builtin.profile.macOS-15-v2",
     "macOS-26-v2": "builtin.profile.macOS-26-v2"
@@ -10,26 +10,26 @@
     {
       "resource": {
         "resourceId": "builtin.kit.css",
-        "version": "apple-kit-1.2.0",
+        "version": "apple-kit-1.3.0",
         "kind": "kit",
         "dependencies": [],
-        "hash": "7494703628c4e3361caf1eaff63e47729cd01ae8a866b156c995d67211f41ff5"
+        "hash": "e738995020ebff704f461649dcea97f2966a33915eda32fafce606aa41d6738d"
       },
       "file": "kit.css",
-      "blobHash": "086da62b04a644271a57622242831d18878ff77357cf1a35a8fbf300e68f51fd",
-      "byteLength": 113455
+      "blobHash": "c840a112e82ab0a049235fb3f7b1123d415e950972b5b7239189c2312436eb6f",
+      "byteLength": 113575
     },
     {
       "resource": {
         "resourceId": "builtin.kit.catalog",
-        "version": "apple-kit-1.2.0",
+        "version": "apple-kit-1.3.0",
         "kind": "component",
         "dependencies": [],
-        "hash": "2a40c08b55fd0b787e59ab4cebc7124a975d39e9d2c7754309bf43aa75fc60c8"
+        "hash": "ec3234617015756947c117ea16256f700153fc039df9df4077f73438734627ea"
       },
       "file": "kit-catalog.json",
-      "blobHash": "6e2255f3c32c5393d85d71e9fa0cdcbbacea336ae9441b05bb8d83d63015c7b4",
-      "byteLength": 9519
+      "blobHash": "f6b1cf1b1af28352610ce999c780e62bf8f9aeeb5554ffb07134cf7e7b429191",
+      "byteLength": 9710
     },
     {
       "resource": {
@@ -58,34 +58,34 @@
     {
       "resource": {
         "resourceId": "builtin.renderer",
-        "version": "canvas-renderer-2.4.11",
+        "version": "canvas-renderer-2.5.0",
         "kind": "provider",
         "dependencies": [],
-        "hash": "fd96ce5779f9411fea5e33fc183368e2adfc55a994183cb13b9458ea055cef24"
+        "hash": "6d581ccd0bf7fa577c23559c8cac8d399613618cf9890698efd367d2704e4bd6"
       },
       "file": "preview.js",
-      "blobHash": "2aaf40a46688b60e62cb523e496455090711652d4287597f31b4493acbef577d",
-      "byteLength": 498273
+      "blobHash": "a28d1b15627cffc9b35a2455d76fea84c8b5ace96aa8d61f8e26b581b39dfc89",
+      "byteLength": 505335
     },
     {
       "resource": {
         "resourceId": "builtin.engine",
-        "version": "canvas-engine-1+feedback-1.0.11",
+        "version": "canvas-engine-1+project-1.0.0",
         "kind": "engine",
         "dependencies": [],
-        "hash": "70adeccd15801f8e7f589e2aaadc786a77a21f2ac39ecbf8c0d526bb267581c1"
+        "hash": "d701a916a5114fb3586be2b04ba2c8e8ff64a9384350751a771a17d222635211"
       },
       "file": "shell.js",
-      "blobHash": "a44d38658bbb7bc09755e252abf8da081a09da8dd53048d86958ace75cab120a",
-      "byteLength": 577238
+      "blobHash": "1b4055e7e79c6e9c52ee2ad444bc681970e4a81780186fd8dbcbac6fbbbf6dfc",
+      "byteLength": 618656
     },
     {
       "resource": {
         "resourceId": "builtin.notices",
-        "version": "apple-kit-1.2.0",
+        "version": "apple-kit-1.3.0",
         "kind": "asset",
         "dependencies": [],
-        "hash": "28647c6955ac011a0b28aee49f2f49e5dec403e1d2e2d8066d46fb7e2d9855a6"
+        "hash": "6d437a47fd581af38764f337a199e0b3942532b69c7a1120207d0b97a3d9f7fb"
       },
       "file": "NOTICES.txt",
       "blobHash": "8873888ae340fcd4cdcb83e181b5898d0279e11100812994ada14aa7b05902ae",

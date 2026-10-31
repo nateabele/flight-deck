@@ -7,11 +7,13 @@ import { selectionSchema, appliedRevisionSchema } from './history/preview.ts';
 import { createBundledKitReader, captureKitResources } from './kit/resources.ts';
 import { CanvasEngine } from './engine/commit.ts';
 import { createDocument } from './engine/model.ts';
-import { createCanvasHost } from './host/bridge.ts';
+import { createCanvasHost, createProjectReader } from './host/bridge.ts';
+import { ProjectService, isProjectKind } from './project/service.ts';
 import type { NativeTransport } from './host/bridge.ts';
 import { engineQuerySchema, interactionSnapshotSchema } from './engine/protocol.ts';
 import type { EngineLease } from './engine/protocol.ts';
 import { createRenderPlan } from './renderer/plan.ts';
+import { StreamRegistry, wireString } from './stream/producer.ts';
 import type { RestorePreview } from './engine/restore.ts';
 import { currentScopeHash } from './engine/restore.ts';
 
@@ -25,6 +27,7 @@ let renderedRevision: string | null = null;
 let historyPanel: HistoryPanel | undefined;
 let annotationPanel: AnnotationPanel | undefined;
 let readKit: ReturnType<typeof createBundledKitReader> | undefined;
+let project: ProjectService | undefined;
 const frame = document.querySelector('iframe')!;
 const status = document.querySelector('#status')!;
 let frameReady: () => void;
@@ -89,7 +92,8 @@ async function render() {
   const result = updates.length ? await previewCall({ kind: 'render-updates', updates }) : { revision: applied.revision, unchanged: true };
   submittedRenderRevision = engine!.state.revision;
   const report = result as { error?: string; resets?: unknown[]; deferred?: boolean; revision?: string; };
-  status.textContent = `Committed ${engine!.lastSeq} · ` + (report.error ? `Render refused: ${report.error} (previous preview retained)` : report.deferred ? 'Waiting for text composition' : report.resets?.length ? `${report.resets.length} interaction state reset(s)` : engine!.state.revision);
+  status.textContent = `Committed ${engine!.lastSeq} · ` + (report.error ? `Render refused: ${report.error} (previous preview retained)` : report.deferred ? 'Waiting for text composition' : report.resets?.length ? `${report.resets.length} interaction state reset(s)` : engine!.state.revision)
+    + (project?.approximationLabel ? ` · ${project.approximationLabel}` : '');
   return result;
 }
 const transport: NativeTransport = async message => {
@@ -112,6 +116,7 @@ const api = {
     try {
       const host = createCanvasHost(input.canvasId, input.lease, transport);
       readKit = createBundledKitReader(input.canvasId, input.lease, transport);
+      const readProject = createProjectReader(input.canvasId, input.lease, transport);
       // Initial document and every replay rule live in TS. Swift supplies only registered IDs.
       engine = await CanvasEngine.open(host, input.canvasId, { lease: input.lease, initial: createDocument(input.documentId), sessionId: input.sessionId, resourceReader: readKit,
         captureInteraction: async (revision, scopeId) => {
@@ -124,6 +129,7 @@ const api = {
           if ((result as { error?: string })?.error) throw new Error(String((result as { error: string }).error));
           return result as RestorePreview['discardedState'];
         } });
+      project = new ProjectService({ reader: readProject, engine, host, canvasId: input.canvasId, actorId: 'producer', scopeId: () => engine!.head.rootId });
       const rendered = await render();
       historyPanel = new HistoryPanel(document.querySelector('#history')!, scope => ({ state: engine!.state, scopes: engine!.historyScopes, view: engine!.historyView(scope || engine!.state.rootId) }),
         async command => JSON.parse(await api.apply(JSON.stringify(command))), panelPreview('history'));
@@ -154,12 +160,18 @@ const api = {
     } finally { busy = false; }
   },
   async apply(json: string) { return applyInternal(json); },
+  async stream(json: string) { return streamInternal(json); },
 };
 async function applyInternal(json: string, deliveryIntent?: string) {
     if (!engine || busy) throw Object.assign(new Error('Retry after ready'), { code: 'engine_not_ready' });
     busy = true;
     try {
       const command = JSON.parse(json);
+      if (isProjectKind(command?.kind)) {
+        const result = await project!.handle(command);
+        if (command.kind === 'project.adapter') status.textContent = project!.approximationLabel ?? 'Built-in kit';
+        return JSON.stringify(result);
+      }
       const query = engineQuerySchema.safeParse(command);
       if (query.success && query.data.kind === 'annotation.list') return JSON.stringify({ annotations: engine.annotations, lastSeq: engine.lastSeq });
       if (query.success && query.data.kind === 'feedback.list') return JSON.stringify({ feedback: engine.feedback, lastSeq: engine.lastSeq });
@@ -177,18 +189,42 @@ async function applyInternal(json: string, deliveryIntent?: string) {
         return JSON.stringify({ plan, revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq });
       }
       if (query.success && query.data.kind === 'scope.inspect') return JSON.stringify({ scopeId: query.data.scopeId, scopeHash: currentScopeHash(engine.state, query.data.scopeId), revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq });
-      const ack = await engine.submit(command, deliveryIntent);
-      // Rendering follows durable acceptance. A renderer refusal retains its last-good DOM.
-      const rendered = !(command.kind?.startsWith('annotation.') || command.kind === 'feedback.send') || engine.state.revision !== submittedRenderRevision ? await render() : { metadataOnly: true };
-      if (rendered && typeof rendered === 'object' && 'metadataOnly' in rendered) status.textContent = `Committed ${engine.lastSeq} · feedback saved` ;
-      historyPanel?.refresh();
-      annotationPanel?.refresh();
-      return JSON.stringify({ ...ack, revision: engine.state.revision, branchId: engine.state.branchId, rendered });
+      return JSON.stringify(await commitAndRender(command, deliveryIntent));
     } catch (error) {
       const refusal = error as { code?: string; message?: string; };
       status.textContent = `Refused: ${refusal.message ?? String(error)}`;
       return JSON.stringify({ refusal: { code: refusal.code ?? 'invalid_command', message: refusal.message ?? String(error) } });
     } finally { busy = false; }
+}
+// Durable commit first; rendering follows it. Shared by `apply` and each streamed record.
+async function commitAndRender(command: { kind?: string }, deliveryIntent?: string) {
+  const ack = await engine!.submit(command as EngineCommand, deliveryIntent);
+  // A renderer refusal retains its last-good DOM.
+  const rendered = !(command.kind?.startsWith('annotation.') || command.kind === 'feedback.send') || engine!.state.revision !== submittedRenderRevision ? await render() : { metadataOnly: true };
+  if (rendered && typeof rendered === 'object' && 'metadataOnly' in rendered) status.textContent = `Committed ${engine!.lastSeq} · feedback saved`;
+  historyPanel?.refresh();
+  annotationPanel?.refresh();
+  return { ...ack, revision: engine!.state.revision, branchId: engine!.state.branchId, rendered };
+}
+// Each record is committed durably and rendered before the next is read; the registry owns framing.
+const streams = new StreamRegistry(() => ({
+  head: () => engine!.head,
+  committed: id => engine!.committedEvent(id),
+  async commit(command) {
+    const result = await commitAndRender(command as { kind?: string });
+    const rendered = result.rendered as { error?: string; deferred?: boolean; resets?: unknown[] } | undefined;
+    return { firstSeq: result.firstSeq, lastSeq: result.lastSeq, duplicate: result.duplicate, revision: result.revision,
+      rendered: { ...(rendered?.error ? { error: rendered.error } : {}), ...(rendered?.deferred ? { deferred: true } : {}), resets: rendered?.resets?.length ?? 0 } };
+  },
+}));
+async function streamInternal(json: string) {
+  if (!engine || busy) throw Object.assign(new Error('Retry after ready'), { code: 'engine_not_ready' });
+  busy = true;
+  try { return wireString(await streams.handle(JSON.parse(json)), { revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq }); }
+  catch (error) {
+    const refusal = error as { code?: string; message?: string; };
+    return JSON.stringify({ refusal: { code: refusal.code ?? 'stream_refused', message: refusal.message ?? String(error) } });
+  } finally { busy = false; }
 }
 function checkpointSummaries() { return engine!.checkpoints.map(({ nodes, ...checkpoint }) => ({ ...checkpoint, nodeCount: Object.keys(nodes).length })); }
 window.flightdeckCanvas = api;

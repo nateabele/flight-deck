@@ -7,17 +7,24 @@ struct CanvasControlError: Error, CustomStringConvertible {
     static let notReady = Self(code: "engine_not_ready", message: "Canvas is loading or replaying. Retry the same event ID after ready; no mutation was queued.")
 }
 
+/// Transport bounds for the stream envelope. Shared by the command validator and the coordinator.
+enum CanvasStreamLimits { static let maxEnvelope = 40 * 1024 }
+
 @MainActor protocol CanvasEngineRuntime: AnyObject {
     var information: String? { get }
     var isVisible: Bool { get }
     func boot() async throws
     func submit(_ command: String) async throws -> String
+    func stream(_ envelope: String) async throws -> String
     func show()
     func closeView()
     func stop()
 }
 
-extension CanvasEngineRuntime { var information: String? { nil }; var isVisible: Bool { false } }
+extension CanvasEngineRuntime {
+    var information: String? { nil }; var isVisible: Bool { false }
+    func stream(_ envelope: String) async throws -> String { throw CanvasControlError.notReady }
+}
 
 // Owns native lifetime only. The runtime's boot returns only after TS has validated replay.
 @MainActor final class CanvasEngineCoordinator {
@@ -73,6 +80,20 @@ extension CanvasEngineRuntime { var information: String? { nil }; var isVisible:
         busy = true
         defer { if lease == captured { busy = false } }
         let reply = try await engine.submit(command)
+        try check(captured)
+        guard state == .ready else { throw CanvasControlError.notReady }
+        return reply
+    }
+    /// One bounded stream envelope. Same readiness, lease and one-at-a-time rules as `apply`;
+    /// the TS engine owns framing and commits each record separately.
+    func stream(_ envelope: String) async throws -> String {
+        guard enabled() else { disable(); throw CanvasControlError(code: "canvas_disabled", message: "Enable Canvas in Settings → Devices.") }
+        if state == .stopped || state == .disabled || state == .failed { start() }
+        guard state == .ready, !busy, let engine = runtime, let captured = lease else { throw CanvasControlError.notReady }
+        guard envelope.utf8.count <= CanvasStreamLimits.maxEnvelope else { throw CanvasControlError(code: "input_limit", message: "Canvas stream envelope is too large.") }
+        busy = true
+        defer { if lease == captured { busy = false } }
+        let reply = try await engine.stream(envelope)
         try check(captured)
         guard state == .ready else { throw CanvasControlError.notReady }
         return reply

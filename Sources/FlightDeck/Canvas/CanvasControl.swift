@@ -32,6 +32,8 @@ enum CanvasPreferences {
     var isDeliveryPollingArmed: Bool { deliveryTimer != nil }
     private(set) var deliveryPollingStarts = 0
     private var stores: [String: CanvasStorage] = [:]
+    /// Project ID to its folder, provided by the app. Without it, canvases have no project access.
+    var projectRoot: ((UUID) -> URL?)?
     var runtimeFactory: ((CanvasStorageAuthority, CanvasStorage, @escaping () throws -> Void, @escaping () throws -> Void, @escaping () -> Void) throws -> CanvasEngineRuntime)?
     init(root: URL, resources: URL, enabled: @escaping () -> Bool, ownerProject: @escaping (UUID) -> UUID?) {
         self.lastEnablement = enabled()
@@ -80,6 +82,7 @@ enum CanvasPreferences {
         let coordinator = try coordinator(for: registration)
         if request.operation == "open" { coordinator.open(); return metadata(registration, coordinator: coordinator).json }
         guard let json = request.json else { throw CanvasControlError(code: "canvas_request", message: "apply requires a complete semantic JSON command.") }
+        if request.operation == "stream" { return try await coordinator.stream(json) }
         return try await coordinator.apply(json)
     }
     private func loadRegistrations() throws {
@@ -128,6 +131,7 @@ enum CanvasPreferences {
             if let factory = self.runtimeFactory { runtime = try factory(binding, storage, validate, replaying, lost) }
             else {
                 let view = try CanvasWebView(binding: binding, storage: storage, resources: resources, validate: validate, canMutate: { [weak owner] in owner?.state == .ready }, replaying: replaying, processLoss: lost)
+                view.bridge.projectAccess = self.projectAccess(registration: registration)
                 if let delivery = self.deliveries[registration.canvasId] {
                     view.bridge.deliveryIntent = self.deliveryIntentHandler(registration: registration, binding: binding, storage: storage, delivery: delivery)
                     view.bridge.didAppend = { [weak self] request in
@@ -148,6 +152,23 @@ enum CanvasPreferences {
         }
         coordinators[registration.canvasId] = coordinator; return coordinator
     }
+    /// Read-only project access bound to this canvas's originating tab and project. Each call
+    /// re-checks enablement and that the tab still lives in the project it registered with.
+    func projectAccess(canvasId: String) -> CanvasProjectAccess? {
+        try? loadRegistrations()
+        guard let registration = registrations?.first(where: { canvasExact($0.canvasId, canvasId) }) else { return nil }
+        return projectAccess(registration: registration)
+    }
+    private func projectAccess(registration: Registration) -> CanvasProjectAccess? {
+        guard let provider = projectRoot else { return nil }
+        return CanvasProjectAccess(root: { provider(registration.projectId) }, authorize: { [weak self] in
+            guard let self, self.enabled() else { throw CanvasControlError(code: "canvas_disabled", message: "Enable Canvas in Settings → Devices.") }
+            guard self.ownerProject(registration.sessionId) == registration.projectId else {
+                throw CanvasControlError(code: "project_foreign", message: "The originating tab no longer belongs to this canvas's project.")
+            }
+        })
+    }
+    func coordinator(forTesting canvasId: String) -> CanvasEngineCoordinator? { coordinators[canvasId] }
     // Shared by the real bridge and fake-channel tests of native scope across awaits.
     func deliveryIntentHandler(registration: Registration, binding: CanvasStorageAuthority, storage: CanvasStorage, delivery: CanvasDelivery) -> (CanvasDeliveryDescriptor) async throws -> CanvasDeliveryGrant {
         return { [weak self] descriptor in

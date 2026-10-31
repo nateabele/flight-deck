@@ -1,5 +1,5 @@
 {
-  "version": "apple-kit-1.2.0",
+  "version": "apple-kit-1.3.0",
   "aliases": {
     "NSButton": "Button",
     "NSTextField": "TextField",
@@ -421,6 +421,17 @@
       "parent": [
         "DisclosureGroup"
       ]
+    },
+    "ManagedHTML": {
+      "tag": "iframe",
+      "props": {
+        "html": "html",
+        "mode": [
+          "fragment",
+          "document"
+        ]
+      },
+      "leaf": true
     },
     "ScrollView": {
       "tag": "div",

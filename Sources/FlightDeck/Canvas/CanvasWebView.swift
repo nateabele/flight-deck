@@ -52,6 +52,14 @@ import WebKit
         information = reply
         return reply
     }
+    func stream(_ envelope: String) async throws -> String {
+        let reply = try await evaluate("return await window.flightdeckCanvas.stream(input);", input: envelope)
+        let value = try CanvasJSON.parse(Data(reply.utf8))
+        if let code = value["refusal"]?["code"]?.text { throw CanvasControlError(code: code, message: value["refusal"]?["message"]?.text ?? "Stream refused") }
+        // Status reports the latest acknowledged head, as after apply.
+        if let head = value["engine"] { information = head.json }
+        return reply
+    }
     private func evaluate(_ script: String, input: String) async throws -> String {
         guard !stopped else { throw CanvasControlError.notReady }
         // Opaque JSON crosses as a String argument and reply, never a Swift keyed dictionary.
@@ -102,10 +110,15 @@ import WebKit
         if let id = evaluation?.0 { finishEvaluation(id, .failure(CanvasControlError.notReady)) }
         onProcessLoss()
     }
+    /// The shell may load only the bundled shell and preview documents. The one other navigation is
+    /// the preview's own `about:srcdoc` frame for a ManagedHTML node: markup in a sandbox with no
+    /// script permission, and no network under its content security policy.
+    static func allowsNavigation(url: URL?, targetIsMainFrame: Bool?) -> Bool {
+        if url?.absoluteString == "about:srcdoc" { return targetIsMainFrame == false }
+        guard url?.scheme == "canvas", url?.host == "app" else { return false }
+        return (targetIsMainFrame == true && url?.path == "/index.html") || (targetIsMainFrame == false && url?.path == "/preview.html")
+    }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        let path = navigationAction.request.url?.path
-        let allowed = navigationAction.request.url?.scheme == "canvas" && navigationAction.request.url?.host == "app" &&
-            ((navigationAction.targetFrame?.isMainFrame == true && path == "/index.html") || (navigationAction.targetFrame?.isMainFrame == false && path == "/preview.html"))
-        decisionHandler(allowed ? .allow : .cancel)
+        decisionHandler(Self.allowsNavigation(url: navigationAction.request.url, targetIsMainFrame: navigationAction.targetFrame?.isMainFrame) ? .allow : .cancel)
     }
 }

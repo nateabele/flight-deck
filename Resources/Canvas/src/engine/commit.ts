@@ -53,6 +53,12 @@ export class CanvasEngine {
     for (const e of this.current.events) if (e.kind === 'annotation.changed') threads.set(e.payload.threadId, e.payload);
     return threads;
   }
+  get head() { return { revision: this.current.state.revision, branchId: this.current.state.branchId, rootId: this.current.state.rootId }; }
+  /** The committed event for a producer-chosen event ID, so a retry can reuse its original base. */
+  committedEvent(eventId: string) {
+    const event = this.eventIndex.get(eventId);
+    return event ? { seq: event.seq, baseRevision: event.baseRevision, branchId: event.branchId, revision: event.revision, kind: event.kind } : undefined;
+  }
   get annotations() { return annotationView(this.threads().values(), this.current.state); }
   feedbackContext(messageId: string) { const event = this.current.events.find(e => e.kind === 'feedback.sent' && e.payload.messageId === messageId); return event?.kind === 'feedback.sent' ? structuredClone(event.originalIntent.context) : null; }
   get feedback() { return structuredClone(this.current.events.flatMap(e => e.kind === 'feedback.sent' ? [e.payload] : [])); }

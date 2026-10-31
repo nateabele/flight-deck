@@ -3,6 +3,7 @@ import type { Environment } from './layout.ts';
 import { layoutStyles } from './layout.ts';
 import { constraintsFor, normalizedValue } from './constraints.ts';
 import { catalog } from './catalog.ts';
+import { analyzeHtml, managedSrcdoc } from '../project/html.ts';
 export function prepareControl(node: PreviewNode, type: string, env: Environment) {
   const p = node.props, tag = catalog[type].tag;
   const constraints = constraintsFor(node, type);
@@ -26,7 +27,7 @@ export function prepareControl(node: PreviewNode, type: string, env: Environment
     attributes.min = String(p.min ?? 0); attributes.max = String(p.max ?? 1); attributes.step = String(p.step ?? 0.1);
   }
   if (p.maxLength !== undefined) attributes.maxlength = String(p.maxLength);
-  const textAllowed = !['input', 'textarea', 'select', 'progress', 'hr'].includes(tag);
+  const textAllowed = !['input', 'textarea', 'select', 'progress', 'hr', 'iframe'].includes(tag);
   const styles: Record<string, string> = layoutStyles(node, type, env);
   let progress: { max: number; value: number | null; } | null = null;
   if (type === 'ProgressView') {
@@ -35,6 +36,14 @@ export function prepareControl(node: PreviewNode, type: string, env: Environment
     if (!Number.isFinite(max) || !Number.isFinite(value) || !Number.isFinite(ratio)) throw new Error(`invalid_prop: ${node.id}.derivedProgress`);
     progress = { max, value: p.indeterminate === true ? null : value };
     styles['--kit-progress-ratio'] = String(ratio);
+  }
+  // Managed HTML never gets a script permission: the frame is sandboxed with no allow-* token.
+  let managed: { srcdoc: string; mode: 'fragment' | 'document'; } | null = null;
+  if (type === 'ManagedHTML') {
+    const html = String(p.html ?? ''), analysis = analyzeHtml(html), mode = (p.mode ?? analysis.mode) as 'fragment' | 'document';
+    managed = { srcdoc: managedSrcdoc(html, mode), mode };
+    Object.assign(attributes, { sandbox: '', referrerpolicy: 'no-referrer', 'data-managed-mode': mode, 'data-managed-scripts': analysis.blockedBy.length ? 'blocked' : 'none' });
+    if (p.title !== undefined) attributes.title = String(p.title);
   }
   return {
     className: `kit-node kit-${type} ${catalog[type].upstream ?? ''}`,
@@ -45,6 +54,6 @@ export function prepareControl(node: PreviewNode, type: string, env: Environment
     optionValue: tag === 'option' ? String(p.value ?? p.text ?? '') : null,
     selection: ['select', 'div', 'table'].includes(tag) && (p.value ?? p.defaultValue) !== undefined ? String(p.value ?? p.defaultValue) : null,
     expanded: p.expanded === true, open: p.open !== false,
-    progress,
+    progress, managed,
   };
 }

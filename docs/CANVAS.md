@@ -29,9 +29,11 @@ reusing it with different content is refused. Acknowledgments include committed 
 revision, and renderer diagnostics. Rendering follows commit; a renderer refusal retains
 the previous preview and does not undo an already-durable command.
 
-`stream` reads complete newline-terminated JSON commands, at most 1 MiB each, and waits for
-each acknowledgment before consuming another command. EOF with an incomplete line is an
-error. Runtime streaming starts when the harness emits operations, not during model reasoning.
+`stream` sends stdin bytes in bounded chunks and waits for each reply. Each complete
+newline-terminated JSON record (at most 1 MiB) is committed and rendered before the next, and
+the output has one result line per record. A partial record at EOF is rejected and never applied.
+See "Streaming many small edits" below. Runtime streaming starts when the harness emits
+operations, not during model reasoning.
 
 Closing a view retains its engine. Reopening uses the same writer. A WebKit process failure
 revokes its lease and replays durable history before accepting more mutations. Recovery
@@ -90,6 +92,7 @@ Verification commands:
 ```sh
 npm --prefix Resources/Canvas run test:engine
 npm --prefix Resources/Canvas run test:browser
+npm --prefix Resources/Canvas run bench
 FD_TEST_FILTER=CanvasCoordinatorTests,CanvasBridgeTests,CanvasControlTests,CanvasCLITests,CanvasStorageTests ./scripts/test-unit.sh
 flightdeck run --on m3 --screen -- ./scripts/test-canvas-webkit.sh
 ./scripts/build-ios.sh
@@ -100,7 +103,7 @@ Browser regressions run headlessly in installed Chrome; the WebKit harness runs 
 paired dedicated test Mac. It compiles the production native host files and never launches
 another Flight Deck app. Its private WebKit termination selector exists only in the test
 harness. The kit comparison evidence records geometry and raster coverage separately.
-Element comments and explicit native inbox delivery are described below. Project adapters remain a later task.
+Element comments and explicit native inbox delivery are described below. Streaming, project discovery and managed HTML follow them.
 
 The canonical skill is `Resources/CanvasSkill`, packaged separately from the unconditional
 `ClaudePlugin/skills` source. Release delivers it to the stable writable
@@ -393,16 +396,152 @@ another delivery. It asserts prohibited activation, nil view.window, isVisible=f
 visible helper windows. It never posts global input or opens a Flight Deck bundle.
 
 
-Current Task7 assets: `apple-kit-1.2.0`, `canvas-renderer-2.4.9`,
-`canvas-engine-1+feedback-1.0.9`, `macOS-15-v2` / `macOS-26-v2`. Kit CSS, catalog, profiles
-and notices keep their original exact bytes. All 39 pre-Task7 ledger entries remain unchanged;
-intermediate implementation pins are retained as well. The current bundle is rebuilt and
-verified against the append-only ledger. These implementation checks are not new native kit
-fidelity captures or Task11 latency/scaling measurements.
+## Streaming many small edits
+
+`flightdeck canvas stream ID` sends raw stdin bytes to the app in chunks of at most 16 KiB. The
+CLI waits for each reply before it reads more, and it does not look inside the bytes. The TS
+engine owns framing and every refusal (`src/stream/decode.ts`, `compact.ts`, `producer.ts`).
+Native code only bounds the envelope (40 KiB, one 32 KiB base64 chunk), applies the normal
+scope, ownership and enablement checks, and lets one envelope run at a time (`engine_not_ready`
+otherwise). It has no JSON or record logic. The envelope is `{v, stream, seq, data|end|drain|abort}`.
+A repeated `seq` replays its cached reply, a gap is `stream_sequence`, and an idle stream
+expires after 60 s. At most four streams are open.
+
+- A record exists once its newline arrives. A partial line or a partial UTF-8 sequence is held
+  as bytes, never decoded, never applied. Records are at most 1 MiB. An oversized record is
+  rejected once and the decoder resynchronizes at the next newline.
+- Each record is its own transaction, committed durably and rendered before the next one runs.
+  The reply carries one result per record: `committed`, `rejected` (never reached the engine)
+  or `refused`. Valid records around a rejected one still apply. The CLI prints one JSON line
+  per record and exits 1 if any was not committed.
+- A compact record fills the envelope from the stream context. Its `id` is the event ID. The base
+  revision is the revision the stream's last record produced. If another writer moved the head,
+  the next record is refused as `stale`, and the stream halts. Later records print `halted`.
+  The producer opens a new stream and resends from the first uncommitted ID. Nothing is rebased.
+- A retry derives its command from the committed event's original base, so the engine answers
+  `duplicate: true` with the original sequence. The same ID with different content is refused.
+  Cross-run retries work because the journal holds the original command, not the compact form.
+- Backpressure: the app commits at most 8 records per round trip. It refuses a new chunk while
+  records are pending (`stream_backpressure`), so there is no queue beyond one chunk. A cut
+  stream drops its unfinished record. Committed records stay.
+- Three-stage generation: one `stages` record carries a whole screen (a tree of at most 512 nodes).
+  The stream expands it into skeleton, content and polish records, each committed and rendered on its
+  own, with record IDs derived from the parent ID so a resend is a safe retry. The stages reach the
+  same tree as one pass, and every intermediate document renders.
+
+Streaming starts when the harness runs the tool call. The runtime cannot show model tokens
+before the harness emits them.
+
+## Project access, discovery and adapters
+
+Swift authorizes and bounds file access (`CanvasProjectAccess.swift`). It never interprets a
+byte. The shell reaches it through the main-frame-only `projectList` and `projectRead` bridge
+methods. Every call checks that Canvas is enabled and that the originating tab still lives in
+the canvas's project. The path must be relative, with no `.`, `..` or empty part, and the walk
+opens one component at a time without following any symbolic link, so a link inside or outside
+the project is refused. Only regular files and folders are available. Caps are 1 MiB per file,
+512 reads and 16 MiB per engine lease, 1000 entries per folder, 1024 path bytes and 32
+components. `.git`, `.env*`, `.ssh`, key and certificate files are hidden and refused. There is
+no write path. Listings include a modified time so TS can skip unchanged files.
+
+TypeScript does the rest (`src/project/`). `discoverProject` lists and reads through that
+access and never executes project code, runs a package manager or installs dependencies. It
+reads package manifests, CSS custom properties, JSON design tokens, React/Vue/Svelte component
+files, SwiftUI views, AppKit classes and asset names. It skips dependency and build folders.
+Dynamic configuration (a Tailwind config, a theme module) is reported as `not_executed`.
+Reads are capped at 200 per discovery and 128 KiB per scanned file. The manifest records
+provenance (path, size, SHA-256) for every file read, and its own hash. A second discovery
+reuses every file whose size and modified time match, and reads none of them.
+
+The agent keeps `compactManifest` (names and counts) in context and asks for one component
+(`project.component`), tokens (`project.tokens`) or a native recipe (`project.recipe`) when it
+needs them. Native views map onto the existing HTML kit catalog: a SwiftUI body or an AppKit
+member list becomes a tree of kit types with literal labels. A view with no mapping becomes a
+labeled group box. This is a scan of declarations, not native execution.
+
+Adapters are chosen explicitly (`project.adapter`) and described by a capability declaration:
+`builtin-kit` (default), `project-tokens` (accent color only), `native-recipes` and
+`isolated-web`. The two middle ones are labeled approximations, and the label shows in the
+canvas status line. A choice records `project.manifest` (the exact manifest bytes) and
+`project.adapter` as resources, and `project.register` records selected token, component and
+asset files. Versions are content hashes. A checkpoint pins what it was made with, and a changed
+file blocks a restore with a dependency conflict, as for any shared resource.
+
+**What is not real yet.** Real project web components do not run in the canvas. The adapter
+interface (`mount`, `apply`, `captureState`, `restoreState`, `resolveElement`, `dispose`), the
+capability declarations, the policy and the validated message channel exist, with a fixture
+adapter that answers through that channel and renders nothing. `isolated-web` needs an explicit
+`confirm` and an installed implementation, and this build installs none, so it is refused.
+`mountInShell` refuses any adapter that runs project code. The separate unprivileged web view,
+its content security policy, filesystem and network limits, and its recovery are not built. A
+probe showed a named WKContentWorld handler can be isolated from the page, but that is
+feasibility only: the DOM is shared, so it is not adopted.
+
+## Managed HTML
+
+A `ManagedHTML` node (`html` up to 256 KiB, `mode` fragment or document) shows markup in a
+frame with `sandbox=""` (no allow-scripts, no same-origin, no forms) and a content security
+policy placed before the markup (`default-src 'none'`, `script-src 'none'`). Scripts, inline
+handlers and `javascript:` links do not run and no network is reachable. A changed `html` prop
+reloads the frame, and the render reports `managed HTML reloaded`; other props keep it. The shell's
+navigation delegate cancels every navigation but the bundled shell and preview, and the preview's
+own `about:srcdoc` frame; real WebKit cancelled the managed frame until that was allowed. Script
+state is never preserved. The analysis (`analyzeHtml`) counts scripts, handlers, script URLs and
+embeds for labels and refusals. It is not what contains the markup: the sandbox is. The node is
+one commentable element. Running scripts needs an isolated project adapter, which is not installed.
+
+## Measured costs (Task 9)
+
+`npm --prefix Resources/Canvas run bench` runs `bench/benchmark.ts` on the three registered
+workloads and ten repeated edits. It compares what a producer must emit, with equal final
+output, for an efficient legacy Edit-tool patch and for the canvas. A full legacy rewrite is
+shown only as a reference. The legacy file is a modeled one-element-per-line HTML emitter over
+the same document. Token figures are estimates from the emitted text, not model usage. There is
+no model, no rendering and no WebKit in the loop. `bench/results.json` holds every case.
+
+| Workload (10 repeated edits) | Legacy patch, bytes | Canvas compact, one call per edit | Canvas compact, all in one call | Canvas verbose command | Legacy full rewrite (reference only) |
+|---|---|---|---|---|---|
+| desktop-settings | 2,304 | 1,590 (−31%) | 933 (−59.5%) | 3,524 (+53%) | 21,781 |
+| project-web-dashboard | 2,127 | 1,572 (−26.1%) | 915 (−57%) | 3,506 (+64.8%) | 16,598 |
+| mobile-settings | 2,280 | 1,536 (−32.6%) | 879 (−61.4%) | 3,401 (+49.2%) | 12,929 |
+
+Estimated emitted tokens, same cases, as the reduction against the legacy patch (negative is a saving). The
+first figure counts words, digit runs and punctuation; the second is bytes ÷ 4.
+
+| Workload | Compact, one call per edit | Compact, all in one call |
+|---|---|---|
+| desktop-settings | −17.2% / −31.0% | −40.1% / −59.7% |
+| project-web-dashboard | −12.6% / −25.8% | −36.8% / −57.1% |
+| mobile-settings | −23.4% / −32.6% | −45.6% / −61.7% |
+
+- Cases where one compact edit costs more than the legacy patch (one call per edit): desktop-settings change one table cell, insert row; project-web-dashboard replace title, change one table cell, insert row; mobile-settings none.
+  Single-cell and label edits are cheap for a patch, and the canvas call has a fixed wrapper (`flightdeck canvas stream ID <<'EOF'`).
+- The verbose engine command costs 49 to 65% more than the legacy patch. Compact records exist because of that.
+- Creation, in bytes (legacy HTML only, with no CSS, which favors legacy; canvas compact one pass; one `stages` record; hand-written stages): desktop-settings 2,139 / 2,740 / 2,739 / 4,793; project-web-dashboard 1,638 / 2,238 / 2,237 / 4,242; mobile-settings 1,246 / 1,548 / 1,547 / 2,845.
+  A `stages` record costs the same as one pass and still commits as skeleton, content and polish.
+- First use: the canvas skill (SKILL.md, commands.md, kit.md) is 14,775 bytes against 13,383 for the legacy guide, so it costs more to read once.
+  The compact project manifest is 369 bytes and a color-token query 475; later edits add nothing. Cold discovery of the fixture project read
+  10 files (131,023 bytes); warm discovery read 0 and reused 10.
+- In-process validate-and-commit through an in-memory host: p50 4 to 5 ms and p95 18 to 24 ms over 11 records. That excludes native storage, rendering and any frame.
+
+These are measurements, not a pass. The 40% target at equal quality is not met by one call per
+edit. It is met only when all ten edits share one call: by the bytes ÷ 4 estimate on all three
+workloads, and by the word-count estimate on two of the three (not project-web-dashboard). The quality check is that
+both paths end at the same document (and the legacy patches reproduce its HTML). It does not
+compare rendered appearance or a live model.
+
+
+Current Task9 assets: `apple-kit-1.3.0` (the catalog gained `ManagedHTML`, and the kit CSS its frame rule),
+`canvas-renderer-2.5.0` and `canvas-engine-1+project-1.0.0` (stream sessions, project queries and the
+engine's `head` and `committedEvent` getters). `macOS-15-v2` and `macOS-26-v2` are unchanged. Five new
+ledger entries were appended (68 in all) and every earlier entry is untouched, so a checkpoint that pinned
+`apple-kit-1.2.0`, renderer 2.4.x or engine `feedback-1.0.x` still finds its exact bytes. These checks are
+not new native kit fidelity captures or Task11 latency measurements.
 
 Serialize app/Xcode builds with Node and Playwright checks: the native Canvas asset phase runs
 npm ci and replaces node_modules. Compile the standalone windowless WK harness after assets
 are final, then run each targeted process separately. Native unit class names include
 CanvasCoordinatorTests, CanvasBridgeTests, CanvasControlTests, CanvasCLITests, CanvasStorageTests,
-CanvasDeliveryTests, CanvasDeliveryCodexTests, CanvasSkillTests and CanvasSkillLifecycleTests.
+CanvasDeliveryTests, CanvasDeliveryCodexTests, CanvasSkillTests, CanvasSkillLifecycleTests and
+CanvasProjectAccessTests.
 New XCTest declarations keep @MainActor on its own line so the source-based runner discovers them.

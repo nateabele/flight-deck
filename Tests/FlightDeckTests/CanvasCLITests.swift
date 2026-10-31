@@ -23,25 +23,125 @@ final class CanvasCLITests: XCTestCase {
         let lines=reader(exact+"\n{}\n")
         XCTAssertEqual(try lines.next(),exact);XCTAssertEqual(try lines.next(),"{}");XCTAssertNil(try lines.next())
     }
-    func testStreamBackpressureOneRequestPerDurableAckAndStopsOnRefusal() {
-        let done=expectation(description:"stream stopped")
-        var input=Data("{}\n{}\n".utf8), reads=0, sent=0
-        var replies:[Int:(ServerFrame)->Void]=[:]
-        let reader=CanvasLineReader { reads += 1;let copy=input;input=Data();return copy }
-        let command=CanvasCommand(operation:"stream",canvasId:"canvas",session:nil,json:nil)
-        let first=expectation(description:"first request")
-        let second=expectation(description:"second request")
-        let runner=CanvasCommandRunner(command:command,session:nil,hooks:CanvasRunnerHooks(
-            send:{ request in sent += 1;if sent == 1 {first.fulfill()} else {second.fulfill()};return sent },
-            expect:{replies[$0]=$1},out:{_ in},err:{_ in},finish:{code in XCTAssertEqual(code,1);done.fulfill()},
-            schedule:{delay,work in if delay == 0 {DispatchQueue.main.async(execute:work)}}),reader:reader)
-        runner.start();wait(for:[first],timeout:3)
-        XCTAssertEqual(sent,1);XCTAssertEqual(reads,1)
-        replies[1]?(.canvas(cid:1,json:#"{"lastSeq":1,"revision":"r1"}"#))
-        wait(for:[second],timeout:3)
-        XCTAssertEqual(sent,2);XCTAssertEqual(reads,1)
-        replies[2]?(.err(cid:2,code:"engine_not_ready",message:"retry"))
-        wait(for:[done],timeout:3)
-        XCTAssertEqual(sent,2)
+    // `stream` forwards raw bytes. Framing, UTF-8 and JSON validation live in the TS decoder,
+    // so the CLI must pass a partial line or a split multi-byte sequence through untouched.
+    func testChunkReaderBoundsChunksAndForwardsPartialBytesUntouched() throws {
+        let original = Data(#"{"a":"é"#.utf8) + Data([0xc3]) + Data(repeating: 0x78, count: CanvasChunkReader.limit + 10)
+        var input = original
+        let reader = CanvasChunkReader { let chunk = Data(input.prefix(CanvasChunkReader.limit * 2)); input.removeFirst(chunk.count); return chunk }
+        var received = Data()
+        while true {
+            let chunk = try reader.next()
+            if chunk.isEmpty { break }
+            XCTAssertLessThanOrEqual(chunk.count, CanvasChunkReader.limit)
+            received.append(chunk)
+        }
+        XCTAssertEqual(received, original, "all bytes arrive in order, none validated or dropped")
+    }
+    struct StreamRig {
+        var sent: [(id: Int, request: WireCanvasRequest)] = []
+        var replies: [Int: (ServerFrame) -> Void] = [:]
+        var out: [String] = [], err: [String] = [], codes: [Int32] = []
+    }
+    private func envelope(_ request: WireCanvasRequest) throws -> [String: Any] { try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(request.json).utf8)) as? [String: Any]) }
+    private func makeRunner(chunks: [Data], rig: StreamRig, done: XCTestExpectation, reads: @escaping () -> Void = {}) -> (CanvasCommandRunner, Box) {
+        let box = Box(rig)
+        var queue = chunks
+        let reader = CanvasChunkReader { reads(); return queue.isEmpty ? Data() : queue.removeFirst() }
+        let hooks = CanvasRunnerHooks(
+            send: { request in
+                guard case .canvas(let wire) = request else { return -1 }
+                box.rig.sent.append((box.rig.sent.count + 1, wire)); return box.rig.sent.count },
+            expect: { box.rig.replies[$0] = $1 }, out: { box.rig.out.append($0) }, err: { box.rig.err.append($0) },
+            finish: { box.rig.codes.append($0); done.fulfill() },
+            schedule: { delay, work in if delay == 0 { DispatchQueue.main.async(execute: work) } })
+        let runner = CanvasCommandRunner(command: CanvasCommand(operation: "stream", canvasId: "canvas", session: nil, json: nil), session: nil, hooks: hooks, chunks: reader, streamId: "stream-1")
+        return (runner, box)
+    }
+    final class Box { var rig: StreamRig; init(_ rig: StreamRig) { self.rig = rig } }
+    private func reply(_ lines: [String] = [], pending: Int = 0, state: String = "open", committed: Int = 0, rejected: Int = 0, refused: Int = 0, halted: Int = 0) -> ServerFrame {
+        let encoded = lines.map { String(decoding: try! JSONEncoder().encode($0), as: UTF8.self) }.joined(separator: ",")
+        return .canvas(cid: 0, json: #"{"v":1,"pending":\#(pending),"state":"\#(state)","counts":{"committed":\#(committed),"rejected":\#(rejected),"refused":\#(refused),"halted":\#(halted)},"lines":[\#(encoded)]}"#)
+    }
+    private func pump(_ box: Box, _ n: Int, _ frame: ServerFrame) {
+        guard case .canvas(_, let json) = frame else { return }
+        box.rig.replies[n]?(.canvas(cid: n, json: json))
+    }
+    func testStreamSendsOneBase64ChunkAtATimeAndWaitsForEachReply() throws {
+        let done = expectation(description: "finished")
+        var reads = 0
+        let (runner, box) = makeRunner(chunks: [Data("{\"id\":1}\n{\"i".utf8), Data("d\":2}\n".utf8)], rig: StreamRig(), done: done, reads: { reads += 1 })
+        runner.start()
+        wait(for: [expectation(description: "first").fulfilled(after: { box.rig.sent.count == 1 })], timeout: 3)
+        XCTAssertEqual(reads, 1, "no read-ahead while a chunk is unacknowledged")
+        let first = try envelope(box.rig.sent[0].request)
+        XCTAssertEqual(box.rig.sent[0].request.operation, "stream"); XCTAssertEqual(box.rig.sent[0].request.canvasId, "canvas")
+        XCTAssertEqual(first["stream"] as? String, "stream-1"); XCTAssertEqual(first["seq"] as? Int, 1)
+        XCTAssertEqual(Data(base64Encoded: first["data"] as? String ?? ""), Data("{\"id\":1}\n{\"i".utf8), "bytes forwarded verbatim, even mid-record")
+        pump(box, 1, reply([#"{"line":1,"status":"committed"}"#], committed: 1))
+        wait(for: [expectation(description: "second").fulfilled(after: { box.rig.sent.count == 2 })], timeout: 3)
+        XCTAssertEqual(try envelope(box.rig.sent[1].request)["seq"] as? Int, 2)
+        pump(box, 2, reply([#"{"line":2,"status":"committed"}"#], committed: 2))
+        wait(for: [expectation(description: "end").fulfilled(after: { box.rig.sent.count == 3 })], timeout: 3)
+        let end = try envelope(box.rig.sent[2].request)
+        XCTAssertEqual(end["end"] as? Bool, true); XCTAssertNil(end["data"])
+        pump(box, 3, reply(state: "closed", committed: 2))
+        wait(for: [done], timeout: 3)
+        XCTAssertEqual(box.rig.codes, [0]); XCTAssertEqual(box.rig.out, [#"{"line":1,"status":"committed"}"#, #"{"line":2,"status":"committed"}"#])
+    }
+    func testStreamDrainsPendingRecordsBeforeReadingMoreInput() throws {
+        let done = expectation(description: "finished")
+        var reads = 0
+        let (runner, box) = makeRunner(chunks: [Data("{}\n".utf8)], rig: StreamRig(), done: done, reads: { reads += 1 })
+        runner.start()
+        wait(for: [expectation(description: "first").fulfilled(after: { box.rig.sent.count == 1 })], timeout: 3)
+        pump(box, 1, reply(pending: 4, committed: 8))
+        wait(for: [expectation(description: "drain").fulfilled(after: { box.rig.sent.count == 2 })], timeout: 3)
+        XCTAssertEqual(reads, 1, "pending records block further input (backpressure)")
+        let drain = try envelope(box.rig.sent[1].request)
+        XCTAssertNil(drain["data"]); XCTAssertEqual(drain["seq"] as? Int, 2)
+        XCTAssertEqual(drain["drain"] as? Bool, true)
+        pump(box, 2, reply(pending: 0, committed: 12))
+        wait(for: [expectation(description: "end").fulfilled(after: { box.rig.sent.count == 3 && reads == 2 })], timeout: 3)
+        pump(box, 3, reply(state: "closed", committed: 12))
+        wait(for: [done], timeout: 3)
+        XCTAssertEqual(box.rig.codes, [0])
+    }
+    func testStreamPrintsEveryResultAndExitsNonzeroWhenAnyRecordWasRejected() {
+        let done = expectation(description: "finished")
+        let (runner, box) = makeRunner(chunks: [Data("x\n".utf8)], rig: StreamRig(), done: done)
+        runner.start()
+        wait(for: [expectation(description: "first").fulfilled(after: { box.rig.sent.count == 1 })], timeout: 3)
+        pump(box, 1, reply(["ok-1", "bad", "ok-2"], committed: 2, rejected: 1))
+        wait(for: [expectation(description: "end").fulfilled(after: { box.rig.sent.count == 2 })], timeout: 3)
+        pump(box, 2, reply(state: "closed", committed: 2, rejected: 1))
+        wait(for: [done], timeout: 3)
+        XCTAssertEqual(box.rig.out, ["ok-1", "bad", "ok-2"], "valid records on both sides of the rejection are reported")
+        XCTAssertEqual(box.rig.codes, [1]); XCTAssertTrue(box.rig.err.joined().contains("2 committed, 1 rejected"))
+    }
+    func testStreamStopsReadingOnHaltAndOnRefusedEnvelope() {
+        let halted = expectation(description: "halted")
+        var reads = 0
+        let (runner, box) = makeRunner(chunks: [Data("a\n".utf8), Data("b\n".utf8)], rig: StreamRig(), done: halted, reads: { reads += 1 })
+        runner.start()
+        wait(for: [expectation(description: "first").fulfilled(after: { box.rig.sent.count == 1 })], timeout: 3)
+        pump(box, 1, reply(["stale"], state: "halted", refused: 1))
+        wait(for: [halted], timeout: 3)
+        XCTAssertEqual(reads, 1); XCTAssertEqual(box.rig.codes, [1]); XCTAssertEqual(box.rig.sent.count, 1)
+        let refused = expectation(description: "refused")
+        let (second, rig2) = makeRunner(chunks: [Data("a\n".utf8), Data("b\n".utf8)], rig: StreamRig(), done: refused)
+        second.start()
+        wait(for: [expectation(description: "sent").fulfilled(after: { rig2.rig.sent.count == 1 })], timeout: 3)
+        rig2.rig.replies[1]?(.err(cid: 1, code: "engine_not_ready", message: "retry"))
+        wait(for: [refused], timeout: 3)
+        XCTAssertEqual(rig2.rig.codes, [1]); XCTAssertEqual(rig2.rig.sent.count, 1)
+    }
+}
+
+private extension XCTestExpectation {
+    /// Fulfils once the condition holds, polling on the main queue.
+    func fulfilled(after condition: @escaping () -> Bool) -> XCTestExpectation {
+        func poll() { if condition() { fulfill() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.005, execute: poll) } }
+        DispatchQueue.main.async(execute: poll); return self
     }
 }

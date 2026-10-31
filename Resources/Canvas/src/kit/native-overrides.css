@@ -92,3 +92,4 @@
 .kit-NavigationSplitView[data-kit-columns="detailOnly"] > :not(:last-child) { display:none; }
 
 .kit-Slider[data-kit-profile="macOS-26-v2"] { --kit-slider-thumb-fill:var(--kit-tahoe-slider-thumb-fill,#fff); }
+.kit-ManagedHTML { display:block;border:0;width:100%;min-height:120px;background:var(--kit-plate);color-scheme:light dark; }

@@ -19,7 +19,7 @@ test('every kit recipe, supported style and AppKit alias has a strict working re
       assert.ok(createRenderPlan(state).nodes.get('control'), `${type}/${style}`);
     }
   }
-  assert.equal(KIT_VERSION, 'apple-kit-1.2.0');
+  assert.equal(KIT_VERSION, 'apple-kit-1.3.0');
 });
 
 test('all recipes reject unsupported styles, props and executable/URL attributes', () => {

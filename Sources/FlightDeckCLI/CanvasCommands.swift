@@ -17,7 +17,11 @@ enum CanvasArguments {
       read ID                     registration and committed replay journal (works disabled)
       export ID                   self-contained durable bytes (works disabled)
       apply ID JSON|-             apply one complete TS command; stdin requires newline
-      stream ID                   bounded NDJSON; one durable acknowledgment per command
+      stream ID                   NDJSON on stdin; one result line per record, each committed before the next
+
+    stream sends raw bytes in bounded chunks and waits for each reply. A record counts only
+    once its newline arrives; a malformed record is reported and the records around it still
+    apply. Exit status is 1 if any record was rejected, refused or halted the stream.
 
     Use status after create. engine_not_ready means no mutation was queued: retry the
     same event ID after ready. The initial document has root node "root" and branch "main";
@@ -66,6 +70,25 @@ final class CanvasLineReader {
         }
     }
 }
+// `stream` forwards raw bytes. A record is whole only once its newline reaches the app, and
+// the TS decoder owns UTF-8 and JSON validation, so nothing here inspects or trims the input.
+// Chunks are bounded; the runner reads the next one only after the previous reply.
+final class CanvasChunkReader {
+    static let limit = 16 * 1024
+    private var remainder = Data()
+    private let read: () throws -> Data
+    init(read: @escaping () throws -> Data = { try FileHandle.standardInput.read(upToCount: CanvasChunkReader.limit) ?? Data() }) { self.read = read }
+    /// Empty data means end of input.
+    func next() throws -> Data {
+        if remainder.isEmpty {
+            let chunk = try read()
+            guard chunk.count <= 1024 * 1024 else { throw CLIUsageError("canvas: input read exceeds 1 MiB") }
+            remainder = chunk
+        }
+        let chunk = Data(remainder.prefix(Self.limit)); remainder.removeFirst(chunk.count)
+        return chunk
+    }
+}
 struct CanvasRunnerHooks {
     let send: (FleetRequest) -> Int
     let expect: (Int, @escaping (ServerFrame) -> Void) -> Void
@@ -75,20 +98,28 @@ struct CanvasRunnerHooks {
     let schedule: (TimeInterval, @escaping () -> Void) -> Void
 }
 final class CanvasCommandRunner {
+    private struct StreamReply { var lines: [String]; var pending: Int; var state: String; var committed: Int; var rejected: Int; var refused: Int; var halted: Int }
     private let command: CanvasCommand
     private let session: UUID?
     private let hooks: CanvasRunnerHooks
     private let reader: CanvasLineReader
+    private let chunks: CanvasChunkReader
+    private let streamId: String
+    private var seq = 0
+    private var sentEnd = false
     private var pendingCID: Int?
     private var finished = false
-    init(command: CanvasCommand, session: UUID?, hooks: CanvasRunnerHooks, reader: CanvasLineReader = CanvasLineReader()) {
-        self.command = command; self.session = session; self.hooks = hooks; self.reader = reader
+    init(command: CanvasCommand, session: UUID?, hooks: CanvasRunnerHooks, reader: CanvasLineReader = CanvasLineReader(),
+         chunks: CanvasChunkReader = CanvasChunkReader(), streamId: String = UUID().uuidString.lowercased()) {
+        self.command = command; self.session = session; self.hooks = hooks; self.reader = reader; self.chunks = chunks; self.streamId = streamId
     }
     func start() {
-        if command.operation == "stream" || command.json == "-" { nextLine(); return }
+        if command.operation == "stream" { nextChunk(); return }
+        if command.json == "-" { nextLine(); return }
         if let json = command.json, json.utf8.count > CanvasLineReader.limit { return fail("canvas command exceeds 1 MiB", code: 64) }
         send(command.json)
     }
+    // `apply ID -` reads exactly one complete line.
     private func nextLine() {
         DispatchQueue.global(qos: .utility).async {
             let result = Result { try self.reader.next() }
@@ -103,22 +134,61 @@ final class CanvasCommandRunner {
             }
         }
     }
+    private func nextChunk() {
+        DispatchQueue.global(qos: .utility).async {
+            let result = Result { try self.chunks.next() }
+            self.hooks.schedule(0) {
+                guard !self.finished else { return }
+                switch result {
+                case .success(let data) where data.isEmpty: self.sentEnd = true; self.sendStream(#""end":true"#)
+                case .success(let data): self.sendStream(#""data":"\#(data.base64EncodedString())""#)
+                case .failure(let error): self.fail(String(describing: error), code: 64)
+                }
+            }
+        }
+    }
+    private func sendStream(_ action: String) {
+        seq += 1
+        send(#"{"v":1,"stream":"\#(streamId)","seq":\#(seq),\#(action)}"#)
+    }
     private func send(_ json: String?) {
-        let requestCID = hooks.send(.canvas(WireCanvasRequest(operation: command.operation == "stream" ? "apply" : command.operation, canvasId: command.canvasId, session: command.operation == "create" ? session : nil, json: json)))
+        let requestCID = hooks.send(.canvas(WireCanvasRequest(operation: command.operation, canvasId: command.canvasId, session: command.operation == "create" ? session : nil, json: json)))
         pendingCID = requestCID
         hooks.expect(requestCID) { frame in
             guard !self.finished, self.pendingCID == requestCID else { return }
             self.pendingCID = nil
             switch frame {
             case .canvas(_, let json):
-                self.hooks.out(json)
-                if self.command.operation == "stream" { self.nextLine() }
-                else { self.finished = true; self.hooks.finish(0) }
+                if self.command.operation == "stream" { self.streamReply(json) }
+                else { self.hooks.out(json); self.finished = true; self.hooks.finish(0) }
             case .err(_, let code, let message): self.fail("\(code): \(message ?? "Canvas refused the request")", code: 1)
             default: self.fail("unexpected Canvas reply", code: 1)
             }
         }
-        hooks.schedule(30) { if !self.finished && self.pendingCID == requestCID { self.fail("canvas request timed out; retry the same event ID", code: 1) } }
+        hooks.schedule(30) { if !self.finished && self.pendingCID == requestCID { self.fail("canvas request timed out; resend unacknowledged records with the same IDs", code: 1) } }
+    }
+    private func parse(_ json: String) -> StreamReply? {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], let lines = object["lines"] as? [String],
+              let pending = object["pending"] as? Int, let state = object["state"] as? String, let counts = object["counts"] as? [String: Int] else { return nil }
+        return StreamReply(lines: lines, pending: pending, state: state, committed: counts["committed"] ?? 0, rejected: counts["rejected"] ?? 0, refused: counts["refused"] ?? 0, halted: counts["halted"] ?? 0)
+    }
+    // Every result line is printed, including those around a rejected record.
+    private func streamReply(_ json: String) {
+        guard let reply = parse(json) else { return fail("unexpected Canvas stream reply", code: 1) }
+        reply.lines.forEach(hooks.out)
+        let failures = reply.rejected + reply.refused + reply.halted
+        let summary = "\(reply.committed) committed, \(reply.rejected) rejected, \(reply.refused) refused" + (reply.halted > 0 ? ", \(reply.halted) halted" : "")
+        if reply.state == "halted" {
+            // A stale or uncertain base: stop reading. Resend from the first unacknowledged record ID in a new stream.
+            finished = true; hooks.err("flightdeck: stream halted (\(summary)); resend unacknowledged records with the same IDs in a new stream"); hooks.finish(1); return
+        }
+        if reply.pending > 0 { sendStream(#""drain":true"#); return }
+        if sentEnd || reply.state == "closed" {
+            finished = true
+            if failures > 0 { hooks.err("flightdeck: stream finished: \(summary)") }
+            hooks.finish(failures > 0 ? 1 : 0); return
+        }
+        nextChunk()
     }
     private func fail(_ message: String, code: Int32) { guard !finished else { return }; finished = true; hooks.err("flightdeck: \(message)"); hooks.finish(code) }
 }

@@ -14,6 +14,8 @@ import WebKit
     var deliveryIntent: ((CanvasDeliveryDescriptor) async throws -> CanvasDeliveryGrant)?
     var didAppend: ((CanvasAppendRequest) -> Void)?
     var readBundledResource: (String) throws -> Data = { _ in throw CanvasStorageError.authority }
+    /// Read-only project files for TS discovery. Set only for a live engine of an enabled canvas.
+    var projectAccess: CanvasProjectAccess?
     init(binding: CanvasStorageAuthority, storage: CanvasStorage, validateAuthority: @escaping () throws -> Void, didLoad: @escaping () throws -> Void, canMutate: @escaping () -> Bool = { true }) {
         self.binding = binding; self.storage = storage; self.validateAuthority = validateAuthority; self.didLoad = didLoad; self.canMutate = canMutate
     }
@@ -89,6 +91,16 @@ import WebKit
             let bytes = try readBundledResource(name)
             guard bytes.count <= 16 * 1024 * 1024 else { throw CanvasStorageError.invalid("resource bounds") }
             result = .object([("encoding", .string("base64")), ("data", .string(bytes.base64EncodedString()))])
+        case "projectList", "projectRead":
+            // Bounded, read-only, originating project only. Native never interprets the bytes.
+            guard canMutate(), let access = projectAccess else { throw CanvasControlError(code: "project_unavailable", message: "Project files are not available to this canvas.") }
+            guard let path = payload.text else { throw CanvasStorageError.invalid("project path") }
+            if method == "projectList" {
+                result = .object([("entries", .array(try access.list(path).map { .object([("name", .string($0.name)), ("kind", .string($0.kind)), ("size", .number(Double($0.size))), ("modified", .number(Double($0.modified)))]) }))])
+            } else {
+                let bytes = try access.read(path)
+                result = .object([("encoding", .string("base64")), ("data", .string(bytes.base64EncodedString()))])
+            }
         case "deliveryStatus":
             guard let id = payload.text, id.utf8.count <= 512 else { throw CanvasStorageError.invalid("message ID") }
             result = .string(try storage.deliveryStatus(id, canvasId: binding.canvasId))

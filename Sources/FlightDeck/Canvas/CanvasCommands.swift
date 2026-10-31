@@ -4,7 +4,7 @@ import FleetKit
 // Validate only transport shape and budgets here. Element operations, revisions, history,
 // and every semantic refusal belong to the TS engine, including JSON command validation.
 enum CanvasCommands {
-    static let operations: Set<String> = ["create", "open", "read", "export", "apply", "status"]
+    static let operations: Set<String> = ["create", "open", "read", "export", "apply", "status", "stream"]
     static func validate(_ request: WireCanvasRequest) throws {
         guard request.version == 1, operations.contains(request.operation) else {
             throw CanvasControlError(code: "canvas_request", message: "Unsupported Canvas transport version or operation.")
@@ -18,6 +18,19 @@ enum CanvasCommands {
             guard let json = request.json, json.utf8.count <= 1024 * 1024 else {
                 throw CanvasControlError(code: "input_limit", message: "Canvas apply requires one complete command of at most 1 MiB.")
             }
+        } else if request.operation == "stream" {
+            try validateStreamEnvelope(request.json)
         } else if request.json != nil { throw CanvasStorageError.invalid("unexpected semantic command") }
+    }
+    /// Stream bytes are opaque here. Native checks only that one bounded JSON object arrives,
+    /// with a short stream ID, a sequence number and at most one 32 KiB base64 chunk. Framing,
+    /// UTF-8, JSON records and every refusal belong to the TS stream decoder.
+    static func validateStreamEnvelope(_ json: String?) throws {
+        guard let json, json.utf8.count <= CanvasStreamLimits.maxEnvelope, let value = try? CanvasJSON.parse(Data(json.utf8), maxBytes: CanvasStreamLimits.maxEnvelope),
+              case .object = value, value["v"]?.integer == 1, let id = value["stream"]?.text, !id.isEmpty, id.utf8.count <= 64,
+              let seq = value["seq"]?.integer, seq >= 1 else {
+            throw CanvasControlError(code: "stream_envelope", message: "Canvas stream requires one bounded JSON envelope (at most 40 KiB).")
+        }
+        if let data = value["data"] { guard let text = data.text, text.utf8.count <= 32 * 1024 else { throw CanvasControlError(code: "input_limit", message: "Canvas stream chunk exceeds 32 KiB (base64).") } }
     }
 }

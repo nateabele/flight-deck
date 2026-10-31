@@ -1,6 +1,8 @@
 import { appendRequestSchema, commitAckSchema, recoveryBundleSchema, leaseSchema, deliveryStatusSchema } from '../engine/protocol.ts';
 import type { CanvasHost, EngineLease, AppendRequest } from '../engine/protocol.ts';
 import { hashBytes } from './storage.ts';
+import { z } from 'zod';
+import type { ProjectReader } from '../project/discover.ts';
 export type NativeTransport = (message: {
     transportVersion: 1;
     canvasId: string;
@@ -42,4 +44,16 @@ export function decodeBytes(raw: unknown): Uint8Array {
     const binary = atob(value.data);
     if (binary.length > 16 * 1024 * 1024) throw new Error('blob limit');
     return Uint8Array.from(binary, c => c.charCodeAt(0));
+}
+
+// Read-only project access for discovery. Native bounds and authorizes each call (project root
+// confinement, no symlink following, size and count caps); TypeScript interprets the bytes.
+const projectEntrySchema = z.strictObject({ name: z.string().min(1).max(255), kind: z.enum(['file', 'directory', 'symlink', 'other']), size: z.number().int().nonnegative(), modified: z.number().int().nonnegative() });
+export function createProjectReader(canvasId: string, leaseInput: EngineLease, transport: NativeTransport): ProjectReader {
+    const lease = leaseSchema.parse(leaseInput);
+    const call = (method: string, payload: string) => transport({ transportVersion: 1, canvasId, lease: { ...lease }, method, payload });
+    return {
+        async list(path) { return z.array(projectEntrySchema).max(1000).parse(((await call('projectList', path)) as { entries?: unknown })?.entries); },
+        async read(path) { return decodeBytes(await call('projectRead', path)); },
+    };
 }

@@ -6,7 +6,8 @@ import Foundation
     @MainActor static func main() {
         let app = NSApplication.shared; app.setActivationPolicy(.prohibited)
         Task { @MainActor in
-            do { try await exercise(); print("CANVAS WEBKIT PASS"); exit(0) }
+            // The default run (no target flag) also covers streaming, project access and managed HTML.
+            do { try await exercise(); if CommandLine.arguments.count == 1 { try await project() }; print("CANVAS WEBKIT PASS"); exit(0) }
             catch { fputs("CANVAS WEBKIT FAIL: \(error)\n", stderr); exit(1) }
         }
         app.run()
@@ -41,6 +42,7 @@ import Foundation
     }
     @MainActor static func exercise() async throws {
         if CommandLine.arguments.contains("--feedback") { try await feedback(); return }
+        if CommandLine.arguments.contains("--project") { try await project(); return }
 
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("canvas-webkit-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

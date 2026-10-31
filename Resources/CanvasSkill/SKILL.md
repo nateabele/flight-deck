@@ -9,12 +9,14 @@ mutating; never set preferences, auto-enable it, or bypass local-control flags. 
 normal discovery and requested preview work need no additional approval.
 
 Read [commands](references/commands.md) for the current create/open/status/read/apply/stream/export
-recipes. Read [kit recipes](references/kit.md) when authoring Apple-style controls.
+recipes (including streaming many small edits). Read [kit recipes](references/kit.md) when authoring Apple-style controls.
 Read [checkpoints and restore](references/checkpoints.md) for immutable scoped captures and
 previewed subtree restores, Back/Forward, fork and selective branch adoption through the
 mounted History panel or `canvas apply`. Read [comments and feedback](references/feedback.md)
 when reviewing user comments, replying/resolving threads, or explaining Send comments and
-Revise selection. Project adapters are not implemented.
+Revise selection. Read [project](references/project.md) when the user's tokens or components
+should shape a mockup, or when you need an HTML escape hatch. Running a project's own code in
+the canvas is not available.
 
 No Node server is needed. Native registration binds the canvas to the originating tab and
 issues the writer lease internally. Never supply an engine instance/generation as a producer

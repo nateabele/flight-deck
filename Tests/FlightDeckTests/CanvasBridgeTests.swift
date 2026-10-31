@@ -11,6 +11,17 @@ final class CanvasBridgeTests: XCTestCase {
         XCTAssertFalse(valid(false)); XCTAssertFalse(valid(true,"https")); XCTAssertFalse(valid(true,"canvas","evil"))
         XCTAssertFalse(valid(true,"canvas","app","/preview.html")); XCTAssertFalse(valid(true,"canvas","app","/index.html",false))
     }
+    func testNavigationAllowsOnlyBundledDocumentsAndTheManagedHTMLSrcdocFrame() {
+        func allowed(_ url: String, main: Bool?) -> Bool { CanvasWebView.allowsNavigation(url: URL(string: url), targetIsMainFrame: main) }
+        XCTAssertTrue(allowed("canvas://app/index.html", main: true)); XCTAssertTrue(allowed("canvas://app/preview.html", main: false))
+        XCTAssertTrue(allowed("about:srcdoc", main: false), "the sandboxed ManagedHTML frame")
+        XCTAssertFalse(allowed("about:srcdoc", main: true), "never the shell document itself")
+        XCTAssertFalse(allowed("about:srcdoc", main: nil))
+        for (url, main) in [("canvas://app/preview.html", true), ("canvas://app/index.html", false), ("canvas://evil/index.html", true), ("https://example.com/", true), ("https://example.com/", false),
+                            ("file:///etc/passwd", false), ("about:blank", false), ("about:blank", true), ("data:text/html,x", false), ("javascript:alert(1)", false), ("canvas://app/shell.js", false)] as [(String, Bool?)] {
+            XCTAssertFalse(allowed(url, main: main), "\(url) main=\(String(describing: main))")
+        }
+    }
     func testCapturedLeaseAndVersionPrecedeStorageAndUnicodeKeysRemainLiteral() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

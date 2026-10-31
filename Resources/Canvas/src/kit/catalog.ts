@@ -1,9 +1,10 @@
 import { resourceReferenceSchema } from '../engine/protocol.ts';
 import type { PreviewNode, Json } from '../engine/protocol.ts';
-export const KIT_VERSION = 'apple-kit-1.2.0';
-export const RENDERER_VERSION = 'canvas-renderer-2.4.11';
+import { MAX_HTML_BYTES } from '../project/html.ts';
+export const KIT_VERSION = 'apple-kit-1.3.0';
+export const RENDERER_VERSION = 'canvas-renderer-2.5.0';
 export const PROFILE_IDS = ['macOS-15-v2', 'macOS-26-v2'] as const;
-type Rule = 'string' | 'boolean' | 'number' | 'value' | 'length' | 'id' | 'color' | 'resources' | 'nodes' | readonly string[];
+type Rule = 'string' | 'boolean' | 'number' | 'value' | 'length' | 'id' | 'color' | 'resources' | 'nodes' | 'html' | readonly string[];
 type Recipe = { tag: string; props?: Record<string, Rule>; styles?: readonly string[]; parent?: readonly string[]; children?: readonly string[]; leaf?: boolean; upstream?: string; };
 const value = { value: 'value', defaultValue: 'value' } as const;
 const field = { ...value, placeholder: 'string', readOnly: 'boolean', maxLength: 'length' } as const;
@@ -40,6 +41,8 @@ export const catalog: Record<string, Recipe> = {
   Sheet: { tag: 'section', props: { open: 'boolean', dismissible: 'boolean' } },
   Popover: { tag: 'section', props: { open: 'boolean', dismissible: 'boolean', edge: ['top', 'bottom', 'leading', 'trailing'] } },
   DisclosureGroup: { tag: 'details', props: { expanded: 'boolean' } }, Summary: { tag: 'summary', parent: ['DisclosureGroup'] },
+  // Explicit escape hatch: markup in a script-less, network-less sandboxed frame. See project/html.ts.
+  ManagedHTML: { tag: 'iframe', props: { html: 'html', mode: ['fragment', 'document'] }, leaf: true },
   ScrollView: { tag: 'div', props: { axes: ['vertical', 'horizontal', 'both'] } }, Divider: { tag: 'hr', leaf: true }, Spacer: { tag: 'div', leaf: true },
 };
 export const aliases: Record<string, string> = {
@@ -72,6 +75,7 @@ export function validateKitNode(node: PreviewNode): Recipe {
     const valid = Array.isArray(rule) ? rule.includes(v as string)
       : rule === 'resources' ? Array.isArray(v) && v.every(r => resourceReferenceSchema.safeParse(r).success)
         : rule === 'nodes' ? Array.isArray(v) && v.every(id => typeof id === 'string' && id.length > 0)
+        : rule === 'html' ? typeof v === 'string' && new TextEncoder().encode(v).length <= MAX_HTML_BYTES
         : rule === 'value' ? ['string', 'number', 'boolean'].includes(typeof v)
         : rule === 'length' ? typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 10000
           : rule === 'number' ? typeof v === 'number' && Number.isFinite(v)

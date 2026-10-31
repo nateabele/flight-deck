@@ -47,6 +47,74 @@ final class CanvasControlTests: XCTestCase {
         catch let e as CanvasControlError { XCTAssertEqual(e.code,"canvas_disabled") }
         XCTAssertEqual(boots,1)
     }
+    final class StreamRuntime: CanvasEngineRuntime {
+        let replay: () throws -> Void
+        var envelopes: [String] = []
+        var gate: CheckedContinuation<Void, Never>?
+        var hold = false
+        init(_ replay: @escaping () throws -> Void) { self.replay = replay }
+        func boot() async throws { try replay() }
+        func submit(_ command: String) async throws -> String { "{}" }
+        func stream(_ envelope: String) async throws -> String {
+            envelopes.append(envelope)
+            if hold { await withCheckedContinuation { gate = $0 } }
+            return #"{"v":1,"state":"open","pending":0,"counts":{"committed":0,"rejected":0,"refused":0,"halted":0},"lines":[]}"#
+        }
+        func show() {}; func closeView() {}; func stop() {}
+    }
+    /// Native only bounds and authorizes the stream envelope. Bytes, records, UTF-8 and every
+    /// refusal belong to the TS decoder; the app never mutates anything from a partial chunk.
+    func testStreamEnvelopeIsBoundedAuthorizedAndForwardedUntouched() async throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let me=UUID(), other=UUID(), project=UUID(); var enabled=true
+        let service=CanvasControl(root:root,resources:root,enabled:{enabled},ownerProject:{$0 == me || $0 == other ? project : nil})
+        var runtime: StreamRuntime?
+        service.runtimeFactory={ _,_,_,replay,_ in let made=StreamRuntime(replay); runtime=made; return made }
+        let created=try await service.request(.init(operation:"create"),caller:.session(me),scope:.ownSession)
+        let id=try XCTUnwrap(CanvasJSON.parse(Data(created.utf8))["canvasId"]?.text)
+        try await waitUntil({ runtime != nil }, "runtime")
+        await service.coordinator(forTesting:id)?.waitForBoot()
+        let good=#"{"v":1,"stream":"s1","seq":1,"data":"e30K"}"#
+        let reply=try await service.request(.init(operation:"stream",canvasId:id,json:good),caller:.session(me),scope:.ownSession)
+        XCTAssertTrue(reply.contains("\"lines\""))
+        XCTAssertEqual(runtime?.envelopes,[good], "forwarded verbatim")
+        for bad in [#"[]"#,#"{"v":2,"stream":"s","seq":1}"#,#"{"v":1,"stream":"","seq":1}"#,#"{"v":1,"stream":"s","seq":0}"#,#"{"v":1,"stream":"s"}"#,"not json"] {
+            do { _=try await service.request(.init(operation:"stream",canvasId:id,json:bad),caller:.session(me),scope:.ownSession); XCTFail("accepted \(bad)") }
+            catch let e as CanvasControlError { XCTAssertEqual(e.code,"stream_envelope") }
+        }
+        let chunk=String(repeating:"A",count:32*1024+4)
+        do { _=try await service.request(.init(operation:"stream",canvasId:id,json:#"{"v":1,"stream":"s","seq":2,"data":"\#(chunk)"}"#),caller:.session(me),scope:.ownSession); XCTFail("oversize chunk") }
+        catch let e as CanvasControlError { XCTAssertEqual(e.code,"input_limit") }
+        do { _=try await service.request(.init(operation:"stream",canvasId:id,json:nil),caller:.session(me),scope:.ownSession); XCTFail("missing envelope") }
+        catch let e as CanvasControlError { XCTAssertEqual(e.code,"stream_envelope") }
+        XCTAssertEqual(runtime?.envelopes.count,1, "no refused envelope reached the engine")
+        do { _=try await service.request(.init(operation:"stream",canvasId:id,json:good),caller:.session(other),scope:.ownSession); XCTFail("foreign tab") }
+        catch let e as CanvasControlError { XCTAssertEqual(e.code,"out_of_scope") }
+        do { _=try await service.request(.init(operation:"stream",canvasId:id,json:good),caller:.session(me),scope:.readOnly); XCTFail("read-only scope") }
+        catch let e as CanvasControlError { XCTAssertEqual(e.code,"out_of_scope") }
+        enabled=false
+        do { _=try await service.request(.init(operation:"stream",canvasId:id,json:good),caller:.session(me),scope:.ownSession); XCTFail("disabled") }
+        catch let e as CanvasControlError { XCTAssertEqual(e.code,"canvas_disabled") }
+        XCTAssertEqual(runtime?.envelopes.count,1)
+    }
+    func testOnlyOneStreamEnvelopeRunsAtATimeSoTheProducerWaits() async throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let me=UUID(), project=UUID()
+        let service=CanvasControl(root:root,resources:root,enabled:{true},ownerProject:{$0 == me ? project : nil})
+        var runtime: StreamRuntime?
+        service.runtimeFactory={ _,_,_,replay,_ in let made=StreamRuntime(replay); made.hold=true; runtime=made; return made }
+        let created=try await service.request(.init(operation:"create"),caller:.session(me),scope:.ownSession)
+        let id=try XCTUnwrap(CanvasJSON.parse(Data(created.utf8))["canvasId"]?.text)
+        await service.coordinator(forTesting:id)?.waitForBoot()
+        let first=Task { try await service.request(.init(operation:"stream",canvasId:id,json:#"{"v":1,"stream":"s","seq":1,"data":""}"#),caller:.session(me),scope:.ownSession) }
+        try await waitUntil({ runtime?.gate != nil }, "first envelope reached the engine")
+        do { _=try await service.request(.init(operation:"stream",canvasId:id,json:#"{"v":1,"stream":"s","seq":2,"data":""}"#),caller:.session(me),scope:.ownSession); XCTFail("overlapping chunk accepted") }
+        catch let e as CanvasControlError { XCTAssertEqual(e.code,"engine_not_ready") }
+        XCTAssertEqual(runtime?.envelopes.count,1, "nothing is queued behind the running chunk")
+        runtime?.gate?.resume(); _=try await first.value
+    }
     final class OfflineChannel: CanvasDeliveryChannel {
         func destination(sessionId: String) async -> CanvasDeliveryDestination { .init(generation: "g", availability: .offline) }
         func deliver(_ descriptor: CanvasDeliveryDescriptor, receiverId: String, context: Data) async throws -> CanvasDeliveryOutcome { .unavailable }
