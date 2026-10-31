@@ -156,7 +156,7 @@ export class CanvasEngine {
     return this.serialize(async () => {
       const checkpoint = this.checkpointIndex.get(id);
       if (!checkpoint) fail('checkpoint_missing', `no checkpoint named ${id}`);
-      return buildCheckpointExport(checkpoint, hash => this.host.getBlob(this.canvasId, hash));
+      return buildCheckpointExport(checkpoint, hash => this.host.getBlob(this.canvasId, hash), this.canvasId);
     });
   }
   private projection() { return projectHistory(this.options.initial, this.current.events, this.checkpointIndex); }
@@ -311,6 +311,7 @@ export class CanvasEngine {
       }
       if (command.kind === 'checkpoint.create') {
         if (command.expectedRevision !== state.revision) fail('stale', 'checkpoint authored revision changed');
+        if (command.expectedBranchId !== undefined && command.expectedBranchId !== state.branchId) fail('branch', 'checkpoint branch differs from the branch the caller is looking at');
         if (this.checkpointIndex.has(command.checkpointId)) fail('identity', 'checkpoint ID already exists');
         this.options.preflight?.(state);
         if (command.parentCheckpointId) {

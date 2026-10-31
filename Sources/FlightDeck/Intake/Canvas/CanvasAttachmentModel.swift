@@ -75,6 +75,8 @@ enum CanvasAttachmentPolicy {
     private var document: CanvasJSON?
     private var head: (revision: String, branch: String)?
     private var editing = false
+    private var working: URL?
+    private var previewCount = 0
 
     init(artifact: CanvasArtifact, mode: CanvasAttachmentMode, nextCheckpointID: String, engine: CanvasAttachmentEngine, onSave: @escaping (CanvasArtifact) -> Void) {
         self.artifact = artifact; self.mode = mode; self.nextCheckpointID = nextCheckpointID; self.engine = engine; self.onSave = onSave
@@ -147,29 +149,47 @@ enum CanvasAttachmentPolicy {
         let ack = try parse(try await send(command.json))
         if let revision = ack["revision"]?.text, let branch = ack["branchId"]?.text { self.head = (revision, branch) }
     }
-    /// The current state of one page, as the same static markup an export holds, for the edit preview. It never writes a checkpoint.
+    /// The current state of one page, as the same static markup an export holds, for the edit preview. It never writes a checkpoint, and it
+    /// never writes into the shared immutable export: each preview is a new file with its own URL in this attachment's own working folder,
+    /// beside a copy of the pinned stylesheet, so the web view always loads the latest and the export stays byte-for-byte what it was.
     func refreshEditPreview(screen: String, viewport: String) async throws {
         guard editing, let folder else { throw Self.refuse("mode_refused", "Begin the edit first.") }
         let reply = try parse(try await send(CanvasJSON.object([("kind", .string("render.static")), ("screen", .string(screen)), ("viewport", .string(viewport))]).json))
         guard let html = reply["html"]?.text, html.utf8.count <= CanvasCheckpointExportPlan.maxHTMLBytes else { throw Self.refuse("unknown_page", "No preview for \(screen)@\(viewport).") }
-        let name = "edit-\(screen)@\(viewport).html"
-        try CanvasConfinedFolder(folder.path).place(name, Data(html.utf8))
-        pageURL = folder.appendingPathComponent(name)
+        let work = try workingFolder(beside: folder)
+        previewCount += 1
+        let name = "edit-\(screen)@\(viewport)-\(previewCount).html"
+        try CanvasConfinedFolder(work.path).place(name, Data(html.utf8))
+        if let old = pageURL, old.deletingLastPathComponent().standardizedFileURL == work.standardizedFileURL { try? FileManager.default.removeItem(at: old) }
+        pageURL = work.appendingPathComponent(name)
     }
-    /// Creates `nextCheckpointID` and reports the new artifact. Saving twice is safe: an existing checkpoint of that ID is reused.
+    private func workingFolder(beside export: URL) throws -> URL {
+        if let working { return working }
+        let work = export.deletingLastPathComponent().appendingPathComponent("work-" + UUID().uuidString.lowercased(), isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let assets = export.appendingPathComponent("assets")
+        if FileManager.default.fileExists(atPath: assets.path) { try FileManager.default.copyItem(at: assets, to: work.appendingPathComponent("assets")) }
+        working = work
+        return work
+    }
+    deinit { if let working { try? FileManager.default.removeItem(at: working) } }
+    /// Creates `nextCheckpointID` from exactly the revision and branch the user is looking at (the last acknowledged edit), and reports
+    /// the new artifact. The engine owns every decision: it refuses a moved head (`stale`), another branch (`branch`) and an existing
+    /// checkpoint ID made by anything else (`identity`), and it answers a repeat of this same save with the original. The event ID is
+    /// derived from that identity, so a retry after a lost acknowledgment is the same command and a different edit is a different one.
     @discardableResult
     func save() async throws -> CanvasArtifact {
-        guard mode == .edit, editing else { throw Self.refuse("mode_refused", "Nothing is being edited.") }
+        guard mode == .edit, editing, let head else { throw Self.refuse("mode_refused", "Nothing is being edited.") }
         guard nextCheckpointID == CanvasArtifact.checkpointID(visualID: artifact.visualID, revision: artifact.revision + 1) else { throw Self.refuse("artifact_invalid", "nextCheckpointID is not the next revision of this visual.") }
-        var list = try parse(try await send(#"{"kind":"checkpoint.list"}"#))
-        if list["checkpoints"]?.list?.contains(where: { $0["id"]?.text == nextCheckpointID }) != true {
-            guard let revision = list["revision"]?.text else { throw Self.refuse("engine_not_ready", "The engine did not report its head.") }
-            let command = CanvasJSON.object([("kind", .string("checkpoint.create")), ("eventId", .string("save-" + nextCheckpointID)), ("actorId", .string("you")), ("checkpointId", .string(nextCheckpointID)),
-                ("scopeId", .string("root")), ("expectedRevision", .string(revision)), ("label", .string(nextCheckpointID)), ("parentCheckpointId", .null), ("capture", .null)])
-            try await send(command.json)
-            list = try parse(try await send(#"{"kind":"checkpoint.list"}"#))
+        let identity = CanvasBlobStore.hash(Data("\(head.branch)|\(head.revision)".utf8)).prefix(16)
+        let eventId = "save-\(nextCheckpointID)-\(identity)"
+        try await send(CanvasJSON.object([("kind", .string("checkpoint.create")), ("eventId", .string(eventId)), ("actorId", .string("you")), ("checkpointId", .string(nextCheckpointID)),
+            ("scopeId", .string("root")), ("expectedRevision", .string(head.revision)), ("expectedBranchId", .string(head.branch)), ("label", .string(nextCheckpointID)), ("parentCheckpointId", .null), ("capture", .null)]).json)
+        let list = try parse(try await send(#"{"kind":"checkpoint.list"}"#))
+        // Belt and braces: what was retained under that ID is the displayed edit, or this is not a save of it.
+        guard let entry = list["checkpoints"]?.list?.first(where: { $0["id"]?.text == nextCheckpointID }), entry["revision"]?.text == head.revision, let branch = entry["branchId"]?.text, branch == head.branch else {
+            throw Self.refuse("identity", "The checkpoint retained as \(nextCheckpointID) is not the edit that was displayed.")
         }
-        guard let entry = list["checkpoints"]?.list?.first(where: { $0["id"]?.text == nextCheckpointID }), let branch = entry["branchId"]?.text else { throw Self.refuse("checkpoint_missing", "The new checkpoint was not retained.") }
         let saved = CanvasArtifact(canvasID: artifact.canvasID, documentID: artifact.documentID, branchID: branch, checkpointID: nextCheckpointID,
             screens: entry["screens"]?.list?.compactMap { $0["id"]?.text } ?? artifact.screens, viewports: entry["viewports"]?.list?.compactMap { $0["id"]?.text } ?? artifact.viewports,
             createdBy: "you", intakeID: artifact.intakeID, visualID: artifact.visualID, revision: artifact.revision + 1)

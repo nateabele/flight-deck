@@ -2,8 +2,8 @@ import XCTest
 import FleetKit
 @testable import FlightDeck
 
-// Task 10: a canvas an intake owns. Runner tokens here are FIXTURES: Planning v2 (P1) makes the real ones, and nothing
-// below shows that P1's tokens reach the socket, only that a token the app registers verifies as `.intakeRunner`.
+// Task 10: a canvas an intake owns. Runner tokens are stateless HMACs (`ControlEnvironment.intakeRunnerToken`), minted here by
+// the tests the way Planning v2's runner launch will mint them; these tests show the socket verifies and scopes them, not that P1 mints them.
 @MainActor
 final class CanvasIntakeOwnerTests: XCTestCase {
     final class Runtime: CanvasEngineRuntime {
@@ -102,21 +102,35 @@ final class CanvasIntakeOwnerTests: XCTestCase {
     }
 
     // MARK: runner tokens and scope
-    func testRunnerTokensVerifyAsIntakeRunnersAndNothingElseDoes() {
-        let tokens = IntakeRunnerTokens(), secret = Data(repeating: 7, count: 32)
-        let good = "runner-token-for-intake-one"
-        XCTAssertTrue(tokens.register(good, for: intake))
-        for weak in ["short", String(repeating: "a", count: 300), "has space in it 12345678", "contains#codex-thread=x12345"] { XCTAssertFalse(tokens.register(weak, for: intake), weak) }
-        XCTAssertEqual(ControlScope.caller(token: good, secret: secret, runnerTokens: tokens), .intakeRunner(intake))
-        XCTAssertEqual(ControlScope.caller(token: nil, secret: secret, runnerTokens: tokens), .human)
-        XCTAssertEqual(ControlScope.caller(token: "forged-token-never-registered", secret: secret, runnerTokens: tokens), .invalid)
-        XCTAssertEqual(ControlScope.caller(token: good, secret: secret), .invalid, "with no registry a runner token resolves to nothing")
+    func testRunnerTokensAreStatelessHMACsOfTheIntakeAndTheControlSecret() {
+        let secret = Data(repeating: 7, count: 32), other = Data(repeating: 8, count: 32)
+        let token = ControlEnvironment.intakeRunnerToken(for: intake, secret: secret)
+        XCTAssertTrue(token.hasPrefix("intake-runner:" + intake.uuidString + "."), token)
+        XCTAssertEqual(token.split(separator: ".").count, 2)
+        XCTAssertEqual(ControlEnvironment.intakeRunner(forToken: token, secret: secret), intake)
+        XCTAssertEqual(ControlScope.caller(token: token, secret: secret), .intakeRunner(intake))
+        XCTAssertEqual(ControlEnvironment.intakeRunnerToken(for: intake, secret: secret), token, "deterministic: nothing is stored")
+        // Intake A's token is not intake B's: it names A, and changing the name breaks the MAC.
+        let mac = String(token.split(separator: ".")[1])
+        XCTAssertEqual(ControlScope.caller(token: token, secret: secret), .intakeRunner(intake)); XCTAssertNotEqual(ControlScope.caller(token: token, secret: secret), .intakeRunner(otherIntake))
+        XCTAssertNil(ControlEnvironment.intakeRunner(forToken: "intake-runner:\(otherIntake.uuidString).\(mac)", secret: secret), "A's MAC under B's name")
+        XCTAssertNotEqual(ControlEnvironment.intakeRunnerToken(for: otherIntake, secret: secret), token)
+        // A different secret verifies nothing, either way round.
+        XCTAssertNil(ControlEnvironment.intakeRunner(forToken: token, secret: other)); XCTAssertEqual(ControlScope.caller(token: token, secret: other), .invalid)
+        XCTAssertNil(ControlEnvironment.intakeRunner(forToken: ControlEnvironment.intakeRunnerToken(for: intake, secret: other), secret: secret))
+        // A tab token is not a runner, and a runner token is not a tab.
         let tabToken = ControlEnvironment.token(for: tab, secret: secret)
-        XCTAssertEqual(ControlScope.caller(token: tabToken, secret: secret, runnerTokens: tokens), .session(tab), "a tab token still verifies as a tab")
-        tokens.revoke(good)
-        XCTAssertEqual(ControlScope.caller(token: good, secret: secret, runnerTokens: tokens), .invalid)
-        tokens.register(good, for: intake); tokens.revoke(intake: intake)
-        XCTAssertEqual(ControlScope.caller(token: good, secret: secret, runnerTokens: tokens), .invalid)
+        XCTAssertNil(ControlEnvironment.intakeRunner(forToken: tabToken, secret: secret)); XCTAssertEqual(ControlScope.caller(token: tabToken, secret: secret), .session(tab))
+        XCTAssertNil(ControlEnvironment.session(forToken: token, secret: secret)); XCTAssertNotEqual(ControlScope.caller(token: token, secret: secret), .session(intake))
+        // A tab token with the runner prefix, a bare intake UUID MAC'd as a tab, and a tab UUID dressed as an intake are all refused.
+        XCTAssertNil(ControlEnvironment.intakeRunner(forToken: "intake-runner:" + tabToken, secret: secret))
+        XCTAssertNil(ControlEnvironment.intakeRunner(forToken: "intake-runner:\(tab.uuidString).\(String(tabToken.split(separator: ".")[1]))", secret: secret))
+        // Malformed shapes.
+        for bad in ["", "intake-runner:", "intake-runner:.", "intake-runner:" + intake.uuidString, "intake-runner:" + intake.uuidString + ".", token + ".extra", token + "0", String(token.dropLast()),
+                    "intake-runner:" + intake.uuidString.lowercased() + "." + mac, "Intake-Runner:" + intake.uuidString + "." + mac, " " + token, "intake-runner:not-a-uuid.\(mac)"] {
+            XCTAssertNil(ControlEnvironment.intakeRunner(forToken: bad, secret: secret), bad); XCTAssertEqual(ControlScope.caller(token: bad, secret: secret), .invalid, bad)
+        }
+        XCTAssertEqual(ControlScope.caller(token: nil, secret: secret), .human)
     }
     func testScopePolicyForRunners() {
         let write = FleetRequest.canvas(.init(operation: "apply", canvasId: "c", json: "{}")), read = FleetRequest.canvas(.init(operation: "status", canvasId: "c"))
@@ -162,15 +176,22 @@ final class CanvasIntakeOwnerTests: XCTestCase {
     }
 
     // MARK: export and snapshot through the control
-    static let plan = #"{"checkpointId":"pairing-r1","treeHash":"\#(String(repeating: "a", count: 64))","entry":"home@phone.html","html":[{"path":"home@phone.html","html":"<p>home</p>"},{"path":"settings@phone.html","html":"<p>settings</p>"}],"assets":[],"checkpointJson":"{\"format\":\"flightdeck-checkpoint-export\",\"checkpointId\":\"pairing-r1\",\"screens\":[{\"id\":\"home\",\"label\":\"Home\"},{\"id\":\"settings\",\"label\":\"Settings\"}],\"viewports\":[{\"id\":\"phone\",\"profile\":\"p\",\"width\":390,\"height\":844}],\"defaultScreen\":\"home\",\"defaultViewport\":\"phone\",\"pages\":{\"home@phone\":\"home@phone.html\",\"settings@phone\":\"settings@phone.html\"},\"entry\":\"home@phone.html\",\"hashes\":{\"treeHash\":\"\#(String(repeating: "a", count: 64))\",\"files\":{}}}"}"#
+    static func plan(canvas: String) -> String {
+        let tree = String(repeating: "a", count: 64)
+        let manifest = #"{"format":"flightdeck-checkpoint-export","canvasId":"\#(canvas)","documentId":"doc-1","checkpointId":"pairing-r1","screens":[{"id":"home","label":"Home"},{"id":"settings","label":"Settings"}],"viewports":[{"id":"phone","profile":"p","width":390,"height":844}],"defaultScreen":"home","defaultViewport":"phone","pages":{"home@phone":"home@phone.html","settings@phone":"settings@phone.html"},"entry":"home@phone.html","hashes":{"treeHash":"\#(tree)","files":{}}}"#
+        return #"{"checkpointId":"pairing-r1","treeHash":"\#(tree)","entry":"home@phone.html","html":[{"path":"home@phone.html","html":"<p>home</p>"},{"path":"settings@phone.html","html":"<p>settings</p>"}],"assets":[],"checkpointJson":\#(CanvasJSON.string(manifest).json)}"#
+    }
+    /// The engine of a canvas answers `checkpoint.export` for the checkpoint it was asked about, naming itself.
+    func serve(_ service: CanvasControl, canvas: String, plan: ((String, String) -> String)? = nil) {
+        runtimes.last?.handler = { command in
+            let asked = (try? CanvasJSON.parse(Data(command.utf8)))?["checkpointId"]?.text ?? "pairing-r1"
+            return (plan?(canvas, asked) ?? Self.plan(canvas: canvas)).replacingOccurrences(of: "pairing-r1", with: asked)
+        }
+    }
     func exportRequest(_ id: String, out: URL, checkpoint: String = "pairing-r1") -> WireCanvasRequest { .init(operation: "export-checkpoint", canvasId: id, checkpointId: checkpoint, out: out.path) }
     func testExportCheckpointWritesOnlyThePlanInsideOutAndAnswersEntryFilesCheckpointAndTree() async throws {
-        // The engine answers for the checkpoint it was asked about.
-        let service = makeService(configure: { $0.handler = { command in
-            let asked = (try? CanvasJSON.parse(Data(command.utf8)))?["checkpointId"]?.text ?? "pairing-r1"
-            return Self.plan.replacingOccurrences(of: "pairing-r1", with: asked)
-        } })
-        let id = try await canvasID(service)
+        let service = makeService()
+        let id = try await canvasID(service); serve(service, canvas: id)   // the engine answers for the checkpoint it was asked about
         try await service.coordinator(forTesting: id)?.waitForBoot()
         let out = root.appendingPathComponent("export")
         let reply = try CanvasJSON.parse(Data(try await service.request(exportRequest(id, out: out), caller: .intakeRunner(intake), scope: .ownSession).utf8))
@@ -185,10 +206,25 @@ final class CanvasIntakeOwnerTests: XCTestCase {
         await ok("") { try await service.appRequest(exportRequest(id, out: out)) }
         await refused("out_unavailable") { try await service.appRequest(self.exportRequest(id, out: out, checkpoint: "pairing-r2")) }
     }
+    func testF3TwoIntakesCanvasesWithTheSameCheckpointIDCannotOverwriteEachOthersExport() async throws {
+        let service = makeService()
+        let a = try await canvasID(service); serve(service, canvas: a)
+        let out = root.appendingPathComponent("shared")
+        try await service.coordinator(forTesting: a)?.waitForBoot()
+        await ok("A exports") { try await service.appRequest(self.exportRequest(a, out: out)) }
+        let bCanvas = try await canvasID(service, visual: "settings")
+        runtimes.last?.handler = { command in
+            let asked = (try? CanvasJSON.parse(Data(command.utf8)))?["checkpointId"]?.text ?? "pairing-r1"
+            return Self.plan(canvas: bCanvas).replacingOccurrences(of: "<p>home</p>", with: "<p>B's home</p>").replacingOccurrences(of: "pairing-r1", with: asked)
+        }
+        try await service.coordinator(forTesting: bCanvas)?.waitForBoot()
+        await refused("out_unavailable") { try await service.appRequest(self.exportRequest(bCanvas, out: out)) }
+        XCTAssertEqual(try String(contentsOf: out.appendingPathComponent("home@phone.html")), "<p>home</p>", "A's export is untouched")
+    }
     func testExportRefusalsFromTheEngineReachTheCaller() async throws {
         for code in ["version_missing", "checkpoint_missing", "export_too_large", "render_refused"] {
-            let service = makeService(configure: { $0.handler = { _ in throw CanvasControlError(code: code, message: "engine said \(code)") } })
-            let id = try await canvasID(service)
+            let service = makeService()
+            let id = try await canvasID(service); runtimes.last?.handler = { _ in throw CanvasControlError(code: code, message: "engine said \(code)") }
             try await service.coordinator(forTesting: id)?.waitForBoot()
             let out = root.appendingPathComponent("o-" + code)
             await refused(code) { try await service.appRequest(self.exportRequest(id, out: out)) }
@@ -196,8 +232,8 @@ final class CanvasIntakeOwnerTests: XCTestCase {
         }
     }
     func testEngineNotReadyDuringReviewIsRefusedWithNothingQueued() async throws {
-        let service = makeService(configure: { $0.hold = true; $0.handler = { _ in Self.plan } })
-        let id = try await canvasID(service)
+        let service = makeService(configure: { $0.hold = true })
+        let id = try await canvasID(service); serve(service, canvas: id)
         let out = root.appendingPathComponent("early")
         await refused("engine_not_ready") { try await service.request(self.exportRequest(id, out: out), caller: .intakeRunner(self.intake), scope: .full) }
         await refused("engine_not_ready") { try await service.appRequest(.init(operation: "snapshot", canvasId: id, checkpointId: "pairing-r1", out: out.path)) }
@@ -216,9 +252,9 @@ final class CanvasIntakeOwnerTests: XCTestCase {
         }
     }
     func testSnapshotExportsOnceVerifiesTheFolderAndForwardsTheSelection() async throws {
-        let service = makeService(configure: { $0.handler = { _ in Self.plan } }), renderer = Renderer()
+        let service = makeService(), renderer = Renderer()
         service.snapshotRenderer = renderer
-        let id = try await canvasID(service)
+        let id = try await canvasID(service); serve(service, canvas: id)
         try await service.coordinator(forTesting: id)?.waitForBoot()
         let out = root.appendingPathComponent("shots")
         let request = WireCanvasRequest(operation: "snapshot", canvasId: id, checkpointId: "pairing-r1", out: out.path, screens: ["home"], viewports: ["phone"])
@@ -249,40 +285,71 @@ final class CanvasIntakeOwnerTests: XCTestCase {
         XCTAssertFalse(full.isReadOnly)
     }
 
-    // MARK: over the real local control socket (fixture tokens, see the class comment)
+    // MARK: over the real local control socket
+    private func fleet(secret: Data, canvas: CanvasControl) -> FleetService {
+        let service = FleetService(store: SessionStore(provider: StubProvider(), persistence: nil), preferences: PreferencesStore(persistence: nil), armer: PairingArmer(), controlSecret: secret)
+        service.canvas = canvas; service.scopeLevel = { .ownSession }
+        return service
+    }
+    private func ask(_ path: URL, token: String, _ request: WireCanvasRequest) async -> ServerFrame? {
+        let client = FleetClient(localCaller: token), done = expectation(description: "reply \(token.prefix(12))")
+        var reply: ServerFrame?
+        client.onReady = { _ = client.send(.canvas(request)) }
+        client.onFrame = { frame in switch frame { case .canvas, .err: reply = frame; done.fulfill(); default: break } }
+        client.connect(toLocal: path.path, lastSeq: 0)
+        await fulfillment(of: [done], timeout: 5); client.disconnect()
+        return reply
+    }
+    private func socketDirectory() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fd" + UUID().uuidString.prefix(8))
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
     func testARunnerTokenReachesItsCanvasOverTheLocalSocketAndNothingElseDoes() async throws {
-        let socketDir = FileManager.default.temporaryDirectory.appendingPathComponent("fd" + UUID().uuidString.prefix(8))
-        try FileManager.default.createDirectory(at: socketDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: socketDir) }
-        let store = SessionStore(provider: StubProvider(), persistence: nil), harness = FleetTestHarness(store: store)
-        defer { harness.service.stop() }
-        harness.service.canvas = makeService(); harness.service.scopeLevel = { .ownSession }
-        let runnerToken = "runner-token-fixture-intake-one"
-        XCTAssertTrue(harness.service.intakeRunnerTokens.register(runnerToken, for: intake))
-        let path = socketDir.appendingPathComponent("control.sock")
-        try await harness.service.startLocal(at: path)
-        func ask(_ token: String, _ request: WireCanvasRequest) async -> ServerFrame? {
-            let client = FleetClient(localCaller: token), done = expectation(description: "reply \(token.prefix(6))")
-            var reply: ServerFrame?
-            client.onReady = { _ = client.send(.canvas(request)) }
-            client.onFrame = { frame in switch frame { case .canvas, .err: reply = frame; done.fulfill(); default: break } }
-            client.connect(toLocal: path.path, lastSeq: 0)
-            await fulfillment(of: [done], timeout: 5); client.disconnect()
-            return reply
-        }
+        let secret = Data(repeating: 3, count: 32), service = fleet(secret: secret, canvas: makeService())
+        defer { service.stop() }
+        let path = try socketDirectory().appendingPathComponent("control.sock")
+        try await service.startLocal(at: path)
+        let runner = ControlEnvironment.intakeRunnerToken(for: intake, secret: secret)
         let create = WireCanvasRequest(operation: "create", intake: intake, visual: "pairing")
-        guard case .canvas(_, let json)? = await ask(runnerToken, create), let id = try CanvasJSON.parse(Data(json.utf8))["canvasId"]?.text else { return XCTFail("the intake's runner could not make its canvas") }
-        guard case .canvas(_, let again)? = await ask(runnerToken, create) else { return XCTFail("repeat") }
+        guard case .canvas(_, let json)? = await ask(path, token: runner, create), let id = try CanvasJSON.parse(Data(json.utf8))["canvasId"]?.text else { return XCTFail("the intake's runner could not make its canvas") }
+        guard case .canvas(_, let again)? = await ask(path, token: runner, create) else { return XCTFail("repeat") }
         XCTAssertEqual(try CanvasJSON.parse(Data(again.utf8))["canvasId"]?.text, id)
-        let tabToken = ControlEnvironment.token(for: tab, secret: harness.service.controlSecret)
-        for token in [tabToken, "forged-and-never-registered-token"] {
-            for request in [create, WireCanvasRequest(operation: "status", canvasId: id), WireCanvasRequest(operation: "read", canvasId: id)] {
-                guard case .err(_, let code, _)? = await ask(token, request) else { return XCTFail("a stranger reached the intake canvas: \(request.operation)") }
-                XCTAssertEqual(code, "out_of_scope")
+        let strangers = [ControlEnvironment.token(for: tab, secret: secret), ControlEnvironment.intakeRunnerToken(for: otherIntake, secret: secret),
+                         ControlEnvironment.intakeRunnerToken(for: intake, secret: Data(repeating: 4, count: 32)), "forged-and-never-minted-token"]
+        for token in strangers {
+            for request in [WireCanvasRequest(operation: "status", canvasId: id), WireCanvasRequest(operation: "read", canvasId: id), WireCanvasRequest(operation: "apply", canvasId: id, json: "{}")] {
+                guard case .err(_, let code, _)? = await ask(path, token: token, request) else { return XCTFail("a stranger reached the intake canvas: \(request.operation)") }
+                XCTAssertEqual(code, "out_of_scope", "\(token.prefix(16)) \(request.operation)")
             }
         }
-        harness.service.intakeRunnerTokens.revoke(runnerToken)
-        guard case .err(_, let revoked, _)? = await ask(runnerToken, WireCanvasRequest(operation: "status", canvasId: id)) else { return XCTFail("a revoked token still worked") }
-        XCTAssertEqual(revoked, "out_of_scope")
+    }
+    func testARunnerTokenStillAuthenticatesAfterTheWholeServiceIsRebuiltFromTheSameDefaultsDomain() async throws {
+        let suite = "CanvasIntakeOwnerTests." + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // The first app run mints the secret and hands a runner its token.
+        let first = fleet(secret: ControlEnvironment.secret(defaults), canvas: makeService())
+        let token = ControlEnvironment.intakeRunnerToken(for: intake, secret: first.controlSecret)
+        let tabToken = ControlEnvironment.token(for: tab, secret: first.controlSecret)
+        let before = try socketDirectory().appendingPathComponent("control.sock")
+        try await first.startLocal(at: before)
+        guard case .canvas(_, let json)? = await ask(before, token: token, WireCanvasRequest(operation: "create", intake: intake, visual: "pairing")),
+              let id = try CanvasJSON.parse(Data(json.utf8))["canvasId"]?.text else { return XCTFail("first run") }
+        first.stop()
+        // The app restarts: a new FleetService and a new CanvasControl over the same state, secret read back from the same defaults domain.
+        let second = fleet(secret: ControlEnvironment.secret(defaults), canvas: makeService())
+        defer { second.stop() }
+        XCTAssertEqual(second.controlSecret, ControlEnvironment.secret(defaults)); XCTAssertEqual(second.controlSecret, first.controlSecret, "the secret persisted")
+        let after = try socketDirectory().appendingPathComponent("control.sock")
+        try await second.startLocal(at: after)
+        guard case .canvas(_, let status)? = await ask(after, token: token, WireCanvasRequest(operation: "status", canvasId: id)) else { return XCTFail("the surviving runner lost its identity across the restart") }
+        XCTAssertEqual(try CanvasJSON.parse(Data(status.utf8))["owner"]?["intakeId"]?.text, intake.uuidString)
+        guard case .canvas(_, let repeated)? = await ask(after, token: token, WireCanvasRequest(operation: "create", intake: intake, visual: "pairing")) else { return XCTFail("create after restart") }
+        XCTAssertEqual(try CanvasJSON.parse(Data(repeated.utf8))["canvasId"]?.text, id, "the same canvas")
+        for stranger in [ControlEnvironment.intakeRunnerToken(for: otherIntake, secret: second.controlSecret), tabToken, ControlEnvironment.intakeRunnerToken(for: intake, secret: Data(repeating: 9, count: 32))] {
+            guard case .err(_, let code, _)? = await ask(after, token: stranger, WireCanvasRequest(operation: "status", canvasId: id)) else { return XCTFail("a stranger reached it after the restart") }
+            XCTAssertEqual(code, "out_of_scope")
+        }
     }
 }

@@ -17,21 +17,25 @@ struct CanvasCheckpointExportPlan {
     let pages: [Page]
     let assets: [Asset]
     let checkpointJSON: String
+    /// Who and what this export is: the canvas it was asked of, its document and checkpoint, and its tree, read from the manifest it
+    /// carries. Only another export with all four equal may replace this one in a non-empty folder.
+    let identity: CanvasExportManifest.Identity
     /// Every relative path this plan writes, sorted, `checkpoint.json` included.
     var files: [String] { (pages.map(\.path) + assets.map(\.path) + [Self.manifestName]).sorted() }
 
     /// A relative path that is only ever a plain name or two plain folders and a name: letters, digits and . _ - @,
-    /// no leading dot, no empty or `..` part.
+    /// no leading dot, no empty or `..` part. A part may be up to 200 bytes: the longest declared pair (64-byte screen and viewport)
+    /// makes a 142-byte snapshot name.
     static func isSafe(_ path: String) -> Bool {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard path.utf8.count <= 200, (1...3).contains(parts.count) else { return false }
+        guard path.utf8.count <= 300, (1...3).contains(parts.count) else { return false }
         return parts.allSatisfy { part in
-            !part.isEmpty && part.utf8.count <= 130 && !part.hasPrefix(".") && part.utf8.allSatisfy { b in
+            !part.isEmpty && part.utf8.count <= 200 && !part.hasPrefix(".") && part.utf8.allSatisfy { b in
                 (48...57).contains(b) || (65...90).contains(b) || (97...122).contains(b) || [46, 45, 95, 64].contains(b)
             }
         }
     }
-    init(reply: String) throws {
+    init(reply: String, canvas: String) throws {
         func refuse(_ why: String) -> CanvasControlError { CanvasControlError(code: "export_invalid", message: "The engine's export plan was refused: \(why).") }
         let value = try CanvasJSON.parse(Data(reply.utf8), maxBytes: Self.maxHTMLBytes + Self.maxManifestBytes + 1024 * 1024)
         guard let id = value["checkpointId"]?.text, let tree = value["treeHash"]?.text, CanvasBlobStore.validHash(tree), let entry = value["entry"]?.text,
@@ -52,9 +56,14 @@ struct CanvasCheckpointExportPlan {
             return Asset(path: path, blobHash: hash, byteLength: Int(length))
         }
         guard assetTotal <= Self.maxAssetBytes else { throw refuse("asset bytes") }
-        let names = pages.map(\.path) + self.assets.map(\.path)
-        guard Set(names).count == names.count, pages.contains(where: { $0.path == entry }) else { throw refuse("duplicate name or entry") }
-        checkpointId = id; treeHash = tree; self.entry = entry; checkpointJSON = manifest
+        // Names must stay unique on a case-insensitive disk too, and all of this is decided before the first byte is written.
+        let names = (pages.map(\.path) + self.assets.map(\.path) + [Self.manifestName]).map { $0.lowercased() }
+        guard Set(names).count == names.count, pages.contains(where: { $0.path == entry }) else { throw refuse("duplicate name (ignoring case) or entry") }
+        // The manifest names its own identity. Swift checks it against the envelope and the canvas it asked; it never reads the document.
+        guard let identity = try? CanvasExportManifest.identity(of: manifest), identity.canvasId == canvas, !identity.documentId.isEmpty, identity.checkpointId == id, identity.treeHash == tree else {
+            throw refuse("the manifest does not name this canvas, checkpoint and tree")
+        }
+        checkpointId = id; treeHash = tree; self.entry = entry; checkpointJSON = manifest; self.identity = identity
     }
 }
 
@@ -63,7 +72,10 @@ struct CanvasExportManifest: Codable {
     struct Screen: Codable, Equatable { let id: String; let label: String }
     struct Viewport: Codable, Equatable { let id: String; let profile: String; let width: Int; let height: Int }
     struct Hashes: Codable { let treeHash: String; let files: [String: String] }
+    struct Identity: Equatable { let canvasId: String; let documentId: String; let checkpointId: String; let treeHash: String }
     let format: String
+    let canvasId: String
+    let documentId: String
     let checkpointId: String
     let screens: [Screen]
     let viewports: [Viewport]
@@ -79,6 +91,14 @@ struct CanvasExportManifest: Codable {
         let manifest = try JSONDecoder().decode(CanvasExportManifest.self, from: data)
         guard manifest.format == Self.format else { throw CanvasStorageError.invalid("not a checkpoint export") }
         return manifest
+    }
+    var identity: Identity { Identity(canvasId: canvasId, documentId: documentId, checkpointId: checkpointId, treeHash: hashes.treeHash) }
+    static func identity(of json: String) throws -> Identity {
+        let data = Data(json.utf8)
+        guard data.count <= CanvasCheckpointExportPlan.maxManifestBytes else { throw CanvasStorageError.invalid("export manifest size") }
+        let manifest = try JSONDecoder().decode(CanvasExportManifest.self, from: data)
+        guard manifest.format == Self.format else { throw CanvasStorageError.invalid("not a checkpoint export") }
+        return manifest.identity
     }
     /// The page file of a screen at a viewport, only if the export lists it.
     func page(screen: String, viewport: String) -> String? { pages["\(screen)@\(viewport)"] }
@@ -139,8 +159,8 @@ enum CanvasExportWriter {
         let existed = fm.fileExists(atPath: url.path), wasEmpty = !existed || ((try? fm.contentsOfDirectory(atPath: url.path)) ?? ["?"]).isEmpty
         // Only an earlier export of this very checkpoint is replaced; anything else already in the folder is someone's.
         let folder = try CanvasConfinedFolder(out) { _ in
-            guard let previous = try? CanvasExportManifest.read(url), previous.checkpointId == plan.checkpointId else {
-                throw CanvasConfinedFolder.refuse("--out is not empty and is not an earlier export of this checkpoint; nothing was written.")
+            guard let previous = try? CanvasExportManifest.read(url), previous.identity == plan.identity else {
+                throw CanvasConfinedFolder.refuse("--out is not empty and is not an earlier export of this same canvas, document, checkpoint and tree; nothing was written.")
             }
         }
         do {
@@ -166,8 +186,8 @@ struct CanvasExportCache {
     func folder(canvasId: String, checkpointId: String) -> URL {
         root.appendingPathComponent(canvasId, isDirectory: true).appendingPathComponent(String(CanvasBlobStore.hash(Data(checkpointId.utf8)).prefix(24)), isDirectory: true)
     }
-    func verified(_ folder: URL, checkpointId: String) -> CanvasExportManifest? {
-        guard let manifest = try? CanvasExportManifest.read(folder), manifest.checkpointId == checkpointId else { return nil }
+    func verified(_ folder: URL, checkpointId: String, canvasId: String? = nil) -> CanvasExportManifest? {
+        guard let manifest = try? CanvasExportManifest.read(folder), manifest.checkpointId == checkpointId, canvasId == nil || manifest.canvasId == canvasId else { return nil }
         for (path, hash) in manifest.hashes.files {
             guard CanvasCheckpointExportPlan.isSafe(path), let bytes = try? Data(contentsOf: folder.appendingPathComponent(path)), CanvasBlobStore.hash(bytes) == hash else { return nil }
         }

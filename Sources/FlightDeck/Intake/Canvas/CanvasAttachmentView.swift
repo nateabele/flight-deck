@@ -90,51 +90,29 @@ private struct CanvasAttachmentBody: View {
     }
 }
 
-/// Loads one exported page from its folder. Edit and annotate also get a native click handler in an isolated content
-/// world (the page cannot see it) that reports which element was clicked; read-only mode runs no script at all.
+/// Loads one page from its folder. The picker is configured from the CURRENT mode on every update, not only when the view is made.
 private struct CanvasAttachmentWebView: NSViewRepresentable {
     let page: URL?
     let folder: URL?
     let interactive: Bool
     let onPick: (String, String) -> Void
 
-    static let pickScript = """
-    document.addEventListener('click', e => { const el = e.target.closest('[data-node-id]'); if (!el) return; e.preventDefault();
-      window.webkit.messageHandlers.fdPick.postMessage(JSON.stringify({ nodeId: el.dataset.nodeId, text: (el.textContent || '').slice(0, 200) })); }, true);
-    """
-    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+    func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        configuration.defaultWebpagePreferences.allowsContentJavaScript = interactive
-        if interactive {
-            configuration.userContentController.addUserScript(WKUserScript(source: Self.pickScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
-            configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "fdPick")
-        }
         let view = WKWebView(frame: .zero, configuration: configuration)
-        view.navigationDelegate = context.coordinator
+        view.navigationDelegate = context.coordinator.picker
         return view
     }
     func updateNSView(_ view: WKWebView, context: Context) {
-        context.coordinator.folder = folder?.standardizedFileURL
-        context.coordinator.onPick = onPick
-        guard let page, let folder, context.coordinator.loaded != page else { return }
-        context.coordinator.loaded = page
-        view.loadFileURL(page, allowingReadAccessTo: folder)
+        let coordinator = context.coordinator
+        coordinator.picker.folder = folder?.standardizedFileURL
+        coordinator.picker.onPick = onPick
+        let changed = coordinator.picker.configure(view, interactive: interactive)
+        guard let page, let folder else { return }
+        if coordinator.loaded != page { coordinator.loaded = page; view.loadFileURL(page, allowingReadAccessTo: folder) }
+        else if changed { view.reload() }
     }
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-        var onPick: (String, String) -> Void
-        var folder: URL?
-        var loaded: URL?
-        init(onPick: @escaping (String, String) -> Void) { self.onPick = onPick }
-        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let body = message.body as? String, let value = try? CanvasJSON.parse(Data(body.utf8), maxBytes: 4096), let id = value["nodeId"]?.text else { return }
-            onPick(id, value["text"]?.text ?? "")
-        }
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            let url = action.request.url
-            let inside = url.map { u in folder.map { u.isFileURL && u.standardizedFileURL.path.hasPrefix($0.path + "/") } ?? false } ?? false
-            decisionHandler(inside || url?.absoluteString == "about:srcdoc" || url?.absoluteString == "about:blank" ? .allow : .cancel)
-        }
-    }
+    @MainActor final class Coordinator { let picker = CanvasAttachmentPicker(); var loaded: URL? }
 }

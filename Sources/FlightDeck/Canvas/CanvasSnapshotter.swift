@@ -69,6 +69,12 @@ struct CanvasSnapshotResult: Equatable {
         }
         var seen = Set<String>()
         result = result.filter { seen.insert("\($0.screen)@\($0.viewport)").inserted }
+        // Two pairs must never write one file: `a-b` at `c` and `a` at `b-c` are both `snapshot@a-b-c.png`, and so are names that differ only
+        // by case on a case-insensitive disk. The engine refuses such declarations; this refuses a selection of them before any page renders.
+        var names = Set<String>()
+        for pair in result where !names.insert("\(pair.screen)-\(pair.viewport)".lowercased()).inserted {
+            throw CanvasControlError(code: "name_collision", message: "More than one selected page would be written as snapshot@\(pair.screen)-\(pair.viewport).png; select fewer screens or viewports.")
+        }
         for pair in result where manifest.page(screen: pair.screen, viewport: pair.viewport) == nil {
             throw CanvasControlError(code: "unknown_page", message: "This checkpoint has no page \(pair.screen)@\(pair.viewport).")
         }
@@ -183,12 +189,20 @@ struct CanvasSnapshotResult: Equatable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finish(nil) }
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(error) }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish(error) }
-        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            let url = navigationAction.request.url
-            let inside = url.map { $0.isFileURL && $0.standardizedFileURL.path.hasPrefix(folder.path + "/") } ?? false
-            // A managed-HTML frame is `about:srcdoc`: markup in a sandbox with no script permission and no network.
-            guard inside || url?.absoluteString == "about:srcdoc" || url?.absoluteString == "about:blank" else { decisionHandler(.cancel); return }
-            decisionHandler(.allow)
+        private func allows(_ url: URL?) -> Bool {
+            if url?.absoluteString == "about:srcdoc" || url?.absoluteString == "about:blank" { return true }   // a managed-HTML frame: sandboxed, no script, no network
+            guard let url else { return false }
+            return url.isFileURL && url.standardizedFileURL.path.hasPrefix(folder.path + "/")
         }
+        // The Xcode 26 SDKs changed this requirement's closure type; the other spelling only "nearly matches" and is never called.
+        #if compiler(>=6.2)
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            decisionHandler(allows(navigationAction.request.url) ? .allow : .cancel)
+        }
+        #else
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            decisionHandler(allows(navigationAction.request.url) ? .allow : .cancel)
+        }
+        #endif
     }
 }

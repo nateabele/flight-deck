@@ -9,7 +9,7 @@ import { PROFILE_IDS, RENDERER_VERSION } from '../src/kit/catalog.ts';
 import { MemoryCanvasHost } from './fixtures/host.ts';
 import { captureCheckpoint, loadCheckpoint } from '../src/engine/checkpoints.ts';
 import { buildCheckpointExport } from '../src/engine/export.ts';
-import { compDocument, openPinned, openComp, declaration, rootProps, checkpoint, productionReader, phone, desktop } from './fixtures/comp.ts';
+import { retained as retainedKit, compDocument, openPinned, openComp, declaration, rootProps, checkpoint, productionReader, phone, desktop } from './fixtures/comp.ts';
 import type { Command, DocumentState } from '../src/engine/protocol.ts';
 
 const production = fileURLToPath(new URL('../production/', import.meta.url));
@@ -157,7 +157,7 @@ test('a checkpoint pinned to an older kit than this build draws is version_missi
   const prepared = captureCheckpoint(state, 'root', { id: 'old', label: 'old', parentCheckpointId: null, seq: 1, dependencies: { schemaVersion: 1, resources: [], actions: [], kit: manifest as never, nodeReferences: [] } });
   const blobs = new Map([...prepared.blobs.map(b => [b.hash, b.bytes] as const), ...resources.map(r => [r.blobHash, files.get(r.file)!] as const)]);
   const retained = await loadCheckpoint(prepared.checkpoint, async hash => blobs.get(hash)!);
-  await assert.rejects(buildCheckpointExport(retained, async hash => blobs.get(hash)!), (error: { code?: string; message?: string }) => error.code === 'version_missing' && /apple-kit-1\.2\.0/.test(error.message ?? ''));
+  await assert.rejects(buildCheckpointExport(retained, async hash => blobs.get(hash)!, 'canvas-a'), (error: { code?: string; message?: string }) => error.code === 'version_missing' && /apple-kit-1\.2\.0/.test(error.message ?? ''));
 });
 
 test('a document with no declaration exports one implicit page, root@default, and says so', async () => {
@@ -185,4 +185,45 @@ test('exporting through an engine that is not the owner of the bytes is refused 
   host.enabled = false;
   await assert.rejects(engine.exportCheckpoint('plain'), code('version_missing'));
   void CanvasEngine; void productionReader;
+});
+
+// ---- fix round: historical implementations, identity and names ----
+test('F4: a same-kit checkpoint pinned to another renderer is version_missing, never drawn with the current renderer', async () => {
+  const { hydrated, read } = await retainedKit({ renderer: 'canvas-renderer-2.5.1' });
+  await assert.rejects(buildCheckpointExport(hydrated, read, 'canvas-a'), (error: { code?: string; message?: string }) => error.code === 'version_missing' && /canvas-renderer-2\.5\.1/.test(error.message ?? ''));
+});
+test('F4: a pinned profile whose bytes are not the metrics this build draws with is version_missing', async () => {
+  const { hydrated, read } = await retainedKit({ tamperProfile: true });
+  await assert.rejects(buildCheckpointExport(hydrated, read, 'canvas-a'), (error: { code?: string; message?: string }) => error.code === 'version_missing' && /macOS-15-v2/.test(error.message ?? ''));
+});
+test('F4: the exact pinned implementation of this build still exports', async () => {
+  const { hydrated, read } = await retainedKit();
+  const out = await buildCheckpointExport(hydrated, read, 'canvas-a');
+  assert.equal(out.checkpointId, 'pinned');
+});
+test('F3: checkpoint.json carries the canvas, document and tree identity a replacement is checked against', async () => {
+  const { engine } = await declared();
+  const meta = JSON.parse((await engine.exportCheckpoint('comp-r1')).checkpointJson);
+  assert.equal(meta.canvasId, 'canvas-a'); assert.equal(meta.documentId, 'comp-doc'); assert.equal(meta.hashes.treeHash, engine.checkpoints[0].treeHash);
+});
+test('F7: ids that differ only by case would write one file on a case-insensitive disk, so the declaration is refused', async () => {
+  const { engine } = await openPinned();
+  await engine.submit({ eventId: 'dup', actorId: 'p', scopeId: 'root', branchId: 'main', baseRevision: engine.state.revision, transactionId: 'dup', operations: [{ op: 'insert', parentId: 'root', beforeId: null, node: { id: 'Home', type: 'VStack', props: {}, children: [] } }] });
+  await assert.rejects(engine.submit(rootProps(engine.state, declaration({ screens: [{ id: 'home', label: 'a' }, { id: 'Home', label: 'b' }] }))), code('screens'));
+  await assert.rejects(engine.submit(rootProps(engine.state, declaration({ viewports: [phone, { ...desktop, id: 'PHONE' }] }))), code('screens'));
+});
+test('F7: screens a and a-b with viewports c and b-c would both write snapshot@a-b-c.png, so the declaration is refused', async () => {
+  const { engine } = await openPinned();
+  for (const id of ['a', 'a-b']) await engine.submit({ eventId: `n-${id}`, actorId: 'p', scopeId: 'root', branchId: 'main', baseRevision: engine.state.revision, transactionId: `n-${id}`, operations: [{ op: 'insert', parentId: 'root', beforeId: null, node: { id, type: 'VStack', props: {}, children: [] } }] });
+  await assert.rejects(engine.submit(rootProps(engine.state, { screens: [{ id: 'a', label: 'a' }, { id: 'a-b', label: 'ab' }], viewports: [{ ...phone, id: 'c' }, { ...phone, id: 'b-c' }] })), (error: { code?: string; message?: string }) => error.code === 'screens' && /snapshot|collide/i.test(error.message ?? ''));
+});
+test('F7: maximum-length ids are accepted and every page name is exported unchanged', async () => {
+  const { engine } = await openPinned();
+  const screen = 's'.repeat(64), viewport = 'v'.repeat(64);
+  await engine.submit({ eventId: 'long', actorId: 'p', scopeId: 'root', branchId: 'main', baseRevision: engine.state.revision, transactionId: 'long', operations: [{ op: 'insert', parentId: 'root', beforeId: null, node: { id: screen, type: 'VStack', props: {}, children: [] } }] });
+  await engine.submit(rootProps(engine.state, { screens: [{ id: screen, label: 'long' }], viewports: [{ ...phone, id: viewport }] }));
+  await checkpoint(engine, 'long-r1');
+  const out = await engine.exportCheckpoint('long-r1');
+  assert.deepEqual(out.html.map(p => p.path), [`${screen}@${viewport}.html`]);
+  assert.equal(out.html[0].path.length, 134);
 });

@@ -691,11 +691,10 @@ Closing a tab never touches an intake's canvas or any canvas's history. The regi
 load with none), and an intake canvas is bound to the intake's UUID where a tab canvas is bound to the tab's.
 
 **Who may use it.** `ControlCaller.intakeRunner(UUID)` is the detached runner of one intake, proven by a token the app makes for it
-(`IntakeRunnerTokens`, opaque, at least 16 characters, never derived from an intake ID). An intake canvas accepts that intake's runner and callers inside the
+(stateless: `intake-runner:<UUID>.<hex HMAC-SHA256 of that prefix and UUID under the persisted control secret>`, `ControlEnvironment.intakeRunnerToken` and `intakeRunner(forToken:)`, nothing held in memory, so a runner that outlives the app still verifies after a restart; a tab token never verifies as a runner and a runner token never as a tab). An intake canvas accepts that intake's runner and callers inside the
 app (`CanvasControl.appRequest`, which crosses no socket) and refuses every other caller with `out_of_scope`: a tab's token, another intake's runner, a bare
 shell, an invalid token, at every scope level. A tab's canvas refuses runners. Under the read-only scope a runner's writes are refused like any agent's.
-**Token minting is Planning v2's P1 and is not in this branch**: nothing registers a token in a shipping build, and the tests register fixture tokens, so they show
-that a registered token verifies as `.intakeRunner`, not that P1's tokens reach the socket.
+**Minting the token into a runner's `FLIGHT_DECK_CALLER` is Planning v2's P1 and is not in this branch.** The verifier is: tests mint with the same functions and show a token verifies through a service rebuilt from the same defaults domain, is refused for another intake, another secret or as a tab, and reaches only its intake's canvas.
 
 **Screens and viewports.** Declared in the root's props (`screens`, `viewports`, `defaultScreen`, `defaultViewport`; see the skill's `commands.md`). The engine
 refuses a screen ID that names no node, an unsafe or duplicate ID, a nested screen, the root as a screen, a viewport outside 100-4096 x 100-8192 or past 32 screens and
@@ -740,5 +739,15 @@ checkpoint and no restore or history event, so it claims no ancestry; both steps
 **Provider and fallback.** `CanvasProvider.canvas(intake:visual:)` returns `.canvas` or `.legacy(reason)` (`rollout_off`, `canvas_disabled`, `app_absent`, `engine_not_ready`, `version_missing`, `refused`) and never
 fails the round. With the app socket absent the CLI exits 69 and says `open Flight Deck to make comps`.
 
-Versions: `apple-kit-1.3.0` and the profiles are unchanged; `canvas-renderer-2.5.4` and `canvas-engine-1+project-1.4.0` (the validation in the shared model changed the renderer bytes; the engine gained static pages,
+Versions: `apple-kit-1.3.0` and the profiles are unchanged; `canvas-renderer-2.5.5` and `canvas-engine-1+project-1.5.0` (the validation in the shared model changed the renderer bytes; the engine gained static pages,
 export, legacy import and the feedback checkpoint ID). Two ledger entries were appended and no earlier one changed.
+
+### Task 10 fix round
+
+- **Runner tokens are stateless** (above). **Save is the displayed edit:** `checkpoint.create` takes an optional `expectedBranchId`; the attachment pins it and `expectedRevision` to the last acknowledged edit and derives the event ID from that identity. The engine refuses a moved head (`stale`), another branch (`branch`) and an existing ID made by anything else (`identity`), and answers a repeat of the same save with the original. Swift only checks that the retained entry has the displayed revision and branch.
+- **Export identity:** `checkpoint.json` also carries `canvasId`; a non-empty `--out` is replaced only by an export whose canvas, document, checkpoint and tree all match, and Swift checks the manifest against the envelope and the canvas it asked. It reads no document semantics.
+- **Historical renderer and profile:** the pages are drawn by this build's render plan, catalog and profile metrics, so export now refuses `version_missing` unless the checkpoint pinned exactly this renderer version and the byte-identical kit catalog and profile JSONs this build would write. There is no list of "equivalent" versions: after any renderer bump older checkpoints refuse until a migration exists (Task 11).
+- **Picker follows the mode:** `CanvasAttachmentPicker.configure` installs and removes the isolated script and handler on every update, page JavaScript follows the mode through `decidePolicyFor`, and the page reloads when that changed (WebKit-checked on one mounted view). The navigation delegates are spelled for both SDK generations (`#if compiler(>=6.2)`): on the Xcode 26 SDKs the old spelling only "nearly matches" and is never called.
+- **Working previews** are new files in the attachment's own folder beside a copy of the pinned stylesheet; the immutable export folder gains nothing.
+- **Names:** the engine refuses a declaration whose screen IDs, or viewport IDs, differ only by case, or whose pairs would write one snapshot name (`a`+`b-c` and `a-b`+`c`). Path parts may be 200 bytes so 64-byte IDs work (134-byte page, 142-byte snapshot). Swift refuses duplicate names ignoring case before writing, and a snapshot selection that would collide before rendering.
+- **Provider:** only a `ready` engine is a canvas. `failed` falls back (`engine_failed`), `loading` and `replaying` are polled (bounded) and fall back as `engine_not_ready`, `disabled` and unknown states fall back. A real `CanvasControl` whose runtime cannot be made or booted is tested.

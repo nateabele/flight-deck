@@ -9,6 +9,10 @@ final class CanvasAttachmentTests: XCTestCase {
         var folder: URL
         var head = (revision: "rev-9", branch: "main")
         var checkpoints: [String: (revision: String, branch: String)] = ["pairing-r1": ("rev-1", "main")]
+        /// The event that created each checkpoint, so a repeat of the same command is answered with the original, as the engine does.
+        var created: [String: String] = [:]
+        var loseNextCreateAck = false
+        var renders = 0
         init(folder: URL) { self.folder = folder }
         var mutations: [String] { sent.filter { !($0.contains(#""kind":"checkpoint.list""#) || $0.contains(#""kind":"checkpoint.inspect""#) || $0.contains(#""kind":"scope.inspect""#) || $0.contains(#""kind":"render.static""#) || $0.contains(#""kind":"annotation.list""#) || $0.contains(#""kind":"restore.preview""#)) } }
         func exportFolder(canvasId: String, checkpointId: String) async throws -> URL { folder }
@@ -24,8 +28,16 @@ final class CanvasAttachmentTests: XCTestCase {
             case "restore.preview": return #"{"plan":{"planHash":"\#(String(repeating: "d", count: 64))"}}"#
             case "restore.apply": head = ("rev-restored", "branch-2"); return #"{"revision":"rev-restored","branchId":"branch-2"}"#
             case "checkpoint.create":
-                checkpoints[value["checkpointId"]!.text!] = (head.revision, head.branch); return #"{"firstSeq":3}"#
-            case "render.static": return #"{"html":"<p>preview</p>","path":"home@phone.html"}"#
+                // The engine's own rules: a repeat of one command is the original; anything else needs the displayed revision and branch and a new ID.
+                let id = value["checkpointId"]!.text!, event = value["eventId"]!.text!
+                if created[event] == id { return #"{"firstSeq":3,"duplicate":true}"# }
+                guard value["expectedRevision"]?.text == head.revision else { throw CanvasControlError(code: "stale", message: "checkpoint authored revision changed") }
+                guard value["expectedBranchId"]?.text == nil || value["expectedBranchId"]?.text == head.branch else { throw CanvasControlError(code: "branch", message: "branch differs") }
+                guard checkpoints[id] == nil else { throw CanvasControlError(code: "identity", message: "checkpoint ID already exists") }
+                checkpoints[id] = (head.revision, head.branch); created[event] = id
+                if loseNextCreateAck { loseNextCreateAck = false; throw CanvasControlError(code: "engine_timeout", message: "acknowledgement lost") }
+                return #"{"firstSeq":3,"duplicate":false}"#
+            case "render.static": renders += 1; return #"{"html":"<p>preview \#(renders)</p>","path":"home@phone.html"}"#
             case "annotation.list": return #"{"annotations":[]}"#
             default:
                 head = ("rev-edit-\(sent.count)", head.branch); return #"{"revision":"\#(head.revision)","branchId":"\#(head.branch)"}"#
@@ -38,7 +50,7 @@ final class CanvasAttachmentTests: XCTestCase {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("canvas-attachment-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let doc = #"{"rootId":"root","nodes":{"root":{"id":"root","type":"document","props":{},"children":["home"]},"home":{"id":"home","type":"VStack","props":{},"children":["title","go","raw"]},"title":{"id":"title","type":"Text","props":{"text":"Welcome"},"children":[]},"go":{"id":"go","type":"Button","props":{"title":"Continue"},"children":[]},"raw":{"id":"raw","type":"text","props":{"text":"raw"},"children":[]}}}"#
-        let manifest = #"{"format":"flightdeck-checkpoint-export","checkpointId":"pairing-r1","screens":[{"id":"home","label":"Home"}],"viewports":[{"id":"phone","profile":"p","width":390,"height":844}],"defaultScreen":"home","defaultViewport":"phone","pages":{"home@phone":"home@phone.html"},"entry":"home@phone.html","hashes":{"treeHash":"x","files":{}},"document":\#(doc)}"#
+        let manifest = #"{"format":"flightdeck-checkpoint-export","canvasId":"c","documentId":"d","checkpointId":"pairing-r1","screens":[{"id":"home","label":"Home"}],"viewports":[{"id":"phone","profile":"p","width":390,"height":844}],"defaultScreen":"home","defaultViewport":"phone","pages":{"home@phone":"home@phone.html"},"entry":"home@phone.html","hashes":{"treeHash":"x","files":{}},"document":\#(doc)}"#
         try Data(manifest.utf8).write(to: dir.appendingPathComponent("checkpoint.json")); try Data("<p>exact</p>".utf8).write(to: dir.appendingPathComponent("home@phone.html"))
     }
     override func tearDown() { try? FileManager.default.removeItem(at: dir) }
@@ -125,17 +137,82 @@ final class CanvasAttachmentTests: XCTestCase {
         XCTAssertEqual(edits[0]["operations"]?.list?.first?["set"]?["text"]?.text, "Welcome back"); XCTAssertEqual(edits[1]["operations"]?.list?.first?["set"]?["title"]?.text, "Next"); XCTAssertEqual(edits[2]["operations"]?.list?.first?["op"]?.text, "text")
         XCTAssertEqual(edits[1]["baseRevision"]?.text, "rev-edit-\(engine.sent.firstIndex(of: engine.mutations[0])! + 1)", "each edit builds on the previous acknowledgement")
         try await m.refreshEditPreview(screen: "home", viewport: "phone")
-        XCTAssertEqual(m.pageURL?.lastPathComponent, "edit-home@phone.html"); XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent("edit-home@phone.html")), "<p>preview</p>")
+        XCTAssertEqual(try String(contentsOf: try XCTUnwrap(m.pageURL)), "<p>preview 1</p>")
         XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent("home@phone.html")), "<p>exact</p>", "the exact checkpoint's page is untouched by an edit preview")
         let result = try await m.save()
         XCTAssertEqual(result.checkpointID, "pairing-r2"); XCTAssertEqual(result.revision, 2); XCTAssertEqual(result.createdBy, "you")
         XCTAssertEqual(result.canvasID, "c"); XCTAssertEqual(result.documentID, "d"); XCTAssertEqual(result.intakeID, intake); XCTAssertEqual(result.visualID, "pairing"); XCTAssertEqual(result.branchID, "main")
-        XCTAssertEqual(saved, [result], "onSave called once with the saved artifact")
+        XCTAssertEqual(saved.first, result, "onSave called with the saved artifact")
         let creates = engine.sent.filter { $0.contains("checkpoint.create") }
         XCTAssertEqual(creates.count, 1); XCTAssertTrue(creates[0].contains(#""checkpointId":"pairing-r2""#))
-        _ = try await m.save()   // a retry after a lost acknowledgment
-        XCTAssertEqual(engine.sent.filter { $0.contains("checkpoint.create") }.count, 1, "the checkpoint already exists: not created twice")
+        let retried = try await m.save()   // a retry of the same save: the engine answers with the original
+        XCTAssertEqual(retried, result); XCTAssertEqual(engine.created.count, 1, "one checkpoint, not two")
         XCTAssertEqual(engine.checkpoints["pairing-r1"]?.revision, "rev-1", "the earlier revision is untouched")
+    }
+    // MARK: fix round
+    private func edited(_ engine: Engine, saved: @escaping (CanvasArtifact) -> Void) async throws -> CanvasAttachmentModel {
+        engine.head = ("rev-1", "main")
+        let m = model(.edit, engine: engine, saved: saved)
+        try await m.mount(); try await m.beginEdit(); try await m.setText(nodeId: "title", "Mine")
+        return m
+    }
+    func testF2SaveCheckpointsTheDisplayedRevisionAndAMovedHeadIsAConflictWithNothingCreated() async throws {
+        let engine = Engine(folder: dir); var saved: [CanvasArtifact] = []
+        let m = try await edited(engine) { saved.append($0) }
+        let displayed = engine.head   // the acknowledged edit the user is looking at
+        engine.head = ("rev-producer", "main")   // a producer commits something else
+        do { _ = try await m.save(); XCTFail("saved a head the user never saw") } catch let error as CanvasControlError { XCTAssertEqual(error.code, "stale") }
+        XCTAssertNil(engine.checkpoints["pairing-r2"], "no checkpoint of the producer's tree"); XCTAssertTrue(saved.isEmpty, "no callback")
+        let create = try CanvasJSON.parse(Data(try XCTUnwrap(engine.sent.last { $0.contains("checkpoint.create") }).utf8))
+        XCTAssertEqual(create["expectedRevision"]?.text, displayed.revision, "pinned to the displayed revision, not the latest head")
+        XCTAssertEqual(create["expectedBranchId"]?.text, displayed.branch)
+    }
+    func testF2AnExistingCheckpointOfAnotherEditIsRefusedAndAnEditAfterASaveIsNotSilentlyReplacedByTheOldOne() async throws {
+        let engine = Engine(folder: dir); var saved: [CanvasArtifact] = []
+        let m = try await edited(engine) { saved.append($0) }
+        engine.checkpoints["pairing-r2"] = ("rev-someone-elses", "main")   // r2 already exists for a different edit
+        do { _ = try await m.save(); XCTFail("accepted a checkpoint it did not make") } catch let error as CanvasControlError { XCTAssertEqual(error.code, "identity") }
+        XCTAssertTrue(saved.isEmpty)
+        engine.checkpoints["pairing-r2"] = nil
+        let first = try await m.save()
+        try await m.setText(nodeId: "go", "Another edit")
+        do { _ = try await m.save(); XCTFail("reported the earlier save as the new edit") } catch let error as CanvasControlError { XCTAssertEqual(error.code, "identity") }
+        XCTAssertEqual(saved, [first], "the second edit was not saved, and was not called saved")
+    }
+    func testF2AnAcknowledgementLossRetryReturnsTheOriginalSave() async throws {
+        let engine = Engine(folder: dir); var saved: [CanvasArtifact] = []
+        let m = try await edited(engine) { saved.append($0) }
+        engine.loseNextCreateAck = true
+        do { _ = try await m.save(); XCTFail("the acknowledgement was lost") } catch let error as CanvasControlError { XCTAssertEqual(error.code, "engine_timeout") }
+        XCTAssertTrue(saved.isEmpty, "no callback without an acknowledged save")
+        engine.head = ("rev-producer", "main")   // and the head has moved meanwhile
+        let result = try await m.save()
+        XCTAssertEqual(saved, [result]); XCTAssertEqual(engine.created.count, 1)
+        let creates = try engine.sent.filter { $0.contains("checkpoint.create") }.map { try CanvasJSON.parse(Data($0.utf8)) }
+        XCTAssertEqual(creates.count, 2)
+        guard creates.count == 2 else { return }
+        XCTAssertEqual(creates[0]["eventId"]?.text, creates[1]["eventId"]?.text, "the same event ID"); XCTAssertEqual(creates[0]["expectedRevision"]?.text, creates[1]["expectedRevision"]?.text)
+        XCTAssertEqual(result.branchID, "main")
+    }
+    func testF6EachReplacementPublishesItsOwnWorkingPreviewOutsideTheImmutableExport() async throws {
+        let engine = Engine(folder: dir); engine.head = ("rev-1", "main")
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("assets"), withIntermediateDirectories: true)
+        try Data("body{}".utf8).write(to: dir.appendingPathComponent("assets/kit.css"))
+        let before = Set(try FileManager.default.contentsOfDirectory(atPath: dir.path))
+        let m = model(.edit, engine: engine)
+        try await m.mount(); try await m.beginEdit()
+        try await m.refreshEditPreview(screen: "home", viewport: "phone")
+        let first = try XCTUnwrap(m.pageURL)
+        try await m.setText(nodeId: "title", "One"); try await m.refreshEditPreview(screen: "home", viewport: "phone")
+        let second = try XCTUnwrap(m.pageURL)
+        try await m.setText(nodeId: "title", "Two"); try await m.refreshEditPreview(screen: "home", viewport: "phone")
+        let third = try XCTUnwrap(m.pageURL)
+        XCTAssertEqual(Set([first, second, third]).count, 3, "a new URL each time, so the web view cannot keep the old DOM")
+        XCTAssertEqual(try String(contentsOf: third), "<p>preview 3</p>")
+        XCTAssertEqual(try String(contentsOf: second.deletingLastPathComponent().appendingPathComponent("assets/kit.css")), "body{}", "a working preview carries its own stylesheet beside it")
+        for url in [first, second, third] { XCTAssertFalse(url.path.hasPrefix(dir.path + "/"), "a working preview inside the immutable export: \(url.path)") }
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: dir.path)), before, "the export folder gained nothing")
+        XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent("home@phone.html")), "<p>exact</p>")
     }
     func testSaveRefusesAWrongNextCheckpointID() async throws {
         let engine = Engine(folder: dir); engine.head = ("rev-1", "main")

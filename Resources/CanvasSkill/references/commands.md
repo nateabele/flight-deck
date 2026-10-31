@@ -128,7 +128,7 @@ the same canvas every time). Declare what it shows in the root's props, after th
 {"op":"setProps","nodeId":"root","set":{"screens":[{"id":"home","label":"Home"}],"viewports":[{"id":"phone","profile":"iPhone 15","width":390,"height":844}],"defaultScreen":"home","defaultViewport":"phone"},"unset":[]}
 ```
 
-Every screen ID must name an existing node (not the root, and not inside another screen); IDs are 1-64 letters, digits, `-` or `_`.
+Every screen ID must name an existing node (not the root, and not inside another screen); IDs are 1-64 letters, digits, `-` or `_`, unique ignoring case, and no two screen/viewport pairs may make the same `<screen>-<viewport>` name.
 The engine refuses anything else, and refuses removing a declared screen's node until the declaration drops it. Save each revision as
 checkpoint `<visualID>-r<n>`; `checkpoint.list` and `checkpoint.inspect` return the screens, viewports and defaults it captured.
 

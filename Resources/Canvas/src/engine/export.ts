@@ -5,7 +5,8 @@ import type { HydratedCheckpoint } from './checkpoints.ts';
 import { declarationOf } from './screens.ts';
 import type { Screen, Viewport } from './screens.ts';
 import { validateKitManifest, bundledResourceDefinitions } from '../kit/resources.ts';
-import { KIT_VERSION } from '../kit/catalog.ts';
+import { KIT_VERSION, RENDERER_VERSION, catalogMetadata } from '../kit/catalog.ts';
+import { profiles } from '../kit/profiles.ts';
 import { createRenderPlan } from '../renderer/plan.ts';
 import { renderStaticPage } from '../renderer/static.ts';
 import { hashBytes } from '../host/storage.ts';
@@ -25,7 +26,7 @@ export type CheckpointExport = {
   html: { path: string; html: string }[]; assets: { path: string; blobHash: string; byteLength: number }[]; checkpointJson: string;
 };
 const stable = (value: unknown) => new TextDecoder().decode(jsonBytes(value)) + '\n';
-export async function buildCheckpointExport(source: HydratedCheckpoint, read: (hash: string) => Promise<Uint8Array>): Promise<CheckpointExport> {
+export async function buildCheckpointExport(source: HydratedCheckpoint, read: (hash: string) => Promise<Uint8Array>, canvasId: string): Promise<CheckpointExport> {
   const missing = (why: string) => fail('version_missing', `${why}; this checkpoint cannot be exported until its pinned resources are available (the current kit is never substituted)`);
   const record = source.checkpoint;
   let checkpoint: HydratedCheckpoint;
@@ -34,6 +35,15 @@ export async function buildCheckpointExport(source: HydratedCheckpoint, read: (h
   let manifest;
   try { manifest = validateKitManifest(checkpoint.dependencies.kit, 'retained'); } catch (error) { return missing(`the pinned kit manifest is unusable: ${String(error)}`); }
   if (manifest.kitVersion !== KIT_VERSION) return missing(`the checkpoint pinned ${manifest.kitVersion}, but this build draws ${KIT_VERSION}`);
+  // The markup and every inline metric come from THIS build's render plan, catalog and profiles. They are the pinned ones only if
+  // the checkpoint pinned exactly them, so anything else is refused here, before a byte is drawn; nothing is substituted.
+  if (manifest.rendererVersion !== RENDERER_VERSION) return missing(`the checkpoint pinned ${manifest.rendererVersion}, but this build draws with ${RENDERER_VERSION}`);
+  const pinned = (file: string) => manifest.resources.find(p => p.file === file)!;
+  const current = (value: unknown) => hashBytes(new TextEncoder().encode(JSON.stringify(value, null, 2) + '\n'));
+  if (pinned('kit-catalog.json').blobHash !== current(catalogMetadata())) return missing('the pinned kit catalog is not the catalog this build draws with');
+  for (const id of Object.keys(manifest.profiles)) {
+    if (!Object.hasOwn(profiles, id) || pinned(`${id}.json`).blobHash !== current({ profile: id, metrics: profiles[id as keyof typeof profiles] })) return missing(`the pinned profile ${id} is not the metrics this build draws with`);
+  }
   const assets: CheckpointExport['assets'] = [], files: Record<string, string> = {};
   let assetBytes = 0;
   const take = async (path: string, blobHash: string, byteLength: number) => {
@@ -68,7 +78,7 @@ export async function buildCheckpointExport(source: HydratedCheckpoint, read: (h
   const notices = assets.find(a => a.path === 'assets/NOTICES.txt')!;
   const entry = `${defaultScreen}@${defaultViewport}.html`;
   const checkpointJson = stable({
-    format: EXPORT_FORMAT, formatVersion: 1, checkpointId: record.id, label: record.label, documentId: record.documentId, scopeId, revision: record.revision, branchId: record.branchId,
+    format: EXPORT_FORMAT, formatVersion: 1, canvasId, checkpointId: record.id, label: record.label, documentId: record.documentId, scopeId, revision: record.revision, branchId: record.branchId,
     document: { rootId: scopeId, nodes }, manifest,
     hashes: { treeHash: record.treeHash, dependencyHash: record.dependencyHash, files },
     versions: { kit: manifest.kitVersion, renderer: manifest.rendererVersion, profiles: Object.keys(manifest.profiles).sort(), exporter: engine,

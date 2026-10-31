@@ -109,9 +109,6 @@ final class FleetService: ObservableObject {
     /// Injectable for hermetic loopback tests; the production instance is built in startLocal.
     var peerMessaging: PeerMessagingService?
     var canvas: CanvasControl?
-    /// Runner tokens of intakes, so the control socket can verify an intake's ThreadRunner (`ControlCaller.intakeRunner`).
-    /// The app populates it when it launches a runner; empty until Planning v2 makes the tokens.
-    let intakeRunnerTokens = IntakeRunnerTokens()
     private(set) var boundPort: NWEndpoint.Port?
     /// The window's own listener, and the port it is on. Both are `nil` whenever no window is
     /// open, which is invariant 2 stated as a field rather than as a comment.
@@ -603,7 +600,7 @@ final class FleetService: ObservableObject {
     /// `SessionStore.codexTab(sharingDaemonWith:thread:)` for which callers may be narrowed.
     private func controlCaller(_ client: FleetAttachment) -> ControlCaller {
         let hello = ControlCallerHello.split(client.caller)
-        let caller = ControlScope.caller(token: hello.token, secret: controlSecret, runnerTokens: intakeRunnerTokens)
+        let caller = ControlScope.caller(token: hello.token, secret: controlSecret)
         guard let thread = hello.codexThread else { return caller }
         let presenter: UUID?
         switch caller {

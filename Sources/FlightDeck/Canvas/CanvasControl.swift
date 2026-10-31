@@ -167,7 +167,7 @@ enum CanvasPreferences {
     private func exportPlan(_ registration: Registration, checkpointId: String) async throws -> CanvasCheckpointExportPlan {
         let coordinator = try coordinator(for: registration)
         let query = CanvasJSON.object([("kind", .string("checkpoint.export")), ("checkpointId", .string(checkpointId))]).json
-        return try CanvasCheckpointExportPlan(reply: try await coordinator.apply(query))
+        return try CanvasCheckpointExportPlan(reply: try await coordinator.apply(query), canvas: registration.canvasId)
     }
     private func exportCheckpoint(_ registration: Registration, _ request: WireCanvasRequest) async throws -> String {
         let plan = try await exportPlan(registration, checkpointId: request.checkpointId!)
@@ -182,7 +182,7 @@ enum CanvasPreferences {
         guard let registration = registrations?.first(where: { canvasExact($0.canvasId, canvasId) }) else { throw CanvasControlError(code: "unknown_canvas", message: "No registered canvas has that ID.") }
         let cache = CanvasExportCache(root: root.appendingPathComponent("exports", isDirectory: true))
         let folder = cache.folder(canvasId: canvasId, checkpointId: checkpointId)
-        if cache.verified(folder, checkpointId: checkpointId) != nil { return folder }
+        if cache.verified(folder, checkpointId: checkpointId, canvasId: canvasId) != nil { return folder }
         let plan = try await exportPlan(registration, checkpointId: checkpointId)
         let store = try storage(for: registration)
         try CanvasExportWriter.write(plan, to: folder.path) { try store.getBlob($0, canvasId: canvasId) }

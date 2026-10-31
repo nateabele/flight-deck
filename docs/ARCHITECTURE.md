@@ -2738,7 +2738,7 @@ policy, export privacy, runtime boundaries and the windowless fake-channel WK ta
 ### Canvas comps for Flight Control v2
 
 A comp is a canvas an intake owns (`CanvasControl.Registration.owner`, bound to the intake's UUID), not a tab's. The control socket has a fourth caller,
-`ControlCaller.intakeRunner(UUID)`, verified against `IntakeRunnerTokens` (the app populates it; Planning v2's P1 will mint the tokens, nothing does yet);
+`ControlCaller.intakeRunner(UUID)`, verified statelessly from the persisted control secret (`ControlEnvironment.intakeRunnerToken`; Planning v2's P1 will put one in each runner's environment, nothing does yet);
 `CanvasControl.authorize` lets an intake canvas be used only by that runner and by in-process callers (`appRequest`). TypeScript still owns every document
 decision: the root's `screens`/`viewports` declaration is validated in `validateDocument` (`engine/screens.ts`) and frozen by root checkpoints;
 `engine/export.ts` and `renderer/static.ts` turn one retained checkpoint into script-less pages plus its pinned kit bytes (`checkpoint.export`), and

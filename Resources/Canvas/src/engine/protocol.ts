@@ -72,7 +72,9 @@ export const interactionSnapshotSchema = z.strictObject({ schemaVersion: z.liter
   controls: z.array(capturedControlSchema) });
 export type InteractionSnapshot = z.infer<typeof interactionSnapshotSchema>;
 export const checkpointCommandSchema = z.strictObject({ kind: z.literal('checkpoint.create'), eventId: id, actorId: id,
-  checkpointId: id, scopeId: id, expectedRevision: id, label: z.string(), parentCheckpointId: id.nullable(),
+  checkpointId: id, scopeId: id, expectedRevision: id,
+  // Optional pin to the branch the caller is looking at: a checkpoint of another branch at the same moment is refused.
+  expectedBranchId: id.optional(), label: z.string(), parentCheckpointId: id.nullable(),
   capture: z.literal('supported').nullable().default(null) });
 export type CheckpointCommand = z.infer<typeof checkpointCommandSchema>;
 export const restoreRequestSchema = z.strictObject({ eventId: id, actorId: id, checkpointId: id, scopeId: id, expectedRevision: id, expectedScopeHash: hash, statePolicy: statePolicySchema, insertion: z.strictObject({ parentId: id, beforeId: id.nullable() }).nullable() });

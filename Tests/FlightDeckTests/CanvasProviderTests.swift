@@ -65,4 +65,79 @@ final class CanvasProviderTests: XCTestCase {
         do { _ = try await CanvasProvider(backend: nil).artifact(canvasID: "c", documentID: "d", checkpointID: "x", createdBy: "you", intake: intake, visual: "v", revision: 1); XCTFail("no app") }
         catch let error as CanvasControlError { XCTAssertEqual(error.message, "open Flight Deck to make comps") }
     }
+
+    // MARK: fix round F8: only a ready engine is a usable provider
+    func testF8AFailedEngineIsNotACanvasAndFallsBack() async {
+        for state in ["failed", "stopped", "disabled", "surprise"] {
+            let backend = Backend(); backend.reply = { _ in #"{"canvasId":"c","documentId":"d","state":"\#(state)","failure":"resources missing"}"# }
+            let outcome = await CanvasProvider(backend: backend, readiness: .init(attempts: 2, interval: 0), rolloutOn: { true }, canvasEnabled: { true }).canvas(intake: intake, visual: "v")
+            guard case .legacy = outcome else { XCTFail("\(state) was taken as a usable canvas: \(outcome)"); continue }
+        }
+        let backend = Backend(); backend.reply = { _ in #"{"canvasId":"c","documentId":"d","state":"failed"}"# }
+        let failed = await CanvasProvider(backend: backend, readiness: .init(attempts: 2, interval: 0), rolloutOn: { true }, canvasEnabled: { true }).canvas(intake: intake, visual: "v")
+        XCTAssertEqual(failed, .legacy(reason: .engineFailed))
+    }
+    func testF8ALoadingEngineIsWaitedForAndOneThatNeverGetsReadyFallsBack() async {
+        var statuses = ["loading", "replaying", "ready"]
+        let backend = Backend()
+        backend.reply = { request in
+            if request.operation == "create" { return #"{"canvasId":"c","documentId":"d","state":"loading"}"# }
+            XCTAssertEqual(request.operation, "status"); XCTAssertEqual(request.canvasId, "c")
+            return #"{"canvasId":"c","state":"\#(statuses.isEmpty ? "ready" : statuses.removeFirst())"}"#
+        }
+        let waited = await CanvasProvider(backend: backend, readiness: .init(attempts: 5, interval: 0), rolloutOn: { true }, canvasEnabled: { true }).canvas(intake: intake, visual: "v")
+        XCTAssertEqual(waited, .canvas(canvasID: "c", documentID: "d"))
+        let stuck = Backend()
+        stuck.reply = { request in request.operation == "create" ? #"{"canvasId":"c","documentId":"d","state":"replaying"}"# : #"{"state":"replaying"}"# }
+        let timedOut = await CanvasProvider(backend: stuck, readiness: .init(attempts: 3, interval: 0), rolloutOn: { true }, canvasEnabled: { true }).canvas(intake: intake, visual: "v")
+        XCTAssertEqual(timedOut, .legacy(reason: .engineNotReady))
+        XCTAssertEqual(stuck.requests.filter { $0.operation == "status" }.count, 3, "bounded polling")
+        let dies = Backend()
+        dies.reply = { request in request.operation == "create" ? #"{"canvasId":"c","documentId":"d","state":"loading"}"# : #"{"state":"failed","failure":"boot failed"}"# }
+        let failed = await CanvasProvider(backend: dies, readiness: .init(attempts: 3, interval: 0), rolloutOn: { true }, canvasEnabled: { true }).canvas(intake: intake, visual: "v")
+        XCTAssertEqual(failed, .legacy(reason: .engineFailed))
+    }
+    final class Runtime: CanvasEngineRuntime {
+        let replay: () throws -> Void; var failure: Error?; var hold = false; var gate: CheckedContinuation<Void, Never>?
+        init(_ replay: @escaping () throws -> Void) { self.replay = replay }
+        func boot() async throws { if let failure { throw failure }; if hold { await withCheckedContinuation { gate = $0 } }; try replay() }
+        func submit(_ command: String) async throws -> String { "{}" }
+        func show() {}; func closeView() {}; func stop() {}
+    }
+    /// The real `CanvasControl`: create returns metadata for a failed engine instead of throwing, which is the path a missing resource takes.
+    func testF8ARealCanvasControlWhoseEngineCannotStartFallsBackAndAReadyOneIsUsed() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("canvas-provider-" + UUID().uuidString), project = UUID()
+        defer { try? FileManager.default.removeItem(at: root) }
+        func control(_ make: @escaping (@escaping () throws -> Void) -> Runtime?) -> CanvasControl {
+            let service = CanvasControl(root: root, resources: root, enabled: { true }, ownerProject: { _ in nil })
+            service.intakeProject = { [intake] in $0 == intake ? project : nil }
+            service.runtimeFactory = { _, _, _, replay, _ in
+                guard let runtime = make(replay) else { throw CanvasControlError(code: "resource_missing", message: "kit bytes are missing") }
+                return runtime
+            }
+            return service
+        }
+        let provider = { (service: CanvasControl) in CanvasProvider(backend: service, readiness: .init(attempts: 20, interval: 0.01), rolloutOn: { true }, canvasEnabled: { true }) }
+        // 1. Resources missing: the runtime cannot even be made.
+        let missing = control { _ in nil }
+        let a = await provider(missing).canvas(intake: intake, visual: "a")
+        XCTAssertEqual(a, .legacy(reason: .engineFailed))
+        // 2. The runtime is made and its boot fails.
+        let dying = control { replay in let r = Runtime(replay); r.failure = CanvasControlError(code: "engine_timeout", message: "shell did not load"); return r }
+        let b = await provider(dying).canvas(intake: intake, visual: "b")
+        XCTAssertEqual(b, .legacy(reason: .engineFailed))
+        // 3. The runtime boots slowly: not usable until ready, and the legacy provider is used when it does not get there in time.
+        var slow: Runtime?
+        let loading = control { replay in let r = Runtime(replay); r.hold = true; slow = r; return r }
+        let c = await CanvasProvider(backend: loading, readiness: .init(attempts: 3, interval: 0.01), rolloutOn: { true }, canvasEnabled: { true }).canvas(intake: intake, visual: "c")
+        XCTAssertEqual(c, .legacy(reason: .engineNotReady))
+        for _ in 0..<500 where slow?.gate == nil { try await Task.sleep(nanoseconds: 2_000_000) }
+        slow?.gate?.resume()
+        let again = await provider(loading).canvas(intake: intake, visual: "c")
+        guard case .canvas = again else { return XCTFail("a ready engine was not used: \(again)") }
+        // 4. A healthy engine.
+        let healthy = control { replay in Runtime(replay) }
+        let d = await provider(healthy).canvas(intake: intake, visual: "d")
+        guard case .canvas = d else { return XCTFail("a healthy engine was refused: \(d)") }
+    }
 }

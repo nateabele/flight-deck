@@ -190,3 +190,34 @@ test('staticPage refuses a screen or viewport the root did not declare', async (
   assert.throws(() => engine.staticPage('ghost', 'phone'), (error: { code?: string }) => error.code === 'unknown_screen');
   assert.throws(() => engine.staticPage('home', 'ghost'), (error: { code?: string }) => error.code === 'unknown_screen');
 });
+
+// ---- fix round F2: the save identity is the displayed revision and branch, decided by the engine ----
+test('F2: checkpoint.create can be pinned to the displayed branch, and refuses another', async () => {
+  const { engine } = await openPinned();
+  const create = (checkpointId: string, expectedBranchId: string, eventId: string) => ({ kind: 'checkpoint.create' as const, eventId, actorId: 'you', checkpointId, scopeId: 'root', expectedRevision: engine.state.revision, expectedBranchId, label: checkpointId, parentCheckpointId: null, capture: null });
+  await assert.rejects(engine.submit(create('r-a', 'some-other-branch', 'e-a')), (error: { code?: string }) => error.code === 'branch');
+  assert.equal(engine.checkpoints.length, 0);
+  await engine.submit(create('r-b', engine.state.branchId, 'e-b'));
+  assert.equal(engine.checkpoints.length, 1);
+});
+test('F2: saving the displayed edit: a moved head is a conflict, an existing id with another identity is refused, a retry returns the original', async () => {
+  const { engine, host } = await openPinned();
+  await engine.submit(rootProps(engine.state, declaration()));
+  const edit = (text: string, eventId: string): Command => ({ eventId, actorId: 'you', scopeId: 'root', branchId: engine.state.branchId, baseRevision: engine.state.revision, transactionId: eventId, operations: [{ op: 'setProps', nodeId: 'home-title', set: { text }, unset: [] }] });
+  await engine.submit(edit('mine', 'mine'));
+  const shown = { revision: engine.state.revision, branch: engine.state.branchId };
+  const save = (identity: { revision: string; branch: string }, checkpointId: string, eventId: string) => ({ kind: 'checkpoint.create' as const, eventId, actorId: 'you', checkpointId, scopeId: 'root', expectedRevision: identity.revision, expectedBranchId: identity.branch, label: checkpointId, parentCheckpointId: null, capture: null });
+  await engine.submit(edit('producer moved on', 'producer'));
+  const before = engine.checkpoints.length;
+  await assert.rejects(engine.submit(save(shown, 'r2', 'save-r2-a')), (error: { code?: string }) => error.code === 'stale');
+  assert.equal(engine.checkpoints.length, before, 'a conflict creates nothing');
+  const head = { revision: engine.state.revision, branch: engine.state.branchId };
+  host.loseAck = true;
+  await assert.rejects(engine.submit(save(head, 'r2', 'save-r2-b')), /ack-lost/);
+  const again = await engine.submit(save(head, 'r2', 'save-r2-b'));
+  assert.equal(again.duplicate, true, 'the retry is the original save');
+  assert.equal(engine.checkpoints.filter(c => c.id === 'r2').length, 1);
+  await engine.submit(edit('another edit', 'later'));
+  await assert.rejects(engine.submit(save({ revision: engine.state.revision, branch: engine.state.branchId }, 'r2', 'save-r2-c')), (error: { code?: string }) => error.code === 'identity');
+  assert.equal(engine.checkpoints.filter(c => c.id === 'r2').length, 1);
+});

@@ -31,6 +31,7 @@ enum CanvasProviderOutcome: Equatable {
         case canvasDisabled = "canvas_disabled"
         case appAbsent = "app_absent"
         case engineNotReady = "engine_not_ready"
+        case engineFailed = "engine_failed"
         case versionMissing = "version_missing"
         case refused = "refused"
     }
@@ -42,8 +43,11 @@ enum CanvasProviderOutcome: Equatable {
     let backend: CanvasProviderBackend?
     let rolloutOn: () -> Bool
     let canvasEnabled: () -> Bool
-    init(backend: CanvasProviderBackend?, rolloutOn: @escaping () -> Bool = { CanvasPreferences.isCompsProviderOn() }, canvasEnabled: @escaping () -> Bool = { CanvasPreferences.isEnabled() }) {
-        self.backend = backend; self.rolloutOn = rolloutOn; self.canvasEnabled = canvasEnabled
+    /// How long a newly made canvas may take to become ready before the legacy provider is used.
+    struct Readiness { var attempts = 40; var interval: TimeInterval = 0.25 }
+    let readiness: Readiness
+    init(backend: CanvasProviderBackend?, readiness: Readiness = Readiness(), rolloutOn: @escaping () -> Bool = { CanvasPreferences.isCompsProviderOn() }, canvasEnabled: @escaping () -> Bool = { CanvasPreferences.isEnabled() }) {
+        self.backend = backend; self.readiness = readiness; self.rolloutOn = rolloutOn; self.canvasEnabled = canvasEnabled
     }
 
     /// The decision before anything is asked of the engine. The switch is the first test, so with it off no canvas is ever created.
@@ -54,17 +58,41 @@ enum CanvasProviderOutcome: Equatable {
         return nil
     }
 
-    /// The canvas for one visual of an intake, made if needed (the same one every time). Any condition that stops the canvas engine
-    /// from drawing the comp falls back to the legacy provider instead of failing the round.
+    /// The canvas for one visual of an intake, made if needed (the same one every time). Only a READY engine is a usable provider:
+    /// create answers with the canvas's metadata even when its engine failed to start, so the state is read, a loading or replaying
+    /// engine is waited for (bounded), and anything that cannot draw the comp falls back to the legacy provider instead of failing the round.
     func canvas(intake: UUID, visual: String) async -> CanvasProviderOutcome {
         if let reason = decision { return .legacy(reason: reason) }
         do {
             let reply = try CanvasJSON.parse(Data(try await backend!.request(WireCanvasRequest(operation: "create", intake: intake, visual: visual)).utf8))
-            guard let canvas = reply["canvasId"]?.text, let document = reply["documentId"]?.text else { return .legacy(reason: .refused) }
-            if reply["state"]?.text == "disabled" { return .legacy(reason: .canvasDisabled) }
-            return .canvas(canvasID: canvas, documentID: document)
+            guard let canvas = reply["canvasId"]?.text, let document = reply["documentId"]?.text, let state = reply["state"]?.text else { return .legacy(reason: .refused) }
+            switch Self.stage(of: state) {
+            case .ready: return .canvas(canvasID: canvas, documentID: document)
+            case .unusable(let reason): return .legacy(reason: reason)
+            case .waiting:
+                for _ in 0..<readiness.attempts {
+                    try? await Task.sleep(nanoseconds: UInt64(readiness.interval * 1_000_000_000))
+                    let status = try CanvasJSON.parse(Data(try await backend!.request(WireCanvasRequest(operation: "status", canvasId: canvas)).utf8))
+                    switch Self.stage(of: status["state"]?.text ?? "") {
+                    case .ready: return .canvas(canvasID: canvas, documentID: document)
+                    case .unusable(let reason): return .legacy(reason: reason)
+                    case .waiting: continue
+                    }
+                }
+                return .legacy(reason: .engineNotReady)
+            }
         } catch let error as CanvasControlError { return .legacy(reason: Self.reason(error.code)) }
         catch { return .legacy(reason: .refused) }
+    }
+    private enum Stage { case ready, waiting, unusable(CanvasProviderOutcome.Reason) }
+    private static func stage(of state: String) -> Stage {
+        switch state {
+        case "ready": return .ready
+        case "loading", "replaying": return .waiting
+        case "failed": return .unusable(.engineFailed)
+        case "disabled": return .unusable(.canvasDisabled)
+        default: return .unusable(.refused)   // stopped, or a state this build does not know
+        }
     }
 
     static func reason(_ code: String) -> CanvasProviderOutcome.Reason {

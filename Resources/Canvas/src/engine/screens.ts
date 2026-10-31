@@ -26,8 +26,17 @@ export function declarationIssue(root: PreviewNode, nodes: Record<string, Previe
   if (!screens.success) return 'screens: ' + screens.error.issues[0].message + ' (' + screens.error.issues[0].path.join('.') + ')';
   const viewports = z.array(viewportSchema).max(MAX_VIEWPORTS).safeParse(p.viewports ?? []);
   if (!viewports.success) return 'viewports: ' + viewports.error.issues[0].message + ' (' + viewports.error.issues[0].path.join('.') + ')';
-  const duplicate = unique(screens.data.map(s => s.id), 'screen') ?? unique(viewports.data.map(v => v.id), 'viewport');
+  // File names are `<screen>@<viewport>.html` and `snapshot@<screen>-<viewport>.png`. IDs that differ only by case would share a file
+  // on a case-insensitive disk, and a hyphen inside an ID would let two different pairs share one snapshot name: refuse both here,
+  // so no accepted declaration can make two outputs land on the same name.
+  const duplicate = unique(screens.data.map(s => s.id.toLowerCase()), 'screen (ignoring case)') ?? unique(viewports.data.map(v => v.id.toLowerCase()), 'viewport (ignoring case)');
   if (duplicate) return duplicate;
+  const seen = new Map<string, string>();
+  for (const s of screens.data) for (const v of viewports.data) {
+    const name = `${s.id}-${v.id}`.toLowerCase(), other = seen.get(name);
+    if (other) return `snapshot names collide: ${other} and ${s.id}@${v.id} would both be snapshot@${name}.png`;
+    seen.set(name, `${s.id}@${v.id}`);
+  }
   const ids = new Set(screens.data.map(s => s.id));
   for (const id of ids) {
     if (!Object.hasOwn(nodes, id)) return `screen "${id}" names no node`;

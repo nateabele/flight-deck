@@ -39,3 +39,26 @@ export async function openPinned(host = new MemoryCanvasHost(), initial = compDo
 export async function checkpoint(engine: CanvasEngine, checkpointId: string, eventId = `cp-${checkpointId}`) {
   return engine.submit({ kind: 'checkpoint.create', eventId, actorId: 'producer', checkpointId, scopeId: 'root', expectedRevision: engine.state.revision, label: checkpointId, parentCheckpointId: null, capture: null });
 }
+
+// A retained checkpoint as an older build stored it, over the real production kit bytes with one thing changed.
+import { captureCheckpoint, loadCheckpoint } from '../../src/engine/checkpoints.ts';
+import { bundledResourceDefinitions, resourceDependencyHash } from '../../src/kit/resources.ts';
+import { KIT_VERSION, RENDERER_VERSION, PROFILE_IDS } from '../../src/kit/catalog.ts';
+import { hashBytes } from '../../src/host/storage.ts';
+export async function retained(options: { renderer?: string; tamperProfile?: boolean } = {}) {
+  const files = new Map<string, Uint8Array>();
+  for (const d of bundledResourceDefinitions) files.set(d.file, await productionReader(d.file));
+  if (options.tamperProfile) files.set('macOS-15-v2.json', new TextEncoder().encode(new TextDecoder().decode(files.get('macOS-15-v2.json')!) + ' '));
+  const rendererVersion = options.renderer ?? RENDERER_VERSION;
+  const resources = bundledResourceDefinitions.map(d => {
+    const bytes = files.get(d.file)!, metadata = { resourceId: d.resourceId, version: d.resourceId === 'builtin.renderer' ? rendererVersion : d.version, kind: d.kind, dependencies: [] };
+    const pin = { file: d.file, blobHash: hashBytes(bytes), byteLength: bytes.length, resource: metadata };
+    return { ...pin, resource: { ...metadata, hash: resourceDependencyHash(pin) } };
+  });
+  const manifest = { schemaVersion: 1, kitVersion: KIT_VERSION, rendererVersion, profiles: Object.fromEntries(PROFILE_IDS.map(p => [p, 'builtin.profile.' + p])), resources };
+  const state = compDocument(); Object.assign(state.nodes.root.props, declaration());
+  const prepared = captureCheckpoint(state, 'root', { id: 'pinned', label: 'pinned', parentCheckpointId: null, seq: 1, dependencies: { schemaVersion: 1, resources: [], actions: [], kit: manifest as never, nodeReferences: [] } });
+  const blobs = new Map([...prepared.blobs.map(b => [b.hash, b.bytes] as const), ...resources.map(r => [r.blobHash, files.get(r.file)!] as const)]);
+  const read = async (hash: string) => blobs.get(hash)!;
+  return { hydrated: await loadCheckpoint(prepared.checkpoint, read), read };
+}
