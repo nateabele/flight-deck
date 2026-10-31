@@ -30,8 +30,8 @@ struct CodexPeerInbox {
 
     enum Outcome: Equatable {
         case delivered
-        /// The daemon does not hold this thread, so its TUI is not attached to the daemon and
-        /// the message must go the keystroke way.
+        /// No attached receiver (or permission revoked before injection). The caller
+        /// chooses its fallback; Canvas retains its inbox and never types a prompt.
         case notAttached
     }
 
@@ -41,19 +41,23 @@ struct CodexPeerInbox {
     var pollInterval: Duration = .seconds(3)
 
     /// Puts `text` in the thread's history as a `ReceiveMessages` result and makes sure a turn
-    /// reads it. The call id comes from the message id, so a retry after a crash finds the
-    /// first injection in the rollout and does not repeat it.
-    func deliver(id: String, text: String) async throws -> Outcome {
+    /// reads it. Stable call IDs guard nearby retries found in the bounded rollout tail;
+    /// this is not unbounded durable receiver dedup. Canvas persists attempt/uncertain
+    /// receipts and passes a gate so disable/repin cannot cross a later await and send.
+    func deliver(id: String, text: String, permitted: @escaping () -> Bool = { true }) async throws -> Outcome {
+        guard permitted() else { return .notAttached }
         let threadID = thread.uuidString.lowercased()
         guard let status = try await status(threadID) else { return .notAttached }
+        guard permitted() else { return .notAttached }
         let call = Self.callID(for: id)
         // Where this message's lines will start, so the follow-up reads from here rather than
         // from a fixed tail a long turn can scroll past.
         let offset = Self.size(of: rollout)
         if !Self.recorded(call, in: rollout) { try await inject(call, text: text, threadID: threadID) }
+        guard permitted() else { throw CancellationError() }
         if status == "idle" { try await wake(threadID) }
         let watcher = self
-        Task { @MainActor in await watcher.followUp(call, text: text, threadID: threadID, from: offset, attempt: 0) }
+        Task { @MainActor in await watcher.followUp(call, text: text, threadID: threadID, from: offset, attempt: 0, permitted: permitted) }
         return .delivered
     }
 
@@ -95,18 +99,19 @@ struct CodexPeerInbox {
     ///
     /// Reads the rollout from where it stood before the injection, never a fixed tail a long turn
     /// can scroll past.
-    private func followUp(_ call: String, text: String, threadID: String, from offset: UInt64, attempt: Int) async {
+    private func followUp(_ call: String, text: String, threadID: String, from offset: UInt64, attempt: Int, permitted: @escaping () -> Bool) async {
         do {
             // A wake's turn can still read idle for a moment: wait for it to begin, briefly.
             var polls = 0
-            while polls < 20, try await status(threadID) == "idle",
+            while polls < 20, permitted(), try await status(threadID) == "idle", permitted(),
                   !Self.lines(of: rollout, from: offset).contains(where: { $0.contains("\"task_started\"") }) {
                 polls += 1
                 try await Task.sleep(for: pollInterval)
             }
-            while let status = try await status(threadID), status != "idle" {
+            while permitted(), let status = try await status(threadID), permitted(), status != "idle" {
                 try await Task.sleep(for: pollInterval)
             }
+            guard permitted() else { return }
             switch Self.reading(of: call, lines: Self.lines(of: rollout, from: offset)) {
             case .read:
                 return
@@ -119,8 +124,9 @@ struct CodexPeerInbox {
                 }
                 let again = call + "-r1", next = Self.size(of: rollout)
                 try await inject(again, text: text, threadID: threadID)
+                guard permitted() else { return }
                 try await wake(threadID)
-                await followUp(again, text: text, threadID: threadID, from: next, attempt: 1)
+                await followUp(again, text: text, threadID: threadID, from: next, attempt: 1, permitted: permitted)
             }
         } catch {
             Self.logger.error("peer follow-up failed for \(threadID, privacy: .public): \(String(describing: error), privacy: .public)")

@@ -12,18 +12,22 @@ struct CanvasStorageAuthority: Equatable {
     let canvasId: String; let documentId: String; let sessionId: String; let lease: CanvasEngineLease
 }
 struct CanvasSnapshotRef: Codable { let hash: String; let engineVersion: String; let schemaVersion: Int }
-struct CanvasDeliveryDescriptor: Codable { let messageId: String; let destinationSessionId: String; let action: String; let contextHash: String }
+struct CanvasDeliveryDescriptor: Codable {
+    let messageId: String; let destinationSessionId: String; let action: String; let contextHash: String
+    var destinationGeneration: String? = nil
+    var fingerprint: String { CanvasJSON.array([.string(messageId),.string(destinationSessionId),.string(action),.string(contextHash),destinationGeneration.map(CanvasJSON.string) ?? .null]).hash }
+}
 struct CanvasCommitAck: Codable, Equatable { let firstSeq: Int64; let lastSeq: Int64; let duplicate: Bool }
 struct CanvasStoredEvent { let seq: Int64; let body: Data }
 struct CanvasRecoveryBundle { let lastSeq: Int64; let snapshot: (throughSeq: Int64, ref: CanvasSnapshotRef)?; let events: [CanvasStoredEvent] }
 struct CanvasAppendRequest {
     let canvasId: String; let lease: CanvasEngineLease; let requestId: String; let command: CanvasJSON
     let requestHash: String; let expectedSeq: Int64; let events: [CanvasJSON]
-    let snapshot: CanvasSnapshotRef?; let blobRefs: [String]; let deliveries: [CanvasDeliveryDescriptor]
+    let snapshot: CanvasSnapshotRef?; let blobRefs: [String]; let deliveries: [CanvasDeliveryDescriptor]; let deliveryIntents: [String]
     // Transport version belongs to the bridge wrapper, not the Task1 semantic AppendRequest.
     init(data: Data) throws {
         let v = try CanvasJSON.parse(data)
-        guard case .object(let fields) = v, Set(fields.map { $0.0 }) == Set(["canvasId","lease","requestId","command","requestHash","expectedSeq","events","snapshot","blobRefs","deliveries"]) else { throw CanvasStorageError.invalid("append envelope fields") }
+        guard case .object(let fields) = v, Set(fields.map { $0.0 }).subtracting(["deliveryIntents"]) == Set(["canvasId","lease","requestId","command","requestHash","expectedSeq","events","snapshot","blobRefs","deliveries"]) else { throw CanvasStorageError.invalid("append envelope fields") }
         func text(_ v: CanvasJSON?, _ key: String) throws -> String { guard let s = v?.text, !s.isEmpty, s.utf8.count <= 512 else { throw CanvasStorageError.invalid(key) }; return s }
         canvasId = try text(v["canvasId"], "canvasId"); requestId = try text(v["requestId"], "requestId")
         lease = CanvasEngineLease(instanceId: try text(v["lease"]?["instanceId"], "instanceId"), generation: try text(v["lease"]?["generation"], "generation"))
@@ -33,6 +37,9 @@ struct CanvasAppendRequest {
         blobRefs = try refs.map { try text($0, "blobRef") }
         guard let snap = v["snapshot"] else { throw CanvasStorageError.invalid("snapshot") }
         if snap.isNull { snapshot = nil } else { snapshot = try JSONDecoder().decode(CanvasSnapshotRef.self, from: snap.data); guard snapshot!.schemaVersion == 1, !snapshot!.engineVersion.isEmpty, snapshot!.engineVersion.utf8.count <= 128 else { throw CanvasStorageError.invalid("snapshot version") } }
+        let tokens = v["deliveryIntents"]?.list ?? []
+        guard tokens.count <= 64, v["deliveryIntents"] == nil || v["deliveryIntents"]?.list != nil else { throw CanvasStorageError.invalid("delivery intents") }
+        deliveryIntents = try tokens.map { try text($0, "delivery intent") }
         deliveries = try ds.map { try JSONDecoder().decode(CanvasDeliveryDescriptor.self, from: $0.data) }
         guard CanvasBlobStore.validHash(requestHash), blobRefs.allSatisfy(CanvasBlobStore.validHash) else { throw CanvasStorageError.invalid("hash") }
     }

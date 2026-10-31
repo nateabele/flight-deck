@@ -2708,7 +2708,7 @@ original requests and the materialized state; Swift remains an opaque authority/
 `history/panel.ts` lives in the trusted mounted shell with its own CSS. Before/After uses inert
 comparison DOM inside the opaque preview while the live keyed renderer stays mounted with its
 private dirty state. Only Apply enters the native commit route. `history/preview.ts` provides one
-stable element/bounds/selection channel for history and later annotations, bound to the exact
+stable element/bounds/selection channel for history and annotations, bound to the exact
 frame, opaque origin and mount nonce. Selection stamps the actual applied revision and uses
 frame-local CSS rectangles. Comparison revisions never replace the committed renderer cursor;
 receipt-time prefix trimming and ordered IME catch-up retain their existing behavior. History
@@ -2722,3 +2722,15 @@ validation/hash algorithm. History request controls invalidate the reviewed Appl
 and the panel rechecks visible scope/policy/placement/target before accepting an async
 comparison or submitting Apply. No planner/native authority or renderer state-policy bypass
 is introduced by those UI checks.
+
+
+Canvas feedback remains TS-owned in `engine/annotations.ts`, `engine/feedback.ts` and
+`annotations/{panel,overlay}.ts`. `annotation.changed` and `feedback.sent` retain typed original
+intent, immutable rendered subject revisions and frozen included threads through replay. Feedback
+advances journal seq only. Geometry refreshes are separate from explicit selection changes.
+Native `CanvasDelivery` owns bounded intent grants, durable opaque outbox and receipts; it has no
+thread/reply/restore model. `CanvasAgentDelivery` binds actual project/agent/account/conversation
+and supported native endpoints, with no general peer flush or terminal typing fallback. Attempt
+state persists before RPC; ambiguous handoff remains uncertain and never blindly retries. Native
+receipts do not advance journal clocks. See [CANVAS.md](CANVAS.md) for statuses, restart/disable
+policy, export privacy, runtime boundaries and the windowless fake-channel WK target.

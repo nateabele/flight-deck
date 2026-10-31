@@ -1,5 +1,9 @@
+import { AnnotationPanel } from './annotations/panel.ts';
+import { contextBytes } from './engine/feedback.ts';
+import { deliverySchema } from './engine/protocol.ts';
+import type { EngineCommand } from './engine/protocol.ts';
 import { HistoryPanel } from './history/panel.ts';
-import { selectionSchema } from './history/preview.ts';
+import { selectionSchema, appliedRevisionSchema } from './history/preview.ts';
 import { createBundledKitReader, captureKitResources } from './kit/resources.ts';
 import { CanvasEngine } from './engine/commit.ts';
 import { createDocument } from './engine/model.ts';
@@ -15,7 +19,10 @@ declare global { interface Window { flightdeckCanvas: typeof api; } }
 const native = window as unknown as { webkit: { messageHandlers: { canvas: { postMessage(value: string): Promise<string>; }; }; }; };
 let engine: CanvasEngine | undefined;
 let busy = false;
+let submittedRenderRevision: string | null = null;
+let renderedRevision: string | null = null;
 let historyPanel: HistoryPanel | undefined;
+let annotationPanel: AnnotationPanel | undefined;
 let readKit: ReturnType<typeof createBundledKitReader> | undefined;
 const frame = document.querySelector('iframe')!;
 const status = document.querySelector('#status')!;
@@ -26,10 +33,21 @@ let request = 0;
 const pending = new Map<number, { resolve: (value: unknown) => void; timer: ReturnType<typeof setTimeout>; }>();
 window.addEventListener('message', event => {
   if (event.source !== frame.contentWindow || event.origin !== 'null' || event.data?.channel !== 'canvas-preview-1' || event.data.nonce !== nonce) return;
+  if (event.data.kind === 'preview.applied') {
+    const { channel: _, nonce: __, ...payload } = event.data;
+    const applied = appliedRevisionSchema.safeParse(payload); if (applied.success) renderedRevision = applied.data.revision;
+    return;
+  }
+  if (event.data.kind === 'selection.cleared') { annotationPanel?.clearGeometry(); return; }
   if (event.data.kind === 'loaded') { frameReady(); return; }
+  if (event.data.kind === 'selection.geometry') {
+    const { channel: _, nonce: __, ...payload } = event.data;
+    const selection = selectionSchema.safeParse({ ...payload, kind: 'selection.changed' });
+    if (selection.success) annotationPanel?.geometry(selection.data); return;
+  }
   if (event.data.kind === 'selection.changed') {
     const { channel: _, nonce: __, ...payload } = event.data; const selection = selectionSchema.safeParse(payload);
-    if (selection.success) historyPanel?.selection(selection.data); return;
+    if (selection.success) { historyPanel?.selection(selection.data); annotationPanel?.selection(selection.data); } return;
   }
   const task = pending.get(event.data.request);
   if (task) { clearTimeout(task.timer); pending.delete(event.data.request); task.resolve(event.data.result); }
@@ -48,6 +66,16 @@ async function previewCall(message: Record<string, unknown>) {
   });
   return result;
 }
+const selecting = new Set<string>();
+function panelPreview(source: string) {
+  return (message: Record<string, unknown>) => {
+    if (message.kind === 'selection-mode') {
+      if (message.enabled) selecting.add(source); else selecting.delete(source);
+      return previewCall({ ...message, enabled: selecting.size > 0 });
+    }
+    return previewCall(message);
+  };
+}
 async function render() {
   if (engine!.renderStatus.readOnly) {
     status.textContent = 'Read-only: ' + engine!.renderStatus.reasons.join('; ');
@@ -57,7 +85,8 @@ async function render() {
   const updates = engine!.presentationUpdates(applied.revision);
   // Catch up committed transitions, not the retried command: an ack-lost restore may
   // be unseen, already rendered, or followed by newer edits. Captures apply only once.
-  const result = await previewCall({ kind: 'render-updates', updates });
+  const result = updates.length ? await previewCall({ kind: 'render-updates', updates }) : { revision: applied.revision, unchanged: true };
+  submittedRenderRevision = engine!.state.revision;
   const report = result as { error?: string; resets?: unknown[]; deferred?: boolean; revision?: string; };
   status.textContent = `Committed ${engine!.lastSeq} · ` + (report.error ? `Render refused: ${report.error} (previous preview retained)` : report.deferred ? 'Waiting for text composition' : report.resets?.length ? `${report.resets.length} interaction state reset(s)` : engine!.state.revision);
   return result;
@@ -75,7 +104,7 @@ const api = {
     const result = await captureKitResources(manifest, readKit);
     return JSON.stringify({ manifest: result.manifest, dependencyHash: result.dependencyHash, count: result.blobs.length });
   },
-  inspect() { if (!engine) throw new Error("engine_not_ready"); return JSON.stringify({ state: engine.state, lastSeq: engine.lastSeq, checkpoints: checkpointSummaries(), history: engine.history, renderStatus: engine.renderStatus }); },
+  inspect() { if (!engine) throw new Error("engine_not_ready"); return JSON.stringify({ state: engine.state, lastSeq: engine.lastSeq, checkpoints: checkpointSummaries(), history: engine.history, annotations: engine.annotations, feedback: engine.feedback, renderStatus: engine.renderStatus }); },
   async boot(input: { canvasId: string; documentId: string; sessionId: string; lease: EngineLease; }) {
     if (engine || busy) throw new Error('engine already booted');
     busy = true;
@@ -96,7 +125,23 @@ const api = {
         } });
       const rendered = await render();
       historyPanel = new HistoryPanel(document.querySelector('#history')!, scope => ({ state: engine!.state, scopes: engine!.historyScopes, view: engine!.historyView(scope || engine!.state.rootId) }),
-        async command => JSON.parse(await api.apply(JSON.stringify(command))), previewCall);
+        async command => JSON.parse(await api.apply(JSON.stringify(command))), panelPreview('history'));
+      annotationPanel = new AnnotationPanel(document.querySelector('#annotations')!, engine, frame,
+        async command => { const result = JSON.parse(await applyInternal(JSON.stringify(command))); if (result.refusal) throw new Error(result.refusal.message); }, panelPreview('comments'),
+        async (action, selection) => {
+          if (busy) throw new Error('Wait for the current commit, then send again.');
+          if (action === 'revise-selection' && !selection) throw new Error('Select an element first.');
+          // Freeze synchronously at the trusted click, before any native await or producer edit.
+          if (!renderedRevision) throw new Error('Wait for the preview to render before sending.');
+          const frozen = engine!.freezeFeedback(selection?.subjectRevision ?? renderedRevision, selection ? { nodeId: selection.nodeId, subjectRevision: selection.subjectRevision } : null, action);
+          const messageId = crypto.randomUUID();
+          const descriptor = { messageId, destinationSessionId: input.sessionId, action, contextHash: frozen.contextHash };
+          await host.putBlob(input.canvasId, contextBytes(frozen.context));
+          const approval = await transport({ transportVersion: 1, canvasId: input.canvasId, lease: input.lease, method: 'deliveryIntent', payload: descriptor }) as { descriptor: unknown; intent: string };
+          const command: EngineCommand = { kind: 'feedback.send', eventId: messageId, actorId: 'canvas-user', descriptor: deliverySchema.parse(approval.descriptor), context: frozen.context };
+          const result = JSON.parse(await applyInternal(JSON.stringify(command), approval.intent));
+          if (result.refusal) throw new Error(result.refusal.message);
+        }, id => host.deliveryStatus(input.canvasId, id));
       if (!engine.renderStatus.readOnly && engine.recoveredInteractions.length) {
         const recovered = await previewCall({ kind: 'restore-state', scopeId: engine.state.rootId, snapshots: engine.recoveredInteractions });
         if ((recovered as { error?: string })?.error) throw new Error(String((recovered as { error: string }).error));
@@ -104,12 +149,16 @@ const api = {
       return JSON.stringify({ validated: true, seq: engine.lastSeq, revision: engine.state.revision, rendered });
     } finally { busy = false; }
   },
-  async apply(json: string) {
+  async apply(json: string) { return applyInternal(json); },
+};
+async function applyInternal(json: string, deliveryIntent?: string) {
     if (!engine || busy) throw Object.assign(new Error('Retry after ready'), { code: 'engine_not_ready' });
     busy = true;
     try {
       const command = JSON.parse(json);
       const query = engineQuerySchema.safeParse(command);
+      if (query.success && query.data.kind === 'annotation.list') return JSON.stringify({ annotations: engine.annotations, lastSeq: engine.lastSeq });
+      if (query.success && query.data.kind === 'feedback.list') return JSON.stringify({ feedback: engine.feedback, lastSeq: engine.lastSeq });
       if (query.success && query.data.kind === 'history.list') return JSON.stringify({ ...engine.historyView(query.data.scopeId), lastSeq: engine.lastSeq });
       if (query.success && query.data.kind === 'history.preview') {
         const plan = await engine.previewHistory(query.data.request);
@@ -124,17 +173,18 @@ const api = {
         return JSON.stringify({ plan, revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq });
       }
       if (query.success && query.data.kind === 'scope.inspect') return JSON.stringify({ scopeId: query.data.scopeId, scopeHash: currentScopeHash(engine.state, query.data.scopeId), revision: engine.state.revision, branchId: engine.state.branchId, lastSeq: engine.lastSeq });
-      const ack = await engine.submit(command);
+      const ack = await engine.submit(command, deliveryIntent);
       // Rendering follows durable acceptance. A renderer refusal retains its last-good DOM.
-      const rendered = await render();
+      const rendered = !(command.kind?.startsWith('annotation.') || command.kind === 'feedback.send') || engine.state.revision !== submittedRenderRevision ? await render() : { metadataOnly: true };
+      if (rendered && typeof rendered === 'object' && 'metadataOnly' in rendered) status.textContent = `Committed ${engine.lastSeq} · feedback saved` ;
       historyPanel?.refresh();
+      annotationPanel?.refresh();
       return JSON.stringify({ ...ack, revision: engine.state.revision, branchId: engine.state.branchId, rendered });
     } catch (error) {
       const refusal = error as { code?: string; message?: string; };
       status.textContent = `Refused: ${refusal.message ?? String(error)}`;
       return JSON.stringify({ refusal: { code: refusal.code ?? 'invalid_command', message: refusal.message ?? String(error) } });
     } finally { busy = false; }
-  },
-};
+}
 function checkpointSummaries() { return engine!.checkpoints.map(({ nodes, ...checkpoint }) => ({ ...checkpoint, nodeCount: Object.keys(nodes).length })); }
 window.flightdeckCanvas = api;

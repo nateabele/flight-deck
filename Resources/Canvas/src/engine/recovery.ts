@@ -1,3 +1,4 @@
+import { contextBytes, feedbackBlobRefs } from './feedback.ts';
 import { z } from 'zod';
 import { documentSchema, ENGINE_VERSION, recoveryBundleSchema, commitAckSchema } from './protocol.ts';
 import type { CanvasHost, EngineLease, DocumentState, Json, RecoveryBundle } from './protocol.ts';
@@ -23,7 +24,7 @@ export const metadataCommandSchema = z.discriminatedUnion('kind', [
 ]);
 export type MetadataCommand = z.infer<typeof metadataCommandSchema>;
 export function originalCommand(event: z.infer<typeof eventEnvelopeSchema> | z.infer<typeof pendingEventSchema>): Json {
-    if (event.kind === 'checkpoint.created' || event.kind === 'restore.applied' || event.kind === 'history.applied' || event.kind === 'branch.forked') return event.originalIntent;
+    if (event.kind === 'checkpoint.created' || event.kind === 'restore.applied' || event.kind === 'history.applied' || event.kind === 'branch.forked' || event.kind === 'annotation.changed' || event.kind === 'feedback.sent') return event.originalIntent;
     if (event.kind === 'mutation')
         return event.payload;
     const { eventId, actorId, scopeId, transactionId, kind, payload } = event;
@@ -86,6 +87,13 @@ export async function recoverCanvas(host: CanvasHost, canvasId: string, lease: E
     for (const event of allEvents) if (event.kind === 'resource' && event.payload.blobHash) {
         const bytes = await host.getBlob(canvasId, event.payload.blobHash);
         if (hashBytes(bytes) !== event.payload.blobHash || bytes.length !== event.payload.byteLength) fail('hash', 'registered resource blob differs');
+    }
+    // Trace references in snapshots too; native export never interprets comments.
+    for (const event of allEvents) {
+      const refs = event.kind === 'annotation.changed' ? (event.payload.fallback.cropHash ? [event.payload.fallback.cropHash] : [])
+        : event.kind === 'feedback.sent' ? [event.payload.contextHash, ...feedbackBlobRefs(event.originalIntent.context)] : [];
+      for (const hash of refs) if (hashBytes(await host.getBlob(canvasId, hash)) !== hash) fail('hash', 'feedback blob differs');
+      if (event.kind === 'feedback.sent' && hashBytes(contextBytes(event.originalIntent.context)) !== event.payload.contextHash) fail('hash', 'frozen context differs');
     }
     const checkpoints = new Map<string, HydratedCheckpoint>();
     for (const event of allEvents) {

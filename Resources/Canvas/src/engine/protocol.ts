@@ -1,4 +1,6 @@
 import { z } from 'zod';
+// Production CSP forbids eval; Zod must use its interpreter for every schema.
+z.config({ jitless: true });
 export type NodeId = string;
 export type RevisionId = string;
 export type BranchId = string;
@@ -87,9 +89,32 @@ export const forkCommandSchema = z.strictObject({ kind: z.literal('branch.fork')
 export const branchRecordSchema = z.strictObject({ id, parentBranchId: id, forkRevision: id,
   sourceCheckpointId: id.nullable(), label: z.string() });
 export type BranchRecord = z.infer<typeof branchRecordSchema>;
-export const engineCommandSchema = z.union([commandSchema, checkpointCommandSchema, restoreCommandSchema, historyCommandSchema, forkCommandSchema]);
+const commentText = z.string().min(1).max(8192).refine(s => s.trim().length > 0, 'Comment must contain text');
+export const annotationCommandSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('annotation.create'), eventId: id, actorId: id, threadId: id, nodeId: id, subjectRevision: id, text: commentText, cropHash: hash.nullable() }),
+  z.strictObject({ kind: z.literal('annotation.reply'), eventId: id, actorId: id, threadId: id, text: commentText }),
+  z.strictObject({ kind: z.literal('annotation.resolve'), eventId: id, actorId: id, threadId: id }),
+  z.strictObject({ kind: z.literal('annotation.reopen'), eventId: id, actorId: id, threadId: id }),
+]);
+export type AnnotationCommand = z.infer<typeof annotationCommandSchema>;
+export const annotationSchema = z.strictObject({ threadId: id, nodeId: id, subjectRevision: id, text: commentText,
+  status: z.enum(['open', 'resolved']), fallback: z.strictObject({ label: z.string().max(1024), ancestry: z.array(id).max(256), cropHash: hash.nullable() }),
+  replies: z.array(z.strictObject({ id, actorId: id, text: commentText })).max(512) });
+export type Annotation = z.infer<typeof annotationSchema>;
+export const deliverySchema = z.strictObject({ messageId: id, destinationSessionId: id, action: z.enum(['send-comments', 'revise-selection']), contextHash: hash, destinationGeneration: id.optional() });
+export type DeliveryDescriptor = z.infer<typeof deliverySchema>;
+export const feedbackContextSchema = z.strictObject({ schemaVersion: z.literal(1), canvasId: id, subjectRevision: id,
+  selection: z.strictObject({ nodeId: id, subjectRevision: id }).nullable(), threads: z.array(annotationSchema).max(256) });
+export type FeedbackContext = z.infer<typeof feedbackContextSchema>;
+export const feedbackCommandSchema = z.strictObject({ kind: z.literal('feedback.send'), eventId: id, actorId: id,
+  descriptor: deliverySchema, context: feedbackContextSchema });
+export type FeedbackCommand = z.infer<typeof feedbackCommandSchema>;
+export const deliveryStatusSchema = z.enum(['queued', 'attempting', 'delivered', 'acknowledged', 'failed', 'uncertain']);
+export const engineCommandSchema = z.union([commandSchema, checkpointCommandSchema, restoreCommandSchema, historyCommandSchema, forkCommandSchema, annotationCommandSchema, feedbackCommandSchema]);
 export type EngineCommand = z.infer<typeof engineCommandSchema>;
 export const engineQuerySchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('annotation.list') }),
+  z.strictObject({ kind: z.literal('feedback.list') }),
   z.strictObject({ kind: z.literal('history.list'), scopeId: id }),
   z.strictObject({ kind: z.literal('history.preview'), request: historyRequestSchema }),
   z.strictObject({ kind: z.literal('checkpoint.list') }),
@@ -114,12 +139,10 @@ export const leaseSchema = z.strictObject({ instanceId: id, generation: id });
 export type EngineLease = z.infer<typeof leaseSchema>;
 export const snapshotRefSchema = z.strictObject({ hash, engineVersion: id, schemaVersion: z.literal(1) });
 export type SnapshotRef = z.infer<typeof snapshotRefSchema>;
-export const deliverySchema = z.strictObject({ messageId: id, destinationSessionId: id, action: z.enum(['send-comments', 'revise-selection']), contextHash: hash });
-export type DeliveryDescriptor = z.infer<typeof deliverySchema>;
 export const storedEventSchema = z.strictObject({ seq: seq.positive(), body: jsonSchema });
 export type StoredEvent = z.infer<typeof storedEventSchema>;
 export type PendingEvent = { body: Json };
-export const appendRequestSchema = z.strictObject({ canvasId: id, lease: leaseSchema, requestId: id, command: jsonSchema, requestHash: hash, expectedSeq: seq, events: z.array(z.strictObject({ body: jsonSchema })).min(1), snapshot: snapshotRefSchema.nullable(), blobRefs: z.array(hash), deliveries: z.array(deliverySchema) });
+export const appendRequestSchema = z.strictObject({ canvasId: id, lease: leaseSchema, requestId: id, command: jsonSchema, requestHash: hash, expectedSeq: seq, events: z.array(z.strictObject({ body: jsonSchema })).min(1), snapshot: snapshotRefSchema.nullable(), blobRefs: z.array(hash), deliveries: z.array(deliverySchema), deliveryIntents: z.array(z.string().min(1).max(512)).optional() });
 export type AppendRequest = z.infer<typeof appendRequestSchema>;
 export const commitAckSchema = z.strictObject({ firstSeq: seq.positive(), lastSeq: seq.positive(), duplicate: z.boolean() }).refine(a => a.lastSeq >= a.firstSeq);
 export type CommitAck = z.infer<typeof commitAckSchema>;
@@ -130,7 +153,7 @@ export interface CanvasHost {
   append(request: AppendRequest): Promise<CommitAck>;
   putBlob(canvasId: string, bytes: Uint8Array): Promise<string>;
   getBlob(canvasId: string, hash: string): Promise<Uint8Array>;
-  deliveryStatus(canvasId: string, messageId: string): Promise<'queued' | 'delivered' | 'acknowledged' | 'failed'>;
+  deliveryStatus(canvasId: string, messageId: string): Promise<'queued' | 'attempting' | 'delivered' | 'acknowledged' | 'failed' | 'uncertain'>;
 }
 export const semanticSchemas = {
   node: nodeSchema, document: documentSchema, command: commandSchema, operation: operationSchema,

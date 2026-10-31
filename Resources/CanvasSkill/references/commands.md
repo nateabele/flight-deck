@@ -57,6 +57,7 @@ do not dump long history into model context. Status/read/export remain available
 subject to caller scope/ownership. Closing/reopening retains the writer and authored history;
 engine recovery replays committed state, not uncaptured private keystrokes.
 
+For durable comments and explicit user-authorized inbox delivery, read [feedback](feedback.md).
 For checkpoints and whole-subtree restore, read [checkpoints](checkpoints.md). Those typed
 commands use this same `canvas apply` route. Preview is read-only; applying requires its exact
 request and plan hash. A restore appends history and retains later checkpoints.

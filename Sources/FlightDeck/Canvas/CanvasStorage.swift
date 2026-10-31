@@ -11,6 +11,7 @@ final class CanvasStorage {
     private let canRead: () -> Bool
     private let canWrite: () -> Bool
     private let authorizeDelivery: (CanvasDeliveryDescriptor) -> Bool
+    var validateDeliveryIntent: ((CanvasDeliveryDescriptor, String?, CanvasStorageAuthority) -> Bool)?
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     // Tests can fail a statement inside the transaction to prove all records roll back.
     var beforeCommit: (() throws -> Void)?
@@ -24,7 +25,7 @@ final class CanvasStorage {
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             sqlite3_busy_timeout(database, 5000)
             let version = try query("PRAGMA user_version").first?.first?.integer ?? -1
-            guard version == 0 || version == 1 else { throw CanvasStorageError.invalid("unknown database schema") }
+            guard version == 0 || version == 1 || version == 2 else { throw CanvasStorageError.invalid("unknown database schema") }
             try execute("PRAGMA journal_mode=WAL"); try execute("PRAGMA synchronous=FULL"); try execute("PRAGMA foreign_keys=ON")
             if version == 0 {
                 // A version-zero existing database is not silently treated as an empty canvas.
@@ -50,6 +51,22 @@ final class CanvasStorage {
                   canvasExact(identity[0][1].text, authority.documentId),
                   canvasExact(identity[0][2].text, authority.sessionId) else { throw CanvasStorageError.authority }
             guard try query("PRAGMA quick_check").first?.first?.text == "ok" else { throw CanvasStorageError.database("integrity") }
+            if version < 2 {
+                try execute("BEGIN IMMEDIATE")
+                do {
+                    try execute("ALTER TABLE receipts RENAME TO receipts_v1")
+                    try execute("CREATE TABLE receipts(id TEXT PRIMARY KEY REFERENCES outbox(id), status TEXT NOT NULL CHECK(status IN ('queued','attempting','delivered','acknowledged','failed','uncertain')))")
+                    try execute("INSERT INTO receipts SELECT id, CASE WHEN status='queued' THEN 'failed' ELSE status END FROM receipts_v1")
+                    try execute("DROP TABLE receipts_v1")
+                    // Old/imported descriptors carry no local authorization. Their bytes remain
+                    // exportable, but reopening a journal must never manufacture a user click.
+                    try execute("CREATE TABLE delivery_authorizations(id TEXT PRIMARY KEY REFERENCES outbox(id))")
+                    try execute("PRAGMA user_version=2"); try execute("COMMIT")
+                } catch { try? execute("ROLLBACK"); throw error }
+            }
+            // A prior process may have handed off before dying. No automatic resend.
+            try execute("UPDATE receipts SET status='uncertain' WHERE status='attempting'")
+
         } catch { sqlite3_close(database); database = nil; throw error }
     }
     deinit { sqlite3_close(database) }
@@ -88,9 +105,10 @@ final class CanvasStorage {
             let final = seq + Int64(request.events.count)
             if let snapshot = request.snapshot { try execute("INSERT INTO snapshots VALUES(?,?)", [.integer(final), .blob(try JSONEncoder().encode(snapshot))]) }
             for hash in references { try execute("INSERT OR IGNORE INTO refs VALUES(?)", [.text(hash)]) }
-            for delivery in request.deliveries {
-                guard !delivery.messageId.isEmpty, delivery.messageId.utf8.count <= 512, !delivery.destinationSessionId.isEmpty, delivery.destinationSessionId.utf8.count <= 512, ["send-comments","revise-selection"].contains(delivery.action), authorizeDelivery(delivery) else { throw CanvasStorageError.authority }
+            for (index, delivery) in request.deliveries.enumerated() {
+                guard !delivery.messageId.isEmpty, delivery.messageId.utf8.count <= 512, !delivery.destinationSessionId.isEmpty, delivery.destinationSessionId.utf8.count <= 512, ["send-comments","revise-selection"].contains(delivery.action), (validateDeliveryIntent?(delivery, request.deliveryIntents.indices.contains(index) ? request.deliveryIntents[index] : nil, binding) ?? authorizeDelivery(delivery)) else { throw CanvasStorageError.authority }
                 try execute("INSERT INTO outbox VALUES(?,?,?)", [.text(delivery.messageId),.integer(final),.blob(try JSONEncoder().encode(delivery))])
+                try execute("INSERT INTO delivery_authorizations VALUES(?)", [.text(delivery.messageId)])
                 try execute("INSERT INTO receipts VALUES(?,'queued')", [.text(delivery.messageId)])
             }
             try execute("INSERT INTO requests VALUES(?,?,?,?,?)", [.text(request.requestId),.text(request.requestHash),.integer(seq+1),.integer(final),.blob(request.command.data)])
@@ -115,17 +133,27 @@ final class CanvasStorage {
     // Native delivery workers call these only after checking current destination policy.
     func pendingDeliveries(binding: CanvasStorageAuthority) throws -> [CanvasDeliveryDescriptor] { try synchronized {
         try checkWrite(binding)
-        return try query("SELECT descriptor FROM outbox JOIN receipts ON outbox.id=receipts.id WHERE status='queued' ORDER BY seq").map { try JSONDecoder().decode(CanvasDeliveryDescriptor.self, from: $0[0].bytes!) }.filter(authorizeDelivery)
+        return try query("SELECT descriptor FROM outbox JOIN receipts ON outbox.id=receipts.id JOIN delivery_authorizations ON outbox.id=delivery_authorizations.id WHERE status='queued' ORDER BY seq").map { try JSONDecoder().decode(CanvasDeliveryDescriptor.self, from: $0[0].bytes!) }
     } }
     func recordDelivery(_ messageId: String, status: String, binding: CanvasStorageAuthority) throws { try synchronized {
-        try checkWrite(binding); guard ["queued","delivered","acknowledged","failed"].contains(status), let row = try query("SELECT descriptor FROM outbox WHERE id=?", [.text(messageId)]).first, authorizeDelivery(try JSONDecoder().decode(CanvasDeliveryDescriptor.self, from: row[0].bytes!)) else { throw CanvasStorageError.authority }
+        try checkWrite(binding); guard ["queued","attempting","delivered","acknowledged","failed","uncertain"].contains(status), !(try query("SELECT id FROM delivery_authorizations WHERE id=?", [.text(messageId)])).isEmpty else { throw CanvasStorageError.authority }
         try execute("UPDATE receipts SET status=? WHERE id=?", [.text(status),.text(messageId)])
+    } }
+    func claimDelivery(_ id: String, binding: CanvasStorageAuthority) throws -> Bool { try synchronized {
+        try checkWrite(binding)
+        try execute("UPDATE receipts SET status='attempting' WHERE id=? AND status='queued' AND id IN (SELECT id FROM delivery_authorizations)", [.text(id)])
+        return sqlite3_changes(database) == 1
+    } }
+    func finishDelivery(_ id: String, status: String, canvasId: String) throws { try synchronized {
+        try checkRead(canvasId)
+        guard ["delivered", "acknowledged", "failed", "uncertain"].contains(status) else { throw CanvasStorageError.invalid("receipt transition") }
+        try execute("UPDATE receipts SET status=? WHERE id=? AND status='attempting'", [.text(status),.text(id)])
     } }
     // Export is self-contained opaque data, including dedup commands/acks and every referenced blob.
     func export(canvasId: String) throws -> Data { try synchronized {
         try checkRead(canvasId); try execute("BEGIN")
         do {
-            var tables: [(String, CanvasJSON)] = [("storageVersion",.number(1))]
+            var tables: [(String, CanvasJSON)] = [("storageVersion",.number(2))]
             for name in ["identity","events","requests","snapshots","refs","outbox","receipts"] {
                 let rows = try query("SELECT * FROM \(name)")
                 tables.append((name,.array(rows.map { .array($0.map { v in switch v { case .integer(let i): return .number(Double(i)); case .text(let s): return .string(s); case .blob(let b): return .string(b.base64EncodedString()) } }) })))

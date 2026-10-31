@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { commandSchema, feedbackSchema, checkpointSchema, resourceSchema, actionSchema, ENGINE_VERSION, checkpointCommandSchema, restoreCommandSchema, historyCommandSchema, forkCommandSchema, branchRecordSchema } from './protocol.ts';
+import { commandSchema, feedbackSchema, checkpointSchema, resourceSchema, actionSchema, ENGINE_VERSION, checkpointCommandSchema, restoreCommandSchema, historyCommandSchema, forkCommandSchema, branchRecordSchema, annotationCommandSchema, annotationSchema, feedbackCommandSchema, deliverySchema } from './protocol.ts';
 import type { Command, DocumentState, DocumentRevision } from './protocol.ts';
 import { reduce } from './reduce.ts';
 import { fail, validateDocument } from './model.ts';
@@ -14,6 +14,10 @@ import { canonicalType } from '../kit/catalog.ts';
 import { compatibleValue, constraintsFor } from '../kit/constraints.ts';
 import { captureIdentity, supportsCapture } from './checkpoints.ts';
 import { bindEditRevision, historyPlanSchema, projectHistory, forkRecord, forkRevision, selectHistoryTarget, planHistory, applyHistory, scopedEditEntries } from './branches.ts';
+import { changeAnnotation } from './annotations.ts';
+import type { Annotation } from './protocol.ts';
+import { contextBytes, validateFrozenFeedback } from './feedback.ts';
+import { hashBytes } from '../host/storage.ts';
 const id = z.string().min(1);
 const common = {
   schemaVersion: z.literal(1), canvasId: id, documentId: id, sessionId: id,
@@ -34,6 +38,8 @@ const variants = [
   z.strictObject({ ...common, kind: z.literal('history.applied'), originalIntent: historyCommandSchema,
     payload: lineageSchema.extend({ plan: historyPlanSchema, sourceCheckpointId: id, source: checkpointRecordSchema.nullable(), previousEntryId: id.nullable() }) }),
   z.strictObject({ ...common, kind: z.literal('branch.forked'), originalIntent: forkCommandSchema, payload: branchRecordSchema }),
+  z.strictObject({ ...common, kind: z.literal('annotation.changed'), originalIntent: annotationCommandSchema, payload: annotationSchema }),
+  z.strictObject({ ...common, kind: z.literal('feedback.sent'), originalIntent: feedbackCommandSchema, payload: deliverySchema }),
 ] as const;
 export const pendingEventSchema = z.discriminatedUnion('kind', variants);
 const sequence = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
@@ -48,6 +54,8 @@ export const eventEnvelopeSchema = z.discriminatedUnion('kind', [
   variants[7].extend({ seq: sequence }),
   variants[8].extend({ seq: sequence }),
   variants[9].extend({ seq: sequence }),
+  variants[10].extend({ seq: sequence }),
+  variants[11].extend({ seq: sequence }),
 ]);
 // Pending records omit the storage-assigned sequence; committed records require it.
 export type PendingEnvelope = z.infer<typeof pendingEventSchema>;
@@ -70,6 +78,8 @@ export function replay(initial: DocumentState, input: unknown[], throughSeq = 0,
   const revisions: DocumentRevision[] = [];
   const events: EventEnvelope[] = [];
   const resources = new Map<string, Resource>(), actions = new Map<string, Action>(), seenCheckpoints = new Map<string, HydratedCheckpoint>(), scopedHeads = new Map<string, string>();
+  const annotations = new Map<string, Annotation>();
+  const annotationVersions = new Map<string, Set<string>>();
   const registered = new Map<string, Resource | Action>();
   const states = new Map<string, DocumentState>([[initial.revision, initial]]);
   const environment = (kit: unknown) => ({ resources: [...resources.values()], actions: [...actions.values()], kit: kit ? validateKitManifest(kit, 'retained') : null });
@@ -176,6 +186,18 @@ export function replay(initial: DocumentState, input: unknown[], throughSeq = 0,
       scopedHeads.set(event.scopeId, event.eventId); state = next;
     } else {
       if (event.revision !== state.revision) fail('revision', 'non-design event changed design revision');
+      if (event.kind === 'annotation.changed') {
+        const c = event.originalIntent;
+        const expected = changeAnnotation(annotations, c, c.kind === 'annotation.create' ? states.get(c.subjectRevision) : undefined);
+        if (event.eventId !== c.eventId || event.actorId !== c.actorId || event.scopeId !== expected.nodeId || event.transactionId !== event.eventId || hashJson(expected) !== hashJson(event.payload)) fail('annotation', 'annotation intent/record differs');
+        annotations.set(expected.threadId, expected);
+        const versions = annotationVersions.get(expected.threadId) ?? new Set<string>(); versions.add(hashJson(expected)); annotationVersions.set(expected.threadId, versions);
+      }
+      if (event.kind === 'feedback.sent') {
+        const c = event.originalIntent;
+        validateFrozenFeedback(c.context, event.canvasId, annotations, (revision, nodeId) => { const at = states.get(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId)); }, thread => annotationVersions.get(thread.threadId)?.has(hashJson(thread)) ?? false);
+        if (event.eventId !== c.eventId || event.actorId !== c.actorId || event.scopeId !== state.rootId || event.transactionId !== c.eventId || hashJson(c.descriptor) !== hashJson(event.payload) || hashBytes(contextBytes(c.context)) !== c.descriptor.contextHash || c.descriptor.action === 'revise-selection' && !c.context.selection) fail('feedback-context', 'feedback intent/descriptor differs');
+      }
       if (event.kind === 'resource') { registerDependency(registered, event.payload); resources.set(event.payload.resourceId, event.payload); }
       if (event.kind === 'action') { registerDependency(registered, event.payload); actions.set(event.payload.actionId, event.payload); }
       if (event.kind === 'checkpoint.created') {
@@ -201,5 +223,5 @@ export function replay(initial: DocumentState, input: unknown[], throughSeq = 0,
     const group = captureGroups.get(saved.revision) ?? { schemaVersion: 1, revision: saved.revision, controls: [] };
     group.controls.push(saved.control); captureGroups.set(saved.revision, group);
   }
-  return { state, lastSeq, revisions, events, engineVersion: ENGINE_VERSION, capturedInteractions: [...captureGroups.values()] };
+  return { state, lastSeq, revisions, events, engineVersion: ENGINE_VERSION, capturedInteractions: [...captureGroups.values()], annotations: [...annotations.values()] };
 }

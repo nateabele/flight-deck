@@ -39,6 +39,7 @@ export function restore(element: HTMLElement, state: LocalState) {
 
 type Point = { element: HTMLElement; node: Node; offset: number; text: string | null; };
 export function captureSelection(container: HTMLElement): (() => void) | undefined {
+  if (!container.ownerDocument.hasFocus()) return;
   const selection = container.ownerDocument.getSelection();
   const active = container.ownerDocument.activeElement;
   if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return;

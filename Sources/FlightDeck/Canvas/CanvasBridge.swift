@@ -11,6 +11,8 @@ import WebKit
     var validateAuthority: () throws -> Void
     var didLoad: () throws -> Void
     var canMutate: () -> Bool
+    var deliveryIntent: ((CanvasDeliveryDescriptor) async throws -> CanvasDeliveryGrant)?
+    var didAppend: ((CanvasAppendRequest) -> Void)?
     var readBundledResource: (String) throws -> Data = { _ in throw CanvasStorageError.authority }
     init(binding: CanvasStorageAuthority, storage: CanvasStorage, validateAuthority: @escaping () throws -> Void, didLoad: @escaping () throws -> Void, canMutate: @escaping () -> Bool = { true }) {
         self.binding = binding; self.storage = storage; self.validateAuthority = validateAuthority; self.didLoad = didLoad; self.canMutate = canMutate
@@ -27,6 +29,20 @@ import WebKit
                                    registeredView: message.webView === webView, port: message.frameInfo.securityOrigin.port), let json = message.body as? String else {
                 throw CanvasControlError(code: "bridge_authority", message: "Only the registered Canvas shell may call the bridge.")
             }
+            let value = try validatedRequest(json)
+            if value["method"]?.text == "deliveryIntent" {
+                guard canMutate(), let mint = deliveryIntent, let payload = value["payload"] else { throw CanvasStorageError.authority }
+                let descriptor = try JSONDecoder().decode(CanvasDeliveryDescriptor.self, from: payload.data)
+                Task { @MainActor in
+                    do {
+                        try validateAuthority()
+                        let grant = try await mint(descriptor)
+                        try validateAuthority()
+                        replyHandler(String(decoding: try JSONEncoder().encode(grant), as: UTF8.self), nil)
+                    } catch { replyHandler(CanvasJSON.object([("error",.string("delivery_authority")),("message",.string(String(describing: error)))]).json, nil) }
+                }
+                return
+            }
             let response = try request(json)
             guard response.utf8.count <= Self.maxFrameBytes else { throw CanvasControlError(code: "bridge_limit", message: "Bridge reply exceeds 24 MiB.") }
             replyHandler(response, nil)
@@ -35,13 +51,18 @@ import WebKit
             replyHandler(refusal.json, nil)
         }
     }
-    func request(_ json: String) throws -> String {
+    private func validatedRequest(_ json: String) throws -> CanvasJSON {
         try validateAuthority()
         let v = try CanvasJSON.parse(Data(json.utf8), maxBytes: Self.maxFrameBytes)
         guard v["transportVersion"]?.integer == 1, canvasExact(v["canvasId"]?.text, binding.canvasId),
               canvasExact(v["lease"]?["instanceId"]?.text, binding.lease.instanceId),
-              canvasExact(v["lease"]?["generation"]?.text, binding.lease.generation), let method = v["method"]?.text,
-              let payload = v["payload"] else { throw CanvasStorageError.authority }
+              canvasExact(v["lease"]?["generation"]?.text, binding.lease.generation), v["method"]?.text != nil,
+              v["payload"] != nil else { throw CanvasStorageError.authority }
+        return v
+    }
+    func request(_ json: String) throws -> String {
+        let v = try validatedRequest(json)
+        let method = v["method"]!.text!, payload = v["payload"]!
         let result: CanvasJSON
         switch method {
         case "load":
@@ -49,7 +70,10 @@ import WebKit
             return String(decoding: try storage.load(canvasId: binding.canvasId).wireData(), as: UTF8.self)
         case "append":
             guard canMutate() else { throw CanvasControlError.notReady }
-            let ack = try storage.append(CanvasAppendRequest(data: payload.data), binding: binding)
+            let append = try CanvasAppendRequest(data: payload.data)
+            let ack = try storage.append(append, binding: binding)
+            // Storage has committed event + descriptor + authorization before any drain.
+            didAppend?(append)
             result = try CanvasJSON.parse(JSONEncoder().encode(ack))
         case "putBlob":
             guard canMutate() else { throw CanvasControlError.notReady }

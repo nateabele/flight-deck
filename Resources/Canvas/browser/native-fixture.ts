@@ -1,4 +1,5 @@
 // Test-only WK transport. The production shell and opaque preview are served unchanged.
+import { hashJson } from '../src/engine/hash.ts';
 import { MemoryCanvasHost } from '../test/fixtures/host.ts';
 import { encodeBytes, decodeBytes } from '../src/host/bridge.ts';
 const w = window as any;
@@ -10,6 +11,8 @@ w.webkit = { messageHandlers: { canvas: { async postMessage(json: string) {
     else if (m.method === 'append') result = await host.append(m.payload);
     else if (m.method === 'putBlob') result = await host.putBlob(m.canvasId, decodeBytes(m.payload));
     else if (m.method === 'getBlob') result = { encoding: 'base64', data: encodeBytes(await host.getBlob(m.canvasId, m.payload)) };
+    else if (m.method === 'deliveryIntent') { const descriptor = { ...m.payload, destinationGeneration: 'test-conversation' }; const intent = crypto.randomUUID(); host.intents.set(intent, hashJson(descriptor)); result = { descriptor, intent }; }
+    else if (m.method === 'deliveryStatus') result = await host.deliveryStatus(m.canvasId, m.payload);
     else if (m.method === 'bundledResource') result = { encoding: 'base64', data: w.testResourceBytes[m.payload] };
     else throw new Error('unsupported test method');
     return JSON.stringify(result);

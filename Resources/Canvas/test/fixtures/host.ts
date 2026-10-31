@@ -11,7 +11,9 @@ export class MemoryCanvasHost implements CanvasHost {
         hash: string;
         ack: CommitAck;
     }>();
-    receipts = new Map<string, 'queued' | 'delivered' | 'acknowledged' | 'failed'>();
+    intents = new Map<string, string>();
+    deliveries: AppendRequest['deliveries'] = [];
+    receipts = new Map<string, 'queued' | 'attempting' | 'delivered' | 'acknowledged' | 'failed' | 'uncertain'>();
     private failure: string | null = null;
     loseAck = false;
     seed(state: DocumentState) { const bytes = new TextEncoder().encode(JSON.stringify({ schemaVersion: 1, engineVersion: ENGINE_VERSION, canvasId: 'canvas-a', sessionId: 'session-a', throughSeq: 0, state, stateHash: hashJson(state), initialHash: hashJson(state), requests: [], events: [] })); const hash = hashBytes(bytes); this.blobs.set(hash, bytes); this.bundle.snapshot = { throughSeq: 0, ref: { hash, engineVersion: ENGINE_VERSION, schemaVersion: 1 } }; }
@@ -24,14 +26,15 @@ export class MemoryCanvasHost implements CanvasHost {
         if (old.hash !== r.requestHash)
             throw new Error('duplicate');
         return { ...old.ack, duplicate: true };
-    } if (this.failure) {
+    } for (let i = 0; i < r.deliveries.length; i++) if (this.intents.get(r.deliveryIntents?.[i] ?? '') !== hashJson(r.deliveries[i])) throw new Error('delivery_authority');
+    if (this.failure) {
         const f = this.failure;
         this.failure = null;
         throw new Error(f);
     } if (r.expectedSeq !== this.bundle.lastSeq)
         throw new Error('CAS'); for (const hash of [...r.blobRefs, ...(r.snapshot ? [r.snapshot.hash] : []), ...r.deliveries.map(d => d.contextHash)])
         await this.getBlob(r.canvasId, hash); const ack = { firstSeq: this.bundle.lastSeq + 1, lastSeq: this.bundle.lastSeq + r.events.length, duplicate: false }; const events = r.events.map((e, i) => ({ seq: ack.firstSeq + i, body: structuredClone(e.body) })); this.bundle.events.push(...events); this.bundle.lastSeq = ack.lastSeq; if (r.snapshot)
-        this.bundle.snapshot = { throughSeq: ack.lastSeq, ref: r.snapshot }; this.requests.set(r.requestId, { hash: r.requestHash, ack }); r.deliveries.forEach(d => this.receipts.set(d.messageId, 'queued')); if (this.loseAck) {
+        this.bundle.snapshot = { throughSeq: ack.lastSeq, ref: r.snapshot }; this.requests.set(r.requestId, { hash: r.requestHash, ack }); this.deliveries.push(...structuredClone(r.deliveries)); r.deliveries.forEach(d => this.receipts.set(d.messageId, 'queued')); if (this.loseAck) {
         this.loseAck = false;
         throw new Error('ack-lost');
     } return ack; }

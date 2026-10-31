@@ -21,10 +21,11 @@ function drainUpdates() {
 }
 // The renderer applies its deferred first transition at compositionend. Drain the
 // remaining committed transitions afterwards, skipping any already-applied capture.
-document.addEventListener('compositionend', () => queueMicrotask(drainUpdates), true);
+document.addEventListener('compositionend', () => queueMicrotask(() => { drainUpdates(); elements.refresh(); publishRevision(); }), true);
 const origin = location.protocol === 'canvas:' ? 'canvas://app' : location.origin;
 let nonce: string | undefined;
-const elements = new ElementChannel(renderer, selection => parent.postMessage({ ...selection, channel: 'canvas-preview-1', nonce }, '*'));
+function publishRevision() { parent.postMessage({ channel: 'canvas-preview-1', nonce, kind: 'preview.applied', revision: renderer.appliedRevision }, '*'); }
+const elements = new ElementChannel(renderer, (selection, picked) => parent.postMessage({ ...selection, kind: selection ? (picked ? 'selection.changed' : 'selection.geometry') : 'selection.cleared', channel: 'canvas-preview-1', nonce }, '*'));
 const comparison = document.createElement('section'); comparison.id = 'history-comparison'; document.body.append(comparison);
 function endComparison() { comparison.replaceChildren(); renderer.container.hidden = false; elements.paint(); }
 function compare(before: DocumentState, after: DocumentState, scopeId: string) {
@@ -68,6 +69,6 @@ window.addEventListener('message', event => {
     : event.data.kind === 'restore-preview' ? renderer.previewRestore(event.data.revision, event.data.state, event.data.scopeId, event.data.interaction)
       : { ...renderer.apply(event.data.state, event.data.presentation), revision: renderer.appliedRevision }; }
   catch (error) { result = { error: String(error) }; }
-  elements.paint();
+  elements.refresh(); publishRevision();
   parent.postMessage({ channel: 'canvas-preview-1', nonce, request: event.data.request, result }, '*');
 });

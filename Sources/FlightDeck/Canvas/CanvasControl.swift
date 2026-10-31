@@ -23,6 +23,9 @@ enum CanvasPreferences {
     private let ownerProject: (UUID) -> UUID?
     private var registrations: [Registration]?
     private var coordinators: [String: CanvasEngineCoordinator] = [:]
+    private var deliveries: [String: CanvasDelivery] = [:]
+    var deliveryChannel: CanvasDeliveryChannel?
+    private var deliveryTimer: Task<Void, Never>?
     private var stores: [String: CanvasStorage] = [:]
     var runtimeFactory: ((CanvasStorageAuthority, CanvasStorage, @escaping () throws -> Void, @escaping () throws -> Void, @escaping () -> Void) throws -> CanvasEngineRuntime)?
     init(root: URL, resources: URL, enabled: @escaping () -> Bool, ownerProject: @escaping (UUID) -> UUID?) {
@@ -34,7 +37,7 @@ enum CanvasPreferences {
     func setEnabled(_ value: Bool) { setPreference?(value); refreshEnablement() }
     func refreshEnablement() {
         let value = enabled()
-        if !value { for coordinator in coordinators.values { coordinator.disable() } }
+        if !value { for delivery in deliveries.values { delivery.authority.revoke() }; for coordinator in coordinators.values { coordinator.disable() } }
         if value != lastEnablement { lastEnablement = value; onEnablementChanged?(value) }
     }
     func request(_ request: WireCanvasRequest, caller: ControlCaller, scope: ControlScopeLevel) async throws -> String {
@@ -90,8 +93,17 @@ enum CanvasPreferences {
     private func storage(for registration: Registration) throws -> CanvasStorage {
         if let store = stores[registration.canvasId] { return store }
         let authority = CanvasStorageAuthority(canvasId: registration.canvasId, documentId: registration.documentId, sessionId: registration.sessionId.uuidString, lease: .init(instanceId: "stopped", generation: UUID().uuidString))
+        let delivery = deliveryChannel.map { CanvasDelivery(channel: $0, enabled: enabled) }
         let store = try CanvasStorage(root: root.appendingPathComponent(registration.canvasId), authority: authority, canRead: { true }, canWrite: enabled)
-        stores[registration.canvasId] = store; return store
+        if let delivery {
+            store.validateDeliveryIntent = { [weak delivery] descriptor, token, binding in
+                delivery?.authority.validate(descriptor, token: token, binding: binding) ?? false
+            }
+            deliveries[registration.canvasId] = delivery
+        }
+        stores[registration.canvasId] = store
+        startDeliveryTimer()
+        return store
     }
     private func coordinator(for registration: Registration) throws -> CanvasEngineCoordinator {
         if let coordinator = coordinators[registration.canvasId] { return coordinator }
@@ -107,9 +119,40 @@ enum CanvasPreferences {
             }
             let lost: () -> Void = { [weak owner] in owner?.processLost(lease) }
             if let factory = self.runtimeFactory { return try factory(binding, storage, validate, replaying, lost) }
-            return try CanvasWebView(binding: binding, storage: storage, resources: resources, validate: validate, canMutate: { [weak owner] in owner?.state == .ready }, replaying: replaying, processLoss: lost)
+            let runtime = try CanvasWebView(binding: binding, storage: storage, resources: resources, validate: validate, canMutate: { [weak owner] in owner?.state == .ready }, replaying: replaying, processLoss: lost)
+            if let delivery = self.deliveries[registration.canvasId] {
+                runtime.bridge.deliveryIntent = { [weak self] descriptor in
+                    guard let self else { throw CanvasStorageError.authority }
+                    let currentProject = self.ownerProject(registration.sessionId)
+                    // A closed origin may retain a local failed/inbox row. A moved live
+                    // tab cannot authorize delivery into a different project's context.
+                    guard currentProject == nil || currentProject == registration.projectId else { throw CanvasStorageError.authority }
+                    return try await delivery.intent(descriptor, binding: binding, storage: storage)
+                }
+                runtime.bridge.didAppend = { request in
+                    delivery.authority.consume(request.deliveryIntents)
+                    Task { await delivery.drain(storage: storage, binding: binding) }
+                }
+                Task { await delivery.drain(storage: storage, binding: binding) }
+            }
+            return runtime
         }
         coordinators[registration.canvasId] = coordinator; return coordinator
+    }
+    private func startDeliveryTimer() {
+        guard deliveryTimer == nil else { return }
+        deliveryTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard let self else { return }
+                guard self.enabled() else { continue }
+                for (id, delivery) in self.deliveries {
+                    guard let registration = self.registrations?.first(where: { $0.canvasId == id }), let storage = self.stores[id], let lease = self.coordinators[id]?.lease else { continue }
+                    let binding = CanvasStorageAuthority(canvasId: id, documentId: registration.documentId, sessionId: registration.sessionId.uuidString, lease: lease)
+                    await delivery.drain(storage: storage, binding: binding)
+                }
+            }
+        }
     }
     private func metadata(_ r: Registration, coordinator: CanvasEngineCoordinator?) -> CanvasJSON {
         .object([("canvasId", .string(r.canvasId)), ("documentId", .string(r.documentId)), ("sessionId", .string(r.sessionId.uuidString)), ("projectId", .string(r.projectId.uuidString)), ("state", .string(enabled() ? (coordinator?.state.rawValue ?? "stopped") : "disabled")), ("engine", coordinator?.runtime?.information.flatMap { try? CanvasJSON.parse(Data($0.utf8)) } ?? .null), ("failure", coordinator?.failure.map(CanvasJSON.string) ?? .null)])

@@ -299,6 +299,30 @@ final class PeerMessagingService {
         }
     }
 
+    // Canvas uses this narrow native-only route. Calling flush would also allow
+    // three prompt/keystroke fallbacks and silently change the user's send authority.
+    func canvasNativeEndpoint(tab: UUID, conversation: UUID) async -> String? {
+        guard tabs.first(where: { $0.id == tab })?.pinnedConversationID == conversation else { return nil }
+        let configs = configDirectories()
+        let native = await Task.detached { PeerRegistry.sessions(configs: configs) }.value
+        guard tabs.first(where: { $0.id == tab })?.pinnedConversationID == conversation else { return nil }
+        let matches = native.filter { ($0["sessionId"] as? String)?.lowercased() == conversation.uuidString.lowercased() }
+        return matches.count == 1 ? matches[0]["address"] as? String : nil
+    }
+    func deliverCanvasNative(tab: UUID, conversation: UUID, expectedGeneration: String,
+                             generation: (String) -> String, text: String, enabled: () -> Bool) async throws -> CanvasDeliveryOutcome {
+        guard enabled(), let session = tabs.first(where: { $0.id == tab && $0.agent == .claude && $0.pinnedConversationID == conversation }),
+              let endpoint = await canvasNativeEndpoint(tab: tab, conversation: conversation), generation(endpoint) == expectedGeneration else { return .unavailable }
+        let source = try await helper(for: session)
+        guard enabled(), tabs.first(where: { $0.id == tab })?.pinnedConversationID == conversation,
+              let current = await canvasNativeEndpoint(tab: tab, conversation: conversation),
+              current == endpoint, generation(current) == expectedGeneration else { return .unavailable }
+        // The endpoint lookup above suspends; recheck native permission after it.
+        guard enabled() else { return .unavailable }
+        _ = try await source.call("send", ["to": current, "message": text, "session_id": conversation.uuidString.lowercased()])
+        return .accepted
+    }
+
     /// The value of `name="…"` in a `<cross-session-message>` opening tag.
     static func attribute(_ name: String, in text: String) -> String? {
         guard let start = text.range(of: name + "=\""),

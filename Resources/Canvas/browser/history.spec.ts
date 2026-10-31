@@ -30,7 +30,7 @@ async function edit(page: Page, id: string, value: string) {
 test('mounted history UI previews without commit, preserves dirty kit state, navigates forks and undoes restores', async ({ page }) => {
   await boot(page); await cp(page, 'C1'); await edit(page, 'wide', 'C2'); await cp(page, 'C2');
   await page.getByLabel('History scope', { exact: true }).selectOption('sidebar');
-  const input = page.frameLocator('iframe').locator('main [data-node-id=search]');
+  const input = page.frameLocator('iframe').locator('body > main [data-node-id=search]');
   await input.fill('private dirty');
   await input.evaluate((e: HTMLInputElement) => e.setSelectionRange(2, 6));
   const seq = (await inspect(page)).lastSeq;
@@ -54,7 +54,7 @@ test('mounted history UI previews without commit, preserves dirty kit state, nav
   await page.getByLabel('Checkpoint', { exact: true }).selectOption('C1');
   await page.getByRole('button', { name: 'Apply comparison', exact: true }).click();
   await page.getByRole('button', { name: 'Forward', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'multiple lineages' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Canvas history', exact: true }).getByRole('status').filter({ hasText: 'multiple lineages' })).toBeVisible();
   await page.getByLabel('Forward lineage', { exact: true }).selectOption({ label: 'C2' });
   await page.getByRole('button', { name: 'Forward', exact: true }).click();
   await page.getByRole('button', { name: 'Apply comparison', exact: true }).click();
@@ -71,7 +71,7 @@ test('deleted scopes stay selectable and restoration requires explicit valid ins
   await page.getByLabel('History scope', { exact: true }).selectOption('sidebar');
   await page.getByLabel('Checkpoint', { exact: true }).selectOption('C1');
   await expect(page.getByRole('button', { name: 'Apply comparison', exact: true })).toBeDisabled();
-  await expect(page.getByRole('status').filter({ hasText: 'explicit insertion' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Canvas history', exact: true }).getByRole('status').filter({ hasText: 'explicit insertion' })).toBeVisible();
   await page.getByLabel('Insertion parent', { exact: true }).selectOption('root');
   await page.getByLabel('Insertion anchor', { exact: true }).selectOption('main');
   await page.getByRole('button', { name: 'Refresh comparison', exact: true }).click();
@@ -83,7 +83,7 @@ test('deleted scopes stay selectable and restoration requires explicit valid ins
 });
 test('history captured-state policy restores only explicit supported values after read-only comparison', async ({ page }) => {
   await boot(page);
-  const input = page.frameLocator('iframe').locator('main [data-node-id=search]');
+  const input = page.frameLocator('iframe').locator('body > main [data-node-id=search]');
   await input.fill('explicit capture');
   const info = await inspect(page);
   await apply(page, { kind: 'checkpoint.create', eventId: 'capture', actorId: 'a', checkpointId: 'captured', scopeId: 'root', expectedRevision: info.state.revision, label: 'Captured', parentCheckpointId: null, capture: 'supported' });
@@ -92,6 +92,9 @@ test('history captured-state policy restores only explicit supported values afte
   await page.getByLabel('State policy', { exact: true }).selectOption('restore-captured');
   await page.getByLabel('Checkpoint', { exact: true }).selectOption('captured');
   const seq = (await inspect(page)).lastSeq;
+  // Comparison renderers have their own authored main nodes; address the mounted
+  // live preview even while both comparison panes still exist during async Apply.
+  await expect(input).toHaveCount(1);
   await page.getByRole('button', { name: 'Leave comparison', exact: true }).click();
   await expect(input).toHaveValue('current private typing'); expect((await inspect(page)).lastSeq).toBe(seq);
   await page.getByRole('button', { name: 'Refresh comparison', exact: true }).click();
@@ -102,14 +105,14 @@ test('history captured-state policy restores only explicit supported values afte
 test('scope picking names the actual rendered revision during IME lag and ignores other message sources', async ({ page }) => {
   await boot(page); await cp(page, 'C1');
   const before = await inspect(page);
-  const input = page.frameLocator('iframe').locator('main [data-node-id=search]');
+  const input = page.frameLocator('iframe').locator('body > main [data-node-id=search]');
   await input.fill('composing'); await input.evaluate(e => e.dispatchEvent(new CompositionEvent('compositionstart')));
   expect((await edit(page, 'behind-ime', 'committed default')).rendered.deferred).toBe(true);
   const committed = (await inspect(page)).state.revision; expect(committed).not.toBe(before.state.revision);
   await page.getByRole('button', { name: 'Pick scope', exact: true }).click();
   await input.click();
   await expect(page.getByLabel('History scope', { exact: true })).toHaveValue('search');
-  await expect(page.getByRole('status')).toContainText(`rendered revision ${before.state.revision}`);
+  await expect(page.getByRole('region', { name: 'Canvas history', exact: true }).getByRole('status')).toContainText(`rendered revision ${before.state.revision}`);
   await page.evaluate(() => window.postMessage({ channel: 'canvas-preview-1', kind: 'selection.changed', nonce: 'forged', nodeId: 'main', subjectRevision: 'forged', bounds: { x: 0, y: 0, width: 10, height: 10 } }, '*'));
   await expect(page.getByLabel('History scope', { exact: true })).toHaveValue('search');
   await input.evaluate(e => e.dispatchEvent(new CompositionEvent('compositionend')));
@@ -121,7 +124,7 @@ test('an authored change invalidates Apply and a fresh visible comparison needs 
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await edit(page, 'newer', 'newer');
   await expect(page.getByRole('button', { name: 'Apply comparison', exact: true })).toBeDisabled();
-  await expect(page.getByRole('status')).toContainText('stale');
+  await expect(page.getByRole('region', { name: 'Canvas history', exact: true }).getByRole('status')).toContainText('stale');
   const seq = (await inspect(page)).lastSeq;
   await page.getByRole('button', { name: 'Refresh comparison', exact: true }).click();
   expect((await inspect(page)).lastSeq).toBe(seq);
@@ -132,7 +135,7 @@ test('an authored change invalidates Apply and a fresh visible comparison needs 
 for (const initialPolicy of ['restore-captured', 'preserve-compatible'] as const) {
   test(`R2 changing reviewed policy ${initialPolicy} requires fresh comparison before Apply`, async ({ page }) => {
     await boot(page);
-    const input = page.frameLocator('iframe').locator('main [data-node-id=search]');
+    const input = page.frameLocator('iframe').locator('body > main [data-node-id=search]');
     await input.fill('captured value'); const info = await inspect(page);
     await apply(page, { kind: 'checkpoint.create', eventId: 'capture', actorId: 'a', checkpointId: 'captured', scopeId: 'root', expectedRevision: info.state.revision, label: 'Captured', parentCheckpointId: null, capture: 'supported' });
     await edit(page, 'new-default', 'new default'); await input.fill('current private');
@@ -148,7 +151,7 @@ for (const initialPolicy of ['restore-captured', 'preserve-compatible'] as const
     await expect(input).toHaveValue('current private');
     await page.getByRole('button', { name: 'Refresh comparison', exact: true }).click();
     await expect(applyButton).toBeEnabled(); expect((await inspect(page)).lastSeq).toBe(seq);
-    await applyButton.click(); await expect(page.getByRole('status')).toContainText('Restore committed');
+    await applyButton.click(); await expect(page.getByRole('region', { name: 'Canvas history', exact: true }).getByRole('status')).toContainText('Restore committed');
     await expect(input).toHaveValue(nextPolicy === 'preserve-compatible' ? 'current private' : 'captured value');
     expect((await inspect(page)).lastSeq).toBe(seq + 1);
   });
@@ -177,7 +180,7 @@ for (const changedControl of ['Insertion parent', 'Insertion anchor']) test(`R2 
     await expect(applyButton).toBeDisabled(); expect((await inspect(page)).lastSeq).toBe(seq);
     await refresh.click(); await expect(applyButton).toBeEnabled(); expect((await inspect(page)).lastSeq).toBe(seq);
   }
-  await applyButton.click(); await expect(page.getByRole('status')).toContainText('Restore committed');
+  await applyButton.click(); await expect(page.getByRole('region', { name: 'Canvas history', exact: true }).getByRole('status')).toContainText('Restore committed');
   if (changedControl === 'Insertion parent') expect((await inspect(page)).state.nodes.holder.children).toEqual(['sidebar', 'anchor']);
   else expect((await inspect(page)).state.nodes.root.children).toEqual(['main', 'holder', 'sidebar']);
 });
@@ -186,11 +189,11 @@ for (const target of ['forward', 'branch', 'scope'] as const) test(`R2 changing 
   await page.getByLabel('History scope', { exact: true }).selectOption('sidebar');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   const applyButton = page.getByRole('button', { name: 'Apply comparison', exact: true });
-  await applyButton.click(); await expect(page.getByRole('status')).toContainText('Restore committed');
+  await applyButton.click(); await expect(page.getByRole('region', { name: 'Canvas history', exact: true }).getByRole('status')).toContainText('Restore committed');
   if (target === 'forward') {
     await edit(page, 'alternate', 'C3'); await cp(page, 'C3');
     await page.getByLabel('Checkpoint', { exact: true }).selectOption('C1');
-    await applyButton.click(); await expect(page.getByRole('status')).toContainText('Restore committed');
+    await applyButton.click(); await expect(page.getByRole('region', { name: 'Canvas history', exact: true }).getByRole('status')).toContainText('Restore committed');
     await page.getByLabel('Forward lineage', { exact: true }).selectOption({ label: 'C2' });
     await page.getByRole('button', { name: 'Forward', exact: true }).click();
     await expect(applyButton).toBeEnabled();
@@ -208,7 +211,7 @@ for (const target of ['forward', 'branch', 'scope'] as const) test(`R2 changing 
   await expect(applyButton).toBeDisabled(); const seq = (await inspect(page)).lastSeq;
   await page.getByRole('button', { name: 'Refresh comparison', exact: true }).click();
   await expect(applyButton).toBeEnabled(); expect((await inspect(page)).lastSeq).toBe(seq);
-  await applyButton.click(); await expect(page.getByRole('status')).toContainText('Restore committed');
+  await applyButton.click(); await expect(page.getByRole('region', { name: 'Canvas history', exact: true }).getByRole('status')).toContainText('Restore committed');
   expect((await inspect(page)).state.nodes.search.props.value).toBe(target === 'forward' ? 'C3' : 'C1');
 });
 test('R1 production history UI retains an edit after an intervening sibling mutation', async ({ page }) => {
@@ -216,7 +219,7 @@ test('R1 production history UI retains an edit after an intervening sibling muta
   await page.getByLabel('History scope', { exact: true }).selectOption('sidebar');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   const applyButton = page.getByRole('button', { name: 'Apply comparison', exact: true });
-  await applyButton.click(); await expect(page.getByRole('status')).toContainText('Restore committed');
+  await applyButton.click(); await expect(page.getByRole('region', { name: 'Canvas history', exact: true }).getByRole('status')).toContainText('Restore committed');
   for (const [id, scopeId, operations] of [
     ['main-only', 'main', [{ op: 'text', nodeId: 'main', text: 'interleaved sibling' }]],
     ['alternate-after-sibling', 'sidebar', [{ op: 'setProps', nodeId: 'search', set: { value: '240' }, unset: [] }]],
@@ -225,15 +228,15 @@ test('R1 production history UI retains an edit after an intervening sibling muta
     expect((await apply(page, { eventId: id, actorId: 'a', transactionId: id, branchId: info.state.branchId, baseRevision: info.state.revision, scopeId, operations })).refusal).toBeUndefined();
   }
   await page.getByLabel('Checkpoint', { exact: true }).selectOption('C1');
-  await applyButton.click(); await expect(page.getByRole('status')).toContainText('Restore committed');
+  await applyButton.click(); await expect(page.getByRole('region', { name: 'Canvas history', exact: true }).getByRole('status')).toContainText('Restore committed');
   const seq = (await inspect(page)).lastSeq;
   await page.getByRole('button', { name: 'Forward', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('multiple lineages');
+  await expect(page.getByRole('region', { name: 'Canvas history', exact: true }).getByRole('status')).toContainText('multiple lineages');
   expect((await inspect(page)).lastSeq).toBe(seq);
   await page.getByLabel('Forward lineage', { exact: true }).selectOption({ label: 'Edit alternate-after-sibling' });
   await page.getByRole('button', { name: 'Forward', exact: true }).click();
   await expect(applyButton).toBeEnabled(); expect((await inspect(page)).lastSeq).toBe(seq);
-  await applyButton.click(); await expect(page.getByRole('status')).toContainText('Restore committed');
+  await applyButton.click(); await expect(page.getByRole('region', { name: 'Canvas history', exact: true }).getByRole('status')).toContainText('Restore committed');
   expect((await inspect(page)).state.nodes.search.props.value).toBe('240');
   expect((await inspect(page)).state.nodes.main.props.text).toBe('interleaved sibling');
 });

@@ -1,4 +1,4 @@
-import { appendRequestSchema, commitAckSchema, recoveryBundleSchema, leaseSchema } from '../engine/protocol.ts';
+import { appendRequestSchema, commitAckSchema, recoveryBundleSchema, leaseSchema, deliveryStatusSchema } from '../engine/protocol.ts';
 import type { CanvasHost, EngineLease, AppendRequest } from '../engine/protocol.ts';
 import { hashBytes } from './storage.ts';
 export type NativeTransport = (message: {
@@ -25,8 +25,7 @@ export function createCanvasHost(canvasId: string, leaseInput: EngineLease, tran
         async getBlob(id, hash) { check(id); if (!/^[0-9a-f]{64}$/.test(hash))
             throw new Error('blob hash'); const raw = await call('getBlob', hash); const bytes = decodeBytes(raw); if (hashBytes(bytes) !== hash)
             throw new Error('blob hash'); return bytes; },
-        async deliveryStatus(id, messageId) { check(id); const status = await call('deliveryStatus', messageId); if (!['queued', 'delivered', 'acknowledged', 'failed'].includes(status as string))
-            throw new Error('receipt'); return status as 'queued' | 'delivered' | 'acknowledged' | 'failed'; },
+        async deliveryStatus(id, messageId) { check(id); return deliveryStatusSchema.parse(await call('deliveryStatus', messageId)); },
     };
 }
 

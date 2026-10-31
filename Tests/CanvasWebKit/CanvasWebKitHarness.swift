@@ -31,6 +31,7 @@ import Foundation
         guard let runtime = coordinator.runtime as? CanvasWebView else { throw Failure(description: "missing completed offscreen runtime") }
         // These three synthetic targets may run as a local windowless helper. Check
         // the recovered runtime too, so process-loss reopen cannot silently take focus.
+        try require(NSApp.activationPolicy() == .prohibited, "offscreen helper lost prohibited activation policy")
         try require(runtime.view.window == nil && !runtime.isVisible && !NSApp.windows.contains(where: { $0.isVisible }), "offscreen target created a visible or attached window")
         print("WINDOWLESS COMPLETION PASS: " + ProcessInfo.processInfo.operatingSystemVersionString)
     }
@@ -39,6 +40,8 @@ import Foundation
         guard let string = value as? String else { throw Failure(description:"non-string JS result") }; return string
     }
     @MainActor static func exercise() async throws {
+        if CommandLine.arguments.contains("--feedback") { try await feedback(); return }
+
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("canvas-webkit-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let storage = try CanvasStorage(root: root, authority: .init(canvasId:"canvas",documentId:"document",sessionId:"session",lease:.init(instanceId:"stopped",generation:"zero")),canRead:{true},canWrite:{true})

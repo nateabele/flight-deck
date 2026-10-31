@@ -316,6 +316,8 @@ struct FlightDeckApp: App {
             canvas.skillDeliveryStatus = { [weak store] in store?.canvasSkills?.status ?? "" }
             store.canvasSkills?.onStatus = { [weak service] _ in service?.objectWillChange.send() }
         }
+        canvas.deliveryChannel = CanvasAgentDelivery(store: store, peers: { [weak service] in service?.peerMessaging },
+            enabled: { !isResettingState && CanvasPreferences.isEnabled() })
         service.canvas = canvas
         fleetRef.fleet = service
         // The UITest gate is hermetic: a listener advertising this Mac on the real LAN

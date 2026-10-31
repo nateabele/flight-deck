@@ -100,7 +100,7 @@ Browser regressions run headlessly in installed Chrome; the WebKit harness runs 
 paired dedicated test Mac. It compiles the production native host files and never launches
 another Flight Deck app. Its private WebKit termination selector exists only in the test
 harness. The kit comparison evidence records geometry and raster coverage separately.
-Delivery and project adapters remain their approved later tasks.
+Element comments and explicit native inbox delivery are described below. Project adapters remain a later task.
 
 The canonical skill is `Resources/CanvasSkill`, packaged separately from the unconditional
 `ClaudePlugin/skills` source. Release delivers it to the stable writable
@@ -226,9 +226,8 @@ lists; periodic snapshots retain the complete reference closure. The TS history 
 rebuilds metadata from retained records; its large-history cost remains a Task11 measurement.
 No history pruning is enabled.
 
-Current Task6 assets use kit1.2.0, renderer2.3.4 (the shared element channel and inert
-comparison DOM, retaining Task5 receipt-time prefix trimming), and engine implementation
-`canvas-engine-1+history-1.0.4`. Task5 renderer2.2.5 / checkpoints1.0.5 remain frozen historical pins. Profile v2
+Task6 renderer2.3.4 / engine `canvas-engine-1+history-1.0.4` remain frozen historical pins.
+Current Task7 versions and delivery behavior are recorded below. Task5 renderer2.2.5 / checkpoints1.0.5 remain frozen historical pins. Profile v2
 and CSS bytes remain unchanged. All previous ledger entries remain frozen. These are
 implementation changes, not fresh native fidelity captures; Task4's evidence keeps its original
 version labels.
@@ -301,10 +300,96 @@ legacy restore comparisons, with no automatic durable history pruning. Large-his
 and recovery budgets remain Task11 measurements; these tests are correctness evidence.
 
 
-The synthetic WK targets `--history`, `--restore-ack` and `--composition-race` can also run
+The synthetic WK targets `--history`, `--restore-ack`, `--composition-race` and `--feedback` can also run
 as audited local windowless helpers: compile with `./scripts/test-canvas-webkit.sh --build-only`,
 then invoke `build/canvas-webkit/harness` with each target separately. They use prohibited
 NSApp activation, assert an unattached WK view at boot and completion (including recovery),
 and assert no visible helper window at completion. The default harness path still belongs
 on the dedicated test Mac. Fresh Task6 fix evidence used macOS26.5.1; prior m3/macOS15
 results remain historical, not fresh claims for the new implementation bytes.
+
+
+## Element comments and native inbox delivery
+
+The persistent Comments panel supports Comment mode, individual node picking, Add comment,
+Reply, Resolve, Reopen and Show anchor. TS `engine/annotations.ts` owns every thread transition,
+original subject revision, public authored fallback and orphan rule. A deleted anchor remains
+accessible; restoring the same node identity reanchors it. A new lookalike identity never does.
+History restore does not remove comments. The selected subject comes from the actual applied
+preview, even when IME or a render refusal leaves it behind the authored head. A displayed node
+that was already deleted from authored state still has a valid historical anchor.
+
+`history/preview.ts` remains the shared identity/CSS bounds channel. Geometry refreshes do not
+change History request controls. `annotations/overlay.ts` maps child viewport CSS pixels through
+iframe offsets, border, parent scale/zoom and clipping; child scroll/zoom is already in the DOMRect.
+It never multiplies CSS positions by devicePixelRatio. Comment picking suppresses pointer/default
+control actions and activation keys. The shell textarea, focus and caret remain mounted while
+producer patches move preview controls; a stale iframe activeElement does not reclaim shell focus.
+
+Comments and replies advance journal sequence only. Stable original commands participate in
+candidate → durable commit → publish and the snapshot/journal request index. Metadata feedback
+avoids unnecessary render replay and does not stale unrelated authored restore comparisons.
+Fallback labels use authored public text/accessibility metadata and ancestry, never current private
+input values. No automatic screenshot/crop/desktop capture exists. Explicit crop hashes use the
+bounded blob API; TS indexes crop/context and all transitive raw references for native export.
+
+Only a trusted shell Send comments or Revise selection activation creates a bounded native intent.
+A producer command, local control handler, synthetic DOM click or iframe MessageEvent cannot mint
+one. In real WK, even programmatic child postMessage has isTrusted=true; that flag is not gesture
+proof. The grant binds canvas, engine lease, stable message ID, action, frozen context hash and
+actual destination generation. The shell button click itself is authorization; no second dialog.
+The supported destination is the originating tab, with agent/account/project/conversation and
+available endpoint identity frozen natively. Later repinning cannot redirect queued feedback.
+
+`CanvasDelivery.swift` and its small channel protocol own native authority and delivery only.
+The append transaction commits the opaque event, descriptor, local authorization and queued receipt
+before a drain can run. Permission/lease checks precede dedup, while a known committed duplicate
+returns its original acknowledgment even after its ephemeral intent expired or was consumed.
+Context is frozen at Send/Revise (256 KiB maximum), rather than reread from newer threads.
+Native code checks identity, permission, hash-addressed UTF-8 bytes and limits, not comment/history
+semantics. Zod runs without JIT to preserve the production CSP's prohibition on eval.
+
+Codex delegates to CodexPeerInbox.deliver, which injects a ReceiveMessages tool result; an idle
+receiver is woken with empty input and a busy receiver reads it at a tool boundary. Claude uses a
+narrow native-only PeerMessagingService helper seam. Canvas rechecks permission/destination after asynchronous readiness checks; revocation stops later
+injection/wake/follow-up stages. Revocation after possible injection remains uncertain. Canvas never calls the general flush route
+with its submitPrompt fallbacks. Missing/unsupported/closed/changed targets retain the Canvas
+inbox. The native receiver ID hashes canvas/message/context to avoid lowercase/filter collisions.
+Neither channel's current acceptance is a durable receiver/model acknowledgment.
+
+Receipts are outside journal clocks: queued, attempting, delivered (channel accepted), acknowledged,
+failed and uncertain. Check delivery status refreshes the panel. Durable attempting is written
+before any RPC. A crash or acknowledgment loss after possible handoff, including Codex injection
+succeeding before wake fails, becomes uncertain and is never blindly retried. Reopening a canvas
+can resume only previously authorized local queued rows under current native policy. Disabled
+canvases send nothing and revoke new intents/leases. Accepted/attempted history does not resend
+on engine/app restart. Export excludes local authorization grants; historical outbox records cannot
+manufacture a new user action. There is no archive import or automatic uncertain retry command.
+
+The native schema migration preserves old journal bytes and demotes pre-intent queued outbox rows
+to local failed fallback. All stored feedback remains readable/exportable. No automatic pruning
+or model/account/live-message test is introduced. The [canonical feedback recipes](../Resources/CanvasSkill/references/feedback.md)
+document the implemented semantic commands; managed delivery continues to preserve user edits
+and deletions without changing its lifecycle policy.
+
+`./scripts/test-canvas-delivery.sh` runs Foundation-only fake scenarios locally with no app, window,
+RPC or account. The `--feedback` WK target additionally drives native mouse events directly into
+its own unattached offscreen WK view, checks synthetic click/MessageEvent refusal, durable outbox
+and fake acceptance, then kills only that owned WebContent process and verifies recovery without
+another delivery. It asserts prohibited activation, nil view.window, isVisible=false and zero
+visible helper windows. It never posts global input or opens a Flight Deck bundle.
+
+
+Current Task7 assets: `apple-kit-1.2.0`, `canvas-renderer-2.4.9`,
+`canvas-engine-1+feedback-1.0.9`, `macOS-15-v2` / `macOS-26-v2`. Kit CSS, catalog, profiles
+and notices keep their original exact bytes. All 39 pre-Task7 ledger entries remain unchanged;
+intermediate implementation pins are retained as well. The current bundle is rebuilt and
+verified against the append-only ledger. These implementation checks are not new native kit
+fidelity captures or Task11 latency/scaling measurements.
+
+Serialize app/Xcode builds with Node and Playwright checks: the native Canvas asset phase runs
+npm ci and replaces node_modules. Compile the standalone windowless WK harness after assets
+are final, then run each targeted process separately. Native unit class names include
+CanvasCoordinatorTests, CanvasBridgeTests, CanvasControlTests, CanvasCLITests, CanvasStorageTests,
+CanvasDeliveryTests, CanvasDeliveryCodexTests, CanvasSkillTests and CanvasSkillLifecycleTests.
+New XCTest declarations keep @MainActor on its own line so the source-based runner discovers them.

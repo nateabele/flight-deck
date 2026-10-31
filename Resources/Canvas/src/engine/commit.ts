@@ -1,3 +1,6 @@
+import { changeAnnotation, annotationView } from './annotations.ts';
+import { freezeFeedback, contextBytes, feedbackBlobRefs, validateFrozenFeedback } from './feedback.ts';
+import type { Annotation, FeedbackContext, DeliveryDescriptor } from './protocol.ts';
 import { engineCommandSchema, commitAckSchema, ENGINE_VERSION, historyRequestSchema } from './protocol.ts';
 import type { CanvasHost, EngineLease, EngineCommand, DocumentState, CommitAck, Json, RecoveryBundle, RestoreRequest, InteractionSnapshot, Resource, Action, HistoryRequest } from './protocol.ts';
 import { prepareMutation, pendingEventSchema, replay } from './events.ts';
@@ -25,7 +28,7 @@ export type EngineOptions = {
   preflight?: (state: DocumentState) => void;
   previewInteraction?: (revision: string, state: DocumentState, scopeId: string, interaction: InteractionSnapshot | null) => Promise<RestorePreview['discardedState']>;
 };
-type Prepared = { event: PendingEnvelope; blobs?: BlobWrite[]; checkpoint?: HydratedCheckpoint; checkpoints?: HydratedCheckpoint[]; };
+type Prepared = { event: PendingEnvelope; blobs?: BlobWrite[]; checkpoint?: HydratedCheckpoint; checkpoints?: HydratedCheckpoint[]; blobRefs?: string[]; deliveries?: DeliveryDescriptor[]; };
 export class CanvasEngine {
   private current!: EngineSnapshot;
   private requestIndex = new Map<string, RequestRecord>();
@@ -44,6 +47,25 @@ export class CanvasEngine {
   static async open(host: CanvasHost, canvasId: string, options: EngineOptions) {
     const engine = new CanvasEngine(host, canvasId, { ...options, lease: structuredClone(options.lease), initial: structuredClone(options.initial) });
     await engine.recover(); return engine;
+  }
+  private threads() {
+    const threads = new Map<string, Annotation>();
+    for (const e of this.current.events) if (e.kind === 'annotation.changed') threads.set(e.payload.threadId, e.payload);
+    return threads;
+  }
+  get annotations() { return annotationView(this.threads().values(), this.current.state); }
+  feedbackContext(messageId: string) { const event = this.current.events.find(e => e.kind === 'feedback.sent' && e.payload.messageId === messageId); return event?.kind === 'feedback.sent' ? structuredClone(event.originalIntent.context) : null; }
+  get feedback() { return structuredClone(this.current.events.flatMap(e => e.kind === 'feedback.sent' ? [e.payload] : [])); }
+  private subject(revision: string) {
+    let subject: DocumentState | undefined = this.options.initial.revision === revision ? this.options.initial : undefined;
+    replay(this.options.initial, this.current.events, 0, { canvasId: this.canvasId, sessionId: this.options.sessionId }, this.checkpointIndex, state => { if (state.revision === revision) subject = state; });
+    return subject;
+  }
+  freezeFeedback(subjectRevision: string, selection: FeedbackContext['selection'], action: DeliveryDescriptor['action']) {
+    const threads = [...this.threads().values()].filter(t => t.status === 'open' && (action === 'send-comments' || t.nodeId === selection?.nodeId));
+    const frozen = freezeFeedback(this.canvasId, subjectRevision, selection, threads);
+    validateFrozenFeedback(frozen.context, this.canvasId, this.threads(), (revision, nodeId) => { const at = this.subject(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId)); });
+    return frozen;
   }
   get state(): DocumentState { return structuredClone(this.current.state); }
   get lastSeq(): number { return this.current.throughSeq; }
@@ -198,7 +220,7 @@ export class CanvasEngine {
     if (!found) fail('revision', 'applied preview revision is not in committed history');
     return updates;
   }
-  async submit(input: EngineCommand): Promise<CommitAck> {
+  async submit(input: EngineCommand, deliveryIntent?: string): Promise<CommitAck> {
     const command = engineCommandSchema.parse(structuredClone(input));
     return this.serialize(() => this.commit(command, async () => {
       if (!('kind' in command)) {
@@ -212,6 +234,17 @@ export class CanvasEngine {
       const state = this.current.state;
       const common = { schemaVersion: 1, canvasId: this.canvasId, sessionId: this.options.sessionId, documentId: state.documentId,
         branchId: state.branchId, baseRevision: state.revision, revision: state.revision };
+      if (command.kind === 'annotation.create' || command.kind === 'annotation.reply' || command.kind === 'annotation.resolve' || command.kind === 'annotation.reopen') {
+        const payload = changeAnnotation(this.threads(), command, command.kind === 'annotation.create' ? this.subject(command.subjectRevision) : undefined);
+        return { event: pendingEventSchema.parse({ ...common, kind: 'annotation.changed', eventId: command.eventId, actorId: command.actorId, scopeId: payload.nodeId, transactionId: command.eventId, originalIntent: command, payload }),
+          blobRefs: payload.fallback.cropHash ? [payload.fallback.cropHash] : [] };
+      }
+      if (command.kind === 'feedback.send') {
+        const bytes = contextBytes(command.context);
+        if (hashBytes(bytes) !== command.descriptor.contextHash) fail('feedback-context', 'context bytes changed');
+        return { event: pendingEventSchema.parse({ ...common, kind: 'feedback.sent', eventId: command.eventId, actorId: command.actorId, scopeId: state.rootId, transactionId: command.eventId, originalIntent: command, payload: command.descriptor }),
+          blobs: [{ hash: command.descriptor.contextHash, bytes }], blobRefs: [command.descriptor.contextHash, ...feedbackBlobRefs(command.context)], deliveries: [command.descriptor] };
+      }
       if (command.kind === 'branch.fork') {
         if (command.expectedRevision !== state.revision) fail('stale', 'fork revision changed');
         if (this.projection().branches.has(command.branchId)) fail('branch', 'branch ID already retained');
@@ -265,13 +298,13 @@ export class CanvasEngine {
       return { checkpoints: [before.hydrated], blobs: before.blobs, event: pendingEventSchema.parse({ ...common, revision: next.revision, kind: 'restore.applied', eventId: command.request.eventId, actorId: command.request.actorId,
         scopeId: command.request.scopeId, transactionId: command.request.eventId, originalIntent: command,
         payload: { plan, lineage, sourceCheckpointId: c.checkpoint.id, previousEntryId: this.history.filter(h => h.scopeId === command.request.scopeId).at(-1)?.id ?? null } }) };
-    }));
+    }, deliveryIntent));
   }
   async submitEvent(input: PendingEnvelope): Promise<CommitAck> {
     const event = pendingEventSchema.parse(structuredClone(input));
     if (event.canvasId !== this.canvasId || event.sessionId !== this.options.sessionId || event.documentId !== this.options.initial.documentId) fail('identity', 'foreign event');
     if (event.kind === 'mutation') return this.submit(event.payload);
-    if (event.kind === 'checkpoint.created' || event.kind === 'restore.applied' || event.kind === 'history.applied' || event.kind === 'branch.forked') return this.submit(event.originalIntent);
+    if (event.kind === 'checkpoint.created' || event.kind === 'restore.applied' || event.kind === 'history.applied' || event.kind === 'branch.forked' || event.kind === 'annotation.changed' || event.kind === 'feedback.sent') return this.submit(event.originalIntent);
     return this.submitMetadata(metadataCommandSchema.parse(originalCommand(event)));
   }
   async submitMetadata(input: MetadataCommand): Promise<CommitAck> {
@@ -290,7 +323,7 @@ export class CanvasEngine {
         documentId: this.current.state.documentId, branchId: this.current.state.branchId, baseRevision: this.current.state.revision, revision: this.current.state.revision }) };
     }));
   }
-  private async commit(command: EngineCommand | MetadataCommand, prepare: () => Promise<Prepared>): Promise<CommitAck> {
+  private async commit(command: EngineCommand | MetadataCommand, prepare: () => Promise<Prepared>, deliveryIntent?: string): Promise<CommitAck> {
     // An append failure can mean a lost durable acknowledgment. Reload before any
     // fresh planning/capture so the original retry reaches native dedup first.
     if (this.uncertainAppend) {
@@ -311,11 +344,11 @@ export class CanvasEngine {
     let blobRefs = prepared?.checkpoint ? checkpointBlobRefs(prepared.checkpoint)
       : event?.kind === 'restore.applied' ? checkpointBlobRefs(checkpoints.get(event.payload.sourceCheckpointId)!)
         : event?.kind === 'resource' && event.payload.blobHash ? [event.payload.blobHash] : [];
-    blobRefs = [...new Set([...blobRefs, ...(prepared?.checkpoints ?? []).flatMap(checkpointBlobRefs), ...(event?.kind === 'history.applied' ? checkpointBlobRefs(checkpoints.get(event.payload.sourceCheckpointId)!) : [])])];
+    blobRefs = [...new Set([...blobRefs, ...(prepared?.blobRefs ?? []), ...(prepared?.checkpoints ?? []).flatMap(checkpointBlobRefs), ...(event?.kind === 'history.applied' ? checkpointBlobRefs(checkpoints.get(event.payload.sourceCheckpointId)!) : [])])];
     if (event) {
       if (event.canvasId !== this.canvasId || event.sessionId !== this.options.sessionId || event.documentId !== this.current.state.documentId || event.baseRevision !== this.current.state.revision || event.branchId !== this.current.state.branchId) fail('identity', 'event does not describe current canvas');
       const nextSeq = this.current.throughSeq + 1, record = { ...event, seq: nextSeq };
-      const validated = event.kind === 'checkpoint.created' || event.kind === 'restore.applied' || event.kind === 'history.applied' || event.kind === 'branch.forked' || event.kind === 'mutation' && (!!event.fork || !!event.scopedEdits)
+      const validated = event.kind === 'annotation.changed' || event.kind === 'feedback.sent' || event.kind === 'checkpoint.created' || event.kind === 'restore.applied' || event.kind === 'history.applied' || event.kind === 'branch.forked' || event.kind === 'mutation' && (!!event.fork || !!event.scopedEdits)
         ? replay(this.options.initial, [...this.current.events, record], 0, { canvasId: this.canvasId, sessionId: this.options.sessionId }, checkpoints)
         : replay(this.current.state, [record], this.current.throughSeq, { canvasId: this.canvasId, sessionId: this.options.sessionId });
       committedEvent = validated.events.at(-1)!;
@@ -336,7 +369,7 @@ export class CanvasEngine {
     const body = event ?? (({ seq: _, ...rest }) => rest)(previous);
     let ack: CommitAck;
     try { ack = commitAckSchema.parse(await this.host.append({ canvasId: this.canvasId, lease: this.options.lease, requestId, command, requestHash,
-      expectedSeq: this.current.throughSeq, events: [{ body }], snapshot, blobRefs, deliveries: [] })); } catch (error) { this.uncertainAppend = true; throw error; }
+      expectedSeq: this.current.throughSeq, events: [{ body }], snapshot, blobRefs, deliveries: prepared?.deliveries ?? [], ...(deliveryIntent ? { deliveryIntents: [deliveryIntent] } : {}) })); } catch (error) { this.uncertainAppend = true; throw error; }
     if (ack.duplicate) { await this.reload(); return ack; }
     if (known || ack.firstSeq !== this.current.throughSeq + 1 || ack.lastSeq !== ack.firstSeq) fail('sequence', 'invalid storage acknowledgment');
     candidate!.events.push(committedEvent!); candidate!.requests.push(requestRecord!);

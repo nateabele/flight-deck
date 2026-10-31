@@ -34,7 +34,9 @@ export class DOMRenderer {
       return { deferred: true, resets: [] };
     }
     const restoreSelection = captureSelection(this.container);
-    const active = this.container.ownerDocument.activeElement as HTMLElement | null;
+    // An iframe keeps activeElement after focus moves to the shell. Restoring
+    // that stale focus steals comment-panel typing during a keyed move.
+    const active = this.container.ownerDocument.hasFocus() ? this.container.ownerDocument.activeElement as HTMLElement | null : null;
     const states = new Map([...this.entries].map(([id, e]) => [id, capture(e.element, e.state)]));
     const next = new Map<string, Entry>();
     const restoreScope = presentation ? descendants(plan.state, presentation.scopeId) : new Set<string>();

@@ -156,6 +156,86 @@
     "builtin.engine@canvas-engine-1+history-1.0.4": {
       "blobHash": "5691f452b11bea33abfb1e8a141815acdd207a1e632b91cbf153259d218df91f",
       "dependencyHash": "3573e5c7a40868749931be57249a2c5b90930de4013aaa01c58b987ca39cae71"
+    },
+    "builtin.renderer@canvas-renderer-2.4.0": {
+      "blobHash": "ad3b594266cab5382346f794751e6e761fd37ecf74e29632f806c7b967407522",
+      "dependencyHash": "170144b5d81aa9622359f1dc584df22a235d2347fbc7b687274cd40a222643cd"
+    },
+    "builtin.engine@canvas-engine-1+feedback-1.0.0": {
+      "blobHash": "0fde60127e8ec513c048df1b4f81c99823cac10dcab95e0483f2d55dcd47a862",
+      "dependencyHash": "a259aa7a51027a1ba4aa153dd5f3f9a93c88ec7d4c499ac0efbc361d5b31163a"
+    },
+    "builtin.renderer@canvas-renderer-2.4.1": {
+      "blobHash": "f27ad406b09497629f56cf518d14883eb549cfcd3983f32e44da471224a34197",
+      "dependencyHash": "3c9513965fb7006e9665dfc703009c89e6c023b43e4ada2ec7a50c9a8334e610"
+    },
+    "builtin.engine@canvas-engine-1+feedback-1.0.1": {
+      "blobHash": "fcfd3a3a1a3d41f5e09693a2bcf72d1ba9f2f426a7c21a5e1d6fa2b690ca807f",
+      "dependencyHash": "5d09b37466454282e008dabe247d65c580afe331a32540ef22fca5936f8e6173"
+    },
+    "builtin.renderer@canvas-renderer-2.4.2": {
+      "blobHash": "ae4904eb0d3c52ca0bb734294cf26fe2e59e374be803a12e70aa65e757235395",
+      "dependencyHash": "505a965ca30236c01d1420262dbe5e7ec2f81fb38b5f1d9ad093cc50b5c68acd"
+    },
+    "builtin.engine@canvas-engine-1+feedback-1.0.2": {
+      "blobHash": "1f4bf40128a397e39741c85f69436a8066fbfe0fb84ada6fe1a81c22515c642c",
+      "dependencyHash": "0d9138a8a00db7a703f51a37749b684b1757b31a15d7dda62d23eca2922a7ace"
+    },
+    "builtin.renderer@canvas-renderer-2.4.3": {
+      "blobHash": "4b8fa087a4d4303457448669293156ca1f077dee7d390a0d00217c449472fba0",
+      "dependencyHash": "ef247903f9ee178ee93051e52fbed7cf4a5754a580922f82405ffbfd186b9e18"
+    },
+    "builtin.engine@canvas-engine-1+feedback-1.0.3": {
+      "blobHash": "683feef904b87bf301fad67c7a4cec599c3877d4cbb3d0b93051c64bf261062f",
+      "dependencyHash": "0cf422c04f65d30be289c51b185a7e735b0f95c5d5aef054c4aa14985edf22bc"
+    },
+    "builtin.renderer@canvas-renderer-2.4.4": {
+      "blobHash": "0226546857747b154714780e4f1670590cd98a21e18421d76c74bc7eba3f3898",
+      "dependencyHash": "7736fe148f13f28e5a2f9df36aadf64ec17d10bb0a121ce542135bdc598c2312"
+    },
+    "builtin.engine@canvas-engine-1+feedback-1.0.4": {
+      "blobHash": "8f18f39e11d8d208a420553aa96698c426778022eaf44d995da9821ed1dc989d",
+      "dependencyHash": "e066eaa44673ed014eaeffa34a1add375b05e8a8336f1f42bda978d5484bba30"
+    },
+    "builtin.renderer@canvas-renderer-2.4.5": {
+      "blobHash": "3f9206653cc6fda4f631cc218e85686539bf91e1de3d5d35d25ff33176c8c572",
+      "dependencyHash": "43e3332480c8596f8cb3ab4586df4bbed9b1ca079bd48ac3de160caa192be54c"
+    },
+    "builtin.engine@canvas-engine-1+feedback-1.0.5": {
+      "blobHash": "f000a62b126abd106adbda5309d47a995a0045f3c07a243d93436f4682cb5fa2",
+      "dependencyHash": "c9ad214bf4cf00512c2fd953d16aa8e4699722e170a5c810a58d43d10a67bb90"
+    },
+    "builtin.renderer@canvas-renderer-2.4.6": {
+      "blobHash": "721f8e9c7da842355e83e21d0696f57158c22fec5fecbac46ebd621ef5f3412c",
+      "dependencyHash": "b1644802610da900e33f5015f3a25d62893ee480f16c32288a524665f73a67c0"
+    },
+    "builtin.engine@canvas-engine-1+feedback-1.0.6": {
+      "blobHash": "ecbdad00f161c1dcee885b22c7bacab514393a468e38a8f6fe6361db53a1958e",
+      "dependencyHash": "ff9f6814f97f0314013c9f6ff9a3d142751d2d94042e5ad80e8a4161247d7a53"
+    },
+    "builtin.renderer@canvas-renderer-2.4.7": {
+      "blobHash": "5f5bd842205369df9abdfa53c8390caf91374ac2b2b9ea48343a026acb384d9f",
+      "dependencyHash": "e089090a82a8a3641530128d9de3fce76c588b29d4325391f69504adb5e904b0"
+    },
+    "builtin.engine@canvas-engine-1+feedback-1.0.7": {
+      "blobHash": "4141e9767b99689eb46e87e6e8b63a70389e1d1ca2e91a0be69e5a93db10e9df",
+      "dependencyHash": "bc4da1c6915136e9bb4882e0b9b1db766edf804a62cd221be24df4cef10bda4a"
+    },
+    "builtin.renderer@canvas-renderer-2.4.8": {
+      "blobHash": "01e3fcd1c8696d3b210b23b81d7b031217932cc7870973db32549ca9d247d043",
+      "dependencyHash": "80b3b5bf863bdf69765611d5616f86921e8a3589fa05b7032ce8c4bbe21bf11c"
+    },
+    "builtin.engine@canvas-engine-1+feedback-1.0.8": {
+      "blobHash": "d6bc931f5b01a36986846d3fb4a6f77164c4274e929238bb08fb1d9ba12bf31c",
+      "dependencyHash": "a2beb0bfee3713acfeb9c7a68cab5999ce6016184b8462c2ec46392e13b24b56"
+    },
+    "builtin.renderer@canvas-renderer-2.4.9": {
+      "blobHash": "a579a8a60d6e7fb19f4e046cd430ca5edb5692aee9b8b88ddc01727568d24ee4",
+      "dependencyHash": "d0de8083dd76eed1448f08aade565a5b9487b642d2815260e2093021f78289dd"
+    },
+    "builtin.engine@canvas-engine-1+feedback-1.0.9": {
+      "blobHash": "c182ca1154cfc0de614759f65db9bee79c8a59a70d9618935b9ff633e5cd6e53",
+      "dependencyHash": "a274a72d23cab4e1947031930df9b6d95b8819f11e90629d695760fb8d0d1f90"
     }
   }
 }
