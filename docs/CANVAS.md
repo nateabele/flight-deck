@@ -226,9 +226,9 @@ lists; periodic snapshots retain the complete reference closure. The TS history 
 rebuilds metadata from retained records; its large-history cost remains a Task11 measurement.
 No history pruning is enabled.
 
-Current Task6 assets use kit1.2.0, renderer2.3.3 (the shared element channel and inert
+Current Task6 assets use kit1.2.0, renderer2.3.4 (the shared element channel and inert
 comparison DOM, retaining Task5 receipt-time prefix trimming), and engine implementation
-`canvas-engine-1+history-1.0.3`. Task5 renderer2.2.5 / checkpoints1.0.5 remain frozen historical pins. Profile v2
+`canvas-engine-1+history-1.0.4`. Task5 renderer2.2.5 / checkpoints1.0.5 remain frozen historical pins. Profile v2
 and CSS bytes remain unchanged. All previous ledger entries remain frozen. These are
 implementation changes, not fresh native fidelity captures; Task4's evidence keeps its original
 version labels.
@@ -270,12 +270,15 @@ nodes. Pick scope highlights the exact stable preview element and reports its re
 IME/refusal may leave that behind the authored head. Checkpoint labels show containment groups,
 while Back/Forward follows the separate scoped logical graph. Edits from historic state become
 retained forward choices even without another named checkpoint. At forks, choose a forward
-lineage explicitly. The branch picker keeps original tips accessible for selective comparison.
+lineage explicitly. Sibling edits do not consume another restored scope’s pending logical edit.
+Versioned lineage records retain legacy replay hashes while recording that later scope edit.
+The branch picker keeps original tips accessible for selective comparison.
 
 Checkpoint selection, Back/Forward, Undo restore and Compare branch tip prepare read-only
 Before/After views. The live DOM remains mounted, including private dirty values and caret.
 Leave comparison restores that view without writes. Only Apply comparison commits a subtree
-restore. Concrete conflicts, dependency versions, incompatible state resets and mixed source
+restore. Changing policy, insertion placement, scope or a selected history target invalidates
+the reviewed Apply; refresh the comparison and use a separate Apply. Concrete conflicts, dependency versions, incompatible state resets and mixed source
 provenance are visible. A stale/expired comparison requires refresh, review and a separate Apply.
 A deleted root requires explicit existing parent/anchor selection; implicit ancestor resurrection
 is unavailable. Undo can reverse that resurrection without reverting newer siblings.
@@ -296,3 +299,12 @@ appends publish nothing; uncertain acknowledgments reload before planning a retr
 navigation invoke no control actions/deliveries. Plan caches are bounded to 64 history and 64
 legacy restore comparisons, with no automatic durable history pruning. Large-history projection
 and recovery budgets remain Task11 measurements; these tests are correctness evidence.
+
+
+The synthetic WK targets `--history`, `--restore-ack` and `--composition-race` can also run
+as audited local windowless helpers: compile with `./scripts/test-canvas-webkit.sh --build-only`,
+then invoke `build/canvas-webkit/harness` with each target separately. They use prohibited
+NSApp activation, assert an unattached WK view at boot and completion (including recovery),
+and assert no visible helper window at completion. The default harness path still belongs
+on the dedicated test Mac. Fresh Task6 fix evidence used macOS26.5.1; prior m3/macOS15
+results remain historical, not fresh claims for the new implementation bytes.

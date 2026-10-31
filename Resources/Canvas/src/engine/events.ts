@@ -22,7 +22,7 @@ const common = {
 };
 const lineageSchema = z.strictObject({ branch: branchRecordSchema, before: checkpointRecordSchema, beforeCursorId: id.nullable(), revisionPolicy: z.literal('fork-bound-v1').optional() });
 const variants = [
-  z.strictObject({ ...common, kind: z.literal('mutation'), payload: commandSchema, fork: branchRecordSchema.optional(), lineageVersion: z.literal(1).optional(), scopedEdits: z.array(z.strictObject({ scopeId: id, previousEntryId: id.nullable(), treeHash: z.string().regex(/^[a-f0-9]{64}$/) })).optional() }),
+  z.strictObject({ ...common, kind: z.literal('mutation'), payload: commandSchema, fork: branchRecordSchema.optional(), lineageVersion: z.union([z.literal(1), z.literal(2)]).optional(), scopedEdits: z.array(z.strictObject({ scopeId: id, previousEntryId: id.nullable(), treeHash: z.string().regex(/^[a-f0-9]{64}$/) })).optional() }),
   z.strictObject({ ...common, kind: z.literal('feedback'), payload: feedbackSchema }),
   z.strictObject({ ...common, kind: z.literal('checkpoint'), payload: checkpointSchema }),
   z.strictObject({ ...common, kind: z.literal('resource'), payload: resourceSchema }),
@@ -106,14 +106,14 @@ export function replay(initial: DocumentState, input: unknown[], throughSeq = 0,
       const c = event.payload;
       if (c.eventId !== event.eventId || c.actorId !== event.actorId || c.scopeId !== event.scopeId || c.branchId !== event.branchId || c.baseRevision !== event.baseRevision || c.transactionId !== event.transactionId) fail('identity', 'command/envelope mismatch');
       const next = reduce(state, c);
-      if ((event.scopedEdits || event.lineageVersion) && hashJson(event.scopedEdits ?? []) !== hashJson(scopedEditEntries(state, next, projectHistory(initial, events, checkpoints)))) fail('history', 'edit lineage differs');
+      if ((event.scopedEdits || event.lineageVersion) && hashJson(event.scopedEdits ?? []) !== hashJson(scopedEditEntries(state, next, projectHistory(initial, events, checkpoints), event.lineageVersion ?? 1))) fail('history', 'edit lineage differs');
       if (event.fork) {
         const projection = projectHistory(initial, events, checkpoints);
         const source = [...projection.provenance.values()].at(-1)?.checkpointId ?? null;
         if (!projection.needsFork || hashJson(event.fork) !== hashJson(forkRecord(state, event.eventId, source, 'Edit after restore'))) fail('branch', 'edit fork provenance differs');
         next.branchId = event.fork.id;
       }
-      if (event.lineageVersion) next.revision = bindEditRevision(next.revision, event.fork, event.scopedEdits);
+      if (event.lineageVersion) next.revision = bindEditRevision(next.revision, event.fork, event.scopedEdits, event.lineageVersion);
       if (next.revision !== event.revision) fail('hash', 'derived revision differs');
       revisions.push({ id: next.revision, parentRevision: state.revision, branchId: next.branchId, sourceCheckpointId: null, treeHash: hashScope(next, next.rootId) });
       retainCompatibleCaptures(next, false); state = next;

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { CanvasEngine } from '../src/engine/commit.ts';
 import { MemoryCanvasHost } from './fixtures/host.ts';
 import { pageFixture, setPropsCommand } from './fixtures/page.ts';
+import { readFileSync } from 'node:fs';
 
 async function setup(snapshotEvery = 2) {
   const host = new MemoryCanvasHost();
@@ -165,4 +166,47 @@ test('journal-only recovery rejects stripped edit fork and logical lineage metad
   const event = host.bundle.events.at(-1)!.body as any;
   delete event.fork; delete event.scopedEdits; delete event.lineageVersion; host.bundle.snapshot = null;
   await assert.rejects(CanvasEngine.open(host, 'canvas-a', options), /hash|branch|revision/i);
+});
+test('R1 sibling interleaving retains both scoped forward choices across snapshot and journal restart', async () => {
+  for (const useSnapshot of [true, false]) {
+    const { engine: e, host, options } = await setup(1);
+    await cp(e, 'C1'); await edit(e, 'wide', 320); await cp(e, 'C2');
+    const originalTip = e.state.revision, ancestor = structuredClone(e.checkpoints[0]);
+    await apply(e, 'back', 'back');
+    const sibling = setPropsCommand(e.state, 'main', {}); sibling.eventId = 'main-only';
+    sibling.operations = [{ op: 'text', nodeId: 'main', text: 'intervening sibling' }]; await e.submit(sibling);
+    await edit(e, 'alternate-after-sibling', 240);
+    await apply(e, 'select', 'select-C1', 'C1');
+    const choices = e.historyView('sidebar').forward;
+    assert.equal(choices.length, 2, 'sibling edit must not consume the sidebar lineage');
+    const alternate = choices.find(c => c.label.includes('alternate-after-sibling'))!;
+    const c2 = choices.find(c => c.checkpointId === 'C2')!;
+    assert.ok(alternate); assert.ok(c2);
+    await assert.rejects(e.previewHistory(intent(e, 'forward', 'ambiguous')), { code: 'lineage-required' });
+    if (!useSnapshot) host.bundle.snapshot = null;
+    const restarted = await CanvasEngine.open(host, 'canvas-a', options);
+    assert.deepEqual(restarted.historyView('sidebar').forward, choices);
+    await assert.rejects(restarted.previewHistory(intent(restarted, 'forward', 'ambiguous-restart')), { code: 'lineage-required' });
+    await apply(restarted, 'forward', 'choose-240', alternate.id);
+    assert.equal(restarted.state.nodes.sidebar.props.width, 240);
+    await apply(restarted, 'select', 'select-old-again', 'C1');
+    await apply(restarted, 'forward', 'choose-C2', c2.id);
+    assert.equal(restarted.state.nodes.sidebar.props.width, 320);
+    assert.equal(restarted.state.nodes.main.props.text, 'intervening sibling');
+    assert.equal(restarted.historyView('sidebar').branches.find(b => b.id === 'main')?.tipRevision, originalTip);
+    assert.deepEqual(restarted.checkpoints[0], ancestor); assert.equal(host.receipts.size, 0);
+  }
+});
+test('R1 v1 interleaved records retain original hashes and cursors with snapshot or journal recovery', async () => {
+  const fixture = JSON.parse(readFileSync(new URL('./fixtures/history-v1-interleaved.json', import.meta.url), 'utf8'));
+  assert.equal(fixture.producerCommit, '8ab02e970cf9461a05f6ad3f128614022676383d');
+  for (const useSnapshot of [true, false]) {
+    const host = new MemoryCanvasHost(); host.bundle = structuredClone(fixture.bundle);
+    if (!useSnapshot) host.bundle.snapshot = null;
+    for (const [hash, bytes] of Object.entries(fixture.blobs)) host.blobs.set(hash, new Uint8Array(Buffer.from(bytes as string, 'base64')));
+    const e = await CanvasEngine.open(host, 'canvas-a', { lease: host.lease, initial: fixture.initial, sessionId: 'session-a' });
+    assert.deepEqual(e.state, fixture.expectedState);
+    assert.deepEqual(e.historyView('sidebar'), fixture.expectedHistory);
+    assert.deepEqual(host.bundle.events, fixture.bundle.events);
+  }
 });

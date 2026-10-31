@@ -27,6 +27,13 @@ import Foundation
         }
     }
     @MainActor static func require(_ condition: Bool, _ message: String) throws { if !condition { throw Failure(description: message) } }
+    @MainActor static func requireWindowlessCompletion(_ coordinator: CanvasEngineCoordinator) throws {
+        guard let runtime = coordinator.runtime as? CanvasWebView else { throw Failure(description: "missing completed offscreen runtime") }
+        // These three synthetic targets may run as a local windowless helper. Check
+        // the recovered runtime too, so process-loss reopen cannot silently take focus.
+        try require(runtime.view.window == nil && !runtime.isVisible && !NSApp.windows.contains(where: { $0.isVisible }), "offscreen target created a visible or attached window")
+        print("WINDOWLESS COMPLETION PASS: " + ProcessInfo.processInfo.operatingSystemVersionString)
+    }
     @MainActor static func js(_ runtime: CanvasWebView, _ script: String) async throws -> String {
         let value = try await runtime.view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
         guard let string = value as? String else { throw Failure(description:"non-string JS result") }; return string
@@ -73,14 +80,17 @@ import Foundation
         try require(runtime.view.window == nil, "offscreen boot created a window")
         if CommandLine.arguments.contains("--composition-race") {
             try await compositionRace(coordinator, runtime, storage)
+            try requireWindowlessCompletion(coordinator)
             coordinator.disable(); return
         }
         if CommandLine.arguments.contains("--restore-ack") {
             try await ambiguousRestoreAcks(coordinator, runtime, storage, ackProbe!)
+            try requireWindowlessCompletion(coordinator)
             coordinator.disable(); return
         }
         if CommandLine.arguments.contains("--history") {
             try await history(coordinator, runtime, storage, ackProbe!)
+            try requireWindowlessCompletion(coordinator)
             coordinator.disable(); return
         }
         let resources = try await js(runtime, "return await window.flightdeckCanvas.kitResourceStatus();")

@@ -29,19 +29,20 @@ export class HistoryPanel {
     private invoke: (command: unknown) => Promise<Reply>, private preview: (message: Record<string, unknown>) => Promise<unknown>) {
     const title = document.createElement('h2'); title.textContent = 'History'; root.append(title);
     this.message.setAttribute('role', 'status'); this.message.setAttribute('aria-live', 'polite');
-    this.field('History scope', this.scope); this.scope.onchange = () => { void this.leave(); this.refresh(); };
+    this.field('History scope', this.scope); this.scope.onchange = () => { this.invalidateComparison(true); void this.preview({ kind: 'comparison-end' }); this.refresh(); };
     this.button('Pick scope', async () => { this.picking = !this.picking; await preview({ kind: 'selection-mode', enabled: this.picking }); this.message.textContent = this.picking ? 'Click a preview element to select its rendered scope' : 'Scope picking off'; });
-    this.field('Checkpoint', this.checkpoints); this.checkpoints.onchange = () => { if (this.checkpoints.value) void this.run(() => this.compare('select', this.checkpoints.value)); };
+    this.field('Checkpoint', this.checkpoints); this.checkpoints.onchange = () => { this.invalidateComparison(true); if (this.checkpoints.value) void this.run(() => this.compare('select', this.checkpoints.value)); };
     this.button('Back', () => this.compare('back'));
-    this.field('Forward lineage', this.lineage); this.button('Forward', () => this.compare('forward', this.lineage.value || null));
+    this.field('Forward lineage', this.lineage); this.lineage.onchange = () => this.targetChanged('forward', this.lineage.value || null); this.button('Forward', () => this.compare('forward', this.lineage.value || null));
     this.button('Undo restore', () => this.compare('undo'));
-    this.field('Branch', this.branch); this.button('Compare branch tip', () => this.compare('branch', this.branch.value));
-    this.field('State policy', this.policy); this.options(this.policy, [['preserve-compatible', 'Preserve compatible current state'], ['restore-captured', 'Restore explicitly captured state']]);
-    this.field('Insertion parent', this.parent); this.parent.onchange = () => this.refreshAnchors();
-    this.field('Insertion anchor', this.anchor);
+    this.field('Branch', this.branch); this.branch.onchange = () => this.targetChanged('branch', this.branch.value || null); this.button('Compare branch tip', () => this.compare('branch', this.branch.value));
+    this.field('State policy', this.policy); this.policy.onchange = () => this.invalidateComparison(); this.options(this.policy, [['preserve-compatible', 'Preserve compatible current state'], ['restore-captured', 'Restore explicitly captured state']]);
+    this.field('Insertion parent', this.parent); this.parent.onchange = () => { this.refreshAnchors(); this.invalidateComparison(); };
+    this.field('Insertion anchor', this.anchor); this.anchor.onchange = () => this.invalidateComparison();
     this.button('Refresh comparison', async () => { if (this.lastRequest) await this.compare(this.lastRequest.direction, this.lastRequest.targetId); else if (this.checkpoints.value) await this.compare('select', this.checkpoints.value); });
     this.applyButton = this.button('Apply comparison', async () => {
       if (!this.plan || this.plan.conflicts.length) return;
+      if (!this.matchesRequest(this.plan.request)) { this.invalidateComparison(); return; }
       const original = this.plan;
       const reply = await invoke({ kind: 'history.apply', request: original.request, planHash: original.planHash });
       if (reply.refusal) {
@@ -79,7 +80,7 @@ export class HistoryPanel {
     if (this.pending) return;
     this.pending = true; this.buttons.forEach(b => b.disabled = true); this.root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input,select').forEach(e => e.disabled = true);
     try { await work(); } catch (error) { this.message.textContent = `Refused: ${String(error)}`; }
-    finally { this.pending = false; this.root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input,select').forEach(e => e.disabled = false); this.buttons.forEach(b => b.disabled = false); this.applyButton.disabled = !this.plan || !!this.plan.conflicts.length; }
+    finally { this.pending = false; this.root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input,select').forEach(e => e.disabled = false); this.buttons.forEach(b => b.disabled = false); this.applyButton.disabled = !this.plan || !!this.plan.conflicts.length || !this.matchesRequest(this.plan.request); }
   }
   refresh() {
     const m = this.current();
@@ -95,6 +96,7 @@ export class HistoryPanel {
     if (this.plan && this.plan.request.expectedRevision !== state.revision) {
       this.plan = null; this.message.textContent = 'Comparison is stale after an authored change. Refresh comparison and review before Apply.';
     }
+    if (this.plan && !this.matchesRequest(this.plan.request)) this.invalidateComparison();
     this.applyButton.disabled = this.pending || !this.plan || !!this.plan.conflicts.length;
     void this.preview({ kind: 'highlight', nodeId: this.scope.value });
   }
@@ -104,8 +106,28 @@ export class HistoryPanel {
   }
   selection(selection: ElementSelection) {
     const m = this.current(); if (!m.scopes.includes(selection.nodeId)) return;
+    if (this.scope.value !== selection.nodeId) this.invalidateComparison(true);
     this.scope.value = selection.nodeId; this.refresh();
     this.message.textContent = `Selected ${selection.nodeId} at rendered revision ${selection.subjectRevision}`;
+  }
+  private invalidateComparison(clearTarget = false) {
+    // The native planner validates the submitted request, not the controls a user
+    // changed afterwards. Never leave an old captured-state policy enabled as Apply.
+    this.plan = null; this.applyButton.disabled = true; this.detail.textContent = '';
+    if (clearTarget) this.lastRequest = null;
+    this.message.textContent = 'Comparison settings changed. Refresh comparison and review before Apply.';
+  }
+  private targetChanged(direction: HistoryRequest['direction'], targetId: string | null) {
+    if (this.lastRequest?.direction === direction) this.lastRequest = { ...this.lastRequest, targetId };
+    this.invalidateComparison();
+  }
+  private matchesRequest(request: HistoryRequest) {
+    const state = this.current().state;
+    if (request.scopeId !== this.scope.value || request.statePolicy !== this.policy.value || request.expectedRevision !== state.revision) return false;
+    const insertion = !Object.hasOwn(state.nodes, this.scope.value) && this.parent.value ? { parentId: this.parent.value, beforeId: this.anchor.value || null } : null;
+    if (request.insertion?.parentId !== insertion?.parentId || request.insertion?.beforeId !== insertion?.beforeId) return false;
+    const target = request.direction === 'select' ? this.checkpoints.value : request.direction === 'branch' ? this.branch.value : request.direction === 'forward' ? this.lineage.value : undefined;
+    return target === undefined || (target || null) === request.targetId;
   }
   private async compare(direction: HistoryRequest['direction'], targetId: string | null = null, stale = false) {
     const m = this.current();
@@ -115,6 +137,7 @@ export class HistoryPanel {
     this.lastRequest = request;
     const result = await this.invoke({ kind: 'history.preview', request });
     if (result.refusal || !result.plan) { this.plan = null; this.result(result, ''); return; }
+    if (!this.matchesRequest(request)) { this.invalidateComparison(); return; }
     this.plan = result.plan;
     this.message.textContent = (stale ? 'Previous Apply refused. Fresh comparison: review and click Apply again. ' : 'Read-only comparison. ') + (this.plan.conflicts.map(c => c.explanation).join('; ') || 'Apply commits only the selected scope.');
     this.detail.textContent = JSON.stringify({ sourceCheckpoint: this.plan.sourceCheckpointId, beforeHash: this.plan.beforeHash, afterHash: this.plan.afterHash,

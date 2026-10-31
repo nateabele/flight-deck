@@ -70,7 +70,8 @@ mapping/rectangle channel contains no native authority. Choose a checkpoint or B
 for a read-only authored Before/After comparison. Private live values/caret remain mounted;
 Leave comparison returns to them. Apply comparison is the only authored publication. The
 panel shows source/group labels, conflict/reset/dependency reasons and mixed provenance.
-An authored change disables the old Apply; Refresh comparison requires separate review and
+Changing policy, insertion parent/anchor, scope or a selected target invalidates the old
+Apply; refresh/review before a separate Apply. An authored change also disables the old Apply; Refresh comparison requires separate review and
 Apply. Deleted scopes require an explicitly chosen existing insertion parent and anchor (or
 append after choosing the parent). No missing ancestor is resurrected.
 

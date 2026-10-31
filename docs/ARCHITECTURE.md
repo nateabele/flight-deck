@@ -2713,3 +2713,12 @@ frame, opaque origin and mount nonce. Selection stamps the actual applied revisi
 frame-local CSS rectangles. Comparison revisions never replace the committed renderer cursor;
 receipt-time prefix trimming and ordered IME catch-up retain their existing behavior. History
 and legacy restore caches each retain at most 64 plans; expired tokens require fresh comparison.
+
+
+Task6 review fix: pending edit lineage is tracked per restored scope independently of the
+single document fork. Sibling edits cannot consume a different scope’s later retained edit.
+Mutation lineage v2 binds that policy into its revision hash; v1 records keep their original
+validation/hash algorithm. History request controls invalidate the reviewed Apply on change,
+and the panel rechecks visible scope/policy/placement/target before accepting an async
+comparison or submitting Apply. No planner/native authority or renderer state-policy bypass
+is introduced by those UI checks.

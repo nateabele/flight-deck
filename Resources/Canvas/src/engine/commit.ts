@@ -206,7 +206,7 @@ export class CanvasEngine {
         const projection = this.projection();
         if (event.kind === 'mutation') { const edits = scopedEditEntries(this.current.state, reduce(this.current.state, command), projection); if (edits.length) event.scopedEdits = edits; }
         if (event.kind === 'mutation' && projection.needsFork) event.fork = forkRecord(this.current.state, command.eventId, [...projection.provenance.values()].at(-1)?.checkpointId ?? null, 'Edit after restore');
-        if (event.kind === 'mutation' && (event.fork || event.scopedEdits)) { event.lineageVersion = 1; event.revision = bindEditRevision(event.revision, event.fork, event.scopedEdits); }
+        if (event.kind === 'mutation' && (event.fork || event.scopedEdits)) { event.lineageVersion = 2; event.revision = bindEditRevision(event.revision, event.fork, event.scopedEdits, 2); }
         return { event };
       }
       const state = this.current.state;

@@ -22,8 +22,9 @@ export function forkRecord(state: DocumentState, eventId: string, sourceCheckpoi
   return { id: `branch-${hashJson({ eventId }).slice(0, 24)}`, parentBranchId: state.branchId,
     forkRevision: state.revision, sourceCheckpointId, label };
 }
-export function bindEditRevision(authoredRevision: string, fork: BranchRecord | undefined, scopedEdits: { scopeId: string; previousEntryId: string | null; treeHash: string }[] | undefined) {
-  return hashJson({ authoredRevision, lineage: { fork: fork ?? null, scopedEdits: scopedEdits ?? [] } });
+export function bindEditRevision(authoredRevision: string, fork: BranchRecord | undefined, scopedEdits: { scopeId: string; previousEntryId: string | null; treeHash: string }[] | undefined, version: 1 | 2 = 1) {
+  const lineage = { fork: fork ?? null, scopedEdits: scopedEdits ?? [] };
+  return hashJson({ authoredRevision, lineage: version === 1 ? lineage : { version, ...lineage } });
 }
 export function forkRevision(state: DocumentState, branch: BranchRecord) { return hashJson({ parent: state.revision, branch }); }
 
@@ -35,6 +36,9 @@ export function projectHistory(initial: DocumentState, events: EventEnvelope[], 
   branches.set(initial.branchId, { id: initial.branchId, tipRevision: initial.revision, label: initial.branchId, parentBranchId: null, forkRevision: null, sourceCheckpointId: null });
   const provenance = new Map<string, { checkpointId: string; eventId: string; branchId: string; sourceBranchId: string }>();
   const undos = new Map<string, EventEnvelope>();
+  // A sibling can consume the document fork without editing this restored scope.
+  // Keep its next logical edit pending until that scope is edited or checkpointed.
+  const pendingScopeEdits = new Set<string>();
   let branchId = initial.branchId, needsFork = false;
   const addBranch = (b: BranchRecord, revision: string) => {
     if (branches.has(b.id) || b.parentBranchId !== branchId) fail('branch', 'branch identity reused or parent differs');
@@ -50,7 +54,7 @@ export function projectHistory(initial: DocumentState, events: EventEnvelope[], 
         entries.set(id, { id, checkpointId: c.checkpoint.id, scopeId, previousEntryId: old?.id === id ? old.previousEntryId : cursors.get(scopeId) ?? null,
           branchId: c.checkpoint.branchId, revision: c.checkpoint.revision, checkpointScopeId: c.checkpoint.scopeId, label: c.checkpoint.label,
           parentCheckpointId: c.checkpoint.parentCheckpointId, treeHash: hashScope(state, scopeId) });
-        cursors.set(scopeId, id);
+        cursors.set(scopeId, id); pendingScopeEdits.delete(scopeId);
       }
     }
     if (event.kind === 'mutation') {
@@ -60,7 +64,7 @@ export function projectHistory(initial: DocumentState, events: EventEnvelope[], 
         const id = hashJson({ eventId: event.eventId, scopeId: edit.scopeId });
         entries.set(id, { id, checkpointId: `revision:${event.revision}`, scopeId: edit.scopeId, previousEntryId: edit.previousEntryId, treeHash: edit.treeHash,
           synthetic: true, branchId, revision: event.revision, checkpointScopeId: edit.scopeId, label: `Edit ${event.eventId}`, parentCheckpointId: null });
-        cursors.set(edit.scopeId, id);
+        cursors.set(edit.scopeId, id); pendingScopeEdits.delete(edit.scopeId);
       }
       needsFork = false;
     }
@@ -70,11 +74,14 @@ export function projectHistory(initial: DocumentState, events: EventEnvelope[], 
       const checkpointId = event.payload.sourceCheckpointId;
       if (meta) {
         addBranch(meta.branch, event.revision);
+        pendingScopeEdits.add(event.scopeId);
         cursors.set(event.scopeId, event.kind === 'history.applied' ? event.payload.plan.cursorId : [...entries.values()].find(e => e.checkpointId === checkpointId && e.scopeId === event.scopeId)?.id ?? null);
         const source = checkpoints.get(checkpointId);
         if (source && Object.hasOwn(source.nodes, event.scopeId)) {
           const selected = descendants({ ...initial, rootId: source.checkpoint.scopeId, nodes: source.nodes }, event.scopeId);
-          for (const scope of selected) if (scope !== event.scopeId) {
+          for (const scope of selected) {
+            pendingScopeEdits.add(scope);
+            if (scope === event.scopeId) continue;
             const entry = [...entries.values()].find(e => e.scopeId === scope && e.checkpointId === checkpointId);
             if (entry) cursors.set(scope, entry.id);
           }
@@ -90,7 +97,7 @@ export function projectHistory(initial: DocumentState, events: EventEnvelope[], 
       needsFork = true;
     }
   }
-  return { entries, cursors, branches, provenance, undos, needsFork };
+  return { entries, cursors, branches, provenance, undos, needsFork, pendingScopeEdits };
 }
 export type HistoryProjection = ReturnType<typeof projectHistory>;
 export function historyView(state: DocumentState, projection: HistoryProjection, scopeId: string) {
@@ -121,11 +128,11 @@ export function selectHistoryTarget(state: DocumentState, projection: HistoryPro
   if (!entry) fail('history', 'no checkpoint on the selected lineage');
   return entry;
 }
-export function scopedEditEntries(before: DocumentState, after: DocumentState, projection: HistoryProjection) {
+export function scopedEditEntries(before: DocumentState, after: DocumentState, projection: HistoryProjection, version: 1 | 2 = 2) {
   return [...projection.cursors].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).flatMap(([scopeId, previousEntryId]) => {
     const cursor = previousEntryId ? projection.entries.get(previousEntryId) : undefined;
     const treeHash = currentScopeHash(after, scopeId);
-    return (projection.needsFork || cursor?.synthetic) && treeHash !== currentScopeHash(before, scopeId) ? [{ scopeId, previousEntryId, treeHash }] : [];
+    return (projection.needsFork || cursor?.synthetic || version === 2 && projection.pendingScopeEdits.has(scopeId)) && treeHash !== currentScopeHash(before, scopeId) ? [{ scopeId, previousEntryId, treeHash }] : [];
   });
 }
 export function sealHistoryPlan(plan: Omit<HistoryPlan, 'planHash'>): HistoryPlan { return { ...plan, planHash: hashJson(plan as unknown as Json) }; }
