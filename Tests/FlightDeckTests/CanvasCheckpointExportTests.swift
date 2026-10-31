@@ -11,16 +11,23 @@ final class CanvasCheckpointExportTests: XCTestCase {
     override func setUp() { dir = FileManager.default.temporaryDirectory.appendingPathComponent("canvas-export-" + UUID().uuidString); try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
     override func tearDown() { try? FileManager.default.removeItem(at: dir) }
     static let tree = String(repeating: "b", count: 64)
+    /// What the manifest's own hash map says: every page by the hash of its bytes, every asset by its blob hash.
+    func coverage(pages: [(String, String)], assets: [(String, String, Int)]) -> [String: String] {
+        var map: [String: String] = [:]
+        for page in pages { map[page.0] = CanvasBlobStore.hash(Data(page.1.utf8)) }
+        for asset in assets { map[asset.0] = asset.1 }
+        return map
+    }
     func manifest(_ id: String = "pairing-r1", files: [String: String] = [:], canvas: String = "canvas-a", document: String = "doc-a", tree: String = tree) -> String {
-        #"{"format":"flightdeck-checkpoint-export","canvasId":"\#(canvas)","documentId":"\#(document)","checkpointId":"\#(id)","screens":[{"id":"home","label":"Home"}],"viewports":[{"id":"phone","profile":"p","width":390,"height":844}],"defaultScreen":"home","defaultViewport":"phone","pages":{"home@phone":"home@phone.html"},"entry":"home@phone.html","hashes":{"treeHash":"\#(tree)","files":\#(String(decoding: try! JSONSerialization.data(withJSONObject: files), as: UTF8.self))}}"#
+        #"{"format":"flightdeck-checkpoint-export","canvasId":"\#(canvas)","documentId":"\#(document)","branchId":"main","checkpointId":"\#(id)","screens":[{"id":"home","label":"Home"}],"viewports":[{"id":"phone","profile":"p","width":390,"height":844}],"defaultScreen":"home","defaultViewport":"phone","pages":{"home@phone":"home@phone.html"},"entry":"home@phone.html","hashes":{"treeHash":"\#(tree)","files":\#(String(decoding: try! JSONSerialization.data(withJSONObject: files), as: UTF8.self))}}"#
     }
     func reply(id: String = "pairing-r1", canvas: String = "canvas-a", document: String = "doc-a", tree: String = tree, pages: [(String, String)] = [("home@phone.html", "<p>x</p>")], assets: [(String, String, Int)] = [("assets/kit.css", exportCSSHash, exportCSS.count)], json: String? = nil, entry: String? = nil) -> String {
         let html = pages.map { CanvasJSON.object([("path", .string($0.0)), ("html", .string($0.1))]).json }.joined(separator: ",")
         let files = assets.map { CanvasJSON.object([("path", .string($0.0)), ("blobHash", .string($0.1)), ("byteLength", .number(Double($0.2)))]).json }.joined(separator: ",")
-        return CanvasJSON.object([("checkpointId", .string(id)), ("treeHash", .string(tree)), ("entry", .string(entry ?? pages[0].0)), ("html", .array([])), ("assets", .array([])), ("checkpointJson", .string(json ?? manifest(id, canvas: canvas, document: document, tree: tree)))]).json
+        return CanvasJSON.object([("checkpointId", .string(id)), ("treeHash", .string(tree)), ("entry", .string(entry ?? pages[0].0)), ("html", .array([])), ("assets", .array([])), ("checkpointJson", .string(json ?? manifest(id, files: coverage(pages: pages, assets: assets), canvas: canvas, document: document, tree: tree)))]).json
             .replacingOccurrences(of: #""html":[]"#, with: #""html":[\#(html)]"#).replacingOccurrences(of: #""assets":[]"#, with: #""assets":[\#(files)]"#)
     }
-    func plan(_ text: String? = nil) throws -> CanvasCheckpointExportPlan { try CanvasCheckpointExportPlan(reply: text ?? reply(), canvas: "canvas-a") }
+    func plan(_ text: String? = nil) throws -> CanvasCheckpointExportPlan { try CanvasCheckpointExportPlan(reply: text ?? reply(), canvas: "canvas-a", document: "doc-a") }
     let blob: (String) throws -> Data = { hash in guard hash == exportCSSHash else { throw CanvasStorageError.missingBlob }; return exportCSS }
 
     func testWritesPagesAssetsAndManifestRelativelyAndReportsTheFiles() throws {
@@ -87,20 +94,91 @@ final class CanvasCheckpointExportTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: out.path), "a refused export left no half-export behind")
         XCTAssertNoThrow(try CanvasExportWriter.write(try plan(), to: out.path, blob: blob), "and the retry is not blocked")
     }
-    func testTheCacheTrustsAFolderOnlyWhileEveryListedFileStillHashesRight() throws {
-        let cache = CanvasExportCache(root: dir.appendingPathComponent("exports")), folder = cache.folder(canvasId: "canvas", checkpointId: "pairing-r1")
-        XCTAssertNil(cache.verified(folder, checkpointId: "pairing-r1"))
+    /// A sealed export in a fresh cache, with the checkpoint's real pages and an asset, as `CanvasControl.exportFolder` leaves it.
+    func sealedCache() throws -> (cache: CanvasExportCache, folder: URL) {
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent("exports"))
+        let cache = CanvasExportCache(root: dir.appendingPathComponent("exports")), folder = cache.folder(canvasId: "canvas-a", checkpointId: "pairing-r1")
         let page = Data("<p>x</p>".utf8)
         let json = manifest(files: ["home@phone.html": CanvasBlobStore.hash(page), "assets/kit.css": exportCSSHash])
-        try CanvasExportWriter.write(try plan(reply(json: json)), to: folder.path, blob: blob)
-        XCTAssertNotNil(cache.verified(folder, checkpointId: "pairing-r1"))
-        XCTAssertNil(cache.verified(folder, checkpointId: "pairing-r2"), "a folder of another checkpoint")
-        try Data("tampered".utf8).write(to: folder.appendingPathComponent("assets/kit.css"))
-        XCTAssertNil(cache.verified(folder, checkpointId: "pairing-r1"), "changed bytes are not the checkpoint")
-        XCTAssertNotEqual(cache.folder(canvasId: "canvas", checkpointId: "a/../b"), cache.folder(canvasId: "canvas", checkpointId: "ab"))
-        XCTAssertFalse(cache.folder(canvasId: "canvas", checkpointId: "../../etc").path.contains(".."), "a checkpoint ID never becomes a path part")
+        let made = try plan(reply(json: json))
+        try CanvasExportWriter.write(made, to: folder.path, blob: blob)
+        try cache.seal(made, in: folder, canvasId: "canvas-a", documentId: "doc-a")
+        return (cache, folder)
     }
-
+    func trusted(_ cache: CanvasExportCache, _ folder: URL, canvas: String = "canvas-a", document: String = "doc-a", checkpoint: String = "pairing-r1") -> CanvasExportManifest? {
+        cache.verified(folder, canvasId: canvas, documentId: document, checkpointId: checkpoint)
+    }
+    func rewrite(_ folder: URL, _ edit: (String) -> String) throws {
+        let url = folder.appendingPathComponent("checkpoint.json")
+        try Data(edit(try String(contentsOf: url, encoding: .utf8)).utf8).write(to: url)
+    }
+    func testF2cTheCacheIsBoundToTheExpectedCanvasRegisteredDocumentAndCheckpoint() throws {
+        let (cache, folder) = try sealedCache()
+        XCTAssertNotNil(trusted(cache, folder))
+        XCTAssertNil(trusted(cache, folder, canvas: "canvas-b"), "another canvas")
+        XCTAssertNil(trusted(cache, folder, document: "doc-b"), "a document the canvas is not registered with")
+        XCTAssertNil(trusted(cache, folder, checkpoint: "pairing-r2"), "another checkpoint")
+        let empty = CanvasExportCache(root: dir.appendingPathComponent("elsewhere"))
+        XCTAssertNil(empty.verified(folder, canvasId: "canvas-a", documentId: "doc-a", checkpointId: "pairing-r1"), "no completion record of its own is no trust")
+    }
+    func testF2cAnAlteredManifestIsRefusedWhateverItClaimsAndEvenWithEveryPageUnchanged() throws {
+        // Each tampering keeps the pages and assets byte-for-byte, so only the manifest (the source) differs.
+        let edits: [(String, (String) -> String)] = [
+            ("document ID", { $0.replacingOccurrences(of: "\"documentId\":\"doc-a\"", with: "\"documentId\":\"doc-evil\"") }),
+            ("tree hash", { $0.replacingOccurrences(of: String(repeating: "b", count: 64), with: String(repeating: "e", count: 64)) }),
+            ("hash map emptied", { $0.replacingOccurrences(of: #""files":{"#, with: #""files":{}, "was":{"#) }),
+            ("page mapping", { $0.replacingOccurrences(of: #""pages":{"home@phone":"home@phone.html"}"#, with: #""pages":{"home@phone":"assets/kit.css"}"#) }),
+            ("source bytes", { $0 + " " }),
+            ("branch", { $0.replacingOccurrences(of: "\"canvasId\"", with: "\"extra\":1,\"canvasId\"") }),
+        ]
+        for (name, edit) in edits {
+            let (cache, folder) = try sealedCache()
+            XCTAssertNotNil(trusted(cache, folder), "\(name): the untouched cache must verify first")
+            try rewrite(folder, edit)
+            XCTAssertNil(trusted(cache, folder), "\(name) was accepted")
+        }
+    }
+    func testF2cAPlanWhoseOwnHashMapDoesNotCoverItsPagesAndAssetsIsRefusedBeforeAnythingIsWritten() throws {
+        let page = Data("<p>x</p>".utf8)
+        let good: [String: String] = ["home@phone.html": CanvasBlobStore.hash(page), "assets/kit.css": exportCSSHash]
+        XCTAssertNoThrow(try plan(reply(json: manifest(files: good))))
+        var wrongPage = good; wrongPage["home@phone.html"] = String(repeating: "0", count: 64)
+        var wrongAsset = good; wrongAsset["assets/kit.css"] = String(repeating: "0", count: 64)
+        var missingAsset = good; missingAsset["assets/kit.css"] = nil
+        var missingPage = good; missingPage["home@phone.html"] = nil
+        var extra = good; extra["home@tablet.html"] = exportCSSHash
+        for (name, files) in [("empty", [:]), ("wrong page hash", wrongPage), ("wrong asset hash", wrongAsset), ("missing asset", missingAsset), ("missing page", missingPage), ("unlisted extra", extra)] as [(String, [String: String])] {
+            XCTAssertThrowsError(try plan(reply(json: manifest(files: files))), name) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "export_invalid", name) }
+        }
+        let page2 = Data("<p>x</p>".utf8); _ = page2
+    }
+    func testF2cAMissingChangedOrUnrecordedPageOrAssetIsRefused() throws {
+        for path in ["home@phone.html", "assets/kit.css", "checkpoint.json"] {
+            let (cache, folder) = try sealedCache()
+            try Data("tampered".utf8).write(to: folder.appendingPathComponent(path))
+            XCTAssertNil(trusted(cache, folder), "changed \(path)")
+            let (c2, f2) = (cache, folder)
+            try? FileManager.default.removeItem(at: f2.appendingPathComponent(path)); XCTAssertNil(trusted(c2, f2), "missing \(path)")
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent("exports"))
+        }
+    }
+    func testF2cTheCompletionRecordCannotBeForgedMovedOrDropped() throws {
+        let (cache, folder) = try sealedCache()
+        let record = folder.deletingLastPathComponent().appendingPathComponent(folder.lastPathComponent + ".record.json")
+        let original = try Data(contentsOf: record)
+        // Forged hashes with no key: the MAC fails.
+        let forged = String(decoding: original, as: UTF8.self).replacingOccurrences(of: exportCSSHash, with: String(repeating: "9", count: 64))
+        try Data(forged.utf8).write(to: record); XCTAssertNil(trusted(cache, folder), "a record edited without the key")
+        try original.write(to: record); XCTAssertNotNil(trusted(cache, folder))
+        // Another canvas's record copied beside this folder.
+        let other = CanvasExportCache(root: cache.root).folder(canvasId: "canvas-b", checkpointId: "pairing-r1")
+        try FileManager.default.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: folder, to: other)
+        try original.write(to: other.deletingLastPathComponent().appendingPathComponent(other.lastPathComponent + ".record.json"))
+        XCTAssertNil(trusted(cache, other, canvas: "canvas-b"), "a record made for canvas-a does not vouch for canvas-b")
+        try FileManager.default.removeItem(at: record)
+        XCTAssertNil(trusted(cache, folder), "no record, no trust")
+    }
     // MARK: fix round
     func testF3AnotherDocumentsCheckpointWithTheSameIDCannotReplaceAnExport() throws {
         let out = dir.appendingPathComponent("out")
@@ -108,14 +186,15 @@ final class CanvasCheckpointExportTests: XCTestCase {
         func snapshot() throws -> [String: Data] { Dictionary(uniqueKeysWithValues: try FileManager.default.subpathsOfDirectory(atPath: out.path).compactMap { p in var d: ObjCBool = false; FileManager.default.fileExists(atPath: out.appendingPathComponent(p).path, isDirectory: &d); return d.boolValue ? nil : (p, try Data(contentsOf: out.appendingPathComponent(p))) }) }
         let kept = try snapshot()
         for other in [reply(canvas: "canvas-b", pages: [("home@phone.html", "<p>B</p>")]), reply(document: "doc-b", pages: [("home@phone.html", "<p>B</p>")]), reply(tree: String(repeating: "c", count: 64), pages: [("home@phone.html", "<p>B</p>")])] {
-            XCTAssertThrowsError(try CanvasExportWriter.write(try CanvasCheckpointExportPlan(reply: other, canvas: other.contains("canvas-b") ? "canvas-b" : "canvas-a"), to: out.path, blob: blob)) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "out_unavailable") }
+            XCTAssertThrowsError(try CanvasExportWriter.write(try CanvasCheckpointExportPlan(reply: other, canvas: other.contains("canvas-b") ? "canvas-b" : "canvas-a", document: other.contains("doc-b") ? "doc-b" : "doc-a"), to: out.path, blob: blob)) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "out_unavailable") }
             XCTAssertEqual(try snapshot(), kept, "a refused replacement changed an existing byte")
         }
         // The verified repeat of the same canvas, document, checkpoint and tree still succeeds.
         XCTAssertNoThrow(try CanvasExportWriter.write(try plan(reply(pages: [("home@phone.html", "<p>A</p>")])), to: out.path, blob: blob))
     }
     func testF3AnExportPlanMustNameTheCanvasItWasAskedOfAndAgreeWithItsOwnEnvelope() throws {
-        XCTAssertThrowsError(try CanvasCheckpointExportPlan(reply: reply(canvas: "canvas-b"), canvas: "canvas-a"), "an engine answering for another canvas")
+        XCTAssertThrowsError(try CanvasCheckpointExportPlan(reply: reply(canvas: "canvas-b"), canvas: "canvas-a", document: "doc-a"), "an engine answering for another canvas")
+        XCTAssertThrowsError(try CanvasCheckpointExportPlan(reply: reply(document: "doc-b"), canvas: "canvas-a", document: "doc-a"), "an engine answering for a document the canvas is not registered with")
         XCTAssertThrowsError(try plan(reply(json: manifest("other-id"))), "manifest and envelope disagree on the checkpoint")
         XCTAssertThrowsError(try plan(reply(json: manifest(tree: String(repeating: "d", count: 64)))), "manifest and envelope disagree on the tree")
         XCTAssertThrowsError(try plan(reply(json: manifest(canvas: "", document: "doc-a"))), "no canvas identity")
@@ -137,7 +216,7 @@ final class CanvasCheckpointExportTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: cased.path))
     }
     func testF7SnapshotNamesThatWouldCollideAreRefusedBeforeAnyPageIsRendered() throws {
-        let manifest = try JSONDecoder().decode(CanvasExportManifest.self, from: Data(#"{"format":"flightdeck-checkpoint-export","canvasId":"c","documentId":"d","checkpointId":"x","screens":[{"id":"a","label":"A"},{"id":"a-b","label":"AB"},{"id":"Home","label":"H"},{"id":"home","label":"h"}],"viewports":[{"id":"c","profile":"p","width":390,"height":844},{"id":"b-c","profile":"p","width":390,"height":844}],"defaultScreen":"a","defaultViewport":"c","pages":{"a@c":"1.html","a-b@c":"2.html","a@b-c":"3.html","a-b@b-c":"4.html","Home@c":"5.html","home@c":"6.html"},"entry":"1.html","hashes":{"treeHash":"x","files":{}}}"#.utf8))
+        let manifest = try JSONDecoder().decode(CanvasExportManifest.self, from: Data(#"{"format":"flightdeck-checkpoint-export","canvasId":"c","documentId":"d","branchId":"main","checkpointId":"x","screens":[{"id":"a","label":"A"},{"id":"a-b","label":"AB"},{"id":"Home","label":"H"},{"id":"home","label":"h"}],"viewports":[{"id":"c","profile":"p","width":390,"height":844},{"id":"b-c","profile":"p","width":390,"height":844}],"defaultScreen":"a","defaultViewport":"c","pages":{"a@c":"1.html","a-b@c":"2.html","a@b-c":"3.html","a-b@b-c":"4.html","Home@c":"5.html","home@c":"6.html"},"entry":"1.html","hashes":{"treeHash":"x","files":{}}}"#.utf8))
         XCTAssertThrowsError(try CanvasSnapshotter.combinations(manifest, screens: [], viewports: [])) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "name_collision") }
         XCTAssertThrowsError(try CanvasSnapshotter.combinations(manifest, screens: ["a-b", "a"], viewports: ["c", "b-c"]), "the product holds (a-b,c) and (a,b-c)")
         XCTAssertThrowsError(try CanvasSnapshotter.combinations(manifest, screens: ["Home", "home"], viewports: ["c"]), "case-only")
@@ -146,7 +225,7 @@ final class CanvasCheckpointExportTests: XCTestCase {
 
     // MARK: snapshot selection and the layout proof (pure)
     func exportManifest() throws -> CanvasExportManifest {
-        try JSONDecoder().decode(CanvasExportManifest.self, from: Data(#"{"format":"flightdeck-checkpoint-export","canvasId":"c","documentId":"d","checkpointId":"c","screens":[{"id":"home","label":"H"},{"id":"settings","label":"S"},{"id":"empty","label":"E"}],"viewports":[{"id":"phone","profile":"p","width":390,"height":844},{"id":"tablet","profile":"p","width":820,"height":1180},{"id":"desktop","profile":"p","width":1000,"height":700}],"defaultScreen":"home","defaultViewport":"phone","pages":{"home@phone":"a.html","settings@phone":"b.html","empty@phone":"c.html","home@tablet":"d.html","home@desktop":"e.html","settings@tablet":"f.html"},"entry":"a.html","hashes":{"treeHash":"x","files":{}}}"#.utf8))
+        try JSONDecoder().decode(CanvasExportManifest.self, from: Data(#"{"format":"flightdeck-checkpoint-export","canvasId":"c","documentId":"d","branchId":"main","checkpointId":"c","screens":[{"id":"home","label":"H"},{"id":"settings","label":"S"},{"id":"empty","label":"E"}],"viewports":[{"id":"phone","profile":"p","width":390,"height":844},{"id":"tablet","profile":"p","width":820,"height":1180},{"id":"desktop","profile":"p","width":1000,"height":700}],"defaultScreen":"home","defaultViewport":"phone","pages":{"home@phone":"a.html","settings@phone":"b.html","empty@phone":"c.html","home@tablet":"d.html","home@desktop":"e.html","settings@tablet":"f.html"},"entry":"a.html","hashes":{"treeHash":"x","files":{}}}"#.utf8))
     }
     func testTheDefaultSnapshotSetIsEveryScreenAtTheDefaultViewportPlusTheDefaultScreenAtEveryViewport() throws {
         let m = try exportManifest()

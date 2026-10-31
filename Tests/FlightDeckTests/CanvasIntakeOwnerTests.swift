@@ -20,6 +20,8 @@ final class CanvasIntakeOwnerTests: XCTestCase {
     let intake = UUID(), otherIntake = UUID(), project = UUID(), tab = UUID()
     var root: URL!
     var runtimes: [Runtime] = []
+    /// The registered document of each canvas made through `canvasID`, which is what an honest engine reports in its manifest.
+    var documents: [String: String] = [:]
     override func setUp() { root = FileManager.default.temporaryDirectory.appendingPathComponent("canvas-intake-" + UUID().uuidString) }
     override func tearDown() { try? FileManager.default.removeItem(at: root) }
     func makeService(enabled: @escaping () -> Bool = { true }, configure: ((Runtime) -> Void)? = nil) -> CanvasControl {
@@ -34,7 +36,8 @@ final class CanvasIntakeOwnerTests: XCTestCase {
     }
     func canvasID(_ service: CanvasControl, visual: String = "pairing", intake: UUID? = nil) async throws -> String {
         let reply = try await create(service, intake: intake, visual: visual)
-        return try XCTUnwrap(reply["canvasId"]?.text)
+        let id = try XCTUnwrap(reply["canvasId"]?.text); documents[id] = reply["documentId"]?.text
+        return id
     }
     func ok(_ message: String = "", file: StaticString = #filePath, line: UInt = #line, _ work: () async throws -> String) async {
         do { _ = try await work() } catch { XCTFail("\(message) \(error)", file: file, line: line) }
@@ -132,6 +135,63 @@ final class CanvasIntakeOwnerTests: XCTestCase {
         }
         XCTAssertEqual(ControlScope.caller(token: nil, secret: secret), .human)
     }
+    /// Every command and every request kind, at every scope level, for a verified runner of this intake. Only the canvas requests may pass.
+    func testF1ARunnerIsOutOfScopeForEveryNonCanvasCommandAndRequestAtEveryScope() {
+        let runner = ControlCaller.intakeRunner(intake), me = UUID(), token = UUID()
+        let commands: [FleetCommand] = [.markRead(id: me), .markUnread(id: me), .closeSession(id: me), .reopenClosed(session: me), .viewing(session: me), .viewing(session: nil), .renameSession(id: me, title: "x"),
+            .setProjectCollapsed(id: me, isCollapsed: true), .newSession(project: me), .prompt(id: me, token: token, text: "x"), .abortPrompt(id: me, token: token), .intakeTape(id: intake, token: token, command: "play", stage: nil),
+            .intakeDefaultPlay(id: intake, token: token, mode: "x"), .intakeRemoveNote(id: intake, token: token, noteID: me), .intakeSetNoteKind(id: intake, token: token, noteID: me, kind: "x"), .intakeChoose(id: intake, token: token, preset: "sketch"),
+            .intakeStart(id: intake, token: token, preset: "sketch", config: IntakeWireCodingTests.config, base: IntakeWireCodingTests.config), .intakeRounds(id: intake, token: token, config: IntakeWireCodingTests.config, base: IntakeWireCodingTests.config)]
+        let canvasRead = WireCanvasRequest(operation: "status", canvasId: "c"), canvasWrite = WireCanvasRequest(operation: "apply", canvasId: "c", json: "{}")
+        let requests: [FleetRequest] = [.peer(WirePeerRequest(operation: "list")), .peer(WirePeerRequest(operation: "send", target: "x", message: "y")), .peer(WirePeerRequest(operation: "receive")),
+            .timeline(session: me, anchor: .latest, limit: 5), .newSessionOptions(project: me), .recentlyClosed, .macEndpoints, .conversations, .search(query: "x", limit: 5), .openConversation(conversationID: "c", projectPath: "/p"),
+            .intakeDetail(id: intake, ifNot: nil), .intakePlan(id: intake, checkpoint: nil, changes: false), .hostList, .hostInfo(name: "h"), .delegate(.ps), .delegate(.stop(run: "r")), .infra(.list(orphans: false)),
+            .infra(.up(name: "n", cwd: "/p")), .accountList(session: me), .accountSwitch(session: me, target: "t")]
+        // A new request kind fails to compile here until it is given a sample, so the matrix cannot fall behind the wire.
+        func kind(_ r: FleetRequest) -> String {
+            switch r {
+            case .peer: return "peer"; case .canvas: return "canvas"; case .timeline: return "timeline"; case .newSessionOptions: return "newSessionOptions"; case .recentlyClosed: return "recentlyClosed"
+            case .macEndpoints: return "macEndpoints"; case .conversations: return "conversations"; case .search: return "search"; case .openConversation: return "openConversation"; case .intakeDetail: return "intakeDetail"
+            case .intakePlan: return "intakePlan"; case .hostList: return "hostList"; case .hostInfo: return "hostInfo"; case .delegate: return "delegate"; case .infra: return "infra"; case .accountList: return "accountList"; case .accountSwitch: return "accountSwitch"
+            }
+        }
+        XCTAssertEqual(Set((requests + [.canvas(canvasRead)]).map(kind)).count, 17, "a sample of every request kind")
+        for level in ControlScopeLevel.allCases {
+            for command in commands { XCTAssertFalse(ControlScope.permits(command, level: level, caller: runner), "\(command) at \(level)") }
+            for request in requests { XCTAssertFalse(ControlScope.permits(request, level: level, caller: runner), "\(request) at \(level)") }
+            XCTAssertTrue(ControlScope.permits(.canvas(canvasRead), level: level, caller: runner), "intake canvas read at \(level)")
+            XCTAssertEqual(ControlScope.permits(.canvas(canvasWrite), level: level, caller: runner), level != .readOnly, "intake canvas write at \(level)")
+            // The shortcuts for others are unchanged.
+            XCTAssertTrue(ControlScope.permits(.openConversation(conversationID: "c", projectPath: "/p"), level: level, caller: .human) == true)
+        }
+    }
+    /// The wire answer, from a real socket, for a runner at every scope level: `out_of_scope` for each, whatever the arm.
+    func testF1TheWireRefusesARunnerEverywhereButItsCanvasWithOutOfScope() async throws {
+        let secret = Data(repeating: 5, count: 32), service = fleet(secret: secret, canvas: makeService())
+        defer { service.stop() }
+        let path = try socketDirectory().appendingPathComponent("control.sock")
+        try await service.startLocal(at: path)
+        let runner = ControlEnvironment.intakeRunnerToken(for: intake, secret: secret), me = UUID()
+        let requests: [FleetRequest] = [.peer(WirePeerRequest(operation: "list")), .peer(WirePeerRequest(operation: "send", target: "x", message: "y")), .timeline(session: me, anchor: .latest, limit: 5),
+            .recentlyClosed, .macEndpoints, .conversations, .search(query: "x", limit: 5), .openConversation(conversationID: "c", projectPath: "/p"), .intakeDetail(id: intake, ifNot: nil), .hostList, .hostInfo(name: "h"),
+            .delegate(.ps), .delegate(.stop(run: "r")), .infra(.list(orphans: false)), .infra(.up(name: "n", cwd: "/p")), .accountList(session: me), .accountSwitch(session: me, target: "t")]
+        func answer(_ send: @escaping (FleetClient) -> Void) async -> String {
+            let client = FleetClient(localCaller: runner), done = expectation(description: "answer")
+            var code = "no answer"
+            client.onReady = { send(client) }
+            client.onFrame = { frame in switch frame { case .err(_, let c, _): code = c; done.fulfill(); case .snapshot, .event, .caughtUp: break; default: code = "served"; done.fulfill() } }
+            client.connect(toLocal: path.path, lastSeq: 0)
+            await fulfillment(of: [done], timeout: 5); client.disconnect()
+            return code
+        }
+        for level in ControlScopeLevel.allCases {
+            service.scopeLevel = { level }
+            for request in requests { let code = await answer { _ = $0.send(request) }; XCTAssertEqual(code, "out_of_scope", "\(request) at \(level)") }
+            for command in [FleetCommand.closeSession(id: me), .renameSession(id: me, title: "x"), .newSession(project: me), .intakeStart(id: intake, token: UUID(), preset: "sketch", config: IntakeWireCodingTests.config, base: IntakeWireCodingTests.config)] {
+                let code = await answer { _ = $0.send(command) }; XCTAssertEqual(code, "out_of_scope", "\(command) at \(level)")
+            }
+        }
+    }
     func testScopePolicyForRunners() {
         let write = FleetRequest.canvas(.init(operation: "apply", canvasId: "c", json: "{}")), read = FleetRequest.canvas(.init(operation: "status", canvasId: "c"))
         let runner = ControlCaller.intakeRunner(intake)
@@ -176,16 +236,18 @@ final class CanvasIntakeOwnerTests: XCTestCase {
     }
 
     // MARK: export and snapshot through the control
-    static func plan(canvas: String) -> String {
-        let tree = String(repeating: "a", count: 64)
-        let manifest = #"{"format":"flightdeck-checkpoint-export","canvasId":"\#(canvas)","documentId":"doc-1","checkpointId":"pairing-r1","screens":[{"id":"home","label":"Home"},{"id":"settings","label":"Settings"}],"viewports":[{"id":"phone","profile":"p","width":390,"height":844}],"defaultScreen":"home","defaultViewport":"phone","pages":{"home@phone":"home@phone.html","settings@phone":"settings@phone.html"},"entry":"home@phone.html","hashes":{"treeHash":"\#(tree)","files":{}}}"#
+    static func plan(canvas: String, document: String) -> String {
+        let tree = String(repeating: "a", count: 64), home = "<p>home</p>", settings = "<p>settings</p>"
+        let files = #"{"home@phone.html":"\#(CanvasBlobStore.hash(Data(home.utf8)))","settings@phone.html":"\#(CanvasBlobStore.hash(Data(settings.utf8)))"}"#
+        let manifest = #"{"format":"flightdeck-checkpoint-export","canvasId":"\#(canvas)","documentId":"\#(document)","branchId":"main","checkpointId":"pairing-r1","screens":[{"id":"home","label":"Home"},{"id":"settings","label":"Settings"}],"viewports":[{"id":"phone","profile":"p","width":390,"height":844}],"defaultScreen":"home","defaultViewport":"phone","pages":{"home@phone":"home@phone.html","settings@phone":"settings@phone.html"},"entry":"home@phone.html","hashes":{"treeHash":"\#(tree)","files":\#(files)}}"#
         return #"{"checkpointId":"pairing-r1","treeHash":"\#(tree)","entry":"home@phone.html","html":[{"path":"home@phone.html","html":"<p>home</p>"},{"path":"settings@phone.html","html":"<p>settings</p>"}],"assets":[],"checkpointJson":\#(CanvasJSON.string(manifest).json)}"#
     }
     /// The engine of a canvas answers `checkpoint.export` for the checkpoint it was asked about, naming itself.
-    func serve(_ service: CanvasControl, canvas: String, plan: ((String, String) -> String)? = nil) {
+    func serve(_ service: CanvasControl, canvas: String, html: String? = nil) {
+        let document = documents[canvas] ?? "unknown"
         runtimes.last?.handler = { command in
             let asked = (try? CanvasJSON.parse(Data(command.utf8)))?["checkpointId"]?.text ?? "pairing-r1"
-            return (plan?(canvas, asked) ?? Self.plan(canvas: canvas)).replacingOccurrences(of: "pairing-r1", with: asked)
+            return Self.plan(canvas: canvas, document: document).replacingOccurrences(of: "pairing-r1", with: asked)
         }
     }
     func exportRequest(_ id: String, out: URL, checkpoint: String = "pairing-r1") -> WireCanvasRequest { .init(operation: "export-checkpoint", canvasId: id, checkpointId: checkpoint, out: out.path) }
@@ -215,11 +277,37 @@ final class CanvasIntakeOwnerTests: XCTestCase {
         let bCanvas = try await canvasID(service, visual: "settings")
         runtimes.last?.handler = { command in
             let asked = (try? CanvasJSON.parse(Data(command.utf8)))?["checkpointId"]?.text ?? "pairing-r1"
-            return Self.plan(canvas: bCanvas).replacingOccurrences(of: "<p>home</p>", with: "<p>B's home</p>").replacingOccurrences(of: "pairing-r1", with: asked)
+            return Self.plan(canvas: bCanvas, document: self.documents[bCanvas] ?? "?").replacingOccurrences(of: "pairing-r1", with: asked)
         }
         try await service.coordinator(forTesting: bCanvas)?.waitForBoot()
         await refused("out_unavailable") { try await service.appRequest(self.exportRequest(bCanvas, out: out)) }
-        XCTAssertEqual(try String(contentsOf: out.appendingPathComponent("home@phone.html")), "<p>home</p>", "A's export is untouched")
+        XCTAssertEqual(try CanvasExportManifest.read(out).canvasId, a, "A's export still names A")
+    }
+    func testF2cATamperedCachedExportIsRefusedAndNeverReplacedWhileAVerifiedOneIsReusedWithoutTheEngine() async throws {
+        let service = makeService(), renderer = Renderer()
+        service.snapshotRenderer = renderer
+        let id = try await canvasID(service); serve(service, canvas: id)
+        try await service.coordinator(forTesting: id)?.waitForBoot()
+        let request = WireCanvasRequest(operation: "snapshot", canvasId: id, checkpointId: "pairing-r1", out: root.appendingPathComponent("shots").path)
+        await ok("first snapshot") { try await service.appRequest(request) }
+        XCTAssertEqual(runtimes.last?.commands.count, 1)
+        // The engine can no longer draw this (an older implementation): a verified cache is still used, and no old code runs.
+        runtimes.last?.handler = { _ in throw CanvasControlError(code: "version_missing", message: "pinned implementation unavailable") }
+        await ok("verified cache reused") { try await service.appRequest(request) }
+        let folder = CanvasExportCache(root: root.appendingPathComponent("exports")).folder(canvasId: id, checkpointId: "pairing-r1")
+        _ = try await service.exportFolder(canvasId: id, checkpointId: "pairing-r1")
+        XCTAssertEqual(runtimes.last?.commands.count, 1, "a verified historical cache never asks the engine")
+        // The same pages, but a manifest that now claims another document: refused, not served, not silently rewritten.
+        let url = folder.appendingPathComponent("checkpoint.json")
+        let original = try String(contentsOf: url, encoding: .utf8)
+        let tampered = original.replacingOccurrences(of: "\"documentId\":\"\(documents[id]!)\"", with: "\"documentId\":\"doc-evil\"")
+        XCTAssertNotEqual(tampered, original); try Data(tampered.utf8).write(to: url)
+        let calls = renderer.calls.count
+        await refused("export_cache_invalid") { try await service.appRequest(request) }
+        await refused("export_cache_invalid") { try await service.exportFolder(canvasId: id, checkpointId: "pairing-r1") }
+        XCTAssertEqual(renderer.calls.count, calls, "a tampered export was rendered")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), tampered, "refused, and not replaced")
+        XCTAssertEqual(runtimes.last?.commands.count, 1, "the engine was not asked to quietly rebuild it")
     }
     func testExportRefusalsFromTheEngineReachTheCaller() async throws {
         for code in ["version_missing", "checkpoint_missing", "export_too_large", "render_refused"] {

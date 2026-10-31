@@ -663,6 +663,8 @@ final class FleetService: ObservableObject {
                 return reply(.err(cid: cid, code: "peer_unavailable", message: "Peer messaging requires the local Flight Deck control socket."))
             }
             let caller = controlCaller(client)
+            // Already refused by `ControlScope.permits`; kept here so no other path can hand a runner to the peer service or get another code.
+            if case .intakeRunner = caller { return reply(.err(cid: cid, code: "out_of_scope")) }
             Task { @MainActor in
                 do {
                     let json = try await service.request(request, caller: caller)

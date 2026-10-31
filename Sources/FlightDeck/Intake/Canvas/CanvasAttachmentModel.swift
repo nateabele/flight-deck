@@ -99,7 +99,8 @@ enum CanvasAttachmentPolicy {
             try artifact.validate()
             let folder = try await engine.exportFolder(canvasId: artifact.canvasID, checkpointId: artifact.checkpointID)
             let manifest = try CanvasExportManifest.read(folder)
-            guard manifest.checkpointId == artifact.checkpointID,
+            // The retained export must be of this artifact's own canvas, document and branch, not merely have the same checkpoint name.
+            guard manifest.checkpointId == artifact.checkpointID, manifest.canvasId == artifact.canvasID, manifest.documentId == artifact.documentID, manifest.branchId == artifact.branchID,
                   artifact.screens.allSatisfy({ id in manifest.screens.contains { $0.id == id } }), artifact.viewports.allSatisfy({ id in manifest.viewports.contains { $0.id == id } }) else {
                 throw Self.refuse("checkpoint_missing", "The retained checkpoint does not match this artifact.")
             }

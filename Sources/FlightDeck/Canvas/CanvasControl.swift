@@ -167,7 +167,7 @@ enum CanvasPreferences {
     private func exportPlan(_ registration: Registration, checkpointId: String) async throws -> CanvasCheckpointExportPlan {
         let coordinator = try coordinator(for: registration)
         let query = CanvasJSON.object([("kind", .string("checkpoint.export")), ("checkpointId", .string(checkpointId))]).json
-        return try CanvasCheckpointExportPlan(reply: try await coordinator.apply(query), canvas: registration.canvasId)
+        return try CanvasCheckpointExportPlan(reply: try await coordinator.apply(query), canvas: registration.canvasId, document: registration.documentId)
     }
     private func exportCheckpoint(_ registration: Registration, _ request: WireCanvasRequest) async throws -> String {
         let plan = try await exportPlan(registration, checkpointId: request.checkpointId!)
@@ -175,17 +175,26 @@ enum CanvasPreferences {
         let files = try CanvasExportWriter.write(plan, to: request.out!) { try store.getBlob($0, canvasId: registration.canvasId) }
         return CanvasJSON.object([("entry", .string(plan.entry)), ("files", .array(files.map(CanvasJSON.string))), ("checkpointId", .string(plan.checkpointId)), ("treeHash", .string(plan.treeHash))]).json
     }
-    /// The verified export folder of one checkpoint, reused by snapshots and the attachment view. Exports are immutable, so a folder whose
-    /// listed files still hash correctly is the checkpoint; otherwise it is written again.
+    /// The export folder of one checkpoint, reused by snapshots and the attachment view. Exports are immutable, so a folder the completion
+    /// record vouches for (this canvas, its registered document, the checkpoint, every byte) is used as it is and the engine is not asked: an
+    /// older checkpoint may be one this build can no longer draw. A folder that is there and does NOT verify is refused, never rewritten or served.
     func exportFolder(canvasId: String, checkpointId: String) async throws -> URL {
         try loadRegistrations()
         guard let registration = registrations?.first(where: { canvasExact($0.canvasId, canvasId) }) else { throw CanvasControlError(code: "unknown_canvas", message: "No registered canvas has that ID.") }
         let cache = CanvasExportCache(root: root.appendingPathComponent("exports", isDirectory: true))
-        let folder = cache.folder(canvasId: canvasId, checkpointId: checkpointId)
-        if cache.verified(folder, checkpointId: checkpointId, canvasId: canvasId) != nil { return folder }
+        let folder = cache.folder(canvasId: canvasId, checkpointId: checkpointId), fm = FileManager.default
+        if fm.fileExists(atPath: folder.path) {
+            guard cache.verified(folder, canvasId: canvasId, documentId: registration.documentId, checkpointId: checkpointId) != nil else {
+                throw CanvasControlError(code: "export_cache_invalid", message: "The saved export of this checkpoint does not match its completion record. It was not used and not replaced; remove \(folder.path) to make it again.")
+            }
+            return folder
+        }
         let plan = try await exportPlan(registration, checkpointId: checkpointId)
         let store = try storage(for: registration)
-        try CanvasExportWriter.write(plan, to: folder.path) { try store.getBlob($0, canvasId: canvasId) }
+        do {
+            try CanvasExportWriter.write(plan, to: folder.path) { try store.getBlob($0, canvasId: canvasId) }
+            try cache.seal(plan, in: folder, canvasId: canvasId, documentId: registration.documentId)
+        } catch { try? fm.removeItem(at: folder); throw error }
         return folder
     }
     private func snapshot(_ registration: Registration, _ request: WireCanvasRequest) async throws -> String {

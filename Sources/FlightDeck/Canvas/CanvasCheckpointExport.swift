@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // Export of one retained checkpoint. TypeScript decides what the pages are (`checkpoint.export`); this file only
@@ -35,7 +36,7 @@ struct CanvasCheckpointExportPlan {
             }
         }
     }
-    init(reply: String, canvas: String) throws {
+    init(reply: String, canvas: String, document: String) throws {
         func refuse(_ why: String) -> CanvasControlError { CanvasControlError(code: "export_invalid", message: "The engine's export plan was refused: \(why).") }
         let value = try CanvasJSON.parse(Data(reply.utf8), maxBytes: Self.maxHTMLBytes + Self.maxManifestBytes + 1024 * 1024)
         guard let id = value["checkpointId"]?.text, let tree = value["treeHash"]?.text, CanvasBlobStore.validHash(tree), let entry = value["entry"]?.text,
@@ -60,9 +61,15 @@ struct CanvasCheckpointExportPlan {
         let names = (pages.map(\.path) + self.assets.map(\.path) + [Self.manifestName]).map { $0.lowercased() }
         guard Set(names).count == names.count, pages.contains(where: { $0.path == entry }) else { throw refuse("duplicate name (ignoring case) or entry") }
         // The manifest names its own identity. Swift checks it against the envelope and the canvas it asked; it never reads the document.
-        guard let identity = try? CanvasExportManifest.identity(of: manifest), identity.canvasId == canvas, !identity.documentId.isEmpty, identity.checkpointId == id, identity.treeHash == tree else {
+        guard let identity = try? CanvasExportManifest.identity(of: manifest), identity.canvasId == canvas, identity.documentId == document, identity.checkpointId == id, identity.treeHash == tree else {
             throw refuse("the manifest does not name this canvas, checkpoint and tree")
         }
+        // The manifest's own hash map must cover every page and asset by the hash of the very bytes this plan will write, and nothing else.
+        guard let claimed = try? JSONDecoder().decode(CanvasExportManifest.self, from: Data(manifest.utf8)).hashes.files else { throw refuse("manifest hashes") }
+        var covered: [String: String] = [:]
+        for page in pages { covered[page.path] = CanvasBlobStore.hash(Data(page.html.utf8)) }
+        for asset in self.assets { covered[asset.path] = asset.blobHash }
+        guard claimed == covered else { throw refuse("the manifest's hash map does not cover exactly the pages and assets of this plan") }
         checkpointId = id; treeHash = tree; self.entry = entry; checkpointJSON = manifest; self.identity = identity
     }
 }
@@ -76,6 +83,7 @@ struct CanvasExportManifest: Codable {
     let format: String
     let canvasId: String
     let documentId: String
+    let branchId: String
     let checkpointId: String
     let screens: [Screen]
     let viewports: [Viewport]
@@ -179,18 +187,81 @@ enum CanvasExportWriter {
     }
 }
 
-/// Exports are immutable, so one folder per (canvas, checkpoint) is reused by the snapshotter and the attachment view.
-/// A folder counts only if its manifest names this checkpoint and tree and every listed file still has its recorded hash.
+/// What native code vouches for once an export finished: the canvas, its REGISTERED document, the checkpoint and tree the engine named, and
+/// the hash of every byte it wrote (the manifest as well, which is the source of everything else). It lives beside the folder, not in it,
+/// and carries a MAC under a key only this app state holds, so a folder that is edited cannot also edit its own proof.
+struct CanvasExportRecord: Codable {
+    struct Body: Codable, Equatable {
+        var version = 1
+        var canvasId: String
+        var documentId: String
+        var checkpointId: String
+        var treeHash: String
+        var entry: String
+        /// `<screen>@<viewport>` to page file, as the manifest declared.
+        var pages: [String: String]
+        /// Every file written, `checkpoint.json` included.
+        var files: [String: String]
+    }
+    var body: Body
+    var mac: String
+}
+
+/// Exports are immutable, so one folder per (canvas, checkpoint) is reused by the snapshotter and the attachment view, and a reused folder
+/// does not run the engine again (an older checkpoint may be one this build can no longer draw). It is trusted only against the completion
+/// record native code sealed, never against the folder's own manifest: the record must name the expected canvas, the registered document and
+/// the checkpoint, and cover the manifest's bytes and every page and asset by hash.
 struct CanvasExportCache {
     let root: URL
     func folder(canvasId: String, checkpointId: String) -> URL {
         root.appendingPathComponent(canvasId, isDirectory: true).appendingPathComponent(String(CanvasBlobStore.hash(Data(checkpointId.utf8)).prefix(24)), isDirectory: true)
     }
-    func verified(_ folder: URL, checkpointId: String, canvasId: String? = nil) -> CanvasExportManifest? {
-        guard let manifest = try? CanvasExportManifest.read(folder), manifest.checkpointId == checkpointId, canvasId == nil || manifest.canvasId == canvasId else { return nil }
-        for (path, hash) in manifest.hashes.files {
+    func recordURL(for folder: URL) -> URL { folder.deletingLastPathComponent().appendingPathComponent(folder.lastPathComponent + ".record.json") }
+    /// The key that signs completion records: random, made on first use, readable only by this user, never inside an export.
+    private func key() throws -> SymmetricKey {
+        let url = root.appendingPathComponent(".record-key")
+        if let existing = try? Data(contentsOf: url), existing.count == 32 { return SymmetricKey(data: existing) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var bytes = Data(count: 32)
+        guard bytes.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }) == errSecSuccess else { throw CanvasStorageError.invalid("record key") }
+        try bytes.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        return SymmetricKey(data: bytes)
+    }
+    private func mac(_ body: CanvasExportRecord.Body) throws -> String {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        return HMAC<SHA256>.authenticationCode(for: try encoder.encode(body), using: try key()).map { String(format: "%02x", $0) }.joined()
+    }
+    /// Records what is on disk now, by reading it back, once the writer has finished.
+    func seal(_ plan: CanvasCheckpointExportPlan, in folder: URL, canvasId: String, documentId: String) throws {
+        guard plan.identity.canvasId == canvasId, plan.identity.documentId == documentId else { throw CanvasStorageError.invalid("sealing another document's export") }
+        var files: [String: String] = [:]
+        for path in plan.files { files[path] = CanvasBlobStore.hash(try Data(contentsOf: folder.appendingPathComponent(path))) }
+        let manifest = try CanvasExportManifest.read(folder)
+        let body = CanvasExportRecord.Body(canvasId: canvasId, documentId: documentId, checkpointId: plan.checkpointId, treeHash: plan.treeHash, entry: plan.entry, pages: manifest.pages, files: files)
+        let record = CanvasExportRecord(body: body, mac: try mac(body))
+        let url = recordURL(for: folder)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(record).write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+    /// The manifest of `folder` if, and only if, the sealed record vouches for this canvas, registered document and checkpoint, and for every
+    /// byte now on disk. Anything missing, extra-claimed, altered or unsigned is nil.
+    func verified(_ folder: URL, canvasId: String, documentId: String, checkpointId: String) -> CanvasExportManifest? {
+        guard let data = try? Data(contentsOf: recordURL(for: folder)), let record = try? JSONDecoder().decode(CanvasExportRecord.self, from: data),
+              let expected = try? mac(record.body), expected == record.mac else { return nil }
+        let body = record.body
+        guard body.version == 1, body.canvasId == canvasId, body.documentId == documentId, body.checkpointId == checkpointId,
+              body.files[CanvasCheckpointExportPlan.manifestName] != nil, !body.pages.isEmpty else { return nil }
+        for (path, hash) in body.files {
             guard CanvasCheckpointExportPlan.isSafe(path), let bytes = try? Data(contentsOf: folder.appendingPathComponent(path)), CanvasBlobStore.hash(bytes) == hash else { return nil }
         }
+        // The manifest is one of those hashed files, so its content is what was sealed; it must still agree with the record in every field.
+        guard let manifest = try? CanvasExportManifest.read(folder), manifest.canvasId == canvasId, manifest.documentId == documentId, manifest.checkpointId == checkpointId,
+              manifest.hashes.treeHash == body.treeHash, manifest.entry == body.entry, manifest.pages == body.pages,
+              body.pages.values.allSatisfy({ body.files[$0] != nil }), body.files[body.entry] != nil else { return nil }
+        var covered = body.files; covered[CanvasCheckpointExportPlan.manifestName] = nil
+        guard manifest.hashes.files == covered else { return nil }
         return manifest
     }
 }

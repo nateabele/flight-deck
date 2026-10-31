@@ -82,6 +82,9 @@ enum ControlScope {
     /// Exhaustive with no `default`, so a new `FleetCommand` case cannot compile until someone
     /// here decides whether it is a write reachable only by its own session, or fleet-wide.
     static func permits(_ command: FleetCommand, level: ControlScopeLevel, caller: ControlCaller) -> Bool {
+        // An intake's runner is not a tab and not a person: no command is its to issue (not even presence), at any scope level, so this
+        // comes before every shortcut below. Its one reach is the canvas requests of its own intake (`permits(_ request:)`).
+        if case .intakeRunner = caller { return false }
         if case .viewing = command { return true }
         if level == .full || caller == .human { return true }
         guard case .session(let me) = caller, level == .ownSession else { return false }
@@ -117,12 +120,26 @@ enum ControlScope {
         }
     }
 
+    /// What an intake's runner may ask, listed arm by arm with no `default` so a new request kind cannot compile until it is decided here:
+    /// only the canvas requests (the app then checks they are of the runner's own intake), reads at any scope and writes unless the user chose
+    /// read-only. Everything else is `out_of_scope`.
+    private static func runnerPermits(_ request: FleetRequest, level: ControlScopeLevel) -> Bool {
+        switch request {
+        case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
+        case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation, .intakeDetail,
+             .intakePlan, .hostList, .hostInfo, .delegate, .infra, .accountList, .accountSwitch:
+            return false
+        }
+    }
+
     /// Exhaustive with no `default`, same reasoning as the command overload. `.openConversation`
     /// is a request that writes — it opens a tab — so it follows the fleet-wide command rule
     /// (`.full` or `.human` only), as do the infra requests that write. The delegation requests
     /// that write follow the own-session rule instead (see their arm). Every other request only
     /// reads and is always allowed.
     static func permits(_ request: FleetRequest, level: ControlScopeLevel, caller: ControlCaller) -> Bool {
+        // Before the full-scope and read shortcuts: a runner holds no tab's trust, so those shortcuts do not apply to it.
+        if case .intakeRunner = caller { return runnerPermits(request, level: level) }
         switch request {
         case .canvas(let canvas):
             if caller == .invalid { return false }
@@ -131,8 +148,8 @@ enum ControlScope {
             // A tab's agent, or an intake's runner: each reaches only what it owns (the app checks which), and only when
             // the user has not narrowed scope to read-only.
             switch caller {
-            case .session, .intakeRunner: return level == .ownSession
-            case .human, .invalid: return false
+            case .session: return level == .ownSession
+            case .human, .invalid, .intakeRunner: return false   // a runner never gets here: `runnerPermits` answered above
             }
         case .peer(let peer):
             if caller == .invalid { return false }

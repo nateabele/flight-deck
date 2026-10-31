@@ -50,7 +50,7 @@ final class CanvasAttachmentTests: XCTestCase {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("canvas-attachment-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let doc = #"{"rootId":"root","nodes":{"root":{"id":"root","type":"document","props":{},"children":["home"]},"home":{"id":"home","type":"VStack","props":{},"children":["title","go","raw"]},"title":{"id":"title","type":"Text","props":{"text":"Welcome"},"children":[]},"go":{"id":"go","type":"Button","props":{"title":"Continue"},"children":[]},"raw":{"id":"raw","type":"text","props":{"text":"raw"},"children":[]}}}"#
-        let manifest = #"{"format":"flightdeck-checkpoint-export","canvasId":"c","documentId":"d","checkpointId":"pairing-r1","screens":[{"id":"home","label":"Home"}],"viewports":[{"id":"phone","profile":"p","width":390,"height":844}],"defaultScreen":"home","defaultViewport":"phone","pages":{"home@phone":"home@phone.html"},"entry":"home@phone.html","hashes":{"treeHash":"x","files":{}},"document":\#(doc)}"#
+        let manifest = #"{"format":"flightdeck-checkpoint-export","canvasId":"c","documentId":"d","branchId":"main","checkpointId":"pairing-r1","screens":[{"id":"home","label":"Home"}],"viewports":[{"id":"phone","profile":"p","width":390,"height":844}],"defaultScreen":"home","defaultViewport":"phone","pages":{"home@phone":"home@phone.html"},"entry":"home@phone.html","hashes":{"treeHash":"x","files":{}},"document":\#(doc)}"#
         try Data(manifest.utf8).write(to: dir.appendingPathComponent("checkpoint.json")); try Data("<p>exact</p>".utf8).write(to: dir.appendingPathComponent("home@phone.html"))
     }
     override func tearDown() { try? FileManager.default.removeItem(at: dir) }
@@ -100,6 +100,16 @@ final class CanvasAttachmentTests: XCTestCase {
         }
         XCTAssertEqual(engine.mutations, [], "no command that could move a branch head was ever sent")
         XCTAssertEqual(engine.head.revision, "rev-9"); XCTAssertEqual(engine.head.branch, "main")
+    }
+    func testF2cMountComparesTheArtifactsCanvasDocumentAndBranchToTheRetainedExport() async throws {
+        for (name, change) in [("document", { (a: inout CanvasArtifact) in a.documentID = "other-document" }), ("branch", { (a: inout CanvasArtifact) in a.branchID = "other-branch" }), ("canvas", { (a: inout CanvasArtifact) in a.canvasID = "other-canvas" })] as [(String, (inout CanvasArtifact) -> Void)] {
+            var wrong = artifact(); change(&wrong)
+            let m = CanvasAttachmentModel(artifact: wrong, mode: .readOnly, nextCheckpointID: "pairing-r2", engine: Engine(folder: dir), onSave: { _ in })
+            do { try await m.mount(); XCTFail("mounted an artifact whose \(name) is not the retained export's") } catch let error as CanvasControlError { XCTAssertEqual(error.code, "checkpoint_missing", name) }
+            XCTAssertNil(m.pageURL, name)
+        }
+        let m = model(.readOnly, engine: Engine(folder: dir)); try await m.mount()
+        XCTAssertEqual(m.manifest?.documentId, "d"); XCTAssertEqual(m.manifest?.branchId, "main")
     }
     func testMountRefusesAnArtifactThatDoesNotMatchItsCheckpoint() async throws {
         let engine = Engine(folder: dir)
