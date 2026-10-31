@@ -126,6 +126,20 @@ for (const name of ['Send comments', 'Revise selection']) test(`a double click o
   await expect.poll(() => receipts(page)).toBe(1); await expect(button).toBeEnabled(); await page.waitForTimeout(400);
   expect(await receipts(page)).toBe(1); expect(await page.evaluate(() => (window as any).intentCalls)).toBe(1);
 });
+for (const name of ['Send comments', 'Revise selection']) test(`${name}: the second click of a double click sends nothing even after a fast acknowledgment; later deliberate sends still work`, async ({ page }) => {
+  await boot(page); await comment(page);
+  const button = page.getByRole('button', { name, exact: true }); await button.scrollIntoViewIfNeeded();
+  const box = (await button.boundingBox())!; const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.click(x, y, { clickCount: 1 });
+  await expect.poll(() => receipts(page)).toBe(1); await expect(button).toBeEnabled();
+  // The first send is acknowledged before the second click of the same gesture arrives.
+  await page.mouse.down({ clickCount: 2 }); await page.mouse.up({ clickCount: 2 }); await page.waitForTimeout(300);
+  expect(await receipts(page)).toBe(1); expect(await page.evaluate(() => (window as any).intentCalls)).toBe(1);
+  await page.waitForTimeout(400); await page.mouse.click(x, y, { clickCount: 1 });
+  await expect.poll(() => receipts(page)).toBe(2);
+  await button.focus(); await page.keyboard.press('Enter');
+  await expect.poll(() => receipts(page)).toBe(3);
+});
 test('a failed send re-enables the buttons', async ({ page }) => {
   await boot(page); await comment(page); await page.evaluate(() => { (window as any).testHost.enabled = false; });
   const button = page.getByRole('button', { name: 'Send comments', exact: true });

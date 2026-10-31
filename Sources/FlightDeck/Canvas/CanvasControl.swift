@@ -26,7 +26,11 @@ enum CanvasPreferences {
     private var deliveries: [String: CanvasDelivery] = [:]
     var deliveryChannel: CanvasDeliveryChannel?
     private var deliveryTimer: Task<Void, Never>?
-    private var deliveryDelay = 5
+    private var deliveryDelay: Double = 5
+    /// First poll interval in seconds; tests shorten it. Each idle pass doubles it, up to 60 s.
+    var deliveryBaseDelay: Double = 5
+    var isDeliveryPollingArmed: Bool { deliveryTimer != nil }
+    private(set) var deliveryPollingStarts = 0
     private var stores: [String: CanvasStorage] = [:]
     var runtimeFactory: ((CanvasStorageAuthority, CanvasStorage, @escaping () throws -> Void, @escaping () throws -> Void, @escaping () -> Void) throws -> CanvasEngineRuntime)?
     init(root: URL, resources: URL, enabled: @escaping () -> Bool, ownerProject: @escaping (UUID) -> UUID?) {
@@ -40,6 +44,7 @@ enum CanvasPreferences {
         let value = enabled()
         if !value { for delivery in deliveries.values { delivery.authority.revoke() }; for coordinator in coordinators.values { coordinator.disable() } }
         if value != lastEnablement { lastEnablement = value; onEnablementChanged?(value) }
+        if value { startDeliveryTimer() }
     }
     func request(_ request: WireCanvasRequest, caller: ControlCaller, scope: ControlScopeLevel) async throws -> String {
         guard caller != .invalid else { throw CanvasControlError(code: "out_of_scope", message: "Invalid local-control caller.") }
@@ -119,16 +124,25 @@ enum CanvasPreferences {
                 if owner.state == .loading { try owner.replaying(lease) }
             }
             let lost: () -> Void = { [weak owner] in owner?.processLost(lease) }
-            if let factory = self.runtimeFactory { return try factory(binding, storage, validate, replaying, lost) }
-            let runtime = try CanvasWebView(binding: binding, storage: storage, resources: resources, validate: validate, canMutate: { [weak owner] in owner?.state == .ready }, replaying: replaying, processLoss: lost)
-            if let delivery = self.deliveries[registration.canvasId] {
-                runtime.bridge.deliveryIntent = self.deliveryIntentHandler(registration: registration, binding: binding, storage: storage, delivery: delivery)
-                runtime.bridge.didAppend = { [weak self] request in
-                    delivery.authority.consume(request.deliveryIntents)
-                    Task { await delivery.drain(storage: storage, binding: binding) }
-                    self?.startDeliveryTimer()
+            let runtime: CanvasEngineRuntime
+            if let factory = self.runtimeFactory { runtime = try factory(binding, storage, validate, replaying, lost) }
+            else {
+                let view = try CanvasWebView(binding: binding, storage: storage, resources: resources, validate: validate, canMutate: { [weak owner] in owner?.state == .ready }, replaying: replaying, processLoss: lost)
+                if let delivery = self.deliveries[registration.canvasId] {
+                    view.bridge.deliveryIntent = self.deliveryIntentHandler(registration: registration, binding: binding, storage: storage, delivery: delivery)
+                    view.bridge.didAppend = { [weak self] request in
+                        delivery.authority.consume(request.deliveryIntents)
+                        Task { await delivery.drain(storage: storage, binding: binding) }
+                        self?.startDeliveryTimer()
+                    }
                 }
+                runtime = view
+            }
+            // A new lease is the only point where queued rows become drainable, so a
+            // cached store or a timer stopped during a lease-less read rearms here.
+            if let delivery = self.deliveries[registration.canvasId] {
                 Task { await delivery.drain(storage: storage, binding: binding) }
+                self.startDeliveryTimer()
             }
             return runtime
         }
@@ -155,27 +169,27 @@ enum CanvasPreferences {
             return grant
         }
     }
-    // Polls only while queued rows exist. Each idle pass doubles the wait (5 s up to 60 s);
-    // a new commit or a newly opened canvas restarts it.
+    // Polls only while a leased canvas has queued rows. Each idle pass doubles the wait
+    // (5 s up to 60 s). A canvas without a lease cannot drain, so it does not keep the
+    // timer alive; acquiring a lease, a commit, or re-enabling Canvas rearms it.
     private func startDeliveryTimer() {
-        deliveryDelay = 5
+        deliveryDelay = deliveryBaseDelay
         guard deliveryTimer == nil else { return }
+        deliveryPollingStarts += 1
         deliveryTimer = Task { [weak self] in
             while !Task.isCancelled {
                 guard let delay = self?.deliveryDelay else { return }
-                try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 guard let self else { return }
                 var queued = 0
-                if self.enabled() {
-                    for (id, delivery) in self.deliveries {
-                        guard let registration = self.registrations?.first(where: { $0.canvasId == id }), let storage = self.stores[id], let lease = self.coordinators[id]?.lease else { continue }
-                        let binding = CanvasStorageAuthority(canvasId: id, documentId: registration.documentId, sessionId: registration.sessionId.uuidString, lease: lease)
-                        await delivery.drain(storage: storage, binding: binding)
-                        queued += (try? storage.pendingDeliveries(binding: binding).count) ?? 0
-                    }
-                } else { queued = 1 } // Disabled: rows stay queued for later, so keep a slow check.
+                for (id, delivery) in self.deliveries {
+                    guard let registration = self.registrations?.first(where: { $0.canvasId == id }), let storage = self.stores[id], let lease = self.coordinators[id]?.lease else { continue }
+                    let binding = CanvasStorageAuthority(canvasId: id, documentId: registration.documentId, sessionId: registration.sessionId.uuidString, lease: lease)
+                    if self.enabled() { await delivery.drain(storage: storage, binding: binding) }
+                    queued += (try? storage.pendingDeliveries(binding: binding).count) ?? 0
+                }
                 if queued == 0 { self.deliveryTimer = nil; return }
-                self.deliveryDelay = min(self.deliveryDelay * 2, 60)
+                self.deliveryDelay = min(self.deliveryDelay * 2, max(60, self.deliveryBaseDelay))
             }
         }
     }

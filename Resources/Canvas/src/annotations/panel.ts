@@ -55,6 +55,9 @@ export class AnnotationPanel {
       // MessageEvent.isTrusted is true even for programmatic child postMessage in WK.
       // Only this actual shell button's trusted activation can mint a native intent.
       if (authority && (!event.isTrusted || event.currentTarget !== button)) return;
+      // The later clicks of one pointer multi-click gesture are not new sends, even when
+      // the first send was already acknowledged. Keyboard activation reports detail 0.
+      if (authority && event.detail > 1) return;
       void action().catch(error => { this.status.textContent = String(error); });
     }); return button;
   }

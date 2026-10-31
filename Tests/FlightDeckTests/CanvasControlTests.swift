@@ -47,6 +47,33 @@ final class CanvasControlTests: XCTestCase {
         catch let e as CanvasControlError { XCTAssertEqual(e.code,"canvas_disabled") }
         XCTAssertEqual(boots,1)
     }
+    final class OfflineChannel: CanvasDeliveryChannel {
+        func destination(sessionId: String) async -> CanvasDeliveryDestination { .init(generation: "g", availability: .offline) }
+        func deliver(_ descriptor: CanvasDeliveryDescriptor, receiverId: String, context: Data) async throws -> CanvasDeliveryOutcome { .unavailable }
+    }
+    private func waitUntil(_ condition: @escaping () -> Bool, _ message: String) async throws {
+        for _ in 0..<500 { if condition() { return }; try await Task.sleep(nanoseconds: 2_000_000) }
+        XCTFail(message)
+    }
+    /// A read/export opens storage with no lease; its timer stops. Opening the cached canvas
+    /// later must rearm polling, or queued rows of an offline receiver are stranded.
+    func testOpeningCachedCanvasAfterLeaselessReadRearmsDeliveryPolling() async throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let me=UUID(), project=UUID(), channel=OfflineChannel()
+        let creator=CanvasControl(root:root,resources:root,enabled:{true},ownerProject:{$0 == me ? project : nil})
+        creator.runtimeFactory={ _,_,_,replay,_ in Runtime(replay) }
+        let id=try CanvasJSON.parse(Data(try await creator.request(.init(operation:"create"),caller:.session(me),scope:.ownSession).utf8))["canvasId"]!.text!
+        let control=CanvasControl(root:root,resources:root,enabled:{true},ownerProject:{$0 == me ? project : nil})
+        control.deliveryChannel=channel; control.deliveryBaseDelay=0.01
+        control.runtimeFactory={ _,_,_,replay,_ in Runtime(replay) }
+        _=try await control.request(.init(operation:"read",canvasId:id),caller:.session(me),scope:.readOnly)
+        XCTAssertTrue(control.isDeliveryPollingArmed, "opening storage arms polling")
+        try await waitUntil({ !control.isDeliveryPollingArmed }, "lease-less timer did not stop")
+        let stoppedStarts=control.deliveryPollingStarts
+        _=try await control.request(.init(operation:"open",canvasId:id),caller:.session(me),scope:.ownSession)
+        try await waitUntil({ control.deliveryPollingStarts > stoppedStarts }, "acquiring a lease on the cached canvas did not rearm polling")
+    }
     func testWirePreservesOpaqueJSONStringAndCorrelation() throws {
         let json=#"{"é":1,"e\u0301":2,"text":"$&"}"#
         let request=FleetRequest.canvas(.init(operation:"apply",canvasId:"canvas",json:json))
