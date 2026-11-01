@@ -4,10 +4,11 @@ import Foundation
 
 @main struct CanvasWebKitHarness {
     @MainActor static func main() {
-        let app = NSApplication.shared; app.setActivationPolicy(.prohibited)
+        // Windowless by default; --visible, --consent-ui and --gui-ui (the dedicated GUI Mac only) show real canvas windows.
+        let app = NSApplication.shared; app.setActivationPolicy(["--visible", "--consent-ui", "--gui-ui"].contains { CommandLine.arguments.contains($0) } ? .regular : .prohibited)
         Task { @MainActor in
             // The default run (no target flag) also covers streaming, project access and managed HTML.
-            do { try await exercise(); if CommandLine.arguments.count == 1 { try await project(); try await adapter(); try await adapterCases(); try await snapshots(); try await attachmentModes() }; print("CANVAS WEBKIT PASS"); exit(0) }
+            do { try await exercise(); if CommandLine.arguments.count == 1 { try await project(); try await adapter(); try await adapterCases(); try await snapshots(); try await attachmentModes(); try await delegates(); try await faults() }; print("CANVAS WEBKIT PASS"); exit(0) }
             catch { fputs("CANVAS WEBKIT FAIL: \(error)\n", stderr); exit(1) }
         }
         app.run()
@@ -47,6 +48,13 @@ import Foundation
         if CommandLine.arguments.contains("--adapter-cases") { try await adapterCases(); return }
         if CommandLine.arguments.contains("--snapshots") { try await snapshots(); return }
         if CommandLine.arguments.contains("--attachment") { try await attachmentModes(); return }
+        if CommandLine.arguments.contains("--delegates") { try await delegates(); return }
+        if CommandLine.arguments.contains("--faults") { try await faults(); return }
+        if CommandLine.arguments.contains("--f2-hunt") { try await f2Hunt(); return }
+        if CommandLine.arguments.contains("--perf") { try await perf(); return }
+        if CommandLine.arguments.contains("--idle") { try await idle(); return }
+        if CommandLine.arguments.contains("--consent-ui") { try await consentUI(); return }
+        if CommandLine.arguments.contains("--gui-ui") { try await guiUI(); return }
 
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("canvas-webkit-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

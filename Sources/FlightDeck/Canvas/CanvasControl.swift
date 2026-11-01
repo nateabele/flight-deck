@@ -306,6 +306,7 @@ enum CanvasPreferences {
         })
     }
     func coordinator(forTesting canvasId: String) -> CanvasEngineCoordinator? { coordinators[canvasId] }
+    func delivery(forTesting canvasId: String) -> CanvasDelivery? { deliveries[canvasId] }
     // Shared by the real bridge and fake-channel tests of native scope across awaits.
     func deliveryIntentHandler(registration: Registration, binding: CanvasStorageAuthority, storage: CanvasStorage, delivery: CanvasDelivery) -> (CanvasDeliveryDescriptor) async throws -> CanvasDeliveryGrant {
         return { [weak self] descriptor in

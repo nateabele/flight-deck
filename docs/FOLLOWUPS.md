@@ -3728,3 +3728,44 @@ ran the 17:09 move already had `terminateCore`'s argv fallback (3cdacb66), and t
 kept nothing from it, so why the move missed daemon 46819 is unknown. Next step: reproduce a
 `/switch-account` on a tab whose daemon predates pidfiles, with `log stream` on the
 `DaemonControl` logger, and have restore/reconcile flag any conversation with two live claudes.
+
+## Canvas: what Task 11 measured and did not close (2026-10-31, `feat/canvas-ts-engine`)
+
+The acceptance report is `.superpowers/sdd/2026-10-24-visual-companion-canvas/task-11-report.md`; the behavior is in
+[CANVAS.md](CANVAS.md), "Acceptance, recovery and performance". What is still open, in order of cost to a user:
+
+- **Recovery is not under 2 s at the benchmark size, and the cost is in the engine, not in the host.** The corpus of 1,000 nodes, 10,000 events and
+  100 checkpoints takes 394 s to recover by full replay and 482 s from the latest snapshot plus a 100-event tail, with the engine's memory peaking at
+  7.6 GB. Three causes, each measured: (1) every event costs O(nodes) in validation and tree hashing (about 14 ms at 1,000 nodes); (2) `replay` keeps
+  every revision's state (`states`) for the whole replay; (3) a snapshot holds the whole journal and recovery validates it again, so snapshot plus tail
+  is slower than full replay instead of faster. Also `checkpoint.create`, `restore.apply` and every annotation replay the whole journal to validate the
+  candidate (2.4 s at 200 events, about 2 minutes near 10,000). The fix is incremental hashing, no per-revision state retention, and a recovery that
+  trusts a verified snapshot and replays only the tail; it changes engine bytes, so it is a versioned ledger change. Small documents are fine (see
+  CANVAS.md for the web-sized numbers).
+- **There is no importer and no garbage collector.** `export` writes everything a canvas needs, and a test proves that replaying an export's requests
+  into an empty store reproduces it byte for byte, but no product code reads an export back. Nothing deletes a blob or an event (a test asserts the
+  storage sources contain no delete), so "protect in-progress exports from collection" holds only because collection does not exist. When a collector
+  or an importer is built, it needs the reference trace and the in-progress export marker the spec describes.
+- **Engine idle eviction does not exist.** The spec says an idle engine MAY be disposed; closing a canvas keeps it, and a measured idle run shows it
+  stays ready. The stream registry does drop an idle producer, after 60 s, and only when the next envelope arrives: a producer that disconnects is
+  noticed 60 s later, not at the disconnect.
+- **Rendering an old checkpoint's export from its pinned blobs.** `export-checkpoint` refuses `version_missing` for any checkpoint whose renderer is
+  older than the current one, because the markup comes from the current build's render plan. The pinned renderer, catalog and profile bytes are
+  retained, so an exporter that runs the pinned implementation could draw them; none does.
+- **Native RED tests for the first Task 9 round were never run.** The first round's native tests (project access, adapter host, bridge pieces) were
+  written alongside the code and only run green; there is no log of them failing against the code they test. Later rounds have RED logs.
+- **A CLI stream disconnect is detected only after 60 s idle** (above): there is no connection-level signal from the socket into the registry.
+- **Transient storage APIs in the project adapter.** Its `WKWebsiteDataStore` is non-persistent, which keeps website data off disk and apart from the
+  shell's. It does not disable in-memory cookies or page-lifetime storage and caches, and none is blocked on purpose. A project
+  that needs them works until its view ends; one that must not is out of scope.
+- **GUI evidence is one machine and one OS, and the SwiftUI attachment's input is not physical.** The consent alert, the canvas window and the adapter pick were driven by real mouse and keyboard events (an XCUITest
+  launching a small app) on macOS 15.7.2. macOS 14 has no host, and the only macOS 26 machine is the developer's, so a visible macOS 26 run (kit focus, raster, native effects) is unverified. `CanvasAttachmentView` is
+  exercised in a real window, but a process started over ssh cannot post window-server events there (`CGPreflightPostEventAccess` is false), so its clicks are queued to the application: they run hit testing and tracking
+  but not the window server. A UI test that hosts the attachment (it needs FleetKit, so it cannot be the small app) would make them physical; SwiftUI's buttons are neither `NSButton`s nor in an in-process accessibility tree, so
+  the test clicks where the layout puts them. The Flight Deck app itself cannot be the app under UI test for Canvas: under `-FlightDeckResetState` Canvas is off and the control socket is not started.
+- **A hidden canvas's timers.** A first perf run waited 50 ms for a frame between commits in a hidden page and measured 1.4 s per commit; the rerun without that wait did not reproduce a timer delay. The commit path uses no
+  timer, but the adapter's one-second recovery watch and the preview's 5 s call timeout do. Whether WebKit throttles them in a long-hidden canvas, and how late adapter recovery then is, was not established.
+- **Recovery cost per event is O(nodes)** in real WebKit too (9, 26 and 70 ms per replayed event at 60, 300 and 1,000 nodes); only an empty canvas recovers in 115 ms. The 2 s budget holds for about 220 events of a
+  60-node document.
+- **Live-model token measurement.** Output tokens at equal rendered quality were not measured; the benchmark is an offline estimate (CANVAS.md,
+  "Measured costs").

@@ -2748,3 +2748,16 @@ offscreen WKWebView after `CanvasLayoutProof` shows layout final (no `requestAni
 will embed. `CanvasProvider` is the default-off rollout seam with legacy fallback. An intake canvas's comments leave through the `intakeThread` outbox
 destination and `IntakeThreadInbox`, which IntakeKit's owner of `commands.jsonl` will implement; with none installed the click is refused `threads_unavailable`.
 See [CANVAS.md](CANVAS.md) "Flight Control v2 comps".
+
+### Canvas acceptance gates and the measured limits of the engine
+
+Task 11 changed no engine byte. It added the gates that say what the structure above does under fault, and measured where it is slow. The seams the gates use:
+`CanvasStorage.beforeCommit` (a fault between the writes and COMMIT, where the second authority check also sits), `CanvasEngineCoordinator.processLost` (a lost or replaced
+engine), `CanvasControl.delivery(forTesting:)` (the real delivery worker under a real controller), and an Objective-C level probe (`CanvasDelegateProbe.swift`) that records every
+navigation-policy callback of the production delegates without editing them. The Node side builds its replay corpus with a writer that mirrors `CanvasEngine`'s commit with the engine's
+own primitives (`Resources/Canvas/acceptance/corpus.ts`) and proves it equal to the engine at a size the engine can build.
+
+The engine's cost is the limit, not Swift's: a commit validates and hashes the whole tree (about 73 ms at 1,000 nodes), `replay` retains the state of every revision, a snapshot carries the
+whole journal and recovery validates it again, and a command that needs the whole history (checkpoint, restore, annotation, feedback, fork) replays it. Documents of a few dozen nodes are
+far inside the budgets; the 1,000-node, 10,000-event corpus is not (CANVAS.md, "Acceptance, recovery and performance"; FOLLOWUPS.md). Native storage has no importer and no collector, and
+engine eviction by idleness does not exist; closing a canvas keeps its engine and its lease.

@@ -105,6 +105,24 @@ the last, which is opt-in and the user's to run.
 | `scripts/test-infra-presets.sh` | See "The host scripts" above | Needs `tofu`; no credentials. |
 | `FD_INFRA_LIVE=1 ./scripts/test-infra-live.sh aws\|gcp` | The spec's success criteria against the **real** account: in a throwaway repo, `run --on` an `auto_up` machine (t4g.nano / e2-micro, `ttl = "15m"`), `uname -a`, `host ls`, `infra down`, then `infra ls --orphans --json` must show no orphans **and** no unreadable account; ends `INFRA LIVE PASS` | **Costs money and creates real resources.** Refuses (exit 2) without `FD_INFRA_LIVE=1`. Drives the *installed* app's `flightdeck` (or `FLIGHTDECK=`) from a Flight Deck tab with Settings → Cloud set up; its exit trap runs `infra down` whatever happened. Never in any suite; never run by an agent unasked (AGENT-OPERATIONS.md §3). Has not run yet. |
 
+### Canvas (default-off preview engine)
+
+The Canvas assets are built by the app target's pre-build script (`scripts/build-canvas-production.sh`: `npm ci --ignore-scripts`, then `npm run build:production`), so every Debug and
+Release build of the app runs Node and **replaces `Resources/Canvas/node_modules`**: never run Xcode, `npm ci`, Node tests or Playwright at the same time. `Resources/Canvas/production` is a folder
+reference and ships as `Contents/Resources/production` in both configurations; `scripts/test-canvas-kit-assets.sh` builds it in Debug and Release and requires the manifests byte-identical. The
+Release check for a candidate is: build Release, then compare `Contents/Resources/production/manifest.json` and the files it hashes with `Resources/Canvas/production`.
+
+| Script / mode | Does | Notes |
+|---|---|---|
+| `cd Resources/Canvas && npm run typecheck && npm run test:engine` | TypeScript check and the engine tests (Node, no window) | The semantics WebKit also runs; not evidence of layout or materials. |
+| `./scripts/test-canvas-acceptance.sh [--corpus]` | Task 11's Node gates: crash and authority matrix, retention, licenses, replay corpus at test size; `--corpus` adds the full 1,000-node / 10,000-event / 100-checkpoint recovery measurement | `--corpus` takes about 30 minutes and 8 GB; it is a measurement, not a gate. `npm run engine-cost` (30 s) times the real commit path at 1,000 nodes. |
+| `npm run build:production && npx playwright test` | The production bundle, then the browser specs (installed Chrome, headless) | |
+| `./scripts/test-canvas-delivery.sh`, `./scripts/test-canvas-lifecycle-mutations.sh` | Foundation-only delivery scenarios; the coordinator's authority and lifecycle mutants, which must all die | No window. |
+| `flightdeck run --on m3 --screen -- ./scripts/test-canvas-webkit.sh [mode]` | The standalone WebKit harness built from the production host files. No mode: lifecycle, project, adapter, snapshots, attachment, delegates, faults. Modes: `--feedback`, `--history`, `--restore-ack`, `--composition-race`, `--f2-hunt`, `--perf [--visible]`, `--idle` | Windowless except `--visible`. `CANVAS_WEBKIT_OUT` and `CANVAS_WEBKIT_FLAGS` build a release-style harness on one Mac to run on another (the navigation-delegate gate). |
+| `FD_TEST_FILTER=CanvasRecoveryFaultTests,CanvasConsentAlertGuiTests,CanvasAttachmentGuiTests ./scripts/test-unit-remote.sh` | Native storage faults, the real consent alert and the SwiftUI attachment, on the UI-test Mac | The two GUI classes open real windows: never on this Mac. They say whether clicks were physical. |
+| `./scripts/test-canvas-gui-ui.sh` | The consent alert, the canvas window and the adapter pick with real mouse and keyboard events: builds a small app here, ships it, runs `CanvasGuiUITests` through `smoke-remote.sh` | UI-test Mac only. Needs no Flight Deck app (it has Canvas off under UI-test isolation). |
+| `./scripts/test-canvas-kit.sh [--headless\|--gui]` | Native reference gallery against the kit CSS | `--gui` only through `flightdeck run --on m3 --screen`. |
+
 ## Running tests
 
 **Unit tests** (fast, no special permission):

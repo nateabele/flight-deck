@@ -46,12 +46,16 @@ final class CanvasAttachmentTests: XCTestCase {
     }
     var dir: URL!
     let intake = UUID()
-    override func setUpWithError() throws {
-        dir = FileManager.default.temporaryDirectory.appendingPathComponent("canvas-attachment-" + UUID().uuidString)
+    /// The retained checkpoint's export folder: a manifest with the document, and the one page `home@phone.html`. Shared with the GUI gate.
+    static func writeFixture(into dir: URL, page: String = "<p>exact</p>") throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let doc = #"{"rootId":"root","nodes":{"root":{"id":"root","type":"document","props":{},"children":["home"]},"home":{"id":"home","type":"VStack","props":{},"children":["title","go","raw"]},"title":{"id":"title","type":"Text","props":{"text":"Welcome"},"children":[]},"go":{"id":"go","type":"Button","props":{"title":"Continue"},"children":[]},"raw":{"id":"raw","type":"text","props":{"text":"raw"},"children":[]}}}"#
         let manifest = #"{"format":"flightdeck-checkpoint-export","canvasId":"c","documentId":"d","branchId":"main","checkpointId":"pairing-r1","screens":[{"id":"home","label":"Home"}],"viewports":[{"id":"phone","profile":"p","width":390,"height":844}],"defaultScreen":"home","defaultViewport":"phone","pages":{"home@phone":"home@phone.html"},"entry":"home@phone.html","hashes":{"treeHash":"x","files":{}},"document":\#(doc)}"#
-        try Data(manifest.utf8).write(to: dir.appendingPathComponent("checkpoint.json")); try Data("<p>exact</p>".utf8).write(to: dir.appendingPathComponent("home@phone.html"))
+        try Data(manifest.utf8).write(to: dir.appendingPathComponent("checkpoint.json")); try Data(page.utf8).write(to: dir.appendingPathComponent("home@phone.html"))
+    }
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("canvas-attachment-" + UUID().uuidString)
+        try Self.writeFixture(into: dir)
     }
     override func tearDown() { try? FileManager.default.removeItem(at: dir) }
     func artifact() -> CanvasArtifact { CanvasArtifact(canvasID: "c", documentID: "d", branchID: "main", checkpointID: "pairing-r1", screens: ["home"], viewports: ["phone"], createdBy: "round", intakeID: intake, visualID: "pairing", revision: 1) }

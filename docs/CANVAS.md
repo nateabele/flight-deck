@@ -82,7 +82,7 @@ from bundled fixed code. Native messages/replies carry JSON strings, preserving 
 object keys. The bridge validates main frame, origin, view identity, lease, versions, size,
 and native enablement. Blob transport uses hash-verified base64, bounded at 16 MiB decoded /
 24 MiB per bridge frame, avoiding boxed byte arrays. Large-blob main-thread latency remains
-a Task11 measurement; this is not a performance claim.
+not measured in Task 11 either; this is not a performance claim.
 
 Production assets are reproducibly built by `scripts/build-canvas-production.sh` in both
 Debug and Release, with a SHA-256 allowlist and runtime MIT notices. Only
@@ -231,7 +231,7 @@ Missing retained bytes refuse recovery/restore explicitly; available historical 
 unavailable implementations stay read-only/exportable until an explicit migration exists.
 Ordinary edits retain existing content-addressed bytes without repeating their blob-reference
 lists; periodic snapshots retain the complete reference closure. The TS history projection
-rebuilds metadata from retained records; its large-history cost remains a Task11 measurement.
+rebuilds metadata from retained records; its large-history cost was measured in Task 11 and is high ("Acceptance, recovery and performance").
 No history pruning is enabled.
 
 Task6 renderer2.3.4 / engine `canvas-engine-1+history-1.0.4` remain frozen historical pins.
@@ -266,8 +266,8 @@ retained byte-for-byte. v1 descriptors are explicit missing-version/profile erro
 current path, never silently interpreted with new CSS. Historical descriptors validate from
 retained blobs for read/export, while incompatible implementation versions remain read-only.
 Fresh geometry and focused slider raster evidence are under `kit-evidence/review-r1`;
-the original 1.0.0 raster archive is historical and stale for current CSS. Current-OS
-visible raster/focus remains the Task11 gate.
+the original 1.0.0 raster archive is historical and stale for current CSS. Task 11 re-ran the matrix with the
+current CSS ("Acceptance, recovery and performance"): visible on macOS 15.7.2, offscreen geometry on macOS 26.5.1; current-OS visible raster and focus stayed unverified (no host).
 
 
 ## Scope history UI and CLI
@@ -305,7 +305,7 @@ against the journal, snapshots, original-intent index and exact pinned dependenc
 appends publish nothing; uncertain acknowledgments reload before planning a retry. Recovery and
 navigation invoke no control actions/deliveries. Plan caches are bounded to 64 history and 64
 legacy restore comparisons, with no automatic durable history pruning. Large-history projection
-and recovery budgets remain Task11 measurements; these tests are correctness evidence.
+and recovery budgets were measured in Task 11 ("Acceptance, recovery and performance"); these tests are correctness evidence.
 
 
 The synthetic WK targets `--history`, `--restore-ack`, `--composition-race` and `--feedback` can also run
@@ -533,19 +533,12 @@ disappeared with `adapter_bundle_changed`. Every pinned file is verified before 
 rebuild of the project folder therefore does not change what runs: select the build again to run the new one, which
 also asks the user again because its hash is new.
 
-### GUI checklist: the real consent prompt
+### The real consent prompt: verified
 
-Agents cannot click a native alert, so this is the maintainer's check on a real Flight Deck window:
-
-- Select `isolated-web` for a build on a canvas: the alert names the project, the build folder and the bundle hash;
-  the canvas keeps showing the built-in kit and the build has not run (no adapter view).
-- Cancel: the selection reports `adapter_consent_denied` and nothing runs; selecting again shows the alert again.
-- Allow, then select again: the adapter mounts and shows the project's components. Quit and relaunch, select the same
-  build: no alert.
-- Rebuild the project (different bytes) and select the new build: the alert returns with a different hash.
-- Leave the alert unanswered while disabling Canvas or closing the canvas, then answer Allow: nothing mounts and the
-  next selection asks again.
-- Return is Cancel (Cancel is the default button).
+The checklist that used to be here was the maintainer's by hand. Task 11 ran it with real input on the test Mac (see "Acceptance, recovery and performance"): the alert names the project, the build
+folder and the bundle hash; Cancel is the default and a real Return selects it; a real click on Cancel denies and a new selection asks again; a real click on Allow records the exact bundle and a
+restarted gate does not ask about it; a different bundle hash asks again. Not covered by that run: leaving the alert unanswered while Canvas is disabled or the canvas closes (covered by the injected-prompter
+policy tests) and a quit and relaunch of the whole app.
 
 What native code builds (`CanvasProjectAdapter.swift`):
 
@@ -600,11 +593,10 @@ Limits. This is isolation by a separate process, data store and scheme, not a cl
 project code runs, with CPU and memory of a web process, inside the build you named. Inline scripts are blocked by the
 policy, so the build must use script files. There is no history comparison view and no restore preview of discarded
 state for this adapter. Capture and restore work only if the manifest declares `stateCapture`, and the engine still
-decides which controls may be captured. The adapter view's placement over the shell was checked in a windowless
-offscreen view; it has not been looked at in a visible window. There is no per-control history. A project whose
+decides which controls may be captured. The adapter view's placement over the shell was checked offscreen and, in Task 11, in a visible window on macOS 15.7.2 with a real click picking through it. There is no per-control history. A project whose
 build needs a dev server, a service worker, cookies or storage is out of scope: the website data store is
 non-persistent, and the transient APIs are not otherwise disabled. The
-bundled WebKit tests ran on macOS 15.7.2 only. The earlier named-content-world probe was not adopted, because the DOM is shared.
+bundled WebKit tests ran on macOS 15.7.2 (and the delegate probe on 26.5.1, windowless). The earlier named-content-world probe was not adopted, because the DOM is shared.
 
 ## Managed HTML
 
@@ -707,7 +699,9 @@ document, kit manifest, hashes of every file, versions, licenses, `pages` and `e
 from the same render plan the live renderer applies (`src/renderer/static.ts`; a browser test compares the two DOM trees for the whole kit gallery); Swift writes the files.
 The pages' policy is `default-src 'none'; script-src 'none'`. Fonts: the kit uses the system font stack and ships no font files, so there is none to export. A checkpoint with no
 declaration exports one implicit page `root@default`. `version_missing` is returned when the checkpoint pinned no kit, pinned a kit version this build does not draw,
-or a pinned byte is missing or differs; the current kit is never substituted. Nothing reads the live document, so later edits cannot change an export, and an export never moves a
+or a pinned byte is missing or differs; the current kit is never substituted. In particular `export-checkpoint` refuses `version_missing` for **any checkpoint whose renderer is older than
+the current one** (`canvas-renderer-2.5.5` today): the markup comes from this build's render plan, so a checkpoint is exportable only by the renderer it pinned, and every renderer bump makes
+older checkpoints un-exportable until an exporter that runs the pinned implementation exists (FOLLOWUPS.md). Their journal, blobs and `checkpoint.inspect` stay readable. Nothing reads the live document, so later edits cannot change an export, and an export never moves a
 branch head. Confinement: `--out` must be absolute (the CLI resolves a relative one against the caller's folder), is created if absent, must be empty or an earlier export of the same
 checkpoint, is never followed through a symlink, and only the plan's names (validated, at most 3 path parts) are written, the manifest last. Bounds: 256 pages, 8 MiB of HTML,
 32 MiB of assets (`export_too_large`).
@@ -725,7 +719,7 @@ never a URL. `CanvasAttachmentView(artifact:mode:screen:viewport:nextCheckpointI
 `.readOnly` mounts the exact checkpoint's export folder (`loadFileURL` scoped to it, JavaScript off) and its model sends queries only. `.edit` accepts text operations only (`text`, or `setProps` of
 `text`, `title` or `label` with string values, in the document scope) and local screen/viewport switching; it starts from the artifact's checkpoint (restoring to it on a new branch if the document moved on),
 previews with `render.static`, and `save()` creates `nextCheckpointID` once (a retry reuses it) then calls `onSave`. `.annotate` adds annotations on the checkpoint's own revision. The limits are enforced
-where commands are sent (`CanvasAttachmentPolicy`), not by hiding controls. The AppKit/SwiftUI layer has no UI test; that gate is pending for Task 11.
+where commands are sent (`CanvasAttachmentPolicy`), not by hiding controls. The SwiftUI layer is driven in a real window by `CanvasAttachmentGuiTests` (Task 11; AppKit-queued, not physical, input).
 
 **Comments to the intake's thread.** An intake canvas's outbox destination is `{kind:"intakeThread", intakeId, threadId}` (optional `destination` on the descriptor; the app names the thread, the page cannot).
 `protocol IntakeThreadInbox { func deliver(_ m: IntakeThreadMessage) throws }` is the hook; `IntakeThreadMessage` is `{intakeID, threadID, text, source:"canvas", action, canvasID, checkpointID, elementID, subjectRevision, messageID}`.
@@ -757,3 +751,123 @@ export, legacy import and the feedback checkpoint ID). Two ledger entries were a
 - **A runner is refused everywhere but its canvas, at the shared boundary.** `ControlScope.permits` answers a `.intakeRunner` before any scope shortcut: every `FleetCommand` (presence included) is refused at every scope level, and a request goes to `runnerPermits`, an exhaustive switch with no `default` that allows only the canvas requests (reads at any scope, writes unless the scope is read-only). The app still checks a canvas request is of the runner's own intake. The wire answer is `out_of_scope` for all of it, peer and delegation included.
 - **A reused export is trusted against a sealed record, not its own manifest.** When an export finishes, native code writes a completion record beside the folder (not in it) naming the canvas, the REGISTERED document, the checkpoint and tree, the manifest's entry and page mapping, and the SHA-256 of every file written, `checkpoint.json` (the source) included, under an HMAC with a random key kept in the exports root. `verified` accepts a folder only if the MAC holds, the identity matches the expected canvas, registered document and checkpoint, every file still hashes to the record, and the manifest agrees with the record field for field, including its own hash map. A plan is itself refused unless its manifest's hash map covers exactly its pages and assets by the hash of the bytes it will write. A folder that exists but does not verify is refused (`export_cache_invalid`), never served and never replaced; a verified one is reused without asking the engine, so a checkpoint this build can no longer draw stays usable from its cache without any old code running. Limit: the record and the folder share one user account, so this defends against a changed or stale folder, not against a process that can read the key.
 - **Mount compares identity:** an artifact whose canvas, document or branch differs from the retained export's is refused `checkpoint_missing`.
+
+## Acceptance, recovery and performance (Task 11)
+
+Task 11 added measurements and gates, not behavior: no TypeScript or engine byte changed for it (renderer 2.5.5, engine `project-1.5.0`, kit 1.3.0, ledger 78),
+and Swift gained one test accessor (`CanvasControl.delivery(forTesting:)`). Everything here is a measured number or a test that ran; where a target was missed it says so.
+
+```sh
+./scripts/test-canvas-acceptance.sh                      # typecheck + the Node crash/authority/retention/license/corpus tests
+./scripts/test-canvas-acceptance.sh --corpus             # also the full 1,000-node / 10,000-event / 100-checkpoint recovery measurement (~30 min, 8 GB)
+flightdeck run --on m3 --screen -- ./scripts/test-canvas-webkit.sh                  # default run: now also --delegates and --faults
+flightdeck run --on m3 --screen -- ./scripts/test-canvas-webkit.sh --f2-hunt        # the F2 recovery hunt, 20 samples, one launch
+flightdeck run --on m3 --screen -- ./scripts/test-canvas-webkit.sh --perf --visible # segmented latency, hidden and visible, throughput, recovery times
+flightdeck run --on m3 --screen -- ./scripts/test-canvas-webkit.sh --idle           # a closed canvas and an idle stream, real timers
+FD_TEST_FILTER=CanvasRecoveryFaultTests,CanvasConsentAlertGuiTests,CanvasAttachmentGuiTests ./scripts/test-unit-remote.sh   # native faults and the two GUI gates, on m3
+```
+
+**Replay corpus** (`Resources/Canvas/acceptance/corpus.ts`). The engine cannot build 10,000 events at 1,000 nodes in a practical time (a commit costs about 73 ms there and every
+checkpoint replays the journal), so a writer mirrors the engine's commit step by step with the engine's own primitives and skips the per-commit replay. `corpus.test.ts` proves it writes
+byte for byte what the engine commits (journal, snapshot, every blob) at a size the engine can build, and the product's `recoverCanvas` validates every event, hash and Merkle edge of what
+it writes, so nothing is trusted. Measured on this Mac (Node 26.11, 128 GB): 1,000 nodes, 10,000 events (9,900 edits and 100 whole-document checkpoints), a snapshot at seq 9,900 and a 100-event tail. The writer took 164 s. **Full replay from genesis took 393.6 s and
+snapshot plus tail 481.6 s** (through `CanvasEngine.open`, which also reloads every checkpoint), and the memory of the process peaked at 7.6 GB. Both end at the same state hash
+(`d6c1e4c1…07cfb`), the same 10,000-entry request index; `hashesEqual` and `requestIndexEqual` are true (`task-11-corpus.json`). **The 2 s target is missed by about 200x.**
+Why, each measured or read from the code: every event costs O(nodes) in validation and tree hashing (about 14 ms per event at 1,000 nodes; a commit is 73 ms p50 and 100 ms p95 there, `task-11-engine-cost.json`); `replay` retains the state of every revision (`states`), which is the 7.6 GB;
+a snapshot carries the whole journal and recovery validates it again, so snapshot plus tail is slower than full replay here, not faster (at 200 events and no tail the same ratio was 1.9x: 2.56 s against 4.93 s); and a checkpoint, restore, annotation or feedback
+commit replays the whole journal to validate its candidate (0.62 s at 50 events, 1.19 s at 100, 1.76 s at 150 and 2.39 s at 200, so about 2 minutes near 10,000). Nothing was changed for this: it is engine bytes, so a versioned ledger change (FOLLOWUPS.md).
+In real WebKit on the test Mac, a lost web process to a ready engine took 115 ms for an empty canvas (the replacement shell had loaded 18 ms after its navigation started, so the process start and the shell's load are not the cost), 2.8 s for 60 nodes and
+301 events, 4.0 s for 300 nodes and 153 events and 5.0 s for 1,000 nodes and 70 events: the time is replay, and per event it is O(nodes) (9, 26 and 70 ms).
+
+**Crash matrix.** `acceptance/faults.test.ts` (engine, fault-injecting host) and `--faults` in the WebKit harness (real WebKit, real SQLite) run one workload (edit, checkpoint, edit, restore or edit)
+unfaulted and then with a fault at every step, and compare the committed journal bytes, the final state hash and the acknowledgment the original retry receives:
+before the native append (nothing durable, the retry commits with the control's acknowledgment), after commit and before acknowledgment (durable, unpublished, the retry returns the original
+acknowledgment as a duplicate and appends nothing), after publication (a new engine recovers the same hash), during restore (a second loss while the first recovery runs, and recovery interrupted
+at several blob reads and at `load`), and during engine replacement (a command in flight when the lease is replaced, both when it had committed and when it had not). `CanvasRecoveryFaultTests`
+adds the native storage side: rollback at COMMIT, a retry across a process restart, a replacement landing between the writes and COMMIT, a stale lease refused for appends and blobs, and two writers
+over one journal committing exactly one of two requests for the same base. The Node matrix is 21 tests (5 steps x 3 faults, recovery interrupted at four depths and at `load`, two replacements, a stale lease, two writers on one lease and a command queued behind a recovery) and the WebKit matrix is 4 steps x 3 faults plus a second loss during recovery and replacement at 0, 2, 6 and 25 ms; every one equals
+its control. The WebKit run also observed, for the replaced engine's in-flight command, both outcomes (committed, so the retry is a duplicate with the original sequence; not committed, so the retry commits it).
+
+**Authority and readiness.** A stale lease cannot append (storage refuses `lease` before dedup, so even a retry of a committed request needs the current lease); an old callback cannot publish
+(the replaced engine's candidate is never published, and its bridge call is refused); two views have one writer (the coordinator issues one lease; two storages over one folder and a same-lease
+race commit exactly one); mutation is refused until the engine is ready (`engine_not_ready`, no queue; the lifecycle mutation script still kills its mutants).
+
+**Export, import, retention.** An export carries every journal row, the request index (with each original command and acknowledgment), snapshot references, every referenced blob and the
+notices, and replaying an export's requests into an empty store through the public API reproduces events, requests, snapshots, references and blobs exactly. An export taken while commits are
+in flight is a consistent prefix. There is **no importer and no collector in the product**: nothing deletes a blob or an event (a test asserts the storage sources contain no delete), so
+in-progress exports are protected because collection does not exist. A checkpoint whose kit or renderer version this build does not ship is read-only with the version named; mutations are
+refused `missing-version`; reads, `checkpoint.inspect` and retried commits still work; and a test shows no event, request or blob changed. Every snapshot an engine wrote still recovers the same state.
+
+**Targets** (proposed budgets, reported as measured):
+
+| Target | Measured | Verdict |
+|---|---|---|
+| Small visible update, p95 < 100 ms, producer to next frame | macOS 15.7.2 test Mac, window 1000 x 720, 40 samples per size: **17 ms** at 60 nodes (max 42), **34 ms** at 300 (max 62), **67 ms** at 1,000 (max 107) | met at p95; one of 40 samples at 1,000 nodes was over 100 ms |
+| Recovery < 2 s excluding compilation | corpus 394 s and 482 s; in WebKit 115 ms empty, 2.8 s (60 nodes, 301 events), 4.0 s (300, 153), 5.0 s (1,000, 70) | **missed** except for empty or small journals (about 220 events of a 60-node document) |
+| >= 40% fewer repeat-edit output tokens at equal quality | not measured with a live model. The offline estimate (below, "Measured costs") is -13% to -33% per call and -37% to -62% batched in one call, with no rendered-quality comparison | **unmeasured**; a live trial needs balanced multi-trial runs of the three registered workloads with raw outputs and an equal-quality renderer comparison, and was not run |
+
+Segments (p50 / p95 ms; `task-11-perf-m3.full.log` has all of them). Producer to TS validation is the engine's own work before it posts the append; commit is the page's round trip to Swift (native handler alone in brackets);
+publication is TS state publication plus the preview patch; frame is the next `requestAnimationFrame` after publication, which in a window that is not on screen **never fires** (reported as suspended, never as zero).
+
+| Nodes, view | validation | commit [native] | publication + preview | next frame | total |
+|---|---|---|---|---|---|
+| 60, visible | 3 / 4 | 2 / 3 [1.7 / 2.0] | 3 / 3 | 9 / 10 | 17 / 17 |
+| 60, hidden (no window) | 9 / 11 | 4 / 5 [3.3 / 3.8] | 5 / 5 | suspended | n/a |
+| 60, window closed | 9 / 10 | 5 / 5 [3.4 / 3.9] | 5 / 6 | suspended | n/a |
+| 300, visible | 12 / 14 | 2 / 3 [1.5 / 2.1] | 6 / 8 | 11 / 14 | 33 / 34 |
+| 300, hidden | 27 / 29 | 3 / 4 [2.2 / 2.6] | 8 / 9 | suspended | n/a |
+| 1,000, visible | 39 / 44 | 2 / 3 [1.7 / 2.5] | 16 / 18 | 7 / 9 | 66 / 67 |
+| 1,000, hidden | 60 / 65 | 2 / 3 [1.8 / 1.9] | 17 / 18 | suspended | n/a |
+| 1,000, window closed | 61 / **190** | 3 / 8 [1.9 / 5.2] | 17 / **67** | suspended | n/a |
+
+A hidden view is slower than a visible one (the engine's own validation 2 to 3 times, and a heavy tail after a window is closed) and shows no frame. The native durable commit is 2 to 4 ms in every case; the work is in TypeScript.
+Hidden throughput, 100 back-to-back small commits with no frame or timer in the loop: 173 commits/s at 60 nodes, 54/s at 300 and 9/s at 1,000 (visible: 164, 51 and 18). A first run that waited 50 ms for a frame between commits in a hidden page measured 0.7 commits/s
+(1.4 s per commit) at 300 and 1,000 nodes; a rerun without that wait did not reproduce a timer delay (ten 50 ms timers took 51 to 61 ms hidden). Hidden-page timer throttling by WebKit is therefore real in at least one run and
+not explained; the engine commit path uses no timer, but the adapter's one-second recovery watch and the preview's 5 s call timeout do. **Idle:** a closed canvas keeps its engine (same lease, ready, unchanged after 62 s hidden), and no
+idle eviction of an engine exists (the spec says it may). The stream registry evicts an idle producer by itself: after 62 s of silence the next chunk was refused `stream_unknown` in 13 ms, and the sweep runs only when an envelope arrives.
+
+**Keyboard, IME and state.** Chrome specs (`kit`, `renderer`, `restore`, `annotations`, `history`, `shell-restore`) and the WebKit harness's `--composition-race`, `--restore-ack`, `--history` and
+`--feedback` modes cover keyboard paths, composition deferral and catch-up, dirty-value and caret retention and restore of captured state. They validate the same TypeScript the Node tests do;
+the WebKit modes are what show it in a real WebKit.
+
+**GUI gates, on the dedicated Mac (macOS 15.7.2) only.** Three things were checked with the window server's own input, through an XCUITest that launches a small app built from the production Canvas
+host files (`scripts/test-canvas-gui-ui.sh`, `CanvasGuiUITests`; the Flight Deck app is not the app under test because under UI-test isolation it has Canvas off and no control socket):
+- **The consent alert.** Production `CanvasAdapterAlertPrompter` and `CanvasAdapterConsentGate`, as a sheet on a key window and as an application-modal alert, answered by a real click on Cancel
+  (denied, nothing recorded), the real Return key (selects the default button, which is Cancel: denied, nothing recorded), a real click on Allow (recorded; a new gate over the same store, a
+  restart, allows it without asking) and a real click on Cancel for a different bundle hash (asked again, denied). Both variants pass. The alert names the project, the build folder and the
+  bundle hash, Cancel is the default and Allow has no key equivalent. Screenshots: `task-11-gui-screens/` in the SDD folder (they show the whole screen of the test Mac, including unrelated windows).
+- **The canvas window.** A real titled window, inside the screen, key, listed by the window server; a script's `click()` on Send comments commits nothing (it is not a trusted event), and a real
+  click on it commits one `feedback.sent` event and one queued outbox row, with no handoff to an offline receiver. At the default 1000 x 720 window the comments panel is below the fold of the
+  300 pt sidebar: the test scrolls it with the wheel, as a user must.
+- **The isolated adapter.** In the visible window, inside it, and a real click on the project's own Save button while picking picks node `save`. The adapter's page is not in the accessibility tree a UI
+  test sees, so that click is at a point the app reported, not at an element.
+
+The SwiftUI `CanvasAttachmentView` is exercised in a real window by `CanvasAttachmentGuiTests` (native unit suite, on the test Mac): the representable, read-only, edit (pick, type, Replace, Save), annotate
+(pick, type, Comment), back to read-only and five rapid flips, with the order of SwiftUI's calls into `updateNSView` read from the picker's navigation delegate: every load after a mode change
+carries that mode's JavaScript setting, the picker script count follows the mode, and after rapid flips the last load and the script count match the final mode. **Its input is not physical:** a
+process started over ssh there may not post events (`CGPreflightPostEventAccess` is false, `AXIsProcessTrusted` false), so clicks and keys are queued to the application and delivered by
+`sendEvent`, which runs the real hit testing, tracking and text input but not the window server. SwiftUI's buttons are neither `NSButton`s nor in an in-process accessibility tree, so Replace, Comment and Save
+are clicked where the laid-out text field and web view put them, and each click is verified by the command the model then sent.
+
+Not done: macOS 14 (no host) and a visible window on macOS 26 (the only macOS 26 machine is the developer's, where nothing may open a window): kit geometry on 26.5.1 is offscreen only, and focus,
+raster and native-effect fidelity on the current OS is unverified.
+
+**Navigation delegates.** `--delegates` observes every production policy callback (`CanvasWebView`, the adapter's action and response, the snapshotter's loader, the attachment picker) at the
+Objective-C level and records class, selector, URL and decision; a control run forces `.allow` and shows the navigation then reaches the network layer, so the delegate, not the CSP, is the barrier.
+Results: on the test Mac's own Xcode 26.3 build, and on a **Release-style (`-O`) harness built here with Xcode 26.6 (Swift 6.3.3, macOS 26.5 SDK, Swift 5 mode) and run on the test Mac**, every probed class exposes its policy selector to Objective-C and is called: the shell
+`CanvasWebView` (`decidePolicyForNavigationAction:decisionHandler:`), the adapter instance (action and response), the snapshotter's loader and the picker (the preferences spelling). Out-of-scope navigations (a script setting `location.href` to https, a meta refresh to https from a
+script-less export page, an ftp URL, a picker page navigating itself) were each cancelled by the delegate's own decision, the view did not move and the network layer never saw them; with the delegate forced to allow, the https navigation of the shell and the adapter reached the
+network layer (`NSURLErrorDomain -1003`, `WebKitErrorDomain 104`), so the delegate was the barrier, not the CSP or a content rule. **No second spelling was needed: the old `decidePolicyFor` spelling of `CanvasWebView` and `CanvasProjectAdapter` is called on this SDK.**
+The same binary on macOS 26.5.1's WebKit here (windowless) passes every gate except the two forced-allow controls, which could not reach the network from this sandboxed shell; those controls are proven on the test Mac only.
+Logs: `task-11-delegates-sdk26.log`, `task-11-delegates-sdk26-local.log`.
+
+**Kit matrix.** Re-run with the current CSS (`kit.css` hash `c840a112…`, kit 1.3.0): 480 geometry comparisons with zero failures on **macOS 15.7.2 in a visible window** (`macOS-15-v2`, 1x and 2x rasters, light and dark, inactive/active/disabled/selected/pressed/focus; `task-11-kit-evidence-mac15/measurements.json`) and on **macOS 26.5.1 offscreen**
+(`macOS-26-v2`, geometry only; `task-11-kit-evidence-mac26`). CSS `focused` and `pressed` remain synthetic reference states, Stepper width is excluded, and there is no native Liquid Glass or window-server material: the gaps listed in the measurements are unchanged. macOS 14 and a visible macOS 26 run were not possible.
+
+**Licenses.** `acceptance/licenses.test.ts` builds the runtime bundles in memory and requires exactly zod 4.6.7 and @noble/hashes 2.0.1 (both MIT) as inputs, Puppertino CSS (MIT, pinned
+by hash), their full license texts in the shipped `NOTICES.txt`, no font or symbol file and no `@font-face` in the shipped bundle, and no new runtime dependency without a review.
+
+**Release candidate (not deployed).** A Release build of this tree (`xcodebuild -configuration Release`, with `FD_HOSTD_RELEASE_BASE_URL` and `FD_HOSTD_INSTALLER_SHA256` set on the command line to the published `hostd-v0.1.0`
+values, so the local, non-reproducible `build/hostd-release/installer.xcconfig` digest is not embedded) succeeds; its `Contents/Resources/production` is byte-identical to `Resources/Canvas/production`, all 11 manifest hashes match,
+nothing but the allowlist ships (no gallery, sources, `node_modules`), it is codesigned and has no debug dylib, and its `Info.plist` pins the same installer digest as the installed app. Deploying it is a separate step through
+`scripts/swap-release.sh`, run detached and only on the maintainer's say. The merge with `master`, which now carries the features the installed app used to get from an uncommitted tree, is described in the Task 11 report.

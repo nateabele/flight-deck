@@ -147,33 +147,8 @@ extension CanvasWebKitHarness {
         }
         // F2: recovery restores the settled screen by itself.
         await run("F2 after a process loss the committed screen, region and picking return with no new command") {
-            let w = try await AdapterWorld.make(store: anything, prompter: nil); defer { w.cleanup() }
-            try await w.seed()
-            let chosen = await w.select(); try check(chosen == "ok", "selection: " + chosen)
-            _ = try await js(w.runtime, "return String(await window.webkit.messageHandlers.canvas.postMessage(" + CanvasJSON.string(CanvasJSON.object([("transportVersion", .number(1)), ("canvasId", .string("canvas")), ("lease", .object([("instanceId", .string(w.coordinator.lease!.instanceId)), ("generation", .string(w.coordinator.lease!.generation))])), ("method", .string("adapterRegion")), ("payload", try CanvasJSON.parse(Data(#"{"x":300,"y":45,"width":600,"height":400}"#.utf8)))]).json).json + "));")
-            try await Task.sleep(nanoseconds: 1_500_000_000)   // let the shell's own placement settle
-            let placed = w.host.current!.view.frame
-            try check(placed.minX > 0 && placed != NSRect(x: 0, y: 0, width: 800, height: 600), "the adapter was never placed: \(placed)")
-            let live = w.host.info!
-            _ = try await w.host.call(#"{"channel":"canvas-project-1","nonce":"\#(live.nonce)","instance":"\#(live.instanceId)","id":1,"kind":"pickmode","payload":{"enabled":true}}"#)
-            let seqBefore = try w.storage.load(canvasId: "canvas").lastSeq
-            let old = live.instanceId
-            try w.killAdapterProcess()
-            let restored = try await w.wait(15) { guard w.host.current?.id != nil, w.host.current?.id != old else { return false }; return (try? await w.page("return String(document.querySelectorAll('[data-fd-node=orders] tr').length);")) == "2" }
-            let status = (try? await js(w.runtime, "return document.querySelector('#status')?.textContent ?? '';")) ?? "?"
-            try check(restored, "the recovered adapter never showed the committed screen without a new command (instance \(String(describing: w.host.current?.id)), host failure \(String(describing: w.host.failure)), shell status \(status))")
-            let frame = w.host.current!.view.frame
-            try check(frame == placed, "the region was not restored: \(frame) instead of \(placed)")
-            let node = try await w.page("return document.querySelector('[data-fd-node=save]').getBoundingClientRect().x + ',' + document.querySelector('[data-fd-node=save]').getBoundingClientRect().y;")
-            let parts = node.split(separator: ",").compactMap { Double($0) }
-            w.host.simulatePick(x: parts[0] + 4, y: parts[1] + 4)
-            let picked = try await w.wait(5) {
-                let now = w.host.info!
-                let reply = try await w.host.call(#"{"channel":"canvas-project-1","nonce":"\#(now.nonce)","instance":"\#(now.instanceId)","id":2,"kind":"takepick","payload":{}}"#)
-                return try CanvasJSON.parse(Data(reply.utf8))["nodeId"]?.text == "save"
-            }
-            try check(picked, "picking mode was not restored")
-            try check(try w.storage.load(canvasId: "canvas").lastSeq == seqBefore, "recovery wrote to the journal")
+            // One definition of this scenario, shared with the recovery hunt (--f2-hunt): see f2Sample.
+            _ = try await f2Sample(index: nil)
         }
         // F3: pending mounts cannot outlive their authority.
         await run("F3 a remount pending during dispose never publishes") {
