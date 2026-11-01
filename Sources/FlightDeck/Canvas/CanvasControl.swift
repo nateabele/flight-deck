@@ -155,8 +155,12 @@ enum CanvasPreferences {
             let reply = CanvasJSON.object([("registration", metadata(registration, coordinator: coordinators[id])), ("recovery", recovery),
                                            ("page", .object([("after", .number(Double(after))), ("limit", .number(Double(limit))), ("returned", .number(Double(events.count))), ("nextAfter", next)]))]).json
             if Self.wireSize(of: reply) <= Self.readWireLimit { return reply }
-            guard events.count > 1 else { throw tooLarge(events[0]) }
-            events = Array(events.prefix(events.count / 2))
+            // Metadata is bounded on its own (`metadata`), so an empty page that still does not fit is not expected; if it ever happens it is refused small.
+            switch events.count {
+            case 0: throw CanvasControlError(code: "read_too_large", message: "The canvas's registration alone is more than one reply carries. Run `flightdeck canvas export \(id) --out DIR` to read the journal from the archive.")
+            case 1: throw tooLarge(events[0])
+            default: events = Array(events.prefix(events.count / 2))
+            }
         }
     }
     /// The bytes a canvas reply occupies on the control transport: the `canvas` frame that carries it as a String, escaped, plus its line end.
@@ -394,8 +398,14 @@ enum CanvasPreferences {
             }
         }
     }
+    /// What the engine reports about itself (a saved query reply) is carried only up to this size; a larger one is replaced by a marker, so metadata can never be what makes a reply too big for the transport.
+    static let engineInformationLimit = 64 * 1024
     private func metadata(_ r: Registration, coordinator: CanvasEngineCoordinator?) -> CanvasJSON {
+        var engine: CanvasJSON = .null
+        if let information = coordinator?.runtime?.information {
+            engine = information.utf8.count > Self.engineInformationLimit ? .object([("omitted", .string("too_large")), ("bytes", .number(Double(information.utf8.count)))]) : ((try? CanvasJSON.parse(Data(information.utf8))) ?? .null)
+        }
         let owner: CanvasJSON = r.owner.map { .object([("kind", .string($0.kind)), ("intakeId", .string($0.intakeId.uuidString)), ("visualId", .string($0.visualId)), ("projectId", .string($0.projectId.uuidString))]) } ?? .null
-        return .object([("owner", owner), ("canvasId", .string(r.canvasId)), ("documentId", .string(r.documentId)), ("sessionId", .string(r.sessionId.uuidString)), ("projectId", .string(r.projectId.uuidString)), ("state", .string(enabled() ? (coordinator?.state.rawValue ?? "stopped") : "disabled")), ("engine", coordinator?.runtime?.information.flatMap { try? CanvasJSON.parse(Data($0.utf8)) } ?? .null), ("failure", coordinator?.failure.map(CanvasJSON.string) ?? .null)])
+        return .object([("owner", owner), ("canvasId", .string(r.canvasId)), ("documentId", .string(r.documentId)), ("sessionId", .string(r.sessionId.uuidString)), ("projectId", .string(r.projectId.uuidString)), ("state", .string(enabled() ? (coordinator?.state.rawValue ?? "stopped") : "disabled")), ("engine", engine), ("failure", coordinator?.failure.map(CanvasJSON.string) ?? .null)])
     }
 }

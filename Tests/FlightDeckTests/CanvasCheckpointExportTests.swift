@@ -312,4 +312,51 @@ final class CanvasCheckpointExportTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("race-shots.moved/snapshot@a-b.png")), Data([1]), "the earlier file is as it was")
         XCTAssertEqual(names(dir.appendingPathComponent("race-shots.moved")), ["snapshot@a-b.png"], "and no temporary file remains")
     }
+
+    // MARK: cleanup removes only what this export made (fix round 3, R1)
+
+    /// A new output whose ancestor is replaced after the check: the failure cleanup must not follow the replacement and delete the export that is there.
+    func testANewOutputWhoseAncestorIsReplacedAfterTheCheckLeavesTheExportThatIsThereAlone() throws {
+        let other = try bystander(), theirs = other.folder.appendingPathComponent("out")
+        try FileManager.default.createDirectory(at: theirs.appendingPathComponent("assets"), withIntermediateDirectories: true)
+        try Data("their page".utf8).write(to: theirs.appendingPathComponent("home@phone.html")); try Data("their asset".utf8).write(to: theirs.appendingPathComponent("assets/kit.css"))
+        let before = names(other.folder), ancestor = dir.appendingPathComponent("race-new"), out = ancestor.appendingPathComponent("out")
+        try FileManager.default.createDirectory(at: ancestor, withIntermediateDirectories: true)   // `out` itself is absent: this export makes it
+        XCTAssertThrowsError(try CanvasExportWriter.write(try plan(), to: out.path, beforeOpen: swap(ancestor, with: other.folder), blob: blob)) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "out_unavailable") }
+        XCTAssertEqual(names(other.folder), before, "nothing was added to, or removed from, what the replacement points at")
+        XCTAssertEqual(try Data(contentsOf: other.file), Data("theirs".utf8))
+        XCTAssertEqual(try Data(contentsOf: theirs.appendingPathComponent("home@phone.html")), Data("their page".utf8))
+        XCTAssertEqual(try Data(contentsOf: theirs.appendingPathComponent("assets/kit.css")), Data("their asset".utf8))
+    }
+    /// An empty folder that gets someone else's entries after the check: a failed export removes the pages it wrote and nothing of theirs.
+    func testAnEmptyOutputThatGainsSomeoneElsesEntriesAfterTheCheckKeepsThemWhenTheExportFails() throws {
+        let out = dir.appendingPathComponent("race-owned"); try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        var added = false
+        let seam = {
+            guard !added else { return }; added = true
+            try? Data("theirs".utf8).write(to: out.appendingPathComponent("theirs.txt")); try? Data("not a folder".utf8).write(to: out.appendingPathComponent("assets"))   // the asset write then refuses
+        }
+        XCTAssertThrowsError(try CanvasExportWriter.write(try plan(), to: out.path, beforeOpen: seam, blob: blob)) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "out_unavailable") }
+        XCTAssertEqual(names(out), ["assets", "theirs.txt"], "their entries are there and the export's own page is not")
+        XCTAssertEqual(try Data(contentsOf: out.appendingPathComponent("theirs.txt")), Data("theirs".utf8))
+        XCTAssertEqual(try Data(contentsOf: out.appendingPathComponent("assets")), Data("not a folder".utf8))
+    }
+    /// The same for a folder this export made: a foreign entry beside its pages stays, with the folder, and a link it did not make is not followed.
+    func testANewOutputThatGainsSomeoneElsesLinkAfterTheCheckKeepsItAndTheFolderAndNeverFollowsIt() throws {
+        let other = try bystander(), before = names(other.folder), out = dir.appendingPathComponent("race-new-owned")
+        var calls = 0
+        let seam = { calls += 1; if calls == 2 { try? FileManager.default.createSymbolicLink(at: out.appendingPathComponent("assets"), withDestinationURL: other.folder) } }
+        XCTAssertThrowsError(try CanvasExportWriter.write(try plan(), to: out.path, beforeOpen: seam, blob: blob)) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "out_unavailable") }
+        XCTAssertEqual(names(out), ["assets"], "the page this export wrote is removed; the link, which is not its own, stays")
+        XCTAssertEqual(names(other.folder), before)
+    }
+    /// What this folder made, and only that, comes back out: files, the sub-folder, and the output folder itself once it is empty.
+    func testRollingBackRemovesTheFilesFoldersAndOutputFolderThatThisFolderMade() throws {
+        let out = dir.appendingPathComponent("rollback-new/out")
+        let folder = try CanvasConfinedFolder(out.path)
+        try folder.place("home@phone.html", Data("<p>x</p>".utf8)); try folder.place("assets/kit.css", exportCSS)
+        folder.rollBack()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path), "the folder it created is gone")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: out.deletingLastPathComponent().path), "and nothing above it")
+    }
 }

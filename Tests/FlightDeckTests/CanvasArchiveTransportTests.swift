@@ -58,14 +58,15 @@ final class CanvasArchiveTransportTests: XCTestCase {
     }
 
     private struct World { let service: CanvasControl; let root: URL; let canvasId: String; let store: CanvasStorage; let binding: CanvasStorageAuthority; let tab: UUID }
-    private func makeWorld(events: Int, eventBytes: Int) async throws -> World {
+    /// `information` is what a live engine reports about itself (a saved query reply); a canvas that has some keeps its engine on.
+    private func makeWorld(events: Int, eventBytes: Int, information: String? = nil) async throws -> World {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("canvas-archive-" + UUID().uuidString)
         let me = UUID(), project = UUID(); var enabled = true
         let service = CanvasControl(root: root, resources: root, enabled: { enabled }, ownerProject: { $0 == me ? project : nil })
-        service.runtimeFactory = { _, _, _, replay, _ in StubRuntime(replay) }
+        service.runtimeFactory = { _, _, _, replay, _ in StubRuntime(replay, information: information) }
         let created = try CanvasJSON.parse(Data(try await service.request(.init(operation: "create"), caller: .session(me), scope: .ownSession).utf8))
         let id = created["canvasId"]!.text!, document = created["documentId"]!.text!
-        enabled = false; service.refreshEnablement()
+        if information == nil { enabled = false; service.refreshEnablement() }
         // The engine never runs here (Canvas is off). A second connection to the same journal plays the committed history it left.
         let binding = CanvasStorageAuthority(canvasId: id, documentId: document, sessionId: me.uuidString, lease: .init(instanceId: "engine-a", generation: "1"))
         let store = try CanvasStorage(root: root.appendingPathComponent(id), authority: binding, canRead: { true }, canWrite: { true })
@@ -75,7 +76,8 @@ final class CanvasArchiveTransportTests: XCTestCase {
     }
     private final class StubRuntime: CanvasEngineRuntime {
         let replay: () throws -> Void
-        init(_ replay: @escaping () throws -> Void) { self.replay = replay }
+        let information: String?
+        init(_ replay: @escaping () throws -> Void, information: String? = nil) { self.replay = replay; self.information = information }
         func boot() async throws { try replay() }
         func submit(_ command: String) async throws -> String { "{}" }
         func show() {}; func closeView() {}; func stop() {}
@@ -290,8 +292,8 @@ final class CanvasArchiveTransportTests: XCTestCase {
         guard let found = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else { throw CanvasStorageError.invalid("no built flightdeck binary beside the test bundle: \(candidates.map(\.path))") }
         return found
     }
-    private func makeCLIWorld(events: Int = 0, eventBytes: Int = 0) async throws -> CLIWorld {
-        let world = try await makeWorld(events: events, eventBytes: eventBytes)
+    private func makeCLIWorld(events: Int = 0, eventBytes: Int = 0, information: String? = nil) async throws -> CLIWorld {
+        let world = try await makeWorld(events: events, eventBytes: eventBytes, information: information)
         let secret = Data(repeating: 7, count: 32)
         let fleet = FleetService(store: SessionStore(provider: nil, persistence: nil), preferences: PreferencesStore(persistence: nil), armer: PairingArmer(), controlSecret: secret)
         fleet.canvas = world.service; fleet.scopeLevel = { .ownSession }
@@ -364,5 +366,54 @@ final class CanvasArchiveTransportTests: XCTestCase {
         XCTAssertNotEqual(result.status, 0); XCTAssertEqual(result.stdout, "")
         XCTAssertTrue(result.stderr.contains("read_event_too_large"), result.stderr); XCTAssertTrue(result.stderr.contains("--out"), result.stderr)
         XCTAssertFalse(result.stderr.contains("cannot reach"), "the connection was not lost to the framer: \(result.stderr)")
+    }
+
+    // MARK: read metadata that is large on its own (fix round 3, R2)
+
+    /// A valid reply of a saved query, as `history.preview` returns one: far over the whole transport line by itself, under native JSON's parse limit.
+    private func largeInformation(_ bytes: Int = 5 * 1024 * 1024) -> String { CanvasJSON.object([("preview", .string(String(repeating: "p", count: bytes)))]).json }
+    private func page(_ world: World, after: Int? = nil) async throws -> (reply: String, value: CanvasJSON) {
+        let reply = try await world.service.request(.init(operation: "read", canvasId: world.canvasId, after: after), caller: .human, scope: .readOnly)
+        let framed = try await received(reply); XCTAssertEqual(framed, reply, "the reply crosses the real framer whole")
+        return (reply, try CanvasJSON.parse(Data(reply.utf8)))
+    }
+    func testAReadAtTheHeadWithLargeEngineInformationReturnsAnEmptyPageNotACrash() async throws {
+        let world = try await makeWorld(events: 3, eventBytes: 100, information: largeInformation()); defer { cleanup(world) }
+        for after in [3, 50] {
+            let (_, value) = try await page(world, after: after)
+            XCTAssertEqual(value["recovery"]?["events"]?.list?.count, 0); XCTAssertEqual(value["page"]?["returned"]?.integer, 0)
+            XCTAssertEqual(value["recovery"]?["lastSeq"]?.integer, 3)
+        }
+    }
+    func testAReadWithOneSmallEventAndLargeEngineInformationReturnsThatEvent() async throws {
+        let world = try await makeWorld(events: 1, eventBytes: 100, information: largeInformation()); defer { cleanup(world) }
+        let (reply, value) = try await page(world)
+        XCTAssertEqual((value["recovery"]?["events"]?.list ?? []).map { $0["seq"]!.integer! }, [1])
+        XCTAssertLessThan(reply.utf8.count, 256 * 1024, "the oversized information was bounded on its own, not carried")
+    }
+    func testAReadOfSeveralEventsWithLargeEngineInformationStillPagesEveryEventOnce() async throws {
+        let world = try await makeWorld(events: 5, eventBytes: 100, information: largeInformation()); defer { cleanup(world) }
+        let (_, value) = try await page(world)
+        XCTAssertEqual((value["recovery"]?["events"]?.list ?? []).map { $0["seq"]!.integer! }, [1, 2, 3, 4, 5])
+    }
+    func testAnOrdinaryEmptyReadAndSmallInformationAreUnchanged() async throws {
+        let small = CanvasJSON.object([("preview", .string("small"))]).json
+        let world = try await makeWorld(events: 2, eventBytes: 100, information: small); defer { cleanup(world) }
+        let (_, value) = try await page(world, after: 2)
+        XCTAssertEqual(value["recovery"]?["events"]?.list?.count, 0)
+        XCTAssertEqual(value["registration"]?["engine"]?["preview"]?.text, "small", "information that fits is carried as it was")
+        let empty = try await makeWorld(events: 0, eventBytes: 0); defer { cleanup(empty) }
+        let (_, none) = try await page(empty)
+        XCTAssertEqual(none["recovery"]?["events"]?.list?.count, 0)
+    }
+    func testTheRealCLIReadsAtTheHeadOfACanvasWhoseEngineInformationIsLarge() async throws {
+        let cli = try await makeCLIWorld(events: 3, eventBytes: 100, information: largeInformation()); defer { cleanup(cli.world) }
+        let result = try await flightdeck(cli, ["canvas", "read", cli.world.canvasId, "--after", "3"])
+        XCTAssertEqual(result.status, 0, "stderr: \(result.stderr)")
+        let value = try CanvasJSON.parse(Data(result.stdout.utf8))
+        XCTAssertEqual(value["page"]?["returned"]?.integer, 0); XCTAssertEqual(value["recovery"]?["lastSeq"]?.integer, 3)
+        let first = try await flightdeck(cli, ["canvas", "read", cli.world.canvasId])
+        XCTAssertEqual(first.status, 0, "stderr: \(first.stderr)")
+        XCTAssertEqual(try CanvasJSON.parse(Data(first.stdout.utf8))["page"]?["returned"]?.integer, 3)
     }
 }
