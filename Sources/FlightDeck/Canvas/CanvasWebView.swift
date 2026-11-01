@@ -18,6 +18,9 @@ import WebKit
     private var stopped = false
     private var evaluation: (UUID, CheckedContinuation<String, Error>)?
     private var evaluationTimeout: Task<Void, Never>?
+    /// Recovery is the one evaluation judged by progress: the engine heartbeats through the bridge while it replays, and only silence is fatal.
+    static let commandTimeoutNanos: UInt64 = 20_000_000_000, recoveryStallNanos: UInt64 = 20_000_000_000
+    private var evaluationStalls = false
     init(binding: CanvasStorageAuthority, storage: CanvasStorage, resources: URL,
          validate: @escaping () throws -> Void, canMutate: @escaping () -> Bool = { true }, replaying: @escaping () throws -> Void, processLoss: @escaping () -> Void) throws {
         bridge = CanvasBridge(binding: binding, storage: storage, validateAuthority: validate, didLoad: replaying, canMutate: canMutate)
@@ -35,6 +38,7 @@ import WebKit
         bootstrap = CanvasJSON.object([("canvasId", .string(binding.canvasId)), ("documentId", .string(binding.documentId)), ("sessionId", .string(binding.sessionId)), ("lease", try CanvasJSON.parse(JSONEncoder().encode(binding.lease)))]).json
         super.init(); bridge.webView = view; view.navigationDelegate = self
         bridge.adapterRegion = { [weak self] rect in self?.placeAdapter(rect) }
+        bridge.onActivity = { [weak self] in self?.touchEvaluation() }
     }
     func boot() async throws {
         try await withCheckedThrowingContinuation { continuation in
@@ -46,7 +50,7 @@ import WebKit
             }
             view.load(URLRequest(url: URL(string: "canvas://app/index.html")!))
         }
-        let json = try await evaluate("return await window.flightdeckCanvas.boot(JSON.parse(input));", input: bootstrap)
+        let json = try await evaluate("return await window.flightdeckCanvas.boot(JSON.parse(input));", input: bootstrap, stallsOnly: true)
         information = json
         let value = try CanvasJSON.parse(Data(json.utf8))
         guard case .bool(true)? = value["validated"], value["seq"]?.integer != nil else { throw CanvasControlError.notReady }
@@ -66,17 +70,13 @@ import WebKit
         if let head = value["engine"] { information = head.json }
         return reply
     }
-    private func evaluate(_ script: String, input: String) async throws -> String {
+    private func evaluate(_ script: String, input: String, stallsOnly: Bool = false) async throws -> String {
         guard !stopped else { throw CanvasControlError.notReady }
         // Opaque JSON crosses as a String argument and reply, never a Swift keyed dictionary.
         guard evaluation == nil else { throw CanvasControlError.notReady }
         return try await withCheckedThrowingContinuation { continuation in
-            let id = UUID(); evaluation = (id, continuation)
-            evaluationTimeout = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 20_000_000_000)
-                guard !Task.isCancelled else { return }
-                self?.finishEvaluation(id, .failure(CanvasControlError(code: "engine_timeout", message: "Canvas engine did not reply. Retry the same event ID after recovery.")))
-            }
+            let id = UUID(); evaluation = (id, continuation); evaluationStalls = stallsOnly
+            armEvaluationTimeout(id)
             view.callAsyncJavaScript(script, arguments: ["input": input], in: nil, in: .page) { [weak self] result in
                 self?.finishEvaluation(id, result.flatMap { value in
                     guard let text = value as? String else { return .failure(CanvasControlError.notReady) }
@@ -85,9 +85,20 @@ import WebKit
             }
         }
     }
+    private func armEvaluationTimeout(_ id: UUID) {
+        evaluationTimeout?.cancel()
+        let nanos = evaluationStalls ? Self.recoveryStallNanos : Self.commandTimeoutNanos
+        evaluationTimeout = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: nanos)
+            guard !Task.isCancelled else { return }
+            self?.finishEvaluation(id, .failure(CanvasControlError(code: "engine_timeout", message: evaluationStallsMessage(self?.evaluationStalls == true))))
+        }
+    }
+    /// A recovery that is making progress is never cut off; this restarts its stall window on every bridge call.
+    private func touchEvaluation() { if evaluationStalls, let id = evaluation?.0 { armEvaluationTimeout(id) } }
     private func finishEvaluation(_ id: UUID, _ result: Result<String, Error>) {
         guard let active = evaluation, active.0 == id else { return }
-        evaluation = nil; evaluationTimeout?.cancel(); evaluationTimeout = nil
+        evaluation = nil; evaluationStalls = false; evaluationTimeout?.cancel(); evaluationTimeout = nil
         active.1.resume(with: result)
     }
 
@@ -141,4 +152,8 @@ import WebKit
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         decisionHandler(Self.allowsNavigation(url: navigationAction.request.url, targetIsMainFrame: navigationAction.targetFrame?.isMainFrame) ? .allow : .cancel)
     }
+}
+
+private func evaluationStallsMessage(_ recovery: Bool) -> String {
+    recovery ? "Canvas recovery made no progress for 20 s. The journal is intact; open the canvas again to retry." : "Canvas engine did not reply. Retry the same event ID after recovery."
 }

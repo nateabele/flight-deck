@@ -2757,7 +2757,9 @@ engine), `CanvasControl.delivery(forTesting:)` (the real delivery worker under a
 navigation-policy callback of the production delegates without editing them. The Node side builds its replay corpus with a writer that mirrors `CanvasEngine`'s commit with the engine's
 own primitives (`Resources/Canvas/acceptance/corpus.ts`) and proves it equal to the engine at a size the engine can build.
 
-The engine's cost is the limit, not Swift's: a commit validates and hashes the whole tree (about 73 ms at 1,000 nodes), `replay` retains the state of every revision, a snapshot carries the
-whole journal and recovery validates it again, and a command that needs the whole history (checkpoint, restore, annotation, feedback, fork) replays it. Documents of a few dozen nodes are
-far inside the budgets; the 1,000-node, 10,000-event corpus is not (CANVAS.md, "Acceptance, recovery and performance"; FOLLOWUPS.md). Native storage has no importer and no collector, and
+The engine's cost, not Swift's, is the remaining limit. Before the Task 11 fix round a commit hashed the whole tree, `replay` retained the state of every revision, a snapshot carried the whole journal (and could block the 100th
+commit), recovery had the 20 s command deadline, and a checkpoint, restore, annotation, feedback or fork replayed the whole history. Fix round 1 made recovery a paged single pass judged by progress, retained one document state per 32 events, made snapshots a compact
+checked anchor, bounded one append's blob references, and made those commands validate against a fork of the validated journal (CANVAS.md, "Task 11 fix round 1"). What remains: every event costs O(nodes) to validate and hash (about 13 ms at 1,000 nodes), so recovery
+is O(history x nodes): 134 s to 149 s for the 1,000-node, 10,000-event corpus in Node and 28 to 31 s for 1,510 events at 1,000 nodes in real WebKit, against a 2 s budget; and small documents are not exempt, since cost scales with history length as well as node count (60 nodes and 301
+events took 2.8 s before the round). These are measurements on one machine each, not bounds. Native storage has a streaming archive export and paged journal reads (the transport stays one 4 MiB line), no importer and no collector, and
 engine eviction by idleness does not exist; closing a canvas keeps its engine and its lease.

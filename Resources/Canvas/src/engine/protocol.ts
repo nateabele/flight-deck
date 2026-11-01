@@ -155,14 +155,23 @@ export type SnapshotRef = z.infer<typeof snapshotRefSchema>;
 export const storedEventSchema = z.strictObject({ seq: seq.positive(), body: jsonSchema });
 export type StoredEvent = z.infer<typeof storedEventSchema>;
 export type PendingEvent = { body: Json };
-export const appendRequestSchema = z.strictObject({ canvasId: id, lease: leaseSchema, requestId: id, command: jsonSchema, requestHash: hash, expectedSeq: seq, events: z.array(z.strictObject({ body: jsonSchema })).min(1), snapshot: snapshotRefSchema.nullable(), blobRefs: z.array(hash), deliveries: z.array(deliverySchema), deliveryIntents: z.array(z.string().min(1).max(512)).optional() });
+/** One append names at most this many blobs. Native storage enforces the same bound (CanvasAppendRequest), so TypeScript refuses first and cleanly. */
+export const MAX_APPEND_BLOB_REFS = 1024;
+/** Recovery reads the journal in pages of at most this many events (native also caps a page's bytes). */
+export const RECOVERY_PAGE_EVENTS = 128;
+export const appendRequestSchema = z.strictObject({ canvasId: id, lease: leaseSchema, requestId: id, command: jsonSchema, requestHash: hash, expectedSeq: seq, events: z.array(z.strictObject({ body: jsonSchema })).min(1), snapshot: snapshotRefSchema.nullable(), blobRefs: z.array(hash).max(MAX_APPEND_BLOB_REFS), deliveries: z.array(deliverySchema), deliveryIntents: z.array(z.string().min(1).max(512)).optional() });
 export type AppendRequest = z.infer<typeof appendRequestSchema>;
 export const commitAckSchema = z.strictObject({ firstSeq: seq.positive(), lastSeq: seq.positive(), duplicate: z.boolean() }).refine(a => a.lastSeq >= a.firstSeq);
 export type CommitAck = z.infer<typeof commitAckSchema>;
 export const recoveryBundleSchema = z.strictObject({ lastSeq: seq, snapshot: z.strictObject({ throughSeq: seq, ref: snapshotRefSchema }).nullable(), events: z.array(storedEventSchema) });
 export type RecoveryBundle = z.infer<typeof recoveryBundleSchema>;
 export interface CanvasHost {
+  /** The journal header: head sequence and latest snapshot reference. A host MAY include leading events; recovery pages the rest. */
   load(canvasId: string, lease: EngineLease): Promise<RecoveryBundle>;
+  /** Up to `limit` committed events with seq > `after`, in order, bounded by the host in bytes too. Never empty below the head. */
+  readEvents(canvasId: string, after: number, limit: number): Promise<StoredEvent[]>;
+  /** Recovery heartbeat: tells the host replay is still advancing, and gives it the chance to refuse (revoked lease). */
+  progress?(canvasId: string, seq: number): Promise<void>;
   append(request: AppendRequest): Promise<CommitAck>;
   putBlob(canvasId: string, bytes: Uint8Array): Promise<string>;
   getBlob(canvasId: string, hash: string): Promise<Uint8Array>;

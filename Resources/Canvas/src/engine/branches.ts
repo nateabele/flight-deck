@@ -28,23 +28,42 @@ export function bindEditRevision(authoredRevision: string, fork: BranchRecord | 
 }
 export function forkRevision(state: DocumentState, branch: BranchRecord) { return hashJson({ parent: state.revision, branch }); }
 
+type BranchTip = { id: string; tipRevision: string; label: string; parentBranchId: string | null; forkRevision: string | null; sourceCheckpointId: string | null };
 // Checkpoint grouping never enters this graph. Cursors name checkpoints/retained edits;
 // restore event IDs remain a separate chronological provenance/undo chain.
-export function projectHistory(initial: DocumentState, events: EventEnvelope[], checkpoints: Map<string, HydratedCheckpoint>) {
-  const entries = new Map<string, HistoryEntry>(), cursors = new Map<string, string | null>();
-  const branches = new Map<string, { id: string; tipRevision: string; label: string; parentBranchId: string | null; forkRevision: string | null; sourceCheckpointId: string | null }>();
-  branches.set(initial.branchId, { id: initial.branchId, tipRevision: initial.revision, label: initial.branchId, parentBranchId: null, forkRevision: null, sourceCheckpointId: null });
-  const provenance = new Map<string, { checkpointId: string; eventId: string; branchId: string; sourceBranchId: string }>();
-  const undos = new Map<string, EventEnvelope>();
+//
+// The projection is incremental: `apply` folds one validated event in, so a long journal is walked once per process,
+// not once per command. `fork` is the cheap copy a candidate event is validated against before it is committed.
+export class HistoryProjector {
+  entries = new Map<string, HistoryEntry>(); cursors = new Map<string, string | null>();
+  branches = new Map<string, BranchTip>();
+  provenance = new Map<string, { checkpointId: string; eventId: string; branchId: string; sourceBranchId: string }>();
+  undos = new Map<string, EventEnvelope>();
   // A sibling can consume the document fork without editing this restored scope.
   // Keep its next logical edit pending until that scope is edited or checkpointed.
-  const pendingScopeEdits = new Set<string>();
-  let branchId = initial.branchId, needsFork = false;
-  const addBranch = (b: BranchRecord, revision: string) => {
-    if (branches.has(b.id) || b.parentBranchId !== branchId) fail('branch', 'branch identity reused or parent differs');
-    branches.set(b.id, { ...b, tipRevision: revision }); branchId = b.id;
-  };
-  for (const event of events) {
+  pendingScopeEdits = new Set<string>();
+  needsFork = false;
+  private branchId: string;
+  private initial: DocumentState;
+  private checkpoints: Map<string, HydratedCheckpoint>;
+  constructor(initial: DocumentState, checkpoints: Map<string, HydratedCheckpoint>) {
+    this.initial = initial; this.checkpoints = checkpoints; this.branchId = initial.branchId;
+    this.branches.set(initial.branchId, { id: initial.branchId, tipRevision: initial.revision, label: initial.branchId, parentBranchId: null, forkRevision: null, sourceCheckpointId: null });
+  }
+  fork(checkpoints = this.checkpoints) {
+    const next = new HistoryProjector(this.initial, checkpoints);
+    next.entries = new Map(this.entries); next.cursors = new Map(this.cursors);
+    next.branches = new Map([...this.branches].map(([key, value]) => [key, { ...value }]));
+    next.provenance = new Map(this.provenance); next.undos = new Map(this.undos); next.pendingScopeEdits = new Set(this.pendingScopeEdits);
+    next.needsFork = this.needsFork; next.branchId = this.branchId;
+    return next;
+  }
+  private addBranch(b: BranchRecord, revision: string) {
+    if (this.branches.has(b.id) || b.parentBranchId !== this.branchId) fail('branch', 'branch identity reused or parent differs');
+    this.branches.set(b.id, { ...b, tipRevision: revision }); this.branchId = b.id;
+  }
+  apply(event: EventEnvelope) {
+    const { entries, cursors, branches, provenance, undos, pendingScopeEdits, initial, checkpoints } = this;
     if (event.kind === 'checkpoint.created') {
       const c = checkpoints.get(event.payload.id)!;
       for (const scopeId of Object.keys(c.nodes)) {
@@ -58,22 +77,22 @@ export function projectHistory(initial: DocumentState, events: EventEnvelope[], 
       }
     }
     if (event.kind === 'mutation') {
-      if (event.fork) addBranch(event.fork, event.revision);
-      branches.get(branchId)!.tipRevision = event.revision;
+      if (event.fork) this.addBranch(event.fork, event.revision);
+      branches.get(this.branchId)!.tipRevision = event.revision;
       for (const edit of event.scopedEdits ?? []) {
         const id = hashJson({ eventId: event.eventId, scopeId: edit.scopeId });
         entries.set(id, { id, checkpointId: `revision:${event.revision}`, scopeId: edit.scopeId, previousEntryId: edit.previousEntryId, treeHash: edit.treeHash,
-          synthetic: true, branchId, revision: event.revision, checkpointScopeId: edit.scopeId, label: `Edit ${event.eventId}`, parentCheckpointId: null });
+          synthetic: true, branchId: this.branchId, revision: event.revision, checkpointScopeId: edit.scopeId, label: `Edit ${event.eventId}`, parentCheckpointId: null });
         cursors.set(edit.scopeId, id); pendingScopeEdits.delete(edit.scopeId);
       }
-      needsFork = false;
+      this.needsFork = false;
     }
-    if (event.kind === 'branch.forked') { addBranch(event.payload, event.revision); needsFork = false; }
+    if (event.kind === 'branch.forked') { this.addBranch(event.payload, event.revision); this.needsFork = false; }
     if (event.kind === 'restore.applied' || event.kind === 'history.applied') {
       const meta = event.kind === 'restore.applied' ? event.payload.lineage : event.payload;
       const checkpointId = event.payload.sourceCheckpointId;
       if (meta) {
-        addBranch(meta.branch, event.revision);
+        this.addBranch(meta.branch, event.revision);
         pendingScopeEdits.add(event.scopeId);
         cursors.set(event.scopeId, event.kind === 'history.applied' ? event.payload.plan.cursorId : [...entries.values()].find(e => e.checkpointId === checkpointId && e.scopeId === event.scopeId)?.id ?? null);
         const source = checkpoints.get(checkpointId);
@@ -93,13 +112,17 @@ export function projectHistory(initial: DocumentState, events: EventEnvelope[], 
         const replaced = descendants({ ...initial, rootId: source.checkpoint.scopeId, nodes: source.nodes }, event.scopeId);
         for (const scope of replaced) provenance.delete(scope);
       }
-      provenance.set(event.scopeId, { checkpointId, eventId: event.eventId, branchId, sourceBranchId: source?.checkpoint.branchId ?? event.branchId });
-      needsFork = true;
+      provenance.set(event.scopeId, { checkpointId, eventId: event.eventId, branchId: this.branchId, sourceBranchId: source?.checkpoint.branchId ?? event.branchId });
+      this.needsFork = true;
     }
   }
-  return { entries, cursors, branches, provenance, undos, needsFork, pendingScopeEdits };
 }
-export type HistoryProjection = ReturnType<typeof projectHistory>;
+export function projectHistory(initial: DocumentState, events: EventEnvelope[], checkpoints: Map<string, HydratedCheckpoint>) {
+  const projector = new HistoryProjector(initial, checkpoints);
+  for (const event of events) projector.apply(event);
+  return projector;
+}
+export type HistoryProjection = HistoryProjector;
 export function historyView(state: DocumentState, projection: HistoryProjection, scopeId: string) {
   const entries = [...projection.entries.values()].filter(e => e.scopeId === scopeId);
   const cursorId = projection.cursors.get(scopeId) ?? null, cursor = cursorId ? projection.entries.get(cursorId) : undefined;

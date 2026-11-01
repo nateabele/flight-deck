@@ -23,4 +23,4 @@ const full = { lastSeq: host.bundle.lastSeq, snapshot: genesis, events: host.bun
 let t = performance.now(); const a = await recoverCanvas(host, 'canvas-a', host.lease, initial, 'session-a', full); const fullMs = performance.now() - t;
 t = performance.now(); const b = await recoverCanvas(host, 'canvas-a', host.lease, initial, 'session-a', snapshotted); const snapshotMs = performance.now() - t;
 console.log(JSON.stringify({ shape, editCommitMs: { p50: +percentile(edits, .5).toFixed(1), p95: +percentile(edits, .95).toFixed(1) }, checkpointCommitMs: checkpoints,
-  fullReplayMs: Math.round(fullMs), snapshotTailMs: Math.round(snapshotMs), tailEvents: snapshotted.events.length, hashesEqual: hashJson(a.state) === hashJson(b.state) }, null, 2));
+  fullReplayMs: Math.round(fullMs), pagedWithSnapshotMs: Math.round(snapshotMs), pagesRead: host.pageRequests.length, hashesEqual: hashJson(a.state) === hashJson(b.state) }, null, 2));

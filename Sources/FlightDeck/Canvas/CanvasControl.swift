@@ -84,7 +84,8 @@ enum CanvasPreferences {
         }
         try CanvasCommands.validate(request)
         if case .socket = authority, !ControlScope.permits(.canvas(request), level: scope, caller: caller) { throw CanvasControlError(code: "out_of_scope", message: "Canvas operation exceeds local-control scope.") }
-        if !request.isReadOnly && !enabled() { refreshEnablement(); throw CanvasControlError(code: "canvas_disabled", message: "Enable Canvas in Settings → Devices.") }
+        // Reading and exporting work with Canvas off: they never start an engine. Everything else needs it on.
+        if !["read", "export", "status"].contains(request.operation) && !enabled() { refreshEnablement(); throw CanvasControlError(code: "canvas_disabled", message: "Enable Canvas in Settings → Devices.") }
         try loadRegistrations()
         if request.operation == "create", request.intake != nil { return try await createIntakeCanvas(request, authority: authority) }
         if request.operation == "create" {
@@ -114,17 +115,44 @@ enum CanvasPreferences {
         try authorize(registration, authority: authority)
         if request.operation == "export-checkpoint" { return try await exportCheckpoint(registration, request) }
         if request.operation == "snapshot" { return try await snapshot(registration, request) }
-        if request.operation == "read" {
-            let replay = try CanvasJSON.parse(storage(for: registration).load(canvasId: id, fullReplay: true).wireData())
-            return CanvasJSON.object([("registration", metadata(registration, coordinator: coordinators[id])), ("recovery", replay)]).json
+        if request.operation == "read" { return try readPage(registration, request) }
+        if request.operation == "export" {
+            let store = try storage(for: registration)
+            if let out = request.out { return try await exportArchive(store, registration, out) }
+            // The inline form is one transport line. An archive that cannot fit is never built: it is refused with the way out.
+            guard try store.archiveEstimate(canvasId: id) <= Self.inlineArchiveLimit else {
+                throw CanvasControlError(code: "export_too_large", message: "This canvas's archive is too large to return in one reply (the control transport carries 4 MiB per message). Run `flightdeck canvas export \(id) --out DIR` to write it to a folder.")
+            }
+            return String(decoding: try store.export(canvasId: id), as: UTF8.self)
         }
-        if request.operation == "export" { return String(decoding: try storage(for: registration).export(canvasId: id), as: UTF8.self) }
         if request.operation == "status" { return metadata(registration, coordinator: coordinators[id]).json }
         let coordinator = try coordinator(for: registration)
         if request.operation == "open" { coordinator.open(); return metadata(registration, coordinator: coordinator).json }
         guard let json = request.json else { throw CanvasControlError(code: "canvas_request", message: "apply requires a complete semantic JSON command.") }
         if request.operation == "stream" { return try await coordinator.stream(json) }
         return try await coordinator.apply(json)
+    }
+    /// An inline archive must fit well inside the 4 MiB transport line even after JSON string escaping; larger ones go through `--out`.
+    static let inlineArchiveLimit = 2 * 1024 * 1024
+    /// One `read` page: at most this many bytes of event bodies (an escaped frame stays under the transport cap), and no single event larger than `readEventLimit`.
+    static let readPageBytes = 1_500_000, readEventLimit = 3 * 1024 * 1024
+    private func readPage(_ registration: Registration, _ request: WireCanvasRequest) throws -> String {
+        let id = registration.canvasId, store = try storage(for: registration)
+        let after = Int64(request.after ?? 0), limit = request.limit ?? CanvasStorage.recoveryPageEvents
+        let header = try store.load(canvasId: id, fullReplay: true, header: true)
+        let events = try store.events(canvasId: id, after: after, limit: limit, maxBytes: Self.readPageBytes)
+        if let big = events.first(where: { $0.body.count > Self.readEventLimit }) {
+            throw CanvasControlError(code: "read_event_too_large", message: "Event \(big.seq) is \(big.body.count) bytes, more than one reply carries. Run `flightdeck canvas export \(id) --out DIR` to read it from the archive.")
+        }
+        let recovery = try CanvasJSON.parse(CanvasRecoveryBundle(lastSeq: header.lastSeq, snapshot: nil, events: events).wireData())
+        let next: CanvasJSON = events.last.map { $0.seq < header.lastSeq ? .number(Double($0.seq)) : .null } ?? .null
+        return CanvasJSON.object([("registration", metadata(registration, coordinator: coordinators[id])), ("recovery", recovery),
+                                  ("page", .object([("after", .number(Double(after))), ("limit", .number(Double(limit))), ("returned", .number(Double(events.count))), ("nextAfter", next)]))]).json
+    }
+    /// The archive of one canvas written into a folder the caller named. Serialization and blob reads run off the main actor.
+    private func exportArchive(_ store: CanvasStorage, _ registration: Registration, _ out: String) async throws -> String {
+        let canvasId = registration.canvasId
+        return try await Task.detached(priority: .utility) { try CanvasArchiveWriter.write(store: store, canvasId: canvasId, out: out).json }.value
     }
     /// An intake's canvas accepts that intake's runner and the app, whatever the scope level, and refuses every other caller:
     /// a tab's token, another intake's runner, a bare shell. A tab's canvas keeps its old rule and refuses runners.

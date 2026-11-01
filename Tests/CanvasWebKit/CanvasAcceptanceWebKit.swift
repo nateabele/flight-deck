@@ -100,9 +100,16 @@ extension CanvasWebKitHarness {
     let bridge: CanvasBridge
     var nativeMs: [String: [Double]] = [:]
     var loseNextAppendReply = false
+    /// The next call of this method is accepted and never answered: the page's read stays pending at the native bridge, so a
+    /// test can lose the web process at a known point of recovery instead of racing it.
+    var holdMethod: String?
+    var onHeld: (() -> Void)?
+    /// A reply handler that is dropped unanswered makes WebKit fail the page's call at once ("did not respond"), so a held read keeps its handler alive.
+    private var heldReplies: [(Any?, String?) -> Void] = []
     init(_ bridge: CanvasBridge) { self.bridge = bridge }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
         let method = (message.body as? String).flatMap { try? CanvasJSON.parse(Data($0.utf8)) }?["method"]?.text ?? "?"
+        if let held = holdMethod, held == method { holdMethod = nil; heldReplies.append(replyHandler); onHeld?(); return }
         let started = DispatchTime.now().uptimeNanoseconds
         bridge.userContentController(controller, didReceive: message) { [self] response, error in
             nativeMs[method, default: []].append(Double(DispatchTime.now().uptimeNanoseconds - started) / 1e6)
@@ -110,9 +117,10 @@ extension CanvasWebKitHarness {
             else { replyHandler(response, error) }
         }
     }
-    static func attach(to world: AdapterWorld) -> TimingProbe {
-        let probe = TimingProbe(world.runtime.bridge)
-        let controller = world.runtime.view.configuration.userContentController
+    static func attach(to world: AdapterWorld) -> TimingProbe { attach(to: world.runtime) }
+    static func attach(to runtime: CanvasWebView) -> TimingProbe {
+        let probe = TimingProbe(runtime.bridge)
+        let controller = runtime.view.configuration.userContentController
         controller.removeScriptMessageHandler(forName: "canvas", contentWorld: .page)
         controller.addScriptMessageHandler(probe, contentWorld: .page, name: "canvas")
         return probe
@@ -223,24 +231,30 @@ extension CanvasWebKitHarness {
             }
             print("FAULTS STEP \(step + 1) PASS: before-append, after-commit, after-publication")
         }
-        // 4. Crash during restore: a second process loss while the engine is replaying after the first.
+        // 4. Crash during recovery: the replacement is lost while its first journal read is pending at the native bridge. The probe
+        //    accepts that read and never answers it, so the engine is provably inside recovery (booted, load answered, replay
+        //    asking for the journal) when the second process dies; nothing here is a timing race.
         do {
             let w = try await AdapterWorld.make(store: ConsentToAnything(), prompter: nil); defer { w.cleanup() }
             for command in commands { _ = try await w.coordinator.apply(command) }
             var old = w.coordinator.lease
+            var held = false, heldProbes: [TimingProbe] = []
+            w.runtimeHook = { runtime in let probe = TimingProbe.attach(to: runtime); probe.holdMethod = "events"; probe.onHeld = { held = true }; heldProbes.append(probe) }
             try await killShell(w)
-            let end = Date().addingTimeInterval(20)
-            while Date() < end && w.coordinator.lease == old { try await Task.sleep(nanoseconds: 5_000_000) }
+            let end = Date().addingTimeInterval(30)
+            while Date() < end && !held { try await Task.sleep(nanoseconds: 5_000_000) }
+            try require(held, "the replacement never asked for its journal (state \(w.coordinator.state.rawValue), \(w.coordinator.failure ?? "no failure"))")
             try require(w.coordinator.lease != old, "the first loss never produced a replacement")
             let during = w.coordinator.state
-            old = w.coordinator.lease
-            try await killShell(w)                              // the replacement is killed while it replays
+            try require(during == .replaying, "the replacement was not in recovery when its journal read was held: \(during.rawValue)")
+            w.runtimeHook = nil; old = w.coordinator.lease
+            try await killShell(w)                              // the replacement dies with its journal read pending
             try await waitReady(w, replacing: old)
             let recoveredHash = try await stateHash(w), recoveredJournal = try journal(w)
             try require(recoveredHash == expectedHash && recoveredJournal == expectedJournal, "a loss during recovery changed what was committed (state when hit: \(during.rawValue))")
             let retry = try CanvasJSON.parse(Data(try await w.coordinator.apply(commands[3]).utf8))
             try require(flag(retry["duplicate"]) == true && retry["firstSeq"]?.integer == 4, "retry after a loss during recovery: \(retry.json)")
-            print("FAULTS RESTORE PASS: replacement killed while \(during.rawValue); recovered to the control hash; original retry duplicate")
+            print("FAULTS RESTORE PASS: replacement killed with its first recovery journal read (bridge method events, after seq 0) held at the native bridge, coordinator state \(during.rawValue); recovered to the control hash; original retry duplicate")
         }
         // 5. Engine replacement while a command is in flight, at four delays so it lands before the command starts, while it runs,
         //    and after it committed; and a stale lease at storage.
@@ -450,5 +464,60 @@ extension CanvasWebKitHarness {
         let head2 = try await headJSON(w)
         print("IDLE the engine stayed ready and unchanged through \(seconds) s hidden (same lease, seq \(head2["seq"]?.integer ?? -1)); no engine idle eviction exists, the spec says it MAY")
         print("IDLE PASS")
+    }
+}
+
+// MARK: - Recovery longer than the old 20 s deadline, and recovery that stalls
+
+@MainActor extension CanvasWebKitHarness {
+    /// Fix round 1, I1. Boot used to share the command evaluation's fixed 20 s deadline, so a valid journal whose replay needed longer
+    /// could never become ready. Recovery is now judged by progress. This builds a real history in a real shell, loses the web
+    /// process, and times kill -> ready; the verdict line says whether it crossed the old deadline. Then a recovery whose journal read
+    /// is held forever must still fail by the stall deadline (and the next start must recover the same journal).
+    @MainActor static func longBoot() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let nodes = Int(env["FD_LONGBOOT_NODES"] ?? "") ?? 1000, events = Int(env["FD_LONGBOOT_EVENTS"] ?? "") ?? 1500, every = Int(env["FD_LONGBOOT_CHECKPOINT_EVERY"] ?? "") ?? 150
+        print("LONGBOOT BEGIN: os \(ProcessInfo.processInfo.operatingSystemVersionString); \(nodes) nodes, \(events) events, a checkpoint every \(every)")
+        let w = try await AdapterWorld.make(store: ConsentToAnything(), prompter: nil); defer { w.cleanup() }
+        try await seedDocument(w, nodes: nodes)
+        let script = """
+        let revision = JSON.parse(window.flightdeckCanvas.inspect()).state.revision;
+        for (let i = 0; i < n; i++) {
+          const command = i > 0 && i % every === 0 ? { kind: 'checkpoint.create', eventId: 'lb-' + i, actorId: 'p', checkpointId: 'lb-' + i, scopeId: 'root', expectedRevision: revision, label: 'c', parentCheckpointId: null, capture: null }
+            : { eventId: 'lb-' + i, actorId: 'p', scopeId: 'leaf-0', branchId: 'main', baseRevision: revision, transactionId: 'lb-' + i, operations: [{ op: 'text', nodeId: 'leaf-0', text: 'v ' + i }] };
+          const reply = JSON.parse(await window.flightdeckCanvas.apply(JSON.stringify(command)));
+          if (reply.refusal) throw new Error(JSON.stringify(reply.refusal)); revision = reply.revision;
+        }
+        return 'done';
+        """
+        let built = Date()
+        _ = try await w.runtime.view.callAsyncJavaScript(script, arguments: ["n": events, "every": every], in: nil, contentWorld: .page)
+        let seq = try w.storage.load(canvasId: "canvas").lastSeq, hash = try await stateHash(w)
+        print("LONGBOOT built journal \(seq) events in \(Int(Date().timeIntervalSince(built))) s (real engine commits in the shell)")
+        let before = w.coordinator.lease, started = Date()
+        try await killShell(w); try await waitReady(w, replacing: before, seconds: 900)
+        let elapsed = Date().timeIntervalSince(started) * 1000
+        try require(w.coordinator.failure == nil, "the recovered engine reported a failure: \(w.coordinator.failure ?? "")")
+        try require(try await stateHash(w) == hash, "recovery changed the state hash")
+        let beyond = elapsed > 20_000
+        print("LONGBOOT kill -> ready \(Int(elapsed)) ms for journal \(seq) at \(nodes) nodes (the old fixed deadline was 20000 ms): \(beyond ? "BEYOND the old deadline and still became ready, state hash equal" : "within the old deadline (not a test of it; raise FD_LONGBOOT_EVENTS)")")
+        if env["FD_LONGBOOT_REQUIRE_BEYOND"] == "1" { try require(beyond, "recovery finished inside the old deadline, so it did not exercise it") }
+        // A recovery that makes no progress is still fatal, by the stall deadline, and the journal is untouched.
+        var held = false
+        w.runtimeHook = { runtime in let probe = TimingProbe.attach(to: runtime); probe.holdMethod = "events"; probe.onHeld = { held = true } }
+        let stalled = w.coordinator.lease, stallStart = Date()
+        try await killShell(w)
+        let end = Date().addingTimeInterval(60)
+        while Date() < end && w.coordinator.state != .failed { try await Task.sleep(nanoseconds: 100_000_000) }
+        let stallSeconds = Date().timeIntervalSince(stallStart)
+        try require(held && w.coordinator.state == .failed, "a held recovery did not fail (held \(held), state \(w.coordinator.state.rawValue))")
+        try require((w.coordinator.failure ?? "").contains("engine_timeout") && (w.coordinator.failure ?? "").contains("no progress"), "unexpected stall failure: \(w.coordinator.failure ?? "")")
+        try require(stallSeconds >= 19 && stallSeconds < 45, "the stall deadline fired after \(stallSeconds) s")
+        print("LONGBOOT STALL: a recovery with its journal read held failed after \(String(format: "%.1f", stallSeconds)) s of silence: \(w.coordinator.failure ?? "")")
+        w.runtimeHook = nil; _ = stalled
+        w.coordinator.start(); await w.coordinator.waitForBoot()
+        let afterHash = try await stateHash(w), afterSeq = try w.storage.load(canvasId: "canvas").lastSeq
+        try require(w.coordinator.state == .ready && afterHash == hash && afterSeq == seq, "the journal did not recover after the stall")
+        print("LONGBOOT PASS")
     }
 }

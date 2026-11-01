@@ -139,11 +139,9 @@ test('undo preserves later sibling edits and deleted scope restore/undo never re
   assert.equal(e.state.nodes.sidebar, undefined); assert.equal(e.state.nodes.main.props.text, 'latest sibling');
   assert.deepEqual((await CanvasEngine.open(host, 'canvas-a', options)).state, e.state);
 });
-test('snapshot branch provenance is validated beyond its materialized state hash', async () => {
+test('journal branch provenance is validated beyond the snapshot materialized state hash', async () => {
   const { engine: e, host, options } = await setup(1); await cp(e, 'C1'); await edit(e, 'wide', 320); await cp(e, 'C2'); await apply(e, 'back', 'back');
-  const snapshot = JSON.parse(new TextDecoder().decode(await host.getBlob('canvas-a', host.bundle.snapshot!.ref.hash)));
-  snapshot.events.at(-1).payload.branch.parentBranchId = 'invented';
-  host.bundle.snapshot!.ref.hash = await host.putBlob('canvas-a', new TextEncoder().encode(JSON.stringify(snapshot)));
+  (host.bundle.events.at(-1)!.body as any).payload.branch.parentBranchId = 'invented';
   await assert.rejects(CanvasEngine.open(host, 'canvas-a', options), /branch|plan|hash/i);
 });
 test('journal-only recovery rejects stripped modern restore branch provenance', async () => {

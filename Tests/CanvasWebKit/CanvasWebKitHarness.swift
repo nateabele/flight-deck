@@ -52,6 +52,7 @@ import Foundation
         if CommandLine.arguments.contains("--faults") { try await faults(); return }
         if CommandLine.arguments.contains("--f2-hunt") { try await f2Hunt(); return }
         if CommandLine.arguments.contains("--perf") { try await perf(); return }
+        if CommandLine.arguments.contains("--long-boot") { try await longBoot(); return }
         if CommandLine.arguments.contains("--idle") { try await idle(); return }
         if CommandLine.arguments.contains("--consent-ui") { try await consentUI(); return }
         if CommandLine.arguments.contains("--gui-ui") { try await guiUI(); return }

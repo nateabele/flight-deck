@@ -14,6 +14,19 @@ final class CanvasCLITests: XCTestCase {
         XCTAssertThrowsError(try CLIArguments.parse(["canvas","stream"]))
         XCTAssertThrowsError(try CLIArguments.parse(["canvas","unknown"]))
     }
+    func testExportTakesAFolderForTheArchiveAndReadTakesPagingFlags() throws {
+        guard case .canvas(let export) = try CLIArguments.parse(["canvas", "export", "cid", "--out", "/tmp/archive"]).command else { return XCTFail("not canvas") }
+        XCTAssertEqual(export.operation, "export"); XCTAssertEqual(export.out, "/tmp/archive")
+        guard case .canvas(let bare) = try CLIArguments.parse(["canvas", "export", "cid"]).command else { return XCTFail("not canvas") }
+        XCTAssertNil(bare.out)
+        guard case .canvas(let read) = try CLIArguments.parse(["canvas", "read", "cid", "--after", "40", "--limit", "20"]).command else { return XCTFail("not canvas") }
+        XCTAssertEqual(read.after, 40); XCTAssertEqual(read.limit, 20)
+        for args in [["canvas", "export", "cid", "--out", "a", "--out", "b"], ["canvas", "read", "cid", "--after", "x"], ["canvas", "read", "cid", "--after", "-1"], ["canvas", "read", "cid", "--limit", "0"],
+                     ["canvas", "read", "cid", "--out", "/tmp/x"], ["canvas", "status", "cid", "--out", "/tmp/x"], ["canvas", "export", "cid", "--after", "1"]] {
+            XCTAssertThrowsError(try CLIArguments.parse(args), "\(args)")
+        }
+        XCTAssertTrue(CanvasArguments.help.contains("export ID --out DIR")); XCTAssertTrue(CanvasArguments.help.contains("--after SEQ"))
+    }
     func testLineReaderRejectsIncompleteMalformedOversizedAndPreservesUnicode() throws {
         func reader(_ text:String)->CanvasLineReader { var data=Data(text.utf8);return CanvasLineReader{let chunk=Data(data.prefix(4096));data.removeFirst(chunk.count);return chunk} }
         XCTAssertThrowsError(try reader("{}").next())
@@ -144,7 +157,10 @@ private extension XCTestExpectation {
         func poll() { if condition() { fulfill() } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.005, execute: poll) } }
         DispatchQueue.main.async(execute: poll); return self
     }
+}
 
+// The Task 10 tests below were declared inside `extension XCTestExpectation` (the brace above was missing), so XCTest never discovered them.
+extension CanvasCLITests {
     // MARK: Task 10: comps
     func testParserTakesIntakeOwnedCreateExportCheckpointAndSnapshot() throws {
         let intake = UUID()
@@ -164,8 +180,10 @@ private extension XCTestExpectation {
     func testIntakeCreateSendsTheIntakeAndNeverATab() throws {
         let intake = UUID(), t = FakeTransport(); var failure: Int32?
         let invocation = try CLIArguments.parse(["canvas", "create", "--intake", intake.uuidString, "--visual", "pairing"])
-        CLIRunner(invocation: invocation, transport: t, context: CLIContext(selfID: UUID(), cwd: "/w", json: true, isTTY: false), out: { _ in }, err: { _ in }, finish: { failure = $0 }, schedule: { _, _ in }).run()
-        t.ready()
+        // These two never ran (see the extension note above). The request is sent once the fleet snapshot arrives, and the runner must outlive `run()`.
+        let runner = CLIRunner(invocation: invocation, transport: t, context: CLIContext(selfID: UUID(), cwd: "/w", json: true, isTTY: false), out: { _ in }, err: { _ in }, finish: { failure = $0 }, schedule: { _, _ in })
+        runner.run()
+        t.ready(); t.push(.snapshot(seq: 1, fleet: FleetSnapshot(projects: []), reason: .initial)); withExtendedLifetime(runner) {}
         guard case .req(_, .canvas(let wire)) = t.sent.last else { return XCTFail("\(t.sent)") }
         XCTAssertEqual(wire.operation, "create"); XCTAssertEqual(wire.intake, intake); XCTAssertEqual(wire.visual, "pairing"); XCTAssertNil(wire.session, "the intake is the owner, not the caller's tab")
         XCTAssertNil(failure)
@@ -173,8 +191,9 @@ private extension XCTestExpectation {
     func testARelativeOutBecomesAbsoluteAgainstTheCallersFolder() throws {
         let t = FakeTransport()
         let invocation = try CLIArguments.parse(["canvas", "snapshot", "cid", "cp", "--out", "shots/a"])
-        CLIRunner(invocation: invocation, transport: t, context: CLIContext(selfID: nil, cwd: "/Users/me/work", json: true, isTTY: false), out: { _ in }, err: { _ in }, finish: { _ in }, schedule: { _, _ in }).run()
-        t.ready()
+        let runner = CLIRunner(invocation: invocation, transport: t, context: CLIContext(selfID: nil, cwd: "/Users/me/work", json: true, isTTY: false), out: { _ in }, err: { _ in }, finish: { _ in }, schedule: { _, _ in })
+        runner.run()
+        t.ready(); t.push(.snapshot(seq: 1, fleet: FleetSnapshot(projects: []), reason: .initial)); withExtendedLifetime(runner) {}
         guard case .req(_, .canvas(let wire)) = t.sent.last else { return XCTFail("\(t.sent)") }
         XCTAssertEqual(wire.out, "/Users/me/work/shots/a"); XCTAssertEqual(wire.checkpointId, "cp"); XCTAssertNil(wire.screens)
     }

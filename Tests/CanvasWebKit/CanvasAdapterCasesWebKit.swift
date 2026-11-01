@@ -33,6 +33,8 @@ struct ConsentToAnything: CanvasAdapterConsentStoring {
     var viewEvents: [Bool] = []
     var runtime: CanvasWebView { coordinator.runtime as! CanvasWebView }
     var seq = 0
+    /// Called with each new runtime before it boots, so a harness can wrap its bridge handler (hold a recovery read, time calls).
+    var runtimeHook: ((CanvasWebView) -> Void)?
     static func make(store: CanvasAdapterConsentStoring, prompter: CanvasAdapterPrompting?, timeout: TimeInterval = 300, base existing: URL? = nil) async throws -> AdapterWorld {
         let base = existing ?? FileManager.default.temporaryDirectory.appendingPathComponent("canvas-adapter-cases-" + UUID().uuidString)
         let projectDir = base.appendingPathComponent("project")
@@ -54,6 +56,7 @@ struct ConsentToAnything: CanvasAdapterConsentStoring {
             host.onViewChanged = { [weak runtime] view in runtime?.attachAdapter(view); world.viewEvents.append(view != nil) }
             runtime.bridge.adapterHost = host; runtime.onStop = { [weak host] in host?.dispose() }
             world.gate = gate; world.host = host
+            world.runtimeHook?(runtime)
             return runtime
         }
         world.coordinator.start(); await world.coordinator.waitForBoot()

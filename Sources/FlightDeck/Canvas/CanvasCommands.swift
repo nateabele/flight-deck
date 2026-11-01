@@ -13,7 +13,7 @@ enum CanvasCommands {
         }
         let writes = ["export-checkpoint", "snapshot"].contains(request.operation)
         if request.operation == "create" {
-            guard request.canvasId == nil, request.json == nil, request.checkpointId == nil, request.out == nil, request.screens == nil, request.viewports == nil,
+            guard request.canvasId == nil, request.json == nil, request.checkpointId == nil, request.out == nil, request.screens == nil, request.viewports == nil, request.after == nil, request.limit == nil,
                   (request.intake == nil) == (request.visual == nil), request.intake == nil || request.session == nil,
                   request.visual.map({ isSafeID($0) }) ?? true else { throw CanvasStorageError.invalid("create fields") }
         } else {
@@ -24,8 +24,15 @@ enum CanvasCommands {
                   (request.screens ?? []).count <= 32, (request.viewports ?? []).count <= 16, (request.screens ?? []).allSatisfy(isSafeID), (request.viewports ?? []).allSatisfy(isSafeID),
                   request.operation == "snapshot" || (request.screens == nil && request.viewports == nil) else { throw CanvasControlError(code: "canvas_request", message: "\(request.operation) needs a checkpoint ID and an --out folder (snapshot also takes screens and viewports).") }
         } else {
-            guard request.checkpointId == nil, request.out == nil, request.screens == nil, request.viewports == nil else { throw CanvasStorageError.invalid("unexpected export fields") }
+            // `export` alone may name a folder for the archive (`--out`); nothing else here takes one.
+            let archiveOut = request.operation == "export" ? request.out : nil
+            guard request.checkpointId == nil, request.out == nil || archiveOut != nil, request.screens == nil, request.viewports == nil else { throw CanvasStorageError.invalid("unexpected export fields") }
+            if let out = archiveOut { guard !out.isEmpty, out.utf8.count <= 1024 else { throw CanvasControlError(code: "canvas_request", message: "export --out needs a folder path of at most 1024 bytes.") } }
         }
+        // `read` pages the journal: where to start and how many events at most.
+        if request.operation == "read" {
+            guard (request.after ?? 0) >= 0, (1...CanvasStorage.recoveryPageEvents).contains(request.limit ?? 1) else { throw CanvasControlError(code: "canvas_request", message: "read --after is a sequence number (0 or more) and --limit is 1 to \(CanvasStorage.recoveryPageEvents).") }
+        } else { guard request.after == nil, request.limit == nil else { throw CanvasStorageError.invalid("paging fields on a non-read operation") } }
         if request.operation == "apply" {
             guard let json = request.json, json.utf8.count <= 1024 * 1024 else {
                 throw CanvasControlError(code: "input_limit", message: "Canvas apply requires one complete command of at most 1 MiB.")

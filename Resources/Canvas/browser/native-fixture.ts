@@ -11,6 +11,8 @@ w.webkit = { messageHandlers: { canvas: { async postMessage(json: string) {
   const m = JSON.parse(json); let result: unknown;
   try {
     if (m.method === 'load') result = await host.load(m.canvasId, m.lease);
+    else if (m.method === 'events') result = { events: await host.readEvents(m.canvasId, m.payload.after, m.payload.limit) };
+    else if (m.method === 'recoveryProgress') result = m.payload;
     else if (m.method === 'append') result = await host.append(m.payload);
     else if (m.method === 'putBlob') result = await host.putBlob(m.canvasId, decodeBytes(m.payload));
     else if (m.method === 'getBlob') result = { encoding: 'base64', data: encodeBytes(await host.getBlob(m.canvasId, m.payload)) };

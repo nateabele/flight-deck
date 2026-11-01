@@ -34,6 +34,14 @@ final class CanvasBlobStore {
         guard fsync(fd) == 0, renameat(directory, temporary, directory, hash) == 0, fsync(directory) == 0 else { throw CanvasStorageError.invalid("blob sync") }
         return hash
     }
+    /// A blob's size without reading it (a regular file named by its hash, inside the pinned root).
+    func size(of hash: String) throws -> Int {
+        guard Self.validHash(hash) else { throw CanvasStorageError.invalid("blob hash/path") }
+        let fd = openat(directory, hash, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw CanvasStorageError.missingBlob }; defer { close(fd) }
+        var info = stat(); guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { throw CanvasStorageError.invalid("blob type/size") }
+        return Int(info.st_size)
+    }
     func get(_ hash: String) throws -> Data {
         guard Self.validHash(hash) else { throw CanvasStorageError.invalid("blob hash/path") }
         let fd = openat(directory, hash, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)

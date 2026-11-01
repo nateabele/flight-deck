@@ -34,7 +34,7 @@ test('retry retains original acknowledgment after comment, mutation and snapshot
     await assert.rejects(reopened.submit({ ...a, eventId: 'new-stale' }));
     await assert.rejects(reopened.submit({ ...a, operations: [{ op: 'setProps', nodeId: 'sidebar', set: { width: 2 }, unset: [] }] }));
     const full = { ...host.bundle, snapshot: null };
-    const fromFull = await CanvasEngine.open({ ...host, load: async () => full, append: host.append.bind(host), putBlob: host.putBlob.bind(host), getBlob: host.getBlob.bind(host), deliveryStatus: host.deliveryStatus.bind(host) }, 'canvas-a', options(host));
+    const fromFull = await CanvasEngine.open({ ...host, load: async () => full, readEvents: host.readEvents.bind(host), append: host.append.bind(host), putBlob: host.putBlob.bind(host), getBlob: host.getBlob.bind(host), deliveryStatus: host.deliveryStatus.bind(host) }, 'canvas-a', options(host));
     assert.deepEqual(fromFull.state, reopened.state);
 });
 test('ack loss retries original sequence and never exposes candidate early', async () => {
@@ -112,13 +112,18 @@ test('normal acknowledgment publishes candidate without loading history again', 
     assert.equal(reads, initialReads);
     assert.equal(engine.state.nodes.sidebar.props.width, 255);
 });
-test('snapshot write failure cannot append or publish a candidate', async () => {
+test('a snapshot that cannot be written degrades to no snapshot: the command still commits, and the skip is recorded', async () => {
     const host = new MemoryCanvasHost();
     host.seed(pageFixture());
     const engine = await CanvasEngine.open(host, 'canvas-a', { ...options(host), snapshotEvery: 1 });
-    const before = engine.state;
+    const before = engine.state, putBlob = host.putBlob.bind(host);
     host.putBlob = async () => { throw new Error('blob-disk-full'); };
-    await assert.rejects(engine.submit(setPropsCommand(before, 'sidebar', { width: 260 })), /blob-disk-full/);
-    assert.deepEqual(engine.state, before);
-    assert.equal(host.requests.size, 0);
+    const ack = await engine.submit(setPropsCommand(before, 'sidebar', { width: 260 }));
+    assert.equal(ack.firstSeq, 1);
+    assert.equal(engine.state.nodes.sidebar.props.width, 260);
+    assert.equal(host.requests.size, 1);
+    assert.equal(host.bundle.snapshot?.throughSeq, 0, 'no snapshot was recorded for the command');
+    assert.deepEqual(engine.snapshotStatus, { seq: 1, reason: 'blob-disk-full' });
+    host.putBlob = putBlob;
+    assert.deepEqual((await CanvasEngine.open(host, 'canvas-a', options(host))).state, engine.state, 'recovery replays the journal without that snapshot');
 });

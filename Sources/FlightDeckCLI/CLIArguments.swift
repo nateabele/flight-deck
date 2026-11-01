@@ -477,6 +477,8 @@ public enum CLIArguments {
         "--pool", "--repo", "--from",
         // Cloud machines (InfraArguments).
         "--orphan",
+        // Canvas (CanvasArguments): a value flag the partition does not know leaves its value behind as an operand, and `require(after:)` refuses it.
+        "--out", "--screen", "--viewport", "--intake", "--visual",
     ]
 
     /// One verb's tokens, split up front into two streams: operands (session, text, …) and

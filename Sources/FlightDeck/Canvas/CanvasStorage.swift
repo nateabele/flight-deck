@@ -3,7 +3,7 @@ import SQLite3
 
 // Native storage never decodes a document. A per-canvas lock covers authorization, lease
 // replacement and COMMIT, so a revoked callback cannot finish an in-flight append.
-final class CanvasStorage {
+final class CanvasStorage: @unchecked Sendable {
     private let lock = NSRecursiveLock()
     private var database: OpaquePointer?
     private let blobs: CanvasBlobStore
@@ -117,15 +117,28 @@ final class CanvasStorage {
         } catch { try? execute("ROLLBACK"); throw error }
     } }
     // Loading is a read permission, independent of opt-in/write readiness or a live engine.
-    func load(canvasId: String, fullReplay: Bool = false) throws -> CanvasRecoveryBundle { try synchronized {
+    // `header` answers the head sequence and latest snapshot reference only; the engine then reads the journal in bounded pages.
+    func load(canvasId: String, fullReplay: Bool = false, header: Bool = false) throws -> CanvasRecoveryBundle { try synchronized {
         try checkRead(canvasId); try execute("BEGIN")
         do {
             let seq = try lastSequence()
             var snapshot: (throughSeq: Int64, ref: CanvasSnapshotRef)?
             if !fullReplay, let row = try query("SELECT seq,ref FROM snapshots ORDER BY seq DESC LIMIT 1").first { snapshot = (row[0].integer!, try JSONDecoder().decode(CanvasSnapshotRef.self, from: row[1].bytes!)); _ = try blobs.get(snapshot!.ref.hash) }
-            let events = try query("SELECT seq,body FROM events WHERE seq>? ORDER BY seq", [.integer(snapshot?.throughSeq ?? 0)]).map { CanvasStoredEvent(seq: $0[0].integer!, body: $0[1].bytes!) }
+            let events = header ? [] : try query("SELECT seq,body FROM events WHERE seq>? ORDER BY seq", [.integer(snapshot?.throughSeq ?? 0)]).map { CanvasStoredEvent(seq: $0[0].integer!, body: $0[1].bytes!) }
             try execute("COMMIT"); return CanvasRecoveryBundle(lastSeq:seq,snapshot:snapshot,events:events)
         } catch { try? execute("ROLLBACK"); throw error }
+    } }
+    /// One recovery page: committed events after `after`, at most `limit` of them and (past the first) at most `maxBytes` of bodies.
+    /// Sizes are read before bodies, so a page never materializes more than it returns.
+    static let recoveryPageEvents = 128, recoveryPageBytes = 4 * 1024 * 1024
+    func events(canvasId: String, after: Int64, limit: Int, maxBytes: Int = CanvasStorage.recoveryPageBytes) throws -> [CanvasStoredEvent] { try synchronized {
+        try checkRead(canvasId)
+        guard after >= 0, (1...Self.recoveryPageEvents).contains(limit), maxBytes > 0 else { throw CanvasStorageError.invalid("event page") }
+        let sizes = try query("SELECT seq,length(body) FROM events WHERE seq>? ORDER BY seq LIMIT ?", [.integer(after), .integer(Int64(limit))])
+        var total: Int64 = 0, last: Int64?
+        for row in sizes { let size = row[1].integer!; if last != nil, total + size > Int64(maxBytes) { break }; total += size; last = row[0].integer! }
+        guard let last else { return [] }
+        return try query("SELECT seq,body FROM events WHERE seq>? AND seq<=? ORDER BY seq", [.integer(after), .integer(last)]).map { CanvasStoredEvent(seq: $0[0].integer!, body: $0[1].bytes!) }
     } }
     func deliveryStatus(_ messageId: String, canvasId: String) throws -> String { try synchronized {
         try checkRead(canvasId); guard let status = try query("SELECT status FROM receipts WHERE id=?", [.text(messageId)]).first?.first?.text else { throw CanvasStorageError.invalid("receipt") }; return status
@@ -162,6 +175,68 @@ final class CanvasStorage {
             tables.append(("blobs",.object(content))); try execute("COMMIT"); return CanvasJSON.object(tables).data
         } catch { try? execute("ROLLBACK"); throw error }
     } }
+    /// The JSON bytes an inline archive would need, from row and blob sizes alone (no blob is read): what `export` would build, as a bound.
+    func archiveEstimate(canvasId: String) throws -> Int { try synchronized {
+        try checkRead(canvasId)
+        var total = 0
+        for (table, columns) in [("events", "length(body)+length(eventId)"), ("requests", "length(id)+length(hash)+length(command)"), ("snapshots", "length(ref)"), ("outbox", "length(id)+length(descriptor)")] {
+            total += Int(try query("SELECT COALESCE(SUM(\(columns)),0) FROM \(table)")[0][0].integer ?? 0) * 4 / 3 + 64
+        }
+        for row in try query("SELECT hash FROM refs") { total += (try blobs.size(of: row[0].text!)) * 4 / 3 + 100 }
+        return total
+    } }
+    /// Streams the archive `export` builds, byte for byte (same tables, order and JSON; rows in insertion order) to `write`, as a consistent prefix of the journal,
+    /// without holding the storage lock across blob reads or the sink: rows are read in pages, each under the lock, up to the head sequence taken
+    /// first (the journal is append-only, so a later page of the same prefix is the same bytes); references are those present at the end, a superset
+    /// of the prefix's, and blobs are immutable and content-addressed, so they are read outside the lock. Memory is one page or one blob at a time.
+    @discardableResult
+    func exportArchive(canvasId: String, write: (Data) throws -> Void) throws -> (lastSeq: Int64, events: Int, blobs: Int) {
+        let head: Int64 = try synchronized { try checkRead(canvasId); return try lastSequence() }
+        func page<T>(_ work: () throws -> T) throws -> T { try synchronized { try checkRead(canvasId); return try work() } }
+        func cell(_ v: Value) -> CanvasJSON { switch v { case .integer(let i): return .number(Double(i)); case .text(let s): return .string(s); case .blob(let b): return .string(b.base64EncodedString()) } }
+        func row(_ values: [Value]) -> String { CanvasJSON.array(values.map(cell)).json }
+        func emit(_ text: String) throws { try write(Data(text.utf8)) }
+        let pageSize = 64
+        try emit(#"{"storageVersion":"# + CanvasJSON.number(2).json)
+        try emit(#","identity":["# + (try page { try query("SELECT * FROM identity").map(row).joined(separator: ",") }) + "]")
+        var eventCount = 0
+        // Keyed tables are paged by their integer keys; the others are small.
+        func paged(_ name: String, key: String, select: String, upTo: Int64? = nil) throws {
+            try emit(",\"\(name)\":[")
+            var after: Int64 = 0, first = true
+            while true {
+                let rows = try page { try query("SELECT \(select) FROM \(name) WHERE \(key)>? \(upTo.map { "AND \(key)<=\($0)" } ?? "") ORDER BY \(key) LIMIT \(pageSize)", [.integer(after)]) }
+                guard let last = rows.last else { break }
+                for r in rows { try emit((first ? "" : ",") + row(r)); first = false }
+                after = last[0].integer!
+                if name == "events" { eventCount += rows.count }
+            }
+            try emit("]")
+        }
+        try paged("events", key: "seq", select: "*", upTo: head)
+        // requests are keyed by text, so page them by their first sequence, which is unique per request.
+        try emit(#","requests":["#)
+        var after: Int64 = 0, first = true
+        while true {
+            let rows = try page { try query("SELECT id,hash,firstSeq,lastSeq,command FROM requests WHERE firstSeq>? AND lastSeq<=? ORDER BY firstSeq LIMIT \(pageSize)", [.integer(after), .integer(head)]) }
+            guard let last = rows.last else { break }
+            for r in rows { try emit((first ? "" : ",") + row(r)); first = false }
+            after = last[2].integer!
+        }
+        try emit("]")
+        try paged("snapshots", key: "seq", select: "*", upTo: head)
+        let refs = try page { try query("SELECT hash FROM refs ORDER BY rowid") }
+        try emit(#","refs":["# + refs.map(row).joined(separator: ",") + "]")
+        try emit(#","outbox":["# + (try page { try query("SELECT * FROM outbox WHERE seq<=? ORDER BY rowid", [.integer(head)]).map(row).joined(separator: ",") }) + "]")
+        try emit(#","receipts":["# + (try page { try query("SELECT * FROM receipts WHERE id IN (SELECT id FROM outbox WHERE seq<=?) ORDER BY rowid", [.integer(head)]).map(row).joined(separator: ",") }) + "]")
+        try emit(#","blobs":{"#)
+        for (index, r) in refs.enumerated() {
+            let hash = r[0].text!, bytes = try blobs.get(hash)
+            try emit((index == 0 ? "" : ",") + CanvasJSON.string(hash).json + ":" + CanvasJSON.string(bytes.base64EncodedString()).json)
+        }
+        try emit("}}")
+        return (head, eventCount, refs.count)
+    }
     private func lastSequence() throws -> Int64 { try query("SELECT COALESCE(MAX(seq),0) FROM events")[0][0].integer! }
     private enum Value {
         case integer(Int64), text(String), blob(Data)

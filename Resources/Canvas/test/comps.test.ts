@@ -114,7 +114,7 @@ test('a context that names a checkpoint of another revision is refused', async (
 test('legacy HTML import creates a labeled new branch and one ManagedHTML node, with no checkpoint or restore ancestry', async () => {
   const { engine } = await openComp();
   const mainHead = engine.head, before = engine.lastSeq;
-  const result = await importLegacyHtml({ submit: command => engine.submit(command), head: () => engine.head, committed: id => engine.committedEvent(id) },
+  const result = await importLegacyHtml({ submit: command => engine.submit(command), head: () => engine.head, committed: id => engine.committedEvent(id), committedWithPrefix: prefix => engine.committedEventsWithPrefix(prefix) },
     { importId: 'visual-1', html: '<h1>Old screen</h1>', title: 'Old screen', actorId: 'legacy-import' }) as { branchId: string; nodeId: string; duplicate: boolean };
   assert.equal(result.branchId, 'legacy-visual-1'); assert.equal(result.duplicate, false);
   assert.equal(engine.head.branchId, 'legacy-visual-1');
@@ -131,7 +131,7 @@ test('legacy HTML import creates a labeled new branch and one ManagedHTML node, 
 
 test('legacy HTML import is idempotent on its import id, also after a restart between its two steps', async () => {
   const { host, engine, initial } = await openComp();
-  const io = (e: CanvasEngine) => ({ submit: (command: never) => e.submit(command), head: () => e.head, committed: (id: string) => e.committedEvent(id) });
+  const io = (e: CanvasEngine) => ({ submit: (command: never) => e.submit(command), head: () => e.head, committed: (id: string) => e.committedEvent(id), committedWithPrefix: (prefix: string) => e.committedEventsWithPrefix(prefix) });
   const input = { importId: 'v', html: '<p>x</p>', actorId: 'legacy-import' };
   await importLegacyHtml(io(engine), input);
   const seq = engine.lastSeq;
@@ -152,7 +152,7 @@ test('legacy HTML import is idempotent on its import id, also after a restart be
 
 test('legacy HTML import refuses unsafe import ids and oversized markup before committing anything', async () => {
   const { engine } = await openComp();
-  const io = { submit: (command: never) => engine.submit(command), head: () => engine.head, committed: (id: string) => engine.committedEvent(id) };
+  const io = { submit: (command: never) => engine.submit(command), head: () => engine.head, committed: (id: string) => engine.committedEvent(id), committedWithPrefix: (prefix: string) => engine.committedEventsWithPrefix(prefix) };
   for (const importId of ['', '../x', 'a b', 'x'.repeat(65)]) await assert.rejects(importLegacyHtml(io, { importId, html: '<p/>', actorId: 'a' }));
   await assert.rejects(importLegacyHtml(io, { importId: 'big', html: 'x'.repeat(300 * 1024), actorId: 'a' }));
   assert.equal(engine.lastSeq, 0);

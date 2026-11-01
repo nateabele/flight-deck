@@ -14,8 +14,8 @@ flightdeck canvas apply CANVAS_ID '{"kind":"feedback.list"}'
 ```
 
 These semantic queries require the enabled, ready engine and the usual apply permissions.
-When it is unavailable or disabled, `canvas read` returns the full stored journal and
-`canvas export` retains its bytes. Look for `annotation.changed` and `feedback.sent` records
+When it is unavailable or disabled, `canvas read` pages the stored journal (`--after`) and
+`canvas export --out DIR` writes its bytes to a file. Look for `annotation.changed` and `feedback.sent` records
 in bounded portions of the saved output. The latter's `originalIntent.context` is the frozen
 send context, not a request to fetch the latest comments later.
 

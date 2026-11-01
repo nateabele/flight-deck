@@ -2,6 +2,7 @@ import type { CanvasHost, AppendRequest, RecoveryBundle, DocumentState, EngineLe
 import { appendRequestSchema, ENGINE_VERSION } from '../../src/engine/protocol.ts';
 import { hashJson } from '../../src/engine/hash.ts';
 import { hashBytes } from '../../src/host/storage.ts';
+import { encodeSnapshot } from '../../src/engine/recovery.ts';
 export class MemoryCanvasHost implements CanvasHost {
     lease = { instanceId: 'engine-a', generation: '1' };
     enabled = true;
@@ -16,11 +17,16 @@ export class MemoryCanvasHost implements CanvasHost {
     receipts = new Map<string, 'queued' | 'attempting' | 'delivered' | 'acknowledged' | 'failed' | 'uncertain'>();
     private failure: string | null = null;
     loseAck = false;
-    seed(state: DocumentState) { const bytes = new TextEncoder().encode(JSON.stringify({ schemaVersion: 1, engineVersion: ENGINE_VERSION, canvasId: 'canvas-a', sessionId: 'session-a', throughSeq: 0, state, stateHash: hashJson(state), initialHash: hashJson(state), requests: [], events: [] })); const hash = hashBytes(bytes); this.blobs.set(hash, bytes); this.bundle.snapshot = { throughSeq: 0, ref: { hash, engineVersion: ENGINE_VERSION, schemaVersion: 1 } }; }
+    seed(state: DocumentState) { const bytes = encodeSnapshot({ canvasId: 'canvas-a', sessionId: 'session-a' }, 0, state, hashJson(state), hashJson(state), hashJson(state)); const hash = hashBytes(bytes); this.blobs.set(hash, bytes); this.bundle.snapshot = { throughSeq: 0, ref: { hash, engineVersion: ENGINE_VERSION, schemaVersion: 1 } }; }
     failNextAppend(reason: string) { this.failure = reason; }
     private auth(id: string, lease = this.lease) { if (!this.enabled || id !== 'canvas-a' || lease.instanceId !== this.lease.instanceId || lease.generation !== this.lease.generation)
         throw new Error('authority'); }
-    async load(id: string, lease: EngineLease) { this.auth(id, lease); const b = structuredClone(this.bundle); b.events = b.events.filter(e => e.seq > (b.snapshot?.throughSeq ?? 0)); return b; }
+    // Like native storage, the header only: the journal is read in pages.
+    async load(id: string, lease: EngineLease) { this.auth(id, lease); return { lastSeq: this.bundle.lastSeq, snapshot: structuredClone(this.bundle.snapshot), events: [] }; }
+    pageRequests: number[] = [];
+    progressCalls: number[] = [];
+    async readEvents(id: string, after: number, limit: number) { this.auth(id); this.pageRequests.push(after); return structuredClone(this.bundle.events.filter(e => e.seq > after).slice(0, limit)); }
+    async progress(id: string, seq: number) { this.auth(id); this.progressCalls.push(seq); }
     async append(input: AppendRequest) { const r = appendRequestSchema.parse(input); this.auth(r.canvasId, r.lease); if (hashJson(r.command) !== r.requestHash)
         throw new Error('hash'); const old = this.requests.get(r.requestId); if (old) {
         if (old.hash !== r.requestHash)

@@ -17,7 +17,8 @@ import { ENGINE_VERSION } from '../src/engine/protocol.ts';
 import type { DocumentState, PreviewNode, Command, CheckpointCommand } from '../src/engine/protocol.ts';
 import { hashJson } from '../src/engine/hash.ts';
 import { hashBytes } from '../src/host/storage.ts';
-import { pendingEventSchema, eventEnvelopeSchema } from '../src/engine/events.ts';
+import { encodeSnapshot } from '../src/engine/recovery.ts';
+import { pendingEventSchema, eventEnvelopeSchema, chainDigest } from '../src/engine/events.ts';
 import type { EventEnvelope } from '../src/engine/events.ts';
 import { originalCommand } from '../src/engine/recovery.ts';
 import { captureCheckpoint } from '../src/engine/checkpoints.ts';
@@ -59,7 +60,7 @@ export async function writeCorpus(shape: Shape = CORPUS, snapshotEvery = 100, sn
   const identity = { canvasId: CANVAS, sessionId: SESSION };
   const common = (s: DocumentState) => ({ schemaVersion: 1, ...identity, documentId: s.documentId, branchId: s.branchId, baseRevision: s.revision, revision: s.revision });
   const events: EventEnvelope[] = [], requests: Written['requests'] = [], snapshotSeqs: number[] = [];
-  let state = initial;
+  let state = initial, digest = hashJson(initial);
   const started = performance.now();
   const wantSnapshot = snapshotAt ?? (seq => seq % snapshotEvery === 0);
   for (let n = 1; n <= shape.events; n++) {
@@ -78,11 +79,11 @@ export async function writeCorpus(shape: Shape = CORPUS, snapshotEvery = 100, sn
     const committed = eventEnvelopeSchema.parse({ ...event, seq: n }) as EventEnvelope;
     const ack = { firstSeq: n, lastSeq: n, duplicate: false as const };
     const record = { requestId: committed.eventId, requestHash: hashJson(originalCommand(committed)), ack };
-    events.push(committed); requests.push(record);
+    events.push(committed); requests.push(record); digest = chainDigest(digest, committed);
     host.bundle.events.push({ seq: n, body: JSON.parse(JSON.stringify(event)) }); host.bundle.lastSeq = n;
     host.requests.set(record.requestId, { hash: record.requestHash, ack });
     if (wantSnapshot(n)) {
-      const bytes = new TextEncoder().encode(JSON.stringify({ schemaVersion: 1, engineVersion: ENGINE_VERSION, canvasId: CANVAS, sessionId: SESSION, throughSeq: n, state, stateHash: hashJson(state), initialHash: hashJson(initial), requests, events }));
+      const bytes = encodeSnapshot(identity, n, state, hashJson(state), hashJson(initial), digest);
       const hash = hashBytes(bytes); host.blobs.set(hash, bytes);
       host.bundle.snapshot = { throughSeq: n, ref: { hash, engineVersion: ENGINE_VERSION, schemaVersion: 1 } }; snapshotSeqs.push(n);
     }
@@ -99,8 +100,8 @@ export async function engineCorpus(shape: Shape, snapshotEvery: number) {
   return { host, engine, options, initial };
 }
 export const percentile = (xs: number[], p: number) => { const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)]; };
-/** A recovery bundle that replays everything from genesis (no snapshot), and one that starts at the latest snapshot. */
+/** A recovery bundle that carries the whole journal (genesis snapshot), and the header native storage gives: latest snapshot reference, journal paged by the host. */
 export function bundles(w: Written) {
   const events = w.host.bundle.events, snap = w.host.bundle.snapshot!;
-  return { full: { lastSeq: w.host.bundle.lastSeq, snapshot: w.genesis, events }, snapshotTail: { lastSeq: w.host.bundle.lastSeq, snapshot: snap, events: events.filter(e => e.seq > snap.throughSeq) } };
+  return { full: { lastSeq: w.host.bundle.lastSeq, snapshot: w.genesis, events }, snapshotTail: { lastSeq: w.host.bundle.lastSeq, snapshot: snap, events: [] as typeof events } };
 }

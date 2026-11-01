@@ -13,6 +13,8 @@ import WebKit
     var canMutate: () -> Bool
     var deliveryIntent: ((CanvasDeliveryDescriptor) async throws -> CanvasDeliveryGrant)?
     var didAppend: ((CanvasAppendRequest) -> Void)?
+    /// Any authorized call from the shell. Recovery is judged by progress, so the web view's stall timer is re-armed here.
+    var onActivity: (() -> Void)?
     var readBundledResource: (String) throws -> Data = { _ in throw CanvasStorageError.authority }
     /// Read-only project files for TS discovery. Set only for a live engine of an enabled canvas.
     var projectAccess: CanvasProjectAccess?
@@ -116,11 +118,21 @@ import WebKit
     func request(_ json: String) throws -> String {
         let v = try validatedRequest(json)
         let method = v["method"]!.text!, payload = v["payload"]!
+        onActivity?()
         let result: CanvasJSON
         switch method {
         case "load":
             try didLoad()
-            return String(decoding: try storage.load(canvasId: binding.canvasId).wireData(), as: UTF8.self)
+            // The shell asks for the header only and pages the journal itself; a bare load keeps the whole-bundle reply.
+            return String(decoding: try storage.load(canvasId: binding.canvasId, header: payload["header"] != nil).wireData(), as: UTF8.self)
+        case "events":
+            // A bounded recovery page. The authority check above and below is the cancellation point between batches.
+            guard let after = payload["after"]?.integer, let limit = payload["limit"]?.integer else { throw CanvasStorageError.invalid("event page") }
+            let page = try storage.events(canvasId: binding.canvasId, after: after, limit: Int(limit))
+            result = .object([("events", .array(try page.map { .object([("seq", .number(Double($0.seq))), ("body", try CanvasJSON.parse($0.body))]) }))])
+        case "recoveryProgress":
+            guard let seq = payload.integer, seq >= 0 else { throw CanvasStorageError.invalid("progress") }
+            result = .number(Double(seq))
         case "append":
             guard canMutate() else { throw CanvasControlError.notReady }
             let append = try CanvasAppendRequest(data: payload.data)

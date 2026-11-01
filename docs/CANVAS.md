@@ -10,11 +10,20 @@ Inside a Flight Deck tab:
 flightdeck canvas create
 flightdeck canvas status CANVAS_ID
 flightdeck canvas open CANVAS_ID
-flightdeck canvas read CANVAS_ID
+flightdeck canvas read CANVAS_ID [--after SEQ] [--limit N]
 flightdeck canvas apply CANVAS_ID '{"eventId":"edit-1","actorId":"producer","scopeId":"root","branchId":"main","baseRevision":"REVISION_FROM_STATUS","transactionId":"tx-1","operations":[{"op":"insert","parentId":"root","beforeId":null,"node":{"id":"title","type":"text","props":{"text":"Hello $&"},"children":[]}}]}'
 flightdeck canvas stream CANVAS_ID < commands.ndjson
-flightdeck canvas export CANVAS_ID > canvas-export.json
+flightdeck canvas export CANVAS_ID --out DIR          # DIR/canvas-CANVAS_ID.archive.json, however large
+flightdeck canvas export CANVAS_ID > canvas-export.json   # only while the archive is small enough for one reply
 ```
+
+`read` and `export` work with Canvas disabled and never start an engine. Both stay inside the local control transport's one-line bound (4 MiB per message, `FleetLineFramer`), which
+this change did not raise: `read` returns the journal one bounded page at a time (at most 128 events and about 1.5 MB of event bodies; `page.nextAfter` is the `--after` of the next
+page, null at the end), and `export` returns the archive inline only up to about 2 MiB, otherwise refusing `export_too_large` and pointing at `--out`. `--out DIR` writes the same archive
+(`storageVersion` 2: journal, request index, snapshot references, every referenced blob, outbox and receipts) to `DIR/canvas-ID.archive.json`: `DIR` must be absolute, is created if absent,
+is never a followed link, and must be empty or hold only an earlier archive of this canvas; the bytes go to a temporary file in `DIR` and replace the final name only when complete. The
+archive is a consistent prefix up to the head sequence at its start, written off the main actor in pages, so a large canvas does not stall the app. Because it writes to disk, it needs
+more than a read-only local-control scope.
 
 Outside a tab, `create --session ID` selects the originating live tab. A tab cannot claim
 another origin. Existing local-control scope applies; own-session callers cannot read or
@@ -645,11 +654,12 @@ first figure counts words, digit runs and punctuation; the second is bytes ÷ 4.
   10 files (131,023 bytes); warm discovery read 0 and reused 10.
 - In-process validate-and-commit through an in-memory host: p50 4 to 5 ms and p95 18 to 24 ms over 11 records. That excludes native storage, rendering and any frame.
 
-These are measurements, not a pass. The 40% target at equal quality is not met by one call per
-edit. It is met only when all ten edits share one call: by the bytes ÷ 4 estimate on all three
-workloads, and by the word-count estimate on two of the three (not project-web-dashboard). The quality check is that
-both paths end at the same document (and the legacy patches reproduce its HTML). It does not
-compare rendered appearance or a live model.
+These are measurements, not a pass, and the 40% target at equal quality is **not shown met**. Offline estimates only: one call per edit emits 12.6 to 23.4% fewer tokens by the word-count estimate
+(26 to 33% fewer bytes), and all ten edits in one call emit 36.8 to 45.6% fewer by that estimate (57.1 to 61.7% by the bytes ÷ 4 proxy). Only the bytes ÷ 4 proxy, and the word-count estimate on two of the
+three workloads, cross 40%, and only when the edits are batched. The quality check is that both paths end at the same modeled document (and the legacy patches reproduce its HTML): that is parity of final
+bytes, not equal model reliability or rendered quality. It compares no rendered appearance and no live model, so the **equal-quality 40% target is unmeasured**. Costs that stay visible: the first-use canvas
+guidance is 15,217 bytes (14,775 when measured, plus the paging and `--out` text added since) against 13,383 for the legacy guide, a cold discovery read is 131,023 bytes, and model input, cache use, retries
+and output quality were not measured.
 
 
 Current Task9 assets: `apple-kit-1.3.0` (the catalog gained `ManagedHTML`, and the kit CSS its frame rule),
@@ -728,12 +738,19 @@ a throw leaves the row queued and retries the same `messageID` (five generic fai
 exactly-once only because the receiver drops a repeated `messageID`; the tests use a fixture receiver for that and cannot show P1's does. The frozen feedback context also names `checkpointId` when a checkpoint exists at the subject revision.
 
 **Legacy HTML import.** `{"kind":"html.import","importId":"...","html":"...","title":"..."}` makes a new branch `legacy-<importId>` labeled "Imported legacy HTML: ..." holding one `ManagedHTML` node. It has no source
-checkpoint and no restore or history event, so it claims no ancestry; both steps use event IDs derived from `importId`, so a retry or a restart between them finishes the same import.
+checkpoint and no restore or history event, so it claims no ancestry. Both steps carry event IDs derived from `importId` **and a hash of the complete submitted intent** (import ID, HTML, title, branch, label); the fork,
+the first committed step, also journals the expected revision, so the import ID is durably bound to its intent before anything else commits. An identical retry, or one after a restart between the fork and the insert, finishes
+the same import with its original acknowledgments (`duplicate: true` once complete). The same `importId` with different HTML or title is refused `import_conflict` whether the import completed or stopped between its steps, and
+never touches the existing import's branch. An import made before this binding (event IDs without the hash) is also refused on retry, because its intent cannot be verified: use a new `importId`.
+
+**This is the only import in the first release.** `html.import` brings in legacy markup. There is no command that restores a native archive (the file `export --out` writes) into a canvas: native archive import is deferred, not
+implemented (ruling recorded in the SDD `progress.md` and `FOLLOWUPS.md`; the approved design asks for "a legacy HTML import path and an explicit export path"). The cost: an exported archive keeps every durable byte, but nothing
+supported reads it back, so a lost canvas cannot be restored from one yet. A later importer needs its own design: descriptor authorization, identity remapping, missing-version handling and a semantic roundtrip test.
 
 **Provider and fallback.** `CanvasProvider.canvas(intake:visual:)` returns `.canvas` or `.legacy(reason)` (`rollout_off`, `canvas_disabled`, `app_absent`, `engine_not_ready`, `version_missing`, `refused`) and never
 fails the round. With the app socket absent the CLI exits 69 and says `open Flight Deck to make comps`.
 
-Versions: `apple-kit-1.3.0` and the profiles are unchanged; `canvas-renderer-2.5.5` and `canvas-engine-1+project-1.5.0` (the validation in the shared model changed the renderer bytes; the engine gained static pages,
+Versions as of Task 10: `apple-kit-1.3.0` and the profiles are unchanged; `canvas-renderer-2.5.5` and `canvas-engine-1+project-1.5.0` (the validation in the shared model changed the renderer bytes; the engine gained static pages,
 export, legacy import and the feedback checkpoint ID). Two ledger entries were appended and no earlier one changed.
 
 ### Task 10 fix round
@@ -754,8 +771,10 @@ export, legacy import and the feedback checkpoint ID). Two ledger entries were a
 
 ## Acceptance, recovery and performance (Task 11)
 
-Task 11 added measurements and gates, not behavior: no TypeScript or engine byte changed for it (renderer 2.5.5, engine `project-1.5.0`, kit 1.3.0, ledger 78),
-and Swift gained one test accessor (`CanvasControl.delivery(forTesting:)`). Everything here is a measured number or a test that ran; where a target was missed it says so.
+Task 11 itself added measurements and gates, not behavior: no TypeScript or engine byte changed for it (renderer 2.5.5, engine `project-1.5.0`, kit 1.3.0, ledger 78),
+and Swift gained one test accessor (`CanvasControl.delivery(forTesting:)`). The review that followed found production defects in what these measurements exposed; "Task 11 fix round 1", at the end of this section, changed the engine and records the new
+numbers, and the figures below are the measurements **before** that round. Everything here is a measured number or a test that ran; where a target was missed it says so. Passing suites are not the same thing as acceptance: the executed verification
+suites passed, and acceptance is partial (recovery target missed, live token quality unmeasured, macOS 14 and visible macOS 26 unverified, native archive import deferred).
 
 ```sh
 ./scripts/test-canvas-acceptance.sh                      # typecheck + the Node crash/authority/retention/license/corpus tests
@@ -764,7 +783,9 @@ flightdeck run --on m3 --screen -- ./scripts/test-canvas-webkit.sh              
 flightdeck run --on m3 --screen -- ./scripts/test-canvas-webkit.sh --f2-hunt        # the F2 recovery hunt, 20 samples, one launch
 flightdeck run --on m3 --screen -- ./scripts/test-canvas-webkit.sh --perf --visible # segmented latency, hidden and visible, throughput, recovery times
 flightdeck run --on m3 --screen -- ./scripts/test-canvas-webkit.sh --idle           # a closed canvas and an idle stream, real timers
-FD_TEST_FILTER=CanvasRecoveryFaultTests,CanvasConsentAlertGuiTests,CanvasAttachmentGuiTests ./scripts/test-unit-remote.sh   # native faults and the two GUI gates, on m3
+flightdeck run --on m3 --screen -- ./scripts/test-canvas-webkit.sh --long-boot      # a real recovery that outlasts the old 20 s deadline, then a stalled one (fails by the stall deadline)
+FD_TEST_FILTER=CanvasRecoveryFaultTests,CanvasAttachmentGuiTests,CanvasArchiveTransportTests ./scripts/test-unit-remote.sh   # native faults, the attachment gate and archive/read transport, on m3
+./scripts/test-canvas-gui-ui.sh   # the consent alert (CanvasGuiUITests/testTheRealAlertAsASheetAnsweredByRealClicksAndReturn and ...AsAnApplicationModalAlertAnsweredByRealClicksAndReturn), the canvas window and the adapter pick, on m3
 ```
 
 **Replay corpus** (`Resources/Canvas/acceptance/corpus.ts`). The engine cannot build 10,000 events at 1,000 nodes in a practical time (a commit costs about 73 ms there and every
@@ -773,17 +794,16 @@ byte for byte what the engine commits (journal, snapshot, every blob) at a size 
 it writes, so nothing is trusted. Measured on this Mac (Node 26.11, 128 GB): 1,000 nodes, 10,000 events (9,900 edits and 100 whole-document checkpoints), a snapshot at seq 9,900 and a 100-event tail. The writer took 164 s. **Full replay from genesis took 393.6 s and
 snapshot plus tail 481.6 s** (through `CanvasEngine.open`, which also reloads every checkpoint), and the memory of the process peaked at 7.6 GB. Both end at the same state hash
 (`d6c1e4c1…07cfb`), the same 10,000-entry request index; `hashesEqual` and `requestIndexEqual` are true (`task-11-corpus.json`). **The 2 s target is missed by about 200x.**
-Why, each measured or read from the code: every event costs O(nodes) in validation and tree hashing (about 14 ms per event at 1,000 nodes; a commit is 73 ms p50 and 100 ms p95 there, `task-11-engine-cost.json`); `replay` retains the state of every revision (`states`), which is the 7.6 GB;
+Why, each measured or read from the code (the first three are what fix round 1 below changed; the rest remain): every event costs O(nodes) in validation and tree hashing (about 14 ms per event at 1,000 nodes; a commit is 73 ms p50 and 100 ms p95 there, `task-11-engine-cost.json`); `replay` retains the state of every revision (`states`), which is the 7.6 GB;
 a snapshot carries the whole journal and recovery validates it again, so snapshot plus tail is slower than full replay here, not faster (at 200 events and no tail the same ratio was 1.9x: 2.56 s against 4.93 s); and a checkpoint, restore, annotation or feedback
-commit replays the whole journal to validate its candidate (0.62 s at 50 events, 1.19 s at 100, 1.76 s at 150 and 2.39 s at 200, so about 2 minutes near 10,000). Nothing was changed for this: it is engine bytes, so a versioned ledger change (FOLLOWUPS.md).
+commit replays the whole journal to validate its candidate (0.62 s at 50 events, 1.19 s at 100, 1.76 s at 150 and 2.39 s at 200; by extrapolation of that per-event rate about 2 minutes near 10,000, which was not measured by a completed production submit at that size). Task 11 changed nothing for this; fix round 1 did.
 In real WebKit on the test Mac, a lost web process to a ready engine took 115 ms for an empty canvas (the replacement shell had loaded 18 ms after its navigation started, so the process start and the shell's load are not the cost), 2.8 s for 60 nodes and
 301 events, 4.0 s for 300 nodes and 153 events and 5.0 s for 1,000 nodes and 70 events: the time is replay, and per event it is O(nodes) (9, 26 and 70 ms).
 
 **Crash matrix.** `acceptance/faults.test.ts` (engine, fault-injecting host) and `--faults` in the WebKit harness (real WebKit, real SQLite) run one workload (edit, checkpoint, edit, restore or edit)
 unfaulted and then with a fault at every step, and compare the committed journal bytes, the final state hash and the acknowledgment the original retry receives:
 before the native append (nothing durable, the retry commits with the control's acknowledgment), after commit and before acknowledgment (durable, unpublished, the retry returns the original
-acknowledgment as a duplicate and appends nothing), after publication (a new engine recovers the same hash), during restore (a second loss while the first recovery runs, and recovery interrupted
-at several blob reads and at `load`), and during engine replacement (a command in flight when the lease is replaced, both when it had committed and when it had not). `CanvasRecoveryFaultTests`
+acknowledgment as a duplicate and appends nothing), after publication (a new engine recovers the same hash), during recovery (Node: interrupted at `load` and at several blob reads. WebKit: the replacement is killed while its first journal read is held, unanswered, at the native bridge, so the kill is at a known point of replay, not a race), and during engine replacement (a command in flight when the lease is replaced, both when it had committed and when it had not). `CanvasRecoveryFaultTests`
 adds the native storage side: rollback at COMMIT, a retry across a process restart, a replacement landing between the writes and COMMIT, a stale lease refused for appends and blobs, and two writers
 over one journal committing exactly one of two requests for the same base. The Node matrix is 21 tests (5 steps x 3 faults, recovery interrupted at four depths and at `load`, two replacements, a stale lease, two writers on one lease and a command queued behind a recovery) and the WebKit matrix is 4 steps x 3 faults plus a second loss during recovery and replacement at 0, 2, 6 and 25 ms; every one equals
 its control. The WebKit run also observed, for the replaced engine's in-flight command, both outcomes (committed, so the retry is a duplicate with the original sequence; not committed, so the retry commits it).
@@ -803,8 +823,8 @@ refused `missing-version`; reads, `checkpoint.inspect` and retried commits still
 | Target | Measured | Verdict |
 |---|---|---|
 | Small visible update, p95 < 100 ms, producer to next frame | macOS 15.7.2 test Mac, window 1000 x 720, 40 samples per size: **17 ms** at 60 nodes (max 42), **34 ms** at 300 (max 62), **67 ms** at 1,000 (max 107) | met at p95; one of 40 samples at 1,000 nodes was over 100 ms |
-| Recovery < 2 s excluding compilation | corpus 394 s and 482 s; in WebKit 115 ms empty, 2.8 s (60 nodes, 301 events), 4.0 s (300, 153), 5.0 s (1,000, 70) | **missed** except for empty or small journals (about 220 events of a 60-node document) |
-| >= 40% fewer repeat-edit output tokens at equal quality | not measured with a live model. The offline estimate (below, "Measured costs") is -13% to -33% per call and -37% to -62% batched in one call, with no rendered-quality comparison | **unmeasured**; a live trial needs balanced multi-trial runs of the three registered workloads with raw outputs and an equal-quality renderer comparison, and was not run |
+| Recovery < 2 s excluding compilation | before fix round 1: corpus 394 s and 482 s; in WebKit 115 ms empty, 2.8 s (60 nodes, 301 events), 4.0 s (300, 153), 5.0 s (1,000, 70). After: corpus 134 s and 149 s (Node), 27.9 to 31.5 s for 1,000 nodes and 1,510 events in WebKit; 1.5 s (60 nodes, 301 events) and 2.8 s (1,000, 70) | **missed** at every measured size above an empty canvas; an estimate from the 60-node per-event rate puts the 2 s line near 220 events of a 60-node document, which is an extrapolation, not a tested boundary |
+| >= 40% fewer repeat-edit output tokens at equal quality | not measured with a live model. The offline estimates (below, "Measured costs") are 12.6 to 23.4% fewer emitted tokens per separate edit call by the word-count estimate (26 to 33% fewer bytes) and 36.8 to 45.6% batched in one call (57.1 to 61.7% by the bytes ÷ 4 proxy), with no rendered-quality comparison | **unmeasured**; a live trial needs balanced multi-trial runs of the three registered workloads with raw outputs and an equal-quality renderer comparison, and was not run |
 
 Segments (p50 / p95 ms; `task-11-perf-m3.full.log` has all of them). Producer to TS validation is the engine's own work before it posts the append; commit is the page's round trip to Swift (native handler alone in brackets);
 publication is TS state publication plus the preview patch; frame is the next `requestAnimationFrame` after publication, which in a window that is not on screen **never fires** (reported as suspended, never as zero).
@@ -846,7 +866,8 @@ The SwiftUI `CanvasAttachmentView` is exercised in a real window by `CanvasAttac
 (pick, type, Comment), back to read-only and five rapid flips, with the order of SwiftUI's calls into `updateNSView` read from the picker's navigation delegate: every load after a mode change
 carries that mode's JavaScript setting, the picker script count follows the mode, and after rapid flips the last load and the script count match the final mode. **Its input is not physical:** a
 process started over ssh there may not post events (`CGPreflightPostEventAccess` is false, `AXIsProcessTrusted` false), so clicks and keys are queued to the application and delivered by
-`sendEvent`, which runs the real hit testing, tracking and text input but not the window server. SwiftUI's buttons are neither `NSButton`s nor in an in-process accessibility tree, so Replace, Comment and Save
+`sendEvent`, which runs the real hit testing and tracking but not the window server. Typing that cannot reach a focused field falls back to calling the text editor's `insertText` directly (with programmatic selection and focus
+help), so it does not verify hardware keyboard routing. The navigation-delegate observations are an indirect proxy for the order of SwiftUI's `updateNSView` calls, not a trace of each call. SwiftUI's buttons are neither `NSButton`s nor in an in-process accessibility tree, so Replace, Comment and Save
 are clicked where the laid-out text field and web view put them, and each click is verified by the command the model then sent.
 
 Not done: macOS 14 (no host) and a visible window on macOS 26 (the only macOS 26 machine is the developer's, where nothing may open a window): kit geometry on 26.5.1 is offscreen only, and focus,
@@ -871,3 +892,39 @@ by hash), their full license texts in the shipped `NOTICES.txt`, no font or symb
 values, so the local, non-reproducible `build/hostd-release/installer.xcconfig` digest is not embedded) succeeds; its `Contents/Resources/production` is byte-identical to `Resources/Canvas/production`, all 11 manifest hashes match,
 nothing but the allowlist ships (no gallery, sources, `node_modules`), it is codesigned and has no debug dylib, and its `Info.plist` pins the same installer digest as the installed app. Deploying it is a separate step through
 `scripts/swap-release.sh`, run detached and only on the maintainer's say. The merge with `master`, which now carries the features the installed app used to get from an uncommitted tree, is described in the Task 11 report.
+
+### Task 11 fix round 1 (whole-branch and Task 11 review findings)
+
+Versions: renderer `canvas-renderer-2.5.6` and engine `canvas-engine-1+recovery-1.0.0` (the renderer bundle shares the protocol schemas the engine changed); `apple-kit-1.3.0` and the profiles are unchanged; two ledger entries were
+appended (80) and no earlier one changed. The engine's journal format, event kinds and request hashes are unchanged: a journal written by the previous engine recovers under this one.
+
+- **Snapshots are compact and never block a commit (I3).** A periodic snapshot (every 100 events) used to embed every retained event and request, so a canvas of ~200 KiB edits could not commit its 100th event (the blob exceeds 16 MiB, and every later
+  command carried the same prefix). A snapshot is now `{state, stateHash, initialHash, throughSeq, journalDigest}`: the head state plus a digest chained over every journal event through `throughSeq`. The journal itself lives only in SQLite.
+  Recovery verifies the digest and the state hash against its own replay of the stored events, so the snapshot is a checked anchor, not a way around replay (and therefore no longer shortens recovery). If a snapshot cannot be written (size, disk), the engine skips it,
+  records the skip (`engine.snapshotStatus`: sequence and reason) and commits the event anyway. Snapshots from the previous format (which embedded the journal) are ignored on recovery: the journal is complete in storage.
+- **A commit names a bounded number of blobs (I2).** The snapshot boundary used to add every retained checkpoint's blob references to the append (two legal 600-node checkpoints made 1,200 references, over native's 1,024, at sequence 100, permanently).
+  Each checkpoint's references are recorded when it is committed and storage keeps them; nothing re-lists history. TypeScript (`MAX_APPEND_BLOB_REFS`, also in the append schema) and native (`CanvasAppendRequest`) both bound one append at 1,024, and
+  TypeScript refuses first and cleanly (`bounds`, nothing written) when a single command genuinely needs more (a checkpoint of more than about 1,000 nodes).
+- **Recovery is its own lifecycle (I1).** Boot no longer shares the 20 s command deadline. Recovery is one streaming pass over the stored journal in pages of at most 128 events (and 4 MiB; `events` bridge method), each event hydrated and replayed exactly once, with a
+  heartbeat to the host after every page and at least every 2 s (`recoveryProgress`). The web view's 20 s timer for boot is a **stall** timer that every authorized bridge call re-arms; silence for 20 s is still fatal (`engine_timeout`, "no progress", and the journal is intact),
+  and a revoked lease refuses the next page or heartbeat, which is how the coordinator cancels a recovery between batches. Document states are not retained per revision (one keyframe every 32 events; any revision is rebuilt on demand), the history projection and the
+  replay bookkeeping are incremental, and a checkpoint, restore, annotation, feedback, fork or history commit validates against a cheap fork of the validated journal and keeps it only after storage acknowledges it, instead of replaying from genesis.
+  Provenance, hash, Merkle and restore-intent checks are the same code and run for every event.
+- **`html.import` is bound to its intent (I5)**, above.
+- **Archive export and journal reads fit the transport (I4)**, in the CLI section above: `export --out DIR`, `read --after/--limit`, `export_too_large`, written off the main actor, available with Canvas disabled. The 4 MiB transport bound was not raised.
+
+Measured after the fix (same corpus and machines as above; `task-11-fix1-*.log/json`):
+
+| Measurement | Before | After |
+|---|---|---|
+| 1,000 nodes, 10,000 events, 100 checkpoints, recovery (Node, `CanvasEngine.open`) | 393.6 s full replay, 481.6 s snapshot + 100-event tail | 133.7 s (genesis snapshot), 149.3 s (snapshot at 9,900); same state hash, same 10,000-entry request index |
+| Peak memory of that process | 7.6 GB | 3.0 GB (it also holds the writer's host and bundles, so recovery alone is lower) |
+| Checkpoint commit at 1,000 nodes, 50 / 100 / 150 / 200 events of history (Node, in-memory host) | 0.62 / 1.19 / 1.76 / 2.39 s | 97 / 91 / 94 / 97 ms |
+| Document reductions for a checkpoint / comment / edit at 20 and at 160 events of history (real bridge and SQLite) | 111 → 251 for a checkpoint (grows with history) | 50 / 2 / 5, identical at both lengths |
+| Reductions to open 231 events (real bridge and SQLite) | 784 | 273 |
+| Real WebKit, 1,000 nodes, 1,510 events, 10 checkpoints, web process lost to ready engine (m3, macOS 15.7.2) | cannot complete past the 20 s deadline | 27.9 to 31.5 s, became ready, state hash equal |
+| Real WebKit, lost web process to ready engine (m3, macOS 15.7.2, 3 runs each) | 60 nodes / 301 events 2.8 s; 300 / 153 4.0 s; 1,000 / 70 5.0 s | 1.50-1.51 s; 1.87-1.89 s; 2.76-2.89 s (the 2 s budget now met at the first two, missed at 1,000 nodes) |
+| Real WebKit, a recovery that outlasts the old deadline (1,000 nodes, 1,510 events; two runs) | could not become ready | 27.9 s and 31.5 s kill-to-ready, ready, state hash equal; a recovery whose journal read is held with no reply fails after 20.2 s of silence (`engine_timeout`, "no progress") and the next start recovers the same journal |
+
+What is not fixed: every event still costs O(nodes) to validate and hash, so recovery is O(history x nodes) and the 2 s budget is still missed by a wide margin on large histories. Trusting a verified snapshot to skip the prefix would remove the cost and also the replay
+validation the reviews required, so it was not done. These are measurements on one machine per row, not a bound on other histories.

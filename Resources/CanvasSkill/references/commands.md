@@ -98,12 +98,15 @@ record covers. Streaming begins when your tool call runs, not while the model is
 A committed record can report renderer diagnostics: durable is not the same as displayed.
 
 ```sh
-flightdeck canvas read CANVAS_ID > canvas-journal.json
-flightdeck canvas export CANVAS_ID > canvas-export.json
+flightdeck canvas read CANVAS_ID > canvas-journal.json            # first page; page.nextAfter names the next --after
+flightdeck canvas read CANVAS_ID --after SEQ --limit 50
+flightdeck canvas export CANVAS_ID --out DIR                      # DIR/canvas-ID.archive.json, however large
 ```
 
-Read returns registration plus a raw replay journal, not a reduced current document. Export
-retains durable bytes. Save these to files and inspect only relevant bounded portions;
+Read returns registration plus a page of the raw journal (at most about 1.5 MB per reply), not a
+reduced current document; repeat with `--after page.nextAfter` until it is null. `export` without
+`--out` returns the archive in the reply only while it is small (`export_too_large` says so); `--out`
+writes the same durable bytes to a file. There is no command that restores an archive. Save these to files and inspect only relevant bounded portions;
 do not dump long history into model context. Status/read/export remain available when disabled,
 subject to caller scope/ownership. Closing/reopening retains the writer and authored history;
 engine recovery replays committed state, not uncaptured private keystrokes.

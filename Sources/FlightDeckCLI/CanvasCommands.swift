@@ -14,10 +14,13 @@ public struct CanvasCommand: Equatable {
     public var out: String?
     public var screens: [String] = []
     public var viewports: [String] = []
+    /// `read`: where the page starts (after this sequence) and how many events at most. `export`: `out` is the archive folder.
+    public var after: Int?
+    public var limit: Int?
     public init(operation: String, canvasId: String?, session: String?, json: String?, intake: UUID? = nil, visual: String? = nil,
-                checkpointId: String? = nil, out: String? = nil, screens: [String] = [], viewports: [String] = []) {
+                checkpointId: String? = nil, out: String? = nil, screens: [String] = [], viewports: [String] = [], after: Int? = nil, limit: Int? = nil) {
         self.operation = operation; self.canvasId = canvasId; self.session = session; self.json = json; self.intake = intake; self.visual = visual
-        self.checkpointId = checkpointId; self.out = out; self.screens = screens; self.viewports = viewports
+        self.checkpointId = checkpointId; self.out = out; self.screens = screens; self.viewports = viewports; self.after = after; self.limit = limit
     }
 }
 enum CanvasArguments {
@@ -36,8 +39,11 @@ enum CanvasArguments {
                                   viewport, plus the default screen at every viewport)
       open ID                     show the existing canvas window
       status ID                   lifecycle, validated engine revision and sequence
-      read ID                     registration and committed replay journal (works disabled)
-      export ID                   self-contained durable bytes (works disabled)
+      read ID [--after SEQ] [--limit N]
+                                  registration and the committed journal, one bounded page at a time (works disabled).
+                                  The reply names page.nextAfter while more remain: pass it as --after for the next page
+      export ID                   self-contained durable archive in the reply, when it is small enough (works disabled)
+      export ID --out DIR         the same archive written to DIR/canvas-ID.archive.json, however large (works disabled)
       apply ID JSON|-             apply one complete TS command; stdin requires newline
       stream ID                   NDJSON on stdin; one result line per record, each committed before the next
 
@@ -49,6 +55,10 @@ enum CanvasArguments {
     same event ID after ready. The initial document has root node "root" and branch "main";
     use engine.revision from status as baseRevision. Keep event IDs stable across retries.
     """
+    static func number(_ text: String, _ flag: String, minimum: Int) throws -> Int {
+        guard let value = Int(text), value >= minimum else { throw CLIUsageError("canvas read: \(flag) needs a whole number of at least \(minimum)") }
+        return value
+    }
     static func parse(_ cursor: inout CLIArguments.Cursor) throws -> CanvasCommand {
         guard let op = cursor.optionalPositional() else {
             if let flag = cursor.nextFlag(), flag != "--help" && flag != "-h" { throw CLIUsageError("canvas: unknown flag \(flag)") }
@@ -68,6 +78,9 @@ enum CanvasArguments {
                 command.intake = uuid
             case ("create", "--visual") where command.visual == nil: command.visual = try cursor.require(after: flag)
             case ("export-checkpoint", "--out"), ("snapshot", "--out"): guard command.out == nil else { throw CLIUsageError("canvas \(op): --out given twice") }; command.out = try cursor.require(after: flag)
+            case ("export", "--out"): guard command.out == nil else { throw CLIUsageError("canvas export: --out given twice") }; command.out = try cursor.require(after: flag)
+            case ("read", "--after") where command.after == nil: command.after = try Self.number(try cursor.require(after: flag), flag, minimum: 0)
+            case ("read", "--limit") where command.limit == nil: command.limit = try Self.number(try cursor.require(after: flag), flag, minimum: 1)
             case ("snapshot", "--screen"): command.screens.append(try cursor.require(after: flag))
             case ("snapshot", "--viewport"): command.viewports.append(try cursor.require(after: flag))
             default: throw CLIUsageError("canvas \(op): unexpected flag \(flag)")
@@ -191,7 +204,7 @@ final class CanvasCommandRunner {
         let origin = command.operation == "create" && command.intake == nil ? session : nil
         let requestCID = hooks.send(.canvas(WireCanvasRequest(operation: command.operation, canvasId: command.canvasId, session: origin, json: json,
             intake: command.intake, visual: command.visual, checkpointId: command.checkpointId, out: command.out,
-            screens: command.screens.isEmpty ? nil : command.screens, viewports: command.viewports.isEmpty ? nil : command.viewports)))
+            screens: command.screens.isEmpty ? nil : command.screens, viewports: command.viewports.isEmpty ? nil : command.viewports, after: command.after, limit: command.limit)))
         pendingCID = requestCID
         hooks.expect(requestCID) { frame in
             guard !self.finished, self.pendingCID == requestCID else { return }

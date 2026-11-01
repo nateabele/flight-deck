@@ -13,7 +13,7 @@ import { validateKitManifest } from '../kit/resources.ts';
 import { canonicalType } from '../kit/catalog.ts';
 import { compatibleValue, constraintsFor } from '../kit/constraints.ts';
 import { captureIdentity, supportsCapture } from './checkpoints.ts';
-import { bindEditRevision, historyPlanSchema, projectHistory, forkRecord, forkRevision, selectHistoryTarget, planHistory, applyHistory, scopedEditEntries } from './branches.ts';
+import { bindEditRevision, historyPlanSchema, HistoryProjector, forkRecord, forkRevision, selectHistoryTarget, planHistory, applyHistory, scopedEditEntries } from './branches.ts';
 import { changeAnnotation } from './annotations.ts';
 import type { Annotation } from './protocol.ts';
 import { contextBytes, validateFrozenFeedback } from './feedback.ts';
@@ -70,90 +70,165 @@ export function prepareMutation(state: DocumentState, command: Command, identity
     branchId: command.branchId, baseRevision: command.baseRevision, revision: candidate.revision,
     transactionId: command.transactionId, payload: command });
 }
-export function replay(initial: DocumentState, input: unknown[], throughSeq = 0, identity?: { canvasId: string; sessionId: string }, checkpoints = new Map<string, HydratedCheckpoint>(), observe?: (state: DocumentState, event: EventEnvelope) => void) {
-  validateDocument(initial);
-  let state = initial, lastSeq = throughSeq;
-  let origin = identity;
-  const seen = new Set<string>();
-  const revisions: DocumentRevision[] = [];
-  const events: EventEnvelope[] = [];
-  const resources = new Map<string, Resource>(), actions = new Map<string, Action>(), seenCheckpoints = new Map<string, HydratedCheckpoint>(), scopedHeads = new Map<string, string>();
-  const annotations = new Map<string, Annotation>();
-  const annotationVersions = new Map<string, Set<string>>();
-  const registered = new Map<string, Resource | Action>();
-  const states = new Map<string, DocumentState>([[initial.revision, initial]]);
-  const environment = (kit: unknown) => ({ resources: [...resources.values()], actions: [...actions.values()], kit: kit ? validateKitManifest(kit, 'retained') : null });
-  const validateCapture = (record: z.infer<typeof checkpointRecordSchema>, at: DocumentState) => {
-    const c = checkpoints.get(record.id);
-    if (!c || seenCheckpoints.has(record.id) || hashJson(c.checkpoint) !== hashJson(record) || record.documentId !== at.documentId || record.revision !== at.revision || record.branchId !== at.branchId || record.scopeId !== at.rootId || hashScope(at, at.rootId) !== record.treeHash) fail('identity', 'history before/source capture differs');
-    const deps = captureDependencies(at, at.rootId, environment(c.dependencies.kit), false, undefined, c.dependencies.schemaVersion);
+/** The document state one validated event leads to. Replay has already proved the event's own plan, so this trusts it. */
+export function advance(state: DocumentState, event: EventEnvelope, checkpoints: Map<string, HydratedCheckpoint>): DocumentState {
+  if (event.kind === 'mutation') {
+    const next = reduce(state, event.payload);
+    if (event.fork) next.branchId = event.fork.id;
+    next.revision = event.revision; return next;
+  }
+  if (event.kind === 'restore.applied') {
+    const next = applyRestore(state, checkpoints.get(event.originalIntent.request.checkpointId)!, event.payload.plan);
+    if (event.payload.lineage) next.branchId = event.payload.lineage.branch.id;
+    next.revision = event.revision; return next;
+  }
+  if (event.kind === 'branch.forked') return { ...state, branchId: event.payload.id, revision: event.revision };
+  if (event.kind === 'history.applied') {
+    const next = applyHistory(state, checkpoints.get(event.payload.sourceCheckpointId)!, event.payload.plan);
+    next.branchId = event.payload.branch.id; next.revision = event.revision; return next;
+  }
+  return state;
+}
+/** The journal-prefix chain a snapshot references: each event folds into the digest of everything before it. */
+export const chainDigest = (previous: string, event: EventEnvelope) => hashJson({ previous, event: hashJson(event as unknown as Json) });
+/** One full document state is kept per this many events; any other revision is rebuilt from the nearest one on demand. */
+export const KEYFRAME_EVERY = 32;
+/**
+ * Incremental, validating replay. `apply` checks one event against everything before it and advances; a caller that must not
+ * commit an event until storage accepts it validates against `fork()`, which is a cheap copy of the bookkeeping (never of
+ * document states), and keeps the fork only after the acknowledgment.
+ *
+ * Document states are NOT retained per revision: a deep copy of the whole document for every event is what made long
+ * histories cost gigabytes. Revisions are indexed to their position in the journal and `stateAt` rebuilds one from the
+ * nearest keyframe with `advance`.
+ */
+export class Replayer {
+  initial!: DocumentState; state!: DocumentState; lastSeq = 0;
+  /** Chain over every applied event: the compact reference a snapshot holds to the journal prefix stored in SQLite. */
+  digest = ''; initialHash = '';
+  events: EventEnvelope[] = [];
+  revisions: DocumentRevision[] = [];
+  checkpoints!: Map<string, HydratedCheckpoint>;
+  projector!: HistoryProjector;
+  annotations = new Map<string, Annotation>();
+  private origin: { canvasId: string; sessionId: string } | undefined;
+  private seen = new Set<string>();
+  private resources = new Map<string, Resource>(); private actions = new Map<string, Action>();
+  private seenCheckpoints = new Map<string, HydratedCheckpoint>(); private scopedHeads = new Map<string, string>();
+  private annotationVersions = new Map<string, Set<string>>();
+  private registered = new Map<string, Resource | Action>();
+  private captured = new Map<string, { revision: string; control: InteractionSnapshot['controls'][number] }>();
+  private index = new Map<string, number>(); private keyframes = new Map<number, DocumentState>();
+  observe?: (state: DocumentState, event: EventEnvelope) => void;
+  constructor(initial: DocumentState, identity?: { canvasId: string; sessionId: string }, checkpoints = new Map<string, HydratedCheckpoint>(), throughSeq = 0) {
+    validateDocument(initial);
+    this.initial = initial; this.state = initial; this.lastSeq = throughSeq; this.origin = identity; this.checkpoints = checkpoints;
+    this.initialHash = hashJson(initial); this.digest = this.initialHash;
+    this.projector = new HistoryProjector(initial, checkpoints); this.index.set(initial.revision, 0);
+  }
+  get position() { return this.events.length; }
+  /** The bookkeeping a candidate event is validated against; `checkpoints` may add the candidate's own. */
+  fork(checkpoints = this.checkpoints): Replayer {
+    const next = Object.create(Replayer.prototype) as Replayer;
+    Object.assign(next, { initial: this.initial, state: this.state, lastSeq: this.lastSeq, digest: this.digest, initialHash: this.initialHash, origin: this.origin, observe: this.observe,
+      events: [...this.events], revisions: [...this.revisions], checkpoints, projector: this.projector.fork(checkpoints), annotations: new Map(this.annotations),
+      seen: new Set(this.seen), resources: new Map(this.resources), actions: new Map(this.actions), seenCheckpoints: new Map(this.seenCheckpoints), scopedHeads: new Map(this.scopedHeads),
+      annotationVersions: new Map([...this.annotationVersions].map(([key, value]) => [key, new Set(value)])), registered: new Map(this.registered), captured: new Map(this.captured),
+      index: new Map(this.index), keyframes: new Map(this.keyframes) });
+    return next;
+  }
+  /** The state after the last event that left the document at `revision`, rebuilt from the nearest keyframe. */
+  stateAt(revision: string): DocumentState | undefined {
+    const at = this.index.get(revision);
+    return at === undefined ? undefined : this.stateAtPosition(at);
+  }
+  private stateAtPosition(position: number): DocumentState {
+    if (position === this.events.length) return this.state;
+    const base = Math.floor(position / KEYFRAME_EVERY) * KEYFRAME_EVERY;
+    let state = base === 0 ? this.initial : this.keyframes.get(base)!;
+    for (let i = base; i < position; i++) state = advance(state, this.events[i], this.checkpoints);
+    return state;
+  }
+  /** Every state-changing event after the last time the document was at `revision`, with the state it produced. Undefined if it never was. */
+  after(revision: string): { state: DocumentState; event: EventEnvelope }[] | undefined {
+    const at = this.index.get(revision); if (at === undefined) return undefined;
+    const steps: { state: DocumentState; event: EventEnvelope }[] = [];
+    let state = this.stateAtPosition(at);
+    for (let i = at; i < this.events.length; i++) { state = advance(state, this.events[i], this.checkpoints); steps.push({ state, event: this.events[i] }); }
+    return steps;
+  }
+  private environment(kit: unknown) { return { resources: [...this.resources.values()], actions: [...this.actions.values()], kit: kit ? validateKitManifest(kit, 'retained') : null }; }
+  private validateCapture(record: z.infer<typeof checkpointRecordSchema>, at: DocumentState) {
+    const c = this.checkpoints.get(record.id);
+    if (!c || this.seenCheckpoints.has(record.id) || hashJson(c.checkpoint) !== hashJson(record) || record.documentId !== at.documentId || record.revision !== at.revision || record.branchId !== at.branchId || record.scopeId !== at.rootId || hashScope(at, at.rootId) !== record.treeHash) fail('identity', 'history before/source capture differs');
+    const deps = captureDependencies(at, at.rootId, this.environment(c.dependencies.kit), false, undefined, c.dependencies.schemaVersion);
     if (dependencyHash(deps) !== record.dependencyHash) fail('hash', 'history capture dependencies differ');
-    seenCheckpoints.set(record.id, c);
-  };
-  const captured = new Map<string, { revision: string; control: InteractionSnapshot['controls'][number] }>();
-  const retainCompatibleCaptures = (next: DocumentState, restoring: boolean) => {
-    for (const [id, saved] of captured) {
+    this.seenCheckpoints.set(record.id, c);
+  }
+  private retainCompatibleCaptures(next: DocumentState, restoring: boolean) {
+    const state = this.state;
+    for (const [id, saved] of this.captured) {
       const node = Object.hasOwn(next.nodes, id) ? next.nodes[id] : undefined, previous = Object.hasOwn(state.nodes, id) ? state.nodes[id] : undefined, value = saved.control.value;
       const type = node ? canonicalType(node.type) : '';
       // A deletion discards the saved state permanently. Later resurrection of that ID
       // needs another explicit captured restore; a default restore cannot revive it.
       const reset = !restoring && previous && node && ['valueReset', 'value', 'checked', 'selected', 'open', 'expanded'].some(key => hashJson(previous.props[key] ?? null) !== hashJson(node.props[key] ?? null));
       if (!node || !previous || !supportsCapture(node) || saved.control.identity !== captureIdentity(node) || reset ||
-          typeof value === 'string' && (!compatibleValue(value, constraintsFor(node, type)) || ['Picker', 'PopUpButton'].includes(type) && !node.children.some(child => String(next.nodes[child].props.value ?? '') === value))) captured.delete(id);
+          typeof value === 'string' && (!compatibleValue(value, constraintsFor(node, type)) || ['Picker', 'PopUpButton'].includes(type) && !node.children.some(child => String(next.nodes[child].props.value ?? '') === value))) this.captured.delete(id);
     }
-  };
-  const rememberCapture = (snapshot: InteractionSnapshot | null) => {
-    for (const control of snapshot?.controls ?? []) captured.set(control.nodeId, { revision: snapshot!.revision, control });
-  };
-  for (const raw of input) {
-    const event = decodeEvent(raw);
-    origin ??= { canvasId: event.canvasId, sessionId: event.sessionId };
-    if (event.canvasId !== origin.canvasId || event.sessionId !== origin.sessionId || event.documentId !== state.documentId) fail('identity', 'foreign replay event');
-    if (event.seq !== lastSeq + 1) fail('sequence', 'journal must be contiguous');
-    if (seen.has(event.eventId)) fail('identity', 'duplicate journal event ID');
+  }
+  private rememberCapture(snapshot: InteractionSnapshot | null) {
+    for (const control of snapshot?.controls ?? []) this.captured.set(control.nodeId, { revision: snapshot!.revision, control });
+  }
+  apply(raw: unknown): EventEnvelope {
+    const event = decodeEvent(raw), initial = this.initial, checkpoints = this.checkpoints;
+    let state = this.state;
+    this.origin ??= { canvasId: event.canvasId, sessionId: event.sessionId };
+    if (event.canvasId !== this.origin.canvasId || event.sessionId !== this.origin.sessionId || event.documentId !== state.documentId) fail('identity', 'foreign replay event');
+    if (event.seq !== this.lastSeq + 1) fail('sequence', 'journal must be contiguous');
+    if (this.seen.has(event.eventId)) fail('identity', 'duplicate journal event ID');
     if (event.branchId !== state.branchId || event.baseRevision !== state.revision) fail('stale', 'event base differs');
     if (event.kind === 'mutation') {
       const c = event.payload;
       if (c.eventId !== event.eventId || c.actorId !== event.actorId || c.scopeId !== event.scopeId || c.branchId !== event.branchId || c.baseRevision !== event.baseRevision || c.transactionId !== event.transactionId) fail('identity', 'command/envelope mismatch');
       const next = reduce(state, c);
-      if ((event.scopedEdits || event.lineageVersion) && hashJson(event.scopedEdits ?? []) !== hashJson(scopedEditEntries(state, next, projectHistory(initial, events, checkpoints), event.lineageVersion ?? 1))) fail('history', 'edit lineage differs');
+      if ((event.scopedEdits || event.lineageVersion) && hashJson(event.scopedEdits ?? []) !== hashJson(scopedEditEntries(state, next, this.projector, event.lineageVersion ?? 1))) fail('history', 'edit lineage differs');
       if (event.fork) {
-        const projection = projectHistory(initial, events, checkpoints);
+        const projection = this.projector;
         const source = [...projection.provenance.values()].at(-1)?.checkpointId ?? null;
         if (!projection.needsFork || hashJson(event.fork) !== hashJson(forkRecord(state, event.eventId, source, 'Edit after restore'))) fail('branch', 'edit fork provenance differs');
         next.branchId = event.fork.id;
       }
       if (event.lineageVersion) next.revision = bindEditRevision(next.revision, event.fork, event.scopedEdits, event.lineageVersion);
       if (next.revision !== event.revision) fail('hash', 'derived revision differs');
-      revisions.push({ id: next.revision, parentRevision: state.revision, branchId: next.branchId, sourceCheckpointId: null, treeHash: hashScope(next, next.rootId) });
-      retainCompatibleCaptures(next, false); state = next;
+      this.revisions.push({ id: next.revision, parentRevision: state.revision, branchId: next.branchId, sourceCheckpointId: null, treeHash: hashScope(next, next.rootId) });
+      this.retainCompatibleCaptures(next, false); state = next;
     } else if (event.kind === 'restore.applied') {
-      const intent = event.originalIntent, request = intent.request, c = seenCheckpoints.get(request.checkpointId);
-      if (!c || request.eventId !== event.eventId || request.actorId !== event.actorId || request.scopeId !== event.scopeId || event.transactionId !== event.eventId || event.payload.sourceCheckpointId !== c.checkpoint.id || event.payload.previousEntryId !== (scopedHeads.get(request.scopeId) ?? null)) fail('identity', 'restore intent/provenance mismatch');
+      const intent = event.originalIntent, request = intent.request, c = this.seenCheckpoints.get(request.checkpointId);
+      if (!c || request.eventId !== event.eventId || request.actorId !== event.actorId || request.scopeId !== event.scopeId || event.transactionId !== event.eventId || event.payload.sourceCheckpointId !== c.checkpoint.id || event.payload.previousEntryId !== (this.scopedHeads.get(request.scopeId) ?? null)) fail('identity', 'restore intent/provenance mismatch');
       const pinnedKit = event.payload.plan.dependencyResolution.kit;
-      const plan = planRestore(state, c, request, { resources: [...resources.values()], actions: [...actions.values()], kit: pinnedKit ? validateKitManifest(pinnedKit, 'retained') : null }, event.payload.plan.discardedState, event.payload.plan.dependencyResolution.schemaVersion);
+      const plan = planRestore(state, c, request, { resources: [...this.resources.values()], actions: [...this.actions.values()], kit: pinnedKit ? validateKitManifest(pinnedKit, 'retained') : null }, event.payload.plan.discardedState, event.payload.plan.dependencyResolution.schemaVersion);
       if (intent.planHash !== plan.planHash || hashJson(plan as unknown as Json) !== hashJson(event.payload.plan as unknown as Json)) fail('hash', 'restore plan differs');
       const next = applyRestore(state, c, plan);
       if (event.payload.lineage) {
-        const meta = event.payload.lineage, projection = projectHistory(initial, events, checkpoints);
+        const meta = event.payload.lineage, projection = this.projector;
         if (hashJson(meta.branch) !== hashJson(forkRecord(state, event.eventId, c.checkpoint.id, 'Restore')) || meta.beforeCursorId !== (projection.cursors.get(event.scopeId) ?? null)) fail('branch', 'restore fork/cursor differs');
-        validateCapture(meta.before, state); next.branchId = meta.branch.id;
+        this.validateCapture(meta.before, state); next.branchId = meta.branch.id;
         if (meta.revisionPolicy === 'fork-bound-v1') next.revision = hashJson({ authoredRevision: next.revision, branch: meta.branch });
       }
       if (event.revision !== next.revision) fail('hash', 'restore revision differs');
-      revisions.push({ id: next.revision, parentRevision: state.revision, branchId: next.branchId, sourceCheckpointId: c.checkpoint.id, treeHash: hashScope(next, next.rootId) });
-      retainCompatibleCaptures(next, true); rememberCapture(plan.interaction);
-      scopedHeads.set(request.scopeId, event.eventId); state = next;
+      this.revisions.push({ id: next.revision, parentRevision: state.revision, branchId: next.branchId, sourceCheckpointId: c.checkpoint.id, treeHash: hashScope(next, next.rootId) });
+      this.retainCompatibleCaptures(next, true); this.rememberCapture(plan.interaction);
+      this.scopedHeads.set(request.scopeId, event.eventId); state = next;
     } else if (event.kind === 'branch.forked') {
       const intent = event.originalIntent, b = event.payload;
       if (event.scopeId !== state.rootId || event.transactionId !== event.eventId || intent.eventId !== event.eventId || intent.actorId !== event.actorId || intent.expectedRevision !== state.revision || intent.branchId !== b.id || intent.label !== b.label || b.parentBranchId !== state.branchId || b.forkRevision !== state.revision || b.sourceCheckpointId !== null || event.revision !== forkRevision(state, b)) fail('branch', 'explicit fork differs');
-      projectHistory(initial, [...events, event], checkpoints);
       state = { ...state, branchId: b.id, revision: event.revision };
-      revisions.push({ id: state.revision, parentRevision: event.baseRevision, branchId: b.id, sourceCheckpointId: null, treeHash: hashScope(state, state.rootId) });
+      this.revisions.push({ id: state.revision, parentRevision: event.baseRevision, branchId: b.id, sourceCheckpointId: null, treeHash: hashScope(state, state.rootId) });
     } else if (event.kind === 'history.applied') {
-      const intent = event.originalIntent, request = intent.request, p = event.payload, projection = projectHistory(initial, events, checkpoints);
-      if (request.eventId !== event.eventId || request.actorId !== event.actorId || request.scopeId !== event.scopeId || event.transactionId !== event.eventId || p.beforeCursorId !== (projection.cursors.get(event.scopeId) ?? null) || p.previousEntryId !== (scopedHeads.get(event.scopeId) ?? null)) fail('identity', 'history intent/provenance differs');
-      validateCapture(p.before, state);
+      const intent = event.originalIntent, request = intent.request, p = event.payload, projection = this.projector;
+      if (request.eventId !== event.eventId || request.actorId !== event.actorId || request.scopeId !== event.scopeId || event.transactionId !== event.eventId || p.beforeCursorId !== (projection.cursors.get(event.scopeId) ?? null) || p.previousEntryId !== (this.scopedHeads.get(event.scopeId) ?? null)) fail('identity', 'history intent/provenance differs');
+      this.validateCapture(p.before, state);
       let sourceId: string, cursorId: string | null;
       if (request.direction === 'undo') {
         const undo = projection.undos.get(request.scopeId);
@@ -162,70 +237,81 @@ export function replay(initial: DocumentState, input: unknown[], throughSeq = 0,
         if (!meta) fail('history', 'undo before-image unavailable');
         sourceId = meta.before.id; cursorId = meta.beforeCursorId;
       } else if (request.direction === 'branch') {
-        const branch = request.targetId ? projection.branches.get(request.targetId) : undefined, at = branch ? states.get(branch.tipRevision) : undefined;
+        const branch = request.targetId ? projection.branches.get(request.targetId) : undefined, at = branch ? this.stateAt(branch.tipRevision) : undefined;
         if (!at || !p.source || p.source.revision !== at.revision) fail('branch', 'branch tip capture differs');
-        validateCapture(p.source, at); sourceId = p.source.id; cursorId = null;
+        this.validateCapture(p.source, at); sourceId = p.source.id; cursorId = null;
       } else {
         const target = selectHistoryTarget(state, projection, request); cursorId = target.id;
         if (target.synthetic) {
-          const at = states.get(target.revision); if (!at || !p.source) fail('history', 'retained edit source unavailable');
-          validateCapture(p.source, at); sourceId = p.source.id;
+          const at = this.stateAt(target.revision); if (!at || !p.source) fail('history', 'retained edit source unavailable');
+          this.validateCapture(p.source, at); sourceId = p.source.id;
         } else sourceId = target.checkpointId;
       }
-      const source = seenCheckpoints.get(sourceId); if (!source || sourceId !== p.sourceCheckpointId || p.plan.cursorId !== cursorId) fail('identity', 'history source differs');
+      const source = this.seenCheckpoints.get(sourceId); if (!source || sourceId !== p.sourceCheckpointId || p.plan.cursorId !== cursorId) fail('identity', 'history source differs');
       const pinned = p.plan.restore?.dependencyResolution.kit ?? null;
       if (p.source && request.direction !== 'branch' && !(['back', 'forward', 'select'].includes(request.direction) && selectHistoryTarget(state, projection, request).synthetic)) fail('identity', 'unexpected embedded history source');
       const restoreRequest = { eventId: request.eventId, actorId: request.actorId, checkpointId: source.checkpoint.id, scopeId: request.scopeId, expectedRevision: request.expectedRevision, expectedScopeHash: currentScopeHash(state, request.scopeId), statePolicy: request.statePolicy, insertion: request.insertion };
-      const restore = p.plan.restore ? planRestore(state, source, restoreRequest, environment(pinned), p.plan.restore.discardedState, p.plan.restore.dependencyResolution.schemaVersion) : undefined;
-      const plan = planHistory(state, source, request, cursorId, environment(pinned), restore);
+      const restore = p.plan.restore ? planRestore(state, source, restoreRequest, this.environment(pinned), p.plan.restore.discardedState, p.plan.restore.dependencyResolution.schemaVersion) : undefined;
+      const plan = planHistory(state, source, request, cursorId, this.environment(pinned), restore);
       if (intent.planHash !== plan.planHash || hashJson(plan as unknown as Json) !== hashJson(p.plan as unknown as Json) || hashJson(p.branch) !== hashJson(forkRecord(state, event.eventId, sourceId, 'Restore'))) fail('hash', 'history plan/branch differs');
       const next = applyHistory(state, source, plan); next.branchId = p.branch.id;
       if (next.revision !== event.revision) fail('hash', 'history revision differs');
-      revisions.push({ id: next.revision, parentRevision: state.revision, branchId: next.branchId, sourceCheckpointId: sourceId, treeHash: hashScope(next, next.rootId) });
-      retainCompatibleCaptures(next, true); rememberCapture(plan.restore?.interaction ?? null);
-      scopedHeads.set(event.scopeId, event.eventId); state = next;
+      this.revisions.push({ id: next.revision, parentRevision: state.revision, branchId: next.branchId, sourceCheckpointId: sourceId, treeHash: hashScope(next, next.rootId) });
+      this.retainCompatibleCaptures(next, true); this.rememberCapture(plan.restore?.interaction ?? null);
+      this.scopedHeads.set(event.scopeId, event.eventId); state = next;
     } else {
       if (event.revision !== state.revision) fail('revision', 'non-design event changed design revision');
       if (event.kind === 'annotation.changed') {
         const c = event.originalIntent;
-        let expected = changeAnnotation(annotations, c, c.kind === 'annotation.create' ? states.get(c.subjectRevision) : undefined);
+        let expected = changeAnnotation(this.annotations, c, c.kind === 'annotation.create' ? this.stateAt(c.subjectRevision) : undefined);
         // Records written before root authors were stored keep their original hash.
         if (c.kind === 'annotation.create' && event.payload.actorId === undefined) { const { actorId: _, ...legacy } = expected; expected = legacy; }
         if (event.eventId !== c.eventId || event.actorId !== c.actorId || event.scopeId !== expected.nodeId || event.transactionId !== event.eventId || hashJson(expected) !== hashJson(event.payload)) fail('annotation', 'annotation intent/record differs');
-        annotations.set(expected.threadId, expected);
-        const versions = annotationVersions.get(expected.threadId) ?? new Set<string>(); versions.add(hashJson(expected)); annotationVersions.set(expected.threadId, versions);
+        this.annotations.set(expected.threadId, expected);
+        const versions = this.annotationVersions.get(expected.threadId) ?? new Set<string>(); versions.add(hashJson(expected)); this.annotationVersions.set(expected.threadId, versions);
       }
       if (event.kind === 'feedback.sent') {
         const c = event.originalIntent;
-        validateFrozenFeedback(c.context, event.canvasId, annotations, (revision, nodeId) => { const at = states.get(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId)); }, thread => annotationVersions.get(thread.threadId)?.has(hashJson(thread)) ?? false);
+        validateFrozenFeedback(c.context, event.canvasId, this.annotations, (revision, nodeId) => { const at = this.stateAt(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId)); }, thread => this.annotationVersions.get(thread.threadId)?.has(hashJson(thread)) ?? false);
         const named = c.context.checkpointId;
-        if (named && seenCheckpoints.get(named)?.checkpoint.revision !== c.context.subjectRevision) fail('feedback-context', 'context names a checkpoint that is not of its subject revision');
+        if (named && this.seenCheckpoints.get(named)?.checkpoint.revision !== c.context.subjectRevision) fail('feedback-context', 'context names a checkpoint that is not of its subject revision');
         if (event.eventId !== c.eventId || event.actorId !== c.actorId || event.scopeId !== state.rootId || event.transactionId !== c.eventId || hashJson(c.descriptor) !== hashJson(event.payload) || hashBytes(contextBytes(c.context)) !== c.descriptor.contextHash || c.descriptor.action === 'revise-selection' && !c.context.selection || c.context.action !== undefined && c.context.action !== c.descriptor.action) fail('feedback-context', 'feedback intent/descriptor differs');
       }
-      if (event.kind === 'resource') { registerDependency(registered, event.payload); resources.set(event.payload.resourceId, event.payload); }
-      if (event.kind === 'action') { registerDependency(registered, event.payload); actions.set(event.payload.actionId, event.payload); }
+      if (event.kind === 'resource') { registerDependency(this.registered, event.payload); this.resources.set(event.payload.resourceId, event.payload); }
+      if (event.kind === 'action') { registerDependency(this.registered, event.payload); this.actions.set(event.payload.actionId, event.payload); }
       if (event.kind === 'checkpoint.created') {
         const c = event.payload, intent = event.originalIntent, hydrated = checkpoints.get(c.id);
-        if (!hydrated || seenCheckpoints.has(c.id) || hashJson(hydrated.checkpoint) !== hashJson(c) || c.seq !== event.seq || c.revision !== state.revision || c.documentId !== state.documentId || c.branchId !== state.branchId || c.scopeId !== event.scopeId || intent.eventId !== event.eventId || intent.actorId !== event.actorId || intent.expectedRevision !== state.revision || intent.scopeId !== c.scopeId || intent.checkpointId !== c.id || intent.label !== c.label || intent.parentCheckpointId !== c.parentCheckpointId || event.transactionId !== event.eventId || (!!intent.capture !== !!hydrated.interaction)) fail('identity', 'checkpoint intent/record mismatch');
+        if (!hydrated || this.seenCheckpoints.has(c.id) || hashJson(hydrated.checkpoint) !== hashJson(c) || c.seq !== event.seq || c.revision !== state.revision || c.documentId !== state.documentId || c.branchId !== state.branchId || c.scopeId !== event.scopeId || intent.eventId !== event.eventId || intent.actorId !== event.actorId || intent.expectedRevision !== state.revision || intent.scopeId !== c.scopeId || intent.checkpointId !== c.id || intent.label !== c.label || intent.parentCheckpointId !== c.parentCheckpointId || event.transactionId !== event.eventId || (!!intent.capture !== !!hydrated.interaction)) fail('identity', 'checkpoint intent/record mismatch');
         if (c.parentCheckpointId) {
-          const parent = seenCheckpoints.get(c.parentCheckpointId);
+          const parent = this.seenCheckpoints.get(c.parentCheckpointId);
           if (!parent || parent.checkpoint.scopeId === c.scopeId || !Object.hasOwn(parent.nodes, c.scopeId)) fail('identity', 'checkpoint grouping parent is not a containing ancestor');
         }
         if (hashScope(state, c.scopeId) !== c.treeHash) fail('hash', 'checkpoint differs from authored subtree');
-        const deps = captureDependencies(state, c.scopeId, { resources: [...resources.values()], actions: [...actions.values()], kit: null }, false, undefined, hydrated.dependencies.schemaVersion); deps.kit = hydrated.dependencies.kit;
+        const deps = captureDependencies(state, c.scopeId, { resources: [...this.resources.values()], actions: [...this.actions.values()], kit: null }, false, undefined, hydrated.dependencies.schemaVersion); deps.kit = hydrated.dependencies.kit;
         if (dependencyHash(deps) !== c.dependencyHash) fail('hash', 'checkpoint dependencies differ');
-        seenCheckpoints.set(c.id, hydrated);
-        rememberCapture(hydrated.interaction);
+        this.seenCheckpoints.set(c.id, hydrated);
+        this.rememberCapture(hydrated.interaction);
       }
     }
-    states.set(state.revision, state);
-    seen.add(event.eventId); events.push(event); lastSeq = event.seq;
-    observe?.(state, event);
+    this.projector.apply(event);
+    this.state = state; this.seen.add(event.eventId); this.events.push(event); this.lastSeq = event.seq;
+    this.digest = chainDigest(this.digest, event);
+    this.index.set(state.revision, this.events.length);
+    if (this.events.length % KEYFRAME_EVERY === 0) this.keyframes.set(this.events.length, state);
+    this.observe?.(state, event);
+    return event;
   }
-  const captureGroups = new Map<string, InteractionSnapshot>();
-  for (const saved of captured.values()) {
-    const group = captureGroups.get(saved.revision) ?? { schemaVersion: 1, revision: saved.revision, controls: [] };
-    group.controls.push(saved.control); captureGroups.set(saved.revision, group);
+  result() {
+    const captureGroups = new Map<string, InteractionSnapshot>();
+    for (const saved of this.captured.values()) {
+      const group = captureGroups.get(saved.revision) ?? { schemaVersion: 1, revision: saved.revision, controls: [] };
+      group.controls.push(saved.control); captureGroups.set(saved.revision, group);
+    }
+    return { state: this.state, lastSeq: this.lastSeq, revisions: this.revisions, events: this.events, engineVersion: ENGINE_VERSION, capturedInteractions: [...captureGroups.values()], annotations: [...this.annotations.values()] };
   }
-  return { state, lastSeq, revisions, events, engineVersion: ENGINE_VERSION, capturedInteractions: [...captureGroups.values()], annotations: [...annotations.values()] };
+}
+export function replay(initial: DocumentState, input: unknown[], throughSeq = 0, identity?: { canvasId: string; sessionId: string }, checkpoints = new Map<string, HydratedCheckpoint>(), observe?: (state: DocumentState, event: EventEnvelope) => void) {
+  const replayer = new Replayer(initial, identity, checkpoints, throughSeq); replayer.observe = observe;
+  for (const raw of input) replayer.apply(raw);
+  return replayer.result();
 }

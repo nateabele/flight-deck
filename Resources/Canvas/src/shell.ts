@@ -227,7 +227,7 @@ async function applyInternal(json: string, deliveryIntent?: string) {
       const command = JSON.parse(json);
       if (command?.kind === 'html.import') {
         const { importId, html, title } = command;
-        const result = await importLegacyHtml({ submit: next => commitAndRender(next as { kind?: string }), head: () => engine!.head, committed: id => engine!.committedEvent(id) }, { importId, html, title, actorId: 'legacy-import' });
+        const result = await importLegacyHtml({ submit: next => commitAndRender(next as { kind?: string }), head: () => engine!.head, committed: id => engine!.committedEvent(id), committedWithPrefix: prefix => engine!.committedEventsWithPrefix(prefix) }, { importId, html, title, actorId: 'legacy-import' });
         return JSON.stringify(result);
       }
       if (isProjectKind(command?.kind)) {

@@ -1,4 +1,4 @@
-import { appendRequestSchema, commitAckSchema, recoveryBundleSchema, leaseSchema, deliveryStatusSchema } from '../engine/protocol.ts';
+import { appendRequestSchema, commitAckSchema, recoveryBundleSchema, leaseSchema, deliveryStatusSchema, storedEventSchema, RECOVERY_PAGE_EVENTS } from '../engine/protocol.ts';
 import type { CanvasHost, EngineLease, AppendRequest } from '../engine/protocol.ts';
 import { hashBytes } from './storage.ts';
 import { z } from 'zod';
@@ -18,7 +18,10 @@ export function createCanvasHost(canvasId: string, leaseInput: EngineLease, tran
         throw new Error('canvas authority mismatch'); };
     return {
         async load(id, supplied) { check(id); if (supplied.instanceId !== lease.instanceId || supplied.generation !== lease.generation)
-            throw new Error('lease mismatch'); return recoveryBundleSchema.parse(await call('load', null)); },
+            throw new Error('lease mismatch'); return recoveryBundleSchema.parse(await call('load', { header: true })); },
+        async readEvents(id, after, limit) { check(id); if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > RECOVERY_PAGE_EVENTS)
+            throw new Error('event page'); return z.array(storedEventSchema).max(limit).parse(((await call('events', { after, limit })) as { events?: unknown })?.events); },
+        async progress(id, seq) { check(id); await call('recoveryProgress', seq); },
         async append(input: AppendRequest) { const r = appendRequestSchema.parse(input); check(r.canvasId); if (r.lease.instanceId !== lease.instanceId || r.lease.generation !== lease.generation)
             throw new Error('lease mismatch'); return commitAckSchema.parse(await call('append', r)); },
         async putBlob(id, bytes) { check(id); if (bytes.length > 16 * 1024 * 1024)
