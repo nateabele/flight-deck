@@ -305,7 +305,7 @@ final class CanvasCheckpointExportTests: XCTestCase {
     }
     func testASnapshotFolderReplacedByALinkAfterTheCheckDoesNotRedirectThePngAndTheEarlierFileSurvives() throws {
         let other = try bystander(), before = names(other.folder)
-        let out = dir.appendingPathComponent("race-shots"), folder = try CanvasConfinedFolder(out.path)
+        let out = dir.appendingPathComponent("race-shots"), folder = try CanvasConfinedFolder(out.path, authority: .replacePlain(["snapshot@a-b.png"]))
         try folder.place("snapshot@a-b.png", Data([1]))
         XCTAssertThrowsError(try folder.place("snapshot@a-b.png", Data([2]), beforeOpen: swap(out, with: other.folder))) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "out_unavailable") }
         XCTAssertEqual(names(other.folder), before)
@@ -358,5 +358,93 @@ final class CanvasCheckpointExportTests: XCTestCase {
         folder.rollBack()
         XCTAssertFalse(FileManager.default.fileExists(atPath: out.path), "the folder it created is gone")
         XCTAssertTrue(FileManager.default.fileExists(atPath: out.deletingLastPathComponent().path), "and nothing above it")
+    }
+
+    // MARK: replacement authority is decided at admission (fix round 4)
+
+    private func sentinel(_ name: String, in out: URL) throws -> Data {
+        let bytes = Data("their \(name) bytes".utf8); try bytes.write(to: out.appendingPathComponent(name)); return bytes
+    }
+    /// An empty output that gains someone's file at a planned page name after admission, plus a plain `assets` file so a later write fails: the export refuses and their bytes survive.
+    func testAnEmptyOutputThatGainsAFileAtAPlannedNameAfterAdmissionRefusesAndKeepsItsBytes() throws {
+        let out = dir.appendingPathComponent("race-collide-empty"); try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        var theirs = Data(), added = false
+        let seam = {
+            guard !added else { return }; added = true
+            theirs = (try? self.sentinel("home@phone.html", in: out)) ?? Data(); try? Data("not a folder".utf8).write(to: out.appendingPathComponent("assets"))
+        }
+        XCTAssertThrowsError(try CanvasExportWriter.write(try plan(), to: out.path, beforeOpen: seam, blob: blob)) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "out_unavailable") }
+        XCTAssertEqual(try Data(contentsOf: out.appendingPathComponent("home@phone.html")), theirs, "their page is byte for byte what they wrote")
+        XCTAssertEqual(try Data(contentsOf: out.appendingPathComponent("assets")), Data("not a folder".utf8))
+        XCTAssertEqual(names(out), ["assets", "home@phone.html"])
+    }
+    func testANewOutputThatGainsAFileAtAPlannedNameAfterAdmissionRefusesAndKeepsItsBytes() throws {
+        let out = dir.appendingPathComponent("race-collide-new")
+        var theirs = Data(), added = false
+        let seam = {
+            guard !added else { return }; added = true
+            theirs = (try? self.sentinel("home@phone.html", in: out)) ?? Data(); try? Data("not a folder".utf8).write(to: out.appendingPathComponent("assets"))
+        }
+        XCTAssertThrowsError(try CanvasExportWriter.write(try plan(), to: out.path, beforeOpen: seam, blob: blob)) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "out_unavailable") }
+        XCTAssertEqual(try Data(contentsOf: out.appendingPathComponent("home@phone.html")), theirs)
+        XCTAssertEqual(names(out), ["assets", "home@phone.html"], "the folder this export made stays, since it holds their entries")
+    }
+    /// A bystander at a name the plan does not use is not touched by a successful export either.
+    func testABystanderAtANameThatDoesNotCollideSurvivesASuccessfulExportIntoAnEmptyOutput() throws {
+        let out = dir.appendingPathComponent("race-neighbour"); try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        var theirs = Data(), added = false
+        let seam = { guard !added else { return }; added = true; theirs = (try? self.sentinel("notes.txt", in: out)) ?? Data() }
+        XCTAssertNoThrow(try CanvasExportWriter.write(try plan(), to: out.path, beforeOpen: seam, blob: blob))
+        XCTAssertEqual(try Data(contentsOf: out.appendingPathComponent("notes.txt")), theirs)
+        XCTAssertEqual(names(out), ["assets", "assets/kit.css", "checkpoint.json", "home@phone.html", "notes.txt"])
+    }
+    /// A repeat over a validated earlier export replaces exactly the names that export recorded and leaves a neighbour it did not record.
+    func testARepeatOverAnEarlierExportReplacesTheRecordedNamesAndLeavesAnUnrecordedNeighbour() throws {
+        let out = dir.appendingPathComponent("repeat-owned")
+        try CanvasExportWriter.write(try plan(), to: out.path, blob: blob)
+        let notes = try sentinel("notes.txt", in: out)
+        XCTAssertNoThrow(try CanvasExportWriter.write(try plan(reply(pages: [("home@phone.html", "<p>changed</p>")])), to: out.path, blob: blob))
+        XCTAssertEqual(try String(contentsOf: out.appendingPathComponent("home@phone.html")), "<p>changed</p>")
+        XCTAssertEqual(try Data(contentsOf: out.appendingPathComponent("notes.txt")), notes)
+        XCTAssertEqual(names(out), ["assets", "assets/kit.css", "checkpoint.json", "home@phone.html", "notes.txt"], "no temporary or replaced-aside file remains")
+    }
+    /// Chosen policy: a planned name the earlier export did not record is refused and left untouched, not replaced.
+    func testARepeatOverAnEarlierExportRefusesAPlannedNameItDidNotRecord() throws {
+        let out = dir.appendingPathComponent("repeat-unrecorded")
+        try CanvasExportWriter.write(try plan(), to: out.path, blob: blob)
+        try Data(manifest(files: coverage(pages: [], assets: [("assets/kit.css", exportCSSHash, exportCSS.count)])).utf8).write(to: out.appendingPathComponent("checkpoint.json"))
+        let page = try Data(contentsOf: out.appendingPathComponent("home@phone.html"))
+        XCTAssertThrowsError(try CanvasExportWriter.write(try plan(reply(pages: [("home@phone.html", "<p>changed</p>")])), to: out.path, blob: blob)) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "out_unavailable") }
+        XCTAssertEqual(try Data(contentsOf: out.appendingPathComponent("home@phone.html")), page, "the unrecorded name keeps its bytes")
+    }
+    /// The recorded name is replaced only if it is still the file that was there at admission: a different file moved into the name afterwards is refused and kept.
+    func testARepeatOverAnEarlierExportDoesNotReplaceARecordedNameThatWasSwappedForAnotherFileAfterAdmission() throws {
+        let out = dir.appendingPathComponent("repeat-swapped")
+        try CanvasExportWriter.write(try plan(), to: out.path, blob: blob)
+        var theirs = Data(), swapped = false
+        let seam = {
+            guard !swapped else { return }; swapped = true
+            try? FileManager.default.removeItem(at: out.appendingPathComponent("home@phone.html")); theirs = (try? self.sentinel("home@phone.html", in: out)) ?? Data()
+        }
+        XCTAssertThrowsError(try CanvasExportWriter.write(try plan(reply(pages: [("home@phone.html", "<p>changed</p>")])), to: out.path, beforeOpen: seam, blob: blob)) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "out_unavailable") }
+        XCTAssertEqual(try Data(contentsOf: out.appendingPathComponent("home@phone.html")), theirs)
+        XCTAssertEqual(names(out).filter { $0.hasPrefix(".") }, [], "no temporary or aside file remains")
+    }
+    /// Snapshots replace their own earlier files by an explicit named authority; nothing else in the folder is replaced.
+    func testASnapshotFolderReplacesOnlyTheNamesItWasGivenAuthorityFor() throws {
+        let shots = dir.appendingPathComponent("shots-authority"), name = "snapshot@home-phone.png"
+        let first = try CanvasConfinedFolder(shots.path, authority: .replacePlain([name]))
+        try first.place(name, Data([1]))
+        let second = try CanvasConfinedFolder(shots.path, authority: .replacePlain([name]))
+        try second.place(name, Data([2]))
+        XCTAssertEqual(try Data(contentsOf: shots.appendingPathComponent(name)), Data([2]))
+        let theirs = try sentinel("snapshot@other-phone.png", in: shots)
+        XCTAssertThrowsError(try second.place("snapshot@other-phone.png", Data([3]))) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "out_unavailable") }
+        XCTAssertEqual(try Data(contentsOf: shots.appendingPathComponent("snapshot@other-phone.png")), theirs, "a name outside the authority is never replaced")
+        XCTAssertEqual(names(shots).filter { $0.hasPrefix(".") }, [])
+        // The default authority replaces nothing at all.
+        let plain = try CanvasConfinedFolder(dir.appendingPathComponent("plain").path)
+        try plain.place(name, Data([1]))
+        XCTAssertThrowsError(try plain.place(name, Data([2]))); XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("plain/\(name)")), Data([1]))
     }
 }

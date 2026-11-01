@@ -89,7 +89,8 @@ struct CanvasSnapshotResult: Equatable {
     func render(folder: URL, screens: [String], viewports: [String], to out: URL) async throws -> [CanvasSnapshotResult] {
         let manifest = try CanvasExportManifest.read(folder)
         let plan = try Self.combinations(manifest, screens: screens, viewports: viewports)
-        let target = try CanvasConfinedFolder(out.path)
+        // Snapshots replace their own earlier files of the same name and nothing else in the folder.
+        let target = try CanvasConfinedFolder(out.path, authority: .replacePlain(Set(plan.map { "snapshot@\($0.screen)-\($0.viewport).png" })))
         var results: [CanvasSnapshotResult] = []
         for pair in plan {
             let viewport = manifest.viewports.first { $0.id == pair.viewport }!

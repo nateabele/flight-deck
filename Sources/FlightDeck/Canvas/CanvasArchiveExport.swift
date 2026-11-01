@@ -28,10 +28,13 @@ enum CanvasArchiveWriter {
     /// archive replaces the final name, so a refusal or a crash never leaves a half archive under the real name.
     static func write(store: CanvasStorage, canvasId: String, out: String, beforeOpen: (() -> Void)? = nil) throws -> CanvasArchiveSummary {
         let name = fileName(canvasId: canvasId)
+        let destination = try CanvasConfinedFolder.destination(out)
+        // A new or empty folder replaces nothing. Otherwise only this canvas's earlier archive is replaced, and only while it is still the file seen here.
         let folder = try CanvasConfinedFolder(out) { entries in
             guard entries.allSatisfy({ $0 == name || ($0.hasPrefix(".archive-") && $0.hasSuffix(".partial")) }) else {
                 throw CanvasConfinedFolder.refuse("--out is not empty and holds more than earlier archives of this canvas; nothing was written.")
             }
+            return .replaceOwned(CanvasConfinedFolder.identities(of: [name], in: destination))
         }
         var hasher = SHA256(), total = 0
         var info: (lastSeq: Int64, events: Int, blobs: Int) = (0, 0, 0)
@@ -47,12 +50,12 @@ enum CanvasArchiveWriter {
 
 extension CanvasConfinedFolder {
     /// Writes one file through `body`, confined like `place`, without ever holding the whole file in memory: a temporary file in the same
-    /// folder, fsynced, then renamed over the final name (which must be absent or a plain file).
+    /// folder, fsynced, then published by `publish` under the folder's `Authority` (an exclusive rename, replacing only what the authority names).
     ///
     /// The folder was checked when this value was made; paths can change after that, including an ancestor of `--out`, which no flag on
     /// the final component can guard. So the folder is pinned here: opened without following a link, and required to be the very directory
     /// that was checked (device and inode). Everything after that (the existing-name check, the temporary file, its publication and its
-    /// cleanup) goes through that descriptor with `fstatat`/`openat`/`renameat`/`unlinkat`, so no later pathname swap can redirect it.
+    /// cleanup) goes through that descriptor with `fstatat`/`openat`/`renameatx_np`/`unlinkat`, so no later pathname swap can redirect it.
     /// `beforeOpen` is a test seam, called after the checks and before the folder is pinned.
     func stream(_ relative: String, beforeOpen: (() -> Void)? = nil, _ body: (FileHandle) throws -> Void) throws {
         guard CanvasCheckpointExportPlan.isSafe(relative), !relative.contains("/") else { throw Self.refuse("unsafe file name") }
@@ -68,7 +71,7 @@ extension CanvasConfinedFolder {
         do {
             try body(handle)
             try handle.synchronize(); try handle.close()
-            guard renameat(directory, temporary, directory, relative) == 0 else { throw Self.refuse("could not place \(relative) in --out") }
+            try publish(in: directory, temporary: temporary, as: relative, relative: relative)
         } catch {
             try? handle.close(); unlinkat(directory, temporary, 0)
             throw error

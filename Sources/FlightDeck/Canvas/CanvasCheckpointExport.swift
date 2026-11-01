@@ -117,9 +117,20 @@ struct CanvasExportManifest: Codable {
 }
 
 /// A folder the caller named, and the only place a write may land. Every file name is checked, every parent folder is
-/// resolved and must still be inside the resolved root, and an existing destination must be a plain file.
+/// resolved and must still be inside the resolved root, and a name that is already taken is replaced only under an explicit `Authority`.
 struct CanvasConfinedFolder {
+    /// Who may be replaced, decided when the folder is admitted and never widened afterwards. Every publication is an exclusive,
+    /// no-replace rename, so an entry that arrived after admission is refused and left untouched under every case.
+    enum Authority {
+        /// The folder was new or empty at admission, or the caller replaces nothing: any existing name is someone else's.
+        case noReplace
+        /// A validated earlier export: only the names it recorded, and only while the entry is still the very file (device and inode) seen at admission.
+        case replaceOwned([String: (device: dev_t, inode: ino_t)])
+        /// The caller's own earlier output by name (snapshots): only these names, and only while the entry is a plain file.
+        case replacePlain(Set<String>)
+    }
     let url: URL
+    let authority: Authority
     private let resolved: String
     /// Which directory the checks were made on: a later open of the path must find this very directory, not whatever the path names by then.
     let identity: (device: dev_t, inode: ino_t)
@@ -135,16 +146,28 @@ struct CanvasConfinedFolder {
         guard out.hasPrefix("/"), !out.contains("\0"), out.utf8.count <= 1024 else { throw refuse("--out must be an absolute folder path.") }
         return URL(fileURLWithPath: out, isDirectory: true).standardizedFileURL
     }
-    /// Opens `out`, creating it when absent. A symbolic link or a plain file in its place is refused. `accepting` sees the
-    /// names already inside a non-empty folder and decides whether writing into it is allowed.
-    init(_ out: String, accepting: ([String]) throws -> Void = { _ in }) throws {
+    /// The plain files among `names` directly under `folder`, by device and inode: what an earlier export or archive left there, as seen now.
+    static func identities(of names: [String], in folder: URL) -> [String: (device: dev_t, inode: ino_t)] {
+        var found: [String: (device: dev_t, inode: ino_t)] = [:]
+        for name in names {
+            var info = stat()
+            if lstat(folder.appendingPathComponent(name).path, &info) == 0, info.st_mode & S_IFMT == S_IFREG { found[name] = (info.st_dev, info.st_ino) }
+        }
+        return found
+    }
+    /// Opens `out`, creating it when absent. A symbolic link or a plain file in its place is refused. `authority` is what may be replaced in a
+    /// new or empty folder; `accepting` sees the names already inside a non-empty folder, refuses it or names the authority that applies there
+    /// (without it, a non-empty folder is accepted under `authority`).
+    init(_ out: String, authority: Authority = .noReplace, accepting: (([String]) throws -> Authority)? = nil) throws {
         let url = try Self.destination(out), fm = FileManager.default
         // The identity is taken from the directory `accepting` looks at, so a later open can prove it is the same one.
         var info = stat()
         let absent = Self.kind(url) == nil
         if absent { try fm.createDirectory(at: url, withIntermediateDirectories: true) }
         guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { throw Self.refuse("--out is not a folder (symbolic links are not followed).") }
-        let entries = (try? fm.contentsOfDirectory(atPath: url.path)) ?? []; if !entries.isEmpty { try accepting(entries) }
+        let entries = (try? fm.contentsOfDirectory(atPath: url.path)) ?? []
+        var applies = authority; if !entries.isEmpty, let accepting { applies = try accepting(entries) }
+        self.authority = applies
         self.url = url; resolved = url.resolvingSymlinksInPath().path; identity = (info.st_dev, info.st_ino); created = absent
     }
     /// Opens the folder that was checked without following a link, and proves it is that very directory (device and inode), so a path that
@@ -159,8 +182,8 @@ struct CanvasConfinedFolder {
         guard fstat(directory, &info) == 0, info.st_dev == identity.device, info.st_ino == identity.inode else { close(directory); throw changed }
         return directory
     }
-    /// Writes one file, confined to the pinned folder: sub-folders are made and entered without following links, the bytes go to a temporary
-    /// file beside the target and replace it by `renameat`, and a failure removes only that temporary file, so an earlier file survives.
+    /// Writes one file, confined to the pinned folder: sub-folders are made (exclusively) and entered without following links, the bytes go to a
+    /// temporary file beside the target and are published by `publish`, and a failure removes only that temporary file, so an earlier file survives.
     func place(_ relative: String, _ bytes: Data, beforeOpen: (() -> Void)? = nil) throws {
         guard CanvasCheckpointExportPlan.isSafe(relative) else { throw Self.refuse("unsafe file name") }
         guard url.appendingPathComponent(relative).standardizedFileURL.path.hasPrefix(url.path + "/") else { throw Self.refuse("a file would land outside --out") }
@@ -169,17 +192,17 @@ struct CanvasConfinedFolder {
         var parent = root
         defer { if parent != root { close(parent) } }
         for (depth, part) in parts.dropLast().enumerated() {
+            let path = parts[...depth].joined(separator: "/")
             let made = mkdirat(parent, part, 0o777) == 0
-            if !made, errno != EEXIST { throw Self.refuse("could not create a folder inside --out") }
+            if !made, errno != EEXIST || !allowsExistingFolder(path) { throw Self.refuse(errno == EEXIST ? "\(path) already exists in --out and is not this export's; it was left untouched." : "could not create a folder inside --out") }
             let next = openat(parent, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             guard next >= 0 else { throw Self.refuse("a folder inside --out is a link or not a folder") }
             var folder = stat()
-            if made, fstat(next, &folder) == 0 { self.made.directories.append((parts[...depth].joined(separator: "/"), folder.st_dev, folder.st_ino)) }
+            if made, fstat(next, &folder) == 0 { self.made.directories.append((path, folder.st_dev, folder.st_ino)) }
+            else if !made, fstat(next, &folder) != 0 || !ownsFolder(path, folder) { close(next); throw Self.refuse("\(path) is not a folder this export made or may reuse; it was left untouched.") }
             if parent != root { close(parent) }
             parent = next
         }
-        var info = stat()
-        if fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT != S_IFREG { throw Self.refuse("\(relative) exists and is not a plain file") }
         let temporary = ".place-\(UUID().uuidString).partial"
         let descriptor = openat(parent, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
         guard descriptor >= 0 else { throw Self.refuse("could not create a file in --out") }
@@ -188,12 +211,58 @@ struct CanvasConfinedFolder {
             var file = stat()
             guard fstat(descriptor, &file) == 0 else { throw Self.refuse("could not create a file in --out") }
             try handle.write(contentsOf: bytes); try handle.synchronize(); try handle.close()
-            guard renameat(parent, temporary, parent, name) == 0 else { throw Self.refuse("could not place \(relative) in --out") }
+            try publish(in: parent, temporary: temporary, as: name, relative: relative)
             made.files.append((relative, file.st_dev, file.st_ino))
         } catch {
             try? handle.close(); unlinkat(parent, temporary, 0)
             throw error
         }
+    }
+    /// A folder that already exists under `path` may be entered only if this folder made it or the authority's earlier export recorded files in it.
+    private func allowsExistingFolder(_ path: String) -> Bool {
+        if made.directories.contains(where: { $0.path == path }) { return true }
+        if case .replaceOwned(let owned) = authority { return owned.keys.contains { $0.hasPrefix(path + "/") } }
+        return false
+    }
+    private func ownsFolder(_ path: String, _ info: stat) -> Bool {
+        if let own = made.directories.first(where: { $0.path == path }) { return own.device == info.st_dev && own.inode == info.st_ino }
+        return allowsExistingFolder(path)
+    }
+    /// A no-replace rename: `renameatx_np(RENAME_EXCL)`, or `linkat` then `unlinkat` where the filesystem has no such rename. An existing `to` fails with `EEXIST`.
+    private static func renameExclusively(_ directory: Int32, _ from: String, _ to: String) -> Int32 {
+        if renameatx_np(directory, from, directory, to, UInt32(RENAME_EXCL)) == 0 { return 0 }
+        guard errno == ENOTSUP || errno == EINVAL else { return -1 }
+        guard linkat(directory, from, directory, to, 0) == 0 else { return -1 }
+        unlinkat(directory, from, 0)
+        return 0
+    }
+    /// Whether the authority lets `relative` be replaced by what is now at that name.
+    private func mayReplace(_ relative: String, _ info: stat) -> Bool {
+        guard info.st_mode & S_IFMT == S_IFREG else { return false }
+        switch authority {
+        case .noReplace: return false
+        case .replaceOwned(let owned): return owned[relative].map { $0.device == info.st_dev && $0.inode == info.st_ino } ?? false
+        case .replacePlain(let names): return names.contains(relative)
+        }
+    }
+    /// Publishes a finished temporary file under `name`, never replacing unconditionally. The first try is exclusive: a free name is taken and an
+    /// existing one is not touched. Only where the authority names `relative` is the occupant moved aside (exclusively), checked to be what the
+    /// authority allows, and then replaced; anything else is put back where it was and the export refuses. The caller removes the temporary on failure.
+    func publish(in directory: Int32, temporary: String, as name: String, relative: String) throws {
+        if Self.renameExclusively(directory, temporary, name) == 0 { return }
+        guard errno == EEXIST else { throw Self.refuse("could not place \(relative) in --out") }
+        let aside = ".place-\(UUID().uuidString).replaced"
+        var info = stat()
+        guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0, mayReplace(relative, info) else {
+            throw Self.refuse("\(relative) already exists in --out and is not this export's to replace; it was left untouched.")
+        }
+        guard Self.renameExclusively(directory, name, aside) == 0 else { throw Self.refuse("could not replace \(relative) in --out; it was left untouched.") }
+        let verified = fstatat(directory, aside, &info, AT_SYMLINK_NOFOLLOW) == 0 && mayReplace(relative, info)
+        guard verified, Self.renameExclusively(directory, temporary, name) == 0 else {
+            guard Self.renameExclusively(directory, aside, name) == 0 else { throw Self.refuse("\(relative) in --out changed while it was replaced and could not be put back; it is kept as \(aside).") }
+            throw Self.refuse(verified ? "could not place \(relative) in --out; the earlier file was put back." : "\(relative) in --out changed while it was replaced; it was put back untouched.")
+        }
+        unlinkat(directory, aside, 0)
     }
     /// Undoes this folder's own work after a failed export, and nothing else. Each file and sub-folder `place` made is removed only if the entry now
     /// under that name is still the very one it made (device and inode), through the pinned folder, never by path; a sub-folder and the output folder
@@ -244,11 +313,14 @@ enum CanvasExportWriter {
         }
         let url = try CanvasConfinedFolder.destination(out), fm = FileManager.default
         let wasEmpty = !fm.fileExists(atPath: url.path) || ((try? fm.contentsOfDirectory(atPath: url.path)) ?? ["?"]).isEmpty
-        // Only an earlier export of this very checkpoint is replaced; anything else already in the folder is someone's.
+        // A new or empty folder replaces nothing. Only an earlier export of this very checkpoint is replaced, and only the names it recorded
+        // (its manifest and the files the manifest covers), each only while it is still the file seen here; anything else is someone's.
         let folder = try CanvasConfinedFolder(out) { _ in
             guard let previous = try? CanvasExportManifest.read(url), previous.identity == plan.identity else {
                 throw CanvasConfinedFolder.refuse("--out is not empty and is not an earlier export of this same canvas, document, checkpoint and tree; nothing was written.")
             }
+            let recorded = (Array(previous.hashes.files.keys) + [CanvasCheckpointExportPlan.manifestName]).filter(CanvasCheckpointExportPlan.isSafe)
+            return .replaceOwned(CanvasConfinedFolder.identities(of: recorded, in: url))
         }
         do {
             for page in plan.pages { try folder.place(page.path, Data(page.html.utf8), beforeOpen: beforeOpen) }

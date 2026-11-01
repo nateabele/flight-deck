@@ -160,7 +160,7 @@ enum CanvasAttachmentPolicy {
         let work = try workingFolder(beside: folder)
         previewCount += 1
         let name = "edit-\(screen)@\(viewport)-\(previewCount).html"
-        try CanvasConfinedFolder(work.path).place(name, Data(html.utf8))
+        try CanvasConfinedFolder(work.path).place(name, Data(html.utf8))   // default authority: each preview name is new and nothing is replaced
         if let old = pageURL, old.deletingLastPathComponent().standardizedFileURL == work.standardizedFileURL { try? FileManager.default.removeItem(at: old) }
         pageURL = work.appendingPathComponent(name)
     }
