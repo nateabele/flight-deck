@@ -121,6 +121,8 @@ struct CanvasExportManifest: Codable {
 struct CanvasConfinedFolder {
     let url: URL
     private let resolved: String
+    /// Which directory the checks were made on: a later open of the path must find this very directory, not whatever the path names by then.
+    let identity: (device: dev_t, inode: ino_t)
     static func refuse(_ message: String) -> CanvasControlError { CanvasControlError(code: "out_unavailable", message: message) }
     private static func kind(_ url: URL) -> mode_t? { var info = stat(); return lstat(url.path, &info) == 0 ? info.st_mode & S_IFMT : nil }
     /// `out` as a standardized absolute path. A relative or NUL-bearing path is refused: the app's working directory is not the caller's.
@@ -132,23 +134,74 @@ struct CanvasConfinedFolder {
     /// names already inside a non-empty folder and decides whether writing into it is allowed.
     init(_ out: String, accepting: ([String]) throws -> Void = { _ in }) throws {
         let url = try Self.destination(out), fm = FileManager.default
-        switch Self.kind(url) {
-        case nil: try fm.createDirectory(at: url, withIntermediateDirectories: true)
-        case S_IFDIR?: let entries = (try? fm.contentsOfDirectory(atPath: url.path)) ?? []; if !entries.isEmpty { try accepting(entries) }
-        default: throw Self.refuse("--out is not a folder (symbolic links are not followed).")
-        }
-        self.url = url; resolved = url.resolvingSymlinksInPath().path
+        // The identity is taken from the directory `accepting` looks at, so a later open can prove it is the same one.
+        var info = stat()
+        if Self.kind(url) == nil { try fm.createDirectory(at: url, withIntermediateDirectories: true) }
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { throw Self.refuse("--out is not a folder (symbolic links are not followed).") }
+        let entries = (try? fm.contentsOfDirectory(atPath: url.path)) ?? []; if !entries.isEmpty { try accepting(entries) }
+        self.url = url; resolved = url.resolvingSymlinksInPath().path; identity = (info.st_dev, info.st_ino)
     }
-    func place(_ relative: String, _ bytes: Data) throws {
+    /// Opens the folder that was checked without following a link, and proves it is that very directory (device and inode), so a path that
+    /// was swapped afterwards, `--out` itself or any ancestor of it, is refused instead of followed. `beforeOpen` is a test seam for that moment.
+    /// The caller closes the descriptor and does everything after through it.
+    func pin(beforeOpen: (() -> Void)? = nil) throws -> Int32 {
+        beforeOpen?()
+        let changed = Self.refuse("--out changed while it was being written; nothing was written through the new path.")
+        let directory = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { throw changed }
+        var info = stat()
+        guard fstat(directory, &info) == 0, info.st_dev == identity.device, info.st_ino == identity.inode else { close(directory); throw changed }
+        return directory
+    }
+    /// Writes one file, confined to the pinned folder: sub-folders are made and entered without following links, the bytes go to a temporary
+    /// file beside the target and replace it by `renameat`, and a failure removes only that temporary file, so an earlier file survives.
+    func place(_ relative: String, _ bytes: Data, beforeOpen: (() -> Void)? = nil) throws {
         guard CanvasCheckpointExportPlan.isSafe(relative) else { throw Self.refuse("unsafe file name") }
-        let target = url.appendingPathComponent(relative).standardizedFileURL
-        guard target.path.hasPrefix(url.path + "/") else { throw Self.refuse("a file would land outside --out") }
-        let parent = target.deletingLastPathComponent()
-        if Self.kind(parent) == nil { try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false) }
-        // The resolved parent must still be inside the resolved root: a symlinked sub-folder cannot redirect a write.
-        guard Self.kind(parent) == S_IFDIR, parent.resolvingSymlinksInPath().path.hasPrefix(resolved) else { throw Self.refuse("a folder inside --out is a link or not a folder") }
-        if let existing = Self.kind(target), existing != S_IFREG { throw Self.refuse("\(relative) exists and is not a plain file") }
-        try bytes.write(to: target, options: .atomic)
+        guard url.appendingPathComponent(relative).standardizedFileURL.path.hasPrefix(url.path + "/") else { throw Self.refuse("a file would land outside --out") }
+        let root = try pin(beforeOpen: beforeOpen); defer { close(root) }
+        let parts = relative.split(separator: "/").map(String.init), name = parts[parts.count - 1]
+        var parent = root
+        defer { if parent != root { close(parent) } }
+        for part in parts.dropLast() {
+            if mkdirat(parent, part, 0o777) != 0, errno != EEXIST { throw Self.refuse("could not create a folder inside --out") }
+            let next = openat(parent, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard next >= 0 else { throw Self.refuse("a folder inside --out is a link or not a folder") }
+            if parent != root { close(parent) }
+            parent = next
+        }
+        var info = stat()
+        if fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT != S_IFREG { throw Self.refuse("\(relative) exists and is not a plain file") }
+        let temporary = ".place-\(UUID().uuidString).partial"
+        let descriptor = openat(parent, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
+        guard descriptor >= 0 else { throw Self.refuse("could not create a file in --out") }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        do {
+            try handle.write(contentsOf: bytes); try handle.synchronize(); try handle.close()
+            guard renameat(parent, temporary, parent, name) == 0 else { throw Self.refuse("could not place \(relative) in --out") }
+        } catch {
+            try? handle.close(); unlinkat(parent, temporary, 0)
+            throw error
+        }
+    }
+    /// Removes everything inside the pinned folder (never the folder, never anything a link points at). Best effort, for a failed export.
+    func removeContents() {
+        guard let root = try? pin() else { return }
+        defer { close(root) }
+        Self.empty(root)
+    }
+    private static func empty(_ directory: Int32) {
+        let duplicate = dup(directory)
+        guard let stream = fdopendir(duplicate) else { close(duplicate); return }
+        var names: [String] = []
+        while let entry = readdir(stream) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) { $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) } }
+            if name != "." && name != ".." { names.append(name) }
+        }
+        closedir(stream)
+        for name in names where unlinkat(directory, name, 0) != 0 {
+            let child = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            if child >= 0 { empty(child); close(child); unlinkat(directory, name, AT_REMOVEDIR) }
+        }
     }
 }
 
@@ -157,7 +210,7 @@ enum CanvasExportWriter {
     /// Every byte is read and checked before the first file is written, and a write that fails part way removes what it wrote into
     /// a folder that was empty or absent, so a refusal never leaves a half-export that would block the retry.
     @discardableResult
-    static func write(_ plan: CanvasCheckpointExportPlan, to out: String, blob: (String) throws -> Data) throws -> [String] {
+    static func write(_ plan: CanvasCheckpointExportPlan, to out: String, beforeOpen: (() -> Void)? = nil, blob: (String) throws -> Data) throws -> [String] {
         let assets: [(path: String, bytes: Data)] = try plan.assets.map { asset in
             let bytes = try blob(asset.blobHash)
             guard bytes.count == asset.byteLength, CanvasBlobStore.hash(bytes) == asset.blobHash else { throw CanvasControlError(code: "version_missing", message: "A pinned resource's bytes are missing or differ (\(asset.path)); nothing was substituted.") }
@@ -172,13 +225,13 @@ enum CanvasExportWriter {
             }
         }
         do {
-            for page in plan.pages { try folder.place(page.path, Data(page.html.utf8)) }
-            for asset in assets { try folder.place(asset.path, asset.bytes) }
+            for page in plan.pages { try folder.place(page.path, Data(page.html.utf8), beforeOpen: beforeOpen) }
+            for asset in assets { try folder.place(asset.path, asset.bytes, beforeOpen: beforeOpen) }
             // The manifest is the completion marker: a folder without it is an interrupted export.
-            try folder.place(CanvasCheckpointExportPlan.manifestName, Data(plan.checkpointJSON.utf8))
+            try folder.place(CanvasCheckpointExportPlan.manifestName, Data(plan.checkpointJSON.utf8), beforeOpen: beforeOpen)
         } catch {
             if wasEmpty {
-                if existed { for entry in (try? fm.contentsOfDirectory(atPath: url.path)) ?? [] { try? fm.removeItem(at: url.appendingPathComponent(entry)) } }
+                if existed { folder.removeContents() }
                 else { try? fm.removeItem(at: url) }
             }
             throw error

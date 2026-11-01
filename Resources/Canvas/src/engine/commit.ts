@@ -86,6 +86,12 @@ export class CanvasEngine {
   get recoveredInteractions() { return structuredClone(this.recoveredCaptures); }
   get checkpoints() { return structuredClone(this.current.events.flatMap(e => e.kind === 'checkpoint.created' ? [e.payload] : [])); }
   get history() { return this.current.events.flatMap(e => e.kind === 'restore.applied' || e.kind === 'history.applied' ? [{ id: e.eventId, scopeId: e.scopeId, previousEntryId: e.payload.previousEntryId, sourceCheckpointId: e.payload.sourceCheckpointId, resultingRevision: e.revision }] : []); }
+  private retained: { index: Map<string, HydratedCheckpoint>; refs: Set<string> } | undefined;
+  /** Every blob named by a checkpoint this engine has had acknowledged (the index only ever holds committed ones). */
+  private retainedBlobRefs(): Set<string> {
+    if (this.retained?.index !== this.checkpointIndex) this.retained = { index: this.checkpointIndex, refs: new Set([...this.checkpointIndex.values()].flatMap(checkpointBlobRefs)) };
+    return this.retained.refs;
+  }
   private serialize<T>(work: () => Promise<T>): Promise<T> { const next = this.queue.then(work); this.queue = next.catch(() => {}); return next; }
   private async reload(bundle?: RecoveryBundle) {
     const { replayer, checkpoints, captures, ...next } = await recoverCanvas(this.host, this.canvasId, this.options.lease, this.options.initial, this.options.sessionId, bundle);
@@ -377,6 +383,10 @@ export class CanvasEngine {
       : event?.kind === 'restore.applied' ? checkpointBlobRefs(checkpoints.get(event.payload.sourceCheckpointId)!)
         : event?.kind === 'resource' && event.payload.blobHash ? [event.payload.blobHash] : [];
     blobRefs = [...new Set([...blobRefs, ...(prepared?.blobRefs ?? []), ...(prepared?.checkpoints ?? []).flatMap(checkpointBlobRefs), ...(event?.kind === 'history.applied' ? checkpointBlobRefs(checkpoints.get(event.payload.sourceCheckpointId)!) : [])])];
+    // A blob an acknowledged checkpoint already names is durably retained (native references are insert-or-ignore and never pruned),
+    // so a restore names only the blobs storage has not seen: its before-image's new ones, not the whole target again.
+    const retained = this.retainedBlobRefs();
+    blobRefs = blobRefs.filter(hash => !retained.has(hash));
     // One commit names a bounded number of blobs, which native storage also enforces. Refuse here, before any write.
     if (blobRefs.length > MAX_APPEND_BLOB_REFS) fail('bounds', `this command references ${blobRefs.length} blobs; one commit may reference at most ${MAX_APPEND_BLOB_REFS}`);
     let trial: Replayer | undefined;

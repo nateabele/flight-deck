@@ -265,4 +265,51 @@ final class CanvasCheckpointExportTests: XCTestCase {
         a.checkpointID = "pairing-r9"; XCTAssertThrowsError(try a.validate(), "checkpoint not named for its revision"); a.checkpointID = "pairing-r2"
         a.visualID = "../x"; XCTAssertThrowsError(try a.validate())
     }
+
+    // MARK: fix round 2: the export folder is pinned between the check and the write (the F3 method, applied to `place`)
+    private func swap(_ path: URL, with elsewhere: URL) -> () -> Void {
+        let moved = path.deletingLastPathComponent().appendingPathComponent(path.lastPathComponent + ".moved")
+        return {
+            try? FileManager.default.moveItem(at: path, to: moved)
+            try? FileManager.default.createSymbolicLink(at: path, withDestinationURL: elsewhere)
+        }
+    }
+    /// A folder that is not part of the export and holds a file of someone else's, which nothing may write beside or remove.
+    private func bystander() throws -> (folder: URL, file: URL) {
+        let folder = dir.appendingPathComponent("bystander-" + UUID().uuidString), file = folder.appendingPathComponent("theirs.txt")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("assets"), withIntermediateDirectories: true)
+        try Data("theirs".utf8).write(to: file)
+        return (folder, file)
+    }
+    private func names(_ folder: URL) -> [String] { ((try? FileManager.default.subpathsOfDirectory(atPath: folder.path)) ?? []).sorted() }
+    func testAnExportFolderReplacedByALinkAfterTheCheckDoesNotRedirectThePagesAndALeftoverCleanupNeverReachesTheTarget() throws {
+        let other = try bystander(), before = names(other.folder)
+        let out = dir.appendingPathComponent("race-leaf"); try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)   // empty: a failed export cleans it up
+        XCTAssertThrowsError(try CanvasExportWriter.write(try plan(), to: out.path, beforeOpen: swap(out, with: other.folder), blob: blob)) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "out_unavailable") }
+        XCTAssertEqual(names(other.folder), before, "nothing was written beside, or removed from, the link's target")
+        XCTAssertEqual(try Data(contentsOf: other.file), Data("theirs".utf8))
+        XCTAssertEqual(names(dir.appendingPathComponent("race-leaf.moved")), [], "and nothing landed in the folder that moved")
+    }
+    func testAnAncestorOfTheExportFolderReplacedByALinkAfterTheCheckDoesNotRedirectThePagesAndAPriorExportSurvives() throws {
+        let other = try bystander()
+        try FileManager.default.createDirectory(at: other.folder.appendingPathComponent("out"), withIntermediateDirectories: true)
+        let before = names(other.folder), ancestor = dir.appendingPathComponent("race-a"), out = ancestor.appendingPathComponent("out")
+        try FileManager.default.createDirectory(at: ancestor, withIntermediateDirectories: true)
+        try CanvasExportWriter.write(try plan(), to: out.path, blob: blob)
+        let prior = names(out); let page = try Data(contentsOf: out.appendingPathComponent("home@phone.html"))
+        XCTAssertThrowsError(try CanvasExportWriter.write(try plan(reply(pages: [("home@phone.html", "<p>changed</p>")])), to: out.path, beforeOpen: swap(ancestor, with: other.folder), blob: blob)) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "out_unavailable") }
+        XCTAssertEqual(names(other.folder), before, "the link's target is untouched")
+        let moved = dir.appendingPathComponent("race-a.moved/out")
+        XCTAssertEqual(names(moved), prior, "the earlier export is exactly as it was, with no partial file")
+        XCTAssertEqual(try Data(contentsOf: moved.appendingPathComponent("home@phone.html")), page)
+    }
+    func testASnapshotFolderReplacedByALinkAfterTheCheckDoesNotRedirectThePngAndTheEarlierFileSurvives() throws {
+        let other = try bystander(), before = names(other.folder)
+        let out = dir.appendingPathComponent("race-shots"), folder = try CanvasConfinedFolder(out.path)
+        try folder.place("snapshot@a-b.png", Data([1]))
+        XCTAssertThrowsError(try folder.place("snapshot@a-b.png", Data([2]), beforeOpen: swap(out, with: other.folder))) { XCTAssertEqual(($0 as? CanvasControlError)?.code, "out_unavailable") }
+        XCTAssertEqual(names(other.folder), before)
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("race-shots.moved/snapshot@a-b.png")), Data([1]), "the earlier file is as it was")
+        XCTAssertEqual(names(dir.appendingPathComponent("race-shots.moved")), ["snapshot@a-b.png"], "and no temporary file remains")
+    }
 }

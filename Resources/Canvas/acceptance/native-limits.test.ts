@@ -6,7 +6,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CanvasEngine } from '../src/engine/commit.ts';
-import { hashJson } from '../src/engine/hash.ts';
+import { hashJson, hashScope } from '../src/engine/hash.ts';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createDocument } from '../src/engine/model.ts';
 import type { DocumentState, EngineCommand } from '../src/engine/protocol.ts';
 import { NativeHostProcess, nativeHostAvailable } from '../test/fixtures/native-host.ts';
@@ -102,4 +105,47 @@ test('I2: a single command that genuinely needs more than 1,024 blob references 
     // The canvas is not wedged: an ordinary edit still commits.
     await engine.submit({ eventId: 'after', actorId: 'actor', scopeId: 'leaf-0', branchId: engine.state.branchId, baseRevision: engine.state.revision, transactionId: 'tx-after', operations: [{ op: 'text', nodeId: 'leaf-0', text: 'ok' }] });
   } finally { native.close(); }
+});
+
+// Fix round 2 (whole-branch fix review F1): a checkpoint accepted at ~1,000 nodes must stay restorable after ~100 of its leaves change.
+// The source's references are already durably retained, so a restore names only the before-image blobs storage has not seen.
+test('F1: restoring a ~1,000-node checkpoint after 100 leaves changed commits, undoes, reopens and exports with every blob retained', { skip, timeout: 600_000 }, async () => {
+  const native = new NativeHostProcess(); await native.open();
+  const dir = mkdtempSync(join(tmpdir(), 'canvas-restore-'));
+  try {
+    const host = native.host(), named = new Set<string>(); let widest = 0;
+    const append = host.append.bind(host);
+    host.append = async request => { widest = Math.max(widest, request.blobRefs.length); for (const h of request.blobRefs) named.add(h); return append(request); };
+    const engine = await CanvasEngine.open(host, 'canvas-a', options(native));
+    await seedLeaves(engine, 1000);
+    await engine.submit(checkpoint(engine, 'A'));
+    const targetHash = hashJson(engine.state.nodes);
+    // Change 100 leaves: the before-image of the restore shares ~900 blobs with the target and has ~100 new ones.
+    await engine.submit({ eventId: 'change-100', actorId: 'actor', scopeId: engine.state.rootId, branchId: engine.state.branchId, baseRevision: engine.state.revision, transactionId: 'tx-change-100',
+      operations: Array.from({ length: 100 }, (_, i) => ({ op: 'text' as const, nodeId: `leaf-${i}`, text: `changed ${i}` })) });
+    const changed = hashJson(engine.state.nodes);
+    assert.notEqual(changed, targetHash);
+    const restore = { eventId: 'restore-a', actorId: 'actor', checkpointId: 'A', scopeId: engine.state.rootId, expectedRevision: engine.state.revision,
+      expectedScopeHash: hashScope(engine.state, engine.state.rootId), statePolicy: 'preserve-compatible' as const, insertion: null };
+    const plan = await engine.previewRestore(restore); assert.deepEqual(plan.conflicts, []);
+    await engine.submit({ kind: 'restore.apply', request: restore, planHash: plan.planHash }).catch(error => { throw new Error(`restore refused with head ${engine.lastSeq}: ${error.message}`); });
+    const restored = hashJson(engine.state.nodes);
+    // Undo goes back to the before-image, which was kept intact.
+    const undo = { eventId: 'undo-a', actorId: 'actor', scopeId: engine.state.rootId, direction: 'undo' as const, targetId: null, expectedRevision: engine.state.revision, statePolicy: 'preserve-compatible' as const, insertion: null };
+    const undoPlan = await engine.previewHistory(undo); assert.deepEqual(undoPlan.conflicts, []);
+    await engine.submit({ kind: 'history.apply', request: undo, planHash: undoPlan.planHash });
+    assert.equal(hashJson(engine.state.nodes), changed, 'undo returns the 100 changed leaves exactly');
+    assert.notEqual(restored, changed);
+    const hash = hashJson(engine.state), seq = engine.lastSeq;
+    await native.replaceLease();
+    const current = native.host(), recovered = await CanvasEngine.open(current, 'canvas-a', options(native));
+    assert.equal(recovered.lastSeq, seq); assert.equal(hashJson(recovered.state), hash); assert.equal(recovered.checkpoints.length, 1);
+    assert.ok(widest <= 1024, `no single append named more than the bound (${widest})`);
+    for (const h of named) await current.getBlob('canvas-a', h);
+    // Export: every blob the retained checkpoints name is in the archive.
+    const out = join(dir, 'canvas.archive.json'), streamed = await native.exportToFile(out);
+    const archive = JSON.parse(readFileSync(out, 'utf8')) as { events: unknown[]; blobs: Record<string, string> };
+    assert.equal(streamed.lastSeq, seq); assert.equal(archive.events.length, seq);
+    for (const h of named) assert.ok(Object.hasOwn(archive.blobs, h), `archive holds ${h}`);
+  } finally { native.close(); rmSync(dir, { recursive: true, force: true }); }
 });

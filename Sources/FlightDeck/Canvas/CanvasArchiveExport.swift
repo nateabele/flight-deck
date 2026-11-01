@@ -26,7 +26,7 @@ enum CanvasArchiveWriter {
     /// opened and confined first (a symbolic link or a plain file in its place is refused; a non-empty folder is accepted only if
     /// everything in it is an earlier archive of this canvas), bytes go to a temporary file inside it, and only a complete, fsynced
     /// archive replaces the final name, so a refusal or a crash never leaves a half archive under the real name.
-    static func write(store: CanvasStorage, canvasId: String, out: String) throws -> CanvasArchiveSummary {
+    static func write(store: CanvasStorage, canvasId: String, out: String, beforeOpen: (() -> Void)? = nil) throws -> CanvasArchiveSummary {
         let name = fileName(canvasId: canvasId)
         let folder = try CanvasConfinedFolder(out) { entries in
             guard entries.allSatisfy({ $0 == name || ($0.hasPrefix(".archive-") && $0.hasSuffix(".partial")) }) else {
@@ -35,7 +35,7 @@ enum CanvasArchiveWriter {
         }
         var hasher = SHA256(), total = 0
         var info: (lastSeq: Int64, events: Int, blobs: Int) = (0, 0, 0)
-        try folder.stream(name) { handle in
+        try folder.stream(name, beforeOpen: beforeOpen) { handle in
             info = try store.exportArchive(canvasId: canvasId) { chunk in
                 try handle.write(contentsOf: chunk); hasher.update(data: chunk); total += chunk.count
             }
@@ -48,22 +48,29 @@ enum CanvasArchiveWriter {
 extension CanvasConfinedFolder {
     /// Writes one file through `body`, confined like `place`, without ever holding the whole file in memory: a temporary file in the same
     /// folder, fsynced, then renamed over the final name (which must be absent or a plain file).
-    func stream(_ relative: String, _ body: (FileHandle) throws -> Void) throws {
+    ///
+    /// The folder was checked when this value was made; paths can change after that, including an ancestor of `--out`, which no flag on
+    /// the final component can guard. So the folder is pinned here: opened without following a link, and required to be the very directory
+    /// that was checked (device and inode). Everything after that (the existing-name check, the temporary file, its publication and its
+    /// cleanup) goes through that descriptor with `fstatat`/`openat`/`renameat`/`unlinkat`, so no later pathname swap can redirect it.
+    /// `beforeOpen` is a test seam, called after the checks and before the folder is pinned.
+    func stream(_ relative: String, beforeOpen: (() -> Void)? = nil, _ body: (FileHandle) throws -> Void) throws {
         guard CanvasCheckpointExportPlan.isSafe(relative), !relative.contains("/") else { throw Self.refuse("unsafe file name") }
-        let target = url.appendingPathComponent(relative).standardizedFileURL
-        guard target.path.hasPrefix(url.path + "/") else { throw Self.refuse("a file would land outside --out") }
+        guard url.appendingPathComponent(relative).standardizedFileURL.path.hasPrefix(url.path + "/") else { throw Self.refuse("a file would land outside --out") }
+        let directory = try pin(beforeOpen: beforeOpen)
+        defer { close(directory) }
         var info = stat()
-        if lstat(target.path, &info) == 0, info.st_mode & S_IFMT != S_IFREG { throw Self.refuse("\(relative) exists and is not a plain file") }
-        let temporary = url.appendingPathComponent(".archive-\(UUID().uuidString).partial")
-        let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        if fstatat(directory, relative, &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT != S_IFREG { throw Self.refuse("\(relative) exists and is not a plain file") }
+        let temporary = ".archive-\(UUID().uuidString).partial"
+        let descriptor = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw Self.refuse("could not create a file in --out") }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         do {
             try body(handle)
             try handle.synchronize(); try handle.close()
-            guard rename(temporary.path, target.path) == 0 else { throw Self.refuse("could not place \(relative) in --out") }
+            guard renameat(directory, temporary, directory, relative) == 0 else { throw Self.refuse("could not place \(relative) in --out") }
         } catch {
-            try? handle.close(); try? FileManager.default.removeItem(at: temporary)
+            try? handle.close(); unlinkat(directory, temporary, 0)
             throw error
         }
     }

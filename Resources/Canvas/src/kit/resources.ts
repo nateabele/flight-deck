@@ -9,7 +9,7 @@ export const bundledResourceDefinitions: ReadonlyArray<{ file: string; resourceI
   { file: 'kit-catalog.json', resourceId: 'builtin.kit.catalog', version: KIT_VERSION, kind: 'component' },
   ...PROFILE_IDS.map(id => ({ file: `${id}.json`, resourceId: `builtin.profile.${id}`, version: id, kind: 'tokens' as const })),
   { file: 'preview.js', resourceId: 'builtin.renderer', version: RENDERER_VERSION, kind: 'provider' },
-  { file: 'shell.js', resourceId: 'builtin.engine', version: 'canvas-engine-1+recovery-1.0.0', kind: 'engine' },
+  { file: 'shell.js', resourceId: 'builtin.engine', version: 'canvas-engine-1+recovery-1.1.0', kind: 'engine' },
   { file: 'NOTICES.txt', resourceId: 'builtin.notices', version: KIT_VERSION, kind: 'asset' },
 ];
 export type PinnedResource = { resource: Resource; file: string; blobHash: string; byteLength: number; };

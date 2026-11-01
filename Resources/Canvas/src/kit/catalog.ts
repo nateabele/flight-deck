@@ -2,7 +2,7 @@ import { resourceReferenceSchema } from '../engine/protocol.ts';
 import type { PreviewNode, Json } from '../engine/protocol.ts';
 import { MAX_HTML_BYTES } from '../project/html.ts';
 export const KIT_VERSION = 'apple-kit-1.3.0';
-export const RENDERER_VERSION = 'canvas-renderer-2.5.6';
+export const RENDERER_VERSION = 'canvas-renderer-2.5.7';
 export const PROFILE_IDS = ['macOS-15-v2', 'macOS-26-v2'] as const;
 type Rule = 'string' | 'boolean' | 'number' | 'value' | 'length' | 'id' | 'color' | 'resources' | 'nodes' | 'html' | readonly string[];
 type Recipe = { tag: string; props?: Record<string, Rule>; styles?: readonly string[]; parent?: readonly string[]; children?: readonly string[]; leaf?: boolean; upstream?: string; };

@@ -928,3 +928,17 @@ Measured after the fix (same corpus and machines as above; `task-11-fix1-*.log/j
 
 What is not fixed: every event still costs O(nodes) to validate and hash, so recovery is O(history x nodes) and the 2 s budget is still missed by a wide margin on large histories. Trusting a verified snapshot to skip the prefix would remove the cost and also the replay
 validation the reviews required, so it was not done. These are measurements on one machine per row, not a bound on other histories.
+
+### Task 11 fix round 2 (production review of fix round 1)
+
+Versions: renderer `canvas-renderer-2.5.7` and engine `canvas-engine-1+recovery-1.1.0` (the renderer bundle contains the engine's commit code); kit and profiles unchanged; two ledger entries appended (82), none edited. Journal format, event kinds and request hashes are unchanged.
+
+- **A restore names only the blobs storage has not seen (F1).** A checkpoint accepted at about 1,000 nodes could become unrestorable once about 100 of its leaves changed: the restore appended the target's whole reference set plus the before-image's, over the 1,024 bound.
+  Native references are insert-or-ignore and never pruned, so the engine now drops from an append's references every blob that an acknowledged checkpoint already names (`retainedBlobRefs`, derived from the committed checkpoint index, replaced only after a commit or a reload). The before-image is still captured and written in full, undo and the archive are unchanged, and the cap
+  and history are untouched. A single command that genuinely adds more than 1,024 new blobs is still refused before anything is written.
+- **A `read` page is bounded by the frame it travels in (F2).** The reply is JSON that the transport encodes again as one String, so quotes and backslashes escape twice: a 2.6 MB event body is a 5.2 MB frame. `read` now measures the real `canvas` frame (`CanvasControl.wireSize`) against `readWireLimit` (the 4 MiB cap less 4 KiB) and halves the page until it fits.
+  A first event that cannot fit alone is refused with a small `read_event_too_large` that points at `export --out`; the global transport cap is unchanged.
+- **The archive writer pins its output directory (F3).** `export --out` checks the folder, and a swap of the folder or any ancestor for a symbolic link between that check and the write used to redirect the archive (`O_NOFOLLOW` guards only the last component). The folder's device and inode are recorded at the check; the writer opens it without following a link, requires the same identity,
+  and then creates, publishes (`renameat`) and cleans up (`unlinkat`) only through that descriptor. A changed path is refused (`out_unavailable`) and an earlier archive is left as it was. The test seam is `CanvasArchiveWriter.write(... beforeOpen:)`. `place` (checkpoint export) is not changed.
+- **The real `flightdeck` process is tested against the service (E1).** `CanvasArchiveTransportTests` runs the built CLI binary against a real `FleetService` and control socket in front of `CanvasControl` with Canvas disabled: an archive over 4 MiB through `export --out`, a paged `read` visiting every sequence once, the inline-export refusal and the oversized-event refusal, all by exit status and stdout/stderr.
+  The committed journal is appended through real storage rather than by an engine, and the app's windows, sessions and providers are absent.

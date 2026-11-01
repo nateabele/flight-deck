@@ -136,18 +136,32 @@ enum CanvasPreferences {
     static let inlineArchiveLimit = 2 * 1024 * 1024
     /// One `read` page: at most this many bytes of event bodies (an escaped frame stays under the transport cap), and no single event larger than `readEventLimit`.
     static let readPageBytes = 1_500_000, readEventLimit = 3 * 1024 * 1024
+    /// The most one `read` reply may weigh as the transport frame it travels in. Mutable only so a test can make the trimming observable.
+    static var readWireLimit = TimelineLimits.maximumMessageSize - 4096
     private func readPage(_ registration: Registration, _ request: WireCanvasRequest) throws -> String {
         let id = registration.canvasId, store = try storage(for: registration)
         let after = Int64(request.after ?? 0), limit = request.limit ?? CanvasStorage.recoveryPageEvents
         let header = try store.load(canvasId: id, fullReplay: true, header: true)
-        let events = try store.events(canvasId: id, after: after, limit: limit, maxBytes: Self.readPageBytes)
-        if let big = events.first(where: { $0.body.count > Self.readEventLimit }) {
-            throw CanvasControlError(code: "read_event_too_large", message: "Event \(big.seq) is \(big.body.count) bytes, more than one reply carries. Run `flightdeck canvas export \(id) --out DIR` to read it from the archive.")
+        var events = try store.events(canvasId: id, after: after, limit: limit, maxBytes: Self.readPageBytes)
+        func tooLarge(_ event: CanvasStoredEvent) -> CanvasControlError {
+            CanvasControlError(code: "read_event_too_large", message: "Event \(event.seq) is \(event.body.count) bytes, more than one reply carries. Run `flightdeck canvas export \(id) --out DIR` to read it from the archive.")
         }
-        let recovery = try CanvasJSON.parse(CanvasRecoveryBundle(lastSeq: header.lastSeq, snapshot: nil, events: events).wireData())
-        let next: CanvasJSON = events.last.map { $0.seq < header.lastSeq ? .number(Double($0.seq)) : .null } ?? .null
-        return CanvasJSON.object([("registration", metadata(registration, coordinator: coordinators[id])), ("recovery", recovery),
-                                  ("page", .object([("after", .number(Double(after))), ("limit", .number(Double(limit))), ("returned", .number(Double(events.count))), ("nextAfter", next)]))]).json
+        if let big = events.first(where: { $0.body.count > Self.readEventLimit }) { throw tooLarge(big) }
+        // The reply is JSON that the transport encodes again as one String, so quotes and backslashes escape twice. Bound the frame as it will
+        // be sent, and trim the page until it fits; one event that cannot fit alone is refused with the way out.
+        while true {
+            let recovery = try CanvasJSON.parse(CanvasRecoveryBundle(lastSeq: header.lastSeq, snapshot: nil, events: events).wireData())
+            let next: CanvasJSON = events.last.map { $0.seq < header.lastSeq ? .number(Double($0.seq)) : .null } ?? .null
+            let reply = CanvasJSON.object([("registration", metadata(registration, coordinator: coordinators[id])), ("recovery", recovery),
+                                           ("page", .object([("after", .number(Double(after))), ("limit", .number(Double(limit))), ("returned", .number(Double(events.count))), ("nextAfter", next)]))]).json
+            if Self.wireSize(of: reply) <= Self.readWireLimit { return reply }
+            guard events.count > 1 else { throw tooLarge(events[0]) }
+            events = Array(events.prefix(events.count / 2))
+        }
+    }
+    /// The bytes a canvas reply occupies on the control transport: the `canvas` frame that carries it as a String, escaped, plus its line end.
+    static func wireSize(of json: String) -> Int {
+        ((try? JSONEncoder().encode(ServerFrame.canvas(cid: Int.max, json: json)).count) ?? Int.max) + 1
     }
     /// The archive of one canvas written into a folder the caller named. Serialization and blob reads run off the main actor.
     private func exportArchive(_ store: CanvasStorage, _ registration: Registration, _ out: String) async throws -> String {
