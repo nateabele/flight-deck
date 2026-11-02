@@ -29,6 +29,17 @@ public struct PromptOutboxEntry: Identifiable, Equatable, Sendable {
     /// Mac never had it to type twice, decided by whoever filed the failure (`fail`). Sending
     /// again reuses `id`, so the Mac's dedupe holds even if that proof was wrong.
     public var canRetry: Bool = false
+    /// Who filed a `.failed` entry: the link, or the Mac. Meaningless in every other state.
+    /// `LostMessageDetector` reads it, because "the Mac never answered" and "the Mac answered
+    /// no" are different bugs and only the second one is the Mac's own account of itself.
+    public var failureOrigin: FailureOrigin = .mac
+
+    public enum FailureOrigin: Equatable, Sendable {
+        /// The phone never got an answer: no socket, or the ack deadline passed.
+        case transport
+        /// The Mac answered `err`, or told the phone it dropped the prompt (`promptExpired`).
+        case mac
+    }
 
     public init(id: UUID, text: String, state: State = .sending) {
         self.id = id
@@ -94,10 +105,14 @@ public struct PromptOutbox: Equatable, Sendable {
     /// It will not be typed. The entry STAYS, carrying the reason: an outbox that cleared
     /// itself on failure would be a message that vanished, which is the failure this whole
     /// mechanism exists to prevent.
-    public mutating func fail(_ id: UUID, _ message: String, canRetry: Bool = false) {
+    public mutating func fail(
+        _ id: UUID, _ message: String, canRetry: Bool = false,
+        origin: PromptOutboxEntry.FailureOrigin = .mac
+    ) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
         entries[index].state = .failed(message)
         entries[index].canRetry = canRetry
+        entries[index].failureOrigin = origin
     }
 
     /// The reader asked to send a retryable failure again: back to `.sending`, same id, same
