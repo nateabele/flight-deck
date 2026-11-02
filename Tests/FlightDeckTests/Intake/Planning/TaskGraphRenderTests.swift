@@ -71,6 +71,67 @@ final class TaskGraphRenderTests: XCTestCase {
         }
     }
 
+    /// The detail pane from review on (spec §7.1): the Tasks | Plan toggle over the task views,
+    /// the review bar under them — closed, then with its details open on a drifted edit — the
+    /// Plan side, and the released bar. Driven through a real `IntakeService` over files on disk,
+    /// with the triage graph where `finishShaping` writes it; the drift read is handed in, as
+    /// `reviewModel`'s `br` hop never lands inside an offscreen render.
+    func testReviewTakeoverRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["FD_PLANNING_RENDER_DIR"] else {
+            throw XCTSkip("set FD_PLANNING_RENDER_DIR to render the planning PNGs")
+        }
+        let out = URL(fileURLWithPath: dir)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("TaskGraphRenderTests-\(UUID())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = IntakeStore(root: root)
+
+        func intake(_ state: IntakeState, _ configure: (inout Intake) -> Void = { _ in }) throws -> Intake {
+            var i = Intake(projectPath: "/tmp/project", intent: "Remember the terminal font size per project",
+                           createdAt: Date().addingTimeInterval(-3600))
+            i.state = state
+            i.chosenPreset = .featurePlan
+            i.changeSet = after
+            configure(&i)
+            try store.save(i)
+            let triage = store.directory(for: i.id).appendingPathComponent("triage", isDirectory: true)
+            try FileManager.default.createDirectory(at: triage, withIntermediateDirectories: true)
+            try IntakeJSON.encoder.encode(graph).write(to: triage.appendingPathComponent("graph.json"))
+            return i
+        }
+        let review = try intake(.review)
+        let planSide = try intake(.review)
+        let released = try intake(.released) {
+            $0.release = ReleaseRecord(releasedAt: Date(), appliedSteps: 7, idMap: ["store": "fd-20", "apply": "fd-21", "migrate": "fd-22"],
+                                       warnings: ["BlueFalcon's session didn't take the message; mail was sent."])
+        }
+        let service = IntakeService(store: store, triageSettings: TriageSettings(agent: .codex, model: "gpt-6-sol", effort: "high"),
+                                    availableModels: .defaults, inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
+        service.setTasksOrPlan(.plan, for: planSide.id)
+
+        // fd-9 was claimed since triage: its edit (op 6) is drifted and blocks Release.
+        let live = Precondition(status: "in_progress", assignee: "BlueFalcon")
+        func read(_ i: Intake) -> ReleaseReview {
+            var r = ReleaseReview(intake: i, drift: [6: .drifted(reason: "BlueFalcon started it since triage", suggested: .scopeChange)],
+                                  summary: "", canRelease: false)
+            r.livePre = [6: live]
+            r.titles = graph.beads.mapValues(\.title)
+            return r
+        }
+        let size = NSSize(width: 1200, height: 780)
+        for (appearance, suffix) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
+            try PlanningRender.write(IntakeDetailView(service: service, intake: review, review: read(review)), size: size,
+                                     to: out.appendingPathComponent("review-takeover-\(suffix).png"), appearance: appearance)
+            try PlanningRender.write(IntakeDetailView(service: service, intake: review, review: read(review), reviewExpanded: true),
+                                     size: size, to: out.appendingPathComponent("review-takeover-details-\(suffix).png"),
+                                     appearance: appearance)
+            try PlanningRender.write(IntakeDetailView(service: service, intake: planSide, review: read(planSide)), size: size,
+                                     to: out.appendingPathComponent("review-takeover-plan-\(suffix).png"), appearance: appearance)
+            try PlanningRender.write(IntakeDetailView(service: service, intake: released), size: size,
+                                     to: out.appendingPathComponent("review-takeover-released-\(suffix).png"), appearance: appearance)
+        }
+    }
+
     func testInspectorRenders() throws {
         guard let dir = ProcessInfo.processInfo.environment["FD_PLANNING_RENDER_DIR"] else {
             throw XCTSkip("set FD_PLANNING_RENDER_DIR to render the planning PNGs")

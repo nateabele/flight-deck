@@ -16,13 +16,12 @@ final class DetailLayoutTests: XCTestCase {
             // Shaping is the only state with a plan to read and shape; its action bar is Discard
             // alone — the transport is its primary.
             .shaping: [.header, .clarifications, .liveCard, .plan, .actionBar],
-            // From review on, the plan stays in the document, read-only: the final plan is what
-            // the tasks were written from.
-            .review: [.header, .clarifications, .stageBody, .plan, .actionBar],
-            // Releasing has nothing to press and can't be discarded mid-write: no action bar.
-            .releasing: [.header, .clarifications, .stageBody, .plan],
-            .released: [.header, .clarifications, .stageBody, .plan, .actionBar],
-            .partiallyReleased: [.header, .clarifications, .stageBody, .plan, .actionBar],
+            // From review on the task views take over, with the final plan one toggle away
+            // (spec §7.1); the review bar holds Release and Discard, the released bar Dismiss.
+            .review: [.header, .clarifications, .tasksOrPlan, .reviewBar],
+            .releasing: [.header, .clarifications, .tasksOrPlan, .reviewBar],
+            .released: [.header, .clarifications, .tasksOrPlan, .releasedBar],
+            .partiallyReleased: [.header, .clarifications, .tasksOrPlan, .releasedBar],
             .failed: [.header, .clarifications, .stageBody, .actionBar],
             .interrupted: [.header, .clarifications, .stageBody, .actionBar],
             .discarded: [.header, .clarifications],
@@ -40,7 +39,7 @@ final class DetailLayoutTests: XCTestCase {
     func testPrimaryActionTitles() {
         let expected: [IntakeState: String?] = [
             .needsAnswers: "Send Answers", .awaitingChoice: "Continue", .parked: "Continue",
-            .review: "Review Tasks…", .released: "Dismiss", .partiallyReleased: "Dismiss",
+            .review: nil, .released: "Dismiss", .partiallyReleased: "Dismiss",
             .failed: "Retry", .interrupted: "Retry",
             .triaging: nil, .shaping: nil, .releasing: nil, .discarded: nil,
         ]
@@ -274,13 +273,13 @@ final class DetailLayoutTests: XCTestCase {
     /// Drift since triage, as the review sheet will ask about it.
     func testDriftLine() {
         let drifted = OpDrift.drifted(reason: "status changed", suggested: nil)
-        XCTAssertEqual(DetailLayout.driftLine([.holds, .holds], confirmed: [], dropped: []),
+        XCTAssertEqual(DetailLayout.driftLine([0: .holds, 1: .holds], confirmed: [], dropped: []),
                        "Nothing has changed in the task graph since triage.")
-        XCTAssertEqual(DetailLayout.driftLine([drifted, .holds, drifted], confirmed: [], dropped: []),
+        XCTAssertEqual(DetailLayout.driftLine([0: drifted, 1: .holds, 2: drifted], confirmed: [], dropped: []),
                        "2 tasks changed since triage — confirm or drop them in the review.")
-        XCTAssertEqual(DetailLayout.driftLine([drifted, .holds], confirmed: [0], dropped: []),
+        XCTAssertEqual(DetailLayout.driftLine([0: drifted, 1: .holds], confirmed: [0], dropped: []),
                        "1 task changed since triage, already confirmed.")
-        XCTAssertEqual(DetailLayout.driftLine([.impossible(reason: "gone"), .holds], confirmed: [], dropped: []),
+        XCTAssertEqual(DetailLayout.driftLine([0: .impossible(reason: "gone"), 1: .holds], confirmed: [], dropped: []),
                        "1 change can't be written: its task no longer exists.")
     }
 

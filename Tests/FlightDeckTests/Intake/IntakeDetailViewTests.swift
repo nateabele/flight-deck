@@ -61,6 +61,42 @@ final class IntakeDetailViewTests: XCTestCase {
     // The close and primary action titles per state moved with the layout to `DetailLayout`
     // (`DetailLayoutTests.testPrimaryActionTitles`, `testCloseActionIsDiscardUntilReleased`).
 
+    /// From review on the task views take over the pane (spec §7.1): the header, the Tasks | Plan
+    /// takeover, then the review bar while the release is pending or running and the released bar
+    /// once it has run. No action bar: Release, Discard and Dismiss live in the bars.
+    func testSectionsFromReviewOn() {
+        for state in [IntakeState.review, .releasing] {
+            XCTAssertEqual(DetailLayout.sections(for: state, hasClarifications: true),
+                           [.header, .clarifications, .tasksOrPlan, .reviewBar], "\(state)")
+            XCTAssertEqual(DetailLayout.sections(for: state, hasClarifications: false),
+                           [.header, .tasksOrPlan, .reviewBar], "\(state)")
+        }
+        for state in [IntakeState.released, .partiallyReleased] {
+            XCTAssertEqual(DetailLayout.sections(for: state, hasClarifications: false),
+                           [.header, .tasksOrPlan, .releasedBar], "\(state)")
+        }
+    }
+
+    /// Release lives in the review bar, so the review has no primary to open a sheet with.
+    func testNoPrimaryInReview() {
+        for preset in [Preset.bead, .sketch, .featurePlan, .fullPlan] {
+            XCTAssertNil(DetailLayout.primaryAction(for: .review, preset: preset), "\(preset)")
+        }
+    }
+
+    /// A single task has no plan to toggle to: Tasks alone, whatever was stored. Every other
+    /// fidelity offers the toggle and opens on Tasks until the human picks Plan.
+    func testPlanToggleHiddenForSingleTask() {
+        XCTAssertFalse(DetailLayout.showsPlanToggle(preset: .bead))
+        for preset in [Preset.sketch, .featurePlan, .fullPlan] {
+            XCTAssertTrue(DetailLayout.showsPlanToggle(preset: preset), "\(preset)")
+        }
+        XCTAssertEqual(DetailLayout.tasksOrPlan(stored: .plan, preset: .bead), .tasks)
+        XCTAssertEqual(DetailLayout.tasksOrPlan(stored: nil, preset: .fullPlan), .tasks)
+        XCTAssertEqual(DetailLayout.tasksOrPlan(stored: .plan, preset: .fullPlan), .plan)
+        XCTAssertEqual(DetailLayout.TasksOrPlan.allCases.map(\.title), ["Tasks", "Plan"])
+    }
+
     func testRoundLabelNumbersByExchangePosition() {
         XCTAssertEqual(IntakeDetailView.roundLabel(index: 0, exchange: TriageExchange(questions: ["a", "b", "c"], answers: ["1", "2", "3"])),
                        "Round 1 · 3 questions")

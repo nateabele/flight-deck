@@ -8,8 +8,34 @@ import IntakeKit
 enum DetailLayout {
     /// The document's parts, top to bottom. `liveCard` is the running stage's card (triage's
     /// seat, or shaping's control bar, board and seats); `stageBody` is every other state's body
-    /// in the same slot — a form, a choice, a summary — with nothing ticking.
-    enum Section: Equatable { case header, clarifications, liveCard, stageBody, plan, actionBar }
+    /// in the same slot — a form, a choice, a summary — with nothing ticking. From review on,
+    /// `tasksOrPlan` takes over the pane (the task views, or the final plan) over the review bar
+    /// or, once released, the released bar, which hold what the action bar did (spec §7.1).
+    enum Section: Equatable {
+        case header, clarifications, liveCard, stageBody, plan, actionBar
+        case tasksOrPlan, reviewBar, releasedBar
+    }
+
+    /// The two sides of the takeover's toggle. Tasks is the default; the choice is the view's,
+    /// remembered per intake (`IntakeService.tasksOrPlan`).
+    enum TasksOrPlan: String, CaseIterable {
+        case tasks, plan
+
+        var title: String {
+            switch self {
+            case .tasks: "Tasks"
+            case .plan: "Plan"
+            }
+        }
+    }
+
+    /// A single task has no plan to read: it shows its task alone, with no toggle.
+    static func showsPlanToggle(preset: Preset?) -> Bool { preset != .bead }
+
+    /// The side shown: the one last chosen while the toggle is offered, else Tasks.
+    static func tasksOrPlan(stored: TasksOrPlan?, preset: Preset?) -> TasksOrPlan {
+        showsPlanToggle(preset: preset) ? stored ?? .tasks : .tasks
+    }
 
     /// The inspector's modes, chosen by the human with the segmented control in its header,
     /// ⌥⌘1/⌥⌘2 or View ▸ Inspector — never by focus. It used to switch on its own: the notes rail
@@ -72,8 +98,10 @@ enum DetailLayout {
         switch state {
         case .triaging: out.append(.liveCard)
         case .shaping: out += [.liveCard, .plan]
-        // The plan the tasks were written from stays readable under the review's summary.
-        case .review, .releasing, .released, .partiallyReleased: out += [.stageBody, .plan]
+        // The task views take over, the plan the tasks were written from one toggle away; the
+        // bars carry Release, Discard and Dismiss, so there is no action bar under them.
+        case .review, .releasing: return out + [.tasksOrPlan, .reviewBar]
+        case .released, .partiallyReleased: return out + [.tasksOrPlan, .releasedBar]
         case .needsAnswers, .awaitingChoice, .parked, .failed, .interrupted:
             out.append(.stageBody)
         // Never listed (`intakes(forProject:)` filters it out); the arm exists for exhaustiveness.
@@ -92,7 +120,8 @@ enum DetailLayout {
         switch state {
         case .needsAnswers: "Send Answers"
         case .awaitingChoice, .parked: preset == .bead ? "Continue" : "Start Planning"
-        case .review: "Review Tasks…"
+        // Release is the review bar's own.
+        case .review: nil
         // Nothing is thrown away — `discard` only hides it; its `ReleaseRecord` stays in
         // `intake.json` — so the way off the list is the primary, not a destructive Discard.
         case .released, .partiallyReleased: "Dismiss"
@@ -125,18 +154,18 @@ enum DetailLayout {
 
     static func planTitle(for state: IntakeState) -> String { planIsFinal(for: state) ? "Final plan" : "Plan" }
 
-    /// The review body's count of what will be written: "3 new tasks · 2 edits · 1 dependency".
+    /// The review bar's count of what will be written: "3 new tasks · 2 edits · 1 dependency".
     /// A follow-up is a new task (of an existing one); a reopen is an edit to one.
     static func reviewCounts(_ ops: [ChangeOp]) -> String {
         let counts = ReleaseCounts(ops)
         return counts.isEmpty ? "Nothing to write" : counts.phrase
     }
 
-    /// Whether the graph moved since triage, as the review sheet will ask about it (`drift` is
-    /// parallel to the change set's ops; `confirmed`/`dropped` are the intake's own choices).
-    static func driftLine(_ drift: [OpDrift], confirmed: Set<Int>, dropped: Set<Int>) -> String {
+    /// Whether the graph moved since triage, in a sentence — the review bar's drift help (`drift`
+    /// is keyed by stable index, `ReleaseReview.drift`; `confirmed`/`dropped` are the intake's own).
+    static func driftLine(_ drift: [Int: OpDrift], confirmed: Set<Int>, dropped: Set<Int>) -> String {
         var open = 0, kept = 0, left = 0, gone = 0
-        for (i, d) in drift.enumerated() {
+        for (i, d) in drift {
             switch d {
             case .holds: break
             case .impossible: gone += 1

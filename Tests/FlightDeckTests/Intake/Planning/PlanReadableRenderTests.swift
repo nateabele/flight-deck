@@ -37,7 +37,7 @@ final class PlanReadableRenderTests: XCTestCase {
         for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
             for width in [1100, 1600] as [CGFloat] {
                 for (place, offset) in [("top", -380), ("code", 500)] as [(String, CGFloat)] {
-                    try PlanningRender.write(IntakeDetailView(service: service, intake: intake, onOpenReview: {}),
+                    try PlanningRender.write(IntakeDetailView(service: service, intake: intake),
                                              size: NSSize(width: width, height: 900),
                                              to: out.appendingPathComponent("readable-\(tag)-\(Int(width))-\(place)-\(name).png"),
                                              appearance: appearance,
@@ -57,7 +57,7 @@ final class PlanReadableRenderTests: XCTestCase {
         let out = URL(fileURLWithPath: dir)
         let (service, intake) = try shapingIntake()
         for (appearance, tone) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
-            try PlanningRender.write(IntakeDetailView(service: service, intake: intake, onOpenReview: {}),
+            try PlanningRender.write(IntakeDetailView(service: service, intake: intake),
                                      size: NSSize(width: 1100, height: 900),
                                      to: out.appendingPathComponent("readable-cue-footer-\(tone).png"),
                                      appearance: appearance,
@@ -78,7 +78,7 @@ final class PlanReadableRenderTests: XCTestCase {
             store.folds.set(headings.first { $0.key.text == line }!.key, folded: true)
         }
         for (appearance, tone) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
-            try PlanningRender.write(IntakeDetailView(service: service, intake: intake, onOpenReview: {}),
+            try PlanningRender.write(IntakeDetailView(service: service, intake: intake),
                                      size: NSSize(width: 1100, height: 900),
                                      to: out.appendingPathComponent("readable-folded-\(tone).png"),
                                      appearance: appearance,

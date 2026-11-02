@@ -91,17 +91,17 @@ final class ConvergenceRenderTests: XCTestCase {
             let cycle = try XCTUnwrap(service.convergence[intake.id]?.last)
             print("CONVERGENCE-RENDER \(scenario.name): \(cycle.verdict) · \(cycle.explanation)")
             let hotSection = ConvergenceCellModel(cycles: [cycle])?.hotSection
-            try PlanningRender.write(IntakeDetailView(service: service, intake: intake, onOpenReview: {}, opensConvergenceCard: true),
+            try PlanningRender.write(IntakeDetailView(service: service, intake: intake, opensConvergenceCard: true),
                                      size: NSSize(width: 1100, height: 1500),
                                      to: out.appendingPathComponent("pui-convergence-\(scenario.name)-collapsed-1100.png"))
-            try PlanningRender.write(IntakeDetailView(service: service, intake: intake, onOpenReview: {},
+            try PlanningRender.write(IntakeDetailView(service: service, intake: intake,
                                                       heatmap: HeatmapFocus(section: hotSection)),
                                      size: NSSize(width: 1100, height: 1700),
                                      to: out.appendingPathComponent("pui-convergence-\(scenario.name)-expanded-1100.png"))
         }
         let diverging = try XCTUnwrap(intakes["diverging"])
         // The plan's churn lane at §4: the plan scrolled to §4, and the amber marker's versions card open as a hover would open it.
-        try PlanningRender.write(IntakeDetailView(service: service, intake: diverging, onOpenReview: {}),
+        try PlanningRender.write(IntakeDetailView(service: service, intake: diverging),
                                  size: NSSize(width: 1100, height: 1500),
                                  to: out.appendingPathComponent("pui-convergence-diverging-churn-lane-1100.png"),
                                  prepare: { host in
@@ -120,7 +120,7 @@ final class ConvergenceRenderTests: XCTestCase {
                                      lane.presentVersions(for: "## 4. Dispatch rules")
                                      RunLoop.current.run(until: Date().addingTimeInterval(1.0))
                                  })
-        try PlanningRender.write(IntakeDetailView(service: service, intake: diverging, onOpenReview: {}),
+        try PlanningRender.write(IntakeDetailView(service: service, intake: diverging),
                                  size: NSSize(width: 700, height: 1500),
                                  to: out.appendingPathComponent("pui-convergence-diverging-compact-700.png"))
     }

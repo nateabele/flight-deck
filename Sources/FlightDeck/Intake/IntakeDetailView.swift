@@ -4,8 +4,10 @@ import SwiftUI
 /// The right-hand pane of `ProjectView`'s Intakes split, one selected `Intake` at a time: one
 /// calm scrolling document (spec §3, Direction D) — the header, the answered Clarifications, the
 /// stage's live card or body, the plan while shaping — over a pinned action bar, with the
-/// inspector on the trailing edge. `DetailLayout` decides which parts show and what the action
-/// bar says; this view lays them out and wires them to the service.
+/// inspector on the trailing edge. From review on the task views take the document's place, with
+/// the final plan a Tasks | Plan toggle away, over the review or released bar (spec §7.1).
+/// `DetailLayout` decides which parts show and what the bars say; this view lays them out and
+/// wires them to the service.
 ///
 /// **What redraws when.** The running round's seats change about once a second; they publish on
 /// this intake's channel of `service.seats`, which only `SeatReader`s observe — the live card,
@@ -18,10 +20,6 @@ struct IntakeDetailView: View {
     /// Seat beats are not among its publishes (`SeatFeed`).
     @ObservedObject var service: IntakeService
     let intake: Intake
-    /// Opens `ProjectView`'s release-review sheet; the sheet's own state (`reviewIntakeID`)
-    /// lives on `ProjectView`, not here, because `ReleaseReviewView` loads its review model
-    /// independently in a `.task` keyed on the id ProjectView hands it.
-    let onOpenReview: () -> Void
     /// Opens the launch sheet for the tasks this intake released (L3-S). Nil hides the button.
     var onRunTasks: (([String]) -> Void)? = nil
     /// Per project, held by `IntakeService` (`inspectorShown(forProject:)`); `ProjectView`'s
@@ -123,24 +121,42 @@ struct IntakeDetailView: View {
     /// The tape read from disk once the intake is past shaping (`service.tapes` drops it), for
     /// the read-only final plan. Re-read with the other derived values.
     @State private var finalTape: Tape?
-    /// The review's drift sentence, once the task graph has been read (`reviewBody`).
-    @State private var drift: String?
+    /// The review's read of the live graph (`IntakeService.reviewModel`): drift, titles and the
+    /// export, for the review bar and the task views. Kept across a failed re-read.
+    @State private var review: ReleaseReview?
+    /// The last read came back empty.
+    @State private var reviewFailed = false
+    /// Bumped by the review bar's Retry, which re-runs the read.
+    @State private var reviewRetry = 0
+    /// From review on, the tasks the task views draw: the change set over the triage graph, with
+    /// drift and drops (`TaskSet.review`). Rebuilt when one of those changes, not per redraw.
+    @State private var reviewTasks: TaskSet?
+    /// The Tasks | Plan side the human last chose here, as `IntakeService` keeps it.
+    @State private var tasksOrPlanChoice: DetailLayout.TasksOrPlan?
+    private let reviewExpanded: Bool
     /// The document's own scroll view, which the pinned block hands its wheel events to.
     @State private var documentScroll = DocumentScroll()
     /// Opens the CONVERGENCE cell's card without a hover — for offscreen renders.
     private let opensConvergenceCard: Bool
 
-    init(service: IntakeService, intake: Intake, onOpenReview: @escaping () -> Void,
+    /// `review` seeds the review's drift read rather than waiting on its `.task` — only renders
+    /// pass one: `reviewModel()` hops off the main actor for its `br` reads, and an offscreen
+    /// render's `RunLoop.run(until:)` pumping never redelivers the hop back, so the bar would
+    /// otherwise draw its "checking" state. `reviewExpanded` opens the review bar's details.
+    init(service: IntakeService, intake: Intake,
          onRunTasks: (([String]) -> Void)? = nil,
          showsInspector: Binding<Bool> = .constant(false), expandedRounds: Set<Int> = [], requestExpanded: Bool = false,
          selectedSeat: String? = nil,
-         heatmap: HeatmapFocus? = nil, opensConvergenceCard: Bool = false) {
+         heatmap: HeatmapFocus? = nil, opensConvergenceCard: Bool = false,
+         review: ReleaseReview? = nil, reviewExpanded: Bool = false) {
         _heatmap = State(initialValue: heatmap)
         self.opensConvergenceCard = opensConvergenceCard
         self.service = service
         self.intake = intake
-        self.onOpenReview = onOpenReview
         self.onRunTasks = onRunTasks
+        _review = State(initialValue: review)
+        self.reviewExpanded = reviewExpanded
+        _tasksOrPlanChoice = State(initialValue: service.tasksOrPlan(intake.id))
         _showsInspector = showsInspector
         _columnPresented = State(initialValue: showsInspector.wrappedValue)
         _expandedRounds = State(initialValue: expandedRounds)
@@ -163,47 +179,14 @@ struct IntakeDetailView: View {
         let _ = RenderProbe.hit("detail")
         let sections = DetailLayout.sections(for: intake.state, hasClarifications: !answeredRounds.isEmpty)
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        DetailHeader(state: intake.state, intent: intake.intent, summary: summary,
-                                     expanded: requestExpanded, setExpanded: { requestExpanded = $0 })
-                            .equatable()
-                        if sections.contains(.clarifications) {
-                            ClarificationsSection(exchanges: intake.exchanges, expanded: expandedRounds,
-                                                  setExpanded: { index, open in
-                                                      if open { expandedRounds.insert(index) } else { expandedRounds.remove(index) }
-                                                  })
-                                .equatable()
-                        }
-                        if sections.contains(.liveCard) { liveCard.id(Self.cardAnchor) }
-                        if sections.contains(.stageBody) { stageBody }
-                        if sections.contains(.plan) { planSection }
-                    }
-                    .padding(.horizontal, Metrics.margin)
-                    .padding(.vertical, 18)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .background(DocumentScrollAnchor(scroll: documentScroll))
-                }
-                .coordinateSpace(name: Self.scrollSpace)
-                .onPreferenceChange(BarGeometryKey.self, perform: barMoved)
-                // An overlay, not `.safeAreaInset`: an inset changes the scroll view's content
-                // insets, which moves the very geometry the pin is decided from — pinning would
-                // unpin it, and the block would flicker at the threshold.
-                .overlay(alignment: .top) { pinnedBar }
-                // The heatmap lives in the card's board, never the pinned copy's: opened
-                // while the block is pinned (the cell on the pinned bar, the Run menu), it
-                // would open out of sight, so the document brings the card to it.
-                // A chip picked in the inspector: its round's card or the live header is in the
-                // live card, which may be scrolled out of sight under the plan.
-                .onChange(of: mainReveal) { _, reveal in
-                    guard reveal != nil else { return }
-                    withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(Self.cardAnchor, anchor: .top) }
-                }
-                .onChange(of: heatmap == nil) { _, closed in
-                    guard !closed, pinned else { return }
-                    withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(Self.cardAnchor, anchor: .top) }
-                }
+            if sections.contains(.tasksOrPlan) && side == .tasks {
+                // In a reader, which takes the room it is offered and asks for none: under
+                // `.inspector` the pane is sized from its content's ideal height, and the task
+                // views' own ran past the window and pushed the bar out of it. The document's
+                // scroller asks for none either, which is why it never did.
+                GeometryReader { _ in taskTakeover(sections) }
+            } else {
+                document(sections)
             }
             // Pinned outside the ScrollView so the way forward (and out) is always in reach,
             // however long the questions or the plan run.
@@ -211,9 +194,30 @@ struct IntakeDetailView: View {
                 Divider()
                 actionBar
             }
+            if sections.contains(.reviewBar) {
+                Divider()
+                ReviewBar(service: service, intake: intake, review: review, loadFailed: reviewFailed,
+                          expanded: reviewExpanded,
+                          onDiscard: DetailLayout.closeAction(for: intake.state) != nil ? { confirmingDiscard = true } : nil,
+                          onNextDrifted: showNextDrifted, onRetry: { reviewRetry += 1 })
+            }
+            if sections.contains(.releasedBar) {
+                Divider()
+                ReleasedBar(record: intake.release, primaryKey: DetailLayout.primaryKey(for: intake.state),
+                            onRunTasks: onRunTasks, onDismiss: { [service, id = intake.id] in service.discard(id) })
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityIdentifier("intake-detail")
+        .confirmationDialog("Discard this intake?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
+            Button("Discard", role: .destructive) { service.discard(intake.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It leaves the list. Nothing already written to tasks is undone.")
+        }
+        .task(id: ReviewKey(id: intake.id, state: intake.state, confirmed: intake.confirmedDrift,
+                            dropped: intake.droppedOps, retry: reviewRetry)) { await loadReview() }
+        .onChange(of: reviewTasksKey, initial: true) { refreshReviewTasks() }
         .inspector(isPresented: inspectorPresented) {
             inspector
                 .inspectorColumnWidth(min: 300, ideal: 440, max: 640)
@@ -263,6 +267,154 @@ struct IntakeDetailView: View {
             guard openRound != nil, let round = checkpoint ?? tape?.head?.id, round != openRound else { return }
             withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { openRound = round }
         }
+    }
+
+    /// The scrolling document every state but the review's Tasks side reads as.
+    private func document(_ sections: [DetailLayout.Section]) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    headerBlock(sections)
+                    if sections.contains(.liveCard) { liveCard.id(Self.cardAnchor) }
+                    if sections.contains(.stageBody) { stageBody }
+                    if sections.contains(.plan) { planSection }
+                    // The Plan side of the review's toggle: today's final plan, under it.
+                    if sections.contains(.tasksOrPlan) {
+                        tasksOrPlanToggle
+                        planSection
+                    }
+                }
+                .padding(.horizontal, Metrics.margin)
+                .padding(.vertical, 18)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .background(DocumentScrollAnchor(scroll: documentScroll))
+            }
+            .coordinateSpace(name: Self.scrollSpace)
+            .onPreferenceChange(BarGeometryKey.self, perform: barMoved)
+            // An overlay, not `.safeAreaInset`: an inset changes the scroll view's content
+            // insets, which moves the very geometry the pin is decided from — pinning would
+            // unpin it, and the block would flicker at the threshold.
+            .overlay(alignment: .top) { pinnedBar }
+            // The heatmap lives in the card's board, never the pinned copy's: opened
+            // while the block is pinned (the cell on the pinned bar, the Run menu), it
+            // would open out of sight, so the document brings the card to it.
+            // A chip picked in the inspector: its round's card or the live header is in the
+            // live card, which may be scrolled out of sight under the plan.
+            .onChange(of: mainReveal) { _, reveal in
+                guard reveal != nil else { return }
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(Self.cardAnchor, anchor: .top) }
+            }
+            .onChange(of: heatmap == nil) { _, closed in
+                guard !closed, pinned else { return }
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(Self.cardAnchor, anchor: .top) }
+            }
+        }
+    }
+
+    /// The header and the answered rounds, atop the document and the takeover alike.
+    @ViewBuilder
+    private func headerBlock(_ sections: [DetailLayout.Section]) -> some View {
+        DetailHeader(state: intake.state, intent: intake.intent, summary: summary,
+                     expanded: requestExpanded, setExpanded: { requestExpanded = $0 })
+            .equatable()
+        if sections.contains(.clarifications) {
+            ClarificationsSection(exchanges: intake.exchanges, expanded: expandedRounds,
+                                  setExpanded: { index, open in
+                                      if open { expandedRounds.insert(index) } else { expandedRounds.remove(index) }
+                                  })
+                .equatable()
+        }
+    }
+
+    // MARK: - Tasks | Plan
+
+    /// The side of the takeover shown (`DetailLayout.tasksOrPlan`): Tasks unless the human chose
+    /// Plan here, and always Tasks for a single task.
+    private var side: DetailLayout.TasksOrPlan {
+        DetailLayout.tasksOrPlan(stored: tasksOrPlanChoice, preset: intake.chosenPreset)
+    }
+
+    private func show(_ side: DetailLayout.TasksOrPlan) {
+        tasksOrPlanChoice = side
+        service.setTasksOrPlan(side, for: intake.id)
+    }
+
+    @ViewBuilder
+    private var tasksOrPlanToggle: some View {
+        if DetailLayout.showsPlanToggle(preset: intake.chosenPreset) {
+            Picker("Show", selection: Binding(get: { side }, set: { show($0) })) {
+                ForEach(DetailLayout.TasksOrPlan.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .accessibilityIdentifier("intake-tasks-or-plan")
+        }
+    }
+
+    /// From review on, the Tasks side: the header and the toggle over the task views, which fill
+    /// the pane down to the bar (spec §7.1). Not in the document's scroller: the graph pans and
+    /// zooms on its own, and a page scrolling around it would fight it for the wheel.
+    private func taskTakeover(_ sections: [DetailLayout.Section]) -> some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 14) {
+                headerBlock(sections)
+                tasksOrPlanToggle
+            }
+            .padding(.horizontal, Metrics.margin)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            Divider()
+            Group {
+                if let reviewTasks, !reviewTasks.nodes.isEmpty {
+                    TaskViews(set: reviewTasks, mode: service.taskViewMode(intake.id) ?? TaskViewState.defaultMode(for: intake.state),
+                              focus: taskFocus, onModeChange: { [service, id = intake.id] in service.setTaskViewMode($0, for: id) })
+                } else {
+                    InspectorPlaceholder(title: "No Tasks", message: "This change set writes no tasks.")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// What the review's tasks are built from; the set is rebuilt only when this moves.
+    private var reviewTasksKey: ReviewTasksKey? {
+        guard DetailLayout.planIsFinal(for: intake.state), let changeSet = intake.changeSet else { return nil }
+        return ReviewTasksKey(id: intake.id, changeSet: changeSet, drift: review?.drift ?? [:], dropped: intake.droppedOps)
+    }
+
+    /// The change set over the triage graph — the graph its tasks were written against — with the
+    /// review's drift and drops. Released states draw the same, read-only; live status is Task 15.
+    private func refreshReviewTasks() {
+        guard let key = reviewTasksKey else {
+            reviewTasks = nil
+            return
+        }
+        reviewTasks = TaskSet.review(changeSet: key.changeSet, graph: service.triageGraph(intake.id),
+                                     drift: key.drift, dropped: key.dropped)
+    }
+
+    /// The review's read of the live graph, again whenever a confirm or drop changes the answer.
+    /// A failed re-read keeps the last one on screen rather than blanking the bar.
+    private func loadReview() async {
+        guard intake.state == .review else { return }
+        if let latest = await service.reviewModel(intake.id) {
+            review = latest
+            reviewFailed = false
+        } else {
+            reviewFailed = true
+        }
+    }
+
+    /// The review bar's drift count: the next drifted task, on the Tasks side, in the inspector.
+    private func showNextDrifted() {
+        guard let reviewTasks, let review else { return }
+        let model = ReviewBarModel(ops: intake.changeSet?.ops ?? [], drift: review.drift, dropped: intake.droppedOps,
+                                   confirmed: intake.confirmedDrift, titles: review.titles)
+        guard let id = model.nextDriftedTask(after: taskFocus.focus, in: reviewTasks) else { return }
+        show(.tasks)
+        taskFocus.focus = id
     }
 
     /// How long the column's open animation is taken to run. It took about a second with the
@@ -622,12 +774,10 @@ struct IntakeDetailView: View {
         case .needsAnswers: needsAnswersBody
         case .awaitingChoice: awaitingChoiceBody
         case .parked: parkedBody
-        case .review: reviewBody
-        case .releasing: releasingBody
-        case .released, .partiallyReleased: releasedBody
         case .failed, .interrupted: failedBody
-        // Triage and shaping draw a live card instead; a discarded intake is never listed.
-        case .triaging, .shaping, .discarded: EmptyView()
+        // Triage and shaping draw a live card instead, review on the task views and their bars;
+        // a discarded intake is never listed.
+        case .triaging, .shaping, .review, .releasing, .released, .partiallyReleased, .discarded: EmptyView()
         }
     }
 
@@ -794,68 +944,6 @@ struct IntakeDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Parked before planning rounds existed. Choose a fidelity to continue.").foregroundStyle(.secondary)
             awaitingChoiceBody
-        }
-    }
-
-    /// What the review will write, counted, and whether the task graph moved since triage —
-    /// so the pane says what Review Tasks… opens onto before it is opened. The drift needs the
-    /// graph read (`IntakeService.reviewModel`), so it follows a beat after the counts, once
-    /// per visit and again when a confirm or drop in the sheet changes the answer.
-    private var reviewBody: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // A refused release comes back here with its reason — without this line the only
-            // trace of the refusal was the sheet having closed. Red: it is a failure, and amber
-            // is for attention (spec §2).
-            if let failure = intake.failure {
-                Text(failure).foregroundStyle(.red).padding(.bottom, 6)
-            }
-            Text("Change set").font(.headline)
-            Text(DetailLayout.reviewCounts(intake.changeSet?.ops ?? []))
-                .accessibilityIdentifier("intake-review-counts")
-            Text(drift ?? "Checking the task graph for changes since triage…")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("intake-review-drift")
-        }
-        .task(id: ReviewKey(id: intake.id, confirmed: intake.confirmedDrift, dropped: intake.droppedOps)) {
-            drift = nil
-            guard let review = await service.reviewModel(intake.id) else {
-                drift = "The review checks the task graph for changes since triage."
-                return
-            }
-            drift = DetailLayout.driftLine(review.drift, confirmed: review.intake.confirmedDrift, dropped: review.intake.droppedOps)
-        }
-    }
-
-    private var releasingBody: some View {
-        HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            Text("Releasing…")
-        }
-        .foregroundStyle(.secondary)
-    }
-
-    private var releasedBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let record = intake.release {
-                Text("\(record.appliedSteps) step\(record.appliedSteps == 1 ? "" : "s") applied")
-                if let error = record.error {
-                    Text(error).foregroundStyle(.red)
-                }
-                if !record.warnings.isEmpty {
-                    DisclosureGroup("Delivery warnings (\(record.warnings.count))") {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(record.warnings, id: \.self) { warning in
-                                Text(warning).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-            if let record = intake.release, let onRunTasks, !record.idMap.isEmpty {
-                Button("Run Tasks…") { onRunTasks(record.idMap.values.sorted()) }
-                    .accessibilityIdentifier("intake-run-tasks")
-            }
         }
     }
 
@@ -1173,12 +1261,6 @@ struct IntakeDetailView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .confirmationDialog("Discard this intake?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
-            Button("Discard", role: .destructive) { service.discard(intake.id) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("It leaves the list. Nothing already written to tasks is undone.")
-        }
     }
 
     /// The key per `DetailLayout.primaryKey`: ⌘↩ for Send Answers, whose multi-line fields own
@@ -1214,11 +1296,9 @@ struct IntakeDetailView: View {
             answerRefusal = service.answer(intake.id, structured: structuredAnswers).map(Self.words)
         case .awaitingChoice, .parked:
             if selectedPreset == .bead { service.choose(intake.id, preset: .bead) } else { startShaping() }
-        case .review: onOpenReview()
-        // Not destructive: `discard` only hides a released intake; its record stays on disk.
-        case .released, .partiallyReleased: service.discard(intake.id)
         case .failed, .interrupted: service.retry(intake.id)
-        case .triaging, .shaping, .releasing, .discarded: break
+        // Release, Discard and Dismiss from review on are the bars' own.
+        case .triaging, .shaping, .review, .releasing, .released, .partiallyReleased, .discarded: break
         }
     }
 
@@ -1555,10 +1635,21 @@ private struct DocumentPlan: View, Equatable {
     }
 }
 
-/// What re-reads the review's drift: another intake, or a confirm or drop in the sheet.
+/// What the review's graph read re-runs on: the intake, its state (a refused release lands back
+/// in review), the human's confirms and drops, and Retry.
 private struct ReviewKey: Equatable {
     let id: UUID
+    let state: IntakeState
     let confirmed: Set<Int>
+    let dropped: Set<Int>
+    let retry: Int
+}
+
+/// What the review's task set is built from (`IntakeDetailView.refreshReviewTasks`).
+private struct ReviewTasksKey: Equatable {
+    let id: UUID
+    let changeSet: ChangeSet
+    let drift: [Int: OpDrift]
     let dropped: Set<Int>
 }
 

@@ -1,0 +1,195 @@
+import IntakeKit
+
+/// The review bar's words, apart from its layout (spec §7.1): what its counts line, dropped
+/// caption, drift count and Release button say, and why Release is disabled when it is. Pure, so
+/// the counts are pinned together by a test rather than by a render — the release sheet this
+/// came from once had them disagree on screen ("Release 7 Tasks" over "Release 2 tasks"), and
+/// rows named tasks by raw id (`fd-…-sfr → new:t1`).
+struct ReviewBarModel {
+    let ops: [ChangeOp]
+    /// Keyed by stable index (`ReleaseReview.drift`); an op with no entry holds.
+    let drift: [Int: OpDrift]
+    let dropped: Set<Int>
+    let confirmed: Set<Int>
+    /// Left out of the release: dropped by hand, or impossible — `ReleaseSummary.skipped`, the
+    /// same rule the summary line and `IntakeService.runRelease` apply.
+    let skipped: Set<Int>
+    /// Titles of the existing tasks the change set names, by id, from the live graph
+    /// (`ReleaseReview.titles`).
+    let titles: [String: String]
+    /// The repo files release will write and the commit it will make; nil when the plan has no
+    /// export to show (`ReleaseReview.export`).
+    let export: PlanExportPreview?
+    /// Why release would refuse to export the plan (`ReleaseReview.exportRefusal`).
+    let exportRefusal: String?
+
+    init(ops: [ChangeOp], drift: [Int: OpDrift], dropped: Set<Int>, confirmed: Set<Int> = [], titles: [String: String],
+         export: PlanExportPreview? = nil, exportRefusal: String? = nil) {
+        self.ops = ops
+        self.drift = drift
+        self.dropped = dropped
+        self.confirmed = confirmed
+        self.skipped = ReleaseSummary.skipped(drift: Self.parallel(drift, count: ops.count), dropped: dropped)
+            .filter { $0 < ops.count }
+        self.titles = titles
+        self.export = export
+        self.exportRefusal = exportRefusal
+    }
+
+    /// `drift` as the array `ReleaseSummary` reads, parallel to `count` ops.
+    static func parallel(_ drift: [Int: OpDrift], count: Int) -> [OpDrift] { (0..<count).map { drift[$0] ?? .holds } }
+
+    /// What release will write, counted the way the summary line counts it.
+    var counts: ReleaseCounts { ReleaseCounts(kept) }
+
+    /// The bar's counts line: "3 new tasks · 2 edits · 1 dependency", of what release writes.
+    var countsLine: String { DetailLayout.reviewCounts(kept) }
+
+    var releaseButton: String { UIText.releaseButton(counts) }
+
+    private var kept: [ChangeOp] { ops.indices.filter { !skipped.contains($0) }.map { ops[$0] } }
+
+    /// Nil while nothing is left out: there is no selection to report, only drops.
+    var droppedLine: String? { skipped.isEmpty ? nil : UIText.droppedCount(skipped.count) }
+
+    /// Drifted ops neither confirmed nor dropped, in op order: what blocks Release (spec §5.5).
+    var unresolvedDrift: [Int] {
+        drift.keys.sorted().filter { i in
+            guard case .drifted? = drift[i] else { return false }
+            return !confirmed.contains(i) && !dropped.contains(i)
+        }
+    }
+
+    /// The bar's clickable drift count, "1 drifted"; nil once there is nothing left to resolve.
+    var driftCount: String? { unresolvedDrift.isEmpty ? nil : "\(unresolvedDrift.count) drifted" }
+
+    /// An export release would refuse blocks the button: pressing it could only fail.
+    var exportBlocksRelease: Bool { exportRefusal != nil }
+
+    /// The button's help while it is blocked, naming why; nil when Release is free.
+    var releaseHelp: String? {
+        let open = unresolvedDrift.count
+        if open > 0 {
+            return open == 1 ? "Release is blocked: 1 task changed since triage. Confirm or drop it first."
+                             : "Release is blocked: \(open) tasks changed since triage. Confirm or drop them first."
+        }
+        if counts.isEmpty { return "Release is blocked: there is nothing left to write." }
+        return exportRefusal.map { "Release is blocked: \($0)" }
+    }
+
+    var canRelease: Bool { releaseHelp == nil }
+
+    /// Words for the export list: what lands in the repo, then the commit. Empty when there is no
+    /// export, so the disclosure shows nothing rather than an empty heading.
+    var exportLines: [String] {
+        guard let export, !export.paths.isEmpty else { return [] }
+        return ["Writes \(export.paths.count) \(export.paths.count == 1 ? "file" : "files") to the repo"]
+            + export.paths
+            // A re-release replaces the folder whole; what it drops is deleted in the same commit.
+            + export.removed.map { "Removes \($0)" }
+            + ["Commits only those paths: \(export.commitMessage)"]
+    }
+
+    /// A drifted op as the interim list in the bar's disclosure shows it (Task 12 moves it into
+    /// the inspector): its words, why it drifted, and what the human decided.
+    struct DriftRow: Equatable, Identifiable {
+        enum Resolution: Equatable { case open, confirmed, dropped }
+        let index: Int
+        let text: String
+        let reason: String
+        let resolution: Resolution
+        var id: Int { index }
+    }
+
+    var driftRows: [DriftRow] {
+        drift.keys.sorted().compactMap { i in
+            guard i < ops.count, case .drifted(let reason, _)? = drift[i] else { return nil }
+            let resolution: DriftRow.Resolution = dropped.contains(i) ? .dropped : confirmed.contains(i) ? .confirmed : .open
+            return DriftRow(index: i, text: line(ops[i]).text, reason: reason, resolution: resolution)
+        }
+    }
+
+    /// The task the drift count's click selects: the next unresolved drifted one after `current`
+    /// in op order, wrapping; the first when `current` is none of them. An op's task is the one
+    /// it makes or changes, a drifted edge's the task that depends.
+    func nextDriftedTask(after current: String?, in set: TaskSet) -> String? {
+        var ids: [String] = []
+        for i in unresolvedDrift {
+            let id = set.nodes.first { $0.opIndex == i }?.id ?? set.edges.first { $0.opIndex == i }?.from
+            if let id, !ids.contains(id) { ids.append(id) }
+        }
+        guard !ids.isEmpty else { return nil }
+        guard let current, let at = ids.firstIndex(of: current) else { return ids[0] }
+        return ids[(at + 1) % ids.count]
+    }
+
+    /// A row's words, and the ids behind them for its help tag.
+    struct Line: Equatable {
+        let text: String
+        let help: String
+    }
+
+    func line(_ op: ChangeOp) -> Line {
+        switch op {
+        case .createBead(let task):
+            return Line(text: task.title, help: BeadRef.new(task.tempId).wireValue)
+        case .followUp(let tempId, let of, let title, _, _):
+            return Line(text: "\(title) · follow-up to \(name(.existing(of)))", help: "\(BeadRef.new(tempId).wireValue) · \(of)")
+        case .editBead(let id, _, _, _):
+            return Line(text: name(.existing(id)), help: id)
+        case .reopen(let id, let reason, _):
+            return Line(text: "Reopen \(name(.existing(id))): \(reason)", help: id)
+        case .addEdge(let from, let to, let kind):
+            // `from` depends on `to` (`ApplyPlanner`'s `.depend(dependent: from, dependency: to)`).
+            let verb = switch kind {
+            case .blocks: "waits on"
+            case .related: "relates to"
+            case .parentChild: "is part of"
+            }
+            return Line(text: "\(name(from)) \(verb) \(name(to))", help: "\(from.wireValue) → \(to.wireValue)")
+        }
+    }
+
+    /// A task's title: the change set's own for one it creates, the live graph's for one that
+    /// exists. The id only when the graph no longer knows it — better than an empty row.
+    func name(_ ref: BeadRef) -> String {
+        switch ref {
+        case .existing(let id):
+            return titles[id] ?? id
+        case .new(let tempId):
+            for op in ops {
+                switch op {
+                case .createBead(let task) where task.tempId == tempId: return task.title
+                case .followUp(let t, _, let title, _, _) where t == tempId: return title
+                default: continue
+                }
+            }
+            return "new task"
+        }
+    }
+
+    /// `TaskSet.waitsForRelease`, the validator's held-edge rule.
+    static func waitsForRelease(_ op: ChangeOp) -> Bool { TaskSet.waitsForRelease(op) }
+
+    /// An edit's fields, one line each.
+    static func fieldDiff(_ set: FieldSet) -> [String] {
+        var lines: [String] = []
+        if let title = set.title { lines.append("title: \(title)") }
+        if let description = set.description { lines.append("description: \(description)") }
+        if let acceptance = set.acceptance { lines.append("acceptance: \(acceptance)") }
+        if let priority = set.priority { lines.append("priority: \(priority)") }
+        return lines
+    }
+
+    /// What release will do about an in-progress task's holder, in words. No Flight Deck session
+    /// means no way to message or take the task back — mail is the only channel, whatever the
+    /// rating; the same gate `DeliveryPlanner.plan` applies.
+    static func plannedDelivery(assignee: String, rating: DeliveryRating, reason: String, hasSession: Bool) -> String {
+        guard hasSession else { return "\(assignee) has no Flight Deck session — mail only" }
+        let op = ChangeOp.editBead(id: "", set: FieldSet(), pre: Precondition(status: "in_progress", assignee: assignee),
+                                   delivery: Delivery(rating: rating, reason: reason))
+        let actions = DeliveryPlanner.plan(ChangeSet(graphObservedAt: .distantPast, ops: [op]),
+                                           ratings: [:], hasSession: { _ in true })
+        return "\(assignee): " + actions.map(\.displayName).joined(separator: " + ")
+    }
+}

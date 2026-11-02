@@ -619,7 +619,7 @@ final class IntakeServiceTests: XCTestCase {
         // BlueFalcon claims b1 after triage.
         br.replies = Self.brReplies([("b1", "in_progress", "BlueFalcon"), ("b2", "open", nil)])
         var review = await svc.reviewModel(id)
-        guard case .drifted = review?.drift.first else { return XCTFail("\(String(describing: review?.drift))") }
+        guard case .drifted? = review?.drift[0] else { return XCTFail("\(String(describing: review?.drift))") }
         XCTAssertEqual(review?.canRelease, false)
 
         svc.confirmDrift(id, op: 0)
@@ -929,7 +929,7 @@ final class IntakeServiceTests: XCTestCase {
     }
 
     /// A release refused before anything was written returns to `.review` with the reason in
-    /// `failure` — the sheet shows it and stays open — and the next attempt starts clean
+    /// `failure` — the review bar keeps it in view — and the next attempt starts clean
     /// rather than carrying the old reason onto a release that worked.
     func testRefusedReleaseKeepsItsReasonUntilTheNextAttempt() async {
         let br = MutableRunner(Self.brReplies(Self.openGraph).merging(
@@ -941,13 +941,11 @@ final class IntakeServiceTests: XCTestCase {
         await svc.release(id)
         XCTAssertEqual(intake(svc, id).state, .review)
         XCTAssertNotNil(intake(svc, id).failure)
-        XCTAssertFalse(ReleaseReviewView.shouldClose(after: intake(svc, id)))
 
         br.replies["br list"] = list
         await svc.release(id)
         XCTAssertEqual(intake(svc, id).state, .released)
         XCTAssertNil(intake(svc, id).failure)
-        XCTAssertTrue(ReleaseReviewView.shouldClose(after: intake(svc, id)))
     }
 
     /// Drift says b1 was open at triage and is in progress under BlueFalcon now; the sheet

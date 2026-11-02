@@ -171,12 +171,13 @@ extension IntakeRunnerControlling {
 
 extension IntakeRunnerController: IntakeRunnerControlling {}
 
-/// What the release review sheet shows for one intake: every op's drift against the live
-/// graph, and whether release is allowed yet.
+/// What the review bar and the task views show for one intake in review: every op's drift
+/// against the live graph, and whether release is allowed yet.
 struct ReleaseReview {
     var intake: Intake
-    /// Parallel to `intake.changeSet!.ops`.
-    var drift: [OpDrift]
+    /// Every op's drift, keyed by stable index — the change set's op index, while there is no
+    /// review patch — as `TaskSet` reads it.
+    var drift: [Int: OpDrift]
     var summary: String
     /// False while any `.drifted` op is neither confirmed nor dropped — releasing it as
     /// triaged would write over a change someone made since (spec §5.5).
@@ -532,6 +533,8 @@ final class IntakeService: ObservableObject {
     /// Each intake's Graph | Board | Outline choice, for the session: view state, never written to
     /// disk and not `@Published` (a click on the control redraws the tasks, not the window).
     private var taskViewModes: [UUID: TaskViewMode] = [:]
+    /// Each intake's Tasks | Plan choice from review on, kept the way `taskViewModes` is.
+    private var tasksOrPlans: [UUID: DetailLayout.TasksOrPlan] = [:]
     /// How long a pending start may stay silent before it reads as queued rather than starting.
     static let queuedAfter: TimeInterval = 15
     /// Each seat file's mtime at its last read, per intake, keyed by path — the same stat-first
@@ -988,6 +991,7 @@ final class IntakeService: ObservableObject {
         pending[id] = nil
         inspectorModeStore.forget(id)
         taskViewModes[id] = nil
+        tasksOrPlans[id] = nil
         flapPolicies[id] = nil
         flapSeeded.remove(id)
         return true
@@ -1782,6 +1786,12 @@ final class IntakeService: ObservableObject {
 
     func setTaskViewMode(_ mode: TaskViewMode, for id: UUID) { taskViewModes[id] = mode }
 
+    /// The Tasks | Plan side last chosen for intake `id`; nil before the human chose one, which
+    /// `DetailLayout.tasksOrPlan(stored:preset:)` turns into Tasks.
+    func tasksOrPlan(_ id: UUID) -> DetailLayout.TasksOrPlan? { tasksOrPlans[id] }
+
+    func setTasksOrPlan(_ side: DetailLayout.TasksOrPlan, for id: UUID) { tasksOrPlans[id] = side }
+
     /// `project`'s expanded composer's reading position and caret, as `planScroll`.
     func composerScroll(forProject project: String) -> PlanScrollMemory {
         let key = Self.projectKey(project)
@@ -1835,6 +1845,10 @@ final class IntakeService: ObservableObject {
     /// How many notes a round consumed on `id`'s tape, once shaping has ended too
     /// (`storedTape`'s disk fallback, unlike `notes(_:)` above) — the release review's "N
     /// notes carried into task notes" (spec §10).
+    /// Whether `agent` has a live Flight Deck session in `project` — what release's delivery
+    /// checks before it messages or takes back a task (`DeliveryPlanner`).
+    func holderHasSession(project: String, agent: String) -> Bool { hasSession(project, agent) }
+
     func consumedNotesCount(_ id: UUID) -> Int {
         tapeStore(id).notes(in: storedTape(id)).lazy.filter { $0.consumedBy != nil }.count
     }
@@ -2204,6 +2218,7 @@ final class IntakeService: ObservableObject {
         // A discarded plan is never shown again, so its remembered mode would only grow the key.
         inspectorModeStore.forget(id)
         taskViewModes[id] = nil
+        tasksOrPlans[id] = nil
         flapPolicies[id] = nil
         flapSeeded.remove(id)
         return true
@@ -2230,7 +2245,7 @@ final class IntakeService: ObservableObject {
         let drift = DriftClassifier.classify(v, current: current)
         // Re-fetch: a rating/drop/confirm may have landed while the graph was being read.
         let latest = intake(id) ?? i
-        var review = Self.review(latest, drift: drift)
+        var review = Self.review(latest, drift: Self.keyed(drift))
         for (n, d) in drift.enumerated() {
             guard case .drifted = d, let target = cs.ops[n].existingTarget,
                   let live = current.beads[target]?.precondition else { continue }
@@ -2248,9 +2263,15 @@ final class IntakeService: ObservableObject {
         return review
     }
 
-    static func review(_ i: Intake, drift: [OpDrift]) -> ReleaseReview {
+    /// `DriftClassifier`'s drift, parallel to the ops, keyed by op index — the stable index while
+    /// there is no review patch.
+    static func keyed(_ drift: [OpDrift]) -> [Int: OpDrift] {
+        Dictionary(uniqueKeysWithValues: drift.enumerated().map { ($0.offset, $0.element) })
+    }
+
+    static func review(_ i: Intake, drift: [Int: OpDrift]) -> ReleaseReview {
         var drifted = 0, impossible = 0, unresolved = 0
-        for (n, d) in drift.enumerated() {
+        for (n, d) in drift {
             switch d {
             case .holds: break
             case .impossible: impossible += 1
@@ -2297,7 +2318,7 @@ final class IntakeService: ObservableObject {
                         + errs.errors.map(\.userMessage).joined(separator: "; "))
         }
         let drift = DriftClassifier.classify(v, current: current)
-        guard Self.review(i, drift: drift).canRelease else {
+        guard Self.review(i, drift: Self.keyed(drift)).canRelease else {
             return fail(id, backTo: .review, "Drift changed since review; confirm or drop the drifted ops again.")
         }
 
@@ -2715,8 +2736,9 @@ final class IntakeService: ObservableObject {
     }
 
     /// The graph the current change set was validated against at triage — the baseline
-    /// drift is measured from, since `pre` was copied out of it.
-    private func triageGraph(_ id: UUID) -> GraphSnapshot? {
+    /// drift is measured from, since `pre` was copied out of it, and what the review's task
+    /// views title existing tasks from.
+    func triageGraph(_ id: UUID) -> GraphSnapshot? {
         (try? Data(contentsOf: triageDirectory(id).appendingPathComponent("graph.json")))
             .flatMap { try? IntakeJSON.decoder.decode(GraphSnapshot.self, from: $0) }
     }

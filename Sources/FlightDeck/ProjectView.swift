@@ -1,14 +1,7 @@
 import IntakeKit
 import SwiftUI
 
-/// `.sheet(item:)` needs `Identifiable`; Foundation's `UUID` doesn't carry that conformance
-/// on its own. Used only by `ProjectView`'s release-review sheet below.
-extension UUID: Identifiable {
-    public var id: UUID { self }
-}
-
-/// The per-project detail view a project row opens. This plan gives it the Intakes list;
-/// the Beads tab arrives with the next plan.
+/// The per-project detail view a project row opens: the Intakes list and the selected intake.
 struct ProjectView: View {
     @ObservedObject var store: SessionStore
     let repo: Repo
@@ -25,9 +18,6 @@ struct ProjectView: View {
     /// The composer in the detail pane (`ExpandedIntakeComposer`) instead of at the list's foot,
     /// kept by the service alongside the draft. One draft (`intent`) behind both.
     @State private var composerExpanded: Bool
-    /// Both the sheet's presentation and its content, same shape as
-    /// `DevicesSettingsTab.pairingWindow` — see the `.sheet(item:)` below.
-    @State private var reviewIntakeID: UUID?
     // Mirrors `ProjectHeaderRow`'s two confirmation flags and drives the same
     // `.flywheelEnableConfirmations` modifier — see that row's `flywheelStatus` doc comment
     // for why the probe result these gate on is memoized rather than read live.
@@ -125,9 +115,6 @@ struct ProjectView: View {
         .onAppear { probeFlywheelStatusIfNeeded() }
         .onChange(of: intent) { _, text in intakeService.setDraft(text, inProject: projectPath) }
         .onChange(of: composerExpanded) { _, expanded in intakeService.setComposerExpanded(expanded, inProject: projectPath) }
-        .sheet(item: $reviewIntakeID) { id in
-            ReleaseReviewView(store: store, intakeID: id, onClose: { reviewIntakeID = nil })
-        }
         .alert(confirmationTitle, isPresented: Binding(
             get: { confirming != nil }, set: { if !$0 { confirming = nil } }
         ), presenting: confirming) { confirmation in
@@ -228,7 +215,7 @@ struct ProjectView: View {
                     // Keyed on the intake's id, not just present: selecting a different row
                     // must reset `IntakeDetailView`'s own `@State` (answer drafts, the chosen
                     // preset), which a same-identity re-render would otherwise carry over.
-                    IntakeDetailView(service: intakeService, intake: intake, onOpenReview: { reviewIntakeID = id },
+                    IntakeDetailView(service: intakeService, intake: intake,
                                      onRunTasks: { tasks in
                                          store.requestSwarmLaunch(project: repo.url.standardizedFileURL.path,
                                                                   filter: .intake(id: intake.id, tasks: tasks),

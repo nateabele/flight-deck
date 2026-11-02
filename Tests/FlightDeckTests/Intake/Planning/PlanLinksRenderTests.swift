@@ -40,7 +40,7 @@ final class PlanLinksRenderTests: XCTestCase {
         let (service, intake) = try shapingIntake(plan: Self.linkedPlan)
         for (appearance, tone) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
             for (name, word, missing) in [("hover", "the fold spec", false), ("missing", "old notes", true)] {
-                try PlanningRender.write(IntakeDetailView(service: service, intake: intake, onOpenReview: {}),
+                try PlanningRender.write(IntakeDetailView(service: service, intake: intake),
                                          size: NSSize(width: 1100, height: 760),
                                          to: out.appendingPathComponent("links-\(name)-\(tone).png"),
                                          appearance: appearance,
@@ -88,7 +88,7 @@ final class PlanLinksRenderTests: XCTestCase {
             // Mid-plan: §4's heading a third of the way down — the card hangs under it. Near the
             // bottom: the heading 90 pt above the window's edge — no room below, so it flips above.
             for (place, fromBottom) in [("mid", nil), ("bottom", 90)] as [(String, CGFloat?)] {
-                try PlanningRender.write(IntakeDetailView(service: service, intake: intake, onOpenReview: {}),
+                try PlanningRender.write(IntakeDetailView(service: service, intake: intake),
                                          size: NSSize(width: 1100, height: height),
                                          to: out.appendingPathComponent("versions-\(place)-\(tone).png"),
                                          appearance: appearance,

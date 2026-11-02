@@ -65,11 +65,11 @@ final class IntakeDetailViewRenderTests: XCTestCase {
             StructuredAnswer(questionID: "q2", other: "Link to it"),
             StructuredAnswer(questionID: "q3")])
 
-        try render(IntakeDetailView(service: service, intake: asking, onOpenReview: {}), to: out.appendingPathComponent("qa-a.png"))
-        try render(IntakeDetailView(service: service, intake: choosing, onOpenReview: {}), to: out.appendingPathComponent("qa-b.png"))
-        try render(IntakeDetailView(service: service, intake: choosing, onOpenReview: {}, expandedRounds: [0]),
+        try render(IntakeDetailView(service: service, intake: asking), to: out.appendingPathComponent("qa-a.png"))
+        try render(IntakeDetailView(service: service, intake: choosing), to: out.appendingPathComponent("qa-b.png"))
+        try render(IntakeDetailView(service: service, intake: choosing, expandedRounds: [0]),
                    to: out.appendingPathComponent("qa-c.png"))
-        try render(IntakeDetailView(service: service, intake: failed, onOpenReview: {}), to: out.appendingPathComponent("qa-d.png"))
+        try render(IntakeDetailView(service: service, intake: failed), to: out.appendingPathComponent("qa-d.png"))
     }
 
     private static let structuredRound: [StructuredQuestion] = [
@@ -124,7 +124,7 @@ final class IntakeDetailViewRenderTests: XCTestCase {
         let service = IntakeService(store: store, triageSettings: TriageSettings(agent: .codex, model: "m1", effort: "high"),
                                     availableModels: .defaults, inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        try render(IntakeDetailView(service: service, intake: intake, onOpenReview: {}),
+        try render(IntakeDetailView(service: service, intake: intake),
                    to: URL(fileURLWithPath: dir).appendingPathComponent("structured-questions.png"))
     }
 

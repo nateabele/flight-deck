@@ -61,7 +61,7 @@ final class IntakeTitleRenderTests: XCTestCase {
 
         for (name, appearance) in Self.appearances {
             for (label, intake, expanded) in [("collapsed", long, false), ("expanded", long, true), ("one-sentence", short, false)] {
-                try PlanningRender.write(IntakeDetailView(service: service, intake: intake, onOpenReview: {}, requestExpanded: expanded),
+                try PlanningRender.write(IntakeDetailView(service: service, intake: intake, requestExpanded: expanded),
                                          size: NSSize(width: 820, height: 620),
                                          to: out.appendingPathComponent("header-\(label)-\(name).png"), appearance: appearance)
             }

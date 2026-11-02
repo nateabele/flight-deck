@@ -107,7 +107,7 @@ final class PlanningRenderTests: XCTestCase {
         func render(_ name: String, _ intake: Intake, inspector: Bool = false, seat: String? = nil,
                     scrollTo: CGFloat? = nil) throws {
             for width in [1100, 700] as [CGFloat] {
-                let view = IntakeDetailView(service: service, intake: intake, onOpenReview: {},
+                let view = IntakeDetailView(service: service, intake: intake,
                                             showsInspector: .constant(inspector), selectedSeat: seat)
                 try PlanningRender.write(view, size: NSSize(width: width, height: 900),
                                          to: out.appendingPathComponent("planning-\(name)-\(Int(width)).png"),
@@ -152,10 +152,10 @@ final class PlanningRenderTests: XCTestCase {
         }
     }
 
-    /// Renders the release review sheet (spec §10) against a REAL `br` scratch repo — the sheet
-    /// loads its own `ReleaseReview` through `SessionStore.intakeService.reviewModel`, which
-    /// shells to `br list`/`br graph` with no seam `SessionStore` exposes for a fake runner, so
-    /// a picture of the real layout needs the real binary. Skipped when `br` isn't resolvable,
+    /// Renders the review bar with its details open (spec §7.1) against a REAL `br` scratch repo —
+    /// its `ReleaseReview` comes from `SessionStore.intakeService.reviewModel`, which shells to
+    /// `br list`/`br graph` with no seam `SessionStore` exposes for a fake runner, so a picture
+    /// of the real layout needs the real binary. Skipped when `br` isn't resolvable,
     /// same as `BeadWriterLiveTests`. The scratch project lives under `$HOME`, never `/tmp` —
     /// AGENTS.md / the task brief.
     func testRenderReleaseReview() async throws {
@@ -206,7 +206,7 @@ final class PlanningRenderTests: XCTestCase {
         try IntakeStore(root: root).save(intake)
 
         // The graph the change set was validated against at triage — `reviewModel` refuses to
-        // build a `ReleaseReview` without one (`IntakeService.triageGraph`, private, file-only:
+        // build a `ReleaseReview` without one (`IntakeService.triageGraph`, file-only:
         // no injection seam either), so this writes the real `br` read straight to where it
         // looks. Nothing has changed since, so it's also the drift baseline: every op holds.
         let triageGraph = try await IntakeGraphReader(runner: runner, brPath: brPath).read(project: projectDir)
@@ -233,17 +233,17 @@ final class PlanningRenderTests: XCTestCase {
         // `RunLoop.run(until:)` synchronously, which never redelivers that hop-back (GCD's
         // main-queue drain doesn't reenter itself mid-frame), so the sheet's own `.task` would
         // spin forever on screen. Loading it here, with a real `await`, and handing the result
-        // in as `previewReview` sidesteps that — `.task` still fires and reloads over it, but
-        // only after the snapshot is already taken.
+        // in sidesteps that.
         let loaded = await store.intakeService.reviewModel(intake.id)
         let review = try XCTUnwrap(loaded)
 
-        let view = ReleaseReviewView(store: store, intakeID: intake.id, onClose: {}, previewReview: review)
-        try PlanningRender.write(view, size: NSSize(width: 680, height: 620),
+        let view = ReviewBar(service: store.intakeService, intake: intake, review: review, expanded: true)
+            .frame(maxHeight: .infinity, alignment: .bottom)
+        try PlanningRender.write(view, size: NSSize(width: 900, height: 420),
                                  to: out.appendingPathComponent("planning-release-review.png"))
     }
 
-    /// The release sheet with the repo export listed above the buttons (spec §12, "Confirmation").
+    /// The review bar's details with the repo export listed (spec §12, "Confirmation").
     /// Needs no `br`: the review is built directly, so this renders on any Mac.
     func testRenderReleaseReviewExportSection() throws {
         guard let dir = ProcessInfo.processInfo.environment["FD_PLANNING_RENDER_DIR"] else {
@@ -262,8 +262,7 @@ final class PlanningRenderTests: XCTestCase {
             .addEdge(from: .new("t2"), to: .new("t1"), kind: .blocks),
         ]
         intake.changeSet = ChangeSet(graphObservedAt: now, ops: ops)
-        let review = ReleaseReview(intake: intake, drift: Array(repeating: .holds, count: ops.count),
-                                   summary: "2 new tasks \u{00B7} 1 dependency", canRelease: true)
+        var review = ReleaseReview(intake: intake, drift: [:], summary: "2 new tasks \u{00B7} 1 dependency", canRelease: true)
         let slug = "field-service-scheduling"
         let preview = PlanExportPreview(paths: [
             ".flightdeck-intake", "plan.md",
@@ -273,9 +272,10 @@ final class PlanningRenderTests: XCTestCase {
             "visuals/check-in/README.md", "visuals/check-in/export/index.html",
         ].map { "docs/plans/\(slug)/\($0)" }, commitMessage: "docs: plan \(slug) for release",
            removed: ["docs/plans/\(slug)/visuals/old-board/diagram.mmd"])
-        let view = ReleaseReviewView(store: store, intakeID: intake.id, onClose: {}, previewReview: review,
-                                     exportPreview: preview)
-        try PlanningRender.write(view, size: NSSize(width: 680, height: 620),
+        review.export = preview
+        let view = ReviewBar(service: store.intakeService, intake: intake, review: review, expanded: true)
+            .frame(maxHeight: .infinity, alignment: .bottom)
+        try PlanningRender.write(view, size: NSSize(width: 900, height: 420),
                                  to: out.appendingPathComponent("planning-release-review-export.png"))
     }
 
@@ -317,7 +317,7 @@ final class PlanningRenderTests: XCTestCase {
         for scenario in scenarios {
             let intake = try XCTUnwrap(intakes[scenario.name])
             for width in [1100, 700] as [CGFloat] {
-                try PlanningRender.write(IntakeDetailView(service: service, intake: intake, onOpenReview: {}),
+                try PlanningRender.write(IntakeDetailView(service: service, intake: intake),
                                          size: NSSize(width: width, height: 1500),
                                          to: out.appendingPathComponent("planning-convergence-\(scenario.name)-\(Int(width)).png"))
             }
@@ -371,7 +371,7 @@ final class PlanningRenderTests: XCTestCase {
         await service.convergenceFold(for: intake.id)?.value
 
         let size = NSSize(width: 1100, height: 900)
-        let host = NSHostingView(rootView: IntakeDetailView(service: service, intake: intake, onOpenReview: {})
+        let host = NSHostingView(rootView: IntakeDetailView(service: service, intake: intake)
             .frame(width: size.width, height: size.height))
         host.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: size.width, height: size.height),
@@ -441,7 +441,7 @@ final class PlanningRenderTests: XCTestCase {
                                     availableModels: .defaults, inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
         service.pollTapes()
         for (name, y) in [("top", 0), ("plan", 2400), ("end", .infinity)] as [(String, CGFloat)] {
-            try PlanningRender.write(IntakeDetailView(service: service, intake: intake, onOpenReview: {}),
+            try PlanningRender.write(IntakeDetailView(service: service, intake: intake),
                                      size: NSSize(width: 1100, height: 900),
                                      to: out.appendingPathComponent("onescroll-\(name)-1100.png"),
                                      // One scroll, even to the end: the plan was laid out whole after
