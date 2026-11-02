@@ -152,6 +152,8 @@ public enum CLIArguments {
             guard let topic = CLIHelp.topic(for: words) else {
                 throw CLIUsageError("help: unknown command \"\(first)\"")
             }
+            // Canvas keeps its own, longer help text (the one a bare `flightdeck canvas` prints).
+            if topic == "canvas" { return CLIInvocation(command: .canvas(CanvasCommand(operation: "help", canvasId: nil, session: nil, json: nil)), json: json, socket: socket) }
             return CLIInvocation(command: .help(topic: topic), json: json, socket: socket)
         }
 
