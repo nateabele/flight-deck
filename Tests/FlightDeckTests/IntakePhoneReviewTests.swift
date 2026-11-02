@@ -89,7 +89,20 @@ final class IntakePhoneReviewTests: XCTestCase {
         let graph = GraphSnapshot(beads: ["b1": BeadSnapshot(id: "b1", title: "T b1", status: "open"),
                                           "b2": BeadSnapshot(id: "b2", title: "T b2", status: "open")])
         try IntakeJSON.encoder.encode(graph).write(to: triage.appendingPathComponent("graph.json"))
+        if let config = i.roundConfig { try ranEveryRound(i.id, config: config) }
         return i.id
+    }
+
+    /// A tape that ran each round the planner plans, as a real run would leave it at review — so
+    /// a send-back finds the head it continues from.
+    private func ranEveryRound(_ id: UUID, config: RoundConfig) throws {
+        let tapes = TapeStore(intakeDirectory: IntakeStore(root: root).directory(for: id))
+        var tape = tapes.loadTape()
+        while let round = TapePlanner.next(after: tape, config: config) {
+            tape.checkpoints.append(Checkpoint(id: tape.checkpoints.count + 1, parent: tape.head?.id, stage: round.stage,
+                                               round: round.round, major: round.major, createdAt: Date()))
+        }
+        try tapes.saveTape(tape)
     }
 
     private func read(_ svc: IntakeService, _ id: UUID, file: StaticString = #filePath, line: UInt = #line) async throws -> WireReleaseReview {
