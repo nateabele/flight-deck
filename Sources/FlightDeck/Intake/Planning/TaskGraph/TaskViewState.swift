@@ -47,12 +47,14 @@ struct TaskViewState: Equatable {
 
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// Tasks whose title, id or a label contains the search, ignoring case; every task when there is no search.
+    /// Tasks whose title, id (raw or as shown: a released task's real one) or a label contains the
+    /// search, ignoring case; every task when there is no search.
     func matches(_ set: TaskSet) -> Set<String> {
         let query = query
         guard !query.isEmpty else { return Set(set.nodes.map(\.id)) }
         return Set(set.nodes.filter {
             $0.title.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query)
+                || TaskItemStyle.shownID($0)?.localizedCaseInsensitiveContains(query) == true
                 || $0.labels.contains { $0.localizedCaseInsensitiveContains(query) }
         }.map(\.id))
     }

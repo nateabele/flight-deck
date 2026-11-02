@@ -62,7 +62,7 @@ struct TaskOutlineView: View {
             TaskTitleText(node: node).frame(maxWidth: .infinity, alignment: .leading)
             Text(TaskInspector.statusWord(node.status)).font(.caption2).foregroundStyle(.secondary)
             Text(TaskItemStyle.summary(node)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-            ForEach(Array(TaskInspector.badges(node).dropLast().enumerated()), id: \.offset) { _, badge in
+            ForEach(Array(TaskInspector.badges(node, in: set).dropLast().enumerated()), id: \.offset) { _, badge in
                 TaskBadge(text: badge.text, color: badge.color)
             }
             Text("Wave \(node.wave + 1)").font(.caption).foregroundStyle(.secondary)

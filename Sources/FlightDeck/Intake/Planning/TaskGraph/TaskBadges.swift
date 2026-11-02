@@ -30,9 +30,10 @@ enum TaskItemStyle {
         (isStruck(node) ? 0.6 : 1) * (dimmed ? 0.25 : 1)
     }
 
-    /// "P1 · task · held by x" without the labels, which the badges row has no room for.
+    /// "fd-12 · P1 · task · held by x" without the labels, which the badges row has no room for;
+    /// no id for a task not yet created.
     static func summary(_ node: TaskSet.Node) -> String {
-        ([node.id] + TaskInspector.facts(node).filter { !$0.hasPrefix("labels:") }).joined(separator: " · ")
+        ([shownID(node)].compactMap { $0 } + TaskInspector.facts(node).filter { !$0.hasPrefix("labels:") }).joined(separator: " · ")
     }
 
     /// "title, id, status, wave n".

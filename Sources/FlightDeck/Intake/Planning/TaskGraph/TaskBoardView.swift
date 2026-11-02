@@ -54,7 +54,7 @@ struct TaskBoardView: View {
             }
             Text(TaskItemStyle.summary(node)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             HStack(spacing: 4) {
-                ForEach(Array(TaskInspector.badges(node).dropLast().enumerated()), id: \.offset) { _, badge in
+                ForEach(Array(TaskInspector.badges(node, in: set).dropLast().enumerated()), id: \.offset) { _, badge in
                     TaskBadge(text: badge.text, color: badge.color)
                 }
             }

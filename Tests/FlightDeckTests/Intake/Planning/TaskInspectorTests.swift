@@ -27,11 +27,63 @@ final class TaskInspectorTests: XCTestCase {
     private func words(_ badges: [(text: String, color: Color)]) -> [String] { badges.map(\.text) }
 
     func testOriginWords() {
-        XCTAssertEqual(TaskInspector.origin(.new), "New")
-        XCTAssertEqual(TaskInspector.origin(.followUp(of: "fd-3")), "Follow-up on fd-3")
-        XCTAssertEqual(TaskInspector.origin(.edit), "Edit")
-        XCTAssertEqual(TaskInspector.origin(.reopen), "Reopen")
-        XCTAssertEqual(TaskInspector.origin(.existing), "Existing")
+        let titles = ["fd-3": "Font menu", "new:t1": "Store font"]
+        func origin(_ o: TaskSet.Origin) -> String { TaskInspector.origin(o) { titles[$0] ?? $0 } }
+        XCTAssertEqual(origin(.new), "New")
+        XCTAssertEqual(origin(.followUp(of: "fd-3")), "Follow-up on Font menu")
+        XCTAssertEqual(origin(.followUp(of: "new:t1")), "Follow-up on Store font", "never the raw temp id")
+        XCTAssertEqual(origin(.edit), "Edit")
+        XCTAssertEqual(origin(.reopen), "Reopen")
+        XCTAssertEqual(origin(.existing), "Existing")
+    }
+
+    /// D4: a follow-up's badge names the task it follows by title, from the set.
+    func testFollowUpBadgeNamesItsTargetByTitle() {
+        let s = set([create("a", "Store font"), .followUp(tempId: "b", of: "new:a", title: "B", description: "d", pre: pre)])
+        let b = s.node("new:b")!
+        XCTAssertEqual(words(TaskInspector.badges(b, in: s)).first, "Follow-up on Store font")
+    }
+
+    /// D4: the id a person sees for a linked task: its shown id, from the plan or the earlier set,
+    /// and none for a task not yet created.
+    func testShownLinkIDHidesTempIDs() {
+        var released = set([create("a", "A"), create("b", "B")])
+        released.nodes[0].releasedID = "fd-123"
+        XCTAssertEqual(TaskInspector.shownID(of: "new:a", in: released, previous: nil), "fd-123")
+        XCTAssertNil(TaskInspector.shownID(of: "new:b", in: released, previous: nil))
+        XCTAssertNil(TaskInspector.shownID(of: "new:gone", in: released, previous: nil), "not in either set, still a temp id")
+        XCTAssertEqual(TaskInspector.shownID(of: "fd-9", in: released, previous: nil), "fd-9")
+    }
+
+    /// D4: the card summary leads with the shown id, and has none for a task not yet created.
+    func testSummaryOmitsATempID() {
+        var n = node()
+        XCTAssertEqual(TaskItemStyle.summary(n), "P2 · task")
+        n.releasedID = "fd-123"
+        XCTAssertEqual(TaskItemStyle.summary(n), "fd-123 · P2 · task")
+        n.id = "fd-9"; n.releasedID = nil
+        XCTAssertEqual(TaskItemStyle.summary(n), "fd-9 · P2 · task")
+    }
+
+    /// A3: an edit or reopen review dropped on a task kept ops or edges still draw reads as a
+    /// dropped change with Restore through `droppedOp`; nothing for a node with none.
+    func testDroppedChangeOnAKeptTask() {
+        let ops: [ChangeOp] = [
+            .createBead(NewBead(tempId: "b", title: "B", description: "d")),
+            .editBead(id: "fd-9", set: FieldSet(title: "Renamed"), pre: pre, delivery: nil),
+            .reopen(id: "fd-9", reason: "again", pre: pre),
+        ]
+        var n = set([create("a", "A")]).nodes[0]
+        n.id = "fd-9"; n.origin = .existing; n.opIndex = nil
+        XCTAssertNil(TaskInspector.droppedChange(n, ops: ops))
+        n.droppedOp = 1
+        XCTAssertEqual(TaskInspector.droppedChange(n, ops: ops)?.line, "Edit dropped in review")
+        XCTAssertEqual(TaskInspector.droppedChange(n, ops: ops)?.op, 1)
+        n.droppedOp = 2
+        XCTAssertEqual(TaskInspector.droppedChange(n, ops: ops)?.line, "Reopen dropped in review")
+        XCTAssertEqual(TaskInspector.droppedChange(n, ops: ops)?.op, 2)
+        n.droppedOp = 9
+        XCTAssertEqual(TaskInspector.droppedChange(n, ops: ops)?.line, "Edit dropped in review", "an op past the end still offers Restore")
     }
 
     func testStatusWords() {
@@ -43,23 +95,23 @@ final class TaskInspectorTests: XCTestCase {
     func testBadgesAreOriginThenMarksThenStatus() {
         var n = node()
         n.status = .ready
-        XCTAssertEqual(words(TaskInspector.badges(n)), ["New", "Ready"])
+        XCTAssertEqual(words(TaskInspector.badges(n, in: set([create("a", "A")]))), ["New", "Ready"])
         n.tone = .added
-        XCTAssertEqual(words(TaskInspector.badges(n)), ["New", "Added", "Ready"])
+        XCTAssertEqual(words(TaskInspector.badges(n, in: set([create("a", "A")]))), ["New", "Added", "Ready"])
         for (tone, word) in [(TaskSet.Tone.removed, "Removed"), (.changed, "Changed"), (.revised, "Revised")] {
             n.tone = tone
-            XCTAssertEqual(words(TaskInspector.badges(n))[1], word)
+            XCTAssertEqual(words(TaskInspector.badges(n, in: set([create("a", "A")])))[1], word)
         }
         n.tone = .none
         n.isDropped = true
         n.drift = .drifted(reason: "moved", suggested: nil)
         n.status = .blocked
-        XCTAssertEqual(words(TaskInspector.badges(n)), ["New", "Dropped in review", "Drifted", "Blocked"])
+        XCTAssertEqual(words(TaskInspector.badges(n, in: set([create("a", "A")]))), ["New", "Dropped in review", "Drifted", "Blocked"])
         n.isDropped = false
         n.drift = .impossible(reason: "gone")
-        XCTAssertEqual(words(TaskInspector.badges(n)), ["New", "Can't apply", "Blocked"])
+        XCTAssertEqual(words(TaskInspector.badges(n, in: set([create("a", "A")]))), ["New", "Can't apply", "Blocked"])
         n.drift = .holds
-        XCTAssertEqual(words(TaskInspector.badges(n)), ["New", "Blocked"], "a drift that holds is no badge")
+        XCTAssertEqual(words(TaskInspector.badges(n, in: set([create("a", "A")]))), ["New", "Blocked"], "a drift that holds is no badge")
     }
 
     func testDriftLine() {
