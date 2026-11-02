@@ -1034,7 +1034,7 @@ same way. It is a Rust crate, **never in the Xcode project**; the app build only
   (`preload_*` in `src/graph/`; the Elixir preload covers the project of every directory with
   an Elixir file, so resolution never loads one). After the preload a first build resolves its
   files in parallel (`resolve_all` in `src/graph.rs`): `resolve_file` only reads, a chunk of
-  files resolves at a time, and each chunk's results are interned in file order, so the graph is
+  files resolves at a time on a pool of its own (half the cores, so other clients' reads on the global pool are not queued behind a build), and each chunk's results are interned in file order, so the graph is
   the serial one (`tests/parallel_resolve.rs` pins it, order included). The package loads that
   spawn tasks of their own run outside every lock, and a package view is parsed once per process
   and read after. `FD_INDEX_SERIAL_RESOLVE=1` forces the serial pass. The crates a repository

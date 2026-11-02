@@ -509,6 +509,16 @@ impl ViewGraph {
     }
 }
 
+/// The pool first builds resolve on: half the cores, so the reads of other clients (which fan out
+/// on rayon's global pool) are not queued behind a build, with a stack for the deepest resolution.
+fn resolve_pool() -> &'static rayon::ThreadPool {
+    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let n = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).max(2);
+        rayon::ThreadPoolBuilder::new().num_threads(n).stack_size(16 << 20).thread_name(|i| format!("fdindex-resolve-{i}")).build().expect("the resolve pool")
+    })
+}
+
 impl GraphData {
     /// Resolves every live file of a first build. `resolve_file` only reads the graph and the
     /// resolver's memos, so the files resolve in parallel, a chunk at a time; each chunk's results
@@ -528,7 +538,7 @@ impl GraphData {
             let resolved: Vec<FileRes> = if serial {
                 chunk.iter().map(|f| self.resolve_file(*f)).collect()
             } else {
-                chunk.par_iter().map(|f| self.resolve_file(*f)).collect()
+                resolve_pool().install(|| chunk.par_iter().map(|f| self.resolve_file(*f)).collect())
             };
             for (f, r) in chunk.iter().zip(resolved) {
                 self.res[*f as usize] = self.intern(r);
