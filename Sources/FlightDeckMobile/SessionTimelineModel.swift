@@ -239,7 +239,25 @@ final class SessionTimelineModel {
         quoteTicks += 1
     }
 
-    private(set) var outbox = PromptOutbox()
+    private(set) var outbox = PromptOutbox() {
+        // Every mutation, wherever it comes from: the detector stamps a transition at the first
+        // observation that sees it, so it has to see each one rather than only the timer's.
+        didSet { observeLostMessages() }
+    }
+
+    /// Where a message this model's detector decides is lost goes, and what it knows about the
+    /// session and the link when it does. Both set by `FleetModel`, which owns the queue that
+    /// carries reports to the Mac and the connection state; nil in a model nobody wired
+    /// (every test that is not about this), which detects nothing.
+    @ObservationIgnored var lostMessageSink: ((LostMessageReport) -> Void)?
+    @ObservationIgnored var lostMessageContext: ((UUID) -> LostMessageDetector.Context)?
+    /// A `var` only so a test can give it a clock it controls.
+    @ObservationIgnored var lostDetector = LostMessageDetector()
+    @ObservationIgnored private var lostMessageTicker: Task<Void, Never>?
+    /// How often the detector is asked while anything is in the outbox. The thresholds it
+    /// applies are 30 s and up, so a few seconds late costs nothing; a `var` only so a test can
+    /// shorten it.
+    @ObservationIgnored var lostMessageTick: Duration = .seconds(5)
 
     /// Where the one answer this screen may have in flight has got to.
     ///
@@ -818,7 +836,7 @@ final class SessionTimelineModel {
             guard !Task.isCancelled, let self,
                   self.promptDeadlines.removeValue(forKey: token) != nil
             else { return }
-            self.outbox.fail(token, Self.noConfirmation)
+            self.outbox.fail(token, Self.noConfirmation, origin: .transport)
         }
 
         fleet.sendPrompt(.prompt(id: sessionID, token: token, text: text)) {
@@ -838,7 +856,10 @@ final class SessionTimelineModel {
                 // and the outbox row sits there until the reader leaves the screen.
                 self.loadNewer()
             case .failure(let error):
-                self.outbox.fail(token, Self.promptMessage(for: error), canRetry: error == .disconnected)
+                // A refusal is the Mac's own answer; anything else means no answer came.
+                let origin: PromptOutboxEntry.FailureOrigin = if case .server = error { .mac } else { .transport }
+                self.outbox.fail(token, Self.promptMessage(for: error), canRetry: error == .disconnected,
+                                 origin: origin)
             }
         }
     }
@@ -1046,6 +1067,35 @@ final class SessionTimelineModel {
         }
     }
 
+    /// Asks the detector whether anything in the outbox has been lost, and hands each new
+    /// report to the sink. Runs on every outbox mutation and on a timer for as long as the
+    /// outbox is non-empty — the timer is what notices a message that is lost by *nothing
+    /// happening*, which no mutation announces.
+    ///
+    /// Never mutates `outbox`, which is what keeps the `didSet` that calls this from recursing.
+    func observeLostMessages() {
+        guard let sink = lostMessageSink, let context = lostMessageContext else { return }
+        for report in lostDetector.observe(outbox.entries, context: context(sessionID)) {
+            sink(report)
+        }
+        // A failure is final: its one report is filed on the observation that saw it, and
+        // nothing about it changes with time, so a row left on screen does not keep a timer.
+        let stillTiming = outbox.entries.contains { if case .failed = $0.state { false } else { true } }
+        if !stillTiming {
+            lostMessageTicker?.cancel()
+            lostMessageTicker = nil
+        } else if lostMessageTicker == nil {
+            lostMessageTicker = Task { [weak self] in
+                while !Task.isCancelled {
+                    guard let tick = self?.lostMessageTick else { return }
+                    try? await Task.sleep(for: tick)
+                    guard !Task.isCancelled, let self else { return }
+                    self.observeLostMessages()
+                }
+            }
+        }
+    }
+
     /// The reader has read a failure and wants the row gone.
     ///
     /// Cancels any delivery chase still running for this id — including one started for a
@@ -1076,6 +1126,8 @@ final class SessionTimelineModel {
     /// rather than the chase's fifteen minutes, there is no reason for any of them to keep
     /// running against a connector this model no longer has.
     func cancelOutstandingWork() {
+        lostMessageTicker?.cancel()
+        lostMessageTicker = nil
         deliveryChases.values.forEach { $0.cancel() }
         deliveryChases.removeAll()
         promptDeadlines.values.forEach { $0.cancel() }
@@ -1155,6 +1207,9 @@ final class SessionTimelineModel {
     /// said, and the fleet list's own connection banner already reports the link. Same
     /// reasoning as the poll, which is why `loadNewer` is where it is written down.
     func linkResumed() {
+        // Before the on-screen guard: a model off screen still holds outbox entries whose
+        // clocks the link coming back changes (`LostMessageDetector.Context.connectedSince`).
+        observeLostMessages()
         guard isOnScreen else { return }
         fleet.viewing(sessionID)
         loadNewer()
