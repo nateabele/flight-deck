@@ -1117,7 +1117,7 @@ struct IntakeDetailView: View {
         selectedSeat = nil
         showInspector(.rounds)
         roundPick = .round(key)
-        roundsReveal = RoundsReveal(section: .of(key.stage))
+        roundsReveal = RoundsReveal(section: .of(key.stage, config: intake.roundConfig))
     }
 
     /// A chip picked in the inspector: the round it names, shown here — a finished round's
