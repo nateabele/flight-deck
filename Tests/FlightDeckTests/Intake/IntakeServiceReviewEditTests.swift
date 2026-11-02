@@ -1,0 +1,186 @@
+import XCTest
+import IntakeKit
+@testable import FlightDeck
+
+private final class NoHeadless: HeadlessRunner, @unchecked Sendable {
+    func run(_ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
+             cwd: URL) async throws -> (stdout: Data, stderr: String, exitCode: Int32) { (Data(), "", 1) }
+}
+
+/// A `br` that answers by verb (`"br create"`) and records every call.
+private final class ReplyRunner: FlywheelProcessRunner, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _calls: [[String]] = []
+    var replies: [String: (String, Int32)]
+    init(_ replies: [String: (String, Int32)]) { self.replies = replies }
+    var calls: [[String]] { lock.withLock { _calls } }
+    func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
+        lock.withLock { _calls.append([exe] + args) }
+        return replies[([exe] + args.prefix(1)).joined(separator: " ")] ?? ("", 127)
+    }
+}
+
+/// The review mutators over `reviewPatch`: they work only in review, save, and reach release.
+@MainActor
+final class IntakeServiceReviewEditTests: XCTestCase {
+    private var root: URL!
+    override func setUp() {
+        super.setUp()
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("IntakeServiceReviewEditTests-\(UUID())", isDirectory: true)
+    }
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: root)
+        super.tearDown()
+    }
+
+    private static let list = #"{"issues":[{"id":"b1","title":"T b1","status":"open"},{"id":"b2","title":"T b2","status":"open"}]}"#
+    private func runner(list: (String, Int32) = (list, 0)) -> ReplyRunner {
+        ReplyRunner(["br list": list, "br graph": (#"{"components":[{"edges":[["b2","b1"]]}]}"#, 0),
+                     "br create": (#"{"id":"b9"}"#, 0), "br sync": ("", 0), "br dep": ("", 0)])
+    }
+    private func service(_ br: ReplyRunner) -> IntakeService {
+        IntakeService(store: IntakeStore(root: root), headless: NoHeadless(), processRunner: br,
+                      triageSettings: TriageSettings(agent: .codex, model: "m1", effort: "high"),
+                      inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
+    }
+
+    /// 0 create n1, 1 create n2, 2 n2 depends on n1, 3 create n3.
+    private func reviewIntake(state: IntakeState = .review) throws -> UUID {
+        var i = Intake(projectPath: "/p", intent: "Do things")
+        i.state = state
+        i.recommended = .fullPlan
+        i.changeSet = ChangeSet(graphObservedAt: Date(timeIntervalSince1970: 1_800_000_000), ops: [
+            .createBead(NewBead(tempId: "n1", title: "First", description: "d")),
+            .createBead(NewBead(tempId: "n2", title: "Second", description: "d")),
+            .addEdge(from: .new("n2"), to: .new("n1"), kind: .blocks),
+            .createBead(NewBead(tempId: "n3", title: "Third", description: "d")),
+        ])
+        let intakes = IntakeStore(root: root)
+        try intakes.save(i)
+        let triage = intakes.directory(for: i.id).appendingPathComponent("triage", isDirectory: true)
+        try FileManager.default.createDirectory(at: triage, withIntermediateDirectories: true)
+        let graph = GraphSnapshot(beads: ["b1": BeadSnapshot(id: "b1", title: "T b1", status: "open"),
+                                          "b2": BeadSnapshot(id: "b2", title: "T b2", status: "open")])
+        try IntakeJSON.encoder.encode(graph).write(to: triage.appendingPathComponent("graph.json"))
+        return i.id
+    }
+
+    private func intake(_ svc: IntakeService, _ id: UUID) -> Intake { svc.intake(id)! }
+
+    func testDropPersistsAndReleaseSkipsIt() async throws {
+        let br = runner()
+        let id = try reviewIntake()
+        let svc = service(br)
+        let drop = svc.dropTask(id, op: 0)
+        XCTAssertEqual(drop?.removedBase, [0, 2], "the task and the dependency naming it")
+        XCTAssertEqual(intake(svc, id).droppedOps, [0, 2])
+        await svc.release(id)
+        XCTAssertEqual(intake(svc, id).state, .released)
+        let creates = br.calls.filter { $0.prefix(2) == ["br", "create"] }
+        XCTAssertEqual(creates.count, 2, "n2 and n3 only: \(creates)")
+        XCTAssertFalse(creates.contains { $0.contains("First") })
+        XCTAssertFalse(br.calls.contains { $0.prefix(2) == ["br", "dep"] }, "the dropped dependency is not written")
+    }
+
+    func testRestoreUndoesTheDrop() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        svc.dropTask(id, op: 0)
+        svc.restore(id, op: 0)
+        XCTAssertNil(intake(svc, id).reviewPatch)
+        XCTAssertTrue(intake(svc, id).reviewDrops.isEmpty)
+    }
+
+    func testFieldEditReachesRelease() async throws {
+        let br = runner()
+        let id = try reviewIntake()
+        let svc = service(br)
+        XCTAssertNil(svc.setField(id, op: 0, .title, "Renamed first"))
+        XCTAssertEqual(svc.amendments(id)?.editedFields[0], [.title])
+        await svc.release(id)
+        XCTAssertEqual(intake(svc, id).state, .released)
+        XCTAssertTrue(br.calls.contains { $0.prefix(2) == ["br", "create"] && $0.contains("Renamed first") }, "\(br.calls)")
+        XCTAssertFalse(br.calls.contains { $0.contains("First") })
+    }
+
+    func testRevertFieldPutsTheTitleBack() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        svc.setField(id, op: 0, .title, "Renamed")
+        svc.revertField(id, op: 0, .title)
+        XCTAssertNil(intake(svc, id).reviewPatch)
+    }
+
+    func testAddEdgeCycleRefused() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        // n2 already depends on n1; n1 depending on n2 closes the loop.
+        let error = svc.addEdge(id, from: .new("n1"), to: .new("n2"), kind: .blocks)
+        guard case .invalid? = error else { return XCTFail("\(String(describing: error))") }
+        XCTAssertNil(intake(svc, id).reviewPatch)
+        XCTAssertNil(svc.addEdge(id, from: .new("n3"), to: .new("n1"), kind: .blocks))
+        XCTAssertEqual(intake(svc, id).reviewPatch?.add.count, 1)
+        XCTAssertEqual(svc.addEdge(id, from: .new("n3"), to: .new("n1"), kind: .blocks), .duplicateEdge)
+    }
+
+    func testRemoveAddedEdgePrunesKeysOfAddedOps() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        XCTAssertNil(svc.addEdge(id, from: .new("n3"), to: .new("n1"), kind: .blocks))
+        svc.confirmDrift(id, op: 4)
+        svc.confirmDrift(id, op: 1)
+        svc.setRating(id, op: 4, .clarifying)
+        svc.removeEdge(id, op: 4)
+        XCTAssertNil(intake(svc, id).reviewPatch)
+        XCTAssertEqual(intake(svc, id).confirmedDrift, [1])
+        XCTAssertTrue(intake(svc, id).ratingOverrides.isEmpty)
+    }
+
+    func testMutatorsNoOpOutsideReview() throws {
+        let id = try reviewIntake(state: .released)
+        let svc = service(runner())
+        XCTAssertNil(svc.dropTask(id, op: 0))
+        svc.restore(id, op: 0)
+        XCTAssertNil(svc.setField(id, op: 0, .title, "X"))
+        svc.revertField(id, op: 0, .title)
+        XCTAssertNil(svc.addEdge(id, from: .new("n3"), to: .new("n1"), kind: .blocks))
+        svc.removeEdge(id, op: 2)
+        XCTAssertNil(intake(svc, id).reviewPatch)
+        XCTAssertTrue(intake(svc, id).reviewDrops.isEmpty)
+        XCTAssertNil(svc.amendments(UUID()))
+    }
+
+    func testRelaunchKeepsEdits() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        svc.dropTask(id, op: 3)
+        svc.setField(id, op: 0, .title, "Renamed")
+        _ = svc.addEdge(id, from: .new("n2"), to: .existing("b1"), kind: .blocks)
+        let before = intake(svc, id)
+        let again = service(runner())
+        XCTAssertEqual(again.intake(id)?.reviewPatch, before.reviewPatch)
+        XCTAssertEqual(again.intake(id)?.reviewDrops, before.reviewDrops)
+        XCTAssertEqual(again.amendments(id)?.dropped.ops.keys.sorted(), [3])
+    }
+
+    func testRefusedReleaseKeepsEdits() async throws {
+        let id = try reviewIntake()
+        let svc = service(runner(list: ("", 1)))
+        svc.dropTask(id, op: 3)
+        svc.setField(id, op: 0, .title, "Renamed")
+        let patch = intake(svc, id).reviewPatch, drops = intake(svc, id).reviewDrops
+        await svc.release(id)
+        XCTAssertEqual(intake(svc, id).state, .review)
+        XCTAssertNotNil(intake(svc, id).failure)
+        XCTAssertEqual(intake(svc, id).reviewPatch, patch)
+        XCTAssertEqual(intake(svc, id).reviewDrops, drops)
+    }
+
+    func testReviewModelKeysDriftByStableIndex() async throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        svc.dropTask(id, op: 0)
+        let review = await svc.reviewModel(id)
+        XCTAssertEqual(review?.drift.keys.sorted(), [1, 3], "the dropped ops are gone; the rest keep their indices")
+    }
+}

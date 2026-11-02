@@ -216,7 +216,7 @@ struct IntakeDetailView: View {
             Text("It leaves the list. Nothing already written to tasks is undone.")
         }
         .task(id: ReviewKey(id: intake.id, state: intake.state, confirmed: intake.confirmedDrift,
-                            dropped: intake.droppedOps, retry: reviewRetry)) { await loadReview() }
+                            patch: intake.reviewPatch, retry: reviewRetry)) { await loadReview() }
         .onChange(of: reviewTasksKey, initial: true) { refreshReviewTasks() }
         .inspector(isPresented: inspectorPresented) {
             inspector
@@ -380,11 +380,11 @@ struct IntakeDetailView: View {
 
     /// What the review's tasks are built from; the set is rebuilt only when this moves.
     private var reviewTasksKey: ReviewTasksKey? {
-        guard DetailLayout.planIsFinal(for: intake.state), let changeSet = intake.changeSet else { return nil }
+        guard DetailLayout.planIsFinal(for: intake.state), let amendments = service.amendments(intake.id) else { return nil }
         // Drift is the review's question; once released it is answered, and its marks would
         // only read as trouble that is no longer there.
         let drift = intake.state == .review ? review?.drift ?? [:] : [:]
-        return ReviewTasksKey(id: intake.id, changeSet: changeSet, drift: drift, dropped: intake.droppedOps)
+        return ReviewTasksKey(id: intake.id, amendments: amendments, drift: drift)
     }
 
     /// The change set over the triage graph — the graph its tasks were written against — with the
@@ -394,14 +394,16 @@ struct IntakeDetailView: View {
             reviewTasks = nil
             return
         }
-        reviewTasks = TaskSet.review(changeSet: key.changeSet, graph: service.triageGraph(intake.id),
-                                     drift: key.drift, dropped: key.dropped)
+        reviewTasks = TaskSet.review(amendments: key.amendments, graph: service.triageGraph(intake.id), drift: key.drift)
     }
 
-    /// The review's read of the live graph, again whenever a confirm or drop changes the answer.
-    /// A failed re-read keeps the last one on screen rather than blanking the bar.
+    /// The review's read of the live graph, again whenever a confirm or an edit changes the answer.
+    /// A re-read waits out `reviewDebounce` first: a key change cancels this task, so a burst of
+    /// edits reads once, after the last. A failed re-read keeps the last one on screen rather
+    /// than blanking the bar.
     private func loadReview() async {
         guard intake.state == .review else { return }
+        if review != nil { guard (try? await Task.sleep(for: Self.reviewDebounce)) != nil else { return } }
         if let latest = await service.reviewModel(intake.id) {
             review = latest
             reviewFailed = false
@@ -413,12 +415,15 @@ struct IntakeDetailView: View {
     /// The review bar's drift count: the next drifted task, on the Tasks side, in the inspector.
     private func showNextDrifted() {
         guard let reviewTasks, let review else { return }
-        let model = ReviewBarModel(ops: intake.changeSet?.ops ?? [], drift: review.drift, dropped: intake.droppedOps,
+        let model = ReviewBarModel(ops: service.reviewOps(intake.id), drift: review.drift, dropped: intake.droppedOps,
                                    confirmed: intake.confirmedDrift, titles: review.titles)
         guard let id = model.nextDriftedTask(after: taskFocus.focus, in: reviewTasks) else { return }
         show(.tasks)
         taskFocus.focus = id
     }
+
+    /// Quiet time after the last review edit before the review is read again (FOLLOWUPS:2567).
+    static let reviewDebounce = Duration.milliseconds(300)
 
     /// How long the column's open animation is taken to run. It took about a second with the
     /// plan relaying out beside it (`ProjectViewInspectorLiveTests`, offscreen, a cold window);
@@ -1639,21 +1644,20 @@ private struct DocumentPlan: View, Equatable {
 }
 
 /// What the review's graph read re-runs on: the intake, its state (a refused release lands back
-/// in review), the human's confirms and drops, and Retry.
+/// in review), the human's confirms and edits (drops included, they are in the patch), and Retry.
 private struct ReviewKey: Equatable {
     let id: UUID
     let state: IntakeState
     let confirmed: Set<Int>
-    let dropped: Set<Int>
+    let patch: ChangeSetPatch?
     let retry: Int
 }
 
 /// What the review's task set is built from (`IntakeDetailView.refreshReviewTasks`).
 private struct ReviewTasksKey: Equatable {
     let id: UUID
-    let changeSet: ChangeSet
+    let amendments: ReviewAmendments
     let drift: [Int: OpDrift]
-    let dropped: Set<Int>
 }
 
 /// The document's `NSScrollView`, found by `DocumentScrollAnchor` from inside it. A class held

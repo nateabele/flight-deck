@@ -2144,7 +2144,7 @@ final class IntakeService: ObservableObject {
             return fail(id, "Could not record the planning rounds' graph for release review: \(error)")
         }
         i.changeSet = found.changeSet
-        i.ratingOverrides = [:]; i.droppedOps = []; i.confirmedDrift = []
+        i.ratingOverrides = [:]; i.reviewPatch = nil; i.reviewDrops = [:]; i.confirmedDrift = []
         i.failure = nil
         i.state = .review
         save(i)
@@ -2188,7 +2188,7 @@ final class IntakeService: ObservableObject {
         // release. The earlier Q&A goes with it — the agent will ask again if it still matters.
         i.recommended = nil; i.recommendationReason = nil; i.triage = nil; i.exchanges = []
         i.changeSet = nil; i.failure = nil; i.rawFailureOutput = nil
-        i.ratingOverrides = [:]; i.droppedOps = []; i.confirmedDrift = []
+        i.ratingOverrides = [:]; i.reviewPatch = nil; i.reviewDrops = [:]; i.confirmedDrift = []
         save(i)
         // After the save, which drops a triage start for any state but `.triaging`; the turn's
         // own `.triaging` save keeps it. The failed turn's activity goes with it — it is not
@@ -2229,27 +2229,109 @@ final class IntakeService: ObservableObject {
     func setRating(_ id: UUID, op: Int, _ r: DeliveryRating) {
         mutate(id) { $0.ratingOverrides[op] = r }
     }
-    func drop(_ id: UUID, op: Int) {
-        mutate(id) { $0.droppedOps.insert(op) }
-    }
     func confirmDrift(_ id: UUID, op: Int) {
         mutate(id) { $0.confirmedDrift.insert(op) }
     }
 
+    // MARK: - Review edits
+
+    /// The change set with the human's review edits over it, or nil without one. Every op has a
+    /// stable index (`ReviewAmendments`), which `confirmedDrift`, `ratingOverrides` and the
+    /// review's drift are keyed by.
+    func amendments(_ id: UUID) -> ReviewAmendments? {
+        guard let i = intake(id), let cs = i.changeSet else { return nil }
+        return ReviewAmendments(base: cs, patch: i.reviewPatch, drops: i.reviewDrops)
+    }
+
+    /// The ops addressable by stable index, edits applied: what the review bar reads rows from.
+    /// A dropped op stays in place (its index must not move); `droppedOps` says it is out.
+    func reviewOps(_ id: UUID) -> [ChangeOp] {
+        guard let am = amendments(id) else { return [] }
+        var ops = am.base.ops + am.patch.add
+        for r in am.patch.replace where ops.indices.contains(r.index) { ops[r.index] = r.op }
+        return ops
+    }
+
+    /// Drops the task and every edge and follow-up naming it; returns what this newly removed.
+    /// Nil outside review or for an index that names no op.
+    @discardableResult
+    func dropTask(_ id: UUID, op: Int) -> ReviewDrop? {
+        guard let am = amendments(id), op >= 0, op < am.base.ops.count + am.patch.add.count else { return nil }
+        return try? amending(id) { $0.drop(op) }?.get()
+    }
+
+    /// What dropping `op` would take with it, for the popover; changes nothing.
+    func cascade(_ id: UUID, dropping op: Int) -> [Int] {
+        amendments(id)?.cascade(dropping: op) ?? []
+    }
+
+    func restore(_ id: UUID, op: Int) {
+        amending(id) { $0.restore(op) }
+    }
+
+    /// Nil when the edit landed (or review is not open); otherwise why it was refused.
+    @discardableResult
+    func setField(_ id: UUID, op: Int, _ field: TaskSet.Field, _ value: String?) -> ReviewEditError? {
+        guard case .failure(let error)? = amending(id, { (am: inout ReviewAmendments) throws(ReviewEditError) in
+            try am.set(field, to: value, at: op)
+        }) else { return nil }
+        return error
+    }
+
+    func revertField(_ id: UUID, op: Int, _ field: TaskSet.Field) {
+        amending(id) { $0.revert(field, at: op) }
+    }
+
+    /// `from` depends on `to` for `.blocks`. Checked against the triage graph, the one the plan
+    /// was validated against. Nil when it landed (or review is not open).
+    @discardableResult
+    func addEdge(_ id: UUID, from: BeadRef, to: BeadRef, kind: EdgeKind) -> ReviewEditError? {
+        guard intake(id)?.state == .review else { return nil }
+        guard let graph = triageGraph(id) else { return .notEditable }
+        guard case .failure(let error)? = amending(id, { (am: inout ReviewAmendments) throws(ReviewEditError) in
+            try am.addEdge(from: from, to: to, kind: kind, graph: graph)
+        }) else { return nil }
+        return error
+    }
+
+    func removeEdge(_ id: UUID, op: Int) {
+        amending(id) { $0.removeEdge(at: op) }
+    }
+
+    /// Applies `change` to the intake's amendments and saves, in review only. Deleting added
+    /// edges shifts the stable indices after them, so the state keyed by those goes too.
+    @discardableResult
+    private func amending<T>(_ id: UUID, _ change: (inout ReviewAmendments) throws(ReviewEditError) -> T) -> Result<T, ReviewEditError>? {
+        guard var i = intake(id), i.state == .review, var am = amendments(id) else { return nil }
+        let added = am.patch.add.count
+        let out: T
+        do throws(ReviewEditError) { out = try change(&am) } catch { return .failure(error) }
+        i.reviewPatch = am.patch == ChangeSetPatch() ? nil : am.patch
+        i.reviewDrops = am.drops
+        if am.patch.add.count < added {
+            let base = am.base.ops.count
+            i.confirmedDrift = i.confirmedDrift.filter { $0 < base }
+            i.ratingOverrides = i.ratingOverrides.filter { $0.key < base }
+        }
+        save(i)
+        return .success(out)
+    }
+
     func reviewModel(_ id: UUID) async -> ReleaseReview? {
-        guard let i = intake(id), let cs = i.changeSet,
-              let triaged = triageGraph(id),
-              case .success(let v) = validate(cs, against: triaged, visuals: await knownVisuals(id)),
+        guard let i = intake(id), let am = amendments(id),
+              let triaged = triageGraph(id) else { return nil }
+        let cs = am.amended, stable = am.stableIndices
+        guard case .success(let v) = validate(cs, against: triaged, visuals: await knownVisuals(id)),
               let current = try? await graphReader.read(project: i.projectPath)
         else { return nil }
         let drift = DriftClassifier.classify(v, current: current)
         // Re-fetch: a rating/drop/confirm may have landed while the graph was being read.
         let latest = intake(id) ?? i
-        var review = Self.review(latest, drift: Self.keyed(drift))
+        var review = Self.review(latest, drift: Self.keyed(drift, stable: stable))
         for (n, d) in drift.enumerated() {
             guard case .drifted = d, let target = cs.ops[n].existingTarget,
                   let live = current.beads[target]?.precondition else { continue }
-            review.livePre[n] = live
+            review.livePre[stable[n]] = live
         }
         // The triage-time graph first, the live one over it: a task retitled since triage reads
         // as it is now, and one deleted since still has a name on its (impossible) row.
@@ -2263,10 +2345,9 @@ final class IntakeService: ObservableObject {
         return review
     }
 
-    /// `DriftClassifier`'s drift, parallel to the ops, keyed by op index — the stable index while
-    /// there is no review patch.
-    static func keyed(_ drift: [OpDrift]) -> [Int: OpDrift] {
-        Dictionary(uniqueKeysWithValues: drift.enumerated().map { ($0.offset, $0.element) })
+    /// `DriftClassifier`'s drift, parallel to the amended ops, keyed by stable index.
+    static func keyed(_ drift: [OpDrift], stable: [Int]) -> [Int: OpDrift] {
+        Dictionary(uniqueKeysWithValues: zip(stable, drift).map { ($0, $1) })
     }
 
     static func review(_ i: Intake, drift: [Int: OpDrift]) -> ReleaseReview {
@@ -2302,7 +2383,8 @@ final class IntakeService: ObservableObject {
     }
 
     private func runRelease(_ id: UUID) async {
-        guard let i = intake(id), let cs = i.changeSet else { return }
+        guard let i = intake(id), let am = amendments(id) else { return }
+        let cs = am.amended, stable = am.stableIndices
         let current: GraphSnapshot
         do { current = try await graphReader.read(project: i.projectPath) }
         catch { return fail(id, backTo: .review, "Could not read the task graph before release: \(error)") }
@@ -2318,7 +2400,7 @@ final class IntakeService: ObservableObject {
                         + errs.errors.map(\.userMessage).joined(separator: "; "))
         }
         let drift = DriftClassifier.classify(v, current: current)
-        guard Self.review(i, drift: Self.keyed(drift)).canRelease else {
+        guard Self.review(i, drift: Self.keyed(drift, stable: stable)).canRelease else {
             return fail(id, backTo: .review, "Drift changed since review; confirm or drop the drifted ops again.")
         }
 
@@ -2327,16 +2409,17 @@ final class IntakeService: ObservableObject {
         // human just confirmed. An edit that became in-progress gains the delivery rating
         // triage never had to give it.
         var ops = cs.ops
-        for (n, d) in drift.enumerated() where i.confirmedDrift.contains(n) {
+        for (n, d) in drift.enumerated() where i.confirmedDrift.contains(stable[n]) {
             guard case .drifted(let reason, let suggested) = d, let target = ops[n].existingTarget,
                   let live = current.beads[target]?.precondition else { continue }
-            ops[n] = Self.refreshing(ops[n], to: live, rating: i.ratingOverrides[n] ?? suggested, reason: reason)
+            ops[n] = Self.refreshing(ops[n], to: live, rating: i.ratingOverrides[stable[n]] ?? suggested, reason: reason)
         }
 
         // Re-validate against the CURRENT graph, over only the ops that will be written.
         // `unknownBead` means a target vanished after review: drop that op like any other
         // impossible one rather than failing the whole release.
-        var skip = i.droppedOps.union(drift.indices.filter { if case .impossible = drift[$0] { true } else { false } })
+        // The amended set already lacks what the review dropped; only the impossible are skipped.
+        var skip = Set(drift.indices.filter { if case .impossible = drift[$0] { true } else { false } })
         var validated: ValidatedChangeSet?, kept: [Int] = []
         for _ in 0...ops.count {
             let (sub, map) = Self.releasable(ops, skipping: skip)
@@ -2398,7 +2481,7 @@ final class IntakeService: ObservableObject {
         // didn't happen.
         let landed = Set(steps.prefix(outcome.applied).compactMap { if case .update(let id, _) = $0 { id } else { nil } })
         var ratings: [Int: DeliveryRating] = [:]
-        for (sub, original) in kept.enumerated() { ratings[sub] = i.ratingOverrides[original] }
+        for (sub, original) in kept.enumerated() { ratings[sub] = i.ratingOverrides[stable[original]] }
         let project = i.projectPath
         let planned = DeliveryPlanner.plan(validated.changeSet, ratings: ratings,
                                            hasSession: { [hasSession] in hasSession(project, $0) })
@@ -2641,7 +2724,7 @@ final class IntakeService: ObservableObject {
                 i.recommended = preset
                 i.recommendationReason = reason
             }
-            if let cs { i.changeSet = cs }
+            if let cs { i.changeSet = cs; i.reviewPatch = nil; i.reviewDrops = [:] }
             // Bead with its change set already in hand has nothing left to choose.
             i.state = (preset == .bead && cs != nil) ? .review : .awaitingChoice
         }

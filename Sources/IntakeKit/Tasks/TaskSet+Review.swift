@@ -22,3 +22,14 @@ extension TaskSet {
         return false
     }
 }
+
+extension TaskSet {
+    /// The review's tasks with the human's edits applied: the amended change set under its stable
+    /// indices, dropped ops as ghosts, and the fields edited in review marked.
+    public static func review(amendments: ReviewAmendments, graph: GraphSnapshot?, drift: [Int: OpDrift] = [:]) -> TaskSet {
+        let amended = amendments.amended, stable = amendments.stableIndices
+        return TaskSet(changeSet: amended, graph: graph, drift: drift, dropped: amendments.dropped,
+                       heldOps: Set(zip(stable, amended.ops).filter { waitsForRelease($1) }.map(\.0)),
+                       reviewEdited: amendments.editedFields, stableIndices: stable)
+    }
+}

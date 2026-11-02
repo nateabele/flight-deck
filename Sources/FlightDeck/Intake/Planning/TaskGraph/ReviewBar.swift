@@ -39,7 +39,8 @@ struct ReviewBar: View {
         _expanded = State(initialValue: expanded)
     }
 
-    private var ops: [ChangeOp] { intake.changeSet?.ops ?? [] }
+    /// Indexed by stable index, edits applied.
+    private var ops: [ChangeOp] { service.reviewOps(intake.id) }
 
     /// Drops and confirms read off the intake, which publishes them at once; the drift, titles
     /// and export off the last read.
@@ -240,7 +241,7 @@ struct ReviewBar: View {
                         case .open:
                             Button("Confirm") { service.confirmDrift(intake.id, op: row.index) }
                                 .accessibilityIdentifier("review-bar-confirm-\(row.index)")
-                            Button("Drop", role: .destructive) { service.drop(intake.id, op: row.index) }
+                            Button("Drop", role: .destructive) { service.dropTask(intake.id, op: row.index) }
                                 .accessibilityIdentifier("review-bar-drop-\(row.index)")
                         case .confirmed: Text("Confirmed").font(.caption2).foregroundStyle(.secondary)
                         case .dropped: Text("Dropped").font(.caption2).foregroundStyle(.secondary)
