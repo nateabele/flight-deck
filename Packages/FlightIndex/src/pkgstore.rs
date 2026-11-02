@@ -120,13 +120,13 @@ fn open_file(path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(5))?;
     if existed {
-        let v: Option<i64> = conn
-            .query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get::<_, String>(0))
-            .optional()
-            .map(|v| v.and_then(|v| v.parse().ok()))
-            .unwrap_or(None);
-        if v != Some(SCHEMA_VERSION) {
-            return Err(rusqlite::Error::InvalidQuery);
+        let found = conn.query_row("SELECT value FROM meta WHERE key = 'schema_version'", [], |r| r.get::<_, String>(0)).optional();
+        match found {
+            Ok(Some(v)) if v.parse::<i64>() == Ok(SCHEMA_VERSION) => {}
+            // No such table, no version, or another one: not a file of this layout.
+            Ok(_) => return Err(rusqlite::Error::InvalidQuery),
+            Err(rusqlite::Error::SqliteFailure(_, Some(m))) if m.contains("no such table") => return Err(rusqlite::Error::InvalidQuery),
+            Err(e) => return Err(e),
         }
     } else {
         conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
@@ -143,16 +143,29 @@ fn open_file(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-/// Run `f` on the open file, opening it first; an unreadable or old-schema file is deleted and
+fn is_stale(e: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    match e {
+        rusqlite::Error::InvalidQuery => true, // `open_file`'s mark for another schema version
+        rusqlite::Error::SqliteFailure(f, _) => matches!(f.code, NotADatabase | DatabaseCorrupt),
+        _ => false,
+    }
+}
+
+/// Run `f` on the open file, opening it first; an old-schema or damaged file is deleted and
 /// recreated once. `None` when persistence is off or the file cannot be opened.
 fn with_conn<T>(f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Option<T> {
     let path = path()?;
     let mut g = STORE.lock().unwrap();
     if g.as_ref().is_none_or(|o| o.path != path) {
         let _ = std::fs::create_dir_all(path.parent()?);
-        let conn = open_file(&path).or_else(|_| {
+        // Only a file that is not ours (an old schema, not a database, corrupt) is replaced; a
+        // busy or unwritable one is left alone and the cache sits this call out.
+        let conn = open_file(&path).or_else(|e| if is_stale(&e) {
             remove_files(&path);
             open_file(&path)
+        } else {
+            Err(e)
         });
         *g = Some(Open { path: path.clone(), conn: conn.ok()? });
     }
@@ -752,6 +765,26 @@ mod tests {
         c.execute("UPDATE pkg SET used_at = ?1", params![touched - 60]).unwrap();
         run("t", "a", "v1", &builds);
         assert_eq!(used(&c), touched - 60, "but not one read this hour");
+        set_dir(None);
+    }
+
+    #[test]
+    fn a_file_of_another_schema_is_replaced_but_a_busy_one_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE_NAME);
+        let c = Connection::open(&file).unwrap();
+        c.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO meta VALUES ('schema_version', '0');").unwrap();
+        drop(c);
+        let _g = serial(dir.path());
+        let builds = std::cell::Cell::new(0);
+        run("t", "a", "v1", &builds);
+        run("t", "a", "v1", &builds);
+        assert_eq!(builds.get(), 1, "the old layout was replaced by this one, then used");
+
+        // Only a file that is not ours is replaced: a busy or unwritable one keeps its contents.
+        let failure = |code| rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
+        assert!(!is_stale(&failure(rusqlite::ffi::SQLITE_BUSY)) && !is_stale(&failure(rusqlite::ffi::SQLITE_READONLY)) && !is_stale(&failure(rusqlite::ffi::SQLITE_IOERR)));
+        assert!(is_stale(&failure(rusqlite::ffi::SQLITE_NOTADB)) && is_stale(&failure(rusqlite::ffi::SQLITE_CORRUPT)) && is_stale(&rusqlite::Error::InvalidQuery));
         set_dir(None);
     }
 

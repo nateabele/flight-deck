@@ -1049,6 +1049,53 @@ same way. It is a Rust crate, **never in the Xcode project**; the app build only
   from 134,317 to 35,400 at 0.995 precision against the Xcode index store;
   `swift-symbolgraph-extract` would be exact but took 113 s and 1.2 GB for Foundation alone. `src/indexstore.rs` reads that index store (libIndexStore, `dlopen`ed) as a precise layer
   and as the answer key `examples/swiftres.rs` scores the heuristics with.
+- **Package cache.** What parsing a package produced is kept in `packages.fdpkg` beside the
+  repositories' databases (`src/pkgstore.rs`), so a daemon restart, or a second repository that
+  names the same crate, npm package, Mix dependency or SDK module, decodes it instead of parsing it
+  with tree-sitter again. The file is separate from the per-repository stores on purpose: a package
+  belongs to no repository (a crate would otherwise be stored once per repository), and the
+  repositories' `SCHEMA_VERSION` (5) stays as it is, since nothing was added to their tables; the
+  cache has a schema version of its own, and a file that is of another one, not a database or
+  corrupt is deleted and rebuilt (a busy one is left alone). One table, `pkg(kind, key,
+  parser_version, fingerprint, used_at, data)`; `data` is a zstd-compressed payload of varints,
+  interned strings and a symbol table (symbols shared in memory stay shared after decoding), which
+  each ecosystem writes next to its extractor (`persist.rs` in `pkgview/cargo`, `pkgview/npm`,
+  `pkgview`, `hexview`, `pkgview_swift`). What a unit is, and what it is valid for: a **Rust crate**
+  is its linked view (module tree, items, re-exports, members, detached modules), valid for the
+  path, size and mtime of every file the build read, and keyed by name, version, root file and the
+  dependency names it was built with; an **npm declaration file** is its parsed scopes, keyed by a
+  digest of its text and module name (content-addressed, so one file under any path, version or
+  repository is one entry); an **Elixir application** is its modules and `use` imports, valid for
+  the stat of everything under its `lib/` or `ebin/`; a **Swift SDK module** is its surface, valid
+  for the stat of its `.swiftinterface` and framework headers; an **Elm package** is its
+  `docs.json` modules, valid for that file's stat. A hit that does not decode, or a fingerprint or
+  `PARSER_VERSION` that differs, is a miss and the rebuilt unit replaces the entry, so the cache
+  can only make a start faster, never change an answer (unresolved references per language on
+  tessera and flight-deck, and the eval's File@1/5/10 on both, are identical with it cold, warm
+  and off). A change to what any extractor records must bump `pkgstore::PARSER_VERSION`.
+  Retention: a read refreshes an entry's `used_at` (at most once a day); the retention pass drops
+  entries unread for 30 days and those of another parser version (`fdindex gc`, reported as
+  `packages_dropped`), which is how a package no live repository's view reaches, or a replaced
+  crate version, leaves. Measured on tessera (load average 70 to 85, five runs each, the daemon's
+  CPU seconds being the figure that survives the load): the first query after a daemon restart on a
+  warm store costs 3.57 s of CPU before and 1.92 s after (wall 1.76 s median before, 1.02 s after;
+  flight-deck, which also has the Swift SDK: 3.02 to 1.70 s CPU, 2.82 to 1.86 s wall), the
+  resident set after it is 147 MB where it was 182 MB (the parse's transient memory is never allocated), and a first query
+  on a fresh store is as before (10.9 and 11.1 s CPU, 1.00 and 1.03 s wall). Parsing the 26 crates,
+  505 declaration files, 53 Elixir applications and 38 Elm packages of tessera took 3.1 s of CPU
+  summed over the preload threads and decoding them takes 0.17 s; the 91 SDK modules of
+  flight-deck take 0.59 s and 0.03 s. The file holds 1.7 MB of payload for either repository
+  (2.4 MB on disk with its log; tessera's store 9.6 -> 11.9 MB), the cost of a first build rises
+  by about 0.2 s of CPU for encoding and writing. **Memory.** Package views were not counted
+  anywhere. Each ecosystem now estimates the heap of the views it holds when it makes or loads
+  one (struct sizes and string lengths; within 4% of the allocator's live bytes for 17 real crates,
+  1.00 for the Elixir standard library, 0.77 to 0.95 for Elm and Swift modules, 0.99 to 1.08 for
+  npm), `fdindex status` shows it on the memory line (`heap 99.5 MB, of which package views 31.1
+  MB`, from `graphs.pkg_bytes`) and per kind on a `packages:` line with what this process loaded
+  and parsed, and the graph budget is charged for it (the views are never evicted, so `graphs +
+  package views` is what is compared with the budget). Charging it changed nothing in the 85
+  worktree sweep (RSS 1.40 GB, 10 to 11 evictions either way), where the live-heap limit is what
+  binds.
 - **Links.** A manifest that names a directory outside the repository (`elm.json` source
   directories, Cargo and mix path dependencies, `package.json` `file:`/`link:` and workspaces,
   tsconfig `paths`) links the worktree there (`src/links.rs`, discovery and cross-view queries).
