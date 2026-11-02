@@ -126,6 +126,20 @@ final class InspectorMenuTests: XCTestCase {
         XCTAssertEqual(selected, [], "a disabled mode's item does nothing even if it fires")
     }
 
+    /// The Task item is always in the menu; it enables only while the plan area has tasks on screen.
+    func testTaskItemEnablesWithTasks() {
+        var hasTasks = false
+        var actions = actions()
+        actions.hasTasks = { hasTasks }
+        _ = showPane(actions)
+        XCTAssertTrue(controller.validateMenuItem(item(.task)) == false && !actions.offers(.task), "no tasks: disabled")
+        hasTasks = true
+        XCTAssertTrue(actions.offers(.task))
+        XCTAssertTrue(controller.validateMenuItem(item(.task)), "tasks on screen: enabled")
+        _ = controller.perform(item(.task).action!, with: item(.task))
+        XCTAssertEqual(selected, [.task])
+    }
+
     /// A tab switch takes the pane out of the window: the items disable, with no menu change.
     func testLeavingThePlanDisablesTheItems() {
         _ = showPane(actions())

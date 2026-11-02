@@ -18,12 +18,15 @@ final class TaskFocusModel: ObservableObject {
 
     func show(_ set: TaskSet, diff: TaskSetDiff? = nil, previous: TaskSet? = nil) {
         if tasks != set { tasks = set }
-        self.diff = diff
-        self.previous = previous
+        if self.diff != diff { self.diff = diff }
+        if self.previous != previous { self.previous = previous }
     }
 
-    /// No task view is on screen any more: nothing for the inspector to show.
-    func clear() {
+    /// The view showing `set` is gone. Clears only if `set` is still what is shown: SwiftUI does not
+    /// order a leaving view's `onDisappear` against its replacement's `onAppear`, and a newer
+    /// `show` must not be wiped by the older view going away.
+    func clear(ifShowing set: TaskSet) {
+        guard tasks == set else { return }
         tasks = nil; diff = nil; previous = nil; focus = nil
     }
 }
@@ -42,7 +45,8 @@ struct TaskViews: View {
     var onModeChange: (TaskViewMode) -> Void = { _ in }
 
     @State private var state: TaskViewState
-    @State private var layout: TaskGraphLayout
+    /// Built when Graph is first shown (and as the set or filters change), not on every parent redraw.
+    @State private var layout: TaskGraphLayout?
     @State private var fitRequest = 0
     @FocusState private var searching: Bool
 
@@ -57,7 +61,6 @@ struct TaskViews: View {
         self.onModeChange = onModeChange
         let start = modes.contains(mode) ? mode : (modes.first ?? .graph)
         _state = State(initialValue: TaskViewState(mode: start))
-        _layout = State(initialValue: TaskGraphLayout.make(set))
     }
 
     var body: some View {
@@ -66,7 +69,8 @@ struct TaskViews: View {
             Divider()
             Group {
                 switch state.mode {
-                case .graph: TaskGraphCanvas(set: set, layout: layout, state: $state, fitRequest: fitRequest)
+                case .graph:
+                    if let layout { TaskGraphCanvas(set: set, layout: layout, state: $state, fitRequest: fitRequest) }
                 case .board: TaskBoardView(set: set, state: $state)
                 case .outline: TaskOutlineView(set: set, state: $state)
                 }
@@ -81,14 +85,15 @@ struct TaskViews: View {
         }
         .background { shortcuts }
         .onAppear { publish() }
-        .onDisappear { focus.clear() }
+        .onDisappear { focus.clear(ifShowing: set) }
         .onChange(of: set) { _, _ in publish() }
         .onChange(of: state.focus) { _, id in if focus.focus != id { focus.focus = id } }
         // The inspector's link buttons select a task too.
         .onChange(of: focus.focus) { _, id in if state.focus != id, let id { state.select(id, extend: false) } }
         .onChange(of: state.mode) { _, mode in onModeChange(mode) }
-        .onChange(of: LayoutKey(set: set, showRelated: state.showRelated, showDropped: state.showDropped)) { _, key in
-            layout = TaskGraphLayout.make(key.set, showRelated: key.showRelated, showDropped: key.showDropped)
+        .task(id: LayoutKey(set: set, showRelated: state.showRelated, showDropped: state.showDropped, graph: state.mode == .graph)) {
+            guard state.mode == .graph else { return }
+            layout = TaskGraphLayout.make(set, showRelated: state.showRelated, showDropped: state.showDropped)
         }
         .accessibilityIdentifier("task-views")
     }
@@ -98,12 +103,19 @@ struct TaskViews: View {
         var set: TaskSet
         var showRelated: Bool
         var showDropped: Bool
+        var graph: Bool
     }
 
+    /// Hands the inspector this set, dropping a focus or selection the set no longer has.
     private func publish() {
         focus.show(set, diff: diff, previous: previous)
-        if focus.focus == nil { focus.focus = state.focus } else if state.focus != focus.focus, let id = focus.focus, set.node(id) != nil {
-            state.select(id, extend: false)
+        state.selection = state.selection.filter { set.node($0) != nil }
+        if let id = state.focus, set.node(id) == nil { state.focus = nil }
+        if let id = focus.focus, set.node(id) == nil { focus.focus = nil }
+        if let id = focus.focus {
+            if state.focus != id { state.select(id, extend: false) }
+        } else {
+            focus.focus = state.focus
         }
     }
 

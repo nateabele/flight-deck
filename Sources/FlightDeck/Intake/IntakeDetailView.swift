@@ -568,7 +568,6 @@ struct IntakeDetailView: View {
     /// A different intake starts with a clean slate of notes, sending to itself.
     private func bindNotes() {
         dwell = DwellBank()
-        taskFocus.clear()
         notes.reset()
         notes.send = { [service, id = intake.id] in service.send(id, $0) }
         notes.threads = service.threadBinding(for: intake.id)
