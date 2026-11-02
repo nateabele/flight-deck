@@ -1006,6 +1006,7 @@ final class IntakeService: ObservableObject {
         inspectorModeStore.forget(id)
         taskViewModes[id] = nil
         tasksOrPlans[id] = nil
+        reviseDiffs[id] = nil
         flapPolicies[id] = nil
         flapSeeded.remove(id)
         return true
@@ -2397,6 +2398,14 @@ final class IntakeService: ObservableObject {
                                 locked: Set(am.lockedIndices.union(added).compactMap { position[$0] }),
                                 droppedSignatures: am.dropped.ops.sorted { $0.key < $1.key }.map(\.value))
         if let refusal = TapePlanner.reviseRefusal(revision, on: tape) { return refusal }
+        // The runner must reach this send-back's review checkpoint next. A tape whose head the
+        // planner no longer finds (the rounds changed after it ran) would skip Revise and finish
+        // review again, wiping the edits.
+        var folded = tape
+        TapePlanner.apply(.revise(revision), to: &folded)
+        guard TapePlanner.next(after: folded, config: i.roundConfig!) == PlannedRound(stage: .yourReview, round: revision.number, major: false) else {
+            return "This plan's rounds changed after it ran, so it can't be sent back. Release it, or discard it and capture again."
+        }
         let dir = tapeStore(id).revisionDirectory(revision.number)
         do {
             let graph = try Data(contentsOf: triageDirectory(id).appendingPathComponent("graph.json"))

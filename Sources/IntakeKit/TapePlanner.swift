@@ -48,19 +48,18 @@ public enum TapePlanner {
         // Each send-back (spec §7.5): its review checkpoint, then exactly one Revise round —
         // after everything planned, which never runs again. A send-back the human replaced with
         // a later one is superseded wherever it stopped: a Revise round that never landed is
-        // dropped, and so is a review checkpoint that never landed once the tape has reached it
-        // (it failed, and the human sent back again from review). Planning either would put it
-        // between the head and the new send-back, and play would rerun what was replaced. A
-        // landed review checkpoint stays: `next` finds the head by it.
+        // dropped, and so is a review checkpoint that never landed (it failed, and the human sent
+        // back again from review). Planning either would put it between the head and the new
+        // send-back, and play would rerun what was replaced. A landed review checkpoint stays:
+        // `next` finds the head by it.
         let landed = { (stage: Stage) in Set(tape.checkpoints.filter { $0.stage == stage }.map(\.round)) }
         let (reviewed, revised) = (landed(.yourReview), landed(.revise))
         let last = tape.revisions.map(\.number).max()
         for revision in tape.revisions {
             let k = revision.number
-            // Reached: the head is this review checkpoint or a round before it in the sequence.
-            let reached = reviewed.contains(k)
-                || tape.head.map { head in seq.contains { $0.stage == head.stage && $0.round == head.round } } ?? false
-            let superseded = k != last && !revised.contains(k) && reached
+            // A send-back happens only from review, so an earlier one with no landed Revise was
+            // replaced by a later one wherever it stopped.
+            let superseded = k != last && !revised.contains(k)
             if !superseded || reviewed.contains(k) { seq.append(PlannedRound(stage: .yourReview, round: k, major: false)) }
             if !superseded { seq.append(PlannedRound(stage: .revise, round: k, major: true)) }
         }

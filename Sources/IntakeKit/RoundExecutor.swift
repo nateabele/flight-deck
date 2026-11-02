@@ -635,12 +635,14 @@ public struct RoundExecutor: Sendable {
             let outside = scope?.problems(output.patch) ?? []
             switch output.patch.apply(to: base) {
             case .failure(let found):
-                return .failure(Rejected(messages: outside + found.problems.map(\.message),
-                                         userMessages: outside + found.problems.map(\.userMessage)))
+                return .failure(Rejected(messages: outside.map(\.message) + found.problems.map(\.message),
+                                         userMessages: outside.map(\.userMessage) + found.problems.map(\.userMessage)))
             case .success(var cs):
                 // The check after apply catches a locked op the per-entry rules missed.
                 let refused = outside.isEmpty ? scope?.lockedChanges(in: cs) ?? [] : outside
-                guard refused.isEmpty else { return .failure(Rejected(messages: refused, userMessages: refused)) }
+                guard refused.isEmpty else {
+                    return .failure(Rejected(messages: refused.map(\.message), userMessages: refused.map(\.userMessage)))
+                }
                 cs.graphObservedAt = observedAt
                 switch ChangeSetValidator.validate(cs, against: graph, knownVisuals: known, visualStates: states) {
                 case .failure(let errors):
