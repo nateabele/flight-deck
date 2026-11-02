@@ -223,9 +223,9 @@ final class TaskGraphCanvasTests: XCTestCase {
         XCTAssertEqual(Route.step(phase: .began, momentum: []), .begin)
         XCTAssertEqual(Route.step(phase: .mayBegin, momentum: []), .begin)
         XCTAssertEqual(Route.step(phase: .changed, momentum: []), .change)
-        XCTAssertEqual(Route.step(phase: .ended, momentum: []), .change, "momentum may follow; the gesture is not over")
-        XCTAssertEqual(Route.step(phase: [], momentum: .began), .change)
-        XCTAssertEqual(Route.step(phase: [], momentum: .changed), .change)
+        XCTAssertEqual(Route.step(phase: .ended, momentum: []), .lift, "momentum may follow; the gesture is not over")
+        XCTAssertEqual(Route.step(phase: [], momentum: .began), .momentum)
+        XCTAssertEqual(Route.step(phase: [], momentum: .changed), .momentum)
         XCTAssertEqual(Route.step(phase: [], momentum: .ended), .end)
         XCTAssertEqual(Route.step(phase: [], momentum: .cancelled), .end)
         XCTAssertEqual(Route.step(phase: [], momentum: []), .single, "a mouse wheel's notch")
@@ -255,6 +255,22 @@ final class TaskGraphCanvasTests: XCTestCase {
 
         XCTAssertEqual(route.route(.begin, over: true, command: true, inPage: true), .zoom)
         XCTAssertEqual(route.route(.change, over: true, command: false, inPage: true), .zoom, "⌘ let go during momentum")
+    }
+
+    /// A gesture that lifts with no momentum does not lend its owner to the next one, even when
+    /// the next one's `began` was taken by another monitor (the pinned bar's).
+    func testALiftedGestureDoesNotLatchTheNext() {
+        var route = Route()
+        XCTAssertEqual(route.route(.begin, over: true, command: true, inPage: true), .zoom)
+        XCTAssertEqual(route.route(.lift, over: true, command: false, inPage: true), .zoom)
+        XCTAssertEqual(route.route(.change, over: true, command: false, inPage: true), .pass, "a new gesture, its began unseen")
+        XCTAssertEqual(route.route(.change, over: true, command: false, inPage: true), .pass)
+
+        _ = route.route(.begin, over: true, command: false, inPage: false)
+        XCTAssertEqual(route.route(.lift, over: false, command: false, inPage: false), .pan)
+        XCTAssertEqual(route.route(.momentum, over: false, command: false, inPage: false), .pan, "momentum after the lift")
+        XCTAssertEqual(route.route(.momentum, over: false, command: false, inPage: false), .pan)
+        XCTAssertEqual(route.route(.end, over: false, command: false, inPage: false), .pan)
     }
 
     func testAWheelNotchIsDecidedOnItsOwn() {

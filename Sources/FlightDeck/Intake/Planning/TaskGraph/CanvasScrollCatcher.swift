@@ -18,14 +18,21 @@ struct CanvasScroll {
 /// A mouse wheel's notch has no phases and is decided on its own.
 struct CanvasScrollRoute: Equatable {
     enum Action: Equatable { case pass, pan, zoom }
-    enum Step: Equatable { case begin, change, end, single }
+    /// `lift`: the fingers left with no momentum yet (momentum may follow). `momentum`: an
+    /// inertia event. `change`: a finger event mid-gesture.
+    enum Step: Equatable { case begin, change, lift, momentum, end, single }
 
     private(set) var latched: Action?
+    /// The latched gesture's fingers have lifted: a momentum event continues it, but a finger
+    /// event means a new gesture whose `began` this view never saw (another monitor took it).
+    private var lifted = false
 
     static func step(phase: NSEvent.Phase, momentum: NSEvent.Phase) -> Step {
         if phase.contains(.began) || phase.contains(.mayBegin) { return .begin }
         if momentum.contains(.ended) || momentum.contains(.cancelled) { return .end }
-        return phase.isEmpty && momentum.isEmpty ? .single : .change
+        if !momentum.isEmpty { return .momentum }
+        if phase.contains(.ended) || phase.contains(.cancelled) { return .lift }
+        return phase.isEmpty ? .single : .change
     }
 
     /// Over the canvas, ⌘ zooms. A plain scroll pans, except in a page that scrolls (the plan
@@ -41,16 +48,26 @@ struct CanvasScrollRoute: Equatable {
         switch step {
         case .single:
             latched = nil
+            lifted = false
             return Self.action(over: over(), command: command, inPage: inPage)
         case .begin:
             let action = Self.action(over: over(), command: command, inPage: inPage)
             latched = action
+            lifted = false
             return action
         case .change:
-            // A gesture that began before this view was watching is not taken mid-way.
+            // A gesture that began before this view was watching is not taken mid-way, and
+            // neither is one that began after the latched one lifted (its `began` went elsewhere).
+            if lifted { latched = nil; lifted = false }
+            return latched ?? .pass
+        case .lift:
+            lifted = true
+            return latched ?? .pass
+        case .momentum:
+            lifted = false
             return latched ?? .pass
         case .end:
-            defer { latched = nil }
+            defer { latched = nil; lifted = false }
             return latched ?? .pass
         }
     }
