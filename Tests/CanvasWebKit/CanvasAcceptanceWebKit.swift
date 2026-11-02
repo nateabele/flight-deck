@@ -532,3 +532,60 @@ extension CanvasWebKitHarness {
         print("LONGBOOT PASS")
     }
 }
+
+// MARK: - The post-replay head snapshot, through the real coordinator and web view
+
+@MainActor extension CanvasWebKitHarness {
+    /// Fix round 2, N2. A canvas whose long journal has no sealed snapshot is opened by full replay and never edited. The engine must write (and
+    /// native must seal) a snapshot of the head AFTER the coordinator is `.ready`: `afterReady` -> shell `ready()` -> `sealAfterReady`. Before
+    /// `.ready` the production `canMutate` predicate refuses every write, so a snapshot at the head with no edit proves the write came after it.
+    /// Then the next open must take the sealed path with nothing left to reduce.
+    @MainActor static func resealBoot() async throws {
+        let events = Int(ProcessInfo.processInfo.environment["FD_RESEAL_EVENTS"] ?? "") ?? 400
+        print("RESEALBOOT BEGIN: os \(ProcessInfo.processInfo.operatingSystemVersionString); \(events) events, no sealed snapshot")
+        // The journal is written by a storage without a sealer, so every snapshot in it is unsealed (what an existing canvas has).
+        setenv("FD_SEAL", "0", 1)
+        let first = try await AdapterWorld.make(store: ConsentToAnything(), prompter: nil)
+        let base = first.base; defer { try? FileManager.default.removeItem(at: base) }
+        try await seedDocument(first, nodes: 40)
+        let script = """
+        let revision = JSON.parse(window.flightdeckCanvas.inspect()).state.revision;
+        for (let i = 0; i < n; i++) {
+          const command = { eventId: 'rs-' + i, actorId: 'p', scopeId: 'leaf-0', branchId: 'main', baseRevision: revision, transactionId: 'rs-' + i, operations: [{ op: 'text', nodeId: 'leaf-0', text: 'v ' + i }] };
+          const reply = JSON.parse(await window.flightdeckCanvas.apply(JSON.stringify(command)));
+          if (reply.refusal) throw new Error(JSON.stringify(reply.refusal)); revision = reply.revision;
+        }
+        return 'done';
+        """
+        _ = try await first.runtime.view.callAsyncJavaScript(script, arguments: ["n": events], in: nil, contentWorld: .page)
+        let seq = try first.storage.load(canvasId: "canvas", header: true).lastSeq, hash = try await stateHash(first)
+        try require(try first.storage.load(canvasId: "canvas", header: true).snapshot?.sealed != true, "the journal already has a sealed snapshot")
+        first.coordinator.disable()
+        // Reopen with the sealing storage (as the app has). Nothing is edited from here on.
+        setenv("FD_SEAL", "1", 1)
+        let w = try await AdapterWorld.make(store: ConsentToAnything(), prompter: nil, base: base); defer { w.coordinator.disable() }
+        let opened = try await js(w.runtime, "return JSON.stringify(JSON.parse(window.flightdeckCanvas.inspect()).recovery)")
+        let recovery = try CanvasJSON.parse(Data(opened.utf8))
+        try require(recovery["mode"]?.text == "full" && (recovery["reduced"]?.integer ?? 0) >= 128, "the first reopen was not a long full replay: \(opened)")
+        print("RESEALBOOT first reopen: \(opened)")
+        // The snapshot arrives by itself, after ready, with no event appended for it.
+        let end = Date().addingTimeInterval(60)
+        var head = try w.storage.load(canvasId: "canvas", header: true)
+        while Date() < end, !(head.snapshot?.throughSeq == seq && head.snapshot?.sealed == true) {
+            try await Task.sleep(nanoseconds: 100_000_000); head = try w.storage.load(canvasId: "canvas", header: true)
+        }
+        try require(w.coordinator.state == .ready, "the coordinator is not ready: \(w.coordinator.state.rawValue)")
+        try require(head.snapshot?.throughSeq == seq && head.snapshot?.sealed == true, "no sealed snapshot of the head after ready (snapshot \(String(describing: head.snapshot?.throughSeq)), sealed \(String(describing: head.snapshot?.sealed)), head \(seq))")
+        try require(head.lastSeq == seq, "an event was appended to carry the snapshot (\(head.lastSeq) vs \(seq))")
+        print("RESEALBOOT sealed snapshot of the head \(seq) written after ready, no event appended")
+        // The next open starts from it: everything is folded in, nothing is reduced.
+        let before = w.coordinator.lease
+        try await killShell(w); try await waitReady(w, replacing: before, seconds: 120)
+        let again = try await js(w.runtime, "return JSON.stringify(JSON.parse(window.flightdeckCanvas.inspect()).recovery)")
+        let next = try CanvasJSON.parse(Data(again.utf8))
+        try require(next["mode"]?.text == "snapshot" && next["reduced"]?.integer == 0 && next["absorbed"]?.integer == Int64(seq), "the next open did not take the sealed path: \(again)")
+        try require(try await stateHash(w) == hash, "the state changed across the reseal")
+        print("RESEALBOOT next open: \(again)")
+        print("RESEALBOOT PASS")
+    }
+}
