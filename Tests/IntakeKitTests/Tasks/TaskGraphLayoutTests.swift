@@ -128,11 +128,55 @@ final class TaskGraphLayoutTests: XCTestCase {
         XCTAssertEqual(TaskGraphLayout.make(tasks, showRelated: true).routes.count, 3)
         // c is wave 0 + 1 = 1 (b and c both wait on a): all adjacent, straight lines.
         for route in plain.routes { XCTAssertEqual(route.points.count, 2) }
-        let far = plan([task("a"), task("b"), task("c"), blocks("b", "a"), blocks("c", "b"), blocks("c", "a")])
-        let longRoute = try XCTUnwrap(TaskGraphLayout.make(far).routes.first { $0.edge.from == "new:c" && $0.edge.to == "new:a" })
-        XCTAssertEqual(longRoute.points.count, 3)
-        let target = try XCTUnwrap(TaskGraphLayout.make(far).positions["new:c"])
-        XCTAssertEqual(longRoute.points[1].x, target.minX - TaskGraphLayout.Metrics().gap.width / 2)
+        XCTAssertTrue(plain.routes.allSatisfy { !$0.isLong })
+    }
+
+    func testLongEdgeGetsOneSlotPerIntermediateWave() throws {
+        // a <- b <- c <- d <- e, and e also needs a directly: it spans waves 0...4, three waves between.
+        let ops = [task("a"), task("b"), task("c"), task("d"), task("e"),
+                   blocks("b", "a"), blocks("c", "b"), blocks("d", "c"), blocks("e", "d"), blocks("e", "a")]
+        let layout = TaskGraphLayout.make(plan(ops))
+        let m = TaskGraphLayout.Metrics()
+        let long = try XCTUnwrap(layout.routes.first { $0.edge.from == "new:e" && $0.edge.to == "new:a" })
+        XCTAssertTrue(long.isLong)
+        XCTAssertEqual(long.points.count, 2 + 3 * 3)   // ports, plus in / middle / out for each lane
+        let source = try XCTUnwrap(layout.positions["new:a"]), target = try XCTUnwrap(layout.positions["new:e"])
+        XCTAssertEqual(long.points.first, CGPoint(x: source.maxX, y: source.midY))
+        XCTAssertEqual(long.points.last, CGPoint(x: target.minX, y: target.midY))
+        for (i, wave) in [1, 2, 3].enumerated() {
+            let column = CGFloat(wave) * (m.node.width + m.gap.width)
+            let middle = long.points[1 + 3 * i + 1]
+            XCTAssertEqual(middle.x, column + m.node.width / 2)
+        }
+        XCTAssertEqual(layout.routes.filter(\.isLong).count, 1)
+    }
+
+    func testNoRouteSegmentCrossesARealNodeOn150() {
+        let sample = TaskSet.sample(nodes: 150, edges: 300, seed: 42)
+        let tasks = TaskSet(changeSet: sample.changeSet, graph: sample.graph)
+        let layout = TaskGraphLayout.make(tasks, showRelated: true)
+        XCTAssertTrue(layout.routes.contains(where: \.isLong))
+        for route in layout.routes {
+            for (p, q) in zip(route.points, route.points.dropFirst()) {
+                for (id, rect) in layout.positions where id != route.edge.from && id != route.edge.to {
+                    XCTAssertFalse(Self.segment(p, q, hits: rect.insetBy(dx: 1, dy: 1)),
+                                   "\(route.edge.from)>\(route.edge.to) crosses \(id)")
+                }
+            }
+        }
+    }
+
+    /// Liang-Barsky clip: does the segment touch the rect?
+    private static func segment(_ p: CGPoint, _ q: CGPoint, hits r: CGRect) -> Bool {
+        var t0: CGFloat = 0, t1: CGFloat = 1
+        let d = (x: q.x - p.x, y: q.y - p.y)
+        for (pk, qk) in [(-d.x, p.x - r.minX), (d.x, r.maxX - p.x), (-d.y, p.y - r.minY), (d.y, r.maxY - p.y)] {
+            if pk == 0 { if qk < 0 { return false } }
+            else if pk < 0 { t0 = max(t0, qk / pk) }
+            else { t1 = min(t1, qk / pk) }
+            if t0 > t1 { return false }
+        }
+        return true
     }
 
     func testHitTesting() throws {

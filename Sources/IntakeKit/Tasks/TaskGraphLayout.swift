@@ -8,6 +8,8 @@ public struct TaskGraphLayout: Equatable, Sendable {
     public struct Metrics: Equatable, Sendable {
         public var node = CGSize(width: 180, height: 56)
         public var gap = CGSize(width: 72, height: 20)
+        /// The height of the lane a long line takes in a wave it passes through.
+        public var lane: CGFloat = 10
         public init() {}
     }
 
@@ -19,6 +21,8 @@ public struct TaskGraphLayout: Equatable, Sendable {
     public struct Route: Equatable, Sendable {
         public var edge: TaskSet.Edge
         public var points: [CGPoint]
+        /// Spans more than one wave, so it runs through reserved lanes.
+        public var isLong = false
     }
 
     /// Node frames, left to right by wave.
@@ -42,28 +46,59 @@ public struct TaskGraphLayout: Equatable, Sendable {
         }
         let wave = Dictionary(nodes.map { ($0.id, $0.wave) }, uniquingKeysWith: { a, _ in a })
 
-        // Neighbours that pull a node's order: blocks and parent-child, on either side.
-        var before: [String: [String]] = [:], after: [String: [String]] = [:]
-        for edge in edges where edge.kind != .related {
-            let (low, high) = wave[edge.from]! >= wave[edge.to]! ? (edge.to, edge.from) : (edge.from, edge.to)
-            guard wave[low]! != wave[high]! else { continue }
-            before[high, default: []].append(low)
-            after[low, default: []].append(high)
-        }
-
-        var columns: [Int: [String]] = [:]
-        for id in ids.sorted() { columns[wave[id]!, default: []].append(id) }
-        let waves = columns.keys.sorted()
-        var order: [String: Double] = [:]
-        func number(_ wave: Int) { for (i, id) in columns[wave]!.enumerated() { order[id] = Double(i) } }
-        waves.forEach(number)
-        func sweep(_ wave: Int, pulledBy neighbours: [String: [String]]) {
-            var key: [String: Double] = [:]
-            for id in columns[wave]! {
-                let near = neighbours[id] ?? []
-                key[id] = near.isEmpty ? order[id]! : near.reduce(0) { $0 + order[$1]! } / Double(near.count)
+        // Items are the real nodes and, for an edge spanning k > 1 waves, k - 1 virtual slots: one
+        // lane in each wave between, so a long line runs between tasks and never across them.
+        // Sorting by id first gives every item a rank, which is the tie-break in every sweep.
+        var names = ids.sorted()
+        var realCount = names.count
+        var routeSlots: [[Int]] = []
+        var itemWave = names.map { wave[$0]! }
+        let index = Dictionary(uniqueKeysWithValues: names.enumerated().map { ($1, $0) })
+        var before: [[Int]] = Array(repeating: [], count: realCount), after = before
+        var virtualNames: [String] = []
+        for edge in edges {
+            let (early, late) = wave[edge.from]! >= wave[edge.to]! ? (edge.to, edge.from) : (edge.from, edge.to)
+            let (lo, hi) = (wave[early]!, wave[late]!)
+            var chain = [index[early]!]
+            if hi - lo > 1 {
+                for w in (lo + 1)..<hi {
+                    let id = "\(edge.from)>\(edge.to)#\(w)"
+                    virtualNames.append(id)
+                    itemWave.append(w)
+                    before.append([]); after.append([])
+                    chain.append(realCount + virtualNames.count - 1)
+                }
             }
-            columns[wave]!.sort { key[$0]! != key[$1]! ? key[$0]! < key[$1]! : $0 < $1 }
+            routeSlots.append(Array(chain.dropFirst()))
+            chain.append(index[late]!)
+            guard hi != lo else { continue }
+            // A related edge pulls only the slots between, not the tasks it joins.
+            let pullsTasks = edge.kind != .related
+            for (prev, next) in zip(chain, chain.dropFirst()) {
+                if pullsTasks || next >= realCount { before[next].append(prev) }
+                if pullsTasks || prev >= realCount { after[prev].append(next) }
+            }
+        }
+        names += virtualNames
+        let rank: [Int] = {
+            var r = [Int](repeating: 0, count: names.count)
+            for (i, item) in names.indices.sorted(by: { names[$0] < names[$1] }).enumerated() { r[item] = i }
+            return r
+        }()
+
+        var columns: [Int: [Int]] = [:]
+        for item in names.indices.sorted(by: { rank[$0] < rank[$1] }) { columns[itemWave[item], default: []].append(item) }
+        let waves = columns.keys.sorted()
+        var order = [Double](repeating: 0, count: names.count)
+        func number(_ wave: Int) { for (i, item) in columns[wave]!.enumerated() { order[item] = Double(i) } }
+        waves.forEach(number)
+        func sweep(_ wave: Int, pulledBy neighbours: [[Int]]) {
+            var key: [Int: Double] = [:]
+            for item in columns[wave]! {
+                let near = neighbours[item]
+                key[item] = near.isEmpty ? order[item] : near.reduce(0) { $0 + order[$1] } / Double(near.count)
+            }
+            columns[wave]!.sort { key[$0]! != key[$1]! ? key[$0]! < key[$1]! : rank[$0] < rank[$1] }
             number(wave)
         }
         for round in 0..<sweeps {
@@ -71,33 +106,54 @@ public struct TaskGraphLayout: Equatable, Sendable {
             else { for w in waves.dropLast().reversed() { sweep(w, pulledBy: after) } }
         }
 
-        var positions: [String: CGRect] = [:]
+        // A task takes its height and a gap; a lane takes only its own height.
+        var frames = [CGRect](repeating: .zero, count: names.count)
+        var tallest: CGFloat = 0
         for w in waves {
-            for (row, id) in columns[w]!.enumerated() {
-                positions[id] = CGRect(x: CGFloat(w) * (metrics.node.width + metrics.gap.width),
-                                       y: CGFloat(row) * (metrics.node.height + metrics.gap.height),
-                                       width: metrics.node.width, height: metrics.node.height)
+            var y: CGFloat = 0
+            let x = CGFloat(w) * (metrics.node.width + metrics.gap.width)
+            for item in columns[w]! {
+                if item < realCount {
+                    frames[item] = CGRect(x: x, y: y, width: metrics.node.width, height: metrics.node.height)
+                    y += metrics.node.height
+                    tallest = max(tallest, y)
+                    y += metrics.gap.height
+                } else {
+                    frames[item] = CGRect(x: x, y: y, width: metrics.node.width, height: metrics.lane)
+                    y += metrics.lane
+                    tallest = max(tallest, y)
+                }
             }
         }
-        let bounds = positions.values.reduce(CGRect.null) { $0.union($1) }
-        let bands = waves.map { w in
+        var positions: [String: CGRect] = [:]
+        for item in 0..<realCount { positions[names[item]] = frames[item] }
+        var bounds = positions.values.reduce(CGRect.null) { $0.union($1) }
+        if !positions.isEmpty { bounds.size.height = max(bounds.height, tallest - bounds.minY) }
+        let realWaves = Set(positions.keys.map { wave[$0]! }).sorted()
+        let bands = realWaves.map { w in
             Band(wave: w, rect: CGRect(x: CGFloat(w) * (metrics.node.width + metrics.gap.width) - metrics.gap.width / 2,
                                        y: bounds.minY, width: metrics.node.width + metrics.gap.width, height: bounds.height))
         }
 
-        let routes = edges.map { edge -> Route in
+        var routes: [Route] = []
+        for (edge, slots) in zip(edges, routeSlots) {
             // Drawn from the earlier task's right edge to the later one's left edge.
             let (early, late) = wave[edge.from]! >= wave[edge.to]! ? (edge.to, edge.from) : (edge.from, edge.to)
             let a = positions[early]!, b = positions[late]!
             let start = CGPoint(x: a.maxX, y: a.midY)
             if wave[early]! == wave[late]! {
                 let out = metrics.gap.width / 2
-                return Route(edge: edge, points: [start, CGPoint(x: a.maxX + out, y: a.midY),
-                                                  CGPoint(x: b.maxX + out, y: b.midY), CGPoint(x: b.maxX, y: b.midY)])
+                routes.append(Route(edge: edge, points: [start, CGPoint(x: a.maxX + out, y: a.midY),
+                                                         CGPoint(x: b.maxX + out, y: b.midY), CGPoint(x: b.maxX, y: b.midY)]))
+                continue
             }
-            let end = CGPoint(x: b.minX, y: b.midY)
-            if wave[late]! - wave[early]! == 1 { return Route(edge: edge, points: [start, end]) }
-            return Route(edge: edge, points: [start, CGPoint(x: b.minX - metrics.gap.width / 2, y: b.midY), end])
+            // Through each lane: in at the column's left, its middle, out at its right, so the
+            // slanting part of a line stays in the gaps between columns.
+            let lanes = slots.flatMap { item -> [CGPoint] in
+                let f = frames[item]
+                return [CGPoint(x: f.minX, y: f.midY), CGPoint(x: f.midX, y: f.midY), CGPoint(x: f.maxX, y: f.midY)]
+            }
+            routes.append(Route(edge: edge, points: [start] + lanes + [CGPoint(x: b.minX, y: b.midY)], isLong: !slots.isEmpty))
         }
 
         return TaskGraphLayout(positions: positions, bands: bands, routes: routes,
