@@ -21,7 +21,7 @@ final class ReleasedTaskWatcher: ObservableObject {
     /// watching them would turn each of this watcher's own reads into the next one's trigger.
     nonisolated static let storeFiles = ["beads.db", "beads.db-wal", "dolt", "dolt-wal", "issues.jsonl"]
 
-    /// The released tasks' live snapshots, by task id. Empty until the first read lands.
+    /// The snapshots of the released tasks and of what they wait on, by task id. Empty until the first read lands.
     @Published private(set) var live: [String: BeadSnapshot] = [:]
 
     private let watchPaths: [URL]
@@ -33,6 +33,8 @@ final class ReleasedTaskWatcher: ObservableObject {
     /// skipped, so a store that never materializes can't thrash a read every beat.
     private var mtimes: [URL: Date] = [:]
     private var primed = false
+    /// A read has landed, so `live` is the graph's word even when that word is "none of them".
+    private var loaded = false
     private var stopped = false
     /// A read is running; a change that lands meanwhile sets `dirty` so exactly one more follows.
     private var isReading = false
@@ -44,6 +46,14 @@ final class ReleasedTaskWatcher: ObservableObject {
         self.clock = clock
         self.read = read
         clock?.add(self) { [weak self] in Task { await self?.drain() } }
+    }
+
+    /// Hands `apply` each read as it lands, until the calling task is cancelled (the Tasks view
+    /// leaving the screen); then stops the watcher, which takes it off the clock.
+    func follow(_ apply: (_ live: [String: BeadSnapshot]) -> Void) async {
+        defer { stop() }
+        // Past the empty value it starts with: only a read that landed is news.
+        for await live in $live.values.dropFirst() { apply(live) }
     }
 
     func stop() {
@@ -77,14 +87,22 @@ final class ReleasedTaskWatcher: ObservableObject {
         defer { isReading = false }
         repeat {
             dirty = false
+            let before = (mtimes, primed)
             primed = true
             // The baseline is taken BEFORE the read, as `FlywheelWatcher.repollNow` does: a write
             // landing during the read then leaves a newer mtime than the cache, so the next beat
             // reads again rather than folding it into "already seen".
             for url in watchPaths { if let mtime = currentMtime(of: url) { mtimes[url] = mtime } }
-            guard let snapshot = try? await read(), !stopped else { continue }
+            // A failed read gives the baseline back, so the next beat sees the store as changed
+            // and tries again rather than waiting for another write.
+            guard let snapshot = try? await read() else {
+                (mtimes, primed) = before
+                continue
+            }
+            guard !stopped else { continue }
             let next = snapshot.beads.filter { ids.contains($0.key) }
-            if next != live { live = next }
+            if !loaded || next != live { live = next }
+            loaded = true
         } while dirty && !stopped
     }
 }

@@ -217,8 +217,9 @@ public struct TaskSet: Equatable, Sendable {
                 }
                 var waiting = (dependsIDs[id] ?? []).contains { status[$0] != .done && !outsideGraph($0) }
                 if !isCreate, !waiting {
+                    // A blocker's status is the live one where the graph has it, else triage's.
                     waiting = (graph?.edges ?? []).contains {
-                        $0.dependent == id && graph?.beads[$0.dependency].map { $0.status != "closed" } ?? false
+                        $0.dependent == id && (live?[$0.dependency] ?? graph?.beads[$0.dependency]).map { $0.status != "closed" } ?? false
                             && !(dependsIDs[id] ?? []).contains($0.dependency)
                     }
                 }

@@ -519,7 +519,7 @@ struct TaskGraphCanvas: View {
                            with: .color(statusColor(node.status)))
                 let title = Text(node.title).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary)
                 layer.draw(layer.resolve(title), in: CGRect(x: rect.minX + 22, y: rect.minY + 6, width: rect.width - 30, height: 30))
-                let sub = Text(([node.id, statusWord(node.status)] + (node.holder.map { [$0] } ?? [])).joined(separator: " · ")).font(.system(size: 10)).foregroundStyle(.secondary)
+                let sub = Text(subline(node)).font(.system(size: 10)).foregroundStyle(.secondary)
                 layer.draw(layer.resolve(sub), in: CGRect(x: rect.minX + 10, y: rect.maxY - 18, width: rect.width - 20, height: 14))
                 if struck { strike(CGRect(x: rect.minX + 22, y: rect.minY, width: rect.width - 30, height: 0), y: rect.minY + 14, px: px, in: &layer) }
             }
@@ -529,6 +529,12 @@ struct TaskGraphCanvas: View {
             let ring = RoundedRectangle(cornerRadius: 10).path(in: rect.insetBy(dx: -3, dy: -3))
             context.stroke(ring, with: .color(.accentColor), lineWidth: (focused ? 3 : 2) * px)
         }
+    }
+
+    /// "id · status · holder", the holder cut short so a long name stays on the card's one line.
+    static func subline(_ node: TaskSet.Node) -> String {
+        let holder = node.holder.map { $0.count > 14 ? String($0.prefix(13)) + "…" : $0 }
+        return ([node.id, statusWord(node.status)] + (holder.map { [$0] } ?? [])).joined(separator: " · ")
     }
 
     private static func strike(_ span: CGRect, y: CGFloat, px: CGFloat, in context: inout GraphicsContext) {

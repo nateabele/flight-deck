@@ -166,6 +166,16 @@ final class TaskSetTests: XCTestCase {
         XCTAssertEqual(tasks.node("new:menu")?.status, .notReleased)
     }
 
+    func testABlockerClosedSinceTriageLeavesAnExistingTaskReady() {
+        // fd-9 waits on fd-12 (in progress at triage), by an edge only the graph knows.
+        let waiting = GraphSnapshot(beads: graph.beads, edges: [DepEdge(dependent: "fd-9", dependency: "fd-12")])
+        let ops = [ChangeOp.editBead(id: "fd-9", set: FieldSet(title: "Font"), pre: open, delivery: nil)]
+        XCTAssertEqual(TaskSet(changeSet: set(ops), graph: waiting).node("fd-9")?.status, .blocked)
+        let live = ["fd-9": BeadSnapshot(id: "fd-9", title: "Font", status: "open"),
+                    "fd-12": BeadSnapshot(id: "fd-12", title: "Settings window", status: "closed")]
+        XCTAssertEqual(TaskSet(changeSet: set(ops), graph: waiting, live: live).node("fd-9")?.status, .ready)
+    }
+
     func testStatusCounts() {
         let tasks = TaskSet(changeSet: set(chain), graph: graph,
                             live: ["fd-40": BeadSnapshot(id: "fd-40", title: "Store", status: "closed"),

@@ -1,3 +1,4 @@
+import Combine
 import IntakeKit
 import XCTest
 @testable import FlightDeck
@@ -86,5 +87,49 @@ final class ReleasedTaskWatcherTests: XCTestCase {
         })
         await watcher.drain()
         XCTAssertEqual(reads.count, 2, "the change that landed mid-read is read once, not dropped or doubled")
+    }
+
+    func testAFailedReadIsRetriedOnTheNextTick() async throws {
+        let (dir, _) = try project()
+        let reads = Reads()
+        struct Boom: Error {}
+        let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: nil, read: {
+            if reads.count == 0 { _ = reads.read(); throw Boom() }
+            return reads.read()
+        })
+        await watcher.drain()
+        XCTAssertEqual(reads.count, 1)
+        await watcher.drain()
+        XCTAssertEqual(reads.count, 2, "no mtime moved, yet the failed read is tried again")
+        await watcher.drain()
+        XCTAssertEqual(reads.count, 2, "and once it lands the gate is shut again")
+    }
+
+    func testAnEmptyFirstReadStillPublishes() async throws {
+        let (dir, _) = try project()
+        let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: nil, read: { GraphSnapshot() })
+        var seen = 0
+        let cancel = watcher.$live.dropFirst().sink { _ in seen += 1 }
+        await watcher.drain()
+        XCTAssertEqual(seen, 1, "an empty read still tells the view it is live")
+        cancel.cancel()
+    }
+
+    func testCancellingTheConsumerStopsTheWatcherAndLeavesTheClock() async throws {
+        let (dir, _) = try project()
+        let reads = Reads()
+        reads.snapshot = GraphSnapshot(beads: ["a": bead("a", "open")])
+        let clock = WatchClock()
+        let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: clock, read: { reads.read() })
+        var got: [[String: BeadSnapshot]] = []
+        let consumer = Task { await watcher.follow { got.append($0) } }
+        await Task.yield()
+        await watcher.drain()
+        for _ in 0..<50 where got.isEmpty { await Task.yield() }
+        XCTAssertEqual(got.count, 1)
+        XCTAssertTrue(clock.isRegistered(watcher))
+        consumer.cancel()
+        await consumer.value
+        XCTAssertFalse(clock.isRegistered(watcher), "leaving the view takes the watcher off the clock")
     }
 }
