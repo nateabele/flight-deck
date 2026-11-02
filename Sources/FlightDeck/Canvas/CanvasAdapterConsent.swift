@@ -38,7 +38,9 @@ struct CanvasAdapterConsentFile: CanvasAdapterConsentStoring {
         let directory = file(canvasId).deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let body = CanvasJSON.object([("v", .number(1)), ("allowed", .array(allowed.map(CanvasJSON.string)))]).data
-        try body.write(to: file(canvasId), options: [.atomic, .completeFileProtectionUnlessOpen])
+        // No data-protection class: on macOS 26 a file written with `completeFileProtectionUnlessOpen` is created without error and then refuses every read
+        // (EPERM), so an Allow was recorded and never found again. The folder is 0700 and the file 0600 below.
+        try body.write(to: file(canvasId), options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file(canvasId).path)
     }
 }

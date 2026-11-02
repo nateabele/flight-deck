@@ -73,11 +73,11 @@
         "version": "canvas-engine-1+recovery-1.2.0",
         "kind": "engine",
         "dependencies": [],
-        "hash": "33881d9a99934bdf8f397e8cdef7a1f527ac3359ffef4b64a7f7208043a14ccb"
+        "hash": "e028bb6e38027b9af694afd4cdc63fb7b7c35786e21f8ae625277ad6e9da1cb7"
       },
       "file": "shell.js",
-      "blobHash": "e9e0da3a8fc458053d4490db1dcd1d0f8a61a25abb58b69f25d876c312e80bb6",
-      "byteLength": 668343
+      "blobHash": "3e137d6fbeb1fe9a345cfcb17d7f15dde379f743631a96ceb58e2b8214eb923b",
+      "byteLength": 668483
     },
     {
       "resource": {
