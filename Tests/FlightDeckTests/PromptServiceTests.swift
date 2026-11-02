@@ -863,6 +863,61 @@ final class PromptServiceTests: XCTestCase {
         XCTAssertFalse(spy.events.isEmpty, "the dialog was driven")
     }
 
+    // MARK: Attributions restored across a relaunch — "Skills" (2026-11-02)
+
+    /// The hook log's attribution now survives a relaunch of the app, so it can name a call
+    /// whose claude process has since died: the subagent's file still ends on that unresolved
+    /// `tool_use`, forever. A file last written before the tab's current process started holds
+    /// no dialog anyone can see, and Allow must not be offered for it.
+    func testARestoredAttributionIntoAnEarlierProcesssFileIsNotOffered() throws {
+        let (service, store, _, id) = makeService(activity: .waiting)
+        try writeTranscript(for: store, id, [bookkeepingLine()])
+        try writeSubagent(for: store, id, agent: "a28ad87b", [sidechain(bashLine("toolu_DEAD"))])
+        service.pendingDialog = { _ in PendingDialog(agentID: "a28ad87b", callID: "toolu_DEAD") }
+        service.agentStartedAt = { _ in Date().addingTimeInterval(60) }
+        let parent = [SourceLine(offset: 0, text: bookkeepingLine())]
+        let sub = [SourceLine(offset: 0, text: sidechain(bashLine("toolu_DEAD")))]
+        service.tail = { url, _ in (url.path.contains("/subagents/") ? sub : parent, false) }
+        XCTAssertEqual(try? failureCode(service.pushedOpenPrompt(inSession: id)), "prompt_changed")
+        XCTAssertNil(service.openPromptAgent(inSession: id))
+    }
+
+    /// The live case the restore exists for: the process predates the dialog, which predates
+    /// the relaunch. The restored attribution is the open prompt, exactly as a fresh one is.
+    func testARestoredAttributionIntoTheLiveProcesssFileIsOffered() throws {
+        let (service, store, spy, id) = makeService(activity: .waiting)
+        try writeTranscript(for: store, id, [bookkeepingLine()])
+        try writeSubagent(for: store, id, agent: "a4007ba5dd16f59f1", [sidechain(bashLine("toolu_Q"))])
+        service.pendingDialog = { _ in PendingDialog(agentID: "a4007ba5dd16f59f1", callID: "toolu_Q") }
+        service.agentStartedAt = { _ in Date().addingTimeInterval(-3_600) }
+        let parent = [SourceLine(offset: 0, text: bookkeepingLine())]
+        let sub = [SourceLine(offset: 0, text: sidechain(bashLine("toolu_Q")))]
+        service.tail = { url, _ in (url.path.contains("/subagents/") ? sub : parent, false) }
+        XCTAssertEqual(try service.pushedOpenPrompt(inSession: id).get().callID, "toolu_Q")
+        XCTAssertEqual(try service.polledOpenPrompt(inSession: id)?.get().callID, "toolu_Q")
+        XCTAssertEqual(service.openPromptAgent(inSession: id), "a4007ba5dd16f59f1")
+        spy.showOptions(["Yes", "No"], selected: 0)
+        XCTAssertNil(code(service.answer(session: id, agent: "a4007ba5dd16f59f1", call: "toolu_Q",
+                                         answer: .allow, token: UUID())))
+        XCTAssertFalse(spy.events.isEmpty, "the phone's tap drove the dialog")
+    }
+
+    /// The tap re-reads the file itself (no cache), and must refuse the dead call too.
+    func testAnswerRefusesARestoredAttributionIntoAnEarlierProcesssFile() throws {
+        let (service, store, spy, id) = makeService(activity: .waiting)
+        try writeTranscript(for: store, id, [bookkeepingLine()])
+        try writeSubagent(for: store, id, agent: "a28ad87b", [sidechain(bashLine("toolu_DEAD"))])
+        service.pendingDialog = { _ in PendingDialog(agentID: "a28ad87b", callID: "toolu_DEAD") }
+        service.agentStartedAt = { _ in Date().addingTimeInterval(60) }
+        let parent = [SourceLine(offset: 0, text: bookkeepingLine())]
+        let sub = [SourceLine(offset: 0, text: sidechain(bashLine("toolu_DEAD")))]
+        service.tail = { url, _ in (url.path.contains("/subagents/") ? sub : parent, false) }
+        spy.showOptions(["Yes", "No"], selected: 0)
+        XCTAssertNotNil(code(service.answer(session: id, agent: "a28ad87b", call: "toolu_DEAD",
+                                            answer: .allow, token: UUID())))
+        XCTAssertTrue(spy.events.isEmpty, "nothing was typed for a dead dialog")
+    }
+
     // MARK: A subagent's dialog outranks the parent's running tool — "The Plan" (2026-10-09)
 
     /// **The live failure.** A background subagent raised a Bash dialog while the main agent

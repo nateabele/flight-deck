@@ -1,6 +1,6 @@
 import Foundation
 
-struct PendingDialog: Equatable, Sendable {
+struct PendingDialog: Equatable, Sendable, Codable {
     let agentID: String?
     let callID: String
 }
@@ -23,6 +23,23 @@ struct DialogAttribution {
     private var recent: [UUID: [Pre]] = [:]
     private var pending: [UUID: PendingDialog] = [:]
     var now: () -> Date = Date.init
+
+    /// Every conversation's attributed dialog, for `HookEventWatcher` to persist across a
+    /// relaunch. See `restore(_:)`.
+    var pendingDialogs: [UUID: PendingDialog] { pending }
+
+    /// Seeds what an earlier run of the app left pending, before the backlog is replayed on
+    /// top. A release swap relaunches the app while claude, and a subagent's dialog on its
+    /// screen, keep running; without this the relaunched app no longer knew whose dialog it
+    /// was. `PromptService` still confirms every attribution against the transcript.
+    mutating func restore(_ dialogs: [UUID: PendingDialog]) {
+        pending.merge(dialogs) { current, _ in current }
+    }
+
+    /// Drops one conversation's attributed dialog, which `SessionStore` saw end.
+    mutating func forget(_ sessionID: UUID) {
+        pending[sessionID] = nil
+    }
 
     mutating func apply(_ r: HookEventRecord) -> Change? {
         switch r.event {
