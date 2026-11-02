@@ -1,4 +1,6 @@
+import AppKit
 import IntakeKit
+import SwiftUI
 import XCTest
 @testable import FlightDeck
 
@@ -196,5 +198,137 @@ final class TaskGraphCanvasTests: XCTestCase {
         let labelled = TaskGraphCanvas.searchKey(set)
         set.nodes[0].status = .done
         XCTAssertEqual(TaskGraphCanvas.searchKey(set), labelled, "a status change does not touch the search")
+    }
+
+    // MARK: - Round 2, m3: a filter change refits, except the review's own show-dropped after a drop
+
+    func testAFilterChangeRefitsUnlessItShowsTheDropJustMade() {
+        typealias F = TaskGraphCanvas.Filters
+        let off = F(related: false, dropped: false)
+        XCTAssertTrue(TaskGraphCanvas.filterChangeRefits(from: off, to: F(related: true, dropped: false), afterDrop: false))
+        XCTAssertTrue(TaskGraphCanvas.filterChangeRefits(from: off, to: F(related: false, dropped: true), afterDrop: false),
+                      "the user showed Dropped")
+        XCTAssertFalse(TaskGraphCanvas.filterChangeRefits(from: off, to: F(related: false, dropped: true), afterDrop: true),
+                       "the review showed the ghost of the drop just made")
+        XCTAssertTrue(TaskGraphCanvas.filterChangeRefits(from: off, to: F(related: true, dropped: false), afterDrop: true),
+                      "a drop does not excuse a Related change")
+        XCTAssertTrue(TaskGraphCanvas.filterChangeRefits(from: F(related: false, dropped: true), to: off, afterDrop: true))
+    }
+
+    // MARK: - Round 2, I1 and I2: who a scroll belongs to
+
+    typealias Route = CanvasScrollRoute
+
+    func testStepsFromThePhases() {
+        XCTAssertEqual(Route.step(phase: .began, momentum: []), .begin)
+        XCTAssertEqual(Route.step(phase: .mayBegin, momentum: []), .begin)
+        XCTAssertEqual(Route.step(phase: .changed, momentum: []), .change)
+        XCTAssertEqual(Route.step(phase: .ended, momentum: []), .change, "momentum may follow; the gesture is not over")
+        XCTAssertEqual(Route.step(phase: [], momentum: .began), .change)
+        XCTAssertEqual(Route.step(phase: [], momentum: .changed), .change)
+        XCTAssertEqual(Route.step(phase: [], momentum: .ended), .end)
+        XCTAssertEqual(Route.step(phase: [], momentum: .cancelled), .end)
+        XCTAssertEqual(Route.step(phase: [], momentum: []), .single, "a mouse wheel's notch")
+    }
+
+    /// In the review takeover a plain scroll pans; in the page only ⌘-scroll is the canvas's.
+    func testWhatAScrollOverTheCanvasDoes() {
+        XCTAssertEqual(Route.action(over: true, command: false, inPage: false), .pan)
+        XCTAssertEqual(Route.action(over: true, command: true, inPage: false), .zoom)
+        XCTAssertEqual(Route.action(over: true, command: false, inPage: true), .pass, "the page scrolls")
+        XCTAssertEqual(Route.action(over: true, command: true, inPage: true), .zoom)
+        XCTAssertEqual(Route.action(over: false, command: true, inPage: false), .pass)
+    }
+
+    /// Decided once, when the gesture begins, and kept through its momentum.
+    func testAGestureKeepsItsOwnerToTheEndOfItsMomentum() {
+        var route = Route()
+        XCTAssertEqual(route.route(.begin, over: true, command: false, inPage: false), .pan)
+        XCTAssertEqual(route.route(.change, over: false, command: false, inPage: false), .pan, "the pointer left the canvas")
+        XCTAssertEqual(route.route(.change, over: false, command: true, inPage: false), .pan, "⌘ pressed mid-gesture")
+        XCTAssertEqual(route.route(.end, over: false, command: false, inPage: false), .pan, "the last momentum event")
+        XCTAssertEqual(route.route(.change, over: true, command: false, inPage: false), .pass, "no gesture: nothing latched")
+
+        XCTAssertEqual(route.route(.begin, over: false, command: false, inPage: false), .pass, "began over the inspector")
+        XCTAssertEqual(route.route(.change, over: true, command: false, inPage: false), .pass, "its momentum crossing the canvas")
+        XCTAssertEqual(route.route(.end, over: true, command: false, inPage: false), .pass)
+
+        XCTAssertEqual(route.route(.begin, over: true, command: true, inPage: true), .zoom)
+        XCTAssertEqual(route.route(.change, over: true, command: false, inPage: true), .zoom, "⌘ let go during momentum")
+    }
+
+    func testAWheelNotchIsDecidedOnItsOwn() {
+        var route = Route()
+        _ = route.route(.begin, over: true, command: false, inPage: false)
+        XCTAssertEqual(route.route(.single, over: false, command: false, inPage: false), .pass)
+        XCTAssertEqual(route.route(.change, over: true, command: false, inPage: false), .pass, "a notch clears the latch")
+        XCTAssertEqual(route.route(.single, over: true, command: false, inPage: false), .pan)
+    }
+
+    // MARK: - Round 2: the catcher, hosted
+
+    private struct Hosted: View {
+        let inPage: Bool
+        var body: some View {
+            if inPage {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Color.gray.frame(height: 200).background(CanvasScrollCatcher { _ in })
+                        Color.clear.frame(height: 800)
+                    }
+                }
+                .overlay(alignment: .top) { Color.red.frame(height: 40) }
+            } else {
+                Color.gray.background(CanvasScrollCatcher { _ in })
+            }
+        }
+    }
+
+    private func host(inPage: Bool) -> (NSWindow, CanvasScrollCatcher.CatcherView) {
+        let host = NSHostingView(rootView: Hosted(inPage: inPage).frame(width: 400, height: 300))
+        host.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 400, height: 300),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        host.layoutSubtreeIfNeeded()
+        func find(_ view: NSView) -> CanvasScrollCatcher.CatcherView? {
+            (view as? CanvasScrollCatcher.CatcherView) ?? view.subviews.lazy.compactMap(find).first
+        }
+        return (window, find(host)!)
+    }
+
+    /// I1: only the part of the canvas on screen and on top is the canvas's; a bar pinned over it is not.
+    @MainActor
+    func testTheCatcherOwnsOnlyItsVisibleTopmostPart() throws {
+        let (window, page) = host(inPage: true)
+        defer { window.close() }
+        XCTAssertTrue(page.isInPage)
+        // Window points: origin bottom-left, 300 high. The pinned bar covers y 260...300.
+        XCTAssertTrue(page.owns(windowPoint: NSPoint(x: 200, y: 200)), "the canvas, in view")
+        XCTAssertFalse(page.owns(windowPoint: NSPoint(x: 200, y: 285)), "under the pinned bar")
+        XCTAssertFalse(page.owns(windowPoint: NSPoint(x: 200, y: 40)), "below the canvas")
+
+        let (other, takeover) = host(inPage: false)
+        defer { other.close() }
+        XCTAssertFalse(takeover.isInPage)
+        XCTAssertTrue(takeover.owns(windowPoint: NSPoint(x: 200, y: 150)))
+    }
+
+    /// I1: scrolled half out of the page, the hidden half is not the canvas's.
+    @MainActor
+    func testTheCatcherDoesNotOwnItsScrolledAwayPart() throws {
+        let (window, page) = host(inPage: true)
+        defer { window.close() }
+        let scroll = try XCTUnwrap(page.enclosingScrollView)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 150))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        // The canvas's lower 50 points are now at window y 250...300 — under the bar — and its top is off screen.
+        XCTAssertFalse(page.owns(windowPoint: NSPoint(x: 200, y: 285)))
+        XCTAssertFalse(page.owns(windowPoint: NSPoint(x: 200, y: 200)), "below what is left of it")
     }
 }

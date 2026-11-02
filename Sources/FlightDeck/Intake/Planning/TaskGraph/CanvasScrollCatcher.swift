@@ -8,8 +8,52 @@ struct CanvasScroll {
     var delta: CGSize
     /// The pointer, top-left origin, as SwiftUI's gestures report it.
     var location: CGPoint
-    /// ⌘ is held: zoom about `location` instead of panning.
+    /// The gesture began with ⌘ held: zoom about `location` instead of panning.
     var zooms: Bool
+}
+
+/// Who a scroll gesture belongs to. A trackpad gesture is decided once, when it begins, and keeps
+/// that owner (and whether it zooms) through its last momentum event, so a page scroll that slides
+/// under the pointer is never caught mid-gesture, and a pan that leaves the canvas keeps panning.
+/// A mouse wheel's notch has no phases and is decided on its own.
+struct CanvasScrollRoute: Equatable {
+    enum Action: Equatable { case pass, pan, zoom }
+    enum Step: Equatable { case begin, change, end, single }
+
+    private(set) var latched: Action?
+
+    static func step(phase: NSEvent.Phase, momentum: NSEvent.Phase) -> Step {
+        if phase.contains(.began) || phase.contains(.mayBegin) { return .begin }
+        if momentum.contains(.ended) || momentum.contains(.cancelled) { return .end }
+        return phase.isEmpty && momentum.isEmpty ? .single : .change
+    }
+
+    /// Over the canvas, ⌘ zooms. A plain scroll pans, except in a page that scrolls (the plan
+    /// tabs in the intake document), where it is the page's.
+    static func action(over: Bool, command: Bool, inPage: Bool) -> Action {
+        guard over else { return .pass }
+        if command { return .zoom }
+        return inPage ? .pass : .pan
+    }
+
+    /// `over` is only read when a gesture begins, or for a wheel notch.
+    mutating func route(_ step: Step, over: @autoclosure () -> Bool, command: Bool, inPage: Bool) -> Action {
+        switch step {
+        case .single:
+            latched = nil
+            return Self.action(over: over(), command: command, inPage: inPage)
+        case .begin:
+            let action = Self.action(over: over(), command: command, inPage: inPage)
+            latched = action
+            return action
+        case .change:
+            // A gesture that began before this view was watching is not taken mid-way.
+            return latched ?? .pass
+        case .end:
+            defer { latched = nil }
+            return latched ?? .pass
+        }
+    }
 }
 
 /// Hands the task graph the scroll-wheel events over it (spec §6.1: scroll pans, ⌘-scroll zooms).
@@ -20,7 +64,7 @@ struct CanvasScroll {
 /// canvas's accessibility children reach the canvas as they did before. An `NSView` in front of
 /// SwiftUI content broke XCUITest hit-testing when measured (see `SidebarInputMonitor`).
 ///
-/// An event over the canvas is used up; any other one carries on.
+/// A scroll the canvas takes is used up; any other one carries on (see `CanvasScrollRoute`).
 struct CanvasScrollCatcher: NSViewRepresentable {
     var onScroll: (CanvasScroll) -> Void
 
@@ -33,6 +77,7 @@ struct CanvasScrollCatcher: NSViewRepresentable {
     final class CatcherView: NSView {
         var onScroll: ((CanvasScroll) -> Void)?
         private var monitor: Any?
+        private var route = CanvasScrollRoute()
 
         /// A wheel's line delta, in points: about what a scroll view moves per line.
         private static let lineHeight: CGFloat = 10
@@ -58,14 +103,33 @@ struct CanvasScrollCatcher: NSViewRepresentable {
             monitor = nil
         }
 
-        /// Whether `event` was over this view, and so went to the canvas.
+        /// Inside a scrolling page, whose plain scrolls are the page's.
+        var isInPage: Bool { enclosingScrollView != nil }
+
+        /// Whether the canvas is what the pointer is over at `windowPoint`: in the part of it on
+        /// screen (not clipped by an enclosing scroll view), and with nothing drawn over it there,
+        /// such as the document's pinned bar. A view on top is what the window's hit test finds;
+        /// SwiftUI content of the canvas's own host comes back as one of this view's ancestors.
+        func owns(windowPoint: NSPoint) -> Bool {
+            // `visibleRect` is not clipped to this view's own bounds when its SwiftUI host does not
+            // clip (macOS 14's default): measured 400×300 for a 400×200 view.
+            guard window != nil, !isHiddenOrHasHiddenAncestor,
+                  visibleRect.intersection(bounds).contains(convert(windowPoint, from: nil)),
+                  let content = window?.contentView,
+                  let hit = content.hitTest(content.superview?.convert(windowPoint, from: nil) ?? windowPoint)
+            else { return false }
+            return isDescendant(of: hit) && (enclosingScrollView.map { hit.isDescendant(of: $0) } ?? true)
+        }
+
+        /// Whether `event` went to the canvas.
         private func handle(_ event: NSEvent) -> Bool {
-            guard let onScroll, let window, event.window === window, !isHiddenOrHasHiddenAncestor else { return false }
-            let point = convert(event.locationInWindow, from: nil)
-            guard bounds.contains(point) else { return false }
+            let action = route.route(CanvasScrollRoute.step(phase: event.phase, momentum: event.momentumPhase),
+                                     over: event.window === window && owns(windowPoint: event.locationInWindow),
+                                     command: event.modifierFlags.contains(.command), inPage: isInPage)
+            guard action != .pass, let onScroll else { return false }
             let unit = event.hasPreciseScrollingDeltas ? 1 : Self.lineHeight
             onScroll(CanvasScroll(delta: CGSize(width: event.scrollingDeltaX * unit, height: event.scrollingDeltaY * unit),
-                                  location: point, zooms: event.modifierFlags.contains(.command)))
+                                  location: convert(event.locationInWindow, from: nil), zooms: action == .zoom))
             return true
         }
     }

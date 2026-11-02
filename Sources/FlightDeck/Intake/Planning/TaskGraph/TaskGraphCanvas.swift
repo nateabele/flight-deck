@@ -62,6 +62,11 @@ struct TaskGraphCanvas: View {
     /// or a scroll does not rebuild a frame per card on every tick. A fit or a follow is one
     /// jump, and sets it at once.
     @State private var restingCamera = DAGCamera(scale: 1, center: .zero)
+    /// `searchKey(set)`, worked out when the set changes rather than on every gesture tick.
+    @State private var searched = 0
+    /// The last set change dropped a task in review: the Dropped filter turning on next is the
+    /// review showing that ghost, not the user, and keeps the camera.
+    @State private var droppedJustNow = false
     /// A dependency being dragged out of a card's handle, in view points.
     @GestureState private var link: LinkDrag?
     /// Why the last dragged dependency was refused, where it was let go.
@@ -132,7 +137,19 @@ struct TaskGraphCanvas: View {
                 guard (try? await Task.sleep(for: .milliseconds(150))) != nil else { return }
                 restingCamera = camera
             }
-            .onAppear { fit(viewport) }
+            // In review a topology change keeps the camera, so coming back from Board or Outline
+            // fits what this set lays out now, not the layout left over from the last Graph.
+            .onAppear { fit(viewport, to: editing == nil ? layout : freshLayout) }
+            .onChange(of: set, initial: true) { old, new in
+                searched = Self.searchKey(new)
+                droppedJustNow = editing != nil && TaskViews.droppedCount(new) > TaskViews.droppedCount(old)
+            }
+            .onChange(of: filters) { old, new in
+                defer { droppedJustNow = false }
+                // Outside review the new layout refits when it lands.
+                guard editing != nil, Self.filterChangeRefits(from: old, to: new, afterDrop: droppedJustNow) else { return }
+                fit(viewport, to: freshLayout)
+            }
             .onChange(of: derivedKey, initial: true) { _, _ in derived = Derived(set, state: state) }
             .onChange(of: layout.topologyHash) { _, _ in
                 if Self.shouldRefit(fitted: fittedHash, editing: editing != nil) { fit(viewport) }
@@ -159,7 +176,7 @@ struct TaskGraphCanvas: View {
     }
 
     private var derivedKey: DerivedKey {
-        DerivedKey(topology: layout.topologyHash, searched: state.search.isEmpty ? 0 : Self.searchKey(set),
+        DerivedKey(topology: layout.topologyHash, searched: state.search.isEmpty ? 0 : searched,
                    focus: state.focus, selection: state.selection,
                    search: state.search, showCriticalPath: state.showCriticalPath)
     }
@@ -267,8 +284,28 @@ struct TaskGraphCanvas: View {
             }
     }
 
+    /// The Related and Dropped filters, which change what the layout holds.
+    struct Filters: Equatable {
+        var related: Bool
+        var dropped: Bool
+    }
+
+    private var filters: Filters { Filters(related: state.showRelated, dropped: state.showDropped) }
+
+    /// In review, a filter the user changed refits, as a new layout outside review does. The one
+    /// exception is the review turning Dropped on to show the ghost of a drop just made.
+    static func filterChangeRefits(from old: Filters, to new: Filters, afterDrop: Bool) -> Bool {
+        !(afterDrop && new == Filters(related: old.related, dropped: true) && !old.dropped)
+    }
+
+    /// The layout the host is about to hand in for the current set and filters (about 6 ms at
+    /// 150 tasks), for a fit that must not wait for it.
+    private var freshLayout: TaskGraphLayout {
+        TaskGraphLayout.make(set, showRelated: state.showRelated, showDropped: state.showDropped)
+    }
+
     /// The layout's bounds plus the wave labels above them.
-    private var fitRect: CGRect {
+    private static func fitRect(_ layout: TaskGraphLayout) -> CGRect {
         guard !layout.positions.isEmpty else { return .zero }
         var rect = layout.bounds
         rect.origin.y -= Self.labelHeight
@@ -290,8 +327,9 @@ struct TaskGraphCanvas: View {
     static func shouldRefit(fitted: Int?, editing: Bool) -> Bool { fitted == nil || !editing }
 
     /// Only a real fit counts as fitted: at zero size `fittedHash` stays nil, so the first real size fits.
-    private func fit(_ viewport: CGSize) {
-        guard let fitted = Self.fittedCamera(camera, to: fitRect, viewport: viewport) else {
+    private func fit(_ viewport: CGSize, to layout: TaskGraphLayout? = nil) {
+        let layout = layout ?? self.layout
+        guard let fitted = Self.fittedCamera(camera, to: Self.fitRect(layout), viewport: viewport) else {
             fittedHash = nil
             if layout.positions.isEmpty { camera = DAGCamera(scale: 1, center: .zero) }
             return
@@ -625,6 +663,12 @@ struct TaskGraphCanvas: View {
                 let title = Text(node.title).font(.system(size: min(max(17, 9 * px), 22), weight: .medium)).foregroundStyle(.primary)
                 layer.draw(layer.resolve(title), in: rect.insetBy(dx: 10, dy: 6))
                 if struck { strike(rect.insetBy(dx: 10, dy: 0), y: rect.midY, px: px, in: &layer) }
+                // Too small for the badges: a dot on the corner, a fixed size on screen, says it drifted.
+                if let drift = driftBadge(node.drift) {
+                    let dot = CGRect(x: rect.maxX - 6 * px, y: rect.minY - 6 * px, width: 12 * px, height: 12 * px)
+                    layer.fill(Path(ellipseIn: dot), with: .color(drift.color))
+                    layer.stroke(Path(ellipseIn: dot), with: .color(Color(nsColor: .controlBackgroundColor)), lineWidth: 1.5 * px)
+                }
             } else {
                 layer.fill(Path(ellipseIn: CGRect(x: rect.minX + 9, y: rect.minY + 11, width: 8, height: 8)),
                            with: .color(statusColor(node.status)))

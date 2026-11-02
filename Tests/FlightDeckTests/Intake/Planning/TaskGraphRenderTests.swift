@@ -380,6 +380,16 @@ final class TaskGraphRenderTests: XCTestCase {
         try renderGraph(set, state: TaskViewState(mode: .graph), size: NSSize(width: 1400, height: 900), name: "graph-150")
     }
 
+    /// Round 2, D6: at fit, 150 cards are titles only; the drifted three still carry a corner dot.
+    func testGraph150NodesDriftAtFit() throws {
+        let sample = TaskSet.sample(nodes: 150, edges: 300, seed: 7)
+        var set = TaskSet(changeSet: sample.changeSet, graph: sample.graph)
+        for (n, i) in [10, 70, 130].enumerated() {
+            set.nodes[i].drift = n == 2 ? .impossible(reason: "gone") : .drifted(reason: "claimed", suggested: nil)
+        }
+        try renderGraph(set, state: TaskViewState(mode: .graph), size: NSSize(width: 1400, height: 900), name: "graph-150-drift")
+    }
+
     func testGraphEmptyAndSingle() throws {
         let empty = TaskSet(changeSet: ChangeSet(graphObservedAt: Date(timeIntervalSince1970: 0), ops: []), graph: nil)
         try renderGraph(empty, state: TaskViewState(mode: .graph), size: NSSize(width: 600, height: 360), name: "graph-empty")
