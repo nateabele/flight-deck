@@ -41,3 +41,59 @@ test('a preview that does not answer the revision query does not turn a durable 
   expect(third.refusal).toBeUndefined();
   await expect(preview.locator('[data-node-id=c]')).toHaveText('three');
 });
+// Two unanswered revision queries leave the applied revision unknown. That is not "the preview shows nothing yet": a restore-captured restore must still deliver its captured
+// values once the revision is established, and a restore the preview already shows must not be delivered again over what the user has typed since.
+async function restoreScenario(page: Page) {
+  await page.addInitScript(() => {
+    window.addEventListener('message', event => {
+      const result = event.data?.result;
+      if ((window as any).dropRevisionReplies > 0 && event.data?.channel === 'canvas-preview-1' && result && Object.keys(result).join() === 'revision') { (window as any).dropRevisionReplies--; (window as any).droppedReplies = ((window as any).droppedReplies ?? 0) + 1; event.stopImmediatePropagation(); }
+    });
+  });
+  await boot(page);
+  const seed = await head(page);
+  await apply(page, { eventId: 'seed', actorId: 'a', transactionId: 'seed', branchId: 'main', baseRevision: seed.revision, scopeId: 'root', operations: [
+    { op: 'insert', parentId: 'root', beforeId: null, node: { id: 'sidebar', type: 'VStack', props: {}, children: [] } },
+    { op: 'insert', parentId: 'sidebar', beforeId: null, node: { id: 'search', type: 'TextField', props: { value: 'default', captureValue: true }, children: [] } },
+  ] });
+  const input = page.frameLocator('iframe').locator('[data-node-id=search]');
+  await input.fill('captured B');
+  const info = () => apply(page, { kind: 'scope.inspect', scopeId: 'sidebar' });
+  await apply(page, { kind: 'checkpoint.create', eventId: 'cp', actorId: 'a', checkpointId: 'C1', scopeId: 'sidebar', expectedRevision: (await info()).revision, label: 'C1', parentCheckpointId: null, capture: 'supported' });
+  const edited = await info();
+  await apply(page, { eventId: 'edit', actorId: 'a', transactionId: 'edit', branchId: edited.branchId, baseRevision: edited.revision, scopeId: 'sidebar', operations: [{ op: 'setProps', nodeId: 'search', set: { value: 'edited default' }, unset: [] }] });
+  await input.fill('dirty C');
+  const current = await info();
+  const request = { eventId: 'restore', actorId: 'a', checkpointId: 'C1', scopeId: 'sidebar', expectedRevision: current.revision, expectedScopeHash: current.scopeHash, statePolicy: 'restore-captured', insertion: null };
+  const preview = await apply(page, { kind: 'restore.preview', request }); expect(preview.plan.conflicts).toEqual([]);
+  await page.waitForTimeout(500);
+  return { input, command: { kind: 'restore.apply', request, planHash: preview.plan.planHash } };
+}
+const drop = (page: Page, count: number) => page.evaluate(n => { (window as any).droppedReplies = 0; (window as any).dropRevisionReplies = n; }, count);
+test('two unanswered revision queries keep the restore-captured presentation: the captured value arrives once the revision is known', async ({ page }) => {
+  test.setTimeout(90_000);
+  const { input, command } = await restoreScenario(page);
+  await drop(page, 2);
+  const restored = await apply(page, command);
+  expect(await page.evaluate(() => (window as any).droppedReplies), 'both revision replies were dropped').toBe(2);
+  expect(restored.refusal, JSON.stringify(restored.refusal)).toBeUndefined();
+  expect(restored.rendered?.error, 'an unknown revision is an explicit render refusal, not a presentation-less render').toBeTruthy();
+  await expect(input).toHaveValue('dirty C');
+  const retry = await apply(page, command); expect(retry.duplicate).toBe(true);
+  await expect(input).toHaveValue('captured B');
+  await input.fill('typed after'); expect((await apply(page, command)).duplicate).toBe(true);
+  await expect(input).toHaveValue('typed after');
+});
+test('two unanswered revision queries after the restore is already shown do not deliver its captures over newer typing', async ({ page }) => {
+  test.setTimeout(90_000);
+  const { input, command } = await restoreScenario(page);
+  expect((await apply(page, command)).refusal).toBeUndefined();
+  await expect(input).toHaveValue('captured B');
+  await input.fill('dirty C');
+  await drop(page, 2);
+  expect((await apply(page, command)).duplicate).toBe(true);
+  expect(await page.evaluate(() => (window as any).droppedReplies)).toBe(2);
+  await expect(input).toHaveValue('dirty C');
+  expect((await apply(page, command)).duplicate).toBe(true);
+  await expect(input).toHaveValue('dirty C');
+});
