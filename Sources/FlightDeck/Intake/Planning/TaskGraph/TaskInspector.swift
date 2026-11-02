@@ -72,7 +72,7 @@ struct TaskInspector: View {
                 Text(drift).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
             if !node.reviewEdited.isEmpty {
-                Text("Edited in review: " + node.reviewEdited.map(\.rawValue).sorted().joined(separator: ", "))
+                Text(Self.reviewEditedLine(node.reviewEdited))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -108,8 +108,8 @@ struct TaskInspector: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .buttonStyle(.plain)
-        .disabled(set.node(target) == nil)
-        .help(set.node(target) == nil ? "No longer in the plan" : "Select this task")
+        .disabled(!Self.isLinkEnabled(target, in: set))
+        .help(Self.isLinkEnabled(target, in: set) ? "Select this task" : "No longer in the plan")
         .accessibilityIdentifier("task-link-\(target)")
     }
 
@@ -152,8 +152,19 @@ struct TaskInspector: View {
 
     /// A linked task's title: from the plan, else from the one the diff was taken against (a
     /// removed link's task is only there), else its id.
-    private func title(of target: String) -> String {
+    private func title(of target: String) -> String { Self.title(of: target, in: set, previous: previous) }
+
+    static func title(of target: String, in set: TaskSet, previous: TaskSet?) -> String {
         set.node(target)?.title ?? previous?.node(target)?.title ?? target
+    }
+
+    /// A link selects its task only while the task is in the plan; a removed link's target isn't.
+    static func isLinkEnabled(_ target: String, in set: TaskSet) -> Bool { set.node(target) != nil }
+
+    /// "Edited in review: Title, Description" — display names, in `Field.allCases` order.
+    static func reviewEditedLine(_ fields: Set<TaskSet.Field>) -> String {
+        let names = TaskSet.Field.allCases.filter(fields.contains).map { $0.rawValue.capitalized }
+        return "Edited in review: " + names.joined(separator: ", ")
     }
 
     // MARK: - Pieces
