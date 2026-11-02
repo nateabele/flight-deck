@@ -320,7 +320,7 @@ final class BoardModelTests: XCTestCase {
         let revision = Revision(number: 1, note: "split it", chosen: ["new:t1"], locked: [], droppedSignatures: [])
         let sent = Tape(checkpoints: sketch, status: .idle, revisions: [revision])
         let pending = try board(try intake(.sketch), sent)
-        XCTAssertEqual(pending.slots.map(\.code), ["CLR1", "DRFT", "RF1", "RF2", "ENC", "YOUR", "REV", "REV"])
+        XCTAssertEqual(pending.slots.map(\.code), ["CLR1", "DRFT", "RF1", "RF2", "ENC", "YOUR", "RVS", "REV"])
         XCTAssertEqual(pending.slots.suffix(3).map(\.name), ["Your review", "Revise", "Review"])
         XCTAssertEqual(pending.slots.suffix(3).map(\.state), [.future, .future, .future])
         XCTAssertEqual(pending.slots.map(\.id).suffix(3), ["yourReview-1", "revise-1", "review"])
@@ -346,7 +346,7 @@ final class BoardModelTests: XCTestCase {
         let model = try board(full, tape)
         XCTAssertEqual(model.groups.map(\.extendable), [nil, nil, nil])
         XCTAssertEqual(model.groups.map(\.trimmable), [nil, nil, nil])
-        XCTAssertEqual(model.slots.suffix(3).map(\.code), ["YOUR", "REV", "REV"])
+        XCTAssertEqual(model.slots.suffix(3).map(\.code), ["YOUR", "RVS", "REV"])
     }
 
     /// − removes a round only the runner hasn't started: offered while the cycle has a scheduled

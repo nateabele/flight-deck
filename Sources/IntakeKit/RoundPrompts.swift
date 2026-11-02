@@ -674,6 +674,8 @@ public enum RoundPrompts {
                 .joined(separator: "\n")
         }.joined(separator: "\n")
         let locked = revision.locked.sorted().map(String.init).joined(separator: ", ")
+        let dropped = revision.droppedSignatures.isEmpty ? ""
+            : "\nDropped by the reviewer — do not add back:\n" + revision.droppedSignatures.map { "- \(opJSON($0))" }.joined(separator: "\n")
         return AgentVocabulary.closing("""
         The human reviewing these tasks sent some of them back to you with a note. \(rereadAgents(c))Revise \
         ONLY the tasks listed under "Reviewer requests", as the note asks, against the plan at \(planFile) \
@@ -683,7 +685,7 @@ public enum RoundPrompts {
         Reviewer requests:
         Note: \(revision.note)
         Tasks:
-        \(tasks)
+        \(tasks)\(dropped)
 
         Locked ops: \(locked.isEmpty ? "none" : locked). The reviewer edited these by hand, and locked ops \
         must not change: never `replace` or `remove` a locked index. Change only the listed tasks' ops and \

@@ -302,6 +302,10 @@ private actor TapeKeeper {
             case .stop:
                 stop = true
                 tape.target = .none
+            case .revise(let revision) where TapePlanner.reviseRefusal(revision, on: tape) != nil:
+                // A reused number is ignored, not run: said on stderr, the runner's log.
+                let why = TapePlanner.reviseRefusal(revision, on: tape) ?? ""
+                FileHandle.standardError.write(Data("IntakeRunner: ignored command \(envelope.seq): \(why)\n".utf8))
             case .step, .nextMajor, .toReview, .revise:
                 // ⏹ then a fresh ▶ (or a send-back, which plays to review) in the same batch:
                 // the later command wins.

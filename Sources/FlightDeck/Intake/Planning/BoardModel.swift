@@ -446,7 +446,7 @@ struct BoardModel: Equatable {
         case .freshEyes: "FRSH"
         case .dedup: "DDUP"
         case .yourReview: "YOUR"
-        case .revise: "REV"
+        case .revise: "RVS"
         }
     }
 

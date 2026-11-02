@@ -630,13 +630,17 @@ public struct RoundExecutor: Sendable {
         let (known, states) = knownVisuals(inputs)
         /// The change set the patch makes, or why it can't be taken.
         func resolve(_ output: ChangeSetPatchOutput) -> Result<ValidatedChangeSet, Rejected> {
-            if let outside = scope?.problems(output.patch), !outside.isEmpty {
-                return .failure(Rejected(messages: outside, userMessages: outside))
-            }
+            // A Revise round's scope problems and the patch's own come back together, so the one
+            // correction turn sees all of them.
+            let outside = scope?.problems(output.patch) ?? []
             switch output.patch.apply(to: base) {
             case .failure(let found):
-                return .failure(Rejected(messages: found.problems.map(\.message), userMessages: found.problems.map(\.userMessage)))
+                return .failure(Rejected(messages: outside + found.problems.map(\.message),
+                                         userMessages: outside + found.problems.map(\.userMessage)))
             case .success(var cs):
+                // The check after apply catches a locked op the per-entry rules missed.
+                let refused = outside.isEmpty ? scope?.lockedChanges(in: cs) ?? [] : outside
+                guard refused.isEmpty else { return .failure(Rejected(messages: refused, userMessages: refused)) }
                 cs.graphObservedAt = observedAt
                 switch ChangeSetValidator.validate(cs, against: graph, knownVisuals: known, visualStates: states) {
                 case .failure(let errors):

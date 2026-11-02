@@ -95,6 +95,35 @@ final class TapePlannerReviseTests: XCTestCase {
         XCTAssertEqual(TapePlanner.upcoming(after: tape, config: cfg).map(\.stage), [.yourReview, .revise])
     }
 
+    /// The review checkpoint itself failed (its files were missing): the head is still the last
+    /// planned round. The next send-back replaces it outright — its review checkpoint runs next,
+    /// and the failed one is never retried.
+    func testAFailedReviewCheckpointIsSupersededByTheNextSendBack() throws {
+        let cfg = try XCTUnwrap(PresetExpansion.config(for: .fullPlan, available: .defaults))
+        var tape = landed(cfg)
+        TapePlanner.apply(.revise(revision(1)), to: &tape)
+        tape.status = .failed
+        XCTAssertEqual(TapePlanner.next(after: tape, config: cfg), PlannedRound(stage: .yourReview, round: 1, major: false))
+        TapePlanner.apply(.revise(revision(TapePlanner.nextRevisionNumber(tape))), to: &tape)
+        XCTAssertEqual(tape.revisions.map(\.number), [1, 2])
+        XCTAssertEqual(TapePlanner.next(after: tape, config: cfg), PlannedRound(stage: .yourReview, round: 2, major: false))
+        XCTAssertEqual(TapePlanner.upcoming(after: tape, config: cfg).map(\.round), [2, 2])
+        let after = landed(cfg, tape)
+        XCTAssertEqual(after.checkpoints.suffix(2).map(\.stage), [.yourReview, .revise])
+        XCTAssertEqual(after.checkpoints.suffix(2).map(\.round), [2, 2])
+    }
+
+    /// A reused number is refused with a reason (the runner logs it), never folded silently.
+    func testAReusedRevisionNumberIsRefusedWithAReason() {
+        var tape = Tape(status: .reachedReview)
+        XCTAssertEqual(TapePlanner.nextRevisionNumber(tape), 1)
+        XCTAssertNil(TapePlanner.reviseRefusal(revision(1), on: tape))
+        TapePlanner.apply(.revise(revision(1)), to: &tape)
+        XCTAssertEqual(TapePlanner.nextRevisionNumber(tape), 2)
+        let why = TapePlanner.reviseRefusal(revision(1), on: tape)
+        XCTAssertEqual(why, "send-back 1 is already on the tape; a new one must be numbered 2")
+    }
+
     /// Extend is for refine and polish only; once the head is a review checkpoint it changes nothing.
     func testExtendOnARevisedTapeLeavesNextAlone() throws {
         let cfg = try XCTUnwrap(PresetExpansion.config(for: .fullPlan, available: .defaults))

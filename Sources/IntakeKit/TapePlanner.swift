@@ -46,17 +46,22 @@ public enum TapePlanner {
         }
 
         // Each send-back (spec §7.5): its review checkpoint, then exactly one Revise round —
-        // after everything planned, which never runs again. A Revise round whose review
-        // checkpoint landed but which never did (it failed, and the human sent back from that
-        // review again) is superseded: planning it would put it between the head and the new
-        // review checkpoint, and play would rerun a send-back the human has replaced.
+        // after everything planned, which never runs again. A send-back the human replaced with
+        // a later one is superseded wherever it stopped: a Revise round that never landed is
+        // dropped, and so is a review checkpoint that never landed once the tape has reached it
+        // (it failed, and the human sent back again from review). Planning either would put it
+        // between the head and the new send-back, and play would rerun what was replaced. A
+        // landed review checkpoint stays: `next` finds the head by it.
         let landed = { (stage: Stage) in Set(tape.checkpoints.filter { $0.stage == stage }.map(\.round)) }
         let (reviewed, revised) = (landed(.yourReview), landed(.revise))
         let last = tape.revisions.map(\.number).max()
         for revision in tape.revisions {
             let k = revision.number
-            seq.append(PlannedRound(stage: .yourReview, round: k, major: false))
-            let superseded = k != last && reviewed.contains(k) && !revised.contains(k)
+            // Reached: the head is this review checkpoint or a round before it in the sequence.
+            let reached = reviewed.contains(k)
+                || tape.head.map { head in seq.contains { $0.stage == head.stage && $0.round == head.round } } ?? false
+            let superseded = k != last && !revised.contains(k) && reached
+            if !superseded || reviewed.contains(k) { seq.append(PlannedRound(stage: .yourReview, round: k, major: false)) }
             if !superseded { seq.append(PlannedRound(stage: .revise, round: k, major: true)) }
         }
 
@@ -182,7 +187,9 @@ public enum TapePlanner {
         case .revise(let revision):
             // A send-back reopens a tape that reached review: one review checkpoint and one Revise
             // round, then review again — so it clears `.reachedReview` too, and aims at review.
-            guard !tape.revisions.contains(where: { $0.number == revision.number }) else { return }
+            // Callers number it `nextRevisionNumber`; one reusing a number is refused
+            // (`reviseRefusal`), and the runner reports it rather than run a stale send-back.
+            guard reviseRefusal(revision, on: tape) == nil else { return }
             tape.revisions.append(revision)
             tape.target = .review
             switch tape.status {
@@ -190,6 +197,16 @@ public enum TapePlanner {
             case .idle, .running: break
             }
         }
+    }
+
+    /// The number a new send-back must carry: one past every revision on the tape.
+    public static func nextRevisionNumber(_ tape: Tape) -> Int { (tape.revisions.map(\.number).max() ?? 0) + 1 }
+
+    /// Why `apply` ignores `revision`, or nil when it takes it: a number already on the tape
+    /// names a send-back whose checkpoints may have landed, and the planner keys rounds on it.
+    public static func reviseRefusal(_ revision: Revision, on tape: Tape) -> String? {
+        guard tape.revisions.contains(where: { $0.number == revision.number }) else { return nil }
+        return "send-back \(revision.number) is already on the tape; a new one must be numbered \(nextRevisionNumber(tape))"
     }
 
     /// Takes up to `by` unstarted rounds off the end of `stage`. Never below the rounds already

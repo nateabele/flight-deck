@@ -387,7 +387,7 @@ struct ShapingModel {
         case .polish: "POLISH"
         case .freshEyes, .dedup: "FINAL"
         case .yourReview: "YOUR"
-        case .revise: "REV"
+        case .revise: "RVS"
         }
     }
 

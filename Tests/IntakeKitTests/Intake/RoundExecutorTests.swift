@@ -1091,6 +1091,8 @@ final class RoundExecutorTests: XCTestCase {
         XCTAssertTrue(seat.prompt.contains("`new:t1`") && seat.prompt.contains("New"), seat.prompt)
         XCTAssertTrue(seat.prompt.contains(work.appendingPathComponent("changeset.json").path), seat.prompt)
         XCTAssertTrue(seat.prompt.contains("locked"), seat.prompt)
+        XCTAssertTrue(seat.prompt.contains("Dropped by the reviewer — do not add back:\n- {"), seat.prompt)
+        XCTAssertTrue(seat.prompt.contains(#""to":"fd-1""#), "the dropped link, spelled as an op")
     }
 
     func testReviseUsesThePolisherWhenThereIsOne() async throws {
@@ -1123,6 +1125,22 @@ final class RoundExecutorTests: XCTestCase {
             changeSetFile: work.appendingPathComponent("changeset.json").path))
         XCTAssertEqual(rec.slots.last?.status, .failed)
         XCTAssertEqual(try Data(contentsOf: review.appendingPathComponent("changeset.json")), before, "the review checkpoint is intact")
+    }
+
+    /// The one correction turn hears every problem at once: the scope's and the patch's own.
+    func testReviseCorrectionListsScopeAndPatchProblemsTogether() async throws {
+        let bad = ChangeSetPatch(remove: [0, 9])
+        let runner = ScriptedHarnessRunner { [unowned self] call in
+            call.role == "correction" ? ok(call, "rev-1", self.patchReply(ChangeSetPatch()))
+                : ok(call, "rev-1", self.patchReply(bad))
+        }
+        _ = try checkpoint(try await executor(runner).run(PlannedRound(stage: .revise, round: 1, major: true),
+                                                          inputs(config(), tape: try reviewedTape())))
+        let correction = try XCTUnwrap(runner.calls("correction").first)
+        XCTAssertEqual(correction.prompt, RoundPrompts.patchCorrection(
+            problems: ReviseScope(revision: sentBack, base: amended).problems(bad)
+                + ["index 9 is not in the change set (its ops are numbered 0 to 1)"],
+            changeSetFile: work.appendingPathComponent("changeset.json").path))
     }
 
     /// Re-adding what the reviewer dropped is refused, and a corrected patch lands.

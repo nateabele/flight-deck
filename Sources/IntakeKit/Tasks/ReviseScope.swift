@@ -2,7 +2,9 @@ import Foundation
 
 /// What a Revise round's patch may touch (spec §7.5): the tasks the reviewer sent back and the
 /// edges that name them — nothing the reviewer edited (`Revision.locked`), and nothing the
-/// reviewer dropped added back. New tasks and edges are free, so a chosen task can be split.
+/// reviewer dropped added back. New tasks and edges are free, so a chosen task can be split; an
+/// added op that changes an existing task is held to the same scope (spec: the round "may not
+/// touch anything the reviewer dropped or edited").
 ///
 /// Checked before the patch is applied, so a refusal goes through the same single correction
 /// turn a polish patch that names a missing op gets (`RoundExecutor.patchSeat`). An index outside
@@ -43,13 +45,51 @@ public struct ReviseScope: Equatable, Sendable {
                            + "not \(Self.describe(r.op))")
             }
         }
-        for op in patch.add where revision.droppedSignatures.contains(op) {
-            out.append("the reviewer dropped \(Self.describe(op)); it may not be added back")
+        // The tasks a locked op is about: its own task, or both ends of a locked link.
+        let lockedTasks = Set(revision.locked.filter(base.ops.indices.contains).flatMap { i -> [String] in
+            if case .addEdge(let from, let to, _) = base.ops[i] { return [from.wireValue, to.wireValue] }
+            return Self.node(of: base.ops[i]).map { [$0] } ?? []
+        })
+        for op in patch.add {
+            if revision.droppedSignatures.contains(op) {
+                out.append("the reviewer dropped \(Self.describe(op)); it may not be added back")
+            } else if let target = Self.existingTarget(of: op) {
+                // An added edit, reopen or follow-up changes an existing task as surely as a replace.
+                if !chosen.contains(target) {
+                    out.append("an added op for `\(target)` changes a task the reviewer did not send back")
+                } else if lockedTasks.contains(target) {
+                    out.append("an added op for `\(target)` changes a task the reviewer edited, which is locked")
+                }
+            }
         }
-        for r in patch.redirect where !chosen.contains(r.from) {
-            out.append("`\(r.from)` is not one of the tasks the reviewer sent back; it may not be merged away")
+        for r in patch.redirect {
+            if !chosen.contains(r.from) {
+                out.append("`\(r.from)` is not one of the tasks the reviewer sent back; it may not be merged away")
+            } else if lockedTasks.contains(r.from) {
+                // A redirect rewrites every link naming `from`, the locked ones included.
+                out.append("`\(r.from)` has an op the reviewer edited, which is locked; it may not be merged away")
+            }
         }
         return out
+    }
+
+    /// The locked ops `result` no longer has exactly as the reviewer left them — the check after
+    /// the patch is applied, which catches whatever the per-entry rules in `problems` miss.
+    public func lockedChanges(in result: ChangeSet) -> [String] {
+        var remaining = result.ops
+        return revision.locked.sorted().filter(base.ops.indices.contains).compactMap { i in
+            if let found = remaining.firstIndex(of: base.ops[i]) { remaining.remove(at: found); return nil }
+            return "index \(i) (\(Self.describe(base.ops[i]))) was edited by the reviewer and is locked, but the patch changed it"
+        }
+    }
+
+    /// The existing task an op changes: an edit's or reopen's id, a follow-up's `of`.
+    private static func existingTarget(of op: ChangeOp) -> String? {
+        switch op {
+        case .editBead(let id, _, _, _), .reopen(let id, _, _): id
+        case .followUp(_, let of, _, _, _): of
+        case .createBead, .addEdge: nil
+        }
     }
 
     /// The task an op is about: `new:<tempId>` for a create or follow-up, the id for an existing

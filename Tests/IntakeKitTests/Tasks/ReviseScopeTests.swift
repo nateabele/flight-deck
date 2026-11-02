@@ -62,6 +62,44 @@ final class ReviseScopeTests: XCTestCase {
         XCTAssertTrue(problems[0].contains("dropped"), problems[0])
     }
 
+    /// A redirect rewrites every link naming `from`: merging away a task with a locked link
+    /// would change the reviewer's edit, so it is refused, and the check after apply agrees.
+    func testRefusesRedirectOverALockedLink() throws {
+        let patch = ChangeSetPatch(add: [bead("b2")], redirect: [.init(from: "new:b", to: "new:b2")])
+        let locked = scope(locked: [4])
+        let problems = locked.problems(patch)
+        XCTAssertEqual(problems.count, 1, "\(problems)")
+        XCTAssertTrue(problems[0].contains("new:b") && problems[0].contains("locked"), problems[0])
+        let result = try patch.apply(to: base).get()
+        XCTAssertEqual(locked.lockedChanges(in: result).count, 1, "the locked b→fd-1 link became b2→fd-1")
+        XCTAssertTrue(locked.lockedChanges(in: result)[0].contains("index 4"))
+        XCTAssertEqual(locked.lockedChanges(in: base), [], "an untouched locked op survives")
+        XCTAssertEqual(scope().problems(patch), [], "without the lock, merging b away is allowed")
+    }
+
+    /// An added edit, reopen or follow-up changes an existing task: only a chosen one.
+    func testRefusesAddedChangeToAnUnchosenTask() {
+        let ops: [ChangeOp] = [.editBead(id: "fd-2", set: FieldSet(title: "x"), pre: pre, delivery: nil),
+                               .reopen(id: "fd-2", reason: "r", pre: pre),
+                               .followUp(tempId: "f", of: "fd-2", title: "t", description: "d", pre: pre)]
+        let problems = scope().problems(ChangeSetPatch(add: ops))
+        XCTAssertEqual(problems.count, 3, "\(problems)")
+        XCTAssertTrue(problems.allSatisfy { $0.contains("fd-2") && $0.contains("did not send back") }, "\(problems)")
+        XCTAssertEqual(scope(chosen: ["fd-2"]).problems(ChangeSetPatch(add: ops)), [])
+    }
+
+    /// Nor a chosen one whose own op the reviewer edited (it is locked).
+    func testRefusesAddedChangeToALockedTask() {
+        let problems = scope(chosen: ["fd-1"], locked: [2]).problems(ChangeSetPatch(add: [
+            .editBead(id: "fd-1", set: FieldSet(title: "again"), pre: pre, delivery: nil),
+            .followUp(tempId: "f", of: "fd-1", title: "t", description: "d", pre: pre),
+        ]))
+        XCTAssertEqual(problems.count, 2, "\(problems)")
+        XCTAssertTrue(problems.allSatisfy { $0.contains("fd-1") && $0.contains("locked") }, "\(problems)")
+        XCTAssertEqual(scope(chosen: ["fd-1"]).problems(ChangeSetPatch(add: [
+            .reopen(id: "fd-1", reason: "r", pre: pre)])), [], "chosen and unlocked")
+    }
+
     /// An index outside the change set is `ChangeSetPatch.apply`'s to report, once.
     func testLeavesOutOfRangeToThePatch() {
         XCTAssertEqual(scope().problems(ChangeSetPatch(remove: [99])), [])
