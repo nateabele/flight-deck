@@ -193,6 +193,8 @@ final class IntakePhoneReviewTests: XCTestCase {
         guard case .failure(let unknown) = await svc.phoneReview(UUID()) else { return XCTFail() }
         XCTAssertEqual(unknown.code, "unknown_intake")
 
+        // The edit of an existing task needs a `br` this fake does not play; the creates are the point.
+        svc.dropTask(done, op: 3)
         await svc.release(done)
         let released = try await read(svc, done)
         XCTAssertEqual(released.state, "released")
