@@ -3869,11 +3869,6 @@ FD_TASK_VIEWS_BR=<br> FD_TEST_FILTER=TaskViewsLiveTests ./scripts/test-unit.sh`)
 over a real `IntakeService` and a real `br` store, driven by window events, photographed and read
 back with Vision. What it could not drive, and what is still open:
 
-- **The inspector does not follow a second selection (open, fix wave).** In review, click a card:
-  the inspector opens on it. Click another card: the card is ringed, but the inspector keeps the
-  first task (header and fields) through a 3 s wait and a window resize, and an edit typed into
-  its title field lands on the first task. Seen only in the live harness so far (a window that is
-  not really key; see below), so first confirm by hand in the app.
 - **Not driven by the harness: popovers, Delete, sheets, pinch.** The ssh-started xctest is refused
   activation, so its window is never really key: SwiftUI popovers (the drop's cascade) close at
   once, keyboard focus never lands in the task views (Delete on a task or an edge does nothing), the
