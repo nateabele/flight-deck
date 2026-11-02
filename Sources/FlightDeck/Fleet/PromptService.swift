@@ -410,12 +410,26 @@ final class PromptService {
     private func subagentOpenPrompt(_ session: UUID, agent: String, cached: Bool = false) -> OpenPrompt? {
         guard case .success(let read) = preflight(session),
               let file = read.reader.subagentTranscript(for: read.url, agent: agent) else { return nil }
-        guard cached, let stamp = TranscriptStamp(of: file) else {
+        let stamp = TranscriptStamp(of: file)
+        guard cached, let stamp else {
             subagentTails[session] = nil
+            if let stamp, let started = agentStartedAt(session), stamp.modified < started { return nil }
             return read.reader.openPrompt(inSubagentTail: tail(file, Self.tailRecords).lines)
         }
         if let hit = subagentTails[session], hit.url == file, hit.stamp == stamp { return hit.open }
-        let open = read.reader.openPrompt(inSubagentTail: tail(file, Self.tailRecords).lines)
+        // **A file last written before this claude process started holds no live dialog.** A
+        // subagent killed mid-call (a quit, a crash) leaves its `tool_use` unresolved forever,
+        // and the hook log's attribution now outlives a relaunch of the app (see
+        // `HookEventWatcher`, "Dialogs across a relaunch"), so a restored attribution could
+        // otherwise point at a dead process's call and offer Allow for a dialog no screen shows.
+        // A live dialog's `tool_use` is that file's last write, so it is always newer than the
+        // process. An unknown start time decides nothing and is not cached, the way
+        // `scanSubagents` treats it.
+        guard let started = agentStartedAt(session) else {
+            return read.reader.openPrompt(inSubagentTail: tail(file, Self.tailRecords).lines)
+        }
+        let open = stamp.modified < started
+            ? nil : read.reader.openPrompt(inSubagentTail: tail(file, Self.tailRecords).lines)
         subagentTails[session] = SubagentTail(url: file, stamp: stamp, open: open)
         return open
     }

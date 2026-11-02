@@ -291,7 +291,8 @@ final class CLIRunner {
             }
         case .answer(let token, let choice, let call):
             derivePrompt(token) { session, prompt in
-                self.answer(prompt, session: session.id, choice: choice, call: call)
+                self.answer(prompt, session: session.id, choice: choice, call: call,
+                            agent: session.openPromptAgent)
             }
         case .planResolve(let token, let approve, let feedback):
             plan(token) { .resolvePlan(id: $0, token: UUID(), call: $1, approve: approve, feedback: feedback) }
@@ -554,10 +555,17 @@ final class CLIRunner {
     /// (`WireSession.openPrompt`) for a dialog no transcript records — codex's native
     /// approvals, gemini's — and those words first when the Mac read the dialog off its screen.
     /// Either way only while `openPromptCall` names that very call.
+    ///
+    /// **A subagent's dialog is read from that subagent's page** (`openPromptAgent`), as the
+    /// phone reads it: claude draws a background subagent's dialog in the parent's TUI but
+    /// writes the `tool_use` to `subagents/agent-<id>.jsonl`, so the parent's page holds no
+    /// open call and this said `no_prompt` over a dialog the Mac was naming ("Skills",
+    /// 2026-11-02).
     private func derivePrompt(_ token: String, then: @escaping (WireSession, OpenPrompt) -> Void) {
         guard let resolved = session(token) else { return }
         let cid = transport.send(.timeline(session: resolved.id, anchor: .latest,
-                                           limit: TimelineLimits.maxLimit))
+                                           limit: TimelineLimits.maxLimit,
+                                           agent: resolved.openPromptAgent))
         replies[cid] = { frame in
             guard case .page(_, let page) = frame else {
                 if case .err(_, let code, let message) = frame { return self.fail(code, message) }
@@ -578,7 +586,8 @@ final class CLIRunner {
         }
     }
 
-    private func answer(_ prompt: OpenPrompt, session: UUID, choice: CLIAnswerChoice, call: String?) {
+    private func answer(_ prompt: OpenPrompt, session: UUID, choice: CLIAnswerChoice, call: String?,
+                        agent: String? = nil) {
         let answer: PromptAnswer
         switch (choice, prompt) {
         case (.allow, .permission): answer = .allow
@@ -606,7 +615,10 @@ final class CLIRunner {
                 picks.map { AnswerSelection(index: $0, label: questions[q].options[$0].label) }
             })
         }
-        send(.answerPrompt(id: session, token: UUID(), call: call ?? prompt.callID, answer: answer))
+        // `agent` names the subagent whose file holds the call; the Mac refuses a subagent's
+        // call answered as the conversation's own.
+        send(.answerPrompt(id: session, token: UUID(), call: call ?? prompt.callID, answer: answer,
+                           agent: agent))
     }
 
     private func plan(_ token: String, _ make: (UUID, String) -> FleetCommand) {

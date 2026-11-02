@@ -18,6 +18,7 @@
 //! that finds nothing is a few queries per repository.
 
 use crate::engine::Engine;
+use crate::pkgstore;
 use crate::store;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -46,6 +47,9 @@ pub struct GcReport {
     pub worktrees_dropped: usize,
     pub trees_dropped: usize,
     pub facts_dropped: usize,
+    /// Parsed package sources dropped from the package cache (`pkgstore`): unread for
+    /// `pkgstore::MAX_IDLE`, or written by another parser version.
+    pub packages_dropped: usize,
     pub pages_vacuumed: u64,
     pub bytes_before: u64,
     pub bytes_after: u64,
@@ -62,12 +66,13 @@ impl GcReport {
 
     pub fn summary(&self) -> String {
         format!(
-            "{} repo(s), {} dropped; {} worktree row(s), {} tree(s), {} fact(s) collected; {} page(s) vacuumed; {} -> {} bytes ({} reclaimed); {} free page(s) left; took {:.2}s{}",
+            "{} repo(s), {} dropped; {} worktree row(s), {} tree(s), {} fact(s) and {} package(s) collected; {} page(s) vacuumed; {} -> {} bytes ({} reclaimed); {} free page(s) left; took {:.2}s{}",
             self.repos,
             self.repos_dropped,
             self.worktrees_dropped,
             self.trees_dropped,
             self.facts_dropped,
+            self.packages_dropped,
             self.pages_vacuumed,
             self.bytes_before,
             self.bytes_after,
@@ -83,7 +88,7 @@ impl GcReport {
             "at": self.at.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map(|d| d.as_secs()),
             "took_seconds": self.took.as_secs_f64(),
             "repos": self.repos, "repos_dropped": self.repos_dropped,
-            "worktrees_dropped": self.worktrees_dropped, "trees_dropped": self.trees_dropped, "facts_dropped": self.facts_dropped,
+            "worktrees_dropped": self.worktrees_dropped, "trees_dropped": self.trees_dropped, "facts_dropped": self.facts_dropped, "packages_dropped": self.packages_dropped,
             "pages_vacuumed": self.pages_vacuumed,
             "bytes_before": self.bytes_before, "bytes_after": self.bytes_after, "bytes_reclaimed": self.reclaimed(),
             "free_pages_after": self.free_pages_after,
@@ -98,7 +103,7 @@ pub fn collect(engine: &Engine, forget: &dyn Fn(&Path)) -> GcReport {
     let started = Instant::now();
     let mut r = GcReport { at: Some(SystemTime::now()), ..Default::default() };
     let dbs = store::list_dbs(engine.store_root());
-    r.bytes_before = dbs.iter().map(|(db, _)| store::db_bytes(db)).sum();
+    r.bytes_before = dbs.iter().map(|(db, _)| store::db_bytes(db)).sum::<u64>() + pkgstore::file_bytes();
     for (db, repo) in &dbs {
         let Some(repo) = repo else { continue }; // unreadable: the writer rebuilds it when next opened
         if !repo.exists() {
@@ -133,8 +138,11 @@ pub fn collect(engine: &Engine, forget: &dyn Fn(&Path)) -> GcReport {
         }
         r.free_pages_after += engine.reader(repo).and_then(|rd| rd.stats()).map(|s| s.free_pages).unwrap_or(0);
     }
+    // Parsed packages belong to no repository, so they are collected by what reads them: an
+    // entry nothing has read for a month, or of another parser version, goes.
+    r.packages_dropped = pkgstore::gc(pkgstore::MAX_IDLE).dropped;
     // Repositories dropped above are gone from disk; measure what is left.
-    r.bytes_after = store::list_dbs(engine.store_root()).iter().map(|(db, _)| store::db_bytes(db)).sum();
+    r.bytes_after = store::list_dbs(engine.store_root()).iter().map(|(db, _)| store::db_bytes(db)).sum::<u64>() + pkgstore::file_bytes();
     r.took = started.elapsed();
     r
 }

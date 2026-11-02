@@ -10047,6 +10047,9 @@ final class SessionStore: ObservableObject {
                now.timeIntervalSince(raised) < Self.dialogRetireGrace { continue }
             pendingDialogs[conversation] = nil
             pendingDialogRaisedAt[conversation] = nil
+            // The watcher persists its attribution across launches; an ended wait must not
+            // come back as a restored dialog on the next one.
+            hookEventWatcher?.forgetDialog(conversation)
         }
     }
 

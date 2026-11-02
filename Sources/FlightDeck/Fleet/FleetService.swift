@@ -83,6 +83,9 @@ final class FleetService: ObservableObject {
     /// so nothing about it is per-connection.
     private let timeline: TimelineService
     private let files: FileReadService
+    /// Receives a phone's `client.lostMessage` reports. A `var` so a test can substitute the
+    /// seams that open a tab and write a file; nothing in the app reassigns it.
+    var lostMessages: LostMessageService
     /// Carries out a phone's answer to a blocked dialog. Held here rather than built per
     /// command for the reason `timeline` is: it holds the store, and there is exactly one of
     /// it — a command carries its own session id, so nothing about it is per-connection.
@@ -200,6 +203,7 @@ final class FleetService: ObservableObject {
         self.socketLog = SocketLog(replicator.log)
         self.timeline = TimelineService(store: store)
         self.files = FileReadService(store: store)
+        self.lostMessages = LostMessageService.live(store: store)
         let prompts = PromptService(store: store)
         self.prompts = prompts
         // Built on the same `PromptService`, deliberately: what the log says is open has to be
@@ -1559,6 +1563,12 @@ final class FleetService: ObservableObject {
             guard store.swarmServiceIfBuilt?.confirmHandoff(session: id) == true else { return .err(cid: cid, code: "no_handoff") }
         case .handoffDecline(let id):
             guard store.swarmServiceIfBuilt?.declineHandoff(session: id) == true else { return .err(cid: cid, code: "no_handoff") }
+        case .reportLostMessage(let token, let report):
+            // Acked unconditionally and logged by the service: the phone's job ends when the
+            // Mac has the report, and whether an agent is dispatched (no Flight Deck project
+            // open, a rate limit) is no business of its own and never a reason to resend.
+            // The service dedupes on `token`, so a resend after a lost ack costs nothing.
+            lostMessages.handle(token: token, report: report)
         case .answerPrompt(let id, let token, let call, let answer, let agent):
             // Every refusal is the service's and the store's to make, for the reason `.prompt`
             // states: they are the only things that know the tab's agent, its status, its
