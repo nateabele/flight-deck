@@ -3869,6 +3869,8 @@ back with Vision. What it could not drive, and what is still open:
   narrows the canvas and cuts off its left wave; zoom-to-fit puts it back. Refit (or keep the
   selection in view) when the viewport shrinks.
 - **The minimap covers the last wave in the plan's Task Graph tab**, where the canvas is short.
+- **Back in review after a send-back, the header's round summary omits Your review and Revise**
+  (it still reads Triage · Draft · Refine · Encode); the strip shows them only while shaping.
 - **The cycle callout can run under the inspector** at the right edge of the canvas.
 - **Pinch frame time is unmeasured** (above); pan at 150 tasks / 314 edges measured 120 fps on the
   UI-test Mac's 120 Hz display, layout 6.4 ms median, 21 ms max.
