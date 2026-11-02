@@ -362,6 +362,18 @@ final class TaskGraphRenderTests: XCTestCase {
         try renderGraph(kitchenSink, state: state, size: NSSize(width: 1100, height: 560), name: "graph-focus")
     }
 
+    /// D6: the cards' origin and drift badges, a released task's real id, and no raw `new:` id.
+    func testGraphCardBadges() throws {
+        var set = kitchenSink
+        if let i = set.nodes.firstIndex(where: { $0.id == "fd-9" }) { set.nodes[i].drift = .drifted(reason: "claimed", suggested: nil) }
+        if let i = set.nodes.firstIndex(where: { $0.id == "fd-3" }) { set.nodes[i].drift = .impossible(reason: "gone") }
+        if let i = set.nodes.firstIndex(where: { $0.id == "new:store" }) { set.nodes[i].releasedID = "fd-123" }
+        var state = TaskViewState(mode: .graph)
+        state.showRelated = true
+        state.showDropped = true
+        try renderGraph(set, state: state, size: NSSize(width: 1100, height: 560), name: "graph-badges")
+    }
+
     func testGraph150Nodes() throws {
         let sample = TaskSet.sample(nodes: 150, edges: 300, seed: 7)
         let set = TaskSet(changeSet: sample.changeSet, graph: sample.graph)
