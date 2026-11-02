@@ -210,7 +210,7 @@ struct RoundConfigEditor: View {
     }
 
     private func pick(_ chip: RoundChipModel) {
-        let next = RoundTimeline.select(currentSelection, chip: chip.key)
+        let next = RoundTimeline.select(currentSelection, chip: chip.key, config: config)
         select(next)
         if next.round != nil { onPickRound?(chip) }
     }

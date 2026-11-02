@@ -279,7 +279,7 @@ struct IntakeDetailView: View {
         .onChange(of: selectedCheckpoint) { _, checkpoint in
             // The plan moved to a round (a card, the board, ⌘[): the inspector's pick follows,
             // so its chip and the card picked here are the same round.
-            if let tape, let pick = RoundTimeline.selection(forPlanCheckpoint: checkpoint, in: tape), pick != roundPick {
+            if let tape, let pick = RoundTimeline.selection(forPlanCheckpoint: checkpoint, in: tape, config: intake.roundConfig), pick != roundPick {
                 roundPick = pick
             }
             guard openRound != nil, let round = checkpoint ?? tape?.head?.id, round != openRound else { return }
