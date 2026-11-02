@@ -240,7 +240,7 @@ struct TaskGraphCanvas: View {
         return Set(zip(path, path.dropFirst()).map { [$0, $1] })
     }
 
-    private static func statusColor(_ status: TaskSet.Status) -> Color {
+    static func statusColor(_ status: TaskSet.Status) -> Color {
         switch status {
         case .ready: .green
         case .blocked: .orange
@@ -250,7 +250,7 @@ struct TaskGraphCanvas: View {
         }
     }
 
-    private static func outlineColor(_ node: TaskSet.Node) -> Color? {
+    static func outlineColor(_ node: TaskSet.Node) -> Color? {
         if let tone = TaskChangeTone.color(node.tone) { return tone }
         switch node.origin {
         case .edit: return TaskChangeTone.changed

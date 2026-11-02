@@ -181,4 +181,49 @@ final class TaskGraphRenderTests: XCTestCase {
                                                   ops: [task("only", "The only task", "Alone.", "Done.")]), graph: nil)
         try renderGraph(single, state: TaskViewState(mode: .graph), size: NSSize(width: 600, height: 360), name: "graph-single")
     }
+
+    // MARK: - Board and outline
+
+    private struct ListHost: View {
+        let set: TaskSet
+        let outline: Bool
+        @State var state: TaskViewState
+        init(set: TaskSet, state: TaskViewState, outline: Bool) {
+            self.set = set
+            self.outline = outline
+            _state = State(initialValue: state)
+        }
+        var body: some View {
+            if outline { TaskOutlineView(set: set, state: $state) } else { TaskBoardView(set: set, state: $state) }
+        }
+    }
+
+    private func renderList(_ set: TaskSet, state: TaskViewState, outline: Bool, size: NSSize, name: String) throws {
+        guard let dir = ProcessInfo.processInfo.environment["FD_PLANNING_RENDER_DIR"] else {
+            throw XCTSkip("set FD_PLANNING_RENDER_DIR to render the planning PNGs")
+        }
+        let out = URL(fileURLWithPath: dir)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        for (appearance, suffix) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
+            try PlanningRender.write(ListHost(set: set, state: state, outline: outline), size: size,
+                                     to: out.appendingPathComponent("\(name)-\(suffix).png"), appearance: appearance)
+        }
+    }
+
+    func testBoardRenders() throws {
+        var state = TaskViewState(mode: .board, selection: ["new:store"], focus: "new:store")
+        state.showDropped = true
+        try renderList(kitchenSink, state: state, outline: false, size: NSSize(width: 1100, height: 520), name: "task-board")
+        let sample = TaskSet.sample(nodes: 150, edges: 300, seed: 7)
+        let big = TaskSet(changeSet: sample.changeSet, graph: sample.graph)
+        try renderList(big, state: TaskViewState(mode: .board), outline: false, size: NSSize(width: 1400, height: 800), name: "task-board-150")
+    }
+
+    func testOutlineRenders() throws {
+        var state = TaskViewState(mode: .outline, selection: ["new:menu"], focus: "new:menu")
+        state.showDropped = true
+        try renderList(kitchenSink, state: state, outline: true, size: NSSize(width: 1100, height: 460), name: "task-outline")
+        state.collapsed = ["new:menu"]
+        try renderList(kitchenSink, state: state, outline: true, size: NSSize(width: 1100, height: 460), name: "task-outline-collapsed")
+    }
 }
