@@ -65,9 +65,10 @@ struct TaskGraphCanvas: View {
             let live = displayCamera(viewport: viewport)
             let dimmed = state.dimmed(set)
             let critical = state.showCriticalPath ? Self.criticalEdges(set) : []
+            let chain = Self.focusChain(set, state: state)
             ZStack(alignment: .bottomTrailing) {
                 Canvas { context, size in
-                    Self.draw(set: set, layout: layout, state: state, dimmed: dimmed, critical: critical,
+                    Self.draw(set: set, layout: layout, state: state, dimmed: dimmed, critical: critical, chain: chain,
                               camera: live, in: &context, size: size)
                 }
                 .contentShape(Rectangle())
@@ -216,7 +217,7 @@ struct TaskGraphCanvas: View {
     }
 
     private static func draw(set: TaskSet, layout: TaskGraphLayout, state: TaskViewState, dimmed: Set<String>,
-                             critical: Set<Set<String>>, camera: DAGCamera, in context: inout GraphicsContext, size: CGSize) {
+                             critical: Set<Set<String>>, chain: Set<String>?, camera: DAGCamera, in context: inout GraphicsContext, size: CGSize) {
         let scale = camera.scale
         let px = 1 / scale   // one screen point, in graph units
         context.concatenate(camera.transform(viewport: size))
@@ -234,22 +235,26 @@ struct TaskGraphCanvas: View {
         for route in layout.routes where route.points.count >= 2 {
             let edge = route.edge
             if edge.kind == .related && !state.showRelated { continue }
-            var path = Path()
-            path.addLines(route.points)
+            let path = smoothPath(route.points)
             if !path.boundingRect.insetBy(dx: -20, dy: -20).intersects(visible) { continue }
             let isCritical = edge.kind == .blocks && !edge.isDropped && critical.contains([edge.from, edge.to])
             var width: CGFloat = edge.kind == .parentChild ? 1 : 1.5
             var color: Color = edge.kind == .blocks ? .primary.opacity(0.55) : .gray.opacity(0.6)
             if isCritical { width = 2.5; color = .accentColor }
             if edge.isDropped { color = color.opacity(0.4) }
-            if !dimmed.isEmpty, dimmed.contains(edge.from) || dimmed.contains(edge.to) { color = color.opacity(0.35) }
+            if !isCritical {
+                // Quiet by default; with a selection only the focus chain's edges stay full.
+                if let chain { if !(chain.contains(edge.from) && chain.contains(edge.to)) { color = color.opacity(0.12) } }
+                else { color = color.opacity(0.35) }
+            }
             var style = StrokeStyle(lineWidth: width * px, lineCap: .round, lineJoin: .round)
             if edge.kind == .related { style.dash = [1 * px, 4 * px]; style.lineWidth = 1.5 * px }
             else if edge.isHeld { style.dash = [6 * px, 4 * px] }
             context.stroke(path, with: .color(color), style: style)
             if edge.kind == .blocks {
                 // The arrow lands on the task depended on, which is where the route starts.
-                context.fill(arrowhead(tip: route.points[0], from: route.points[1], size: 9 * px), with: .color(color))
+                let tip = route.points[0], next = route.points[1]
+                context.fill(arrowhead(tip: tip, from: CGPoint(x: next.x, y: tip.y), size: 9 * px), with: .color(color))
             }
         }
 
@@ -260,6 +265,26 @@ struct TaskGraphCanvas: View {
             drawNode(node, rect: rect, titleOnly: titleOnly, px: px, selected: state.selection.contains(node.id),
                      focused: state.focus == node.id, dimmed: dimmed.contains(node.id), in: &context)
         }
+    }
+
+    /// The focus plus everything it depends on and everything depending on it; nil with nothing selected.
+    static func focusChain(_ set: TaskSet, state: TaskViewState) -> Set<String>? {
+        let roots = state.focus.map { [$0] } ?? Array(state.selection)
+        guard !roots.isEmpty else { return nil }
+        return roots.reduce(into: Set<String>()) { $0.formUnion(set.upstream(of: $1).union(set.downstream(of: $1)).union([$1])) }
+    }
+
+    /// Cubic Béziers with horizontal tangents between consecutive points: lane segments stay
+    /// flat and the turns between lanes are smooth.
+    private static func smoothPath(_ points: [CGPoint]) -> Path {
+        var path = Path()
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        for (p, q) in zip(points, points.dropFirst()) {
+            let mid = (p.x + q.x) / 2
+            path.addCurve(to: q, control1: CGPoint(x: mid, y: p.y), control2: CGPoint(x: mid, y: q.y))
+        }
+        return path
     }
 
     private static func arrowhead(tip: CGPoint, from other: CGPoint, size: CGFloat) -> Path {
