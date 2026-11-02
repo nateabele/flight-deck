@@ -1115,13 +1115,14 @@ final class RoundExecutorTests: XCTestCase {
         let (d, rec) = try paused(try await executor(runner).run(PlannedRound(stage: .revise, round: 1, major: true),
                                                                  inputs(config(), tape: tape)))
         XCTAssertEqual(d.category, .invalidOutput)
-        XCTAssertTrue(d.detail.contains("reviewer"), d.detail)
+        XCTAssertTrue(d.detail.contains("you edited"), d.detail)
+        XCTAssertFalse(d.detail.contains("index") || d.detail.contains("reviewer"), d.detail)
         XCTAssertEqual(runner.calls("polisher").count, 1)
         let correction = try XCTUnwrap(runner.calls("correction").first)
         XCTAssertEqual(runner.calls("correction").count, 1, "one correction turn, then the round fails")
         XCTAssertTrue(correction.arguments.contains("rev-1"), "resumed, not a new session")
         XCTAssertEqual(correction.prompt, RoundPrompts.patchCorrection(
-            problems: ReviseScope(revision: sentBack, base: amended).problems(touchLocked),
+            problems: ReviseScope(revision: sentBack, base: amended).problems(touchLocked).map(\.message),
             changeSetFile: work.appendingPathComponent("changeset.json").path))
         XCTAssertEqual(rec.slots.last?.status, .failed)
         XCTAssertEqual(try Data(contentsOf: review.appendingPathComponent("changeset.json")), before, "the review checkpoint is intact")
@@ -1138,7 +1139,7 @@ final class RoundExecutorTests: XCTestCase {
                                                           inputs(config(), tape: try reviewedTape())))
         let correction = try XCTUnwrap(runner.calls("correction").first)
         XCTAssertEqual(correction.prompt, RoundPrompts.patchCorrection(
-            problems: ReviseScope(revision: sentBack, base: amended).problems(bad)
+            problems: ReviseScope(revision: sentBack, base: amended).problems(bad).map(\.message)
                 + ["index 9 is not in the change set (its ops are numbered 0 to 1)"],
             changeSetFile: work.appendingPathComponent("changeset.json").path))
     }
