@@ -125,7 +125,7 @@ final class ReviseScopeTests: XCTestCase {
         XCTAssertEqual(all.map(\.userMessage), [
             "the planner tried to change \u{201C}First\u{201D}, which you did not send back",
             "the planner tried to change \u{201C}Second\u{201D}, which you edited",
-            "the planner tried to add back the link between \u{201C}c\u{201D} and \u{201C}a\u{201D}, which you dropped",
+            "the planner tried to add back the link between \u{201C}c\u{201D} and \u{201C}First\u{201D}, which you dropped",
             "the planner tried to merge away \u{201C}First\u{201D}, which you did not send back",
         ])
         let changed = s.lockedChanges(in: ChangeSet(graphObservedAt: titled.graphObservedAt, ops: [titled.ops[0]]))
