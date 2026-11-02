@@ -31,8 +31,13 @@ impl GraphData {
     /// while the other languages' packages load: the first Elixir file asks for them, and the
     /// answer is kept per Mix project.
     pub(super) fn preload_elixir_packages(&self) {
-        if let Some(node) = self.files.iter().find(|n| n.alive && n.language == "elixir") {
-            self.resolver.elixir_packages(&node.path);
+        // Every directory's project, not just the first file's: resolution then never loads one
+        // (a load spawns tasks of its own), and two files never load the same one at once.
+        let mut dirs = HashSet::new();
+        for node in self.files.iter().filter(|n| n.alive && n.language == "elixir") {
+            if dirs.insert(node.path.rsplit_once('/').map_or("", |(d, _)| d)) {
+                self.resolver.elixir_packages(&node.path);
+            }
         }
     }
 }

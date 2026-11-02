@@ -326,11 +326,7 @@ impl ViewGraph {
         };
         g.reindex(None);
         rayon::join(|| g.preload_rust_crates(), || rayon::join(|| g.preload_npm_modules(), || g.preload_elixir_packages()));
-        for f in 0..g.files.len() as u32 {
-            if g.files[f as usize].alive {
-                g.res[f as usize] = g.intern(g.resolve_file(f));
-            }
-        }
+        g.resolve_all();
         g.resolved = g.files.iter().filter(|f| f.alive).count();
         g.finalize(near.map(|n| &*n.data), None);
         ViewGraph { label, root, data: Arc::new(g) }
@@ -514,6 +510,32 @@ impl ViewGraph {
 }
 
 impl GraphData {
+    /// Resolves every live file of a first build. `resolve_file` only reads the graph and the
+    /// resolver's memos, so the files resolve in parallel, a chunk at a time; each chunk's results
+    /// are interned in file order, so the blocks, and with them the graph, come out exactly as a
+    /// serial pass leaves them. `FD_INDEX_SERIAL_RESOLVE=1` forces the serial pass.
+    ///
+    /// Nothing here nests rayon work inside a lock or `OnceLock` initialiser a sibling task could
+    /// be waiting on: the only package loads that spawn tasks (an Elixir project's standard
+    /// library and dependencies, a source tree) run outside every lock, and `preload_*` has
+    /// already read the Elixir projects of all the view's directories, so resolving mostly reads.
+    fn resolve_all(&mut self) {
+        use rayon::prelude::*;
+        const CHUNK: usize = 2048;
+        let live: Vec<u32> = (0..self.files.len() as u32).filter(|f| self.files[*f as usize].alive).collect();
+        let serial = std::env::var_os("FD_INDEX_SERIAL_RESOLVE").is_some_and(|v| v != "0");
+        for chunk in live.chunks(CHUNK) {
+            let resolved: Vec<FileRes> = if serial {
+                chunk.iter().map(|f| self.resolve_file(*f)).collect()
+            } else {
+                chunk.par_iter().map(|f| self.resolve_file(*f)).collect()
+            };
+            for (f, r) in chunk.iter().zip(resolved) {
+                self.res[*f as usize] = self.intern(r);
+            }
+        }
+    }
+
     /// `r` as a block: the shared copy when another graph of the repository holds an equal one.
     fn intern(&self, r: FileRes) -> Arc<FileRes> {
         match &self.share {
