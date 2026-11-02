@@ -58,13 +58,26 @@ final class LostMessageDetectorTests: XCTestCase {
         let token = UUID()
         outbox.add(id: token, text: "hello", alreadyShowing: [])
         observe()
-        outbox.fail(token, "Not connected to your Mac, so this wasn't sent.", canRetry: true,
+        outbox.fail(token, "Your Mac didn't confirm it got this.", canRetry: false,
                     origin: .transport)
 
         let reports = observe(context(connected: false))
         XCTAssertEqual(reports.map(\.stage), ["noAck"])
-        XCTAssertEqual(reports.first?.failureReason, "Not connected to your Mac, so this wasn't sent.")
+        XCTAssertEqual(reports.first?.failureReason, "Your Mac didn't confirm it got this.")
         XCTAssertEqual(reports.first?.connection, "lost")
+    }
+
+    /// Never sent for want of a link, and the reader was told so: not a lost message, now or
+    /// after any wait.
+    func testAnOfflineRefusalIsNeverReported() {
+        let token = UUID()
+        outbox.add(id: token, text: "hello", alreadyShowing: [])
+        observe()
+        outbox.fail(token, "Not connected to your Mac, so this wasn't sent.", canRetry: true,
+                    origin: .offline)
+        XCTAssertTrue(observe(context(connected: false)).isEmpty)
+        clock.advance(3_600)
+        XCTAssertTrue(observe().isEmpty)
     }
 
     func testAnAckedSendIsNeverReportedAsNoAck() {
@@ -215,7 +228,7 @@ final class LostMessageDetectorTests: XCTestCase {
         let token = UUID()
         outbox.add(id: token, text: "hello", alreadyShowing: [])
         observe()
-        outbox.fail(token, "Not connected", canRetry: true, origin: .transport)
+        outbox.fail(token, "The link dropped", canRetry: true, origin: .transport)
         XCTAssertEqual(observe().map(\.stage), ["noAck"])
 
         outbox.retry(token)

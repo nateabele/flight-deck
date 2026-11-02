@@ -839,6 +839,13 @@ final class SessionTimelineModel {
             self.outbox.fail(token, Self.noConfirmation, origin: .transport)
         }
 
+        // `.disconnected` means two things, and only one is a lost message. Answered before
+        // `sendPrompt` returns, it is `FleetConnector` refusing to send without a link: the frame
+        // never left, the reader is told "wasn't sent", nothing was lost (`.offline`). Answered
+        // later, the link died with the frame in flight, and the Mac may or may not have it
+        // (`.transport`, which `LostMessageDetector` reports).
+        var returned = false
+        defer { returned = true }
         fleet.sendPrompt(.prompt(id: sessionID, token: token, text: text)) {
             [weak self] result in
             // The deadline is claimed here, exactly as `claim(_:)` claims a fetch's: whichever
@@ -857,7 +864,8 @@ final class SessionTimelineModel {
                 self.loadNewer()
             case .failure(let error):
                 // A refusal is the Mac's own answer; anything else means no answer came.
-                let origin: PromptOutboxEntry.FailureOrigin = if case .server = error { .mac } else { .transport }
+                let origin: PromptOutboxEntry.FailureOrigin =
+                    if case .server = error { .mac } else if error == .disconnected && !returned { .offline } else { .transport }
                 self.outbox.fail(token, Self.promptMessage(for: error), canRetry: error == .disconnected,
                                  origin: origin)
             }

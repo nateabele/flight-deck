@@ -35,8 +35,14 @@ public struct PromptOutboxEntry: Identifiable, Equatable, Sendable {
     public var failureOrigin: FailureOrigin = .mac
 
     public enum FailureOrigin: Equatable, Sendable {
-        /// The phone never got an answer: no socket, or the ack deadline passed.
+        /// The phone sent it over a live link and never got an answer: the ack deadline passed,
+        /// or the link died with the frame in flight.
         case transport
+        /// The phone never sent it: there was no link to send on (`.disconnected`). The reader is
+        /// told "wasn't sent" and can retry, so nothing was lost. Kept apart from `transport` so
+        /// `LostMessageDetector` does not report, and the Mac does not open a fix agent for,
+        /// every message typed while the phone was offline.
+        case offline
         /// The Mac answered `err`, or told the phone it dropped the prompt (`promptExpired`).
         case mac
     }

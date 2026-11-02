@@ -16,7 +16,11 @@ private final class StubFleet: TimelinePaging, PromptSending, PromptAnswering, P
     func sendPrompt(
         _ command: FleetCommand,
         then completion: @escaping (Result<Void, FleetRequestError>) -> Void
-    ) { pendingAcks.append(completion) }
+    ) {
+        // `FleetConnector` answers `.disconnected` before returning when there is no link.
+        if let now = answerSynchronously { completion(now) } else { pendingAcks.append(completion) }
+    }
+    var answerSynchronously: Result<Void, FleetRequestError>?
     func answerPrompt(
         _ command: FleetCommand,
         then completion: @escaping (Result<Void, FleetRequestError>) -> Void
@@ -54,6 +58,7 @@ final class SessionTimelineLostMessageTests: XCTestCase {
         model.cancelOutstandingWork()
     }
 
+    /// The link died with the frame in flight: the Mac may have it or not, so it is lost.
     func testASendThatFailsAtTheTransportIsReportedAsNoAck() {
         model.send("hello there")
         fleet.answer(.failure(.disconnected))
@@ -61,6 +66,18 @@ final class SessionTimelineLostMessageTests: XCTestCase {
         XCTAssertEqual(reports.first?.session, session)
         XCTAssertEqual(reports.first?.textPreview, "hello there")
         XCTAssertEqual(reports.first?.appBuild, "9 (9)")
+    }
+
+    /// Typed while the phone had no link: the frame never left, the reader is told "wasn't
+    /// sent" with a retry, and nothing was lost. Reporting it would open a fix agent on the Mac
+    /// for every message sent from a lift.
+    func testASendRefusedForWantOfALinkIsNotReported() {
+        fleet.answerSynchronously = .failure(.disconnected)
+        model.send("hello there")
+        XCTAssertTrue(reports.isEmpty)
+        clock.advance(3_600)
+        model.observeLostMessages()
+        XCTAssertTrue(reports.isEmpty)
     }
 
     func testARefusalFromTheMacIsReportedAsFailed() {

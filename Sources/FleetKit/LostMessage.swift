@@ -128,7 +128,8 @@ public struct LostMessageReport: Codable, Equatable, Sendable {
 /// How far a message got before it stopped. The raw values are what `LostMessageReport.stage`
 /// carries.
 public enum LostMessageStage: String, Sendable, CaseIterable {
-    /// Never acked: still `.sending` after the allowance, or the send failed at the transport.
+    /// Never acked: still `.sending` after the allowance, or the link died with the frame in
+    /// flight. A send refused for want of a link (`.offline`) never left and is not reported.
     case noAck
     /// Acked but never typed into the agent (no `promptTyped`).
     case neverDelivered
@@ -259,7 +260,12 @@ public struct LostMessageDetector: Sendable {
         case .sending:
             return now.timeIntervalSince(track.sentAt) >= thresholds.noAck ? .noAck : nil
         case .failed:
-            return entry.failureOrigin == .transport ? .noAck : .failed
+            switch entry.failureOrigin {
+            case .transport: return .noAck
+            case .mac: return .failed
+            // Never sent, and the reader was told so: not a lost message.
+            case .offline: return nil
+            }
         case .accepted:
             guard let live else { return nil }
             if let quiet = track.quietSince,

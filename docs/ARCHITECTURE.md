@@ -1991,8 +1991,10 @@ a card with one button per option, and `FleetCommand.answerPrompt` sends the cho
 
 **A message that disappears is reported, and the report can start an agent.** The outbox knows
 when a send stalls; `LostMessageDetector` (FleetKit, pure, injectable clock) turns that into
-reports, one per entry per stage. `noAck`: still `.sending` after 30 s, or the send failed at
-the transport. `neverDelivered`: acked, but no `promptTyped` after the session has been idle or
+reports, one per entry per stage. `noAck`: still `.sending` after 30 s, or the link died with
+the frame in flight. A send `FleetConnector` refused for want of a link (`.disconnected` before
+`sendPrompt` returns, origin `.offline`) is not reported: it never left, and the reader is told
+"wasn't sent" with a retry. `neverDelivered`: acked, but no `promptTyped` after the session has been idle or
 waiting for 60 s unbroken (the Mac legitimately holds a prompt through a busy turn, so busy time
 proves nothing) or after 15 min in any state. `neverApplied`: typed, but `reconcile` has not
 retired it 90 s later. `failed`: the Mac itself refused (`err`, `promptExpired`). Time with no
