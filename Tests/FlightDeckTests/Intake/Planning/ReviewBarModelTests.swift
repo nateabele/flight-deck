@@ -203,4 +203,16 @@ final class ReviewBarModelTests: XCTestCase {
         XCTAssertEqual(ReviewBarModel.sendBackHelp(selected: 1), "Send the selected task back to planning with a note")
         XCTAssertEqual(ReviewBarModel.sendBackHelp(selected: 3), "Send the 3 selected tasks back to planning with a note")
     }
+
+    /// C3: a read taken before the latest edit (a restore, a deleted edge) is not the review of
+    /// the plan on screen: Release waits for the read of the current patch.
+    func testAReadOfAnEarlierPatchIsNotCurrent() {
+        var intake = Intake(projectPath: "/p", intent: "Plan the thing")
+        let read = ReleaseReview(intake: intake, drift: [:], summary: "", canRelease: true)
+        XCTAssertNotNil(ReviewBarModel.current(read, for: intake))
+        intake.droppedOps = [1]
+        XCTAssertNil(ReviewBarModel.current(read, for: intake), "the read predates the drop")
+        XCTAssertNotNil(ReviewBarModel.current(ReleaseReview(intake: intake, drift: [:], summary: "", canRelease: true), for: intake))
+        XCTAssertNil(ReviewBarModel.current(nil, for: intake))
+    }
 }

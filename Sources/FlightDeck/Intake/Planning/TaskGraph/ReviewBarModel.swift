@@ -36,6 +36,13 @@ struct ReviewBarModel {
         self.exportRefusal = exportRefusal
     }
 
+    /// The read, when it is of the plan on screen: drift is computed over the amended set, so a
+    /// read taken before the latest edit (a restore of a drifted task, a deleted edge) can call a
+    /// drifted task free. Nil until the read of the current patch lands.
+    static func current(_ review: ReleaseReview?, for intake: Intake) -> ReleaseReview? {
+        review.flatMap { $0.intake.reviewPatch == intake.reviewPatch ? $0 : nil }
+    }
+
     /// `drift` as the array `ReleaseSummary` reads, parallel to `count` ops.
     static func parallel(_ drift: [Int: OpDrift], count: Int) -> [OpDrift] { (0..<count).map { drift[$0] ?? .holds } }
 

@@ -233,6 +233,9 @@ struct IntakeDetailView: View {
                 TaskEditActions.forgetUndo(intake.id, in: undoManager)
             }
         }
+        // Leaving the intake (another one, another project; the pane is keyed on the id) takes
+        // its steps too: ⌘Z elsewhere must not restore a drop here, unseen.
+        .onDisappear { TaskEditActions.forgetUndo(intake.id, in: undoManager) }
         .inspector(isPresented: inspectorPresented) {
             inspector
                 .inspectorColumnWidth(min: 300, ideal: 440, max: 640)
@@ -1226,7 +1229,7 @@ struct IntakeDetailView: View {
                           // Only the review's own tasks (the takeover's task views say so); the plan
                           // area's task views show a round's, read-only.
                           editing: taskFocus.editable ? editActions : nil,
-                          onFieldFocus: { [taskFocus] in taskFocus.fieldFocus($0, $1) },
+                          onFieldFocus: { [taskFocus] in taskFocus.fieldFocus($0, $1 != nil, commit: $1) },
                           onSelect: { [taskFocus] in taskFocus.focus = $0 },
                           // The review bar's sheet takes it from here; a single task has no rounds to go back to.
                           onSendBack: taskFocus.editable && DetailLayout.showsPlanToggle(preset: intake.chosenPreset)
