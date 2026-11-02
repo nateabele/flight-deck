@@ -529,6 +529,9 @@ final class IntakeService: ObservableObject {
     /// keeping until the plan moves on, and relaunching is such a move).
     private var planScrollMemories: [UUID: PlanScrollMemory] = [:]
     private var composerScrollMemories: [String: PlanScrollMemory] = [:]
+    /// Each intake's Graph | Board | Outline choice, for the session: view state, never written to
+    /// disk and not `@Published` (a click on the control redraws the tasks, not the window).
+    private var taskViewModes: [UUID: TaskViewMode] = [:]
     /// How long a pending start may stay silent before it reads as queued rather than starting.
     static let queuedAfter: TimeInterval = 15
     /// Each seat file's mtime at its last read, per intake, keyed by path — the same stat-first
@@ -984,6 +987,7 @@ final class IntakeService: ObservableObject {
         archived.remove(id)
         pending[id] = nil
         inspectorModeStore.forget(id)
+        taskViewModes[id] = nil
         flapPolicies[id] = nil
         flapSeeded.remove(id)
         return true
@@ -1772,6 +1776,12 @@ final class IntakeService: ObservableObject {
         return memory
     }
 
+    /// The task view last chosen for intake `id`; nil before the human chose one, which
+    /// `TaskViewState.defaultMode(for:)` turns into the state's default.
+    func taskViewMode(_ id: UUID) -> TaskViewMode? { taskViewModes[id] }
+
+    func setTaskViewMode(_ mode: TaskViewMode, for id: UUID) { taskViewModes[id] = mode }
+
     /// `project`'s expanded composer's reading position and caret, as `planScroll`.
     func composerScroll(forProject project: String) -> PlanScrollMemory {
         let key = Self.projectKey(project)
@@ -2193,6 +2203,7 @@ final class IntakeService: ObservableObject {
         save(i)
         // A discarded plan is never shown again, so its remembered mode would only grow the key.
         inspectorModeStore.forget(id)
+        taskViewModes[id] = nil
         flapPolicies[id] = nil
         flapSeeded.remove(id)
         return true

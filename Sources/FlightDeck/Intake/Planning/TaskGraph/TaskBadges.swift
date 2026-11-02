@@ -77,3 +77,19 @@ extension View {
         modifier(TaskItemBackground(node: node, selected: selected, focused: focused))
     }
 }
+
+/// A small capsule: a status, a change, an origin.
+struct TaskBadge: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1.5)
+            .background(color.opacity(0.14), in: Capsule())
+            .fixedSize()
+    }
+}

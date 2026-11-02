@@ -27,7 +27,7 @@ final class TaskSetTests: XCTestCase {
          .addEdge(from: .new("store"), to: .existing("fd-12"), kind: .blocks)]
     }
 
-    // MARK: - Ported from TaskGraphModelTests
+    // MARK: - Ported from the old card list model tests
 
     func testReadsEveryTaskInFullWithItsDependenciesBothWays() throws {
         let tasks = TaskSet(changeSet: set([

@@ -11,14 +11,6 @@ enum TaskChangeTone {
     /// A task a Revise round changed.
     static let revised = Color.purple
 
-    static func color(_ kind: TaskGraphDiff.Kind) -> Color {
-        switch kind {
-        case .added: added
-        case .removed: removed
-        case .changed: changed
-        }
-    }
-
     static func color(_ tone: TaskSet.Tone) -> Color? {
         switch tone {
         case .none: nil
@@ -26,14 +18,6 @@ enum TaskChangeTone {
         case .removed: removed
         case .changed: changed
         case .revised: revised
-        }
-    }
-
-    static func word(_ kind: TaskGraphDiff.Kind) -> String {
-        switch kind {
-        case .added: "Added"
-        case .removed: "Removed"
-        case .changed: "Changed"
         }
     }
 }

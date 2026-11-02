@@ -57,14 +57,16 @@ final class TaskGraphRenderTests: XCTestCase {
         }
         let out = URL(fileURLWithPath: dir)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        let old = TaskGraphModel(changeSet: before, graph: graph), new = TaskGraphModel(changeSet: after, graph: graph)
+        let old = TaskSet(changeSet: before, graph: graph), new = TaskSet(changeSet: after, graph: graph)
+        let diff = TaskSetDiff(from: old, to: new)
         for (appearance, suffix) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
-            try PlanningRender.write(ScrollView { TaskGraphView(model: new) }.background(Color(nsColor: .windowBackgroundColor)),
-                                     size: NSSize(width: 720, height: 1300),
+            try PlanningRender.write(TaskViews(set: new, mode: .graph, focus: TaskFocusModel()).background(Color(nsColor: .windowBackgroundColor)),
+                                     size: NSSize(width: 1000, height: 620),
                                      to: out.appendingPathComponent("task-graph-\(suffix).png"), appearance: appearance)
-            try PlanningRender.write(ScrollView { TaskChangesView(diff: TaskGraphDiff(old: old, new: new)) }
+            try PlanningRender.write(TaskViews(set: diff.overlay(new), diff: diff, previous: old, mode: .outline, modes: [.graph, .outline],
+                                      focus: TaskFocusModel())
                                         .background(Color(nsColor: .windowBackgroundColor)),
-                                     size: NSSize(width: 720, height: 1100),
+                                     size: NSSize(width: 900, height: 700),
                                      to: out.appendingPathComponent("task-changes-\(suffix).png"), appearance: appearance)
         }
     }

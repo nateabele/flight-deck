@@ -94,6 +94,10 @@ struct IntakeDetailView: View {
     /// `@State`, not `@StateObject`: this body must not re-render on every draft keystroke or
     /// scroll beat — only the views that draw notes observe it.
     @State private var notes = PlanNotesController()
+    /// The task shown in the plan area's task views and the inspector's Task mode. `@State` for
+    /// the same reason as `notes`: only the inspector and the task views observe it, so a click
+    /// on a task never re-renders this body.
+    @State private var taskFocus = TaskFocusModel()
     /// The plan section being read, for the pinned board's breadcrumb (`PlanReadingPosition`).
     @State private var reading = PlanReadingPosition()
     /// Whether the control bar and board have scrolled above the document's top edge and are
@@ -243,6 +247,8 @@ struct IntakeDetailView: View {
         // here, in the open, by the click — the segmented control moves with it — where focus
         // used to swap the column's content with nothing on screen saying so.
         .onChange(of: selectedSeat) { _, seat in if seat != nil { showInspector(.rounds) } }
+        // Likewise a task chosen in any task view: the inspector shows it.
+        .onReceive(taskFocus.$focus.removeDuplicates()) { id in if id != nil { showInspector(.task) } }
         // View ▸ Inspector's target, in a registry the AppKit menu reads on demand — never a
         // focused value, whose every change rebuilt the menu bar (`PaneMenuRegistry`).
         .background(PaneMenuAnchor(registry: PaneMenus.inspector, value: inspectorModeActions))
@@ -562,6 +568,7 @@ struct IntakeDetailView: View {
     /// A different intake starts with a clean slate of notes, sending to itself.
     private func bindNotes() {
         dwell = DwellBank()
+        taskFocus.clear()
         notes.reset()
         notes.send = { [service, id = intake.id] in service.send(id, $0) }
         notes.threads = service.threadBinding(for: intake.id)
@@ -601,6 +608,7 @@ struct IntakeDetailView: View {
                             focus: final ? nil : planFocus, churn: final ? nil : churnLane(),
                             noteShown: service.editNoteShown.contains(intake.id), notes: final ? nil : notes,
                             acceptedStamp: final ? nil : service.threadEditStamp(intake.id),
+                            taskFocus: taskFocus, defaultTaskView: TaskViewState.defaultMode(for: intake.state),
                             onOpenNotes: { showInspector(.notes) })
             .equatable()
             .environment(\.pageObscuredTop, pinnedHeight)
@@ -932,7 +940,7 @@ struct IntakeDetailView: View {
     }
 
     private var inspectorMode: DetailLayout.InspectorMode {
-        DetailLayout.inspectorMode(stored: service.inspectorMode(intake.id), preset: inspectorPreset)
+        DetailLayout.inspectorMode(stored: service.inspectorMode(intake.id), preset: inspectorPreset, hasTasks: taskFocus.hasTasks)
     }
 
     /// Switches the mode — the header's control, ⌥⌘1/⌥⌘2 and the View menu all come here.
@@ -979,8 +987,9 @@ struct IntakeDetailView: View {
     private var inspectorModeActions: InspectorModeActions {
         let preset = inspectorPreset
         return InspectorModeActions(intakeID: intake.id, modes: DetailLayout.inspectorModes(preset: preset),
-                                    mode: { [service, id = intake.id] in
-                                        DetailLayout.inspectorMode(stored: service.inspectorMode(id), preset: preset)
+                                    hasTasks: { [taskFocus] in taskFocus.hasTasks },
+                                    mode: { [service, taskFocus, id = intake.id] in
+                                        DetailLayout.inspectorMode(stored: service.inspectorMode(id), preset: preset, hasTasks: taskFocus.hasTasks)
                                     },
                                     select: { [service, $showsInspector, id = intake.id] mode in
                                         service.setInspectorMode(mode, for: id)
@@ -991,7 +1000,7 @@ struct IntakeDetailView: View {
     /// The column, redrawn on its own when the mode changes (`InspectorModeReader`): the pane
     /// around it doesn't observe the mode, so a Notes/Rounds switch redraws this alone.
     private var inspector: some View {
-        InspectorModeReader(store: service.inspectorModeStore) { inspectorContent }
+        InspectorModeReader(store: service.inspectorModeStore, tasks: taskFocus) { inspectorContent }
     }
 
     /// The mode control over the column, then the mode's content. The rail fills the column edge
@@ -1005,9 +1014,10 @@ struct IntakeDetailView: View {
         // mode goes back to the editor, the thing there is to change.
         let content = DetailLayout.inspector(for: intake.state, preset: preset, mode: mode,
                                              seatSelected: selectedSeat != nil && tape?.roundInProgress != nil,
-                                             hasRoundConfig: intake.roundConfig != nil)
+                                             hasRoundConfig: intake.roundConfig != nil, hasTasks: taskFocus.hasTasks)
         return VStack(spacing: 0) {
-            InspectorModeHeader(modes: DetailLayout.inspectorModes(preset: preset), mode: mode, select: selectInspectorMode)
+            InspectorModeHeader(modes: DetailLayout.inspectorModes(preset: preset, hasTasks: taskFocus.hasTasks), mode: mode,
+                                select: selectInspectorMode)
             Divider()
             if content == .notesRail {
                 notesRailSlot
@@ -1026,8 +1036,7 @@ struct IntakeDetailView: View {
                             case .roundsRecord: roundsRecord
                             case .seat: seatInspector
                             case .notesRail: EmptyView()
-                            // Wired to the task selection with the Tasks tab; offered only when `hasTasks`.
-                            case .task: Text(TaskInspector.placeholder).font(.callout).foregroundStyle(.secondary)
+                            case .task: taskInspector
                             case .empty(let placeholder):
                                 InspectorPlaceholder(title: placeholder.title, message: placeholder.message)
                             }
@@ -1052,6 +1061,16 @@ struct IntakeDetailView: View {
             }
         }
         .accessibilityIdentifier("intake-inspector")
+    }
+
+    /// The task in focus in the plan area's task views, in full; a link in it moves the focus.
+    @ViewBuilder
+    private var taskInspector: some View {
+        if let set = taskFocus.tasks {
+            TaskInspector(set: set, id: taskFocus.focus,
+                          diff: taskFocus.focus.flatMap { id in taskFocus.diff?.entries.first { $0.id == id } },
+                          previous: taskFocus.previous, onSelect: { [taskFocus] in taskFocus.focus = $0 })
+        }
     }
 
     @ViewBuilder
@@ -1489,12 +1508,16 @@ private struct DocumentPlan: View, Equatable {
     let notes: PlanNotesController?
     /// `IntakeService.threadEditStamp`: an accept queued changes the plan with the tape unchanged.
     let acceptedStamp: Int?
+    let taskFocus: TaskFocusModel
+    /// The task view an intake with no remembered choice opens in (`TaskViewState.defaultMode`).
+    let defaultTaskView: TaskViewMode
     let onOpenNotes: () -> Void
 
     static func == (a: Self, b: Self) -> Bool {
         a.intakeID == b.intakeID && a.projectPath == b.projectPath && a.title == b.title && a.tape == b.tape && a.final == b.final
             && a.selection == b.selection && a.focus == b.focus && a.churn?.cycle == b.churn?.cycle
             && a.noteShown == b.noteShown && a.notes === b.notes && a.acceptedStamp == b.acceptedStamp
+            && a.taskFocus === b.taskFocus && a.defaultTaskView == b.defaultTaskView
     }
 
     var body: some View {
@@ -1522,7 +1545,10 @@ private struct DocumentPlan: View, Equatable {
                                          queuedPlan: final ? nil : { [service, intakeID] in service.queuedPlan(intakeID, checkpoint: $0) },
                                          acceptedStamp: acceptedStamp,
                                          typingWon: { [service, intakeID] in service.typingWon(intakeID, checkpoint: $0, plan: $1) },
-                                         visuals: service.visualReader(intakeID)))
+                                         visuals: service.visualReader(intakeID),
+                                         tasks: taskFocus,
+                                         taskViewMode: { [service, intakeID, defaultTaskView] in service.taskViewMode(intakeID) ?? defaultTaskView },
+                                         onTaskViewMode: { [service, intakeID] in service.setTaskViewMode($0, for: intakeID) }))
                 .churnLane(churn)
                 .focus(focus)
                 .readOnly(final)
@@ -1641,6 +1667,7 @@ private struct WheelToDocument: NSViewRepresentable {
 /// the detail pane, `ProjectView` or `RootView` around it (`InspectorModeStore`).
 private struct InspectorModeReader<Content: View>: View {
     @ObservedObject var store: InspectorModeStore
+    @ObservedObject var tasks: TaskFocusModel
     @ViewBuilder let content: () -> Content
 
     var body: some View { content() }

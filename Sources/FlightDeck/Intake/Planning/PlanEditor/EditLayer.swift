@@ -935,6 +935,13 @@ struct PlanEditHooks {
     /// The intake's visuals on disk (`IntakeService.visualReader`), for the blocks that draw them;
     /// nil when it has none, and a block then shows its quiet "missing visual" placeholder.
     var visuals: (any VisualStoreReading)?
+    /// The task views' channel to the inspector (`TaskFocusModel`), the pane's own; nil keeps the
+    /// selection in the tab (renders, tests).
+    var tasks: TaskFocusModel?
+    /// The Graph | Board | Outline view the intake last had (`IntakeService.taskViewMode`), else
+    /// its state's default; and the report of a new choice.
+    var taskViewMode: () -> TaskViewMode = { .graph }
+    var onTaskViewMode: (TaskViewMode) -> Void = { _ in }
 }
 
 /// `PlanLayers.userDiff`'s hunks, found without splitting and hashing the whole plan on every

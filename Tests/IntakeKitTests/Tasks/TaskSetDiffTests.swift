@@ -30,7 +30,7 @@ final class TaskSetDiffTests: XCTestCase {
              .addEdge(from: .new("edit"), to: .new("fresh"), kind: .blocks)])
     }
 
-    // MARK: - Ported from TaskGraphModelTests
+    // MARK: - Ported from the old card list model tests
 
     func testAddedRemovedAndChangedTasksWithWhatChanged() {
         let diff = TaskSetDiff(from: oldSet, to: newSet)

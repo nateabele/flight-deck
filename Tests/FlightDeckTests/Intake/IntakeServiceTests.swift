@@ -1090,4 +1090,18 @@ extension IntakeServiceTests {
         let prompt = headless.commands.first?.arguments.last ?? ""
         XCTAssertTrue(prompt.contains("- `implement-simple` — "), "a project with no kinds.json is offered the seed set")
     }
+
+    /// The Graph | Board | Outline choice is remembered per intake, and nil before one is made
+    /// (so `TaskViewState.defaultMode(for:)` decides).
+    func testTaskViewModeRemembered() {
+        let svc = IntakeService(store: IntakeStore(root: root), headless: FakeHeadlessRunner([]), processRunner: MutableRunner([:]),
+                                triageSettings: TriageSettings(agent: .codex, model: "m1", effort: "high"),
+                                availableModels: .defaults, inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
+        let a = UUID(), b = UUID()
+        XCTAssertNil(svc.taskViewMode(a))
+        svc.setTaskViewMode(.outline, for: a)
+        svc.setTaskViewMode(.board, for: b)
+        XCTAssertEqual(svc.taskViewMode(a), .outline)
+        XCTAssertEqual(svc.taskViewMode(b), .board)
+    }
 }

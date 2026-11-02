@@ -80,7 +80,7 @@ struct RoundCard: Identifiable, Equatable {
 /// diff base is) is pinned by `ShapingModelTests` rather than discovered by clicking.
 struct ShapingModel {
     /// The plan area's tabs. The task tabs draw a checkpoint's change set as tasks
-    /// (`TaskGraphModel`, `TaskGraphDiff`), not as text.
+    /// (`TaskSet`, `TaskSetDiff`), not as text.
     enum ViewerMode: Hashable, CaseIterable { case plan, diff, taskGraph, taskChanges }
 
     let intake: Intake
@@ -346,7 +346,7 @@ struct ShapingModel {
         // The diff is drawn by the plan editor over this same plan (`roundDiff`), never as text.
         case .plan, .diff:
             return planText(checkpoint: checkpoint, in: tape, loadFile: loadFile) ?? "No plan at this checkpoint."
-        // Drawn as task cards (`TaskGraphView`, `TaskChangesView`), never as text.
+        // Drawn as the task views (`TaskViews`), never as text.
         case .taskGraph, .taskChanges:
             return ""
         }

@@ -1,0 +1,187 @@
+import Combine
+import IntakeKit
+import SwiftUI
+
+/// What the task views tell the inspector, and the inspector tells them: the tasks on screen and
+/// the one in focus. Owned by the intake's detail pane and handed down through `PlanEditHooks`.
+/// An `ObservableObject` of its own, not state in the pane, so a click on a task redraws the
+/// inspector's Task mode and not the pane around it (as `InspectorModeStore`).
+final class TaskFocusModel: ObservableObject {
+    /// The tasks being shown; nil while no task view is on screen.
+    @Published private(set) var tasks: TaskSet?
+    /// Task Changes only: what the round changed, and the set it is against.
+    @Published private(set) var diff: TaskSetDiff?
+    @Published private(set) var previous: TaskSet?
+    @Published var focus: String?
+
+    var hasTasks: Bool { tasks.map { !$0.nodes.isEmpty } ?? false }
+
+    func show(_ set: TaskSet, diff: TaskSetDiff? = nil, previous: TaskSet? = nil) {
+        if tasks != set { tasks = set }
+        self.diff = diff
+        self.previous = previous
+    }
+
+    /// No task view is on screen any more: nothing for the inspector to show.
+    func clear() {
+        tasks = nil; diff = nil; previous = nil; focus = nil
+    }
+}
+
+/// The task views' host: the Graph | Board | Outline control, search, filters and zoom-to-fit
+/// over whichever view is showing. Selecting a task puts it in `focus.focus`, where the
+/// inspector reads it; ⌘1, ⌘2 and ⌘3 switch view and ⌘F searches.
+struct TaskViews: View {
+    let set: TaskSet
+    /// Task Changes: what the round changed, so the inspector can say how.
+    var diff: TaskSetDiff?
+    var previous: TaskSet?
+    /// The views on offer: Task Changes has no Board.
+    var modes: [TaskViewMode] = TaskViewMode.allCases
+    @ObservedObject var focus: TaskFocusModel
+    var onModeChange: (TaskViewMode) -> Void = { _ in }
+
+    @State private var state: TaskViewState
+    @State private var layout: TaskGraphLayout
+    @State private var fitRequest = 0
+    @FocusState private var searching: Bool
+
+    init(set: TaskSet, diff: TaskSetDiff? = nil, previous: TaskSet? = nil, mode: TaskViewMode,
+         modes: [TaskViewMode] = TaskViewMode.allCases, focus: TaskFocusModel = TaskFocusModel(),
+         onModeChange: @escaping (TaskViewMode) -> Void = { _ in }) {
+        self.set = set
+        self.diff = diff
+        self.previous = previous
+        self.modes = modes
+        self.focus = focus
+        self.onModeChange = onModeChange
+        let start = modes.contains(mode) ? mode : (modes.first ?? .graph)
+        _state = State(initialValue: TaskViewState(mode: start))
+        _layout = State(initialValue: TaskGraphLayout.make(set))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            toolbar
+            Divider()
+            Group {
+                switch state.mode {
+                case .graph: TaskGraphCanvas(set: set, layout: layout, state: $state, fitRequest: fitRequest)
+                case .board: TaskBoardView(set: set, state: $state)
+                case .outline: TaskOutlineView(set: set, state: $state)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .focusable()
+            .onKeyPress(.upArrow) { move(.up) }
+            .onKeyPress(.downArrow) { move(.down) }
+            .onKeyPress(.leftArrow) { move(.left) }
+            .onKeyPress(.rightArrow) { move(.right) }
+            .onKeyPress(.escape) { state.escape(); return .handled }
+        }
+        .background { shortcuts }
+        .onAppear { publish() }
+        .onDisappear { focus.clear() }
+        .onChange(of: set) { _, _ in publish() }
+        .onChange(of: state.focus) { _, id in if focus.focus != id { focus.focus = id } }
+        // The inspector's link buttons select a task too.
+        .onChange(of: focus.focus) { _, id in if state.focus != id, let id { state.select(id, extend: false) } }
+        .onChange(of: state.mode) { _, mode in onModeChange(mode) }
+        .onChange(of: LayoutKey(set: set, showRelated: state.showRelated, showDropped: state.showDropped)) { _, key in
+            layout = TaskGraphLayout.make(key.set, showRelated: key.showRelated, showDropped: key.showDropped)
+        }
+        .accessibilityIdentifier("task-views")
+    }
+
+    /// What the layout is drawn from; it moves with the set and the two filters.
+    private struct LayoutKey: Equatable {
+        var set: TaskSet
+        var showRelated: Bool
+        var showDropped: Bool
+    }
+
+    private func publish() {
+        focus.show(set, diff: diff, previous: previous)
+        if focus.focus == nil { focus.focus = state.focus } else if state.focus != focus.focus, let id = focus.focus, set.node(id) != nil {
+            state.select(id, extend: false)
+        }
+    }
+
+    private func move(_ direction: MoveDirection) -> KeyPress.Result {
+        state.move(direction, in: set, layout: state.mode == .graph ? layout : nil)
+        return .handled
+    }
+
+    // MARK: - Toolbar
+
+    private var toolbar: some View {
+        HStack(spacing: 10) {
+            if modes.count > 1 {
+                Picker("View", selection: $state.mode) {
+                    ForEach(modes, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityIdentifier("task-view-mode")
+            }
+            HStack(spacing: 4) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search tasks", text: $state.search)
+                    .textFieldStyle(.plain)
+                    .focused($searching)
+                    .onExitCommand { state.escape(); searching = false }
+                    .accessibilityIdentifier("task-search")
+                if !state.search.isEmpty {
+                    Button { state.search = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 7)
+            .frame(width: 200, height: 22)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+            Menu {
+                if state.mode == .graph {
+                    Toggle("Critical path", isOn: $state.showCriticalPath)
+                    Toggle("Show related", isOn: $state.showRelated)
+                }
+                Toggle("Show dropped", isOn: $state.showDropped)
+            } label: {
+                Label("Filter", systemImage: "line.3.horizontal.decrease.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .accessibilityIdentifier("task-filter")
+            if state.mode == .graph {
+                Button { fitRequest += 1 } label: { Label("Zoom to fit", systemImage: "arrow.up.left.and.down.right.magnifyingglass") }
+                    .buttonStyle(.borderless)
+                    .labelStyle(.iconOnly)
+                    .help("Zoom to fit")
+                    .accessibilityIdentifier("task-zoom-to-fit")
+            }
+            Spacer(minLength: 0)
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+    }
+
+    /// ⌘1, ⌘2, ⌘3 and ⌘F, as buttons nothing sees.
+    private var shortcuts: some View {
+        ZStack {
+            ForEach(Array(TaskViewMode.allCases.enumerated()), id: \.element) { index, mode in
+                if modes.contains(mode) {
+                    Button(mode.title) { state.mode = mode }
+                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                }
+            }
+            Button("Search tasks") { searching = true }
+                .keyboardShortcut("f", modifiers: .command)
+        }
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}

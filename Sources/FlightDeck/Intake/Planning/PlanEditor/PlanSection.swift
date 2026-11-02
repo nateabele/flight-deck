@@ -142,11 +142,17 @@ struct PlanSectionBody: View {
     @State private var confirmingRevertAll = false
     /// What the Task Graph tab draws, and Task Changes: the round's tasks against the
     /// previous round that had any.
-    @State private var taskGraph: TaskGraphModel?
+    @State private var taskGraph: TaskSet?
     @State private var taskChanges: TaskChangesLoaded?
+    /// The task views' focus when the pane hands none in (renders, tests).
+    @State private var ownTaskFocus = TaskFocusModel()
 
     struct TaskChangesLoaded: Equatable {
-        var diff: TaskGraphDiff
+        /// The head's tasks with the round's changes as tones, removed tasks as ghosts.
+        var overlay: TaskSet
+        var diff: TaskSetDiff
+        var current: TaskSet
+        var previousSet: TaskSet?
         var checkpoint: Int
         var previous: Int?
     }
@@ -383,9 +389,12 @@ struct PlanSectionBody: View {
                 .annotating(notes)
                 .onChange(of: diff.checkpoint, initial: true) { _, checkpoint in notes?.checkpoint = checkpoint }
         } else if mode == .taskGraph, let taskGraph {
-            TaskGraphView(model: taskGraph)
+            TaskViews(set: taskGraph, mode: hooks.taskViewMode(), focus: hooks.tasks ?? ownTaskFocus,
+                      onModeChange: hooks.onTaskViewMode)
         } else if mode == .taskChanges, let taskChanges {
-            TaskChangesView(diff: taskChanges.diff)
+            TaskViews(set: taskChanges.overlay, diff: taskChanges.diff, previous: taskChanges.previousSet,
+                      mode: hooks.taskViewMode(), modes: [.graph, .outline], focus: hooks.tasks ?? ownTaskFocus,
+                      onModeChange: hooks.onTaskViewMode)
         }
     }
 
@@ -435,21 +444,23 @@ struct PlanSectionBody: View {
     /// the way the plan follows the newest plan. A round before Encode has none.
     private func loadTasks(_ mode: ShapingModel.ViewerMode, checkpoint chosen: Int) {
         let checkpoint = selection == nil
-            ? TaskGraphModel.latestWithChangeSet(upTo: chosen, tape: tape, loadFile: loadFile) ?? chosen
+            ? TaskSet.latestWithChangeSet(upTo: chosen, tape: tape, loadFile: loadFile) ?? chosen
             : chosen
-        switch TaskGraphModel.load(checkpoint: checkpoint, loadFile: loadFile) {
+        switch TaskSet.load(checkpoint: checkpoint, loadFile: loadFile) {
         case nil:
             message = "No tasks yet: Encode turns the plan into tasks."
         case .failure:
             message = "The tasks at this round couldn't be read."
-        case .success(let graph):
+        case .success(let current):
             if mode == .taskGraph {
-                taskGraph = graph
+                taskGraph = current
             } else {
-                let previous = TaskGraphModel.previousWithChangeSet(before: checkpoint, tape: tape, loadFile: loadFile)
-                let old = previous.flatMap { try? TaskGraphModel.load(checkpoint: $0, loadFile: loadFile)?.get() }
-                taskChanges = TaskChangesLoaded(diff: TaskGraphDiff(old: old, new: graph), checkpoint: checkpoint,
-                                                previous: old == nil ? nil : previous)
+                let previous = TaskSet.previousWithChangeSet(before: checkpoint, tape: tape, loadFile: loadFile)
+                let old = previous.flatMap { try? TaskSet.load(checkpoint: $0, loadFile: loadFile)?.get() }
+                // The first task set has nothing before it: every task is new.
+                let diff = TaskSetDiff(from: old ?? TaskSet(changeSet: ChangeSet(graphObservedAt: .distantPast, ops: []), graph: nil), to: current)
+                taskChanges = TaskChangesLoaded(overlay: diff.overlay(current), diff: diff, current: current, previousSet: old,
+                                                checkpoint: checkpoint, previous: old == nil ? nil : previous)
             }
         }
     }

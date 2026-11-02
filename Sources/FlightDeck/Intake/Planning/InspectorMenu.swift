@@ -7,9 +7,16 @@ import SwiftUI
 struct InspectorModeActions {
     var intakeID: UUID
     var modes: [DetailLayout.InspectorMode]
+    /// Whether the plan area has tasks on screen, which the Task mode needs. A closure, read when the
+    /// menu validates, like `mode`: the pane doesn't redraw as the task views come and go.
+    var hasTasks: () -> Bool = { false }
     var mode: () -> DetailLayout.InspectorMode
     /// Switches to the mode and opens the column.
     var select: (DetailLayout.InspectorMode) -> Void
+
+    func offers(_ mode: DetailLayout.InspectorMode) -> Bool {
+        modes.contains(mode) || (mode == .task && hasTasks())
+    }
 }
 
 /// Which plan pane each window shows, for a menu AppKit owns (`InspectorMenuController`,
@@ -169,11 +176,11 @@ final class InspectorMenuController: NSObject, NSMenuItemValidation {
             return false
         }
         item.state = actions.mode() == mode ? .on : .off
-        return actions.modes.contains(mode)
+        return actions.offers(mode)
     }
 
     @objc private func select(_ sender: NSMenuItem) {
-        guard let mode = mode(of: sender), let actions = registry.value(in: window()), actions.modes.contains(mode) else { return }
+        guard let mode = mode(of: sender), let actions = registry.value(in: window()), actions.offers(mode) else { return }
         actions.select(mode)
     }
 
