@@ -98,8 +98,13 @@ async function render() {
     status.textContent = 'Read-only: ' + engine!.renderStatus.reasons.join('; ');
     return { readOnly: true, reasons: engine!.renderStatus.reasons };
   }
-  const applied = await previewCall({ kind: 'revision' }) as { revision: string | null };
-  const updates = engine!.presentationUpdates(applied.revision);
+  let applied = await previewCall({ kind: 'revision' }) as { revision?: string | null };
+  // A query the preview did not answer (a busy machine can stall it past the 5 s wait; the reply is then `{ error }`) says nothing about the revision it
+  // shows. Ask once more; if it is still silent, catch it up from the head, which the renderer can apply over whatever it holds. It is never read as
+  // a revision the journal does not have: the commit being rendered is already durable.
+  if (typeof applied.revision !== 'string' && applied.revision !== null) applied = await previewCall({ kind: 'revision' }) as { revision?: string | null };
+  const known = typeof applied.revision === 'string' || applied.revision === null;
+  const updates = engine!.presentationUpdates(known ? applied.revision! : null);
   // Catch up committed transitions, not the retried command: an ack-lost restore may
   // be unseen, already rendered, or followed by newer edits. Captures apply only once.
   const result = updates.length ? await previewCall({ kind: 'render-updates', updates }) : { revision: applied.revision, unchanged: true };
