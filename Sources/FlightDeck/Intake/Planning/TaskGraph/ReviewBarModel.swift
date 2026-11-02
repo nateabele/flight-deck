@@ -130,8 +130,8 @@ struct ReviewBarModel {
         switch op {
         case .createBead(let task):
             return Line(text: task.title, help: BeadRef.new(task.tempId).wireValue)
-        case .followUp(let tempId, let of, let title, _, _):
-            return Line(text: "\(title) · follow-up to \(name(.existing(of)))", help: "\(BeadRef.new(tempId).wireValue) · \(of)")
+        case .followUp(_, let of, let title, _, _):
+            return Line(text: "\(title) · follow-up to \(name(.existing(of)))", help: "\(title) · \(of)")
         case .editBead(let id, _, _, _):
             return Line(text: name(.existing(id)), help: id)
         case .reopen(let id, let reason, _):

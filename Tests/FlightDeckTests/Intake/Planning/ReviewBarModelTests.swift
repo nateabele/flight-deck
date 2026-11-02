@@ -122,6 +122,8 @@ final class ReviewBarModelTests: XCTestCase {
             XCTAssertFalse(line.text.contains("fd-9"), line.text)
             XCTAssertFalse(line.text.contains("new:"), line.text)
         }
+        XCTAssertEqual(lines[2].help, "Auto-assignment mode · fd-9-dsp")
+        XCTAssertFalse(lines[2].help.contains("new:"), lines[2].help)
         XCTAssertEqual(lines[3].help, "fd-9-sfr")
         XCTAssertEqual(lines[6].help, "fd-9-sfr → new:t1")
         // A task the live graph no longer knows falls back to its id rather than to nothing.
