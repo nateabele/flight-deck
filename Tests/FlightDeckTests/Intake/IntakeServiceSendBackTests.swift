@@ -305,6 +305,27 @@ final class IntakeServiceSendBackTests: XCTestCase {
         XCTAssertNotNil(svc.reviseDiff(id), "the new review's round is read, not the answer kept for the last one")
     }
 
+    /// Revise 1 changes t1; Revise 2 changes nothing, so the review's change set is the same one.
+    /// Its marks are Revise 2's — none — not the ones read for Revise 1.
+    func testAnEmptyLaterReviseClearsTheRevisedMarks() async throws {
+        let (svc, id) = try await reviewed()
+        XCTAssertNil(svc.sendBack(id, note: "Say more.", chosen: ["new:t1"]))
+        let patch = ChangeSetPatch(replace: [.init(index: 0, op: .createBead(NewBead(tempId: "t1", title: "First", description: "d1, in full")))])
+        _ = await run(id, Self.reviser(patch))
+        svc.pollTapes()
+        XCTAssertEqual(svc.reviseDiff(id)?.entries.map(\.id), ["new:t1"])
+
+        XCTAssertNil(svc.sendBack(id, note: "Nothing more.", chosen: ["new:t1"]))
+        let status = await run(id, Self.reviser(ChangeSetPatch()))
+        XCTAssertEqual(status, .reachedReview)
+        svc.pollTapes()
+        XCTAssertEqual(svc.intake(id)?.state, .review)
+        let am = try XCTUnwrap(svc.amendments(id))
+        let set = IntakeService.markingRevised(TaskSet.review(amendments: am, graph: svc.triageGraph(id)),
+                                               by: try XCTUnwrap(svc.reviseDiff(id)))
+        XCTAssertEqual(set.node("new:t1")?.tone, TaskSet.Tone.none, "t1 is not marked revised")
+    }
+
     /// Revise 1 lands and is reviewed; send-back 2's round fails and the intake returns to that
     /// review. Its change set is still revise 1's, so its marks stay.
     func testRevisedMarksSurviveAFailedLaterSendBack() async throws {
