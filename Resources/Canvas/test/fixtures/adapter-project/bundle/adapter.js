@@ -45,7 +45,7 @@
   async function handle(json) {
     var req = JSON.parse(json), p = req.payload || {};
     // Hostile project code: a promise that never settles, for the kinds the test names.
-    if (window.__hang && window.__hang.indexOf(req.kind) >= 0) return new Promise(function () {});
+    if (window.__hang && window.__hang.indexOf(req.kind) >= 0) return new Promise(function (resolve) { (window.__hung = window.__hung || []).push(resolve); });   // never settled, but reachable: WebKit on macOS 26 rejects a promise nothing can reach ("Completion handler ... no longer reachable") instead of leaving the caller to its own timeout
     try {
       if (req.kind === 'mount') {
         document.documentElement.setAttribute('data-theme', provider.theme);

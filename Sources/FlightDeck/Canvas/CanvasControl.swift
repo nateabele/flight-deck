@@ -260,9 +260,11 @@ enum CanvasPreferences {
         guard records.allSatisfy({ UUID(uuidString: $0.canvasId)?.uuidString.lowercased() == $0.canvasId && UUID(uuidString: $0.documentId) != nil }), Set(records.map(\.canvasId)).count == records.count else { throw CanvasStorageError.invalid("Canvas registrations") }
         registrations = records
     }
+    // No data-protection class on the registry: on macOS 26 `completeFileProtectionUnlessOpen` writes without error and then refuses every read (EPERM),
+    // which lost every registered canvas on the next launch. The folder is 0700 and the file 0600.
     private func save(_ records: [Registration]) throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try JSONEncoder().encode(records).write(to: root.appendingPathComponent("canvases.json"), options: [.atomic, .completeFileProtectionUnlessOpen])
+        try JSONEncoder().encode(records).write(to: root.appendingPathComponent("canvases.json"), options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: root.appendingPathComponent("canvases.json").path)
     }
     private func storage(for registration: Registration) throws -> CanvasStorage {
