@@ -1031,7 +1031,14 @@ same way. It is a Rust crate, **never in the Xcode project**; the app build only
   same module paths), function bodies are blanked before parsing (a view holds names and
   signatures), and a first graph build reads in parallel the crates its Rust files name, the npm
   modules its TypeScript files import and the Elixir project, instead of one file at a time
-  (`preload_*` in `src/graph/`). The crates a repository reaches take about 10 to 16 MB of heap.
+  (`preload_*` in `src/graph/`; the Elixir preload covers the project of every directory with
+  an Elixir file, so resolution never loads one). After the preload a first build resolves its
+  files in parallel (`resolve_all` in `src/graph.rs`): `resolve_file` only reads, a chunk of
+  files resolves at a time on a pool of its own (half the cores, so other clients' reads on the global pool are not queued behind a build), and each chunk's results are interned in file order, so the graph is
+  the serial one (`tests/parallel_resolve.rs` pins it, order included). The package loads that
+  spawn tasks of their own run outside every lock, and a package view is parsed once per process
+  and read after. `FD_INDEX_SERIAL_RESOLVE=1` forces the serial pass. The crates a repository
+  reaches take about 10 to 16 MB of heap.
 - **Package views.** A reference into a dependency resolves to a symbol of that package version
   (`Confidence::Package`, no target, never ranked), read only from what is already on disk and
   parsed once per process: Elm from `$ELM_HOME`'s `docs.json` (`src/pkgview.rs`); Elixir's
