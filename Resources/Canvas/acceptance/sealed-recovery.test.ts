@@ -85,7 +85,8 @@ test('a canvas opened after a long full replay and never edited is sealed throug
     await native.replaceLease();
     const slow = await CanvasEngine.open(native.host(), 'canvas-a', options(native));
     assert.equal(slow.recoveryStatus!.mode, 'full');
-    await (slow as any).queue;
+    assert.equal((await native.stats()).snapshot, null, 'nothing is written before native acknowledges readiness');
+    await slow.sealAfterReady();
     const stats = await native.stats();
     assert.deepEqual({ lastSeq: stats.lastSeq, snapshot: stats.snapshot }, { lastSeq: 141, snapshot: 141 }, 'a snapshot of the head, and no event appended for it');
     const db = database(native); const row = db.prepare('SELECT length(seal) AS length FROM snapshots WHERE seq = 141').get() as { length: number }; db.close();
