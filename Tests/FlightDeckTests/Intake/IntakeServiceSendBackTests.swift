@@ -154,7 +154,8 @@ final class IntakeServiceSendBackTests: XCTestCase {
         XCTAssertNotNil(svc.dropTask(id, op: 1))
         let dropped = try XCTUnwrap(svc.sendBack(id, note: "More", chosen: ["new:t1", "new:t2"]))
         XCTAssertTrue(dropped.contains("“Second”") && dropped.contains("Restore it first"), dropped)
-        XCTAssertNotNil(svc.sendBack(id, note: "More", chosen: ["new:nope"]))
+        let unknown = try XCTUnwrap(svc.sendBack(id, note: "More", chosen: ["new:nope"]))
+        XCTAssertTrue(unknown.contains("“nope”") && !unknown.contains("new:"), unknown)
         XCTAssertEqual(commands(id), before)
         XCTAssertEqual(svc.intake(id)?.state, .review)
         XCTAssertFalse(FileManager.default.fileExists(atPath: tapeStore(id).revisionDirectory(1).path))
@@ -183,6 +184,41 @@ final class IntakeServiceSendBackTests: XCTestCase {
         XCTAssertEqual(commands(id).filter { if case .revise = $0 { true } else { false } }.count, 1)
     }
 
+    /// The first ticks after a send-back read a tape the runner hasn't folded `.revise` into yet
+    /// (`.reachedReview`, or `.failed` after a failed round): they must leave the send-back alone,
+    /// and bring a runner back for the queued command.
+    private func assertPollBeforeTheRunnerKeepsTheSendBack(_ svc: IntakeService, _ id: UUID,
+                                                           file: StaticString = #filePath, line: UInt = #line) throws {
+        let sent = try XCTUnwrap(svc.intake(id))
+        let queued = commands(id)
+        let ensured = runner.ensured.count
+        svc.pollTapes()
+        svc.pollTapes()
+        XCTAssertEqual(svc.intake(id)?.state, .shaping, file: file, line: line)
+        XCTAssertEqual(svc.intake(id)?.reviewPatch, sent.reviewPatch, file: file, line: line)
+        XCTAssertEqual(svc.intake(id)?.changeSet, sent.changeSet, file: file, line: line)
+        XCTAssertEqual(try onDisk(id).state, .shaping, file: file, line: line)
+        XCTAssertEqual(commands(id), queued, "the command is still queued", file: file, line: line)
+        XCTAssertGreaterThan(runner.ensured.count, ensured, "a runner is brought back for it", file: file, line: line)
+    }
+
+    /// A `.revise` no runner has acked yet (the app quit before one started) is counted: the next
+    /// send-back is numbered past it.
+    func testANumberQueuedButUnackedIsNotReused() async throws {
+        let (svc, id) = try await reviewed()
+        let review = try onDisk(id)
+        XCTAssertNil(svc.sendBack(id, note: "Tighten it.", chosen: ["new:t1"]))
+        // Back in review with the command still unacked, as after a crash and a hand-edited intake.
+        var back = try onDisk(id)
+        back.state = .review
+        try IntakeStore(root: intakes).save(back)
+        let relaunched = makeService()
+        XCTAssertEqual(relaunched.intake(id)?.changeSet, review.changeSet)
+        XCTAssertNil(relaunched.sendBack(id, note: "Again.", chosen: ["new:t1"]))
+        guard case .revise(let second)? = commands(id).last else { return XCTFail("no second send-back") }
+        XCTAssertEqual(second.number, 2)
+    }
+
     // MARK: The round trip
 
     func testEditsSurviveRoundTrip() async throws {
@@ -190,6 +226,7 @@ final class IntakeServiceSendBackTests: XCTestCase {
         XCTAssertNil(svc.setField(id, op: 0, .title, "First, edited"))
         let amended = try XCTUnwrap(svc.amendments(id)).amended
         XCTAssertNil(svc.sendBack(id, note: "Tighten it.", chosen: ["new:t1"]))
+        try assertPollBeforeTheRunnerKeepsTheSendBack(svc, id)
 
         let status = await run(id, Self.reviser(ChangeSetPatch()))
         XCTAssertEqual(status, .reachedReview)
@@ -257,11 +294,37 @@ final class IntakeServiceSendBackTests: XCTestCase {
         guard case .revise(let again)? = commands(id).last else { return XCTFail("no second send-back") }
         XCTAssertEqual(again.number, 2)
         XCTAssertNil(svc.intake(id)?.failure)
+        // The tape on disk still reads `.failed` until the runner folds `.revise(2)`.
+        try assertPollBeforeTheRunnerKeepsTheSendBack(svc, id)
+        XCTAssertNil(svc.intake(id)?.failure)
         let second = await run(id, Self.reviser(ChangeSetPatch()))
         XCTAssertEqual(second, .reachedReview)
         svc.pollTapes()
         XCTAssertEqual(svc.intake(id)?.state, .review)
         XCTAssertEqual(svc.intake(id)?.changeSet, try XCTUnwrap(ReviewAmendments(base: edited.changeSet!, patch: edited.reviewPatch).amended))
+        XCTAssertNotNil(svc.reviseDiff(id), "the new review's round is read, not the answer kept for the last one")
+    }
+
+    /// Revise 1 lands and is reviewed; send-back 2's round fails and the intake returns to that
+    /// review. Its change set is still revise 1's, so its marks stay.
+    func testRevisedMarksSurviveAFailedLaterSendBack() async throws {
+        let (svc, id) = try await reviewed()
+        XCTAssertNil(svc.sendBack(id, note: "Say more.", chosen: ["new:t1"]))
+        let patch = ChangeSetPatch(replace: [.init(index: 0, op: .createBead(NewBead(tempId: "t1", title: "First", description: "d1, in full")))])
+        _ = await run(id, Self.reviser(patch))
+        svc.pollTapes()
+        let first = try XCTUnwrap(svc.reviseDiff(id))
+        XCTAssertEqual(first.entries.map(\.id), ["new:t1"])
+
+        XCTAssertNil(svc.setField(id, op: 0, .title, "First, edited"))
+        XCTAssertNil(svc.sendBack(id, note: "Again.", chosen: ["new:t1"]))
+        let touchLocked = ChangeSetPatch(replace: [.init(index: 0, op: .createBead(NewBead(tempId: "t1", title: "Mine", description: "d")))])
+        let status = await run(id, Self.reviser(touchLocked))
+        XCTAssertEqual(status, .failed)
+        svc.pollTapes()
+        XCTAssertEqual(svc.intake(id)?.state, .review)
+        XCTAssertEqual(tapeStore(id).loadTape().head?.stage, .yourReview, "the failed send-back's review checkpoint is the head")
+        XCTAssertEqual(svc.reviseDiff(id), first)
     }
 
     /// Task 12's deferred check: an undo step from before a send-back cannot reach the review the

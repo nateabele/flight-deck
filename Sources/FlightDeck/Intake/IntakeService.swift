@@ -368,6 +368,8 @@ final class IntakeService: ObservableObject {
     /// `hasPendingCommands`'s memory, per intake. Dropped with the intake's other shaping
     /// state in `pollTapes` when it stops shaping.
     private var pendingCommandsMemo: [UUID: PendingCommandsMemo] = [:]
+    /// `reviseDiff`'s answer, by the review change set it was read for.
+    private var reviseDiffs: [UUID: (base: ChangeSet, diff: TaskSetDiff?)] = [:]
     private struct PendingCommandsMemo {
         let stamp: TranscriptStamp?
         let acked: Int
@@ -799,6 +801,15 @@ final class IntakeService: ObservableObject {
     /// several times per redraw, and `resumeIfStalled` every tick. Each used to re-read and
     /// re-decode the whole file — ~2.6% of a core on the main thread (measured 2026-10-05).
     /// `appendCommand` always grows the file, so a queued command always moves the stamp.
+    /// `tape` with the commands no runner has acked yet folded in, as the runner will fold them —
+    /// from `commands.jsonl`, so it holds across a relaunch, when the overlay is gone. Read only
+    /// while something is pending (`hasPendingCommands`' memo), which is briefly.
+    private func withPendingCommands(_ id: UUID, _ tape: Tape) -> Tape {
+        guard hasPendingCommands(id, tape) else { return tape }
+        let pending = tapeStore(id).commands(after: tape.ackedCommandSeq).filter { TapeOverlay.folds($0.command) }
+        return TapeOverlay.applying(pending, to: tape, config: intake(id)?.roundConfig)
+    }
+
     private func hasPendingCommands(_ id: UUID, _ tape: Tape) -> Bool {
         let store = tapeStore(id)
         let stamp = TranscriptStamp(of: store.commandsURL)
@@ -1907,7 +1918,11 @@ final class IntakeService: ObservableObject {
             refreshConvergence(id)
             pollSeats(id)
             if let halt = halts[id], let acked = latestTapes[id]?.ackedCommandSeq, acked >= halt.seq { halts[id] = nil }
-            if latestTapes[id]?.status == .reachedReview { finishShaping(id) } else if !sendBackFailed(id) { resumeIfStalled(id) }
+            // Decided on the tape with the queued commands folded in: until the runner folds a
+            // send-back's `.revise`, `tape.json` still reads the review (or the failure) it left.
+            let folded = latestTapes[id].map { withPendingCommands(id, $0) }
+            if folded?.status == .reachedReview { finishShaping(id) }
+            else if !(folded.map { sendBackFailed(id, tape: $0) } ?? false) { resumeIfStalled(id) }
         }
         pollThreads(shaping)
         pollTriageActivity()
@@ -2160,10 +2175,11 @@ final class IntakeService: ObservableObject {
     /// A send-back's round failed (its review checkpoint could not be written, or the Revise patch
     /// was refused twice): back to the review it left, which still has its change set and every
     /// edit, with the reason in the review bar. Sending back again plans the next revision past
-    /// this one (`TapePlanner` supersedes it). True when it moved the intake.
-    private func sendBackFailed(_ id: UUID) -> Bool {
+    /// this one (`TapePlanner` supersedes it). `tape` has the queued commands folded in, so a
+    /// send-back queued over the failure is not mistaken for it. True when it moved the intake.
+    private func sendBackFailed(_ id: UUID, tape: Tape) -> Bool {
         guard var i = intake(id), i.state == .shaping, i.changeSet != nil, let config = i.roundConfig,
-              let tape = latestTapes[id], tape.status == .failed,
+              tape.status == .failed,
               let failed = TapePlanner.upcoming(after: tape, config: config).first,
               [.yourReview, .revise].contains(failed.stage) else { return false }
         pendingReaps.insert(id)
@@ -2242,6 +2258,7 @@ final class IntakeService: ObservableObject {
         // A discarded plan is never shown again, so its remembered mode would only grow the key.
         inspectorModeStore.forget(id)
         taskViewModes[id] = nil
+        reviseDiffs[id] = nil
         tasksOrPlans[id] = nil
         flapPolicies[id] = nil
         flapSeeded.remove(id)
@@ -2359,10 +2376,14 @@ final class IntakeService: ObservableObject {
         guard !chosen.isEmpty else { return "Select the tasks to send back." }
         let tasks = TaskSet.review(amendments: am, graph: triageGraph(id))
         for c in chosen {
-            guard let node = tasks.node(c) else { return "“\(c)” is not in this plan." }
+            guard let node = tasks.node(c) else {
+                let name = triageGraph(id)?.beads[c]?.title ?? (c.hasPrefix("new:") ? String(c.dropFirst(4)) : c)
+                return "“\(name)” is no longer in this plan."
+            }
             if node.isDropped { return "“\(node.title)” was dropped in review. Restore it first." }
         }
-        let tape = storedTape(id)
+        // With any send-back still queued folded in, so an unacked `.revise(k)` is never renumbered.
+        let tape = withPendingCommands(id, storedTape(id))
         let position = Dictionary(uniqueKeysWithValues: am.stableIndices.enumerated().map { ($1, $0) })
         let added = am.base.ops.count ..< am.base.ops.count + am.patch.add.count
         let revision = Revision(number: TapePlanner.nextRevisionNumber(tape), note: note, chosen: chosen,
@@ -2390,15 +2411,24 @@ final class IntakeService: ObservableObject {
     }
 
     /// What the Revise round behind this review changed, from its review checkpoint to its own
-    /// change set — nil unless the newest round is a Revise (spec §7.5, the "revised" mark).
+    /// change set (spec §7.5, the "revised" mark): the newest Revise that landed, while the review's
+    /// change set is still the one it wrote — a later send-back that failed leaves it so. Nil when
+    /// no Revise wrote it. Kept per review change set, which only a new review moves, so an edit's
+    /// redraw reads no file.
     func reviseDiff(_ id: UUID) -> TaskSetDiff? {
-        guard let i = intake(id), [.review, .releasing].contains(i.state) else { return nil }
-        let tape = storedTape(id)
-        guard let head = tape.head, head.stage == .revise,
-              let review = tape.checkpoints.last(where: { $0.stage == .yourReview && $0.round == head.round }) else { return nil }
-        let load: (Int, String) -> Data? = { [self] in checkpointFile(id, checkpoint: $0, $1) }
-        guard case .success(let before)? = TaskSet.load(checkpoint: review.id, loadFile: load),
-              case .success(let after)? = TaskSet.load(checkpoint: head.id, loadFile: load) else { return nil }
+        guard let i = intake(id), [.review, .releasing].contains(i.state), let base = i.changeSet else { return nil }
+        if let kept = reviseDiffs[id], kept.base == base { return kept.diff }
+        let diff = Self.reviseDiff(tape: storedTape(id), base: base) { [self] in checkpointFile(id, checkpoint: $0, $1) }
+        reviseDiffs[id] = (base, diff)
+        return diff
+    }
+
+    private static func reviseDiff(tape: Tape, base: ChangeSet, load: (Int, String) -> Data?) -> TaskSetDiff? {
+        guard let revise = tape.checkpoints.last(where: { $0.stage == .revise }),
+              load(revise.id, "changeset.json").flatMap({ try? ChangeSet.decode($0) }) == base,
+              let review = tape.checkpoints.last(where: { $0.stage == .yourReview && $0.round == revise.round }),
+              case .success(let before)? = TaskSet.load(checkpoint: review.id, loadFile: load),
+              case .success(let after)? = TaskSet.load(checkpoint: revise.id, loadFile: load) else { return nil }
         return TaskSetDiff(from: before, to: after)
     }
 

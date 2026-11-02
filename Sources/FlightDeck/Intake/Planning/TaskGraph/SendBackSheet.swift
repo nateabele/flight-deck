@@ -89,6 +89,8 @@ struct SendBackSheet: View {
         .padding(20)
         .frame(width: 440)
         .onAppear { focused = true }
+        // A refusal is about the note it was given; a new word makes it stale.
+        .onChange(of: note) { refusal = nil }
         .accessibilityIdentifier("send-back-sheet")
     }
 
