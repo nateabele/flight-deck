@@ -125,7 +125,8 @@ final class ReviewBarModelTests: XCTestCase {
         XCTAssertEqual(lines[2].help, "Auto-assignment mode · fd-9-dsp")
         XCTAssertFalse(lines[2].help.contains("new:"), lines[2].help)
         XCTAssertEqual(lines[3].help, "fd-9-sfr")
-        XCTAssertEqual(lines[6].help, "fd-9-sfr → new:t1")
+        XCTAssertTrue(lines[6].help.hasPrefix("fd-9-sfr → "), lines[6].help)
+        for line in lines { XCTAssertFalse(line.help.contains("new:"), line.help) }
         // A task the live graph no longer knows falls back to its id rather than to nothing.
         XCTAssertEqual(model(titles: [:]).line(ops[3]).text, "fd-9-sfr")
     }

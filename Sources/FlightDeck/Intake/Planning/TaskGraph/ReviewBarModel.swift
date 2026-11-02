@@ -129,7 +129,7 @@ struct ReviewBarModel {
     func line(_ op: ChangeOp) -> Line {
         switch op {
         case .createBead(let task):
-            return Line(text: task.title, help: BeadRef.new(task.tempId).wireValue)
+            return Line(text: task.title, help: "New task")
         case .followUp(_, let of, let title, _, _):
             return Line(text: "\(title) · follow-up to \(name(.existing(of)))", help: "\(title) · \(of)")
         case .editBead(let id, _, _, _):
@@ -143,8 +143,15 @@ struct ReviewBarModel {
             case .related: "relates to"
             case .parentChild: "is part of"
             }
-            return Line(text: "\(name(from)) \(verb) \(name(to))", help: "\(from.wireValue) → \(to.wireValue)")
+            return Line(text: "\(name(from)) \(verb) \(name(to))", help: "\(helpID(from)) → \(helpID(to))")
         }
+    }
+
+    /// The id behind a name for a help tag: an existing task's id; a task this plan creates has
+    /// none yet, so its title (never the `new:` temp id).
+    func helpID(_ ref: BeadRef) -> String {
+        if case .existing(let id) = ref { return id }
+        return name(ref)
     }
 
     /// A task's title: the change set's own for one it creates, the live graph's for one that
