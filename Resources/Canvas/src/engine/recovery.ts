@@ -116,7 +116,7 @@ export class CheckpointHydrator {
 /** The retained checkpoints an event needs data from when it is reduced: the one a restore or history step starts from, and a grouping parent. */
 function referencedCheckpoints(event: z.infer<typeof eventEnvelopeSchema>): string[] {
     if (event.kind === 'restore.applied') return [event.originalIntent.request.checkpointId];
-    if (event.kind === 'history.applied') return [event.payload.sourceCheckpointId, event.payload.before.id, ...(event.payload.source ? [event.payload.source.id] : [])];
+    if (event.kind === 'history.applied') return [event.payload.sourceCheckpointId, event.payload.before.id];
     if (event.kind === 'checkpoint.created' && event.payload.parentCheckpointId) return [event.payload.parentCheckpointId];
     return [];
 }
@@ -208,6 +208,8 @@ async function replayPass(host: CanvasHost, canvasId: string, sessionId: string,
             // A restore or history step folds in the tree of the checkpoint it came from (the history projection walks it), so that one is loaded now.
             for (const id of referencedCheckpoints(event)) await hydrator.ensure(id);
             await hydrate(host, canvasId, event, checkpoints, verified, prefix ? hydrator : null);
+            // The source a history step embeds is registered by `hydrate` just above, and its projection reads that tree: verify it before the fold.
+            if (event.kind === 'history.applied' && event.payload.source) await hydrator.ensure(event.payload.source.id);
             lap('hydrate');
             if (prefix) {
                 replayer.absorb(event); absorbed++;

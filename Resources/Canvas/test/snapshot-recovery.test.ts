@@ -117,6 +117,29 @@ test('every consumer sees what full replay gives: history, restore, undo, branch
   // The rebuilt revision list equals the one built while reducing.
   assert.equal(JSON.stringify((fast as any).replayer.revisions), JSON.stringify((live as any).replayer.revisions));
 });
+/** A history event that carries a new source checkpoint, then enough edits that a sealed snapshot lands after it. */
+async function embeddedSourceScenario(host: MemoryCanvasHost, adopt: (e: CanvasEngine) => Promise<void>) {
+  host.sealSnapshots = true; host.seed(pageFixture());
+  const e = await CanvasEngine.open(host, 'canvas-a', options(host));
+  await edit(e, 'w1', 200); await cp(e, 'C1', 'sidebar'); await edit(e, 'w2', 320); await cp(e, 'C2', 'sidebar');
+  await applyHistory(e, 'back', 'back'); await edit(e, 'alt', 240);
+  await adopt(e);
+  const at = host.bundle.events.findIndex((s: any) => s.body.kind === 'history.applied' && s.body.payload.source) + 1;
+  assert.ok(at > 0, 'the journal holds a history event with an embedded source');
+  for (let n = 0; host.bundle.snapshot!.throughSeq < at || n < 2; n++) await edit(e, `after-${n}`, 400 + n);
+  assert.ok(host.bundle.snapshot!.throughSeq >= at && host.bundle.snapshot!.sealed === true, 'a sealed snapshot lies after the embedded-source event');
+  return e;
+}
+for (const [name, adopt] of [
+  ['branch adoption', async (e: CanvasEngine) => { await applyHistory(e, 'branch', 'switch', 'main'); }],
+  ['synthetic edit selection', async (e: CanvasEngine) => { const target = e.historyView('sidebar').entries.find((x: any) => x.synthetic); assert.ok(target); await applyHistory(e, 'select', 'select-old', target.id); }],
+] as const) test(`a sealed snapshot after a history event that embeds a new source recovers like full replay: ${name}`, async () => {
+  const host = new MemoryCanvasHost(); const live = await embeddedSourceScenario(host, adopt);
+  const fast = await reopen(cloneHost(host)), full = await reopen(unseal(cloneHost(host)));
+  assert.equal(fast.recoveryStatus!.mode, 'snapshot'); assert.equal(full.recoveryStatus!.mode, 'full');
+  same(fast, full); same(fast, live, '', ['captures']);
+  assert.equal(JSON.stringify(fast.historyView('sidebar')), JSON.stringify(full.historyView('sidebar')));
+});
 test('the snapshot a snapshot-started engine writes is byte for byte the one a full replay writes', async () => {
   const host = new MemoryCanvasHost(); host.sealSnapshots = true;
   await scenario(host);
