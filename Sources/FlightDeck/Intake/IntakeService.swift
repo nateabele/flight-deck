@@ -1233,6 +1233,12 @@ final class IntakeService: ObservableObject {
         let seq: Int
         do { seq = try tapeStore(id).appendCommand(command) }
         catch { return fail(id, "Could not queue the command for the planning runner: \(error)") }
+        queued(id, command, seq: seq)
+    }
+
+    /// What follows a command reaching the runner's queue: the tape it shapes shown at once, and
+    /// a runner started (or a halt noted) for it.
+    private func queued(_ id: UUID, _ command: TapeCommand, seq: Int) {
         if TapeOverlay.folds(command) {
             overlays[id, default: []].append(CommandEnvelope(seq: seq, command: command))
             publishTape(id, read: latestTapes[id] ?? tapeStore(id).loadTape())
@@ -1901,7 +1907,7 @@ final class IntakeService: ObservableObject {
             refreshConvergence(id)
             pollSeats(id)
             if let halt = halts[id], let acked = latestTapes[id]?.ackedCommandSeq, acked >= halt.seq { halts[id] = nil }
-            if latestTapes[id]?.status == .reachedReview { finishShaping(id) } else { resumeIfStalled(id) }
+            if latestTapes[id]?.status == .reachedReview { finishShaping(id) } else if !sendBackFailed(id) { resumeIfStalled(id) }
         }
         pollThreads(shaping)
         pollTriageActivity()
@@ -2151,6 +2157,23 @@ final class IntakeService: ObservableObject {
         save(i)
     }
 
+    /// A send-back's round failed (its review checkpoint could not be written, or the Revise patch
+    /// was refused twice): back to the review it left, which still has its change set and every
+    /// edit, with the reason in the review bar. Sending back again plans the next revision past
+    /// this one (`TapePlanner` supersedes it). True when it moved the intake.
+    private func sendBackFailed(_ id: UUID) -> Bool {
+        guard var i = intake(id), i.state == .shaping, i.changeSet != nil, let config = i.roundConfig,
+              let tape = latestTapes[id], tape.status == .failed,
+              let failed = TapePlanner.upcoming(after: tape, config: config).first,
+              [.yourReview, .revise].contains(failed.stage) else { return false }
+        pendingReaps.insert(id)
+        let why = tape.pauseDiagnosis.map { ": \($0.detail)" } ?? ""
+        i.failure = "Send Back didn't finish\(why). Your review is as you left it — send the tasks back again, or release."
+        i.state = .review
+        save(i)
+        return true
+    }
+
     /// `ensureRunning`, with a refusal failing the intake so it shows why nothing is running.
     private func startRunner(_ id: UUID) {
         guard let runner else { return fail(id, "This build cannot run planning rounds (no runner).") }
@@ -2317,6 +2340,75 @@ final class IntakeService: ObservableObject {
         i.ratingOverrides = ratings
         save(i)
         return true
+    }
+
+    // MARK: - Send back
+
+    /// Sends `chosen` (node ids) back to planning with `note` (spec §7.5): the amended change set
+    /// and the triage graph go to `revisions/<k>/` for the runner's review checkpoint, then
+    /// `.revise` is queued and the intake goes back to shaping for that one round. The reviewer's
+    /// edits — replaced ops and ops added in review — are locked by their index in the amended
+    /// set; dropped ops travel by value, so the round can't add them back. The edits stay on the
+    /// intake until the round comes back to review (`finishShaping`), and stay put if it fails
+    /// (`sendBackFailed`). Nil once sent, else why not.
+    func sendBack(_ id: UUID, note: String, chosen: [String]) -> String? {
+        guard var i = intake(id), i.state == .review, let am = amendments(id) else { return "Only a plan in review can be sent back." }
+        guard i.chosenPreset != .bead, i.roundConfig != nil else { return "A single task has no planning rounds to send it back to." }
+        let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !note.isEmpty else { return "Write a note saying what to change." }
+        guard !chosen.isEmpty else { return "Select the tasks to send back." }
+        let tasks = TaskSet.review(amendments: am, graph: triageGraph(id))
+        for c in chosen {
+            guard let node = tasks.node(c) else { return "“\(c)” is not in this plan." }
+            if node.isDropped { return "“\(node.title)” was dropped in review. Restore it first." }
+        }
+        let tape = storedTape(id)
+        let position = Dictionary(uniqueKeysWithValues: am.stableIndices.enumerated().map { ($1, $0) })
+        let added = am.base.ops.count ..< am.base.ops.count + am.patch.add.count
+        let revision = Revision(number: TapePlanner.nextRevisionNumber(tape), note: note, chosen: chosen,
+                                locked: Set(am.lockedIndices.union(added).compactMap { position[$0] }),
+                                droppedSignatures: am.dropped.ops.sorted { $0.key < $1.key }.map(\.value))
+        if let refusal = TapePlanner.reviseRefusal(revision, on: tape) { return refusal }
+        let dir = tapeStore(id).revisionDirectory(revision.number)
+        do {
+            let graph = try Data(contentsOf: triageDirectory(id).appendingPathComponent("graph.json"))
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try am.amended.encoded().write(to: dir.appendingPathComponent("changeset.json"), options: .atomic)
+            try graph.write(to: dir.appendingPathComponent("graph.json"), options: .atomic)
+        } catch {
+            return "Could not save the reviewed tasks for planning: \(error.localizedDescription)"
+        }
+        let command = TapeCommand.revise(revision)
+        let seq: Int
+        do { seq = try tapeStore(id).appendCommand(command) }
+        catch { return "Could not queue the send-back for the planning runner: \(error.localizedDescription)" }
+        i.state = .shaping
+        i.failure = nil; i.rawFailureOutput = nil
+        save(i)
+        queued(id, command, seq: seq)
+        return nil
+    }
+
+    /// What the Revise round behind this review changed, from its review checkpoint to its own
+    /// change set — nil unless the newest round is a Revise (spec §7.5, the "revised" mark).
+    func reviseDiff(_ id: UUID) -> TaskSetDiff? {
+        guard let i = intake(id), [.review, .releasing].contains(i.state) else { return nil }
+        let tape = storedTape(id)
+        guard let head = tape.head, head.stage == .revise,
+              let review = tape.checkpoints.last(where: { $0.stage == .yourReview && $0.round == head.round }) else { return nil }
+        let load: (Int, String) -> Data? = { [self] in checkpointFile(id, checkpoint: $0, $1) }
+        guard case .success(let before)? = TaskSet.load(checkpoint: review.id, loadFile: load),
+              case .success(let after)? = TaskSet.load(checkpoint: head.id, loadFile: load) else { return nil }
+        return TaskSetDiff(from: before, to: after)
+    }
+
+    /// The review's tasks with the Revise round's tones: `.revised` on what it changed, `.added` on
+    /// what it added. Tasks it removed are left out: Task Changes shows them, and a ghost here would
+    /// carry an op index from the set before the round into an editable view.
+    static func markingRevised(_ set: TaskSet, by diff: TaskSetDiff) -> TaskSet {
+        var out = diff.overlay(set, changedTone: .revised)
+        out.nodes.removeAll { $0.tone == .removed }
+        return out
     }
 
     /// Applies `change` to the intake's amendments and saves, in review only. Deleting added

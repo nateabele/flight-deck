@@ -196,4 +196,11 @@ final class ReviewBarModelTests: XCTestCase {
         XCTAssertEqual(set.edges.first { $0.opIndex == 6 }?.isHeld, true)
         XCTAssertEqual(set.edges.first { $0.opIndex == 5 }?.isHeld, false)
     }
+
+    /// Send Back… needs a selection, and its help says so (spec §7.5).
+    func testSendBackHelpNamesTheSelection() {
+        XCTAssertEqual(ReviewBarModel.sendBackHelp(selected: 0), "Select the tasks to send back")
+        XCTAssertEqual(ReviewBarModel.sendBackHelp(selected: 1), "Send the selected task back to planning with a note")
+        XCTAssertEqual(ReviewBarModel.sendBackHelp(selected: 3), "Send the 3 selected tasks back to planning with a note")
+    }
 }

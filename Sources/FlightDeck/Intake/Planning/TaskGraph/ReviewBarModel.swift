@@ -79,6 +79,15 @@ struct ReviewBarModel {
 
     var canRelease: Bool { releaseHelp == nil }
 
+    /// Send Back…'s help: what it does with the selection, or that it needs one.
+    static func sendBackHelp(selected: Int) -> String {
+        switch selected {
+        case 0: "Select the tasks to send back"
+        case 1: "Send the selected task back to planning with a note"
+        default: "Send the \(selected) selected tasks back to planning with a note"
+        }
+    }
+
     /// Words for the export list: what lands in the repo, then the commit. Empty when there is no
     /// export, so the disclosure shows nothing rather than an empty heading.
     var exportLines: [String] {

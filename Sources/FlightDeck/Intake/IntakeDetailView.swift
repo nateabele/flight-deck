@@ -397,13 +397,15 @@ struct IntakeDetailView: View {
     }
 
     /// The change set over the triage graph — the graph its tasks were written against — with the
-    /// review's drift and drops. Released states draw the same, read-only; live status is Task 15.
+    /// review's drift and drops, and, after a send-back, what its Revise round changed marked
+    /// "revised" (spec §7.5). Released states draw the same, read-only; live status is Task 15.
     private func refreshReviewTasks() {
         guard let key = reviewTasksKey else {
             reviewTasks = nil
             return
         }
-        reviewTasks = TaskSet.review(amendments: key.amendments, graph: service.triageGraph(intake.id), drift: key.drift)
+        let set = TaskSet.review(amendments: key.amendments, graph: service.triageGraph(intake.id), drift: key.drift)
+        reviewTasks = service.reviseDiff(intake.id).map { IntakeService.markingRevised(set, by: $0) } ?? set
     }
 
     /// The review's read of the live graph, again whenever a confirm or an edit changes the answer.
@@ -1190,7 +1192,10 @@ struct IntakeDetailView: View {
                           // area's task views show a round's, read-only.
                           editing: taskFocus.editable ? editActions : nil,
                           onFieldFocus: { [taskFocus] in taskFocus.fieldFocus($0, $1) },
-                          onSelect: { [taskFocus] in taskFocus.focus = $0 })
+                          onSelect: { [taskFocus] in taskFocus.focus = $0 },
+                          // The review bar's sheet takes it from here; a single task has no rounds to go back to.
+                          onSendBack: taskFocus.editable && DetailLayout.showsPlanToggle(preset: intake.chosenPreset)
+                              ? { [taskFocus] id, note in taskFocus.sendBack = SendBackRequest(chosen: [id], note: note) } : nil)
         }
     }
 

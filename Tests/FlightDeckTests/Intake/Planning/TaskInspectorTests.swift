@@ -218,4 +218,11 @@ final class TaskInspectorTests: XCTestCase {
             + TaskSet.Field.allCases.map(TaskEditActions.name) + [EdgeKind.blocks, .related, .parentChild].map(TaskEditActions.noun)
         for w in words { XCTAssertFalse(w.localizedCaseInsensitiveContains("bead"), w) }
     }
+
+    /// A drifted task's Send Back… opens with the drift as its note (spec §7.5).
+    func testDriftSendBackNote() {
+        XCTAssertEqual(TaskInspector.sendBackNote(reason: "claimed since triage", suggested: .scopeChange),
+                       "Drifted: claimed since triage. Suggested: Scope change")
+        XCTAssertEqual(TaskInspector.sendBackNote(reason: "closed since triage.", suggested: nil), "Drifted: closed since triage.")
+    }
 }

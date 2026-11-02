@@ -217,6 +217,69 @@ final class TaskGraphRenderTests: XCTestCase {
         }
     }
 
+    /// Send Back (spec §7.5): the sheet empty, and opened from a drifted task with its note and a
+    /// refusal; the review bar with two tasks selected; the drifted inspector's Send Back…; and the
+    /// graph after a Revise round, its changes marked revised.
+    func testSendBackRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["FD_PLANNING_RENDER_DIR"] else {
+            throw XCTSkip("set FD_PLANNING_RENDER_DIR to render the planning PNGs")
+        }
+        let out = URL(fileURLWithPath: dir)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("TaskGraphRenderTests-\(UUID())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = IntakeStore(root: root)
+        var i = Intake(projectPath: "/tmp/project", intent: "Remember the terminal font size per project")
+        i.state = .review
+        i.chosenPreset = .featurePlan
+        i.roundConfig = PresetExpansion.config(for: .featurePlan, available: .defaults)
+        i.changeSet = after
+        try store.save(i)
+        let triage = store.directory(for: i.id).appendingPathComponent("triage", isDirectory: true)
+        try FileManager.default.createDirectory(at: triage, withIntermediateDirectories: true)
+        try IntakeJSON.encoder.encode(graph).write(to: triage.appendingPathComponent("graph.json"))
+        let service = IntakeService(store: store, triageSettings: TriageSettings(agent: .codex, model: "gpt-6-sol", effort: "high"),
+                                    availableModels: .defaults, inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
+        var review = ReleaseReview(intake: i, drift: [6: .drifted(reason: "BlueFalcon started it since triage", suggested: .scopeChange)],
+                                   summary: "", canRelease: false)
+        review.livePre = [6: Precondition(status: "in_progress", assignee: "BlueFalcon")]
+        review.titles = graph.beads.mapValues(\.title)
+        let set = TaskSet.review(amendments: try XCTUnwrap(service.amendments(i.id)), graph: graph, drift: review.drift)
+        let edit = TaskEditActions(service: service, intakeID: i.id, undo: nil, review: review)
+        let focus = TaskFocusModel()
+        focus.show(set, editable: true)
+        focus.select(["new:store", "new:migrate"])
+        let revised = IntakeService.markingRevised(set, by: TaskSetDiff(from: TaskSet(changeSet: before, graph: graph), to: set))
+        let drifted = TaskInspector.sendBackNote(reason: "BlueFalcon started it since triage", suggested: .scopeChange)
+        for (appearance, suffix) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
+            try PlanningRender.write(
+                SendBackSheet(titles: ["Store font size per project", "Migrate the global font size"], onSend: { _ in nil }, onCancel: {})
+                    .background(Color(nsColor: .windowBackgroundColor)),
+                size: NSSize(width: 440, height: 360), to: out.appendingPathComponent("send-back-sheet-\(suffix).png"),
+                appearance: appearance)
+            try PlanningRender.write(
+                SendBackSheet(titles: ["Resolve font at surface init"], note: drifted,
+                              refusal: "send-back 1 is already on the tape; a new one must be numbered 2",
+                              onSend: { _ in nil }, onCancel: {})
+                    .background(Color(nsColor: .windowBackgroundColor)),
+                size: NSSize(width: 440, height: 380), to: out.appendingPathComponent("send-back-sheet-drift-\(suffix).png"),
+                appearance: appearance)
+            try PlanningRender.write(ReviewBar(service: service, intake: i, review: review, tasks: focus)
+                                        .frame(maxHeight: .infinity, alignment: .bottom),
+                                     size: NSSize(width: 1200, height: 80),
+                                     to: out.appendingPathComponent("review-bar-send-back-\(suffix).png"), appearance: appearance)
+            for (name, id) in [("new", "new:store"), ("drifted", "fd-9")] {
+                try PlanningRender.write(
+                    ScrollView { TaskInspector(set: set, id: id, editing: edit, onSelect: { _ in }, onSendBack: { _, _ in }).padding(16) }
+                        .background(Color(nsColor: .windowBackgroundColor)),
+                    size: NSSize(width: 360, height: 700),
+                    to: out.appendingPathComponent("task-inspector-send-back-\(name)-\(suffix).png"), appearance: appearance)
+            }
+            try PlanningRender.write(CanvasHost(set: revised, state: TaskViewState(mode: .graph)), size: NSSize(width: 1000, height: 480),
+                                     to: out.appendingPathComponent("task-graph-revised-\(suffix).png"), appearance: appearance)
+        }
+    }
+
     // MARK: - Graph canvas
 
     private struct CanvasHost: View {

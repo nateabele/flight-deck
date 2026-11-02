@@ -21,6 +21,8 @@ struct TaskInspector: View {
     /// A field (by editor id) took (true) or gave up the keyboard: ⌘↩ is the field's while it has it.
     var onFieldFocus: (String, Bool) -> Void
     var onSelect: (String) -> Void
+    /// Review only, and not for a single task: send this task (by id) back with a note to start from.
+    var onSendBack: ((_ id: String, _ note: String) -> Void)?
 
     /// The link group whose "+" picker is open.
     @State private var picking: LinkGroup?
@@ -32,9 +34,9 @@ struct TaskInspector: View {
 
     init(set: TaskSet, id: String?, diff: TaskSetDiff.Entry? = nil, previous: TaskSet? = nil,
          editing: TaskEditActions? = nil, onFieldFocus: @escaping (String, Bool) -> Void = { _, _ in },
-         onSelect: @escaping (String) -> Void) {
+         onSelect: @escaping (String) -> Void, onSendBack: ((_ id: String, _ note: String) -> Void)? = nil) {
         self.set = set; self.id = id; self.diff = diff; self.previous = previous
-        self.editing = editing; self.onFieldFocus = onFieldFocus; self.onSelect = onSelect
+        self.editing = editing; self.onFieldFocus = onFieldFocus; self.onSelect = onSelect; self.onSendBack = onSendBack
     }
 
     var body: some View {
@@ -123,6 +125,12 @@ struct TaskInspector: View {
         } else {
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
+                // A drifted task's Send Back… is its drift's, which starts the note with the change.
+                if let onSendBack, editing.drifts(for: node, in: set).isEmpty {
+                    Button("Send Back…") { onSendBack(node.id, "") }
+                        .help("Send this task back to planning with a note")
+                        .accessibilityIdentifier("task-send-back")
+                }
                 Button(Self.dropWords(node.origin).button, role: .destructive) { confirmingDrop = true }
                     .help(Self.dropWords(node.origin).help)
                     .accessibilityIdentifier("task-drop")
@@ -156,10 +164,11 @@ struct TaskInspector: View {
                                 if drift.op == op { confirmingDrop = true } else { editing.removeEdge(drift.op) }
                             }
                             .accessibilityIdentifier("task-drift-drop-\(drift.op)")
-                            // Task 14 turns this on.
-                            Button("Send Back…") {}
-                                .disabled(true)
-                                .help("Sending tasks back to planning with a note isn't available yet.")
+                            if let onSendBack {
+                                Button("Send Back…") { onSendBack(node.id, Self.sendBackNote(reason: drift.reason, suggested: drift.suggested)) }
+                                    .help("Send this task back to planning, with the change as the note")
+                                    .accessibilityIdentifier("task-drift-send-back-\(drift.op)")
+                            }
                         }
                         .controlSize(.small)
                     }
@@ -559,6 +568,12 @@ struct TaskInspector: View {
     }
 
     static func delivery(_ d: Delivery) -> String { "\(ratingWord(d.rating)): \(d.reason)" }
+
+    /// A drifted task's send-back note to start from: the drift's reason and the suggested rating.
+    static func sendBackNote(reason: String, suggested: DeliveryRating?) -> String {
+        let reason = reason.trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespacesAndNewlines))
+        return "Drifted: \(reason)." + (suggested.map { " Suggested: \(ratingWord($0))" } ?? "")
+    }
 
     static func ratingWord(_ rating: DeliveryRating) -> String {
         switch rating {

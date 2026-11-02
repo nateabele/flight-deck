@@ -20,6 +20,10 @@ final class TaskFocusModel: ObservableObject {
     /// The inspector's review fields that have the keyboard, by editor id. A set, not a flag:
     /// focus moving from one field to the next can report the new field before the old one lets go.
     @Published private(set) var editingFields: Set<String> = []
+    /// The tasks selected in the task views (⇧/⌘-click adds), which Send Back sends.
+    @Published private(set) var selection: Set<String> = []
+    /// A send-back waiting on its note, which the review bar's sheet asks for.
+    @Published var sendBack: SendBackRequest?
 
     var hasTasks: Bool { tasks.map { !$0.nodes.isEmpty } ?? false }
     /// A review field has the keyboard: ⌘↩ commits it, so Release gives the key up.
@@ -32,6 +36,11 @@ final class TaskFocusModel: ObservableObject {
         if self.editable != editable { self.editable = editable }
     }
 
+    /// The selected tasks, in plan order: what Send Back sends.
+    var chosen: [String] { tasks?.nodes.map(\.id).filter(selection.contains) ?? [] }
+
+    func select(_ ids: Set<String>) { if selection != ids { selection = ids } }
+
     func fieldFocus(_ editor: String, _ focused: Bool) {
         if focused { editingFields.insert(editor) } else { editingFields.remove(editor) }
     }
@@ -41,7 +50,7 @@ final class TaskFocusModel: ObservableObject {
     /// `show` must not be wiped by the older view going away.
     func clear(ifShowing set: TaskSet) {
         guard tasks == set else { return }
-        tasks = nil; diff = nil; previous = nil; focus = nil; editable = false; editingFields = []
+        tasks = nil; diff = nil; previous = nil; focus = nil; editable = false; editingFields = []; selection = []
     }
 }
 
@@ -111,6 +120,7 @@ struct TaskViews: View {
             publish()
         }
         .onChange(of: state.focus) { _, id in if focus.focus != id { focus.focus = id } }
+        .onChange(of: state.selection) { _, ids in focus.select(ids) }
         // The inspector's link buttons select a task too.
         .onChange(of: focus.focus) { _, id in if state.focus != id, let id { state.select(id, extend: false) } }
         .onChange(of: state.mode) { _, mode in onModeChange(mode) }
@@ -133,6 +143,7 @@ struct TaskViews: View {
     private func publish() {
         focus.show(set, diff: diff, previous: previous, editable: editing != nil)
         state.selection = state.selection.filter { set.node($0) != nil }
+        focus.select(state.selection)
         if let id = state.focus, set.node(id) == nil { state.focus = nil }
         if let id = focus.focus, set.node(id) == nil { focus.focus = nil }
         if let id = focus.focus {

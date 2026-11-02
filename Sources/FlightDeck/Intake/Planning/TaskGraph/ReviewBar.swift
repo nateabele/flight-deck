@@ -4,7 +4,8 @@ import SwiftUI
 /// The review's control bar, pinned under the task views from `.review` on (spec §7.1): what
 /// release will write, counted; the drift count, which selects the next drifted task; a
 /// disclosure for the export, its refusal, visual warnings and carried notes; and **Send Back…**
-/// and **Release**, whose help says why when it is disabled. Discard sits alone on the leading
+/// (the selected tasks, with a note; hidden for a single task) and **Release**, whose help says
+/// why when it is disabled. Discard sits alone on the leading
 /// edge, as it did in the action bar this replaces. Each drifted op's Confirm and Drop, and an
 /// in-progress edit's holder and rating, are the selected task's, in the inspector (spec §7.6).
 struct ReviewBar: View {
@@ -89,11 +90,8 @@ struct ReviewBar: View {
                 .buttonStyle(.borderless)
                 .help(expanded ? "Hide what release writes" : "Show what release writes, and anything to resolve first")
                 .accessibilityIdentifier("review-bar-details")
-                // Task 14 turns this on.
-                Button("Send Back…") {}
-                    .disabled(true)
-                    .help("Sending tasks back to planning with a note isn't available yet.")
-                    .accessibilityIdentifier("review-bar-send-back")
+                // A single task has no planning rounds to send it back to.
+                if DetailLayout.showsPlanToggle(preset: intake.chosenPreset) { sendBackButton }
                 releaseButton(model)
             }
             .padding(.horizontal, 16)
@@ -102,6 +100,29 @@ struct ReviewBar: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(UIText.releaseSheetTitle)
         .accessibilityIdentifier("review-bar")
+        // Asked for here or by the inspector's Send Back… (`TaskFocusModel.sendBack`).
+        .sheet(item: $tasks.sendBack) { request in
+            SendBackSheet(titles: request.chosen.map { tasks.tasks?.node($0)?.title ?? $0 }, note: request.note,
+                          onSend: { [service, id = intake.id] note in
+                              let refusal = service.sendBack(id, note: note, chosen: request.chosen)
+                              if refusal == nil { tasks.sendBack = nil }
+                              return refusal
+                          },
+                          onCancel: { tasks.sendBack = nil })
+        }
+    }
+
+    // MARK: - Send back
+
+    /// The review's own selected tasks — never a round's, from the plan area's task views.
+    private var chosen: [String] { tasks.editable ? tasks.chosen : [] }
+
+    private var sendBackButton: some View {
+        let chosen = chosen
+        return Button("Send Back…") { tasks.sendBack = SendBackRequest(chosen: chosen) }
+            .disabled(busy || chosen.isEmpty)
+            .help(ReviewBarModel.sendBackHelp(selected: chosen.count))
+            .accessibilityIdentifier("review-bar-send-back")
     }
 
     // MARK: - Counts
