@@ -1026,6 +1026,8 @@ struct IntakeDetailView: View {
                             case .roundsRecord: roundsRecord
                             case .seat: seatInspector
                             case .notesRail: EmptyView()
+                            // Wired to the task selection with the Tasks tab; offered only when `hasTasks`.
+                            case .task: Text(TaskInspector.placeholder).font(.callout).foregroundStyle(.secondary)
                             case .empty(let placeholder):
                                 InspectorPlaceholder(title: placeholder.title, message: placeholder.message)
                             }

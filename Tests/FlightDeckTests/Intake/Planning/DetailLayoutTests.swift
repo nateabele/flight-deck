@@ -95,7 +95,32 @@ final class DetailLayoutTests: XCTestCase {
         XCTAssertEqual(DetailLayout.inspectorModes(preset: nil), [M.notes, .rounds], "no fidelity yet: both, each empty")
         XCTAssertEqual(M.notes.title, "Notes")
         XCTAssertEqual(M.rounds.title, "Rounds")
-        XCTAssertEqual(M.allCases.map(\.shortcut), ["1", "2"])
+        XCTAssertEqual(M.allCases.map(\.shortcut), ["1", "2", "3"])
+    }
+
+    /// Task joins the modes once the plan has tasks, after the others, for every fidelity.
+    func testTaskModeOfferedWhenTasksExist() {
+        typealias M = DetailLayout.InspectorMode
+        XCTAssertEqual(DetailLayout.inspectorModes(preset: .fullPlan, hasTasks: true), [M.notes, .rounds, .task])
+        XCTAssertEqual(DetailLayout.inspectorModes(preset: .bead, hasTasks: true), [M.notes, .task])
+        XCTAssertEqual(DetailLayout.inspectorModes(preset: .fullPlan, hasTasks: false), [M.notes, .rounds])
+        XCTAssertEqual(M.task.title, "Task")
+        XCTAssertEqual(DetailLayout.inspectorMode(stored: .task, preset: .fullPlan, hasTasks: true), M.task)
+        XCTAssertEqual(DetailLayout.inspectorMode(stored: .task, preset: .fullPlan), M.rounds, "no tasks: falls back")
+    }
+
+    func testInspectorTaskContent() {
+        typealias I = DetailLayout.InspectorContent
+        XCTAssertEqual(DetailLayout.inspector(for: .review, preset: .fullPlan, mode: .task, hasTasks: true), I.task)
+        XCTAssertEqual(DetailLayout.inspector(for: .shaping, preset: .bead, mode: .task, hasTasks: true), I.task)
+        XCTAssertEqual(DetailLayout.inspector(for: .review, preset: .fullPlan, mode: .task), I.empty(.notesFinal),
+                       "a Task mode the plan doesn't offer reads as Notes")
+    }
+
+    func testAnUnknownStoredInspectorModeDecodesToNothing() throws {
+        typealias M = DetailLayout.InspectorMode
+        XCTAssertNil(M(rawValue: "graph"))
+        XCTAssertEqual(try JSONDecoder().decode(M.self, from: Data("\"task\"".utf8)), .task)
     }
 
     /// The mode shown is the one the human last chose for this plan; with none chosen yet, Rounds

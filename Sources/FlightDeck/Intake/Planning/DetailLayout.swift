@@ -11,19 +11,20 @@ enum DetailLayout {
     /// in the same slot — a form, a choice, a summary — with nothing ticking.
     enum Section: Equatable { case header, clarifications, liveCard, stageBody, plan, actionBar }
 
-    /// The inspector's two modes, chosen by the human with the segmented control in its header,
+    /// The inspector's modes, chosen by the human with the segmented control in its header,
     /// ⌥⌘1/⌥⌘2 or View ▸ Inspector — never by focus. It used to switch on its own: the notes rail
     /// while the plan text had focus, the selected agent while one was selected, the Rounds
     /// editor otherwise, so a click into the plan to read it took the editor away mid-edit and the
     /// column read as two unrelated panels taking turns (the maintainer, 2026-10-09: "The sidebar is also
     /// for notes, which is confusing"). Remembered per plan (`IntakeService.inspectorMode`).
     enum InspectorMode: String, CaseIterable, Codable {
-        case notes, rounds
+        case notes, rounds, task
 
         var title: String {
             switch self {
             case .notes: "Notes"
             case .rounds: "Rounds"
+            case .task: "Task"
             }
         }
 
@@ -31,6 +32,7 @@ enum DetailLayout {
             switch self {
             case .notes: "note.text"
             case .rounds: "person.2"
+            case .task: "checklist"
             }
         }
 
@@ -39,14 +41,15 @@ enum DetailLayout {
             switch self {
             case .notes: "1"
             case .rounds: "2"
+            case .task: "3"
             }
         }
     }
 
     /// What the trailing inspector shows (spec §3), decided from the mode the human chose.
     /// `seat` is the Rounds mode drilled in on an agent of the running round; `roundsRecord` the
-    /// config that planned a plan past shaping, read-only.
-    enum InspectorContent: Equatable { case roundsEditor, roundsRecord, seat, notesRail, empty(Placeholder) }
+    /// config that planned a plan past shaping, read-only. `task` is the Task mode: the selected task.
+    enum InspectorContent: Equatable { case roundsEditor, roundsRecord, seat, notesRail, task, empty(Placeholder) }
 
     /// An empty state: what the mode would show, and why it shows nothing yet.
     struct Placeholder: Equatable {
@@ -166,16 +169,17 @@ enum DetailLayout {
     /// The modes a plan offers, in segment order. A single task runs no rounds, so it has
     /// nothing for a Rounds mode to configure and offers Notes alone. `preset` is nil until a
     /// fidelity is in view (triage): both modes, each with its empty state, so the column doesn't
-    /// lose a segment and grow it back as triage finishes.
-    static func inspectorModes(preset: Preset?) -> [InspectorMode] {
-        preset == .bead ? [.notes] : [.notes, .rounds]
+    /// lose a segment and grow it back as triage finishes. Task comes last, once the plan has
+    /// tasks (`hasTasks`) to select.
+    static func inspectorModes(preset: Preset?, hasTasks: Bool = false) -> [InspectorMode] {
+        (preset == .bead ? [.notes] : [.notes, .rounds]) + (hasTasks ? [.task] : [])
     }
 
     /// The mode shown: the one last chosen for this plan while the plan still offers it, else
     /// Rounds where there are rounds — the editor was the inspector's resting state, and a plan
     /// waiting on its fidelity opens onto the one thing there is to change in it — else Notes.
-    static func inspectorMode(stored: InspectorMode?, preset: Preset?) -> InspectorMode {
-        let modes = inspectorModes(preset: preset)
+    static func inspectorMode(stored: InspectorMode?, preset: Preset?, hasTasks: Bool = false) -> InspectorMode {
+        let modes = inspectorModes(preset: preset, hasTasks: hasTasks)
         if let stored, modes.contains(stored) { return stored }
         return modes.contains(.rounds) ? .rounds : .notes
     }
@@ -188,8 +192,10 @@ enum DetailLayout {
     /// over from the last round has nothing to show, and must not hide the editor once the run
     /// pauses. A mode the plan doesn't offer reads as Notes.
     static func inspector(for state: IntakeState, preset: Preset?, mode: InspectorMode, seatSelected: Bool = false,
-                          hasRoundConfig: Bool = false) -> InspectorContent {
-        switch inspectorModes(preset: preset).contains(mode) ? mode : .notes {
+                          hasRoundConfig: Bool = false, hasTasks: Bool = false) -> InspectorContent {
+        switch inspectorModes(preset: preset, hasTasks: hasTasks).contains(mode) ? mode : .notes {
+        case .task:
+            return .task
         case .notes:
             if preset == .bead { return .empty(.notesSingleTask) }
             switch state {

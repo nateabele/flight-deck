@@ -68,4 +68,29 @@ final class TaskGraphRenderTests: XCTestCase {
                                      to: out.appendingPathComponent("task-changes-\(suffix).png"), appearance: appearance)
         }
     }
+
+    func testInspectorRenders() throws {
+        guard let dir = ProcessInfo.processInfo.environment["FD_PLANNING_RENDER_DIR"] else {
+            throw XCTSkip("set FD_PLANNING_RENDER_DIR to render the planning PNGs")
+        }
+        let out = URL(fileURLWithPath: dir)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let old = TaskSet(changeSet: before, graph: graph), new = TaskSet(changeSet: after, graph: graph)
+        let entries = TaskSetDiff(from: old, to: new).entries
+        let cases: [(String, String?, TaskSetDiff.Entry?)] = [
+            ("task", "new:apply", entries.first { $0.id == "new:apply" }),
+            ("changed", "new:store", entries.first { $0.id == "new:store" }),
+            ("edit", "fd-9", entries.first { $0.id == "fd-9" }),
+            ("none", nil, nil),
+        ]
+        for (appearance, suffix) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
+            for (name, id, entry) in cases {
+                try PlanningRender.write(
+                    ScrollView { TaskInspector(set: new, id: id, diff: entry, previous: old, onSelect: { _ in }).padding(16) }
+                        .background(Color(nsColor: .windowBackgroundColor)),
+                    size: NSSize(width: 340, height: 520),
+                    to: out.appendingPathComponent("task-inspector-\(name)-\(suffix).png"), appearance: appearance)
+            }
+        }
+    }
 }
