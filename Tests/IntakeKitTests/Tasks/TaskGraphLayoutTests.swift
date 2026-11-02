@@ -21,16 +21,31 @@ final class TaskGraphLayoutTests: XCTestCase {
         plan([task("a"), task("b"), task("c"), task("d"), blocks("c", "b"), blocks("d", "a")])
     }
 
-    private func crossings(_ layout: TaskGraphLayout, _ tasks: TaskSet) -> Int {
-        let lines = tasks.edges.filter { $0.kind == .blocks }.compactMap { e -> (CGFloat, CGFloat)? in
-            guard let from = layout.positions[e.from], let to = layout.positions[e.to] else { return nil }
-            return (to.midY, from.midY)
+    /// Pairs of blocks lines between the same two columns whose ends swap order.
+    private func crossings(_ positions: [String: CGRect], _ tasks: TaskSet) -> Int {
+        let lines = tasks.edges.filter { $0.kind == .blocks }.compactMap { e -> (from: CGRect, to: CGRect)? in
+            guard let from = positions[e.from], let to = positions[e.to] else { return nil }
+            return (from, to)
         }
         var count = 0
         for i in lines.indices { for j in lines.indices where j > i {
-            if (lines[i].0 - lines[j].0) * (lines[i].1 - lines[j].1) < 0 { count += 1 }
+            guard lines[i].from.minX == lines[j].from.minX, lines[i].to.minX == lines[j].to.minX else { continue }
+            if (lines[i].to.midY - lines[j].to.midY) * (lines[i].from.midY - lines[j].from.midY) < 0 { count += 1 }
         } }
         return count
+    }
+
+    /// Each wave's tasks stacked in id order: the layout before any crossing reduction.
+    private func idOrderPositions(_ tasks: TaskSet) -> [String: CGRect] {
+        let m = TaskGraphLayout.Metrics()
+        var out: [String: CGRect] = [:]
+        for (_, ids) in Dictionary(grouping: tasks.nodes, by: \.wave) {
+            for (row, node) in ids.sorted(by: { $0.id < $1.id }).enumerated() {
+                out[node.id] = CGRect(x: CGFloat(node.wave) * (m.node.width + m.gap.width),
+                                      y: CGFloat(row) * (m.node.height + m.gap.height), width: m.node.width, height: m.node.height)
+            }
+        }
+        return out
     }
 
     func testColumnsAreWaves() throws {
@@ -58,7 +73,30 @@ final class TaskGraphLayoutTests: XCTestCase {
         tasks.nodes[0].status = .done
         tasks.nodes[1].title = "Renamed"
         tasks.nodes[2].tone = .changed
-        XCTAssertEqual(TaskGraphLayout.make(tasks).topologyHash, before.topologyHash)
+        let after = TaskGraphLayout.make(tasks)
+        XCTAssertEqual(after.topologyHash, before.topologyHash)
+        XCTAssertEqual(after.positions, before.positions)
+    }
+
+    func testWaveChangeChangesHash() {
+        var tasks = crossed
+        let before = TaskGraphLayout.make(tasks)
+        tasks.nodes[2].wave += 1   // same edges, a column moves
+        XCTAssertNotEqual(TaskGraphLayout.make(tasks).topologyHash, before.topologyHash)
+    }
+
+    func testDroppedEdgeLaidOutOnlyWhenShown() {
+        var tasks = crossed
+        tasks.edges[0].isDropped = true
+        XCTAssertEqual(TaskGraphLayout.make(tasks).routes.count, 1)
+        XCTAssertEqual(TaskGraphLayout.make(tasks, showDropped: true).routes.count, 2)
+        XCTAssertNotEqual(TaskGraphLayout.make(tasks).topologyHash, TaskGraphLayout.make(tasks, showDropped: true).topologyHash)
+    }
+
+    func testBarycenterNoWorseThanIdOrderOn100Nodes() {
+        let sample = TaskSet.sample(nodes: 100, edges: 160, seed: 3)
+        let tasks = TaskSet(changeSet: sample.changeSet, graph: sample.graph)
+        XCTAssertLessThanOrEqual(crossings(TaskGraphLayout.make(tasks).positions, tasks), crossings(idOrderPositions(tasks), tasks))
     }
 
     func testEdgeChangeChangesHash() {
@@ -69,7 +107,7 @@ final class TaskGraphLayoutTests: XCTestCase {
 
     func testBarycenterReducesCrossings() {
         let tasks = crossed
-        XCTAssertEqual(crossings(TaskGraphLayout.make(tasks), tasks), 0)
+        XCTAssertEqual(crossings(TaskGraphLayout.make(tasks).positions, tasks), 0)
     }
 
     func testEmptyAndSingleAndEdgeless() {
@@ -93,6 +131,8 @@ final class TaskGraphLayoutTests: XCTestCase {
         let far = plan([task("a"), task("b"), task("c"), blocks("b", "a"), blocks("c", "b"), blocks("c", "a")])
         let longRoute = try XCTUnwrap(TaskGraphLayout.make(far).routes.first { $0.edge.from == "new:c" && $0.edge.to == "new:a" })
         XCTAssertEqual(longRoute.points.count, 3)
+        let target = try XCTUnwrap(TaskGraphLayout.make(far).positions["new:c"])
+        XCTAssertEqual(longRoute.points[1].x, target.minX - TaskGraphLayout.Metrics().gap.width / 2)
     }
 
     func testHitTesting() throws {

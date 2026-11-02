@@ -27,7 +27,7 @@ public struct TaskGraphLayout: Equatable, Sendable {
     public var bands: [Band]
     public var routes: [Route]
     public var bounds: CGRect
-    /// Hashes node ids and laid-out edges (from, to, kind) only: never status, title, tone or drift.
+    /// Hashes node ids, their waves and laid-out edges (from, to, kind) only: never status, title, tone or drift.
     public var topologyHash: Int
 
     /// Orders within a wave settle after this many alternating sweeps.
@@ -102,7 +102,7 @@ public struct TaskGraphLayout: Equatable, Sendable {
 
         return TaskGraphLayout(positions: positions, bands: bands, routes: routes,
                                bounds: positions.isEmpty ? .zero : bounds,
-                               topologyHash: hash(ids: ids, edges: edges))
+                               topologyHash: hash(waves: wave, edges: edges))
     }
 
     /// The node under `point`, if any.
@@ -129,14 +129,14 @@ public struct TaskGraphLayout: Equatable, Sendable {
         return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
     }
 
-    /// FNV-1a over sorted ids and edges, so it does not change from one run to the next.
-    private static func hash(ids: Set<String>, edges: [TaskSet.Edge]) -> Int {
+    /// FNV-1a over sorted node ids with their waves and edges, so it does not change from one run to the next.
+    private static func hash(waves: [String: Int], edges: [TaskSet.Edge]) -> Int {
         var h: UInt64 = 0xcbf2_9ce4_8422_2325
         func mix(_ s: String) {
             for byte in s.utf8 { h = (h ^ UInt64(byte)) &* 0x100_0000_01b3 }
             h = (h ^ 0xff) &* 0x100_0000_01b3
         }
-        ids.sorted().forEach(mix)
+        waves.map { "\($0.key)@\($0.value)" }.sorted().forEach(mix)
         mix("|")
         edges.map { "\($0.from)>\($0.to):\($0.kind.rawValue)" }.sorted().forEach(mix)
         return Int(truncatingIfNeeded: h)
