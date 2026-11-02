@@ -1,0 +1,2 @@
+Debug/Release asset phase: byte-identical
+KIT ASSETS PASS: copied bundle reproducible; same-version CSS mutation refused even with --update-kit-lock

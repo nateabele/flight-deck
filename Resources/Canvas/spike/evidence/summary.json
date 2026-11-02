@@ -1,0 +1,107 @@
+{
+  "run": "r15530",
+  "host": "m3",
+  "transport": "4096-byte NDJSON fixture pipe; max 1 in flight; fragmented valid request; oversized and malformed request rejected before WebKit launch",
+  "offscreenBootMs": 140.49696922302246,
+  "restartMs": 59.22996997833252,
+  "visibleWindows": 0,
+  "samples": {
+    "offscreen": {
+      "n": 20,
+      "sequence": 20,
+      "storageBridgeP95Ms": 2.0000000000002274,
+      "rafTimeouts": 20,
+      "state": {
+        "end": 5,
+        "focused": true,
+        "start": 2,
+        "value": "dirty local"
+      }
+    },
+    "closed": {
+      "n": 5,
+      "sequence": 5,
+      "storageBridgeP95Ms": 3,
+      "rafTimeouts": 5,
+      "state": {
+        "end": 5,
+        "focused": true,
+        "start": 2,
+        "value": "dirty local"
+      }
+    },
+    "restart": {
+      "n": 2,
+      "sequence": 2,
+      "storageBridgeP95Ms": 0,
+      "rafTimeouts": 2,
+      "state": {
+        "end": 5,
+        "focused": true,
+        "start": 2,
+        "value": "dirty local"
+      }
+    }
+  },
+  "assertions": "passed; fixture lifecycle/isolation only, not production acceptance",
+  "kitButtons": {
+    "macvue-dark": [
+      {
+        "width": 37.578125,
+        "height": 16,
+        "fontSize": "10px"
+      },
+      {
+        "width": 45.671875,
+        "height": 20,
+        "fontSize": "11px"
+      },
+      {
+        "width": 61.734375,
+        "height": 24,
+        "fontSize": "13px"
+      },
+      {
+        "width": 61.734375,
+        "height": 28,
+        "fontSize": "13px"
+      }
+    ],
+    "macvue-light": [
+      {
+        "width": 37.578125,
+        "height": 16,
+        "fontSize": "10px"
+      },
+      {
+        "width": 45.671875,
+        "height": 20,
+        "fontSize": "11px"
+      },
+      {
+        "width": 61.734375,
+        "height": 24,
+        "fontSize": "13px"
+      },
+      {
+        "width": 61.734375,
+        "height": 28,
+        "fontSize": "13px"
+      }
+    ],
+    "puppertino-dark": [
+      {
+        "width": 78.40625,
+        "height": 35.78125,
+        "fontSize": "17.6px"
+      }
+    ],
+    "puppertino-light": [
+      {
+        "width": 78.40625,
+        "height": 35.78125,
+        "fontSize": "17.6px"
+      }
+    ]
+  }
+}

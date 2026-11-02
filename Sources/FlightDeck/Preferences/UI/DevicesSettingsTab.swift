@@ -127,6 +127,19 @@ struct DevicesSettingsTab: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            Section("Canvas") {
+                Toggle("Enable Flight Deck Canvas", isOn: Binding(
+                    get: { service.canvas?.isEnabled ?? false },
+                    set: { service.canvas?.setEnabled($0); service.objectWillChange.send() }))
+                    .accessibilityIdentifier("prefs-canvas-enabled")
+                Text("Enable the managed flightdeck-canvas skill for visual previews. Turning Canvas off removes unchanged managed files, blocks changes, and retains readable history.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            if let message = service.canvas?.skillDeliveryStatus?(), !message.isEmpty {
+                Text(message).font(.caption).foregroundStyle(.secondary)
+            }
+
             Section("Command Line") {
                 // Read at launch, like `FlightDeckAnswerTrigger`: a socket that appeared and
                 // vanished under a running app would be a second lifetime to reason about.

@@ -1,0 +1,44 @@
+{
+  "failures" : [
+
+  ],
+  "method" : "matched opaque light-active 1x, RGB>0.98 white core; blue track left\/right samples at value0.5, no alpha mask",
+  "rows" : [
+    {
+      "nativeCoreHeight" : 13,
+      "nativeCoreWidth" : 13,
+      "size" : "mini",
+      "webCoreHeight" : 12,
+      "webCoreWidth" : 12,
+      "webFilledLeft" : true,
+      "webFilledRight" : false
+    },
+    {
+      "nativeCoreHeight" : 16,
+      "nativeCoreWidth" : 16,
+      "size" : "small",
+      "webCoreHeight" : 15,
+      "webCoreWidth" : 16,
+      "webFilledLeft" : true,
+      "webFilledRight" : false
+    },
+    {
+      "nativeCoreHeight" : 20,
+      "nativeCoreWidth" : 20,
+      "size" : "regular",
+      "webCoreHeight" : 19,
+      "webCoreWidth" : 19,
+      "webFilledLeft" : true,
+      "webFilledRight" : false
+    },
+    {
+      "nativeCoreHeight" : 20,
+      "nativeCoreWidth" : 20,
+      "size" : "large",
+      "webCoreHeight" : 19,
+      "webCoreWidth" : 19,
+      "webFilledLeft" : true,
+      "webFilledRight" : false
+    }
+  ]
+}

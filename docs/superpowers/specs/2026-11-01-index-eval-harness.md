@@ -52,10 +52,38 @@ The output files are `<out>/<label>-summary.json` (repo → strategy → means) 
 1. **Behind a tool argument.** Add the variant to the tool behind a new argument, such as `map`'s `ppr: true`. Then run `--only map_terms --args 'map_terms={"ppr":true}' --label ppr --compare <out>/baseline-summary.json`. `--args` merges the JSON into every tool call that the strategy makes. `--compare` prints each score with its delta from the earlier summary.
 2. **As a function.** Write `examples/eval_<name>.rs` with `required-features = ["eval"]`. It calls `flightindex::eval::main_with(vec![("<name>".into(), Arc::new(|p, t| { … Some(ranking) }))])`. The new strategy runs next to the built-ins, and the same flags apply.
 
+`examples/eval_grep_order.rs` does both: it scores each ordering of `grep`'s prefix rows (`src/tools/grep_order.rs`, chosen with the eval-only argument `order_eval`) as a strategy `grep_<policy>`, all over one graph per task.
+
 Run the variant from your own worktree's build against the same `--store` and `--out`. The cached tasks and parsed blobs are reused, so the only cost of a rerun is the per-commit graph and the strategies.
+
+## Scoring `near` with leak-free seeds
+[`examples/eval_near.rs`](../../../Packages/FlightIndex/examples/eval_near.rs) scores `find`, `grep`, `refs` and `impact` with `near` off and on. A seed must be something an agent could hold at the start of the task, so no seed may come from the task's own diff. `Probe::tool_recent` hands the seeds to the tool as `Ctx::recent`, the service's default seed set, so a cell scores the tool's default behaviour, not an explicit `near`.
+- **`auth1`, `auth3`** (`eval::seeds::author_files`): the files touched by the same author's previous 1 or 3 non-merge commits among the parent's ancestors (looking back 200 commits), newest first. This stands in for "what the agent was just working on". Every task is answered; an author with no earlier commit gets no seed, which is the `off` answer.
+- **`open`**: the first gold file, on tasks with 2 or more gold files, left out of the ranking and the gold set. `openoff` is the same task set and exclusion with no seed.
+- **`impact`** asks about the first gold file (2+ gold files, that file excluded), with co-change from the parent's history. `impact_*` reads the whole main text, `impactrad_*` only the `Direct importers` and `Transitive blast radius` lists, and `impact_{auth3,open}x` pass the seeds as an explicit `near`.
+
+The results and the per-tool defaults they set are in the tool contract, under "near". Compare cells pairwise per task (each `on` cell against its `off` cell on the same commits) from `<label>-tasks.jsonl`; the means alone hide how many tasks moved.
 
 ## Known limits (first version)
 - `map` skips test files unless `all_files` is set, so a gold test file is never found by `map`. The scores keep this, because it is the tool's real behaviour.
 - `grep search_bodies` and `read` read from the worktree on disk, which is not the parent tree. No built-in strategy uses them.
-- `impact` is not scored yet.
+- `impact` is scored by `examples/eval_impact.rs` and `examples/eval_near.rs`, not by a built-in strategy.
 - Tasks run one after another. Each graph takes 0.3 s (flight-deck) to about 1 s (tessera) at load 10–16.
+
+## Agent-level A/B
+The strategies above score a tool's ranked text. [`scripts/agent_ab.py`](../../../Packages/FlightIndex/scripts/agent_ab.py) scores what an agent answers through the tools, and what it spends on the way: headless Claude Code (`claude -p --model sonnet --strict-mcp-config --setting-sources "" --no-session-persistence --tools Read`) gets one mined task's commit subject in a worktree at the parent commit, and must name the files and functions to change, using only one MCP server's tools plus Read. The mutators are disallowed. Two arms run on the same tasks, interleaved, so machine load falls on both alike.
+
+- **Gold.** The harness's gold files, plus its gold symbols, which only exist while it runs: [`examples/eval_gold.rs`](../../../Packages/FlightIndex/examples/eval_gold.rs) adds a strategy `gold` that writes them to the JSONL file named by `FDINDEX_EVAL_GOLD_OUT`.
+- **Worktrees.** One per task, made with `git worktree add --detach` from a scratch `git clone --shared` of each repository, so the real repository is only read. `prep` indexes each worktree for both arms before any run, so no arm's wall time includes a cold build.
+- **Scores.** File top-1 (the first answered file is gold), file recall@5 (over min(5, |gold|)), function recall (bare gold names among the first 15 answered names, over the distinct gold names; tasks without gold symbols are skipped), tool calls, input tokens (uncached + cache writes + cache reads), output tokens, wall time and dollars per task, from the run's `stream-json` result.
+- **Intervals.** 95% percentile bootstrap over tasks, with reps averaged per task first; the B − A column is the paired difference. `report` also breaks file recall@5 down by repository, language of the gold files, number of gold files and the subject's conventional-commit prefix.
+- **Budget.** `run --budget` reads every earlier run's cost from the results file and starts no run once fewer than `--reserve` dollars remain.
+
+```
+FDINDEX_EVAL_GOLD_OUT=<w>/gold.jsonl ./target/release/examples/eval_gold --repo … --tasks 100 --only gold --store <w>/store --out <w>/out
+scripts/agent_ab.py select --tasks <w>/out/tasks-*.json --gold <w>/gold.jsonl --per-repo 30 --out <w>/sel.json
+scripts/agent_ab.py prep --sel <w>/sel.json --work <w> --clone tessera=<w>/repos/tessera --clone fd=<w>/repos/fd --fdindex <bin> --store <w>/fdstore --socket <sock>
+scripts/agent_ab.py run --sel <w>/sel.json --work <w> --fdindex <bin> --store <w>/fdstore --socket <sock> --budget 60 --jobs 4
+scripts/agent_ab.py report --sel <w>/sel.json --work <w>
+```
+Arm A is the old qartez (`qartez.orig`, a scratch `--db-path` per worktree and a scratch HOME); arm B is the `fdindex mcp` shim on a scratch daemon (`--no-start`). The first run's results are in [the A/B findings](../research/findings/2026-11-01-agent-ab-qartez.md). The pure parts (answer parsing, scoring, statistics) have tests: `python3 -m unittest discover -s Packages/FlightIndex/scripts -p 'test_*.py'`.

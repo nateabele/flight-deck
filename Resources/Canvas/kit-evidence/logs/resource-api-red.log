@@ -1,0 +1,14 @@
+flightdeck: r15852 running on m3
+Sources/FlightDeck/Canvas/CanvasBridge.swift:2:1: warning: add '@preconcurrency' to suppress 'Sendable'-related warnings from module 'WebKit'
+ 1 | import Foundation
+ 2 | import WebKit
+   | `- warning: add '@preconcurrency' to suppress 'Sendable'-related warnings from module 'WebKit'
+ 3 |
+ 4 | // Only the app's fixed main-frame shell receives this handler. Preview frames have opaque
+Sources/FlightDeck/Canvas/CanvasWebView.swift:2:1: warning: add '@preconcurrency' to suppress 'Sendable'-related warnings from module 'WebKit'
+  1 | import AppKit
+  2 | import WebKit
+    | `- warning: add '@preconcurrency' to suppress 'Sendable'-related warnings from module 'WebKit'
+  3 |
+  4 | @MainActor final class CanvasWebView: NSObject, CanvasEngineRuntime, WKNavigationDelegate {
+CANVAS WEBKIT FAIL: Error Domain=WKErrorDomain Code=4 "A JavaScript exception occurred" UserInfo={WKJavaScriptExceptionLineNumber=0, WKJavaScriptExceptionMessage=TypeError: window.flightdeckCanvas.kitResourceStatus is not a function. (In 'window.flightdeckCanvas.kitResourceStatus()', 'window.flightdeckCanvas.kitResourceStatus' is undefined), WKJavaScriptExceptionColumnNumber=0, NSLocalizedDescription=A JavaScript exception occurred}

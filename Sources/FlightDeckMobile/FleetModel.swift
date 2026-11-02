@@ -16,7 +16,7 @@ import UIKit
 /// simulator — see `scripts/test-ios.sh`.
 @MainActor
 @Observable
-final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, PresenceReporting, TranscriptSearching, IntakeFetching, ThreadFetching, IntakeCommanding, FileReading, VisualFetching {
+final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, PresenceReporting, TranscriptSearching, IntakeFetching, ThreadFetching, IntakeCommanding, FileReading, VisualFetching, InfraCommanding {
     /// The Sessions list's navigation stack. Lives here, not in `FleetListScreen`'s `@State`,
     /// because the in-app attention banner (app level) and the board strip (deep in the stack)
     /// must push onto the same stack the list owns. Observed: the stack binds to it.
@@ -106,6 +106,22 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
     /// shallow enough that what is retained is a handful of recent commands rather than a
     /// session's worth of prompt text.
     private static let maxRememberedSentCommands = 16
+
+    /// Reports of lost messages the Mac has not acked yet, and the tokens of those on the wire
+    /// right now. In memory only: a report is worth a retry on the next connection, not a
+    /// place on disk, and the entries they describe do not survive a relaunch either.
+    @ObservationIgnored private(set) var lostMessageQueue = LostMessageQueue()
+    @ObservationIgnored private var lostMessagesInFlight: Set<UUID> = []
+    /// How many times the link died with a report on it. An older Mac drops the socket on
+    /// `client.lostMessage` (see `FleetCommand.reportLostMessage`), so a phone that kept
+    /// resending would reconnect and drop forever; after `maxLostMessageStrikes` it stops until
+    /// the next pairing or launch. A success resets it, so ordinary flaky Wi-Fi does not.
+    @ObservationIgnored private(set) var lostMessageStrikes = 0
+    static let maxLostMessageStrikes = 2
+    /// Where reports go; nil means the connector. A seam so a test can answer on demand.
+    @ObservationIgnored var lostMessageSender: ((FleetCommand, @escaping (Result<Void, FleetRequestError>) -> Void) -> Void)?
+    /// Overrides "the link is up" for a test, which has no way to make `state` connected.
+    @ObservationIgnored var lostMessageLinkIsUp: (() -> Bool)?
 
     /// Flight Control's phone-side state. Assigned last in `init` (it needs `self` as its
     /// fetcher, and `lazy` does not compose with `@Observable`); `@ObservationIgnored` because
@@ -308,6 +324,10 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         runner = nil
         connector?.stop()
         connector = nil
+        // Reports about the old Mac's messages are of no use to a different one.
+        lostMessageQueue = LostMessageQueue()
+        lostMessagesInFlight.removeAll()
+        lostMessageStrikes = 0
         // Destroying the secret, not just hiding the fleet: a phone that "unpaired" while
         // keeping a working key is a device the user believes is revoked and is not.
         store.clear()
@@ -563,6 +583,13 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
             model.tabTitle = { [weak self] tab in
                 self?.fleet.projects.lazy.flatMap(\.sessions).first { $0.id == tab }?.title
             }
+            model.lostMessageSink = { [weak self] report in self?.reportLostMessage(report) }
+            model.lostMessageContext = { [weak self] session in
+                self?.lostMessageContext(for: session)
+                    ?? LostMessageDetector.Context(session: session, activity: nil, waitingFor: nil,
+                                                   connection: "unknown", connectedSince: nil,
+                                                   appBuild: Self.appBuild)
+            }
             timelineModels[id] = model
         }
         evictIdleTimelineModels()
@@ -608,6 +635,79 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         timelineModels.removeValue(forKey: id)
         timelineViewOrder.removeAll { $0 == id }
         evictedTimelineModelIDs.insert(id)
+    }
+
+    /// What the detector needs to know about a session and the link: the fleet's last word on
+    /// the session's activity, and whether the link is up and since when.
+    private func lostMessageContext(for session: UUID) -> LostMessageDetector.Context {
+        let wire = fleet.projects.lazy.flatMap(\.sessions).first { $0.id == session }
+        var connectedSince: Date?
+        if case .connected = state { connectedSince = lastLive }
+        return LostMessageDetector.Context(
+            session: session, activity: wire?.activity, waitingFor: wire?.waitingFor,
+            connection: Self.connectionWord(state), connectedSince: connectedSince,
+            appBuild: Self.appBuild)
+    }
+
+    /// `CFBundleShortVersionString (CFBundleVersion)`, which is what tells the investigating
+    /// agent which source the phone was running.
+    static var appBuild: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (\(build))"
+    }
+
+    private static func connectionWord(_ state: FleetConnector.State) -> String {
+        switch state {
+        case .idle: return "idle"
+        case .searching: return "searching"
+        case .connected: return "connected"
+        case .lost: return "lost"
+        }
+    }
+
+    /// A session's detector found a message lost. Filed under a fresh token and sent now if
+    /// the link is up, else on the next connection (`onState`).
+    func reportLostMessage(_ report: LostMessageReport) {
+        let token = lostMessageQueue.enqueue(report)
+        PhoneLog.connection.notice(
+            "lost message stage=\(report.stage) session=\(report.session.uuidString) report=\(token.uuidString)")
+        flushLostMessages()
+    }
+
+    /// Sends every report the Mac has not acked and that is not already on the wire. Nothing
+    /// is sent without a live link: the connector would only answer `.disconnected`, which
+    /// would count as a strike against a Mac that was never asked.
+    func flushLostMessages() {
+        guard lostMessageStrikes < Self.maxLostMessageStrikes else { return }
+        if let lostMessageLinkIsUp {
+            guard lostMessageLinkIsUp() else { return }
+        } else {
+            guard case .connected = state else { return }
+        }
+        for item in lostMessageQueue.unsent where !lostMessagesInFlight.contains(item.token) {
+            lostMessagesInFlight.insert(item.token)
+            let command = FleetCommand.reportLostMessage(token: item.token, report: item.report)
+            let done: (Result<Void, FleetRequestError>) -> Void = { [weak self] result in
+                guard let self else { return }
+                self.lostMessagesInFlight.remove(item.token)
+                switch result {
+                case .success:
+                    self.lostMessageQueue.acknowledge(item.token)
+                    self.lostMessageStrikes = 0
+                case .failure(.disconnected):
+                    self.lostMessageStrikes += 1
+                case .failure:
+                    // The Mac answered and refused. Resending the same bytes would be refused
+                    // the same way, so it is dropped rather than retried on every connection.
+                    self.lostMessageQueue.acknowledge(item.token)
+                }
+            }
+            if let lostMessageSender { lostMessageSender(command, done) }
+            else if let connector { connector.send(command, then: done) }
+            else { done(.failure(.disconnected)) }
+        }
     }
 
     /// Ask the Mac for a page of a session's conversation.
@@ -864,6 +964,15 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         }
     }
 
+    /// An `infra.*` request (`extend`, `down`) and its stream, for the cloud pane. Answers
+    /// exactly once, `.disconnected` when there is no Mac to ask.
+    func infra(_ request: InfraRequest, progress: @escaping (String) -> Void) async -> Result<InfraOutcome, InfraRequestError> {
+        guard let connector else { return .failure(.disconnected) }
+        return await withCheckedContinuation { continuation in
+            connector.requestInfra(request, progress: progress) { continuation.resume(returning: $0) }
+        }
+    }
+
     func reconnect() {
         connect()
     }
@@ -972,6 +1081,9 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
                     // calls this makes back out through `fleet` already ride the new link
                     // rather than a dead one.
                     self?.timelineModels.values.forEach { $0.linkResumed() }
+                    // Reports that were waiting for a link, and any that were on the wire when
+                    // the last one died (their completions have already run by now).
+                    self?.flushLostMessages()
                     // Once per successful dial, not once per fleet event — see
                     // `refreshNewSessionOptions`, `refreshConversations` and
                     // `refreshRecentlyClosed`'s own comments for why `.connected` is the right

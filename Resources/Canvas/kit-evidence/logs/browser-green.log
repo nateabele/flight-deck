@@ -1,0 +1,40 @@
+
+> flightdeck-canvas-spike@0.0.0 test:browser
+> playwright test
+
+(node:3948) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[WebServer] (node:5117) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 22 tests using 1 worker
+
+(node:6655) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:6655) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(node:6655) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓   1 browser/kit.spec.ts:13:1 › complete gallery has stable, semantic controls, rows, cells and accessible labels (1.9s)
+  ✓   2 browser/kit.spec.ts:38:1 › local bindings and actions read current metadata after same-ID patches and attach once (766ms)
+  ✓   3 browser/kit.spec.ts:76:1 › keyboard selection, dirty segments/list/table values and Escape survive patches (1.1s)
+  ✓   4 browser/kit.spec.ts:95:1 › preview-only profiles, appearance, reduced preferences, enabled state and progress values apply (916ms)
+  ✓   5 browser/kit.spec.ts:123:1 › unsupported final style cannot leak earlier changes or discard a dirty field (880ms)
+  ✓   6 browser/kit.spec.ts:147:1 › checkbox, toggle, numeric, popup and radio controls support native keyboard paths (980ms)
+  ✓   7 browser/kit.spec.ts:178:1 › private secure values cannot escape, action patches keep dirty inputs and removed choices diagnose resets (647ms)
+  ✓   8 browser/kit.spec.ts:228:1 › explicit selection updates, default changes and removed appearance props clear stale state (914ms)
+  ✓   9 browser/kit.spec.ts:248:1 › button actions work through keyed labels and radio groups have an initial keyboard entry (1.0s)
+  ✓  10 browser/renderer.spec.ts:12:1 › keyed patches preserve dirty values, focus, caret, literal text and moved identity (948ms)
+  ✓  11 browser/renderer.spec.ts:34:1 › explicit reset and type/binding/serializer changes report discarded state (1.4s)
+  ✓  12 browser/renderer.spec.ts:72:1 › invalid render retains whole last-good DOM and IME defers structural changes (1.2s)
+  ✓  13 browser/renderer.spec.ts:100:1 › scroll, expansion, selection survive hidden patches and reattachment (1.2s)
+  ✓  14 browser/renderer.spec.ts:144:1 › text selection and explicit authored values have distinct preservation rules (1.1s)
+  ✓  15 browser/renderer.spec.ts:167:3 › late Text.text refusal retains the whole DOM and interaction state (938ms)
+  ✓  16 browser/renderer.spec.ts:167:3 › late Button.label refusal retains the whole DOM and interaction state (1.4s)
+  ✓  17 browser/renderer.spec.ts:167:3 › late TextField.defaultValue refusal retains the whole DOM and interaction state (1.0s)
+  ✓  18 browser/renderer.spec.ts:167:3 › late TextField.value refusal retains the whole DOM and interaction state (897ms)
+  ✓  19 browser/renderer.spec.ts:167:3 › late TextField.placeholder refusal retains the whole DOM and interaction state (1.2s)
+  ✓  20 browser/renderer.spec.ts:167:3 › late Option.value refusal retains the whole DOM and interaction state (847ms)
+  ✓  21 browser/renderer.spec.ts:284:1 › Picker selects authored values after options mount and explicit updates override dirty selection (950ms)
+  ✓  22 browser/renderer.spec.ts:355:1 › leaf labels and keyed children reconcile both ways without replacing sibling controls (1.0s)
+
+  22 passed (58.8s)

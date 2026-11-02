@@ -54,6 +54,12 @@ final class SessionStore: ObservableObject {
     /// is the whole point of the badge.
     @Published private(set) var apiErrors: [UUID: SessionAPIError] = [:]
 
+    /// Each session's cloud machines and budget as last RECORDED on the fleet wire; a session
+    /// with no machine has no key. `FleetProjection` reads this (the drift-oracle rule
+    /// `intakeSummaries` explains), and the sidebar's cloud icon reads it too. Written ONLY by
+    /// `recordSessionClouds`, in the same call that records the events.
+    @Published private(set) var sessionClouds: [UUID: WireSessionCloud] = [:]
+
     /// When each tab last changed activity. Beside `statuses`, not inside `SessionStatus`: that
     /// type is compared for equality in `commitStatuses`' change diff and across the suite, and a
     /// timestamp in it would make every tick a change. Plain, not `@Published` — every write
@@ -1044,10 +1050,9 @@ final class SessionStore: ObservableObject {
     /// this existed, while a false follow orphans a live conversation and mis-resumes the tab
     /// on the next launch.
     ///
-    /// **Process-lifetime, not persisted.** A relaunch starts it empty (seeded only from the
-    /// restored sessions' own pins), so the scenario above can recur exactly once after a
-    /// restart. Making it durable needs a new persisted field and is deliberately out of this
-    /// plan's scope.
+    /// **Persisted** (`SessionSnapshot.codexThreadsEverPinned`), and reloaded before the
+    /// restore's own pin pass. It used to be process-lifetime only, which let the scenario
+    /// above recur once after every relaunch: on 2026-11-01 it did, to the Visual Companion tab.
     private var codexThreadsEverPinned: Set<UUID> = []
 
     /// Tears down the stack the caller meant, whatever the reason. `stop()` funnels into the
@@ -1666,6 +1671,62 @@ final class SessionStore: ObservableObject {
                                        current: accountIsMissing(for: session) ? nil : account(for: session))
         choices.context = contextUsage(id)
         return choices
+    }
+
+    /// `accountChoices`, with the context of a tab whose agent has no status line read from
+    /// that agent's own files (`AgentContextReader`). Async: the file and database reads run
+    /// off the main actor, and OpenCode's window is a question to its server.
+    func accountChoicesWithContext(for id: UUID) async -> WireAccountChoices? {
+        guard var choices = accountChoices(for: id) else { return nil }
+        if choices.context == nil { choices.context = await agentContext(for: id) }
+        return choices
+    }
+
+    /// The context fill of a codex, grok, gemini or opencode tab, or nil (claude's comes from
+    /// `contextUsage`).
+    func agentContext(for id: UUID) async -> WireContextUsage? {
+        guard let session = session(for: id) else { return nil }
+        let recorded = session.transcriptPath.map { URL(fileURLWithPath: $0) }
+        switch session.agent {
+        case .claude:
+            return nil
+        case .codex:
+            guard let rollout = recorded else { return nil }
+            return await Task.detached(priority: .utility) {
+                CodexRolloutFile.tail(rollout).flatMap(AgentContextReader.codex(rolloutTail:))
+            }.value
+        case .grok:
+            guard let transcript = recorded ?? adapter(for: instance(for: session)).binding(for: session).transcriptURL
+            else { return nil }
+            let signals = GrokSessionFiles.sibling(AgentContextReader.grokSignalsName, of: transcript)
+            return await Task.detached(priority: .utility) {
+                guard let data = try? Data(contentsOf: signals) else { return nil }
+                return AgentContextReader.grok(signals: data, readAt: AgentContextReader.modified(signals) ?? Date())
+            }.value
+        case .gemini:
+            let transcript = recorded ?? geminiPaths.transcript(session.pinnedConversationID)
+            let store = GeminiPaths.conversation(ofTranscript: transcript).map { $0.paths.stepStore($0.id) }
+                ?? geminiPaths.stepStore(session.pinnedConversationID)
+            return await Task.detached(priority: .utility) { AgentContextReader.gemini(store: store) }.value
+        case .opencode:
+            guard let sessionID = OpenCodeIdentity.sessionID(fromTranscript: recorded) else { return nil }
+            let account = instance(for: session).account
+            let stack = openCodeStacks[account]
+            guard let database = stack?.server.databaseURL
+                    ?? OpenCodeMirror.databaseURL(home: home(ofAccount: account, agent: .opencode))
+            else { return nil }
+            guard let tokens = await Task.detached(priority: .utility, operation: {
+                AgentContextReader.openCodeTokens(database: database, session: sessionID)
+            }).value,
+                let client = try? stack?.adapter.client(),
+                let (status, body) = try? await client.http.send(OpenCodeRequest(
+                    method: "GET", path: "/config/providers", query: ["directory": session.transcriptDirectory])),
+                (200..<300).contains(status),
+                let window = AgentContextReader.openCodeWindow(
+                    providers: body, providerID: tokens.providerID, modelID: tokens.modelID)
+            else { return nil }
+            return AgentContextReader.openCode(tokens, window: window)
+        }
     }
 
     /// The refusals shared by every tab that cannot move right now, or nil when it can.
@@ -2296,6 +2357,11 @@ final class SessionStore: ObservableObject {
     /// exactly as before. Read at launch time, so it must be set before `restore()` — the
     /// convenience initializer takes it for that reason.
     var delegationHooks: DelegationSessionHooks?
+    /// Cloud machines, which a closing tab takes with it. Set once the app has built them.
+    var infraHooks: InfraSessionHooks?
+
+    /// Injected before restore; nil in ordinary unit stores and reset launches.
+    var canvasSkills: CanvasSkillLifecycle?
 
     /// Claude tabs whose agent was already running in its daemon when this run restored them
     /// (`restore`'s `isLive`). Only these can hold a plugin older than this bundle's, since a
@@ -2729,6 +2795,23 @@ final class SessionStore: ObservableObject {
     /// registering the store itself would replace its other registration. Per store, not
     /// shared: a test process builds many stores, and a shared owner would leave only the last.
     private let intakeRetentionTicker = IntakeRetentionTicker()
+
+    /// Replaces every session's cloud summary with `next` (a session absent from it has none)
+    /// and records one `sessionCloudChanged` per session whose summary differs at all. The
+    /// caller (`SessionCloudMonitor`) decides when a summary is worth re-sending; this only
+    /// keeps the cache and the wire in step. Sessions this store does not hold are dropped:
+    /// an event for an unknown tab would fold into nothing on the mirror.
+    func recordSessionClouds(_ next: [UUID: WireSessionCloud]) {
+        let known = Set(repos.flatMap { $0.sessions.map(\.id) })
+        let filtered = next.filter { known.contains($0.key) }
+        guard filtered != sessionClouds else { return }
+        let ids = Set(filtered.keys).union(sessionClouds.keys).sorted { $0.uuidString < $1.uuidString }
+        let events: [FleetEvent] = ids.compactMap { id in
+            filtered[id] == sessionClouds[id] ? nil : .sessionCloudChanged(id: id, cloud: filtered[id])
+        }
+        sessionClouds = filtered
+        emit(events)
+    }
 
     /// Recomputes every project's summaries and records the difference. A project with Flight
     /// Control off never touches `intakeService`, so a Mac that never enabled it never builds
@@ -3409,6 +3492,7 @@ final class SessionStore: ObservableObject {
         daemon: SessionDaemon = SessionDaemon(),
         intakesRoot: URL? = nil,
         delegationHooks: DelegationSessionHooks? = nil,
+        canvasSkills: CanvasSkillLifecycle? = nil,
         flywheelTools: FlywheelToolPaths = .system,
         swarmsRoot: URL? = nil,
         controlSocket: URL? = nil,
@@ -3461,6 +3545,7 @@ final class SessionStore: ObservableObject {
         // Before `restore()` too: it launches every restored tab, and a tab launched without
         // its shim directory on `PATH` never routes a command for the life of its shell.
         self.delegationHooks = delegationHooks
+        self.canvasSkills = canvasSkills
         self.statusIsAlive = statusIsAlive
         // Before the sweep below, which reports through it.
         if let reapReporter { self.reapReporter = reapReporter }
@@ -4306,7 +4391,13 @@ final class SessionStore: ObservableObject {
     /// waits for it, which is a visible hitch where the UI lives. Everything after it is
     /// main-actor work by construction: the transport and the client both are.
     private func startCodex(account: UUID?) async throws {
-        if let handshake = codexHandshake[account] { return try await handshake.value }
+        if let handshake = codexHandshake[account] {
+            try await handshake.value
+            if let stack = codexStacks[account] {
+                await canvasSkills?.prepare(skillsRoot: CodexDelegateSkill.resolvedHome(stack.transport.home).appendingPathComponent("skills"))
+            }
+            return
+        }
         let stack = makeCodexStackIfNeeded(account: account)
         let task = Task { @MainActor in
             // Bounded, and that matters more here than anywhere else in this method: this
@@ -4329,6 +4420,7 @@ final class SessionStore: ObservableObject {
             // a file written into their codex home. It also runs before any of this account's
             // tabs spawns its TUI, so even the first tab starts with the skill on disk. It is
             // off-main and bounded; see `installBundledOffMainActor`.
+            await canvasSkills?.prepare(skillsRoot: CodexDelegateSkill.resolvedHome(stack.transport.home).appendingPathComponent("skills"))
             await CodexBundledSkill.installOffMainActor(
                 skills: [.delegate, .visualProvider], codexHome: stack.transport.home)
             if CodexVersionProbe.isAtLeast(version, minimum: "0.163.0") {
@@ -4340,6 +4432,9 @@ final class SessionStore: ObservableObject {
                 try stack.transport.start()
             }
             try await CodexProcessTransport.verifyHandshake(stack.rpc)
+            // The account daemon may already have loaded threads from before this app run.
+            // Refresh only after initialize, on that same daemon, without starting a turn.
+            if canvasSkills != nil { await refreshCanvasSkills(account: account, stack: stack) }
             if stack.transport.sharedSocketPath != nil {
                 // Restore attached tabs only after initialize: an earlier request is dropped
                 // by the unopened transport and would leave its sidebar status idle forever.
@@ -4364,6 +4459,60 @@ final class SessionStore: ObservableObject {
             // land after a later creation has already replaced it.
             stopCodex(account: account, expected: stack)
             throw error
+        }
+    }
+
+    func canvasCodexHome(for session: Session) -> URL {
+        home(ofAccount: instance(for: session).account, agent: .codex)
+    }
+
+    /// Called after materialization/reconciliation, including startup with adopted tabs.
+    /// Never builds a stack just to refresh it: only the account's existing connection is used.
+    func canvasSkillsReconciled(skillsRoot: URL, changed: Bool, isCurrent: @escaping () -> Bool) {
+        guard isCurrent() else { return }
+        if CanvasSkill.sameRoot(skillsRoot, ClaudePluginLocation.materializedDirectory.appendingPathComponent("skills")) {
+            if changed {
+                let tabs = Set(repos.flatMap(\.sessions).filter { $0.agent == .claude }.map(\.id))
+                armPluginReload(pluginChanged: true, adopted: tabs.union(pluginReload.stale),
+                                stillStale: pluginReload.stale, save: savePluginReloadStale)
+            }
+            return
+        }
+        for (account, stack) in codexStacks where CanvasSkill.sameRoot(CodexDelegateSkill.resolvedHome(stack.transport.home).appendingPathComponent("skills"), skillsRoot) {
+            Task { @MainActor [weak self, weak stack] in
+                guard let self, let stack, self.codexStacks[account] === stack,
+                      let handshake = self.codexHandshake[account] else { return }
+                // Startup registration can finish while initialize is still in flight. Wait
+                // for that SAME handshake; never send skills/list into an unopened transport.
+                await Self.refreshCanvasSkillsAfterHandshake({ try await handshake.value }, isCurrent: isCurrent) {
+                    guard self.codexStacks[account] === stack else { return }
+                    await self.refreshCanvasSkills(account: account, stack: stack, isCurrent: isCurrent)
+                }
+            }
+        }
+    }
+
+    /// Shared with the in-memory deferred-handshake regression; no process/stack is built here.
+    static func refreshCanvasSkillsAfterHandshake(_ handshake: () async throws -> Void,
+                                                  isCurrent: () -> Bool,
+                                                  refresh: () async -> Void) async {
+        guard isCurrent() else { return }
+        do { try await handshake() } catch { return }
+        // The same stack can survive a disable while initialize is suspended. Its identity
+        // does not authorize a refresh from the superseded enable generation.
+        guard isCurrent() else { return }
+        await refresh()
+    }
+
+    private func refreshCanvasSkills(account: UUID?, stack: CodexStack, isCurrent: () -> Bool = { true }) async {
+        guard isCurrent() else { return }
+        let cwds = repos.flatMap(\.sessions).filter {
+            instance(for: $0) == AgentInstance(agent: .codex, account: account)
+        }.map(\.transcriptDirectory)
+        let refreshed = await CanvasSkillRefresh.codex(rpc: stack.rpc,
+            shared: stack.transport.sharedSocketPath != nil, cwds: cwds, isCurrent: isCurrent)
+        if !refreshed && !cwds.isEmpty && isCurrent() {
+            NSLog("[CanvasSkill] Codex skill refresh unavailable; if missing, open a new tab or restart the terminal when convenient. Existing sessions were retained.")
         }
     }
 
@@ -4732,6 +4881,9 @@ final class SessionStore: ObservableObject {
     ) -> Bool {
         guard repos.isEmpty else { return false }
         guard let snapshot = persistence?.load() else { return false }
+        // Before anything reconciles: the restore's own pin pass must already know every thread
+        // a tab held last run, closed tabs' included.
+        codexThreadsEverPinned.formUnion(snapshot.codexThreadsEverPinned ?? [])
 
         // Above the emptiness guard on purpose. That guard returns early when the last run ended
         // with every session closed, and `SessionStore.init` answers a false return by calling
@@ -5360,6 +5512,11 @@ final class SessionStore: ObservableObject {
             // Re-read after the await: the tab may have been closed, moved, or re-pinned by
             // the restore path while this round trip was in flight.
             guard let session = self.session(for: tabID) else { continue }
+            // And the creation guard again: one that began during the round trip may already
+            // have its thread in `threads`, with no tab in `repos` and nothing in
+            // `codexThreadsEverPinned` to say so. On 2026-11-01 that moved the Visual Companion
+            // tab onto a test tab's brand-new thread.
+            guard codexCreationsInFlight[group.instance.account, default: 0] == 0 else { continue }
             let pinned = session.pinnedConversationID
 
             // Every pin held by a *different* live tab, whatever agent it runs. Built here
@@ -5538,6 +5695,8 @@ final class SessionStore: ObservableObject {
         // "this run died and left its children behind".
         snapshot.owner = Self.selfIdentity
         snapshot.selectionHistory = selectionHistory.isEmpty ? nil : selectionHistory
+        snapshot.codexThreadsEverPinned = codexThreadsEverPinned.isEmpty
+            ? nil : codexThreadsEverPinned.sorted { $0.uuidString < $1.uuidString }
         persistence?.save(snapshot)
     }
 
@@ -5740,6 +5899,7 @@ final class SessionStore: ObservableObject {
         // re-takes it when the agent runs again.
         accountResolver?.release(holder: id)
         delegationHooks?.sessionClosed(id)
+        infraHooks?.sessionClosed(id)
         updatePluginReload { $0.forget(id) }
         // A tab closed while frozen or mid-rollover leaves nothing to restore a draft into.
         frozenComposers[id] = nil
@@ -9887,6 +10047,9 @@ final class SessionStore: ObservableObject {
                now.timeIntervalSince(raised) < Self.dialogRetireGrace { continue }
             pendingDialogs[conversation] = nil
             pendingDialogRaisedAt[conversation] = nil
+            // The watcher persists its attribution across launches; an ended wait must not
+            // come back as a restored dialog on the next one.
+            hookEventWatcher?.forgetDialog(conversation)
         }
     }
 

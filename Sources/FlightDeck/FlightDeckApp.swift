@@ -281,14 +281,15 @@ struct FlightDeckApp: App {
     ///
     /// Under a UITest reset its admin socket is a path nothing listens on and its LaunchAgent is
     /// `InertAgentService`, so a reset run never reads, arms or revokes the developer's real
-    /// hostd, and never registers (or unregisters) the real `dev.flightdeck.hostd` agent.
+    /// hostd, and never registers (or unregisters) the real `dev.flightdeck.hostd` agent. Its
+    /// Code Index model is inert too: a reset run never reads or restarts the real index daemon.
     @MainActor
     private static func makeHostingController() -> HostingController {
         guard !isResettingState else {
             return HostingController(service: InertAgentService(),
                                      adminPath: "/tmp/fd-uitest-\(UUID().uuidString.prefix(8)).sock")
         }
-        return HostingController(adminPath: HostingController.defaultAdminPath)
+        return HostingController(adminPath: HostingController.defaultAdminPath, index: .live())
     }
 
     /// Builds the fleet service and starts its listener, unless the launch is a UITest
@@ -303,6 +304,36 @@ struct FlightDeckApp: App {
         // Before either socket starts, like delegation below, so no `infra.*` request is ever
         // answered `infra_unavailable` by a fleet that had not been handed its service yet.
         service.infra = infra
+        let canvas = CanvasControl(
+            root: (stateDirectory() ?? FileSessionPersistence.defaultDirectory()).appendingPathComponent("Canvas", isDirectory: true),
+            resources: Bundle.main.resourceURL!.appendingPathComponent("production", isDirectory: true),
+            enabled: { !isResettingState && CanvasPreferences.isEnabled() },
+            ownerProject: { [weak store] session in store?.repos.first(where: { $0.sessions.contains(where: { $0.id == session }) })?.id })
+        canvas.projectRoot = { [weak store] id in store?.repos.first(where: { $0.id == id })?.url }
+        canvas.adapterPrompter = CanvasAdapterAlertPrompter()
+        // An intake's project, for canvases an intake owns. Inbox and thread lookup stay unset until Planning v2 installs them,
+        // so comments from an intake canvas refuse with `threads_unavailable` rather than queue.
+        canvas.intakeProject = { [weak store] id in
+            guard let store, let intake = store.intakeService.intakes.first(where: { $0.id == id }) else { return nil }
+            let key = IntakeService.projectKey(intake.projectPath)
+            return store.repos.first(where: { IntakeService.projectKey($0.url.path) == key })?.id
+        }
+        if !isResettingState {
+            canvas.setPreference = { value in
+                UserDefaults.standard.set(value, forKey: CanvasPreferences.enabledKey)
+            }
+            canvas.onEnablementChanged = { [weak store] in store?.canvasSkills?.setEnabled($0) }
+            canvas.skillDeliveryStatus = { [weak store] in store?.canvasSkills?.status ?? "" }
+            store.canvasSkills?.onStatus = { [weak service] _ in service?.objectWillChange.send() }
+        }
+        canvas.deliveryChannel = CanvasAgentDelivery(store: store, peers: { [weak service] in service?.peerMessaging },
+            enabled: { !isResettingState && CanvasPreferences.isEnabled() })
+        service.canvas = canvas
+        // Reads only (the registry, the ledger), so it runs under a reset too: a reset run has
+        // no machines and the monitor then does nothing.
+        service.cloudMonitor = SessionCloudMonitor(service: infra, store: store)
+        service.cloudMonitor?.start()
+        store.infraHooks = infra  // a closing tab destroys its cloud machines
         fleetRef.fleet = service
         // The UITest gate is hermetic: a listener advertising this Mac on the real LAN
         // during a GUI test would be a live service, not a test fixture.
@@ -388,6 +419,14 @@ struct FlightDeckApp: App {
         let planningFixtureIntakes: URL? = nil
         #endif
 
+        // Keep Canvas out of the unconditional base plugin source/manifest. Refresh the base
+        // first; the separately managed opt-in folder can then survive app updates intact.
+        let canvasSkills: CanvasSkillLifecycle? = resetState ? nil : CanvasSkill.bundledSource().map {
+            CanvasSkillLifecycle(source: $0, enabled: CanvasPreferences.isEnabled())
+        }
+        if !resetState, let plugin = ClaudePluginLocation.directory(bundle: .main) {
+            ClaudePluginLocation.refreshMaterialized(from: plugin)
+        }
         let store = SessionStore(
             ghostty: GhosttyApp.shared,
             resetState: resetState && fixture == nil,
@@ -417,6 +456,7 @@ struct FlightDeckApp: App {
             intakesRoot: planningFixtureIntakes ?? (Self.stateDirectory() ?? FileSessionPersistence.defaultDirectory())
                 .appendingPathComponent("intakes", isDirectory: true),
             delegationHooks: delegation,
+            canvasSkills: canvasSkills,
             flywheelTools: flywheelTools,
             swarmsRoot: swarmsRoot,
             // The same values `makeFleetService` hands the store, here as well so the tabs this
@@ -430,12 +470,25 @@ struct FlightDeckApp: App {
         // in the real defaults domain, and a reset run has no adopted tabs anyway.
         if !resetState, let plugin = ClaudePluginLocation.directory(bundle: .main) {
             // Refresh the copy first, so the `/reload-plugins` this arms reads the new bytes.
-            ClaudePluginLocation.refreshMaterialized(from: plugin)
             store.armPluginReload(
                 pluginChanged: PluginReload.pluginChanged(
                     current: PluginReload.fingerprint(of: plugin), defaults: .standard),
                 stillStale: PluginReload.staleTabs(in: .standard),
                 save: { PluginReload.recordStale($0, in: .standard) })
+        }
+        canvasSkills?.onReconciled = { [weak store] root, changed, reconciliation in
+            store?.canvasSkillsReconciled(skillsRoot: root, changed: changed, isCurrent: reconciliation.isCurrent)
+        }
+        canvasSkills?.register(skillsRoot: ClaudePluginLocation.materializedDirectory.appendingPathComponent("skills"))
+        // Clean up a previously used account even when its last tab was closed before quit.
+        // Each account's own CODEX_HOME receives an additive skill, never config/instructions.
+        for account in preferences.preferences.liveAccounts where account.agent == .codex {
+            canvasSkills?.register(skillsRoot: account.home.appendingPathComponent("skills"))
+        }
+        // Restored/adopted account homes need delivery even when no new TUI was launched.
+        for tab in store.repos.flatMap(\.sessions) where tab.agent == .codex {
+            let home = store.canvasCodexHome(for: tab)
+            canvasSkills?.register(skillsRoot: home.appendingPathComponent("skills"))
         }
         // Set after the store exists: the service schedules itself on the store's `WatchClock`.
         store.capabilityIndexService = Self.makeCapabilityIndexService(store: store, resetState: resetState)
@@ -534,6 +587,8 @@ struct FlightDeckApp: App {
     var body: some Scene {
         RootWindow(store: store, preferences: preferences,
                    phoneActiveSessions: fleet.phoneActiveSessions)
+            .environment(\.sessionCloudActions,
+                         .live(service: infra.service, preferences: preferences))
             .commands {
                 FlightDeckCommands(store: store, preferences: preferences)
             }

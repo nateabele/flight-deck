@@ -1,5 +1,17 @@
 # Flight Deck — Session Handoff
 
+> **Canvas M1 foundation (2026-10-27, `feat/canvas-ts-engine`).** Default-off app-owned
+> WebKit canvas, native lease/replay lifecycle, local-control CLI, durable read/export,
+> and persistent declarative DOM. See [CANVAS.md](CANVAS.md). Task8 managed opt-in
+> skill delivery and Task4 Apple-style kit are implemented, including explicit OS profiles,
+> native reference evidence and immutable resource-byte hooks. Task5 adds immutable hierarchical
+> checkpoints, dependency comparison and previewed subtree restore through `canvas apply`.
+> Task6 adds the mounted scope/history panel, read-only comparison/Apply, Back/Forward,
+> undoable restores, retained branch tips and selective branch adoption through the same
+> opaque CLI route. Task7 adds element comments, immutable rendered anchors and explicit native inbox feedback
+> with frozen context, native intent grants and crash-safe uncertain receipts. See CANVAS.md
+> and the canonical feedback recipes. Kit1.2/v2 profile/CSS bytes stay unchanged.
+
 > **Native cross-tab peer messaging (2026-10-23 UTC).** The bundled native helper,
 > app-owned inbox routing, and `flightdeck peer list|send|receive|mcp` connect agent
 > tabs through Claude's native protocol. No model/runtime runs in the helper.

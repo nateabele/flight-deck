@@ -746,6 +746,25 @@ OAuth client is created by hand (probe P1: the API cannot create one), from a tw
 and Paste from Clipboard; the policy step diffs with `HuJSONPatcher` and writes with the fetched
 `ETag`, falling back to copying `HuJSONPatcher.snippet` and opening the policy editor.
 
+**A session's cloud on the wire.** A session that owns a machine that still exists shows a cloud
+icon in the sidebar (Mac popover) and a cloud pane on the phone, both fed by
+`WireSession.cloud` (`WireSessionCloud`: machines oldest first, the session's spend and burn
+rate, its budget, this month's spend and cap). `InfraService` is not observable, so
+`SessionCloudMonitor` (`FleetService.cloudMonitor`, started in `makeFleetService`; it only reads,
+so it runs under a reset too) polls it every 5 s, and at once whenever an `infra.*` request or a
+`run --on` auto-up finishes (`InfraService.onOperationFinished`). It does nothing on a Mac with no
+machines. Spend moves every second, so the value carries a baseline (`spentUsd` at `asOf`) and a
+rate (`hourlyUsd`) that a client extrapolates (`spent(at:)`, `remaining(at:)`); the pure
+`SessionCloudMonitor.resend` keeps the previously recorded value unless its `structure` changed
+(a machine added, gone or changing state, a budget or deadline moved, the rate changed) or the
+baseline is 300 s old while money is being spent. `SessionStore.recordSessionClouds` diffs and
+emits `session.cloud` (nil clears), which `FleetService` withholds from a peer that did not claim
+`FleetCapability.cloud` (an older phone's decoder throws on an unknown tag). A paired phone may
+send exactly `infra.ls` (no orphan scan), `infra.extend` and `infra.down` by name, answered
+through the same streamed `infraProgress` frames as the CLI (`FleetService.phoneMayRequest`);
+`up`, `doctor`, `budget` and an orphan `down` stay local-only (`out_of_scope`), since they create
+machines on a recipe only this Mac's repos name or reach the cloud accounts directly.
+
 ## Preferences
 
 `Sources/FlightDeck/Preferences/` holds a pure core and a SwiftUI shell over it.
@@ -856,11 +875,20 @@ same way. It is a Rust crate, **never in the Xcode project**; the app build only
   index` on Linux): `fdindex.sock`, `daemon.pid`, `daemon.log`, `launchd.log`, and one `.db` per
   repository. `--store`, `--socket`, `FLIGHTDECK_INDEX_DIR` and `FLIGHTDECK_INDEX_SOCKET` move it,
   which gives a fully separate daemon (tests and scratch runs). Facts are derived data: any `.db`
-  can be deleted and is rebuilt from git.
+  can be deleted and is rebuilt from git. A blob's facts (symbols, imports, references, type
+  relations and the Swift type facts) are one columnar, zstd-compressed chunk (`src/chunk.rs`); a
+  changed layout bumps the schema version, which rebuilds the file.
 - **Clients.** `fdindex <tool>` is the CLI. `fdindex mcp` is the stdio MCP shim: it holds no index,
   sends its launch directory as `cwd` on every call, reconnects when the daemon restarts, and
   answers `state: UNAVAILABLE` when it cannot reach or start the daemon. Started as `qartez`
   (a symlink, installed at switch-over) it is the qartez alias with the same tool names.
+  The tool list is the 19 first-cut tools under their qartez names plus one `qartez_analyze`, whose
+  `report` enum selects the analysis tier (`unused`, `cochange`, `context`, `hierarchy`,
+  `diff_impact`, `hotspots`; `src/tools/analyze.rs`) and whose `report=help` documents the
+  per-report parameters on demand. Every listed schema costs every session context, so the tier is
+  one small schema instead of qartez's tool per analysis, and the schemas carry no JSON-schema
+  boilerplate: 9,814 tokens per session before the tier, 8,155 with it (tool contract, "Analysis
+  tier").
   `--no-start` (or `FLIGHTDECK_INDEX_NO_START`) forbids starting the daemon for every client verb.
   **Codex needs the socket allowed.** Under `codex exec -s read-only` or `-s workspace-write` the
   macOS seatbelt refuses `connect()` to a Unix socket with EPERM (measured). A client that gets
@@ -869,6 +897,12 @@ same way. It is a Rust crate, **never in the Xcode project**; the app build only
   blocking Unix sockets (for Codex: -s workspace-write -c sandbox_workspace_write.network_access=true,
   or run outside the sandbox); fall back to rg`. `fdindex guard` still allows. With that flag the
   same call answers from the daemon (verified).
+- **Working-set ordering (`near`, `src/near.rs`).** The service remembers the last 8 files each
+  worktree read or outlined and passes them, after the worktree's changed files, as the default
+  seed set (`Ctx::recent`). `find`, `grep`, `refs` and `calls` order their rows by graph distance
+  from it; `impact` orders its two capped lists by it but never its ranked importer/co-change
+  interleave, even when `near` is explicit. Each default was set from paired eval runs with
+  leak-free seeds (`examples/eval_near.rs`; numbers in the tool contract, "near").
 - **Freshness.** A request sees every edit made before it, by whatever tool, because it looks at
   the file system itself: the daemon keeps each active worktree's view and, per request, `stat`s
   every indexed file and every non-ignored directory (~2 ms on tessera, against 14 to 20 ms for the
@@ -882,7 +916,18 @@ same way. It is a Rust crate, **never in the Xcode project**; the app build only
   the ref watcher (macOS, one FSEvents stream over every known repository's common dir): a
   commit, checkout or rebase re-reads the branch heads and prepares the new base tree of each kept
   worktree before anyone asks (listing derived from the old tree with `git diff-tree`, only unseen
-  blobs parsed). Linux has no ref watcher yet; nothing depends on it.
+  blobs parsed). On Linux the same watcher runs on inotify (`src/watch/inotify.rs`), which
+  watches single directories, so each repository costs one watch per directory that can hold a
+  ref it acts on: the common dir, `refs`, every directory under `refs/heads`, `worktrees` and each
+  `worktrees/<name>` (tags and remote-tracking refs are not watched; a fresh clone is 3 watches).
+  New branch folders are watched as their creation is read. At most 256 watches per repository
+  and 8,192 (or a quarter of `max_user_watches`) in all; a folder past the bound is a late
+  warm-up, never a wrong answer. Measured in a Debian container on an 80-commit clone of this
+  repository (2,647 files, 883 differing between the two commits checked out): the first query
+  after a checkout (4 s after it) took 34 to 92 ms without the watcher and 5 to 13 ms with it once
+  both commits had been seen, and 874 to 955 against 438 to 475 ms for the first checkout of the
+  older commit (two runs each); an idle daemon used at most one CPU tick in 30 s either way (load
+  average 75 to 310 on a shared machine).
 - **Retention.** A blob's facts live while a tree of a live worktree's HEAD, an overlay or a branch
   head names the blob; every view a request answers from is recorded in the store, which is what
   makes it a root. The daemon collects hourly, after a worktree's directory disappears (noticed
@@ -890,6 +935,17 @@ same way. It is a Rust crate, **never in the Xcode project**; the app build only
   2000 at a time with the writer released between chunks, then free pages 256 at a time and a WAL
   truncate. A repository whose common dir is gone has its database deleted. `fdindex status`
   reports the last collection, bytes reclaimed and free pages.
+- **Trigram index.** `grep search_bodies=true worktrees=…` narrows the blobs it reads with a
+  blob-keyed trigram index per repository (`src/trigram/`, Cox's design): dense `u32` ordinals per
+  committed blob, ASCII-folded trigram postings (delta varints or a Roaring bitmap, whichever is
+  smaller) in immutable memory-mapped segment files in `<repo>.tri/` beside the `.db`, new blobs
+  appended as delta segments by a background writer (`git cat-file`) and merged into one base past
+  eight segments, per-commit ordinal arrays and Roaring bitmaps in memory, and a `regex-syntax` HIR
+  planner. The plan is a necessary condition, so candidates are verified by the same matcher and
+  the rows never change; overlay files and blobs not yet indexed are always read. A blob's trigrams
+  never go stale, so there is nothing to invalidate; the directory is deleted with its database.
+  Measured on tessera (108 worktrees, 9,459 distinct blobs, 209 MB): 22.1 MB of index, built in
+  10 to 15 s at load 230 to 550.
 - **Memory.** `fdindex daemon --memory-mb N` (default 1536) is a target for the process's RSS. What
   the daemon can free is heap, and RSS follows it only loosely on macOS (about 1.2 times the heap
   plus 130 to 190 MB that is not graphs; freed pages stay resident until the kernel wants them,
@@ -904,19 +960,213 @@ same way. It is a Rust crate, **never in the Xcode project**; the app build only
   what stayed live. On tessera with about 90 worktrees queried in turn: 1.8 GB RSS under the old
   1.5 GB budget, 1.43 GB under the new default; with 30 busy clients 2.6 GB became 1.66 GB (the
   contract spec has the table, and the latency price of a smaller cache).
+- **Mutators across linked views.** A rename, move, safe_delete or rename_file whose symbol or
+  file another view uses (`formula-editor` importing `tessera/designer/src` through `elm.json`)
+  is refused unless the agent names those views in `views`; then each named view's share is
+  planned from the sites `links::Views` finds there (`src/tools/mutate/external.rs`), the write
+  gates of every view involved are taken sorted by path before the first look (so two such
+  mutators cannot deadlock), every file of every view is written by one
+  `edit::apply_change_sets` (all or none, with rollback across views), and every view is
+  re-indexed before the answer (`src/service/xview.rs`). A view the agent did not name is never
+  written.
 - **Shared blocks.** The graphs of one repository share each file's resolution (imports,
   reference targets, file edges) as an `Arc` block, hash-consed by content in a per-repository
   table (`src/graph/blocks.rs`), with file indices from a per-repository numbering so that blocks
   of nearby commits compare equal. Per graph remain the block pointers, sorted-array name and
   incoming indexes (`src/graph/compact.rs`) and PageRank. 44 cached tessera graphs: 1.81 GB RSS
   before, 0.81 GB after.
+- **Per-graph tool tables.** What a tool would otherwise derive from the whole graph on every call
+  is built on first use and kept with the graph, dropped by `finalize` with everything else it
+  derives: the BM25 word index, the personalized-PageRank adjacency, and `impact`'s tables
+  (`src/tools/impact_index.rs`): source keys and test subjects by language for the tests group,
+  and each seed's co-change partners among the view's files, memoised against the repository's
+  co-change at its HEAD (itself computed once per repository and HEAD). On tessera the `impact` tool
+  went from 1.5 / 2.3 ms to 0.45 / 1.2 ms (TS / Elm file, p50 in the daemon) with its output byte
+  for byte the same over 63 answers.
+- **Result order.** Every list tool ranks its rows before a cap cuts them (the contract's "Rank,
+  then cut"). `grep`'s prefix rows (`src/tools/grep_order.rs`) put a file named after the query
+  first (exact stem, then stem prefix, case-insensitive), then file PageRank; a `near` seed set
+  reorders on top. Measured per term on 200 + 200 commits, File@1/5/10 went from 3.0/5.7/10.7 to
+  7.0/8.6/13.0 (flight-deck) and 3.5/8.3/13.2 to 8.5/9.4/14.1 (tessera).
+- **Guard.** `fdindex guard` (the PreToolUse hook) asks the daemon for the edited file's PageRank
+  and blast radius. The blast radius takes in dependent views (repositories whose manifests link
+  into the file's) only when the engine already holds their graphs (`Engine::held_graph`, a cache
+  lookup): the hook never builds, loads or reads git for them, so its latency does not depend on
+  who links in.
+- **Overlay layers.** A dirty worktree's graph (`with_changes` on its base commit's) shares more
+  than blocks: its name and incoming-reference indexes are *layers* over the base's, holding only
+  the entries of the files whose facts (names) or resolution (incoming) differ and masking the
+  base's entries for those files; a lookup merges the two runs by file, so answers and their order
+  are a flat index's. One level only (never a layer over a layer), and past a quarter of the files
+  masked the index is flat again. The path index, the resolver's path set, importers,
+  ref-dependents and Elm module table are the base's own `Arc`s when they came out equal (the path
+  index and path set whenever no path was added or removed). `fingerprint` covers the indexes, so
+  every overlay-equals-full-rebuild test checks them. Exact live heap per dirty tessera overlay
+  graph: 6.5 MB before, 1.1 MB after a body edit and 2.3 MB after one that adds a file (what is
+  left is the file table and PageRank).
+- **Compact kept views.** A kept view's base index (`refresh::BaseIndex`) and stat snapshot
+  (`sweep::Snapshot`) search the commit's shared listing (`src/listing.rs`, binary search, with a
+  sorted permutation only for a listing not already in byte order) instead of copying every path
+  into maps of their own; the snapshot keeps a 40-byte stat per base file by position and a map
+  only for files outside the base tree. 1.24 MB a tessera worktree before, 0.17 MB after.
+- **Package views.** A reference into a dependency resolves to a symbol of that package version
+  (`src/pkgview.rs`), never ranked and never a file edge: Elm from `docs.json` under `ELM_HOME`
+  (`src/graph/elm_pkg.rs`), TypeScript and JavaScript from the declaration files of
+  `node_modules` and `@types` (`src/pkgview/npm.rs`, `src/graph/ecma_pkg.rs`). Package files are
+  only read, parsed once per process per package version and file, and shared by every view.
+  On tessera they took TypeScript unresolved references from 57,858 to 38,194 and JavaScript from
+  25,997 to 22,269; the process-wide npm caches hold about 18 MB for it.
+- **Package views.** A reference into a dependency resolves to a symbol of that package version,
+  read from the package manager's cache and never written: Elm's `docs.json` under `~/.elm`
+  (`src/pkgview.rs`), Rust crates of `Cargo.lock` from `~/.cargo/registry/src` and std/core/alloc
+  from the rust-src component, each crate's `pub` surface parsed with tree-sitter on first use
+  (`src/pkgview/cargo.rs`). One copy per process, shared by every graph; a package reference has
+  no target, so it adds no edge, rank or rename site (`src/graph/elm_pkg.rs`,
+  `src/graph/rust_pkg.rs`). On tessera Rust unresolved references went from 23,481 to 11,425 and
+  on this repository from 23,843 to 13,405 (nearly all of the rest are method calls,
+  which need the receiver's type). Loading std, core and alloc used to cost about two CPU seconds
+  once per daemon (and 150 MB of transient memory), nearly all of it core's `stdarch` intrinsics:
+  15,800 of core's 21,600 names, pulled in by a `#[path]` outside core's source directory. A
+  module reached that way is built as a view of its own on the first lookup into it (under the
+  same module paths), function bodies are blanked before parsing (a view holds names and
+  signatures), and a first graph build reads in parallel the crates its Rust files name, the npm
+  modules its TypeScript files import and the Elixir project, instead of one file at a time
+  (`preload_*` in `src/graph/`; the Elixir preload covers the project of every directory with
+  an Elixir file, so resolution never loads one). After the preload a first build resolves its
+  files in parallel (`resolve_all` in `src/graph.rs`): `resolve_file` only reads, a chunk of
+  files resolves at a time on a pool of its own (half the cores, so other clients' reads on the global pool are not queued behind a build), and each chunk's results are interned in file order, so the graph is
+  the serial one (`tests/parallel_resolve.rs` pins it, order included). The package loads that
+  spawn tasks of their own run outside every lock, and a package view is parsed once per process
+  and read after. `FD_INDEX_SERIAL_RESOLVE=1` forces the serial pass. The crates a repository
+  reaches take about 10 to 16 MB of heap.
+- **Package views.** A reference into a dependency resolves to a symbol of that package version
+  (`Confidence::Package`, no target, never ranked), read only from what is already on disk and
+  parsed once per process: Elm from `$ELM_HOME`'s `docs.json` (`src/pkgview.rs`); Elixir's
+  standard library from the installed release's `.beam` files (EEP-48 `Docs` chunk, else the
+  export table) and Mix dependencies at their `mix.lock` versions from `deps/` sources plus a
+  matching `_build` (`src/hexview/`). Elixir `use` is followed into `__using__` (and ExUnit's
+  `using do`): what it imports and aliases reach the using file (`src/graph/elixir_pkg.rs`). On
+  tessera, Elixir unresolved references went from 31,883 to 958.
+- **Package views.** References into a dependency bind to the dependency's own declaration
+  (`Confidence::Package`, never ranked, no file edge): Elm packages from `~/.elm` (`src/pkgview.rs`)
+  and, for Swift, the active Apple SDK (`src/pkgview_swift/`, `src/graph/swift_pkg.rs`), read from
+  each module's `.swiftinterface` and its framework headers plus API notes, once per process and
+  SDK version (59 modules for flight-deck: 0.3 s CPU, 14 to 29 MB RSS; a full graph then takes
+  1.4 s CPU instead of 1.0 s). On flight-deck the SDK views took Swift's unresolved references
+  from 134,317 to 35,400 at 0.995 precision against the Xcode index store;
+  `swift-symbolgraph-extract` would be exact but took 113 s and 1.2 GB for Foundation alone. `src/indexstore.rs` reads that index store (libIndexStore, `dlopen`ed) as a precise layer
+  and as the answer key `examples/swiftres.rs` scores the heuristics with.
+- **Package cache.** What parsing a package produced is kept in `packages.fdpkg` beside the
+  repositories' databases (`src/pkgstore.rs`), so a daemon restart, or a second repository that
+  names the same crate, npm package, Mix dependency or SDK module, decodes it instead of parsing it
+  with tree-sitter again. The file is separate from the per-repository stores on purpose: a package
+  belongs to no repository (a crate would otherwise be stored once per repository), and the
+  repositories' `SCHEMA_VERSION` (5) stays as it is, since nothing was added to their tables; the
+  cache has a schema version of its own, and a file that is of another one, not a database or
+  corrupt is deleted and rebuilt (a busy one is left alone). One table, `pkg(kind, key,
+  parser_version, fingerprint, used_at, data)`; `data` is a zstd-compressed payload of varints,
+  interned strings and a symbol table (symbols shared in memory stay shared after decoding), which
+  each ecosystem writes next to its extractor (`persist.rs` in `pkgview/cargo`, `pkgview/npm`,
+  `pkgview`, `hexview`, `pkgview_swift`). What a unit is, and what it is valid for: a **Rust crate**
+  is its linked view (module tree, items, re-exports, members, detached modules), valid for the
+  path, size and mtime of every file the build read, and keyed by name, version, root file and the
+  dependency names it was built with; an **npm declaration file** is its parsed scopes, keyed by a
+  digest of its text and module name (content-addressed, so one file under any path, version or
+  repository is one entry); an **Elixir application** is its modules and `use` imports, valid for
+  the stat of everything under its `lib/` or `ebin/`; a **Swift SDK module** is its surface, valid
+  for the stat of its `.swiftinterface` and framework headers; an **Elm package** is its
+  `docs.json` modules, valid for that file's stat. A hit that does not decode, or a fingerprint or
+  `PARSER_VERSION` that differs, is a miss and the rebuilt unit replaces the entry, so the cache
+  can only make a start faster, never change an answer (unresolved references per language on
+  tessera and flight-deck, and the eval's File@1/5/10 on both, are identical with it cold, warm
+  and off). A change to what any extractor records must bump `pkgstore::PARSER_VERSION`.
+  Retention: a read refreshes an entry's `used_at` (at most once a day); the retention pass drops
+  entries unread for 30 days and those of another parser version (`fdindex gc`, reported as
+  `packages_dropped`), which is how a package no live repository's view reaches, or a replaced
+  crate version, leaves. Measured on tessera (load average 70 to 85, five runs each, the daemon's
+  CPU seconds being the figure that survives the load): the first query after a daemon restart on a
+  warm store costs 3.57 s of CPU before and 1.92 s after (wall 1.76 s median before, 1.02 s after;
+  flight-deck, which also has the Swift SDK: 3.02 to 1.70 s CPU, 2.82 to 1.86 s wall), the
+  resident set after it is 147 MB where it was 182 MB (the parse's transient memory is never allocated), and a first query
+  on a fresh store is as before (10.9 and 11.1 s CPU, 1.00 and 1.03 s wall). Parsing the 26 crates,
+  505 declaration files, 53 Elixir applications and 38 Elm packages of tessera took 3.1 s of CPU
+  summed over the preload threads and decoding them takes 0.17 s; the 91 SDK modules of
+  flight-deck take 0.59 s and 0.03 s. The file holds 1.7 MB of payload for either repository
+  (2.4 MB on disk with its log; tessera's store 9.6 -> 11.9 MB), the cost of a first build rises
+  by about 0.2 s of CPU for encoding and writing. **Memory.** Package views were not counted
+  anywhere. Each ecosystem now estimates the heap of the views it holds when it makes or loads
+  one (struct sizes and string lengths; within 4% of the allocator's live bytes for 17 real crates,
+  1.00 for the Elixir standard library, 0.77 to 0.95 for Elm and Swift modules, 0.99 to 1.08 for
+  npm), `fdindex status` shows it on the memory line (`heap 99.5 MB, of which package views 31.1
+  MB`, from `graphs.pkg_bytes`) and per kind on a `packages:` line with what this process loaded
+  and parsed, and the graph budget is charged for it (the views are never evicted, so `graphs +
+  package views` is what is compared with the budget). Charging it changed nothing in the 85
+  worktree sweep (RSS 1.40 GB, 10 to 11 evictions either way), where the live-heap limit is what
+  binds.
+- **Links.** A manifest that names a directory outside the repository (`elm.json` source
+  directories, Cargo and mix path dependencies, `package.json` `file:`/`link:` and workspaces,
+  tsconfig `paths`) links the worktree there (`src/links.rs`, discovery and cross-view queries).
+  Imports through those manifests resolve in `src/resolve/links.rs`: a Cargo crate name, an npm
+  package name, a tsconfig alias or an Elixir module of a path dependency lands on a file, inside
+  the view (workspace packages) or as an `External` path that `links::Views` follows into the
+  linked view for `refs`, `calls`, `deps` and `impact`. `stats` counts what crosses each link.
+- **Facts from a peer.** `fdindex daemon --peer-socket PATH` fetches the facts of the blobs a
+  build lacks from another daemon before parsing them (spec §7 item 3, `src/peer/`). Facts are
+  keyed by blob id, language and parser version, so they are valid on any machine with the same
+  parser. The peer's socket takes a `peer_facts` request line and then carries binary frames:
+  the asker's wanted keys, the holder's fact chunks with reference names renumbered into a table
+  scoped to the connection (store name ids mean nothing outside their file), and a done count.
+  The holder answers from any repository database in its store; a missing key, a dead peer or a
+  broken stream only means those blobs are parsed. On tessera master a second daemon fetched all
+  2,960 blobs in 0.40 to 0.52 s against 1.18 to 1.71 s of parsing, 0.6 s of CPU on both ends
+  against 6.3 s, 3.7 MB moved, and its store came out byte-identical. The frames are an opaque
+  byte stream, so a HostKit link carries them by piping a `ChannelMux` channel to the host
+  daemon's socket as `port.open` pipes one to a TCP port (not wired yet).
 - **Supervision.** `fdindex service install` writes a launchd user agent (a systemd user unit on
   Linux) that runs `fdindex daemon` at login and restarts it after a crash. Nothing here needs the
-  Flight Deck app; without the unit, the first client starts the daemon.
+  Flight Deck app; without the unit, the first client starts the daemon. The systemd path has run
+  under a real user manager (Debian trixie container, systemd as PID 1, a lingering user):
+  install, the `$XDG_RUNTIME_DIR/fdindex.sock` default socket, a query with `--no-start`, a
+  SIGKILL restarted within `RestartSec`, `stop` staying stopped, `start`, a second install left
+  alone, and uninstall leaving no unit, socket or process.
+- **Test runner.** `Packages/FlightIndex/scripts/test.sh` runs the suite under `cargo nextest run`
+  when cargo-nextest is installed and under `cargo test` otherwise (`cargo test` keeps working).
+  nextest runs every test in its own process, all in parallel, so the wall time is the longest
+  tests instead of the sum of 52 binaries run one after another (about 45 s against 100 s warm on
+  an M5 Max). Because a process per test repeats per-process work, `.config/nextest.toml` has a
+  setup script that points `RUST_SRC_PATH` at a stub rust-src, so a test does not parse the real
+  std (6 s) each time; `rust_packages` supplies its own fixtures. The profile `no-macos-watcher`
+  drops the six tests that need the macOS ref watcher, for Linux hosts without it.
+- **Linux.** `scripts/test-fdindex-linux.sh` runs the tests (nextest, as above) and `cargo clippy --all-targets` in
+  `rust:1.96.0-slim-trixie` as an ordinary user (two tests rely on permission bits that root
+  ignores); all 476 tests pass there. The Linux hostd release
+  tarball (`scripts/build-hostd-linux.sh`) carries `fdindex` beside `flightdeck-hostd`, built in
+  `rust:1.96.0-slim-bookworm` (glibc 2.36, older than hostd's noble); `hostd-install.sh` installs
+  it to `~/.local/bin/fdindex` and does not start it, and `scripts/test-hostd-install.sh` runs a
+  query through it on Ubuntu 24.04.
 - **`flightdeck index …`.** A verb of the `flightdeck` CLI (`Sources/FlightDeckCLI/IndexCommand.swift`)
   that `exec`s `fdindex` with the rest of the line. Local like `provider check`: no control socket,
   works with the app closed. `fdindex` is `$FLIGHTDECK_FDINDEX`, else `Contents/MacOS/fdindex`
   beside `flightdeck`, else `PATH`.
+- **Settings → Hosting → Code Index** (`Sources/FlightDeck/CodeIndex/`). The app is one more
+  client: `IndexDaemonClient` sends `status` (no `v`, so a newer daemon still answers) over the
+  default socket (`$FLIGHTDECK_INDEX_SOCKET`, else `$FLIGHTDECK_INDEX_DIR` or
+  `~/Library/Application Support/FlightDeck/index`, plus `/fdindex.sock`, as `Paths::new`) and
+  decodes the fields it shows from `data`: running or not, version, pid and uptime, `rss_bytes`
+  against `memory_target`, the views, the builds in progress, the store size (sum of `stores`)
+  and `last_error`. Every field is optional, so an older daemon costs a line, not the section.
+  `IndexStatusModel` does each blocking socket call (3 s deadline) on a detached task and
+  publishes on the main actor, polled every 2 s only while the tab is on screen, like the hostd
+  admin poll beside it; it never starts the daemon (no socket reads "not running", which is not
+  an error). **Restart Index** runs the bundled `Contents/MacOS/fdindex service restart` (stop
+  over the socket, then `launchctl kickstart` when the unit is installed, or a daemon of its own
+  when not); a read started before the restart cannot overwrite the read-back after it (a
+  generation counter). Without a bundled binary it can only send `shutdown`, and says the next
+  agent query starts the daemon again, because the unit restarts only after a failure. A UITest
+  reset launch and every test get `IndexStatusModel.inert()`: a socket nothing listens on and a
+  restarter that does nothing. Measured on a scratch daemon with two views at load 72-154: a
+  `status` round trip from Python 2.4-3.5 ms median, from the Swift client with decoding 2.8 ms
+  median; the reply is about 2.2 KB.
 
 ## Vendored layout (git-ignored build inputs/outputs)
 
@@ -1054,6 +1304,16 @@ claude tab closes, so two logins' registries are never merged into one scan.
   unattributed open subagent call still refuses `subagent_prompt`. `answer(session:agent:…)`
   needs a valid id and a matching `pendingDialog`, else it refuses (`unknown_agent`,
   `prompt_changed`).
+  **The attribution survives a relaunch of the app.** A release swap relaunches Flight Deck under
+  claude processes that keep running, dialogs included, and `PermissionRequest` fires only once.
+  So `HookEventWatcher` persists the pending set to `pending-dialogs.json` beside the log and, at
+  launch, seeds `DialogAttribution` from it and replays the log's backlog (up to 1 MiB) through
+  the attribution only. Readiness still starts at EOF. The file covers a dialog whose lines
+  rotation has deleted, the backlog covers one raised or answered while the app was down, and
+  replaying after the file lets a later `PostToolUse` clear it. `retireEndedDialogs` also drops
+  the watcher's entry (`forgetDialog`), so a wait that ended is never restored. `PromptService`
+  refuses an attribution into a subagent file last written before the tab's current claude
+  process started: the dead process's call is unresolved forever, and no screen shows it.
 - **Subagents on the wire** — `WireSession.subagents` (`[]` for claude, `nil` for codex and older
   Macs) and `openPromptAgent`, both carried by `activityChanged`. A claude tab with no status
   projects `[]`, never its stored tree, since no event could have carried it; the tree goes out
@@ -1782,6 +2042,30 @@ so anything that rewrites a draft on its way out would strand it. `AskUserQuesti
 shape in the other direction: an open question replicates as `OpenPrompt`, the phone draws it as
 a card with one button per option, and `FleetCommand.answerPrompt` sends the choice.
 `PhonePromptLoopbackTests` and `AnswerLoopbackTests` are the end-to-end proofs.
+
+**A message that disappears is reported, and the report can start an agent.** The outbox knows
+when a send stalls; `LostMessageDetector` (FleetKit, pure, injectable clock) turns that into
+reports, one per entry per stage. `noAck`: still `.sending` after 30 s, or the link died with
+the frame in flight. A send `FleetConnector` refused for want of a link (`.disconnected` before
+`sendPrompt` returns, origin `.offline`) is not reported: it never left, and the reader is told
+"wasn't sent" with a retry. `neverDelivered`: acked, but no `promptTyped` after the session has been idle or
+waiting for 60 s unbroken (the Mac legitimately holds a prompt through a busy turn, so busy time
+proves nothing) or after 15 min in any state. `neverApplied`: typed, but `reconcile` has not
+retired it 90 s later. `failed`: the Mac itself refused (`err`, `promptExpired`). Time with no
+link counts against nothing. Each report (`LostMessageReport`: token, session, stage, text length
+and first 200 characters, the timestamps of each transition, activity, connection, app build)
+travels as `FleetCommand.reportLostMessage`, op `client.lostMessage`, under a token minted once
+per report so a resend is free. `FleetModel` keeps at most 50 unacked reports and resends them
+on each connection; **an older Mac drops the socket on this op**, so it stops after the link has
+died twice with a report on it. On the Mac, `LostMessageService` acks, dedupes on the token, and
+appends every report to `lost-messages.jsonl` beside `sessions.json` (and os_log) whether or not
+anything else happens. If an open project is the Flight Deck repo (directory named `flight-deck`,
+or a git remote containing it: `LostMessageDispatchPolicy.isFlightDeckRepo`) it opens a claude tab
+there and types a prompt carrying the whole report, asking the agent to find the root cause and fix it on a branch.
+At most one agent per (session, stage) per 30 minutes and three an hour overall; a suppressed
+report is logged with the reason. Tests: `LostMessageDetectorTests`, `LostMessageWireTests`
+(FleetKit), `LostMessageDispatchTests`, `LostMessageServiceTests` (app),
+`LostMessageReportingTests` (phone).
 
 **Requests carry the things that are not state at all.** The pulled channel described above is
 not only for history. The phone's New Session menu is the other user of it: its rows come from
@@ -2995,3 +3279,107 @@ fleet state behind a type whose every mutator records its own event
 ([spec](superpowers/specs/2026-08-18-fleet-state-encapsulation-design.md)). The `#if DEBUG`
 drift assertion described above is the interim measure standing in for it, and must not be
 removed before it lands.
+
+
+## Canvas Apple-style kit
+
+The default-off Canvas renderer remains TS-owned. `Resources/Canvas/src/kit/` defines the
+strict semantic catalog, aliases, inherited layout/profile environment, prepared safe DOM
+props, local interaction bindings and immutable resource hooks. `renderer/plan.ts` validates
+the complete document before `DOMRenderer` changes live nodes; durable acceptance and applied
+preview revision remain distinct. Compatible keyed DOM state stays local through patches,
+while actions/bindings always read the latest metadata. No Swift semantic model was added.
+
+Only the sandboxed preview imports the pinned Puppertino/owned CSS cascade. The trusted
+shell owns the engine and the only authorized native bridge. `bundledResource` exposes fixed,
+hash-verified bundled bytes to that registered shell under its current lease; it is not a file
+API and grants no preview authority. TS distinguishes semantic dependency fingerprints from
+native raw-byte blob hashes. `kit-manifest.json`, `kit-lock.json` and the append-only release
+ledger preserve exact implementation/profile/CSS/notices versions for checkpoint work.
+See [CANVAS.md](CANVAS.md) for the byte hook, evidence and remaining effect gaps.
+
+`engine/checkpoints.ts` captures immutable scoped Merkle manifests and supported interaction
+serializers; `dependencies.ts` captures/compares immutable resource/action closures and external
+node references; `restore.ts` prepares explicit whole-subtree plans and applies them atomically.
+The same TS engine accepts high-level checkpoint/preview/apply commands through the existing
+native opaque apply route. A checkpoint can supply any contained scope. Current placement and
+sibling state survive; deleted roots need explicit insertion. Grouping, revision ancestry and
+scoped source/previous history are separate metadata. Restores append history, never rewrite it.
+
+`checkpoint.created` and `restore.applied` events retain stable typed `originalIntent` apart from
+their derived sequence/hash/plan payloads. The one-request/one-event invariant remains intact.
+Recovery validates the request index against full retained intent, raw and semantic blob hashes,
+checkpoint creation state and restore provenance. The renderer reports compatibility resets
+before commit and captures only fully applied revision-bound supported scalar state. Replay can
+recover explicitly captured compatible values without resurrecting state deleted in between.
+All transitive blob hashes cross native append for export indexing; Swift still owns authority
+and opaque bytes only. Historical implementation mismatches are explicit read-only states.
+
+
+`engine/branches.ts` projects scoped logical cursors independently of checkpoint containment
+and chronological restore provenance. Restores/edits from history fork while retaining original
+branch tips. `history.applied` and `branch.forked` retain stable original intent like checkpoints;
+embedded Merkle before-images make restores undoable, including deleting a resurrected scope.
+A retained edit becomes an explicit forward choice before another named checkpoint. Branch-tip
+adoption stores its capture only on explicit Apply, using the same dependency/identity/placement rules.
+Recovery replays branch transitions and validates before/source snapshots, logical edit links,
+original requests and the materialized state; Swift remains an opaque authority/storage boundary.
+
+`history/panel.ts` lives in the trusted mounted shell with its own CSS. Before/After uses inert
+comparison DOM inside the opaque preview while the live keyed renderer stays mounted with its
+private dirty state. Only Apply enters the native commit route. `history/preview.ts` provides one
+stable element/bounds/selection channel for history and annotations, bound to the exact
+frame, opaque origin and mount nonce. Selection stamps the actual applied revision and uses
+frame-local CSS rectangles. Comparison revisions never replace the committed renderer cursor;
+receipt-time prefix trimming and ordered IME catch-up retain their existing behavior. History
+and legacy restore caches each retain at most 64 plans; expired tokens require fresh comparison.
+
+
+Task6 review fix: pending edit lineage is tracked per restored scope independently of the
+single document fork. Sibling edits cannot consume a different scope’s later retained edit.
+Mutation lineage v2 binds that policy into its revision hash; v1 records keep their original
+validation/hash algorithm. History request controls invalidate the reviewed Apply on change,
+and the panel rechecks visible scope/policy/placement/target before accepting an async
+comparison or submitting Apply. No planner/native authority or renderer state-policy bypass
+is introduced by those UI checks.
+
+
+Canvas feedback remains TS-owned in `engine/annotations.ts`, `engine/feedback.ts` and
+`annotations/{panel,overlay}.ts`. `annotation.changed` and `feedback.sent` retain typed original
+intent, immutable rendered subject revisions and frozen included threads through replay. Feedback
+advances journal seq only. Geometry refreshes are separate from explicit selection changes.
+Native `CanvasDelivery` owns bounded intent grants, durable opaque outbox and receipts; it has no
+thread/reply/restore model. `CanvasAgentDelivery` binds actual project/agent/account/conversation
+and supported native endpoints, with no general peer flush or terminal typing fallback. Attempt
+state persists before RPC; ambiguous handoff remains uncertain and never blindly retries. Native
+receipts do not advance journal clocks. See [CANVAS.md](CANVAS.md) for statuses, restart/disable
+policy, export privacy, runtime boundaries and the windowless fake-channel WK target.
+
+### Canvas comps for Flight Control v2
+
+A comp is a canvas an intake owns (`CanvasControl.Registration.owner`, bound to the intake's UUID), not a tab's. The control socket has a fourth caller,
+`ControlCaller.intakeRunner(UUID)`, verified statelessly from the persisted control secret (`ControlEnvironment.intakeRunnerToken`; Planning v2's P1 will put one in each runner's environment, nothing does yet);
+`CanvasControl.authorize` lets an intake canvas be used only by that runner and by in-process callers (`appRequest`). TypeScript still owns every document
+decision: the root's `screens`/`viewports` declaration is validated in `validateDocument` (`engine/screens.ts`) and frozen by root checkpoints;
+`engine/export.ts` and `renderer/static.ts` turn one retained checkpoint into script-less pages plus its pinned kit bytes (`checkpoint.export`), and
+`CanvasExportWriter`/`CanvasConfinedFolder` write that plan, confined to the caller's `--out` folder. `CanvasSnapshotter` rasterizes the exported pages in an
+offscreen WKWebView after `CanvasLayoutProof` shows layout final (no `requestAnimationFrame`). `CanvasAttachmentModel` (modes `.readOnly`, `.edit`,
+`.annotate`, limits enforced by `CanvasAttachmentPolicy` where commands are sent) sits under `CanvasAttachmentView`, the component Planning v2's `VisualBlockView`
+will embed. `CanvasProvider` is the default-off rollout seam with legacy fallback. An intake canvas's comments leave through the `intakeThread` outbox
+destination and `IntakeThreadInbox`, which IntakeKit's owner of `commands.jsonl` will implement; with none installed the click is refused `threads_unavailable`.
+See [CANVAS.md](CANVAS.md) "Flight Control v2 comps".
+
+### Canvas acceptance gates and the measured limits of the engine
+
+Task 11 changed no engine byte. It added the gates that say what the structure above does under fault, and measured where it is slow. The seams the gates use:
+`CanvasStorage.beforeCommit` (a fault between the writes and COMMIT, where the second authority check also sits), `CanvasEngineCoordinator.processLost` (a lost or replaced
+engine), `CanvasControl.delivery(forTesting:)` (the real delivery worker under a real controller), and an Objective-C level probe (`CanvasDelegateProbe.swift`) that records every
+navigation-policy callback of the production delegates without editing them. The Node side builds its replay corpus with a writer that mirrors `CanvasEngine`'s commit with the engine's
+own primitives (`Resources/Canvas/acceptance/corpus.ts`) and proves it equal to the engine at a size the engine can build.
+
+The engine's cost, not Swift's, is the remaining limit. Before the Task 11 fix round a commit hashed the whole tree, `replay` retained the state of every revision, a snapshot carried the whole journal (and could block the 100th
+commit), recovery had the 20 s command deadline, and a checkpoint, restore, annotation, feedback or fork replayed the whole history. Fix round 1 made recovery a paged single pass judged by progress, retained one document state per 32 events, made snapshots a compact
+checked anchor, bounded one append's blob references, and made those commands validate against a fork of the validated journal (CANVAS.md, "Task 11 fix round 1"). What remains: every event costs O(nodes) to validate and hash (about 13 ms at 1,000 nodes), so recovery
+is O(history x nodes): 134 s to 149 s for the 1,000-node, 10,000-event corpus in Node and 28 to 31 s for 1,510 events at 1,000 nodes in real WebKit, against a 2 s budget; and small documents are not exempt, since cost scales with history length as well as node count (60 nodes and 301
+events took 2.8 s before the round). These are measurements on one machine each, not bounds. Native storage has a streaming archive export and paged journal reads (the transport stays one 4 MiB line), no importer and no collector, and
+engine eviction by idleness does not exist; closing a canvas keeps its engine and its lease.

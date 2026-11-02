@@ -342,7 +342,10 @@ pub fn format_status(svc: &Service, data: Option<&Value>) -> String {
         human_bytes(n(&d["rss_bytes"])),
         match n(&d["memory_target"]) {
             0 => String::new(),
-            t => format!(" (target {}, heap {})", human_bytes(t), human_bytes(n(&d["heap_bytes"]))),
+            t => match n(&d["graphs"]["pkg_bytes"]) {
+                0 => format!(" (target {}, heap {})", human_bytes(t), human_bytes(n(&d["heap_bytes"]))),
+                p => format!(" (target {}, heap {}, of which package views {})", human_bytes(t), human_bytes(n(&d["heap_bytes"])), human_bytes(p)),
+            },
         },
         n(&d["graphs"]["count"]),
         human_bytes(n(&d["graphs"]["bytes"])),
@@ -351,7 +354,28 @@ pub fn format_status(svc: &Service, data: Option<&Value>) -> String {
     );
     let stores = d["stores"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     out += &format!("size:     {} in {} repository store(s)\n", human_bytes(stores.iter().map(|s| n(&s["bytes"])).sum()), stores.len());
+    if let Some(c) = d["package_cache"].as_object() {
+        let kinds = c.get("kinds").and_then(Value::as_object);
+        let sum = |k: &str| kinds.map_or(0, |m| m.values().map(|v| v[k].as_u64().unwrap_or(0)).sum::<u64>());
+        let ms = |k: &str| kinds.map_or(0.0, |m| m.values().map(|v| v[k].as_f64().unwrap_or(0.0)).sum::<f64>());
+        let held: Vec<String> = kinds.into_iter().flatten().filter(|(_, v)| n(&v["heap_bytes"]) > 0).map(|(k, v)| format!("{k} {}", human_bytes(n(&v["heap_bytes"])))).collect();
+        out += &format!(
+            "packages: {} cached on disk ({}); this process loaded {} ({:.0} ms) and parsed {} ({:.0} ms); views hold {}{}\n",
+            c.get("entries").map_or(0, n),
+            human_bytes(c.get("file_bytes").map_or(0, n)),
+            sum("hits"),
+            ms("load_ms"),
+            sum("misses"),
+            ms("build_ms"),
+            human_bytes(c.get("heap_bytes").map_or(0, n)),
+            if held.is_empty() { String::new() } else { format!(" ({})", held.join(", ")) },
+        );
+    }
     out += &format!("traffic:  {} request(s), {} error(s), {} blob(s) parsed\n", n(&d["requests"]), n(&d["errors"]), n(&d["parses"]));
+    if let Some(e) = d["last_error"].as_object() {
+        let field = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or("?");
+        out += &format!("last err: {}: {} ({}, {} ago)\n", field("tool"), field("message"), field("state"), human_duration(e.get("seconds_ago").and_then(Value::as_u64).unwrap_or(0)));
+    }
     let views = d["views"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     out += &format!("views:    {}\n", views.len());
     for v in views.iter().take(20) {
@@ -396,11 +420,15 @@ pub fn format_status(svc: &Service, data: Option<&Value>) -> String {
         out += &format!("gc:       {} run(s), {} reclaimed in total, {} free page(s)\n", n(&g["runs"]), human_bytes(n(&g["reclaimed_bytes_total"])), n(&g["free_pages"]));
         if let Some(l) = g["last"].as_object() {
             out += &format!(
-                "  last: {} repo(s), {} dropped; {} fact(s), {} tree(s) collected; {} reclaimed in {:.1}s\n",
+                "  last: {} repo(s), {} dropped; {} fact(s), {} tree(s){} collected; {} reclaimed in {:.1}s\n",
                 l["repos"].as_u64().unwrap_or(0),
                 l["repos_dropped"].as_u64().unwrap_or(0),
                 l["facts_dropped"].as_u64().unwrap_or(0),
                 l["trees_dropped"].as_u64().unwrap_or(0),
+                match l.get("packages_dropped").and_then(Value::as_u64).unwrap_or(0) {
+                    0 => String::new(),
+                    p => format!(", {p} package(s)"),
+                },
                 human_bytes(l["bytes_reclaimed"].as_u64().unwrap_or(0)),
                 l["took_seconds"].as_f64().unwrap_or(0.0),
             );
@@ -484,15 +512,23 @@ mod tests {
         assert!(format_status(&s, None).contains("daemon:   not running"));
         let d = serde_json::json!({
             "version": "0.1.0", "protocol": 1, "pid": 42, "uptime_seconds": 125, "rss_bytes": 104857600u64, "memory_target": 1073741824u64, "heap_bytes": 52428800u64, "requests": 7, "errors": 1, "parses": 90,
+            "last_error": {"state": "ERROR", "tool": "read", "message": "git cat-file failed", "seconds_ago": 30},
             "views": [{"worktree": "/w/app", "repo": "app", "base": "1a2b3c4d5e", "dirty_files": 3, "requests": 5, "idle_seconds": 9, "kept": true, "snapshot_files": 1500, "snapshot_dirs": 300, "last_sweep_ms": 1.4}],
             "builds": [{"worktree": "/w/app", "phase": "Parsing", "done": 4, "total": 10}],
             "graphs": {"count": 1, "bytes": 2097152, "budget": 536870912u64, "evictions": 0},
+            "package_cache": {"entries": 556, "file_bytes": 1835008, "heap_bytes": 25165824, "kinds": {
+                "cargo": {"hits": 26, "misses": 0, "load_ms": 32.5, "build_ms": 0.0, "heap_bytes": 10485760},
+                "npm": {"hits": 473, "misses": 2, "load_ms": 200.0, "build_ms": 1.5, "heap_bytes": 14680064}}},
             "stores": [{"name": "app.db", "bytes": 1048576}],
             "watch": {"enabled": true, "keeps_views": true, "active_hours": 6.0, "events": 12, "ref_repos": [{"repo": "/w/app/.git"}, {"repo": "/w/b/.git"}]},
             "gc": {"runs": 2, "reclaimed_bytes_total": 2097152, "free_pages": 0, "last": {"repos": 2, "repos_dropped": 1, "facts_dropped": 40, "trees_dropped": 3, "bytes_reclaimed": 1048576, "took_seconds": 0.5}},
         });
         let t = format_status(&s, Some(&d));
-        for want in ["pid 42", "fdindex 0.1.0", "up 2m05s", "100.0 MB resident (target 1024.0 MB, heap 50.0 MB)", "1.0 MB in 1 repository", "/w/app (repo app, base 1a2b3c4, dirty 3)", "Parsing 4 of 10", "views kept and swept by stat (dropped after 6 h idle); refs of 2 repository(ies) watched, 12 event(s)", "swept by stat (1500 files, 300 dirs, last 1.4 ms)", "2 run(s), 2.0 MB reclaimed in total", "1 dropped; 40 fact(s), 3 tree(s) collected; 1.0 MB reclaimed"] {
+        assert!(!t.contains("of which package views"), "the memory line names package views only when some are held:\n{t}");
+        let mut with_views = d.clone();
+        with_views["graphs"]["pkg_bytes"] = Value::from(25165824u64);
+        assert!(format_status(&s, Some(&with_views)).contains("100.0 MB resident (target 1024.0 MB, heap 50.0 MB, of which package views 24.0 MB)"));
+        for want in ["packages: 556 cached on disk (1.8 MB); this process loaded 499 (232 ms) and parsed 2 (2 ms); views hold 24.0 MB (cargo 10.0 MB, npm 14.0 MB)", "pid 42", "fdindex 0.1.0", "up 2m05s", "100.0 MB resident (target 1024.0 MB, heap 50.0 MB)", "1.0 MB in 1 repository", "/w/app (repo app, base 1a2b3c4, dirty 3)", "Parsing 4 of 10", "views kept and swept by stat (dropped after 6 h idle); refs of 2 repository(ies) watched, 12 event(s)", "swept by stat (1500 files, 300 dirs, last 1.4 ms)", "2 run(s), 2.0 MB reclaimed in total", "1 dropped; 40 fact(s), 3 tree(s) collected; 1.0 MB reclaimed", "last err: read: git cat-file failed (ERROR, 30s ago)"] {
             assert!(t.contains(want), "{want} missing in\n{t}");
         }
     }

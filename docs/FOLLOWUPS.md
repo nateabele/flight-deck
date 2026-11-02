@@ -3132,8 +3132,23 @@ Still open:
   tick were ~4.5% of a core in the same sample. An FSEvents or `DISPATCH_SOURCE_TYPE_VNODE` watch
   on the status directory could replace the 500ms rescan. Not done: it is a separate, smaller win.
 
+- **Resolved 2026-11-02 (branch `subagent-prompt-relaunch`): a subagent's dialog was lost from
+  the phone by any relaunch of the app.** "Skills": a background subagent's Bash dialog was raised
+  at 23:48:55 and correctly attributed (PreToolUse + PermissionRequest, both with `agent_id`).
+  A release swap relaunched the app at 00:01:09, and `HookEventWatcher` started at EOF with the
+  attribution only in memory. From then on the tab read `waiting` / "permission prompt" with
+  `openPromptCall: null`: `flightdeck prompt` said `no_prompt` and the phone had nothing to show
+  or answer. **Fixed:** the watcher persists the pending set (`pending-dialogs.json`) and replays
+  the backlog into the attribution at launch, and `PromptService` refuses a restored call whose
+  subagent file predates the tab's claude process. See ARCHITECTURE.md, "Dialog attribution".
+  `flightdeck prompt`/`answer` had the same gap on their own side: they read the parent's page and
+  answered without `agent`, so they said `no_prompt` over a subagent's dialog even once the Mac
+  named it. They now read `openPromptAgent`'s page and answer naming it, as the phone does.
+
 Known gaps in the subagent model (2026-10-06):
 - `AskUserQuestion` raised by a subagent is out of scope. Only permission dialogs are attributed.
+  Checked 2026-11-02 against claude 2.1.316: a subagent is not given the `AskUserQuestion` tool at
+  all, so a permission dialog is the only prompt a subagent can raise today. Revisit if that changes.
 - A second tab that joins an existing conversation gets no tree replay until the tree changes.
 - A subagent dialog already open when Flight Deck relaunches is never attributed: the hook
   watcher starts at the end of the log, so the `PermissionRequest` that raised it is never read.
@@ -3883,3 +3898,52 @@ back with Vision. What it could not drive, and what is still open:
   older builds read a newer intake without its review drops (forward-only); a whole-release
   skipped op never reads "not released"; the triage graph is decoded on the main actor per key
   change; a review checkpoint's previous set is loaded and diffed on the main actor.
+
+## Canvas: what Task 11 measured and did not close (2026-10-31, `feat/canvas-ts-engine`)
+
+The acceptance report is `.superpowers/sdd/2026-10-24-visual-companion-canvas/task-11-report.md`; the behavior is in
+[CANVAS.md](CANVAS.md), "Acceptance, recovery and performance". What is still open, in order of cost to a user:
+
+- **Recovery is still not under 2 s at the benchmark size; fix round 1 changed what it costs, not that it is large.** Same corpus (1,000 nodes, 10,000 events, 100 checkpoints; Node 26.11, the developer Mac; `task-11-fix1-corpus.json`):
+  393.6 s by full replay and 481.6 s from a snapshot plus a 100-event tail, 7.6 GB peak, before; 133.7 s and 149.3 s, 3.0 GB peak (that process also holds the writer's host and bundles, so recovery alone is lower), after; same state hash and the same
+  10,000-entry request index. What changed: recovery is one streaming pass over the stored journal in pages (each event hydrated and replayed once, where it used to replay the snapshot's embedded prefix, then everything, then again in `reload`); no document state is retained
+  per revision (one keyframe per 32 events, the rest rebuilt on demand); a snapshot is a compact record checked against the replay rather than a copy of the journal; and checkpoint, restore, annotation, feedback and fork commits validate against a fork of the validated
+  journal (checkpoint commit at 1,000 nodes 97 / 91 / 94 / 97 ms at 50 / 100 / 150 / 200 events, was 0.62 / 1.19 / 1.76 / 2.39 s). What did not change: every event is O(nodes) to validate and hash (about 13 ms at 1,000 nodes), so recovery is O(history x nodes), and a snapshot
+  still cannot shorten it, because skipping the prefix would mean trusting the snapshot instead of replaying the retained records (the reviews required the replay). Recovery has no fixed deadline now; it has a 20 s stall deadline that every bridge call re-arms. The earlier
+  extrapolation "about 2 minutes per checkpoint near 10,000 events" was never a completed production submit at that size, and is superseded by the flat per-commit cost above (measured to 200 events only).
+  Open: an incremental or sharded validation that keeps every provenance check but does not re-hash the whole tree per event.
+- **Native archive import is DEFERRED, not implemented (first release); there is no garbage collector either.** Ruling recorded in the SDD `progress.md`: the first release supports `html.import` (legacy markup, bound to its complete intent) plus durable state, raw
+  journal/blob export (`canvas export ID --out DIR`) and static checkpoint export, matching the approved design ("a legacy HTML import path and an explicit export path"). The cost to users: an exported archive keeps every durable byte, but no supported command reads it back, so a lost canvas
+  cannot be restored from one yet. The Task 11 plan's "export/import bundle" roundtrip line is therefore only partly met: `testAnExportCarries...ItsRequestsReconstructTheSameBytesThroughAppend` rebuilds each append request from an export and replays it through `append` (a synthetic fixture,
+  one event per request, no outbox state), which is reconstruction, not an importer. A later importer needs its own design (descriptor authorization, identity remapping, missing-version handling, a semantic roundtrip). Nothing deletes a blob or an event (a test asserts the
+  storage sources contain no delete), so "protect in-progress exports from collection" holds only because collection does not exist; a collector needs the reference trace and the in-progress export marker the spec describes.
+- **`html.import` made before intent binding is refused on retry.** Imports are now bound to a hash of their complete intent in their event IDs. One made by an earlier build (IDs without the hash) cannot be verified, so a retry of its `importId` is refused `import_conflict`; use a new ID.
+  No such import exists outside development.
+- **The version bump read-only-s older checkpoints.** Fix round 1 changed engine and renderer bytes (renderer 2.5.6, engine `recovery-1.0.0`), as every earlier round did: a canvas whose latest checkpoint pinned an earlier kit manifest is read-only (`missing-version`) under this build until a
+  migration exists, and exporting such a checkpoint's pages refuses `version_missing`. The journal, reads and raw export are untouched. No canvas with checkpoints exists outside development.
+- **The Task 10 CLI tests were never running, and `--out` could not be parsed.** `CanvasCLITests` had its Task 10 tests declared inside `extension XCTestExpectation` (a missing brace), so XCTest never discovered them, and `--out`, `--screen`, `--viewport`, `--intake`
+  and `--visual` were missing from the CLI's value-flag list, so `flightdeck canvas export-checkpoint ID CP --out DIR` and `create --intake` were refused ("--out requires a value"). Both are fixed in fix round 1 (the flags are listed, the tests are discovered); the Task 10 export, snapshot and
+  intake create paths had only been exercised through the socket, not through the CLI parser.
+- **Engine idle eviction does not exist.** The spec says an idle engine MAY be disposed; closing a canvas keeps it, and a measured idle run shows it
+  stays ready. The stream registry does drop an idle producer, after 60 s, and only when the next envelope arrives: a producer that disconnects is
+  noticed 60 s later, not at the disconnect.
+- **Rendering an old checkpoint's export from its pinned blobs.** `export-checkpoint` refuses `version_missing` for any checkpoint whose renderer is
+  older than the current one, because the markup comes from the current build's render plan. The pinned renderer, catalog and profile bytes are
+  retained, so an exporter that runs the pinned implementation could draw them; none does.
+- **Native RED tests for the first Task 9 round were never run.** The first round's native tests (project access, adapter host, bridge pieces) were
+  written alongside the code and only run green; there is no log of them failing against the code they test. Later rounds have RED logs.
+- **A CLI stream disconnect is detected only after 60 s idle** (above): there is no connection-level signal from the socket into the registry.
+- **Transient storage APIs in the project adapter.** Its `WKWebsiteDataStore` is non-persistent, which keeps website data off disk and apart from the
+  shell's. It does not disable in-memory cookies or page-lifetime storage and caches, and none is blocked on purpose. A project
+  that needs them works until its view ends; one that must not is out of scope.
+- **GUI evidence is one machine and one OS, and the SwiftUI attachment's input is not physical.** The consent alert, the canvas window and the adapter pick were driven by real mouse and keyboard events (an XCUITest
+  launching a small app) on macOS 15.7.2. macOS 14 has no host, and the only macOS 26 machine is the developer's, so a visible macOS 26 run (kit focus, raster, native effects) is unverified. `CanvasAttachmentView` is
+  exercised in a real window, but a process started over ssh cannot post window-server events there (`CGPreflightPostEventAccess` is false), so its clicks are queued to the application: they run hit testing and tracking
+  but not the window server; typing that cannot reach a focused field falls back to calling the text editor's `insertText` directly, which does not verify hardware keyboard routing, and the navigation-delegate observations are an indirect proxy for the order of SwiftUI's `updateNSView` calls, not a trace of each one. A UI test that hosts the attachment (it needs FleetKit, so it cannot be the small app) would make them physical; SwiftUI's buttons are neither `NSButton`s nor in an in-process accessibility tree, so
+  the test clicks where the layout puts them. The Flight Deck app itself cannot be the app under UI test for Canvas: under `-FlightDeckResetState` Canvas is off and the control socket is not started.
+- **A hidden canvas's timers.** A first perf run waited 50 ms for a frame between commits in a hidden page and measured 1.4 s per commit; the rerun without that wait did not reproduce a timer delay. The commit path uses no
+  timer, but the adapter's one-second recovery watch and the preview's 5 s call timeout do. Whether WebKit throttles them in a long-hidden canvas, and how late adapter recovery then is, was not established.
+- **Recovery cost per event is O(nodes)** in real WebKit too (before fix round 1: 9, 26 and 70 ms per replayed event at 60, 300 and 1,000 nodes; only an empty canvas recovered in 115 ms). After it, a 1,510-event journal at 1,000 nodes recovered in 27.9 s and 31.5 s kill-to-ready on m3 (macOS 15.7.2); 60 nodes / 301 events now take 1.5 s and 1,000 nodes / 70 events 2.8 s (were 2.8 s and 5.0 s).
+  Dividing the old 2 s budget by the 60-node per-event rate gives about 220 events, an **estimate**, not a tested boundary.
+- **Live-model token measurement.** Output tokens at equal rendered quality were not measured; the benchmark is an offline estimate (CANVAS.md,
+  "Measured costs").

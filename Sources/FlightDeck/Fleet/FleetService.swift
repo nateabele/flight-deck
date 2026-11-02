@@ -83,6 +83,9 @@ final class FleetService: ObservableObject {
     /// so nothing about it is per-connection.
     private let timeline: TimelineService
     private let files: FileReadService
+    /// Receives a phone's `client.lostMessage` reports. A `var` so a test can substitute the
+    /// seams that open a tab and write a file; nothing in the app reassigns it.
+    var lostMessages: LostMessageService
     /// Carries out a phone's answer to a blocked dialog. Held here rather than built per
     /// command for the reason `timeline` is: it holds the store, and there is exactly one of
     /// it — a command carries its own session id, so nothing about it is per-connection.
@@ -107,8 +110,12 @@ final class FleetService: ObservableObject {
     /// Answers `infra.*` (cloud infra hosts). Set by the app once it builds the service
     /// (Task 18); nil answers `infra_unavailable`, for `delegation`'s reason.
     var infra: InfraService?
+    /// Keeps each session's cloud summary on the wire (`session.cloud`); held here because the
+    /// fleet is what that summary is for, and nothing else owns it.
+    var cloudMonitor: SessionCloudMonitor?
     /// Injectable for hermetic loopback tests; the production instance is built in startLocal.
     var peerMessaging: PeerMessagingService?
+    var canvas: CanvasControl?
     private(set) var boundPort: NWEndpoint.Port?
     /// The window's own listener, and the port it is on. Both are `nil` whenever no window is
     /// open, which is invariant 2 stated as a field rather than as a comment.
@@ -196,6 +203,7 @@ final class FleetService: ObservableObject {
         self.socketLog = SocketLog(replicator.log)
         self.timeline = TimelineService(store: store)
         self.files = FileReadService(store: store)
+        self.lostMessages = LostMessageService.live(store: store)
         let prompts = PromptService(store: store)
         self.prompts = prompts
         // Built on the same `PromptService`, deliberately: what the log says is open has to be
@@ -583,10 +591,22 @@ final class FleetService: ObservableObject {
         return twin
     }
 
+    /// The `infra.*` requests a paired phone (already key-authenticated) may send: what the
+    /// cloud pane's list, extend and stop controls need, and no more.
+    nonisolated static func phoneMayRequest(_ request: InfraRequest) -> Bool {
+        switch request {
+        case .list(let orphans): return !orphans
+        case .extend: return true
+        case .down(_, let orphanID): return orphanID == nil
+        case .up, .doctor, .budget: return false
+        }
+    }
+
     /// Which capability a peer must have claimed to be sent this event (spec §6).
     nonisolated static func requiredCapability(for event: FleetEvent) -> String? {
         if case .projectIntakes = event { return FleetCapability.flightControl }
         if case .projectSwarm = event { return FleetCapability.swarm }
+        if case .sessionCloudChanged = event { return FleetCapability.cloud }
         return nil
     }
 
@@ -653,11 +673,23 @@ final class FleetService: ObservableObject {
             }
         }
         switch request {
+        case .canvas(let request):
+            guard client.isLocal, let service = canvas else {
+                return reply(.err(cid: cid, code: "canvas_unavailable", message: "Canvas requires the local Flight Deck control socket."))
+            }
+            let caller = controlCaller(client), scope = scopeLevel()
+            Task { @MainActor in
+                do { reply(.canvas(cid: cid, json: try await service.request(request, caller: caller, scope: scope))) }
+                catch let error as CanvasControlError { reply(.err(cid: cid, code: error.code, message: error.message)) }
+                catch { reply(.err(cid: cid, code: "canvas_refused", message: String(describing: error))) }
+            }
         case .peer(let request):
             guard client.isLocal, let service = peerMessaging else {
                 return reply(.err(cid: cid, code: "peer_unavailable", message: "Peer messaging requires the local Flight Deck control socket."))
             }
             let caller = controlCaller(client)
+            // Already refused by `ControlScope.permits`; kept here so no other path can hand a runner to the peer service or get another code.
+            if case .intakeRunner = caller { return reply(.err(cid: cid, code: "out_of_scope")) }
             Task { @MainActor in
                 do {
                     let json = try await service.request(request, caller: caller)
@@ -877,10 +909,14 @@ final class FleetService: ObservableObject {
         case .accountList(let session):
             // A read, so a phone may ask too: its session sheet shows the tab's account, usage
             // and context, and moves the tab by typing `/switch-account <id>` into it.
-            guard let choices = store.accountChoices(for: session) else {
-                return reply(.err(cid: cid, code: "unknown_session"))
+            // A `Task`: a codex, grok, gemini or opencode tab's context is read from its agent's
+            // files (and OpenCode's server) at ask time, which is not a main-actor job.
+            Task { @MainActor in
+                guard let choices = await store.accountChoicesWithContext(for: session) else {
+                    return reply(.err(cid: cid, code: "unknown_session"))
+                }
+                reply(.accountChoices(cid: cid, choices))
             }
-            reply(.accountChoices(cid: cid, choices))
         case .accountSwitch(let session, let target):
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             // Answered synchronously, and the move starts only after this reply (the store
@@ -903,9 +939,13 @@ final class FleetService: ObservableObject {
                               cid: cid, cancellation: cancellation,
                               reply: reply)
         case .infra(let request):
-            // Local callers only, like `delegate`: creating or destroying a cloud machine
-            // spends this Mac's money, and the phone has no screen that asks for it.
-            guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
+            // A paired phone may do exactly what its cloud pane offers: list, extend, and stop
+            // a machine by name (a list without the orphan scan, which spends API calls).
+            // Creating one spends this Mac's money on a recipe only a repo on this Mac names, and `doctor`, `budget` and an orphan `down` reach accounts
+            // and a tab's own budget, so those stay local.
+            guard client.isLocal || Self.phoneMayRequest(request) else {
+                return reply(.err(cid: cid, code: "out_of_scope"))
+            }
             guard let infra else {
                 return reply(.err(cid: cid, code: "infra_unavailable",
                                   message: "cloud machines are not available in this Flight Deck"))
@@ -1346,7 +1386,8 @@ final class FleetService: ObservableObject {
         if let agent, let accountIndex, let picked = AgentID(rawValue: agent),
            let choice = NewSessionOptionsProjection.account(forAgent: agent, index: accountIndex,
                                                             in: menuEntries(forProjectAt: path)) {
-            // A pool row names no account: the project's pool leases one, as ⌘N does.
+            // A pool row names no account (the project's pool leases one, as ⌘N does), and
+            // neither does a built-in row (the agent has no account: its built-in home runs).
             var account: UUID?
             if case .account(let id) = choice { account = id }
             // `selecting: false`: a client's `+` must not move the desk's selection.
@@ -1522,6 +1563,12 @@ final class FleetService: ObservableObject {
             guard store.swarmServiceIfBuilt?.confirmHandoff(session: id) == true else { return .err(cid: cid, code: "no_handoff") }
         case .handoffDecline(let id):
             guard store.swarmServiceIfBuilt?.declineHandoff(session: id) == true else { return .err(cid: cid, code: "no_handoff") }
+        case .reportLostMessage(let token, let report):
+            // Acked unconditionally and logged by the service: the phone's job ends when the
+            // Mac has the report, and whether an agent is dispatched (no Flight Deck project
+            // open, a rate limit) is no business of its own and never a reason to resend.
+            // The service dedupes on `token`, so a resend after a lost ack costs nothing.
+            lostMessages.handle(token: token, report: report)
         case .answerPrompt(let id, let token, let call, let answer, let agent):
             // Every refusal is the service's and the store's to make, for the reason `.prompt`
             // states: they are the only things that know the tab's agent, its status, its

@@ -40,7 +40,8 @@ use std::path::{Path, PathBuf};
 /// 4: tree maps are interned integers: `paths`, `blobs` (raw object-id bytes) and `languages`
 /// tables, and `trees` gets an integer id that `tree_entries` points at. The Swift `type_facts`
 /// table (one row per blob with receiver-type facts) is part of 4.
-pub const SCHEMA_VERSION: i64 = 4;
+/// 5: the Swift type facts move into the chunk (`chunk::FORMAT` 2); `type_facts` is gone.
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Where the index lives by default: `~/Library/Application Support/FlightDeck/index` on macOS,
 /// `$XDG_DATA_HOME/flightdeck/index` (else `~/.local/share/flightdeck/index`) elsewhere.
@@ -94,9 +95,11 @@ pub fn list_dbs(store_root: &Path) -> Vec<(PathBuf, Option<PathBuf>)> {
     out
 }
 
-/// Delete a repository's database and its WAL files.
+/// Delete a repository's database and its WAL files, and its trigram index.
 pub fn remove_repo_db(store_root: &Path, repo: &Path) {
-    remove_db_files(&db_path(store_root, repo));
+    let db = db_path(store_root, repo);
+    remove_db_files(&db);
+    crate::trigram::index::forget(&crate::trigram::dir_for_db(&db));
 }
 
 /// Bytes a repository's database occupies on disk: main file plus WAL.
@@ -132,18 +135,11 @@ CREATE TABLE facts (
 -- names of dead blobs behind; 28.0k -> 28.4k ids across seven tessera commits). Ids are assigned
 -- densely from 0 by the writer.
 CREATE TABLE names (id INTEGER PRIMARY KEY, s TEXT NOT NULL UNIQUE);
--- One blob's symbols, imports, references and relations, encoded by `chunk`. A skipped blob has
+-- One blob's symbols, imports, references, relations and Swift type facts, encoded by `chunk`. A skipped blob has
 -- no chunk. Kept out of `facts` so the garbage collector's scans over `facts` stay a few pages.
 CREATE TABLE chunks (
     facts_id INTEGER PRIMARY KEY REFERENCES facts(id) ON DELETE CASCADE,
     data BLOB NOT NULL
-);
--- Swift type facts (`BlobFacts::types`, in `TypeFacts::encode`'s form), one row per blob that has
--- any. The receiver ladder in `graph::swift_types` reads them; apart from `chunks` so the chunk
--- format stays the one q17 measured, and so a repository without Swift pays nothing.
-CREATE TABLE type_facts (
-    facts_id INTEGER PRIMARY KEY REFERENCES facts(id) ON DELETE CASCADE,
-    data TEXT NOT NULL
 );
 -- Tree maps. Every commit repeats most of its neighbours' paths and blobs, so a row holds only
 -- integers: the path, blob id and language are interned once per store. `blobs.oid` holds a hex
@@ -403,7 +399,6 @@ impl Writer {
                 Ok(NameId(id as u32))
             };
             let mut ins_chunk = tx.prepare_cached("INSERT INTO chunks (facts_id, data) VALUES (?1, ?2)")?;
-            let mut ins_types = tx.prepare_cached("INSERT INTO type_facts VALUES (?1, ?2)")?;
             for p in batch {
                 let (status, module, lines, nsyms) = match &p.facts {
                     Some(f) => (0, f.module_name.as_deref(), f.line_count, f.symbols.len()),
@@ -424,10 +419,7 @@ impl Writer {
                     };
                     sites.push(RefSite::new(intern(&r.name)?, qual, r.line, r.enclosing, r.kind));
                 }
-                ins_chunk.execute(params![id, chunk::encode(&f.symbols, &f.imports, &sites, &f.hierarchy)])?;
-                if !f.types.is_empty() {
-                    ins_types.execute(params![id, f.types.encode()])?;
-                }
+                ins_chunk.execute(params![id, chunk::encode(&f.symbols, &f.imports, &sites, &f.hierarchy, &f.types)])?;
             }
         }
         tx.commit()?;
@@ -624,7 +616,12 @@ impl Reader {
     /// Open an existing database read-only. Fails if it is absent or has another schema version
     /// (only the writer may rebuild).
     pub fn open(store_root: &Path, repo: &Path) -> Result<Reader> {
-        let path = db_path(store_root, repo);
+        Reader::open_file(db_path(store_root, repo))
+    }
+
+    /// `open` for a database file found by listing the store (`list_dbs`) rather than named by
+    /// its repository: the fact exchange (`peer`) answers from whichever file holds a blob.
+    pub fn open_file(path: PathBuf) -> Result<Reader> {
         let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         match read_version(&conn)? {
@@ -703,35 +700,40 @@ impl Reader {
     /// by `load_names` from this store); `Ok(None)` if absent. One row and one chunk, whose
     /// vectors come out of the decoder exactly sized.
     pub fn get_interned(&self, blob_id: &str, language: &str, parser_version: u32) -> Result<Option<InternedFacts>> {
+        Ok(self.get_stored(blob_id, language, parser_version)?.map(|(_, f)| f))
+    }
+
+    /// `get_interned`, saying also whether the blob was parsed (`true`) or recorded as skipped
+    /// (not UTF-8), which `get_interned` folds into empty facts. The fact exchange needs the
+    /// difference: a peer told "skipped" records the blob skipped instead of reading it again.
+    pub fn get_stored(&self, blob_id: &str, language: &str, parser_version: u32) -> Result<Option<(bool, InternedFacts)>> {
         let row = self
             .conn
             .prepare_cached(
-                "SELECT f.status, f.module_name, f.line_count, c.data, t.data FROM facts f
-                   LEFT JOIN chunks c ON c.facts_id = f.id LEFT JOIN type_facts t ON t.facts_id = f.id
+                "SELECT f.status, f.module_name, f.line_count, c.data FROM facts f
+                   LEFT JOIN chunks c ON c.facts_id = f.id
                  WHERE f.blob_id = ?1 AND f.language = ?2 AND f.parser_version = ?3",
             )?
             .query_row(params![blob_id, language, parser_version], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, u32>(2)?, r.get::<_, Option<Vec<u8>>>(3)?, r.get::<_, Option<String>>(4)?))
+                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, u32>(2)?, r.get::<_, Option<Vec<u8>>>(3)?))
             })
             .optional()?;
-        let Some((status, module_name, line_count, data, types)) = row else { return Ok(None) };
+        let Some((status, module_name, line_count, data)) = row else { return Ok(None) };
         let mut facts = InternedFacts { module_name, line_count, ..Default::default() };
         if status != 0 {
-            return Ok(Some(facts));
+            return Ok(Some((false, facts)));
         }
         // A parsed blob without a chunk cannot happen (both are written in one transaction); read
         // it as empty rather than failing every graph of the repository.
-        let Some(data) = data else { return Ok(Some(facts)) };
+        let Some(data) = data else { return Ok(Some((true, facts))) };
         let d = chunk::decode(&data)?;
-        if let Some(t) = types {
-            facts.types = TypeFacts::decode(&t);
-        }
+        facts.types = d.types;
         facts.name_bound = d.refs.iter().map(|r| r.name.0.max(r.qualifier().map_or(0, |q| q.0)) + 1).max().unwrap_or(0);
         facts.symbols = d.symbols;
         facts.imports = d.imports;
         facts.refs = d.refs;
         facts.hierarchy = d.hierarchy;
-        Ok(Some(facts))
+        Ok(Some((true, facts)))
     }
 
     pub fn has_tree(&self, commit: &str) -> Result<bool> {

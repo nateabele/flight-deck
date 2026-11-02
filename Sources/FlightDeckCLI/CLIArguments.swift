@@ -25,6 +25,7 @@ public enum CLICommand: Equatable {
     /// `--help`, `-h` or `help [VERB]`: the overview when `topic` is nil, else that verb's page
     /// (`CLIHelp.topic(for:)` has already checked it names one).
     case help(topic: String? = nil)
+    case canvas(CanvasCommand)
     case ls(project: String?)
     case tail(session: String?, since: Int?, noSnapshot: Bool)
     case wait(session: String, condition: String, timeout: TimeInterval?)
@@ -151,6 +152,8 @@ public enum CLIArguments {
             guard let topic = CLIHelp.topic(for: words) else {
                 throw CLIUsageError("help: unknown command \"\(first)\"")
             }
+            // Canvas keeps its own, longer help text (the one a bare `flightdeck canvas` prints).
+            if topic == "canvas" { return CLIInvocation(command: .canvas(CanvasCommand(operation: "help", canvasId: nil, session: nil, json: nil)), json: json, socket: socket) }
             return CLIInvocation(command: .help(topic: topic), json: json, socket: socket)
         }
 
@@ -165,6 +168,7 @@ public enum CLIArguments {
 
     private static func parseVerb(_ verb: String, _ c: inout Cursor) throws -> CLICommand {
         switch verb {
+        case "canvas": return .canvas(try CanvasArguments.parse(&c))
         case "ls":
             // `ls P` and `ls --project P` both name the project; giving it twice is an error.
             var project = c.optionalPositional()
@@ -531,6 +535,8 @@ public enum CLIArguments {
         "--pool", "--repo", "--from",
         // Cloud machines (InfraArguments).
         "--orphan",
+        // Canvas (CanvasArguments): a value flag the partition does not know leaves its value behind as an operand, and `require(after:)` refuses it.
+        "--out", "--screen", "--viewport", "--intake", "--visual",
     ]
 
     /// One verb's tokens, split up front into two streams: operands (session, text, …) and

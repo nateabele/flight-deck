@@ -280,3 +280,128 @@ final class HookEventWatcherDialogTests: XCTestCase {
         XCTAssertEqual(got, [.raised(sid, PendingDialog(agentID: nil, callID: "toolu_Y"))])
     }
 }
+
+/// **A subagent's dialog outlives a Flight Deck relaunch.** A release swap relaunches the app
+/// while every tab's claude keeps running, and a background subagent's permission dialog stays
+/// on screen through it. The watcher used to start at the end of the log and keep its
+/// attribution only in memory, so the relaunched app forgot whose dialog it was: the tab read
+/// `waiting` / "permission prompt" with no `openPromptCall`, and the phone could neither show
+/// nor answer it ("Skills", 2026-11-02: raised 23:48:55, relaunch 00:01:09, stuck from then on).
+@MainActor
+final class HookEventWatcherRelaunchTests: XCTestCase {
+    private var dir: URL!
+    private let sid = UUID(uuidString: "5b2266cd-d8f4-47c6-a37c-1ff2bacc4f01")!
+
+    override func setUpWithError() throws {
+        dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("fd-hook-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    private var log: URL { dir.appendingPathComponent("events.ndjson") }
+
+    private func append(_ lines: [String]) throws {
+        let data = Data(lines.map { $0 + "\n" }.joined().utf8)
+        if let handle = try? FileHandle(forWritingTo: log) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            try handle.close()
+        } else {
+            try data.write(to: log)
+        }
+    }
+
+    private func line(_ event: String, call: String? = "toolu_Q", agent: String? = "a4007ba5dd16f59f1") -> String {
+        var fields = [#""hook_event_name":"\#(event)""#,
+                      #""session_id":"\#(sid.uuidString.lowercased())""#,
+                      #""tool_name":"Bash""#, #""tool_input_digest":"bc91""#]
+        if let agent { fields.append(#""agent_id":"\#(agent)""#) }
+        if let call { fields.append(#""tool_use_id":"\#(call)""#) }
+        return "{" + fields.joined(separator: ",") + "}"
+    }
+
+    private func watcher(threshold: UInt64 = 1 << 20,
+                         dialogs: @escaping ([DialogAttribution.Change]) -> Void,
+                         readiness: @escaping ([UUID: ComposerReadiness]) -> Void = { _ in }) -> HookEventWatcher {
+        HookEventWatcher(directory: dir, clock: nil, rotationThreshold: threshold,
+                         onChange: readiness, onDialog: dialogs)
+    }
+
+    private let raised = PendingDialog(agentID: "a4007ba5dd16f59f1", callID: "toolu_Q")
+
+    func testAPendingSubagentDialogSurvivesARelaunch() throws {
+        let first = watcher(dialogs: { _ in })
+        try append([line("PreToolUse"), line("PermissionRequest", call: nil)])
+        first.drain()
+
+        var got: [DialogAttribution.Change] = []
+        let second = watcher(dialogs: { got += $0 })
+        second.drain()
+        XCTAssertEqual(got, [.raised(sid, raised)])
+    }
+
+    func testADialogRaisedWhileTheAppWasDownIsAttributedAtLaunch() throws {
+        try append([line("SessionStart", call: nil, agent: nil),
+                    line("PreToolUse"), line("PermissionRequest", call: nil)])
+        var got: [DialogAttribution.Change] = []
+        var ready: [UUID: ComposerReadiness] = [:]
+        let w = watcher(dialogs: { got += $0 }, readiness: { ready.merge($0) { _, n in n } })
+        w.drain()
+        XCTAssertEqual(got, [.raised(sid, raised)])
+        XCTAssertNil(ready[sid], "readiness still never replays history; only the attribution does")
+    }
+
+    func testADialogAnsweredBeforeTheRelaunchIsNotRestored() throws {
+        let first = watcher(dialogs: { _ in })
+        try append([line("PreToolUse"), line("PermissionRequest", call: nil), line("PostToolUse")])
+        first.drain()
+
+        var got: [DialogAttribution.Change] = []
+        let second = watcher(dialogs: { got += $0 })
+        second.drain()
+        XCTAssertEqual(got, [])
+    }
+
+    func testADialogAnsweredWhileTheAppWasDownIsNotRestored() throws {
+        let first = watcher(dialogs: { _ in })
+        try append([line("PreToolUse"), line("PermissionRequest", call: nil)])
+        first.drain()
+        try append([line("PostToolUse")])
+
+        var got: [DialogAttribution.Change] = []
+        let second = watcher(dialogs: { got += $0 })
+        second.drain()
+        XCTAssertEqual(got, [], "the backlog's PostToolUse clears what the last run left pending")
+    }
+
+    /// The log is rotated away once it passes the threshold, which deletes the very lines that
+    /// named the dialog. The attribution must not live only in them.
+    func testAPendingDialogOutlivesTheLogsRotation() throws {
+        let first = watcher(threshold: 64, dialogs: { _ in })
+        try append([line("PreToolUse"), line("PermissionRequest", call: nil)])
+        first.drain()
+        first.drain()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: log.path), "the premise: rotated away")
+
+        var got: [DialogAttribution.Change] = []
+        let second = watcher(threshold: 64, dialogs: { got += $0 })
+        second.drain()
+        XCTAssertEqual(got, [.raised(sid, raised)])
+    }
+
+    func testARestoredDialogIsReportedOnlyOnce() throws {
+        let first = watcher(dialogs: { _ in })
+        try append([line("PreToolUse"), line("PermissionRequest", call: nil)])
+        first.drain()
+
+        var got: [DialogAttribution.Change] = []
+        let second = watcher(dialogs: { got += $0 })
+        second.drain()
+        second.drain()
+        XCTAssertEqual(got, [.raised(sid, raised)])
+    }
+}

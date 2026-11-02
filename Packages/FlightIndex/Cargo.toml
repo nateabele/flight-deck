@@ -33,6 +33,14 @@ required-features = ["eval"]
 name = "eval_history"
 required-features = ["eval"]
 
+[[example]]
+name = "eval_nosdk"
+required-features = ["eval"]
+
+[[example]]
+name = "eval_gold"
+required-features = ["eval"]
+
 [dependencies]
 tree-sitter = "0.25"
 tree-sitter-language = "0.1"
@@ -54,9 +62,17 @@ thiserror = "2"
 libc = "0.2"
 zstd = { version = "0.13", default-features = false }
 hashbrown = { version = "0.15", default-features = false }
+# Inflates the compressed `Docs` chunk of Elixir `.beam` files (`hexview::beam`).
+miniz_oxide = "0.8"
+roaring = "0.11"
+regex-syntax = "0.8"
 
 [dev-dependencies]
 tempfile = "3"
 
 [profile.release]
 lto = "thin"
+
+[[example]]
+name = "eval_grep_order"
+required-features = ["eval"]

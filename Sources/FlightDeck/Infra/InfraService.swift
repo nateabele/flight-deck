@@ -59,7 +59,7 @@ struct InfraEnvironment {
 /// Every state is written to `infra.json` before the step it names begins, so a crash at any
 /// point leaves a record a relaunch can resume or destroy — never a machine nobody knows about.
 @MainActor
-final class InfraService {
+final class InfraService: InfraSessionHooks {
     let registry: InfraRegistry
     let ledger: CostLedger
     let budgets: SessionBudgets
@@ -67,6 +67,10 @@ final class InfraService {
     let provenance: ResourceProvenance
     let hosts: HostService
     private let env: InfraEnvironment
+    /// Called after an `infra.*` request (or a `run --on` auto-up) finishes, however it ended:
+    /// `SessionCloudMonitor` refreshes then rather than waiting for its next tick, so the
+    /// sidebar and a phone see a machine appear or go at once.
+    var onOperationFinished: (() -> Void)?
     /// One provisioning task per tool: a second caller awaits the first's download instead of
     /// racing it into the same managed directory (Task 6 has no lock of its own).
     private var resolving: [InfraTool: Task<ResolvedTool, Error>] = [:]
@@ -79,6 +83,11 @@ final class InfraService {
     /// Each `up` in flight that belongs to a session, and what it will bill until when: the
     /// next launch of that session counts it, as `launching` counts its worst case.
     private var launchingBurns: [String: (session: UUID, burn: SessionBudgetModel.Burn)] = [:]
+
+    /// How many times each session has closed. An `up` reads its session's count when it starts
+    /// and rolls its machine back if the count moved before it finished. A count, not a set of
+    /// closed ids: reopening a session reuses its id, and a reopened session may provision again.
+    private var sessionCloses: [UUID: Int] = [:]
 
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "infra")
     /// Tailscale auth keys outlive the boot that redeems them by this much at most.
@@ -117,14 +126,17 @@ final class InfraService {
 
     // MARK: - up
 
-    /// `session` is the tab that asked: a machine it creates is that session's, counted against
-    /// its budget, and given a deadline no later than when that budget runs out.
-    func up(name: String, config: InfraConfig, repoRoot: URL, session: UUID? = nil,
+    /// `owner` is who asked: a machine a session creates is that session's, counted against
+    /// its budget, given a deadline no later than when that budget runs out, and destroyed when
+    /// the session closes. There is no default: nothing is provisioned without an owner.
+    func up(name: String, config: InfraConfig, repoRoot: URL, owner: InfraOwner,
             events: @escaping (InfraEvent) -> Void) async throws -> InfraMachine {
+        let session = owner.session
+        let closesAtStart = session.map { sessionCloses[$0, default: 0] }
         try claim(name)
         defer { release(name) }
         let repo = repoRoot.standardizedFileURL
-        if let running = try takeOver(name, repo: repo) {
+        if let running = try takeOver(name, repo: repo, owner: owner) {
             events(.cost(costLine(for: running, now: env.now())))
             return running
         }
@@ -196,6 +208,12 @@ final class InfraService {
             // it: destroyed now, under this `up`'s claim.
             if applyBegan { await rollBack(name, events: events) }
             throw error
+        }
+        // The session closed while this was coming up: nothing will use it, and its close found
+        // the name claimed, so it is destroyed here, under this `up`'s claim.
+        if let session, sessionCloses[session, default: 0] != closesAtStart {
+            await rollBack(name, events: events)
+            throw InfraError.refused("the session that asked for \(name) closed while it was being created, so it was destroyed")
         }
         events(.cost(costLine(for: machine, now: env.now())))
         events(.ready(machine))
@@ -389,13 +407,24 @@ final class InfraService {
 
     /// The machine `up` should hand back as it is, or nil for a free name. Every other use of
     /// the name refuses before anything is checked or created (Review Focus 3).
-    private func takeOver(_ name: String, repo: URL) throws -> InfraMachine? {
+    private func takeOver(_ name: String, repo: URL, owner: InfraOwner) throws -> InfraMachine? {
         if let m = registry.machines.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
             guard m.repoRoot == repo.path else {
                 throw InfraError.nameInUse("\(name) is a cloud machine of another repo, \(m.repoRoot); pick another name")
             }
             switch m.state {
             case .ready, .idle:
+                // A machine is destroyed with its session, so it is never handed to another one.
+                if let holder = m.session, holder != owner.session {
+                    throw InfraError.nameInUse("\(name) belongs to another Flight Deck session; pick another name")
+                }
+                // A machine from before ownership was recorded belongs to the first session to ask.
+                if m.session == nil, let session = owner.session {
+                    var claimed = m
+                    claimed.session = session
+                    try registry.upsert(claimed)
+                    return claimed
+                }
                 return m
             case .failed, .orphaned, .gone:
                 throw InfraError.nameInUse("\(name) is \(m.state.rawValue); run `flightdeck infra down \(name)` first")
@@ -407,6 +436,22 @@ final class InfraService {
             throw InfraError.nameInUse("\(name) is already a paired host; pick another name or forget that host in Settings → Hosts")
         }
         return nil
+    }
+
+    // MARK: - session close
+
+    /// The session's tab closed: every machine it owns is destroyed. One that is mid-`up` holds
+    /// its name's claim, so `up` destroys it itself when it finishes (it sees the session here);
+    /// one mid-`down` is already going. Failures are logged, and the Reaper retries them.
+    func sessionClosed(_ session: UUID) {
+        sessionCloses[session, default: 0] += 1
+        let names = registry.machines.filter { $0.session == session && $0.state != .gone }.map(\.name)
+        for name in names where !busy.contains(name.lowercased()) {
+            Task {
+                await downLogged(name)
+                onOperationFinished?()
+            }
+        }
     }
 
     // MARK: - down
@@ -932,6 +977,9 @@ final class InfraService {
 
     /// The service's clock, so a caller stamps every machine in one answer with the same `now`.
     var now: Date { env.now() }
+
+    /// The monthly dollar cap Settings → Cloud → Budget sets; nil with none.
+    var monthlyCapUSD: Double? { env.budget().monthlyCapUSD }
 
     /// Whole minutes, as `1h12m`; never negative, and `0m` rather than `0s`.
     static func span(_ interval: TimeInterval) -> String {

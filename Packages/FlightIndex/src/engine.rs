@@ -10,10 +10,11 @@
 use crate::alloc;
 use crate::error::{Error, Result};
 use crate::facts::InternedFacts;
-use crate::git::{self, FileRef, Overlay, View, MAX_FILE_BYTES};
+use crate::git::{self, FileRef, Overlay, View, ViewLabel, MAX_FILE_BYTES};
 use crate::graph::{facts_bytes, FileChange, Share, ViewGraph};
 use crate::lang;
 use crate::names::NamePool;
+use crate::peer::{FactKey, FactSource};
 use crate::resolve::{Resolved, Resolver};
 use crate::store::{GcStats, ParsedBlob, Reader, Writer};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -61,7 +62,28 @@ pub struct BuildReport {
     pub changed_during_build: usize,
     /// Files in the priority slice (requested files plus their direct imports).
     pub priority_files: usize,
+    /// Blobs whose facts came from the peer (`set_peer`) instead of the parser.
+    pub fetched: usize,
+    /// Bytes read from the peer for them.
+    pub fetched_bytes: u64,
     pub elapsed: Duration,
+}
+
+/// What fetching from the peer has done since the engine opened (`status`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PeerStats {
+    /// The peer, as `FactSource::describe` puts it; `None` when there is none.
+    pub peer: Option<String>,
+    pub fetches: u64,
+    /// Blobs stored from the peer.
+    pub fetched: u64,
+    /// Keys the peer did not hold (parsed instead).
+    pub missing: u64,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    /// Fetches that failed part-way or outright; their remaining keys were parsed.
+    pub failures: u64,
+    pub last_error: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -119,6 +141,12 @@ pub struct Engine {
     builds: (Mutex<usize>, Condvar),
     /// What the last graph built cost, so the next build can make room before it starts.
     last_build_bytes: AtomicUsize,
+    /// The cache entry (key and stamp) and label of the complete graph last served for each
+    /// worktree, so `held_graph` can hand it out again without git, the store or a build.
+    served: Mutex<HashMap<PathBuf, (GraphKey, String, ViewLabel)>>,
+    /// Where missing blob facts are fetched from before they are parsed (spec §7 item 3).
+    peer: Mutex<Option<Arc<dyn FactSource>>>,
+    peer_stats: Mutex<PeerStats>,
 }
 
 struct BuildSlot<'a>(&'a (Mutex<usize>, Condvar));
@@ -151,10 +179,13 @@ type BaseListing = Arc<Vec<FileRef>>;
 const MAX_KNOWN_BASES: usize = 64;
 
 /// What the budget charges for `bytes` of estimated graph. The estimate counts struct sizes and
-/// string payloads but not allocator rounding or hash-table slack; measured against the daemon's
-/// RSS on tessera it runs about a fifth low, so the budget is charged 5/4 of it.
+/// string payloads but not allocator rounding or hash-table slack, and the heap limit (which counts
+/// those) is what catches the difference. The estimate used to be charged 5/4 over, a margin for
+/// what it left out, chiefly kept views; with those down from 130 MB to 18 MB the margin only
+/// caused evictions: a 117-graph sweep evicted on every request at 5/4 and not once at face
+/// value, with the live heap at 1063 MB under the 1120 MB limit.
 fn charged(estimate: usize) -> usize {
-    estimate / 4 * 5
+    estimate
 }
 
 /// A blob's facts as held weakly by the shared cache, with their estimated size.
@@ -183,9 +214,9 @@ pub const fn target_for_heap(heap: usize) -> usize {
 }
 
 /// Default budget for resolved graphs: the whole heap allowance of the default target. The
-/// estimate charged against it (5/4 of the counted structures) runs above the real heap, so the
-/// budget is reached before the heap limit in a steady state and the limit catches what is not
-/// charged (kept views, builds in flight, plans of mutators).
+/// estimate charged against it (the counted structures, at face value) runs below the real heap, so
+/// the heap limit is reached first in a steady state and catches what is not charged (kept views,
+/// builds in flight, plans of mutators, allocator slack).
 pub const DEFAULT_GRAPH_BUDGET: usize = heap_limit_for(DEFAULT_MEMORY_TARGET);
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -217,7 +248,7 @@ struct GraphCache {
 pub struct GraphCacheStats {
     pub graphs: usize,
     /// Estimated bytes of every cached graph plus the distinct facts still held by anything, as
-    /// charged against the budget (the raw estimate scaled to RSS).
+    /// charged against the budget.
     pub bytes: usize,
     /// The distinct facts part of the estimate, unscaled.
     pub facts_bytes: usize,
@@ -228,12 +259,19 @@ pub struct GraphCacheStats {
     pub budget: usize,
     pub evictions: u64,
     pub heap_limit: usize,
+    /// Estimated heap of the package views the process holds (Rust crates, npm declaration files,
+    /// Elixir applications, SDK modules, Elm packages). Never evicted, so it counts against the
+    /// budget the graphs share: `bytes + pkg_bytes` is what is compared with `budget`.
+    pub pkg_bytes: usize,
 }
 
 impl Engine {
     pub fn open(store_root: impl Into<PathBuf>) -> Result<Engine> {
         let store_root = store_root.into();
         std::fs::create_dir_all(&store_root).map_err(|e| Error::io(&store_root, e))?;
+        // Parsed package sources are kept beside the repositories' databases; the cache is
+        // process-wide, so the engine opened last decides where (one per process in the daemon).
+        crate::pkgstore::set_dir(Some(&store_root));
         let pool = rayon::ThreadPoolBuilder::new()
             .stack_size(64 << 20)
             .thread_name(|i| format!("fdindex-parse-{i}"))
@@ -248,10 +286,13 @@ impl Engine {
             facts: Mutex::new(HashMap::new()),
             shares: Mutex::new(HashMap::new()),
             names: Mutex::new(HashMap::new()),
+            served: Mutex::new(HashMap::new()),
             recorded: Mutex::new(HashMap::new()),
             heap_limit: AtomicUsize::new(0),
             builds: (Mutex::new(0), Condvar::new()),
             last_build_bytes: AtomicUsize::new(64 << 20),
+            peer: Mutex::new(None),
+            peer_stats: Mutex::new(PeerStats::default()),
         })
     }
 
@@ -308,6 +349,16 @@ impl Engine {
             }
         }
         Some(derived)
+    }
+
+    /// Fetch the facts of missing blobs from `peer` before parsing them; `None` parses everything.
+    pub fn set_peer(&self, peer: Option<Arc<dyn FactSource>>) {
+        self.peer_stats.lock().unwrap().peer = peer.as_ref().map(|p| p.describe());
+        *self.peer.lock().unwrap() = peer;
+    }
+
+    pub fn peer_stats(&self) -> PeerStats {
+        self.peer_stats.lock().unwrap().clone()
     }
 
     /// Total blobs parsed (extractor calls) by this engine since it opened. Tests assert on deltas.
@@ -514,6 +565,16 @@ impl Engine {
             return Ok(report);
         }
 
+        // Facts a peer already holds are fetched, not parsed (spec §7 item 3). All at once and
+        // before the priority slice: one round trip, and on tessera the whole view arrives in less
+        // time than the slice takes to parse.
+        if self.fetch_from_peer(&writer, &files, &mut pending, &mut done, &mut report, total, &mut progress) {
+            self.mark_complete(view);
+            progress(Progress { phase: Phase::Done, done, total });
+            report.elapsed = started.elapsed();
+            return Ok(report);
+        }
+
         // Priority slice: requested files, then their direct imports (known only from facts, so
         // the requested files must be stored first).
         let overlay_paths: HashMap<&str, &FileRef> = view
@@ -572,6 +633,66 @@ impl Engine {
         if let Some(c) = &view.label.base_commit {
             self.complete.lock().unwrap().insert((view.label.repo.clone(), c.clone()));
         }
+    }
+
+    /// Store whatever the peer holds of `pending`, in the batches it arrives in. Returns true when
+    /// nothing is left to parse. A peer failure is logged in `peer_stats` and costs only the keys
+    /// not yet delivered, which the caller parses; the build itself never fails for it.
+    #[allow(clippy::too_many_arguments)]
+    fn fetch_from_peer(
+        &self,
+        writer: &Arc<Mutex<Writer>>,
+        files: &[FileRef],
+        pending: &mut HashMap<Key, Vec<usize>>,
+        done: &mut usize,
+        report: &mut BuildReport,
+        total: usize,
+        progress: &mut impl FnMut(Progress),
+    ) -> bool {
+        let Some(peer) = self.peer.lock().unwrap().clone() else { return false };
+        // Unique pending keys in file order, so a fetch is deterministic.
+        let mut seen: HashSet<&Key> = HashSet::new();
+        let mut keys: Vec<FactKey> = Vec::new();
+        for f in files {
+            let key = Key { blob_id: f.blob_id.clone(), language: f.language };
+            if let Some((k, _)) = pending.get_key_value(&key)
+                && seen.insert(k)
+                && let Some(l) = lang::by_id(f.language)
+            {
+                keys.push(FactKey { blob_id: f.blob_id.clone(), language: l.id(), parser_version: l.parser_version() });
+            }
+        }
+        drop(seen);
+        if keys.is_empty() {
+            return pending.is_empty();
+        }
+        let mut stored = 0usize;
+        let outcome = peer.fetch(&keys, &mut |batch: Vec<ParsedBlob>| {
+            writer.lock().unwrap().put_facts(&batch)?;
+            for p in &batch {
+                *done += pending.remove(&Key { blob_id: p.blob_id.clone(), language: p.language }).map(|v| v.len()).unwrap_or(0);
+            }
+            stored += batch.len();
+            progress(Progress { phase: Phase::Priority, done: *done, total });
+            Ok(())
+        });
+        report.fetched += stored;
+        let mut st = self.peer_stats.lock().unwrap();
+        st.fetches += 1;
+        st.fetched += stored as u64;
+        match outcome {
+            Ok(f) => {
+                report.fetched_bytes += f.bytes_in;
+                st.missing += f.missing as u64;
+                st.bytes_in += f.bytes_in;
+                st.bytes_out += f.bytes_out;
+            }
+            Err(e) => {
+                st.failures += 1;
+                st.last_error = Some(e.to_string());
+            }
+        }
+        pending.is_empty()
     }
 
     /// Parse the still-pending blobs among `indexes` in batches: read, parse on the pool, then
@@ -678,7 +799,7 @@ impl Engine {
         };
         let facts_bytes = self.live_facts_bytes();
         let (blocks, block_bytes) = self.live_share_bytes();
-        GraphCacheStats { graphs, bytes: charged(own + facts_bytes + block_bytes), facts_bytes, blocks, block_bytes, budget, evictions, heap_limit: self.heap_limit.load(Ordering::Relaxed) }
+        GraphCacheStats { graphs, bytes: charged(own + facts_bytes + block_bytes), facts_bytes, blocks, block_bytes, budget, evictions, heap_limit: self.heap_limit.load(Ordering::Relaxed), pkg_bytes: crate::pkgstore::heap_bytes() as usize }
     }
 
     /// The repository's share of numbering and blocks, created on first use.
@@ -710,7 +831,7 @@ impl Engine {
     fn over_budget(&self) -> bool {
         let facts = self.live_facts_bytes() + self.live_share_bytes().1;
         let c = self.graphs.lock().unwrap();
-        charged(c.map.values().map(|g| g.own_bytes).sum::<usize>() + facts) > c.budget
+        charged(c.map.values().map(|g| g.own_bytes).sum::<usize>() + facts) + crate::pkgstore::heap_bytes() as usize > c.budget
     }
 
     /// Is the live heap over the limit? The heap is what the daemon can free, and it is exact and
@@ -903,17 +1024,22 @@ impl Engine {
             }
         };
         if view.overlay.is_empty() {
+            if complete {
+                self.note_served(&view.label, &base_key, "");
+            }
             return Ok(Arc::new(base.for_worktree(view.label.clone())));
         }
 
         let overlay_key = GraphKey::Overlay(view.label.worktree.clone());
         let stamp = overlay_stamp(commit, &view.overlay);
         if complete && let Some(g) = self.cached(&overlay_key, &stamp) {
+            self.note_served(&view.label, &overlay_key, &stamp);
             return Ok(g);
         }
         let lock = self.key_lock(&overlay_key);
         let _building = complete.then(|| lock.lock().unwrap());
         if complete && let Some(g) = self.cached(&overlay_key, &stamp) {
+            self.note_served(&view.label, &overlay_key, &stamp);
             return Ok(g);
         }
         let present: Vec<FileRef> = view
@@ -941,9 +1067,33 @@ impl Engine {
         // of another worktree of the same commit can be used as is.
         let g = Arc::new(base.with_changes(view.label.clone(), changes, names));
         if complete {
+            self.note_served(&view.label, &overlay_key, &stamp);
             self.remember(overlay_key, stamp, g.clone());
         }
         Ok(g)
+    }
+
+    fn note_served(&self, label: &ViewLabel, key: &GraphKey, stamp: &str) {
+        let mut m = self.served.lock().unwrap();
+        if m.get(&label.worktree).is_some_and(|(k, s, l)| k == key && s == stamp && l == label) {
+            return;
+        }
+        m.insert(label.worktree.clone(), (key.clone(), stamp.to_string(), label.clone()));
+    }
+
+    /// The complete graph last served for `worktree`, if the cache still holds it: no git, no
+    /// store and no build, so it costs a map lookup. It may be behind the worktree's files (it is
+    /// whatever the last query about that worktree saw), and it is `None` when the worktree was
+    /// never asked about, its graph was evicted, or handing a shared commit graph to this
+    /// worktree would mean re-resolving it. For callers that must answer in milliseconds and can
+    /// live with a slightly old answer: the guard's blast radius over dependent views.
+    pub fn held_graph(&self, worktree: &Path) -> Option<Arc<ViewGraph>> {
+        let (key, stamp, label) = self.served.lock().unwrap().get(worktree)?.clone();
+        let g = self.cached(&key, &stamp)?;
+        match key {
+            GraphKey::Base(..) => g.repointed_cheaply(label).map(Arc::new),
+            GraphKey::Overlay(_) => Some(g),
+        }
     }
 
     /// Facts for one file, from the shared in-memory copy when some graph still holds it. A file

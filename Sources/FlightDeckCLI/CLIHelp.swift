@@ -545,7 +545,9 @@ public enum CLIHelp {
                     about: """
                     Creates the machine described by [infra.NAME] in this repo's
                     .flightdeck/delegate.toml and pairs it as a host. Takes minutes. Ctrl-C stops
-                    watching, not the create: it carries on in Flight Deck.
+                    watching, not the create: it carries on in Flight Deck. The machine belongs to
+                    the session whose tab you run this in, so run it there; it is destroyed when
+                    that session closes.
                     """,
                     arguments: [("NAME", "the infra table's name")]
                 ),
@@ -612,6 +614,18 @@ public enum CLIHelp {
                     arguments: [("DIR", "the provider's folder, the one holding provider.toml")],
                     options: [("--run-samples", "run the generator on samples/KIND/ in the sandbox")],
                     examples: ["flightdeck provider check .flightdeck/visual-providers/my-charts"]
+                ),
+            ]
+        ),
+        Section(
+            title: "Canvas",
+            blurb: "Persistent previews the app keeps and shows in a window. Turn them on in Settings → Devices.",
+            pages: [
+                Page(
+                    name: "canvas", summary: "persistent app-owned previews (comps, checkpoints, export)",
+                    usage: ["flightdeck canvas OPERATION [ID] [ARGUMENTS]"],
+                    about: "Create, open, read, apply commands to, stream into and export a canvas. flightdeck canvas --help prints every operation.",
+                    options: [("--help, -h", "every operation, with its arguments")]
                 ),
             ]
         ),

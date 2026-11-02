@@ -30,7 +30,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// Manifest names looked for in every directory of a view that holds source.
-const MANIFESTS: &[&str] = &["elm.json", "tsconfig.json", "package.json", "mix.exs", "Cargo.toml"];
+/// `(file name, kind)`: the kind says how it is parsed and is what `via` shows. Vite and Nx keep
+/// `paths` in a `tsconfig.app.json` or `tsconfig.base.json` beside a `tsconfig.json` that only
+/// references it, so those common names are read as tsconfigs too.
+const MANIFESTS: &[(&str, &str)] = &[
+    ("elm.json", "elm.json"),
+    ("tsconfig.json", "tsconfig.json"),
+    ("tsconfig.app.json", "tsconfig.json"),
+    ("tsconfig.base.json", "tsconfig.json"),
+    ("tsconfig.lib.json", "tsconfig.json"),
+    ("package.json", "package.json"),
+    ("mix.exs", "mix.exs"),
+    ("Cargo.toml", "Cargo.toml"),
+];
 
 // ---- discovery --------------------------------------------------------------------------------
 
@@ -153,10 +165,10 @@ fn find_manifests(view: &View) -> Vec<(String, &'static str)> {
     let root = &view.label.worktree;
     let mut out = Vec::new();
     for d in &dirs {
-        for name in MANIFESTS {
+        for (name, kind) in MANIFESTS {
             let rel = if d.is_empty() { name.to_string() } else { format!("{d}/{name}") };
             if root.join(&rel).is_file() {
-                out.push((rel, *name));
+                out.push((rel, *kind));
             }
         }
     }
@@ -444,7 +456,7 @@ impl<'a> Views<'a> {
     /// `(referring view, file, index into that file's refs)` of the references from other views
     /// that bind to `d`: each external target of each other view is looked up in the file it
     /// names, which is how it is known which symbol it is.
-    fn external_referrers(&self, d: &SymbolHit) -> Vec<(usize, u32, u32)> {
+    pub fn external_referrers(&self, d: &SymbolHit) -> Vec<(usize, u32, u32)> {
         let mut out = Vec::new();
         let mut lookups: HashMap<(PathBuf, String), Option<SymId>> = HashMap::new();
         for (v, g) in self.graphs.iter().enumerate().filter(|(v, _)| *v != d.view) {
@@ -599,25 +611,72 @@ impl<'a> Views<'a> {
         out
     }
 
-    /// The import lines (file and line) in other views that bring in `file` of `view`, and, if
-    /// `name` is given, name it.
-    pub fn import_sites(&self, view: usize, file: u32, name: Option<&str>) -> Vec<(usize, PathBuf, u32)> {
-        let mut out = Vec::new();
-        for (v, fi) in self.cross_importers().remove(&(view, file)).unwrap_or_default() {
-            let g = self.graphs[v];
-            let node = g.file(fi);
-            for (imp, res) in node.facts.imports.iter().zip(&g.res[fi as usize].imports) {
-                let Resolved::External(p) = res else { continue };
-                if self.locate(&g.external_abs(p)) != Some((view, file)) {
+    /// The edges that cross between the answering view and member `view` (1-based, as in
+    /// `graph`), in the direction the link runs: from the answering view into a linked view, from
+    /// a dependent view into the answering one. `(file imports, references)`: an import counts
+    /// once per importing file and target file; a reference counts when the symbol it names is
+    /// found in the other view. What `stats` reports, and how link resolution is measured.
+    pub fn crossing(&self, view: usize) -> (usize, usize) {
+        let (from, to) = match self.members[view - 1].role {
+            Role::Linked => (0, view),
+            Role::Dependent => (view, 0),
+        };
+        let g = self.graphs[from];
+        let mut imports = 0;
+        for (rel, files) in &g.external_importers {
+            if self.locate(&g.external_abs(rel)).is_some_and(|(v, _)| v == to) {
+                imports += files.len();
+            }
+        }
+        let mut refs = 0;
+        let mut seen: HashSet<(u32, u32)> = HashSet::new();
+        for entries in g.external_refs.values() {
+            for &(fi, ri) in entries {
+                if !seen.insert((fi, ri)) {
                     continue;
                 }
-                if name.is_none_or(|n| imp.names.iter().any(|x| x.name == n || x.name == "*")) {
-                    out.push((v, g.abs(fi), imp.line));
+                let Some(ext) = &g.res[fi as usize].refs[ri as usize].external else { continue };
+                if self.resolve_external(from, ext).iter().any(|(v, _)| *v == to) {
+                    refs += 1;
                 }
             }
         }
+        (imports, refs)
+    }
+
+    /// The import lines (file and line) in other views that bring in `file` of `view`, and, if
+    /// `name` is given, name it.
+    pub fn import_sites(&self, view: usize, file: u32, name: Option<&str>) -> Vec<(usize, PathBuf, u32)> {
+        let mut out: Vec<(usize, PathBuf, u32)> = self
+            .cross_imports(view, file)
+            .into_iter()
+            .filter_map(|(v, fi, ii)| {
+                let g = self.graphs[v];
+                let imp = &g.file(fi).facts.imports[ii];
+                name.is_none_or(|n| imp.names.iter().any(|x| x.name == n || x.name == "*")).then(|| (v, g.abs(fi), imp.line))
+            })
+            .collect();
         out.sort();
         out.dedup();
+        out
+    }
+
+    /// `(view, file, import index)` of every import statement in another view that lands on `file`
+    /// of `view`: what a mutator applied across views rewrites there.
+    pub fn cross_imports(&self, view: usize, file: u32) -> Vec<(usize, u32, usize)> {
+        let mut out = Vec::new();
+        let mut importers = self.cross_importers().remove(&(view, file)).unwrap_or_default();
+        importers.sort();
+        importers.dedup();
+        for (v, fi) in importers {
+            let g = self.graphs[v];
+            for (ii, res) in g.res[fi as usize].imports.iter().enumerate() {
+                let Resolved::External(p) = res else { continue };
+                if self.locate(&g.external_abs(p)) == Some((view, file)) {
+                    out.push((v, fi, ii));
+                }
+            }
+        }
         out
     }
 }

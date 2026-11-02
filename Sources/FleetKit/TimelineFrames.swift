@@ -161,6 +161,7 @@ public struct TimelinePage: Codable, Equatable, Sendable {
 /// carries back. Two verbs, two reply shapes.
 public enum FleetRequest: Codable, Equatable, Sendable {
     case peer(WirePeerRequest)
+    case canvas(WireCanvasRequest)
     /// `limit` counts source **records**, not items — one record can carry several. Clamped
     /// to `TimelineLimits.maxLimit` by the reader rather than refused here.
     case timeline(session: UUID, anchor: TimelineAnchor, limit: Int, agent: String? = nil)
@@ -260,7 +261,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     case fileRead(session: UUID, path: String, offset: Int64, limit: Int, maxPixel: Int? = nil)
 
     enum CodingKeys: String, CodingKey {
-        case op, session, anchor, cursor, limit, project, peer
+        case op, session, anchor, cursor, limit, project, peer, canvas
         case query, conversationID, projectPath
         case intake, ifNot, checkpoint, changes, name, agent, target
         case path, offset, maxPixel
@@ -270,6 +271,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
 
     private enum Op: String, Codable {
         case peer = "peer.request"
+        case canvas = "canvas.request"
         case timeline = "timeline.page"
         case newSessionOptions = "session.newOptions"
         case recentlyClosed = "session.recentlyClosed"
@@ -291,6 +293,9 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
+        case .canvas(let request):
+            try c.encode(Op.canvas, forKey: .op)
+            try c.encode(request, forKey: .canvas)
         case .peer(let request):
             try c.encode(Op.peer, forKey: .op)
             try c.encode(request, forKey: .peer)
@@ -387,6 +392,8 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             return
         }
         switch known {
+        case .canvas:
+            self = .canvas(try c.decode(WireCanvasRequest.self, forKey: .canvas))
         case .peer:
             self = .peer(try c.decode(WirePeerRequest.self, forKey: .peer))
         case .timeline:

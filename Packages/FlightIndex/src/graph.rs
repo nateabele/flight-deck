@@ -18,7 +18,7 @@
 //! * every file holding an unresolved or fallback-resolved reference to a name whose definitions
 //!   changed, because "the unique symbol with this name" may have changed (looked up in the
 //!   base's `soft_index`, built on the first overlay, rather than scanned). A reference resolved
-//!   to a package symbol is neither (see `elm_pkg`).
+//!   to a package symbol is neither (see `elm_pkg`, `rust_pkg`).
 //!
 //! File indices are stable across `with_changes` (removed files become tombstones, added files are
 //! appended), so reused per-file results never need re-mapping. `fingerprint` exists so a test can
@@ -35,14 +35,18 @@
 
 pub mod blocks;
 mod compact;
+mod ecma_pkg;
 mod elixir;
+mod elixir_pkg;
 mod elm_pkg;
 mod precise;
 pub(crate) mod ppr;
 mod python;
 pub mod rank;
+mod rust_pkg;
 mod surface;
 mod swift;
+mod swift_pkg;
 mod swift_types;
 
 pub use blocks::Share;
@@ -185,18 +189,22 @@ pub struct GraphData {
     /// The root the resolver read manifests under when this data was built.
     pub(crate) root: PathBuf,
     pub(crate) files: Vec<FileNode>,
-    pub(crate) index: HashMap<String, u32>,
+    /// Path -> file index of every live file. Shared with the base when an overlay adds or removes
+    /// no path (an `Arc`, copied on write by `with_changes`).
+    pub(crate) index: Arc<HashMap<String, u32>>,
     pub(crate) res: Vec<Arc<FileRes>>,
-    pub(crate) importers: Vec<Vec<u32>>,
+    /// The `Arc`s from here to `elm_modules` are the base's own when an overlay's came out equal,
+    /// and the two reference indexes are layers over the base's (see `compact`).
+    pub(crate) importers: Arc<Vec<Vec<u32>>>,
     /// target file -> files with a resolved reference into it that do not import it: a qualified
     /// Rust path (`a::m::f()` records no import), or a re-export followed through a barrel
     /// (`import { helper } from './lib'` lands in `lib/impl.ts`). `with_changes` re-resolves these
     /// next to `importers`, or their references keep a target whose local id has moved.
-    pub(crate) ref_dependents: Vec<Vec<u32>>,
+    pub(crate) ref_dependents: Arc<Vec<Vec<u32>>>,
     /// Every definition (but `impl` blocks) by name; look up with `named`.
-    name_index: NameIndex,
+    name_index: Arc<NameIndex>,
     /// target symbol -> (file, index into that file's `refs`) of every resolved reference to it
-    pub(crate) incoming: Incoming,
+    pub(crate) incoming: Arc<Incoming>,
     /// External file (relative to the root, as in `Resolved::External`) -> (file, index into that
     /// file's `refs`) of every reference that may land in it.
     pub(crate) external_refs: HashMap<PathBuf, Vec<(u32, u32)>>,
@@ -211,7 +219,7 @@ pub struct GraphData {
     /// How the file and symbol ranks were solved (sweeps, warm or cold).
     pub rank_stats: [rank::SolveStats; 2],
     resolver: Arc<Resolver>,
-    elm_modules: HashMap<String, Vec<u32>>,
+    elm_modules: Arc<HashMap<String, Vec<u32>>>,
     /// The repository's shared numbering and block table, if the graph was built with one; the
     /// blocks and name tables are then charged there, once, not to each graph.
     share: Option<Arc<Share>>,
@@ -233,6 +241,9 @@ pub struct GraphData {
     /// seeded `map` and dropped with everything else `finalize` derives. Lazy because most graphs
     /// (a base tree behind a dirty worktree, a linked view) are never asked for a seeded rank.
     ppr: std::sync::OnceLock<Arc<ppr::PprGraph>>,
+    /// `impact`'s name tables and memoised co-change partners (`tools/impact_index.rs`), built on
+    /// the first `impact` and dropped with everything else `finalize` derives.
+    impact: std::sync::OnceLock<Arc<crate::tools::impact_index::ImpactIndex>>,
 }
 
 /// A graph as one worktree sees it: shared data, plus the worktree's own root and label (the only
@@ -291,11 +302,11 @@ impl ViewGraph {
             root: root.clone(),
             res: vec![empty_res; files.len()],
             files,
-            index: HashMap::new(),
-            importers: Vec::new(),
-            ref_dependents: Vec::new(),
-            name_index: NameIndex::default(),
-            incoming: Incoming::default(),
+            index: Arc::default(),
+            importers: Arc::default(),
+            ref_dependents: Arc::default(),
+            name_index: Arc::default(),
+            incoming: Arc::default(),
             external_refs: HashMap::new(),
             external_importers: HashMap::new(),
             location_sensitive: false,
@@ -303,7 +314,7 @@ impl ViewGraph {
             symbol_rank: Vec::new(),
             rank_stats: Default::default(),
             resolver: Arc::new(Resolver::new(Path::new(""), &[])),
-            elm_modules: HashMap::new(),
+            elm_modules: Arc::default(),
             share,
             names,
             resolved: 0,
@@ -311,15 +322,13 @@ impl ViewGraph {
             swift_types: Arc::default(),
             words: std::sync::OnceLock::new(),
             ppr: std::sync::OnceLock::new(),
+            impact: std::sync::OnceLock::new(),
         };
-        g.reindex();
-        for f in 0..g.files.len() as u32 {
-            if g.files[f as usize].alive {
-                g.res[f as usize] = g.intern(g.resolve_file(f));
-            }
-        }
+        g.reindex(None);
+        rayon::join(|| g.preload_rust_crates(), || rayon::join(|| g.preload_npm_modules(), || g.preload_elixir_packages()));
+        g.resolve_all();
         g.resolved = g.files.iter().filter(|f| f.alive).count();
-        g.finalize(near.map(|n| &*n.data));
+        g.finalize(near.map(|n| &*n.data), None);
         ViewGraph { label, root, data: Arc::new(g) }
     }
 
@@ -387,13 +396,13 @@ impl ViewGraph {
                             new_members.extend(swift_members(&node));
                             g.files.push(node);
                             let i = g.files.len() as u32 - 1;
-                            g.index.insert(f.path.clone(), i);
+                            Arc::make_mut(&mut g.index).insert(f.path.clone(), i);
                             changed.insert(i);
                         }
                     }
                 }
                 FileChange::Remove(path) => {
-                    if let Some(i) = g.index.remove(&path) {
+                    if let Some(i) = Arc::make_mut(&mut g.index).remove(&path) {
                         structural = true;
                         note_module(&g.files[i as usize]);
                         old_names.extend(names_of(&g.files[i as usize]));
@@ -407,7 +416,7 @@ impl ViewGraph {
         }
         g.res.resize(g.files.len(), Arc::default());
         let changed_names: HashSet<String> = old_names.symmetric_difference(&new_names).cloned().collect();
-        g.reindex();
+        g.reindex(Some((&self.data, &changed, structural)));
         // Receivers typed through a table entry an edit changed must be typed again, wherever
         // they are: one file's `let item: Car` types `h.item` in every other file.
         let type_change = match swift_types::SwiftTypes::changed_names(&self.data.swift_types, &g.swift_types) {
@@ -495,12 +504,48 @@ impl ViewGraph {
                 g.resolved += 1;
             }
         }
-        g.finalize(Some(&self.data));
+        g.finalize(Some(&self.data), Some(&self.data));
         ViewGraph { root: label.worktree.clone(), label, data: Arc::new(g) }
     }
 }
 
+/// The pool first builds resolve on: half the cores, so the reads of other clients (which fan out
+/// on rayon's global pool) are not queued behind a build, with a stack for the deepest resolution.
+fn resolve_pool() -> &'static rayon::ThreadPool {
+    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let n = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).max(2);
+        rayon::ThreadPoolBuilder::new().num_threads(n).stack_size(16 << 20).thread_name(|i| format!("fdindex-resolve-{i}")).build().expect("the resolve pool")
+    })
+}
+
 impl GraphData {
+    /// Resolves every live file of a first build. `resolve_file` only reads the graph and the
+    /// resolver's memos, so the files resolve in parallel, a chunk at a time; each chunk's results
+    /// are interned in file order, so the blocks, and with them the graph, come out exactly as a
+    /// serial pass leaves them. `FD_INDEX_SERIAL_RESOLVE=1` forces the serial pass.
+    ///
+    /// Nothing here nests rayon work inside a lock or `OnceLock` initialiser a sibling task could
+    /// be waiting on: the only package loads that spawn tasks (an Elixir project's standard
+    /// library and dependencies, a source tree) run outside every lock, and `preload_*` has
+    /// already read the Elixir projects of all the view's directories, so resolving mostly reads.
+    fn resolve_all(&mut self) {
+        use rayon::prelude::*;
+        const CHUNK: usize = 2048;
+        let live: Vec<u32> = (0..self.files.len() as u32).filter(|f| self.files[*f as usize].alive).collect();
+        let serial = std::env::var_os("FD_INDEX_SERIAL_RESOLVE").is_some_and(|v| v != "0");
+        for chunk in live.chunks(CHUNK) {
+            let resolved: Vec<FileRes> = if serial {
+                chunk.iter().map(|f| self.resolve_file(*f)).collect()
+            } else {
+                resolve_pool().install(|| chunk.par_iter().map(|f| self.resolve_file(*f)).collect())
+            };
+            for (f, r) in chunk.iter().zip(resolved) {
+                self.res[*f as usize] = self.intern(r);
+            }
+        }
+    }
+
     /// `r` as a block: the shared copy when another graph of the repository holds an equal one.
     fn intern(&self, r: FileRes) -> Arc<FileRes> {
         match &self.share {
@@ -533,10 +578,12 @@ impl GraphData {
                     }
                 };
                 for (fr, rr) in f.facts.refs.iter().zip(&r.refs) {
-                    // A package reference is not soft: the scope that found it is consulted only after
-                    // the file's own imports and before any fallback, so no name appearing in another
-                    // file can take it over.
-                    if (rr.target.is_none() && rr.confidence != Confidence::Package) || rr.confidence == Confidence::Fallback || f.language == "swift" {
+                    // An Elm package reference is not soft: the scope that found it is consulted only
+                    // after the file's own imports and before any fallback, so no name appearing in
+                    // another file can take it over. An Elixir one is: `Jason.encode!` turns into a
+                    // repository reference as soon as some file defines `Jason`, import or not.
+                    let package = rr.confidence == Confidence::Package;
+                    if (rr.target.is_none() && !package) || rr.confidence == Confidence::Fallback || f.language == "swift" || (package && f.language == "elixir") {
                         let name = self.name(fr.name);
                         push(name);
                         if let Some(q) = self.qualifier(fr) {
@@ -550,67 +597,131 @@ impl GraphData {
         })
     }
 
-    /// Rebuild the path index, resolver and name/module indexes from `files`.
-    fn reindex(&mut self) {
-        self.index = self.files.iter().enumerate().filter(|(_, f)| f.alive).map(|(i, f)| (f.path.clone(), i as u32)).collect();
-        let refs: Vec<FileRef> = self
-            .files
-            .iter()
-            .filter(|f| f.alive)
-            .map(|f| FileRef { path: f.path.clone(), blob_id: f.blob_id.clone(), language: f.language })
-            .collect();
-        self.resolver = Arc::new(Resolver::new(&self.root, &refs));
-        self.elm_modules.clear();
+    /// Rebuild the path index, resolver and name/module indexes from `files`. With `base` (the
+    /// graph `with_changes` derives this one from, the files it changed, and whether a path came
+    /// or went), what the change cannot have touched is the base's: the path index (`with_changes`
+    /// keeps it up to date itself) and, with no path added or removed, the resolver's path set;
+    /// the name index becomes a layer over the base's with the changed files masked.
+    fn reindex(&mut self, base: Option<(&GraphData, &HashSet<u32>, bool)>) {
+        if base.is_none() {
+            self.index = Arc::new(self.files.iter().enumerate().filter(|(_, f)| f.alive).map(|(i, f)| (f.path.clone(), i as u32)).collect());
+        }
+        self.resolver = Arc::new(match base {
+            Some((b, _, false)) => Resolver::with_paths(&self.root, b.resolver.paths().clone()),
+            _ => {
+                let refs: Vec<FileRef> = self
+                    .files
+                    .iter()
+                    .filter(|f| f.alive)
+                    .map(|f| FileRef { path: f.path.clone(), blob_id: f.blob_id.clone(), language: f.language })
+                    .collect();
+                Resolver::new(&self.root, &refs)
+            }
+        });
+        let mut elm_modules: HashMap<String, Vec<u32>> = HashMap::new();
         let mut defs: Vec<SymId> = Vec::new();
+        let masked: Option<Vec<u32>> = base.map(|(_, changed, _)| {
+            let mut m: Vec<u32> = changed.iter().copied().collect();
+            m.sort_unstable();
+            m
+        });
         for (fi, f) in self.files.iter().enumerate().filter(|(_, f)| f.alive) {
-            for s in &f.facts.symbols {
-                if s.kind != SymbolKind::Impl {
-                    defs.push(SymId { file: fi as u32, local: s.local_id });
+            // A layer holds only the changed files' definitions; the base answers for the rest.
+            if masked.as_ref().is_none_or(|m| m.binary_search(&(fi as u32)).is_ok()) {
+                for s in &f.facts.symbols {
+                    if s.kind != SymbolKind::Impl {
+                        defs.push(SymId { file: fi as u32, local: s.local_id });
+                    }
                 }
             }
             if let Some(m) = &f.facts.module_name {
-                self.elm_modules.entry(m.clone()).or_default().push(fi as u32);
+                elm_modules.entry(m.clone()).or_default().push(fi as u32);
             }
         }
+        self.elm_modules = match base {
+            Some((b, _, _)) if *b.elm_modules == elm_modules => b.elm_modules.clone(),
+            _ => Arc::new(elm_modules),
+        };
         let files = &self.files;
-        self.name_index = NameIndex::build(defs, |id| files[id.file as usize].symbol(id.local).name.as_str());
+        let name_of = |id: SymId| files[id.file as usize].symbol(id.local).name.as_str();
+        // As for the incoming index (`finalize`): a layer pays while it masks a small part.
+        let layered = match (base, masked) {
+            (Some((b, _, _)), Some(m)) if m.len() * 4 <= files.len() => NameIndex::over(&b.name_index, m, defs.clone(), name_of),
+            _ => None,
+        };
+        self.name_index = Arc::new(match layered {
+            Some(ix) => ix,
+            None if base.is_some() => {
+                // The base is itself a layer, or most files changed: index every file.
+                let all = files.iter().enumerate().filter(|(_, f)| f.alive).flat_map(|(fi, f)| f.facts.symbols.iter().filter(|s| s.kind != SymbolKind::Impl).map(move |s| SymId { file: fi as u32, local: s.local_id })).collect();
+                NameIndex::build(all, name_of)
+            }
+            None => NameIndex::build(defs, name_of),
+        });
         let swift = self.files.iter().filter(|f| f.alive && f.language == "swift").map(|f| &*f.facts);
         self.swift_types = Arc::new(swift_types::SwiftTypes::build(swift));
     }
 
     /// Every definition named `name` (but `impl` blocks), in file then source order.
-    pub(crate) fn named(&self, name: &str) -> Option<&[SymId]> {
+    pub(crate) fn named(&self, name: &str) -> Option<std::borrow::Cow<'_, [SymId]>> {
         self.name_index.get(name, |id| self.symbol(id).name.as_str())
     }
 
     /// Everything derived from `files` + `res`: importers, the incoming-reference index, ranks
-    /// (warm-started from `prior` when given).
-    fn finalize(&mut self, prior: Option<&GraphData>) {
+    /// (warm-started from `prior` when given). With `base` (the graph `with_changes` derives this
+    /// one from), indexes that came out equal are the base's, and the incoming-reference index is
+    /// a layer over the base's that masks only the files whose resolution differs from it.
+    fn finalize(&mut self, prior: Option<&GraphData>, base: Option<&GraphData>) {
         let n = self.files.len();
         self.ppr = std::sync::OnceLock::new();
-        self.importers = vec![Vec::new(); n];
+        self.impact = std::sync::OnceLock::new();
+        let mut importers = vec![Vec::new(); n];
         for (i, r) in self.res.iter().enumerate() {
             for &t in &r.edges {
-                self.importers[t as usize].push(i as u32);
+                importers[t as usize].push(i as u32);
             }
         }
+        // Files whose resolution is not the base's block (by pointer, or by content for a graph
+        // built without a share): only their references can differ from the base's.
+        let masked: Option<Vec<u32>> = base.map(|b| {
+            (0..n as u32)
+                .filter(|&i| match b.res.get(i as usize) {
+                    Some(old) => !Arc::ptr_eq(old, &self.res[i as usize]) && **old != *self.res[i as usize],
+                    None => true,
+                })
+                .collect()
+        });
+        // A layer pays when it masks a small part of the graph; past a quarter, index it all.
+        let masked = masked.filter(|m| m.len() * 4 <= n && base.is_some_and(|b| !b.incoming.is_layer()));
         let mut pairs: Vec<(SymId, (u32, u32))> = Vec::new();
-        self.ref_dependents = vec![Vec::new(); n];
+        let mut ref_dependents = vec![Vec::new(); n];
         for (fi, r) in self.res.iter().enumerate() {
             let fi = fi as u32;
+            let own = masked.as_ref().is_none_or(|m| m.binary_search(&fi).is_ok());
             for (ri, rr) in r.refs.iter().enumerate() {
                 if let Some(t) = rr.target {
-                    pairs.push((t, (fi, ri as u32)));
+                    if own {
+                        pairs.push((t, (fi, ri as u32)));
+                    }
                     // `importers[t]` is sorted (filled in file order above), so this check is a
                     // binary search; `deps.last()` dedups because one file's refs are visited together.
-                    let deps = &mut self.ref_dependents[t.file as usize];
-                    if t.file != fi && deps.last() != Some(&fi) && self.importers[t.file as usize].binary_search(&fi).is_err() {
+                    let deps = &mut ref_dependents[t.file as usize];
+                    if t.file != fi && deps.last() != Some(&fi) && importers[t.file as usize].binary_search(&fi).is_err() {
                         deps.push(fi);
                     }
                 }
             }
         }
-        self.incoming = Incoming::build(pairs);
+        let same = |mine: Vec<Vec<u32>>, theirs: Option<&Arc<Vec<Vec<u32>>>>| match theirs {
+            Some(t) if **t == mine => t.clone(),
+            _ => Arc::new(mine),
+        };
+        self.importers = same(importers, base.map(|b| &b.importers));
+        self.ref_dependents = same(ref_dependents, base.map(|b| &b.ref_dependents));
+        self.incoming = Arc::new(match (base, masked) {
+            (Some(b), Some(m)) => Incoming::over(&b.incoming, m, pairs).expect("checked: the base is not a layer"),
+            _ => Incoming::build(pairs),
+        });
         self.external_refs.clear();
         self.external_importers.clear();
         for (fi, r) in self.res.iter().enumerate() {
@@ -619,12 +730,18 @@ impl GraphData {
                     self.external_refs.entry(t.path.clone()).or_default().push((fi as u32, ri as u32));
                 }
             }
-            for imp in &r.imports {
-                if let Resolved::External(p) = imp {
-                    let v = self.external_importers.entry(p.clone()).or_default();
-                    if v.last() != Some(&(fi as u32)) {
-                        v.push(fi as u32);
-                    }
+            // Elixir needs no import to call `Dep.Mod.f()`, so a reference into a linked view is
+            // itself a dependency on the file (as `resolve_file` makes ref targets edges in-view).
+            let elixir = self.files[fi].language == "elixir";
+            let ref_paths = r.refs.iter().filter(|_| elixir).flat_map(|rr| rr.external.iter().flat_map(|v| v.iter().map(|t| &t.path)));
+            let import_paths = r.imports.iter().filter_map(|imp| match imp {
+                Resolved::External(p) => Some(p),
+                _ => None,
+            });
+            for p in import_paths.chain(ref_paths) {
+                let v = self.external_importers.entry(p.clone()).or_default();
+                if v.last() != Some(&(fi as u32)) {
+                    v.push(fi as u32);
                 }
             }
         }
@@ -672,6 +789,11 @@ impl ViewGraph {
         ViewGraph { root: label.worktree.clone(), label, data: self.data.clone() }
     }
 
+    /// `for_worktree` when it costs nothing: `None` where it would have to re-resolve.
+    pub fn repointed_cheaply(&self, label: ViewLabel) -> Option<ViewGraph> {
+        (!self.data.location_sensitive || self.data.root == label.worktree).then(|| self.for_worktree(label))
+    }
+
     /// A stable text summary of every resolution, keyed by path. Two graphs of the same file set
     /// have equal fingerprints; used to prove incremental == full.
     pub fn fingerprint(&self) -> Vec<String> {
@@ -694,6 +816,21 @@ impl ViewGraph {
                     r.pkg_refs.get(ri as u32).map(|s| s.scip())
                 ));
             }
+            // The indexes queries read, which an overlay layers over its base's (`compact`).
+            let paths = |v: &[u32]| -> Vec<&str> {
+                let mut p: Vec<&str> = v.iter().map(|&j| self.files[j as usize].path.as_str()).collect();
+                p.sort();
+                p
+            };
+            out.push(format!("{} importers={:?} dependents={:?}", f.path, paths(&self.importers[i]), paths(&self.ref_dependents[i])));
+            for s in &f.facts.symbols {
+                let id = SymId { file: i as u32, local: s.local_id };
+                let mut named: Vec<String> = self.named(&s.name).unwrap_or_default().iter().map(|&d| sym(d)).collect();
+                named.sort();
+                let mut incoming: Vec<String> = self.incoming.get(&id).unwrap_or_default().iter().map(|&(fi, ri)| format!("{}:{ri}", self.files[fi as usize].path)).collect();
+                incoming.sort();
+                out.push(format!("{} named {} -> {named:?}; incoming {incoming:?}", sym(id), s.name));
+            }
         }
         out.sort();
         out
@@ -711,6 +848,10 @@ impl GraphData {
 
     pub(crate) fn ppr_graph(&self) -> &ppr::PprGraph {
         self.ppr.get_or_init(|| Arc::new(ppr::build(self)))
+    }
+
+    pub(crate) fn impact_index(&self) -> &crate::tools::impact_index::ImpactIndex {
+        self.impact.get_or_init(|| Arc::new(crate::tools::impact_index::ImpactIndex::build(self)))
     }
 
     // ---- resolution --------------------------------------------------------------------
@@ -900,6 +1041,11 @@ impl GraphData {
             }
             if lang == "elixir" && matches!(r, Resolved::Unresolved) {
                 r = self.elixir_import(&imp.specifier);
+                if matches!(r, Resolved::Unresolved)
+                    && let Some(p) = self.resolver.elixir_external(&imp.specifier)
+                {
+                    r = Resolved::External(p);
+                }
             }
             if let Some(t) = self.file_of(&r) {
                 add_edge(&mut edges, t);
@@ -936,12 +1082,18 @@ impl GraphData {
                         let mut segs: Vec<String> = imp.specifier.split("::").filter(|s| !s.is_empty()).map(String::from).collect();
                         segs.push(n.name.clone());
                         let deeper = self.resolver.rust_path(&node.path, &segs);
+                        // `use dep::store::{self, sub}` with `dep` a linked crate: `sub` is a module
+                        // when the walk on disk used up every segment.
+                        let linked_module = self.resolver.rust_external(&segs).filter(|(p, rest)| rest.is_empty() && r != Resolved::External(p.clone()));
                         match (&deeper, &r) {
                             (Resolved::File { path: dp, rest }, Resolved::File { path: rp, .. }) if rest.is_empty() && dp != rp => {
                                 if let Some(t) = self.file_of(&deeper) {
                                     add_edge(&mut edges, t);
                                 }
                                 qualifiers.insert(n.local().to_string(), deeper.clone());
+                            }
+                            _ if linked_module.is_some() => {
+                                qualifiers.insert(n.local().to_string(), Resolved::External(linked_module.unwrap().0));
                             }
                             _ => {
                                 locals.insert(n.local().to_string(), (r.clone(), n.name.clone()));
@@ -978,22 +1130,51 @@ impl GraphData {
 
         let mut refs = Vec::with_capacity(facts.refs.len());
         let swift_keys = (lang == "swift").then(|| self.swift_keys(f));
-        let pkg_scope = (lang == "elm")
-            .then(|| self.resolver.elm_packages(&node.path))
-            .flatten()
-            .filter(|p| !p.modules.is_empty())
-            .map(|p| elm_pkg::ElmPkgScope::new(&p, &facts.imports, &imports));
+        let pkg_scope = match lang {
+            "elm" => self.resolver.elm_packages(&node.path).filter(|p| !p.modules.is_empty()).map(|p| rust_pkg::PkgScope::Elm(elm_pkg::ElmPkgScope::new(&p, &facts.imports, &imports))),
+            "rust" => self.resolver.rust_packages(&node.path).map(|d| rust_pkg::PkgScope::Rust(rust_pkg::RustPkgScope::new(d, &facts.imports, &imports))),
+            "typescript" | "tsx" | "javascript" => ecma_pkg::EcmaPkgScope::new(&facts.imports, &imports).map(rust_pkg::PkgScope::Ecma),
+            _ => None,
+        };
+        // Elixir: the package scope, and the repository imports that `use` brings.
+        let ex_scope = (lang == "elixir").then(|| self.elixir_scope(f)).flatten().map(|(s, b)| {
+            globs.extend(b.globs);
+            for (n, r) in b.locals {
+                locals.entry(n.clone()).or_insert((r, n));
+            }
+            for t in b.files {
+                add_edge(&mut edges, t);
+            }
+            s
+        });
+        let swift_scope = swift_keys.as_ref().and_then(|_| self.swift_pkg_scope(f));
         let mut pkg_refs = elm_pkg::PkgRefs::default();
         for (ri, r) in facts.refs.iter().enumerate() {
             let mut rr = match &swift_keys {
                 Some(keys) => self.swift_ref(f, r, keys),
-                None => self.resolve_ref(f, r, lang, &qualifiers, &locals, &subs_types, &globs),
+                None => match ex_scope.as_ref().and_then(|s| self.elixir_aliased_ref(s, r)) {
+                    Some(rr) => rr,
+                    None => self.resolve_ref(f, r, lang, &qualifiers, &locals, &subs_types, &globs),
+                },
             };
-            // Nothing in the view, or only a unique-name guess: a package name beats both.
-            if let Some(scope) = &pkg_scope
-                && (rr.confidence == Confidence::Fallback || rr.target.is_none() && rr.external.is_none())
-                && let Some(sym) = scope.lookup(self.name(r.name), self.qualifier(r), r.kind)
+            // A Swift name nothing in the repository declares: the SDK's, if it declares one.
+            if let Some(scope) = &swift_scope
+                && rr.target.is_none()
+                && let Some(sym) = self.swift_pkg_ref(f, r, scope)
             {
+                pkg_refs.push(ri as u32, sym);
+                refs.push(RefRes { target: None, confidence: Confidence::Package, external: None });
+                continue;
+            }
+            // Nothing in the view, or only a unique-name guess: a package name beats both.
+            let unbound = rr.confidence == Confidence::Fallback || rr.target.is_none() && rr.external.is_none();
+            let hit = match (&pkg_scope, &ex_scope) {
+                _ if !unbound => None,
+                (Some(scope), _) => scope.lookup(self.name(r.name), self.qualifier(r), r.kind),
+                (_, Some(scope)) => self.elixir_package_ref(scope, r),
+                _ => None,
+            };
+            if let Some(sym) = hit {
                 pkg_refs.push(ri as u32, sym);
                 rr = RefRes { target: None, confidence: Confidence::Package, external: None };
             }
@@ -1115,9 +1296,22 @@ impl GraphData {
                             && let Resolved::File { path: p2, rest } = self.resolver.rust_path(path, &segs) {
                                 return self.rust_item(&p2, &rest, name).map(exact).unwrap_or(none);
                             }
+                        if let Resolved::External(p) = res {
+                            let (file, _) = self.resolver.rust_external_from(p, &segs[1..]);
+                            return external(vec![ExtTarget { path: file, name: name.to_string() }]);
+                        }
                         return none;
                     }
                     return through(res, name);
+                }
+                if lang == "rust" {
+                    // `dep::store::open()` or `dep::Thing::new()` with `dep` a Cargo path dependency
+                    // outside the worktree: the linked view says which symbol it is.
+                    let mut segs: Vec<String> = q.split("::").map(String::from).collect();
+                    segs.push(name.to_string());
+                    if let Some((file, _)) = self.resolver.rust_external(&segs) {
+                        return external(vec![ExtTarget { path: file, name: name.to_string() }]);
+                    }
                 }
                 if lang == "rust" && (q.contains("::") || matches!(q, "crate" | "super")) {
                     let mut segs: Vec<String> = q.split("::").map(String::from).collect();
@@ -1142,6 +1336,11 @@ impl GraphData {
                         && let Some(id) = self.member_of(t, orig, name) {
                             return exact(id);
                         }
+                    if let Resolved::External(p) = res {
+                        // `Handle::new()`, `Store.open()` on a type imported from a linked view: the
+                        // member is looked up by name in the file the type is in.
+                        return external(vec![ExtTarget { path: p.clone(), name: name.to_string() }]);
+                    }
                     if !matches!(res, Resolved::File { .. }) {
                         return none; // a member of something from a package
                     }
@@ -1226,37 +1425,54 @@ impl GraphData {
     /// Estimated heap bytes this graph owns beyond the (shared) facts of its files, and beyond the
     /// blocks and name tables its `Share` holds when it has one.
     pub fn own_bytes(&self) -> usize {
+        self.own_bytes_parts().iter().map(|(_, n)| n).sum()
+    }
+
+    /// `own_bytes`, part by part, for measuring where a graph's memory goes.
+    pub fn own_bytes_parts(&self) -> Vec<(&'static str, usize)> {
         use std::mem::size_of;
         const ALLOC: usize = 16;
         let shared = self.share.is_some();
-        let mut n = self.files.len() * size_of::<FileNode>() + self.res.len() * size_of::<Arc<FileRes>>();
+        let mut parts = Vec::new();
+        let mut files = self.files.len() * size_of::<FileNode>() + self.res.len() * size_of::<Arc<FileRes>>();
         for f in &self.files {
-            n += f.path.len() + f.blob_id.len() + 2 * ALLOC;
+            files += f.path.len() + f.blob_id.len() + 2 * ALLOC;
             if !shared {
-                n += name_map_bytes(&f.names);
+                files += name_map_bytes(&f.names);
             }
         }
-        n += self.index.len() * (size_of::<String>() + 4 + ALLOC + 8) + self.index.keys().map(|k| k.len()).sum::<usize>();
+        parts.push(("files", files));
+        // A part shared with another graph (an overlay's, equal to its base's) is charged to the
+        // graph it was built for: the one cached first, which held it alone when it was counted.
+        let alone = |n: usize| -> usize { if n == 1 { 1 } else { 0 } };
+        let index = self.index.len() * (size_of::<String>() + 4 + ALLOC + 8) + self.index.keys().map(|k| k.len()).sum::<usize>();
+        parts.push(("path index", index * alone(Arc::strong_count(&self.index))));
         if !shared {
-            n += self.res.iter().map(|r| blocks::block_bytes(r)).sum::<usize>();
+            parts.push(("blocks", self.res.iter().map(|r| blocks::block_bytes(r)).sum::<usize>()));
         }
-        n += self.importers.iter().map(|v| size_of::<Vec<u32>>() + v.len() * 4).sum::<usize>();
-        n += self.ref_dependents.iter().map(|v| size_of::<Vec<u32>>() + v.len() * 4).sum::<usize>();
-        n += self.external_refs.iter().map(|(k, v)| k.as_os_str().len() + 2 * ALLOC + v.len() * 8).sum::<usize>();
-        n += self.external_importers.iter().map(|(k, v)| k.as_os_str().len() + 2 * ALLOC + v.len() * 4).sum::<usize>();
-        n += self.name_index.bytes() + self.incoming.bytes();
-        n += self.file_rank.len() * 8 + self.symbol_rank.iter().map(|v| size_of::<Vec<f64>>() + v.len() * 8).sum::<usize>();
-        n += self.ppr.get().map(|p| p.bytes()).unwrap_or(0);
-        n += self.elm_modules.iter().map(|(k, v)| k.len() + 3 * ALLOC + v.len() * 4).sum::<usize>();
+        let adj = |v: &Vec<Vec<u32>>| v.iter().map(|v| size_of::<Vec<u32>>() + v.len() * 4).sum::<usize>();
+        parts.push(("importers", adj(&self.importers) * alone(Arc::strong_count(&self.importers)) + adj(&self.ref_dependents) * alone(Arc::strong_count(&self.ref_dependents))));
+        parts.push((
+            "external",
+            self.external_refs.iter().map(|(k, v)| k.as_os_str().len() + 2 * ALLOC + v.len() * 8).sum::<usize>()
+                + self.external_importers.iter().map(|(k, v)| k.as_os_str().len() + 2 * ALLOC + v.len() * 4).sum::<usize>(),
+        ));
+        parts.push(("name index", self.name_index.bytes()));
+        parts.push(("incoming", self.incoming.bytes()));
+        parts.push(("ranks", self.file_rank.len() * 8 + self.symbol_rank.iter().map(|v| size_of::<Vec<f64>>() + v.len() * 8).sum::<usize>()));
+        parts.push(("ppr", self.ppr.get().map(|p| p.bytes()).unwrap_or(0)));
+        parts.push(("elm modules", self.elm_modules.iter().map(|(k, v)| k.len() + 3 * ALLOC + v.len() * 4).sum::<usize>() * alone(Arc::strong_count(&self.elm_modules))));
         // Only once built (lazily, on the first overlay derived from this graph): about 1-2 MB on
         // tessera (15k keys, 144k entries).
-        if let Some(idx) = self.soft_index.get() {
-            n += idx.iter().map(|(k, v)| size_of::<String>() + k.len() + ALLOC + size_of::<Vec<u32>>() + ALLOC + v.len() * 4 + 8).sum::<usize>();
-        }
-        n += self.words_if_built().map_or(0, |w| w.bytes());
+        parts.push((
+            "soft index",
+            self.soft_index.get().map_or(0, |idx| idx.iter().map(|(k, v)| size_of::<String>() + k.len() + ALLOC + size_of::<Vec<u32>>() + ALLOC + v.len() * 4 + 8).sum::<usize>()),
+        ));
+        parts.push(("words", self.words_if_built().map_or(0, |w| w.bytes())));
         // The resolver keeps every path of the view in a set.
-        n += self.files.iter().filter(|f| f.alive).map(|f| f.path.len() + size_of::<String>() + ALLOC + 8).sum::<usize>();
-        n
+        let paths = self.files.iter().filter(|f| f.alive).map(|f| f.path.len() + size_of::<String>() + ALLOC + 8).sum::<usize>();
+        parts.push(("resolver", paths * alone(Arc::strong_count(self.resolver.paths()))));
+        parts
     }
 }
 

@@ -36,6 +36,41 @@ final class HookEventWatcher {
     private var hasChosenStart: Bool
     private var readiness: [UUID: ComposerReadiness] = [:]
 
+    // MARK: Dialogs across a relaunch
+    //
+    // **The one thing this watcher does carry across launches is whose dialog is on screen.**
+    // Readiness is safe to forget: the next hook event re-derives it, and replaying a dead
+    // process's `.live` is the hazard the type doc describes. A dialog is the opposite. Its
+    // `PermissionRequest` fires once, at raise, and nothing re-announces it, while a release
+    // swap relaunches the app under a claude (and a background subagent's dialog) that keeps
+    // running. Starting at EOF with the attribution in memory only left the relaunched app
+    // with a tab reading `waiting` / "permission prompt", no `openPromptCall`, and a phone
+    // that could neither show nor answer the dialog ("Skills", 2026-11-02).
+    //
+    // So the attribution is rebuilt at launch from two sources, neither enough alone:
+    // `pending-dialogs.json`, written whenever the pending set changes, covers a dialog raised
+    // while the app was running, whose lines rotation may since have deleted; and the log's
+    // backlog, replayed through the attribution only (never through readiness), covers one
+    // raised, or answered, while the app was down. The backlog is replayed after the file,
+    // so a later `PostToolUse` clears what the file left pending.
+    //
+    // A restored dialog is a claim about a running process the app has not yet looked at, and
+    // never more: `PromptService` confirms the call is still unresolved in the transcript, and
+    // refuses one whose subagent file predates the tab's current claude process.
+
+    /// `.raised` for every dialog restored at launch, delivered by the first `drain()` rather
+    /// than from `init`, which runs while `SessionStore` is still wiring this watcher in.
+    private var restoredDialogs: [DialogAttribution.Change]
+    /// The pending set as last written to `dialogsURL`, so only a change writes.
+    private var persistedDialogs: [UUID: PendingDialog]
+    private let dialogsURL: URL
+
+    /// How much of the backlog a launch replays into the attribution. The log rotates at
+    /// `rotationThreshold` (1 MiB) while the app runs, and a pared line is ~200 bytes, so this
+    /// is thousands of events: far more than the gap between a dialog and a relaunch. It bounds
+    /// a log that grew while no app was compacting it.
+    static let dialogReplayLimit: UInt64 = 1 << 20
+
     // MARK: Compaction
     //
     // **The log is a pipe, not a history, so compacting it needs no fold.** Nothing ever reads
@@ -100,6 +135,73 @@ final class HookEventWatcher {
         self.offset = firstLook.offset
         self.hasChosenStart = firstLook.hasChosenStart
         self.inode = Self.fileStat(url)?.inode
+
+        let dialogsURL = directory.appendingPathComponent(Self.dialogsFileName)
+        self.dialogsURL = dialogsURL
+        let saved = Self.loadDialogs(dialogsURL)
+        attribution.restore(saved)
+        for line in Self.backlog(url, upTo: firstLook.offset, limit: Self.dialogReplayLimit) {
+            guard let record = HookEventRecord.decode(line) else { continue }
+            _ = attribution.apply(record)
+        }
+        let restored = attribution.pendingDialogs
+        self.restoredDialogs = restored
+            .sorted { $0.key.uuidString < $1.key.uuidString }
+            .map { .raised($0.key, $0.value) }
+        self.persistedDialogs = saved
+        persistDialogsIfChanged()
+    }
+
+    static let dialogsFileName = "pending-dialogs.json"
+
+    private static func loadDialogs(_ url: URL) -> [UUID: PendingDialog] {
+        guard let data = try? Data(contentsOf: url),
+              let raw = try? JSONDecoder().decode([String: PendingDialog].self, from: data)
+        else { return [:] }
+        var dialogs: [UUID: PendingDialog] = [:]
+        for (key, dialog) in raw {
+            // The agent id reaches a path in `PromptService`; one that fails validation is
+            // dropped here the way `HookEventRecord.decode` drops it from a log line.
+            guard let id = UUID(uuidString: key),
+                  dialog.agentID.map(SubagentID.isValid) ?? true else { continue }
+            dialogs[id] = dialog
+        }
+        return dialogs
+    }
+
+    private func persistDialogsIfChanged() {
+        let current = attribution.pendingDialogs
+        guard current != persistedDialogs else { return }
+        if current.isEmpty {
+            try? FileManager.default.removeItem(at: dialogsURL)
+        } else {
+            let raw = Dictionary(uniqueKeysWithValues: current.map { ($0.key.uuidString, $0.value) })
+            guard let data = try? JSONEncoder().encode(raw),
+                  (try? data.write(to: dialogsURL, options: .atomic)) != nil else { return }
+        }
+        persistedDialogs = current
+    }
+
+    /// The complete lines in the last `limit` bytes before `end`. A window that starts
+    /// mid-file drops its first, partial line.
+    private static func backlog(_ url: URL, upTo end: UInt64, limit: UInt64) -> [String] {
+        guard end > 0, let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        let start = end > limit ? end - limit : 0
+        guard (try? handle.seek(toOffset: start)) != nil,
+              let data = try? handle.read(upToCount: Int(end - start)) else { return [] }
+        var lines = String(decoding: data, as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        if start > 0, !lines.isEmpty { lines.removeFirst() }
+        return lines
+    }
+
+    /// Drops a conversation's attributed dialog once `SessionStore` has seen the wait it was
+    /// raised for end. The hook log cannot clear one dismissed with Esc (no hook fires), and
+    /// without this such an entry would be persisted and restored by every later launch.
+    func forgetDialog(_ sessionID: UUID) {
+        attribution.forget(sessionID)
+        persistDialogsIfChanged()
     }
 
     func start() {
@@ -178,7 +280,8 @@ final class HookEventWatcher {
         }
 
         var changes: [UUID: ComposerReadiness] = [:]
-        var dialogChanges: [DialogAttribution.Change] = []
+        var dialogChanges = restoredDialogs
+        restoredDialogs = []
         for line in lines {
             guard let record = HookEventRecord.decode(line) else { continue }
             if let change = attribution.apply(record) { dialogChanges.append(change) }
@@ -189,7 +292,10 @@ final class HookEventWatcher {
             changes[record.sessionID] = next
         }
         // Before the readiness early return: a PermissionRequest never changes readiness.
-        if !dialogChanges.isEmpty { onDialog(dialogChanges) }
+        if !dialogChanges.isEmpty {
+            persistDialogsIfChanged()
+            onDialog(dialogChanges)
+        }
         guard !changes.isEmpty else { return }
         onChange(changes)
     }

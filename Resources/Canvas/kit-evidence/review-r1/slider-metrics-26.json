@@ -1,0 +1,38 @@
+{
+  "os" : "Version 26.5.1 (Build 25F80)",
+  "rows" : [
+    {
+      "barHeight" : 4,
+      "barWidth" : 100,
+      "knobHeight" : 12,
+      "knobThickness" : 16,
+      "knobWidth" : 16,
+      "size" : "mini"
+    },
+    {
+      "barHeight" : 4,
+      "barWidth" : 100,
+      "knobHeight" : 14,
+      "knobThickness" : 18,
+      "knobWidth" : 18,
+      "size" : "small"
+    },
+    {
+      "barHeight" : 6,
+      "barWidth" : 100,
+      "knobHeight" : 16,
+      "knobThickness" : 20,
+      "knobWidth" : 20,
+      "size" : "regular"
+    },
+    {
+      "barHeight" : 6,
+      "barWidth" : 100,
+      "knobHeight" : 20,
+      "knobThickness" : 24,
+      "knobWidth" : 24,
+      "size" : "large"
+    }
+  ],
+  "visibleWindows" : 0
+}

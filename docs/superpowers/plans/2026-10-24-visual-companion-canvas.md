@@ -268,11 +268,15 @@ await expect(canvas.locator('[data-node-id="search"]')).toBeFocused();
 
 **Consumes:** Task 0 kit decision and renderer. **Produces:** versioned semantic catalog, SwiftUI names/AppKit aliases, appearance/profile/resource manifests.
 
-- [ ] Write failing fixture coverage for Button/NSButton, fields/search/secure field, checkbox/radio/toggle, slider/stepper, segmented/pop-up control, progress, list/table, toolbar/sidebar/window, sheet/popover and layout stacks. Unknown styles produce diagnostics.
-- [ ] Wrap selected pinned CSS/helpers behind semantic props; preserve license notices and separately verify asset permissions. Helpers attach once per stable node. Do not expose upstream class names as the generation API or introduce Vue solely for a metric reference.
-- [ ] Implement light/dark, accent, OS profile, control sizes, enabled/focus/pressed/selected/inactive states and keyboard/reduced-motion/transparency behavior. Project recipes/tokens override defaults explicitly.
-- [ ] Compare against native fixture tolerances on matched OS/scale settings. Record unsupported effects and calibrate CSS. Test dirty value/binding preservation during patches; add restore integration after Task 5. Include immutable kit and engine resource versions in checkpoints, not just token values.
-- [ ] Run headless and actual WKWebView/native comparison gates, retain measurement results and notices, and commit M2 kit resources.
+- [x] Write failing fixture coverage for Button/NSButton, fields/search/secure field, checkbox/radio/toggle, slider/stepper, segmented/pop-up control, progress, list/table, toolbar/sidebar/window, sheet/popover and layout stacks. Unknown styles produce diagnostics.
+- [x] Wrap selected pinned CSS/helpers behind semantic props; preserve license notices and separately verify asset permissions. Helpers attach once per stable node. Do not expose upstream class names as the generation API or introduce Vue solely for a metric reference.
+- [x] Implement light/dark, accent, OS profile, control sizes, enabled/focus/pressed/selected/inactive states and keyboard/reduced-motion/transparency behavior. Project recipes/tokens override defaults explicitly.
+- [x] Compare against native fixture tolerances on matched OS/scale settings. Record unsupported effects and calibrate CSS. Test dirty value/binding preservation during patches; restore integration remains explicitly assigned to Task 5. Include immutable kit and engine resource versions in checkpoints, not just token values.
+- [x] Run headless and actual WKWebView/native comparison gates, retain measurement results and notices, and commit M2 kit resources.
+
+Implementation completed 2026-10-27; parent review pending. Scoped native geometry and
+actual WK gates pass; raster/effect exclusions and current-OS visible coverage are recorded
+in `Resources/Canvas/kit-evidence/README.md` and remain Task11 acceptance work.
 
 ## Task 5: TS checkpoints, dependency comparison and subtree restore
 
@@ -280,10 +284,16 @@ await expect(canvas.locator('[data-node-id="search"]')).toBeFocused();
 
 **Consumes:** Model/hash/commit APIs and kit resource manifests. **Produces:** `createCheckpoint(state, scopeId, options): Checkpoint`, `planRestore(state, checkpoint, request, dependencies): RestorePlan`, restore command preparation through `CanvasEngine.submit`.
 
-- [ ] Add failing regression: checkpoint C1 sidebar; C2 edits sidebar and main; restore sidebar to C1; all sidebar descendants restore, main remains at C2, compatible current input persists, and C2 remains reachable.
-- [ ] Implement structurally shared immutable subtree/dependency snapshots; parent checkpoint grouping never mutates existing ancestor manifests. TS plans explicit before/after operations and compares hashes; Swift only commits opaque results.
-- [ ] Test moved-out descendant ownership, deleted root with/without explicit insertion, missing ancestor, ID collision, foreign document, missing resource, changed shared token/provider/action and concurrent edit between preview/apply. No partial publication or storage on conflict.
-- [ ] Default to current compatible state; historical state only uses explicitly captured serializers. Restore follows candidate→commit→publish and cannot execute external effects. Run engine/browser restore tests and native blob round-trip tests; commit.
+- [x] Add failing regression: checkpoint C1 sidebar; C2 edits sidebar and main; restore sidebar to C1; all sidebar descendants restore, main remains at C2, compatible current input persists, and C2 remains reachable.
+- [x] Implement structurally shared immutable subtree/dependency snapshots; parent checkpoint grouping never mutates existing ancestor manifests. TS plans explicit before/after operations and compares hashes; Swift only commits opaque results.
+- [x] Test moved-out descendant ownership, deleted root with/without explicit insertion, missing ancestor, ID collision, foreign document, missing resource, changed shared token/provider/action and concurrent edit between preview/apply. No partial publication or storage on conflict.
+- [x] Default to current compatible state; historical state only uses explicitly captured serializers. Restore follows candidate→commit→publish and cannot execute external effects. Run engine/browser restore tests and native blob round-trip tests; commit.
+
+As built (2026-10-27): one typed original-intent event per checkpoint/restore request; inherited
+ancestor profile/resource/action context is compared as well as scoped explicit dependencies.
+Engine 79/79, browser 39/39, filtered remote native units 44/44, and dedicated-Mac WebKit
+coordinator/process-recovery plus exact resource/checkpoint blob-export gates passed. Current
+versioned assets retain all original release pins; no history/fork UI or delivery was added.
 
 ## Task 6: TS branches and per-element history UI
 

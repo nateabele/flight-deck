@@ -1,0 +1,511 @@
+{
+  "version": "apple-kit-1.3.0",
+  "aliases": {
+    "NSButton": "Button",
+    "NSTextField": "TextField",
+    "NSSearchField": "SearchField",
+    "NSSecureTextField": "SecureField",
+    "NSTextView": "TextEditor",
+    "NSCheckbox": "Checkbox",
+    "NSRadioButton": "RadioButton",
+    "NSSwitch": "Toggle",
+    "NSSlider": "Slider",
+    "NSStepper": "Stepper",
+    "NSSegmentedControl": "SegmentedControl",
+    "NSPopUpButton": "PopUpButton",
+    "NSProgressIndicator": "ProgressView",
+    "NSOutlineView": "List",
+    "NSTableView": "Table",
+    "NSToolbar": "Toolbar",
+    "NSSplitView": "HStack",
+    "NSWindow": "Window",
+    "NSSheet": "Sheet",
+    "NSPopover": "Popover",
+    "NSStackView": "VStack",
+    "NSScrollView": "ScrollView",
+    "NSBox": "GroupBox"
+  },
+  "catalog": {
+    "NavigationSplitView": {
+      "tag": "div",
+      "props": {
+        "columnVisibility": [
+          "all",
+          "detailOnly"
+        ]
+      }
+    },
+    "document": {
+      "tag": "main"
+    },
+    "VStack": {
+      "tag": "div"
+    },
+    "HStack": {
+      "tag": "div"
+    },
+    "ZStack": {
+      "tag": "div"
+    },
+    "Form": {
+      "tag": "section",
+      "styles": [
+        "grouped",
+        "plain"
+      ]
+    },
+    "GroupBox": {
+      "tag": "fieldset"
+    },
+    "Text": {
+      "tag": "span",
+      "styles": [
+        "body",
+        "headline",
+        "title",
+        "caption",
+        "monospaced"
+      ]
+    },
+    "text": {
+      "tag": "span",
+      "leaf": true
+    },
+    "Label": {
+      "tag": "label",
+      "props": {
+        "forId": "id"
+      }
+    },
+    "Button": {
+      "tag": "button",
+      "styles": [
+        "bordered",
+        "borderless",
+        "plain"
+      ],
+      "props": {
+        "role": [
+          "default",
+          "cancel",
+          "destructive",
+          "normal"
+        ]
+      },
+      "upstream": "p-btn"
+    },
+    "TextField": {
+      "tag": "input",
+      "props": {
+        "value": "value",
+        "defaultValue": "value",
+        "placeholder": "string",
+        "readOnly": "boolean",
+        "maxLength": "length",
+        "inputType": [
+          "text",
+          "email",
+          "number",
+          "url",
+          "tel"
+        ]
+      },
+      "leaf": true,
+      "styles": [
+        "roundedBorder",
+        "plain"
+      ],
+      "upstream": "p-form-text"
+    },
+    "SearchField": {
+      "tag": "input",
+      "props": {
+        "value": "value",
+        "defaultValue": "value",
+        "placeholder": "string",
+        "readOnly": "boolean",
+        "maxLength": "length"
+      },
+      "leaf": true,
+      "styles": [
+        "roundedBorder",
+        "plain"
+      ],
+      "upstream": "p-form-text"
+    },
+    "SecureField": {
+      "tag": "input",
+      "props": {
+        "value": "value",
+        "defaultValue": "value",
+        "placeholder": "string",
+        "readOnly": "boolean",
+        "maxLength": "length"
+      },
+      "leaf": true,
+      "styles": [
+        "roundedBorder",
+        "plain"
+      ],
+      "upstream": "p-form-text"
+    },
+    "TextEditor": {
+      "tag": "textarea",
+      "props": {
+        "value": "value",
+        "defaultValue": "value",
+        "placeholder": "string",
+        "readOnly": "boolean",
+        "maxLength": "length"
+      },
+      "leaf": true,
+      "styles": [
+        "bordered",
+        "plain"
+      ]
+    },
+    "Checkbox": {
+      "tag": "input",
+      "props": {
+        "checked": "boolean",
+        "defaultChecked": "boolean"
+      },
+      "leaf": true
+    },
+    "Toggle": {
+      "tag": "input",
+      "props": {
+        "checked": "boolean",
+        "defaultChecked": "boolean"
+      },
+      "leaf": true,
+      "styles": [
+        "switch",
+        "checkbox"
+      ]
+    },
+    "RadioGroup": {
+      "tag": "div",
+      "props": {
+        "value": "value",
+        "defaultValue": "value",
+        "selected": "boolean"
+      },
+      "children": [
+        "RadioButton"
+      ]
+    },
+    "RadioButton": {
+      "tag": "button",
+      "props": {
+        "value": "value",
+        "defaultValue": "value",
+        "selected": "boolean"
+      },
+      "parent": [
+        "RadioGroup"
+      ]
+    },
+    "Slider": {
+      "tag": "input",
+      "props": {
+        "value": "value",
+        "defaultValue": "value",
+        "min": "number",
+        "max": "number",
+        "step": "number"
+      },
+      "leaf": true
+    },
+    "Stepper": {
+      "tag": "input",
+      "props": {
+        "value": "value",
+        "defaultValue": "value",
+        "min": "number",
+        "max": "number",
+        "step": "number"
+      },
+      "leaf": true
+    },
+    "SegmentedControl": {
+      "tag": "div",
+      "props": {
+        "value": "value",
+        "defaultValue": "value",
+        "selected": "boolean"
+      },
+      "children": [
+        "Segment"
+      ],
+      "styles": [
+        "rounded",
+        "plain"
+      ]
+    },
+    "Segment": {
+      "tag": "button",
+      "props": {
+        "value": "value",
+        "defaultValue": "value",
+        "selected": "boolean"
+      },
+      "parent": [
+        "SegmentedControl"
+      ]
+    },
+    "Picker": {
+      "tag": "select",
+      "props": {
+        "value": "value",
+        "defaultValue": "value"
+      },
+      "children": [
+        "Option"
+      ],
+      "styles": [
+        "menu"
+      ]
+    },
+    "PopUpButton": {
+      "tag": "select",
+      "props": {
+        "value": "value",
+        "defaultValue": "value"
+      },
+      "children": [
+        "Option"
+      ],
+      "styles": [
+        "menu"
+      ]
+    },
+    "Option": {
+      "tag": "option",
+      "props": {
+        "value": "value",
+        "defaultValue": "value"
+      },
+      "leaf": true,
+      "parent": [
+        "Picker",
+        "PopUpButton"
+      ]
+    },
+    "ProgressView": {
+      "tag": "progress",
+      "props": {
+        "value": "value",
+        "defaultValue": "value",
+        "min": "number",
+        "max": "number",
+        "step": "number",
+        "indeterminate": "boolean"
+      },
+      "leaf": true,
+      "styles": [
+        "linear",
+        "circular"
+      ]
+    },
+    "List": {
+      "tag": "div",
+      "props": {
+        "value": "value",
+        "defaultValue": "value",
+        "selected": "boolean"
+      },
+      "children": [
+        "ListRow"
+      ],
+      "styles": [
+        "inset",
+        "sidebar",
+        "plain"
+      ]
+    },
+    "ListRow": {
+      "tag": "div",
+      "props": {
+        "value": "value",
+        "defaultValue": "value",
+        "selected": "boolean"
+      },
+      "parent": [
+        "List"
+      ]
+    },
+    "Table": {
+      "tag": "table",
+      "props": {
+        "value": "value",
+        "defaultValue": "value",
+        "selected": "boolean"
+      },
+      "children": [
+        "TableRow"
+      ],
+      "styles": [
+        "inset",
+        "plain"
+      ]
+    },
+    "TableRow": {
+      "tag": "tr",
+      "props": {
+        "value": "value",
+        "defaultValue": "value",
+        "selected": "boolean"
+      },
+      "parent": [
+        "Table"
+      ],
+      "children": [
+        "TableCell",
+        "TableHeader"
+      ]
+    },
+    "TableCell": {
+      "tag": "td",
+      "parent": [
+        "TableRow"
+      ]
+    },
+    "TableHeader": {
+      "tag": "th",
+      "parent": [
+        "TableRow"
+      ]
+    },
+    "Toolbar": {
+      "tag": "div",
+      "styles": [
+        "unified",
+        "plain"
+      ]
+    },
+    "Sidebar": {
+      "tag": "aside"
+    },
+    "Window": {
+      "tag": "section"
+    },
+    "Sheet": {
+      "tag": "section",
+      "props": {
+        "open": "boolean",
+        "dismissible": "boolean"
+      }
+    },
+    "Popover": {
+      "tag": "section",
+      "props": {
+        "open": "boolean",
+        "dismissible": "boolean",
+        "edge": [
+          "top",
+          "bottom",
+          "leading",
+          "trailing"
+        ]
+      }
+    },
+    "DisclosureGroup": {
+      "tag": "details",
+      "props": {
+        "expanded": "boolean"
+      }
+    },
+    "Summary": {
+      "tag": "summary",
+      "parent": [
+        "DisclosureGroup"
+      ]
+    },
+    "ManagedHTML": {
+      "tag": "iframe",
+      "props": {
+        "html": "html",
+        "mode": [
+          "fragment",
+          "document"
+        ]
+      },
+      "leaf": true
+    },
+    "ScrollView": {
+      "tag": "div",
+      "props": {
+        "axes": [
+          "vertical",
+          "horizontal",
+          "both"
+        ]
+      }
+    },
+    "Divider": {
+      "tag": "hr",
+      "leaf": true
+    },
+    "Spacer": {
+      "tag": "div",
+      "leaf": true
+    }
+  },
+  "common": {
+    "text": "string",
+    "title": "string",
+    "label": "string",
+    "accessibilityLabel": "string",
+    "help": "string",
+    "width": "length",
+    "height": "length",
+    "gap": "length",
+    "padding": "length",
+    "minWidth": "length",
+    "minHeight": "length",
+    "alignment": [
+      "leading",
+      "center",
+      "trailing",
+      "stretch"
+    ],
+    "distribution": [
+      "start",
+      "center",
+      "end",
+      "spaceBetween"
+    ],
+    "appearance": [
+      "light",
+      "dark",
+      "system"
+    ],
+    "osProfile": [
+      "macOS-15-v2",
+      "macOS-26-v2"
+    ],
+    "controlSize": [
+      "mini",
+      "small",
+      "regular",
+      "large"
+    ],
+    "accent": "color",
+    "enabled": "boolean",
+    "disabled": "boolean",
+    "focused": "boolean",
+    "pressed": "boolean",
+    "windowActive": "boolean",
+    "reducedMotion": "boolean",
+    "reducedTransparency": "boolean",
+    "action": "id",
+    "bindingId": "id",
+    "serializerVersion": "number",
+    "captureValue": "boolean",
+    "private": "boolean",
+    "valueReset": "value",
+    "resourceRefs": "resources",
+    "nodeRefs": "nodes"
+  }
+}

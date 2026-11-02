@@ -1,7 +1,8 @@
 //! Import resolution: which file does this import specifier land on?
 //!
 //! Everything here is a function of the view's *set of paths* plus a few manifests read from the
-//! worktree (`elm.json`, `Cargo.toml`), never of parsed facts. That is deliberate: the build
+//! worktree (`elm.json`, `Cargo.toml`) and the package caches (`ELM_HOME`, `node_modules`, see
+//! `pkgview`), never of parsed facts. That is deliberate: the build
 //! orchestrator needs "the direct imports of the requested file" to decide parse order *before*
 //! the rest of the repository has facts, and the graph needs exactly the same answer afterwards.
 //! One resolver serves both, so they cannot disagree.
@@ -13,12 +14,14 @@
 //! of them; each worktree makes it absolute against its own root (`absolute`). `links.rs` turns
 //! that path into a file of the linked view.
 
+mod links;
 mod python;
 mod swift;
 
 pub use swift::swift_module_key;
 
 use crate::facts::Import;
+use crate::pkgview::cargo::RustDeps;
 use crate::pkgview::{ModuleExports, ProjectPackages};
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -42,7 +45,8 @@ pub enum Resolved {
 
 pub struct Resolver {
     root: PathBuf,
-    paths: HashSet<String>,
+    /// Every path of the view. An `Arc`: an overlay that adds or removes no file shares its base's.
+    paths: Arc<HashSet<String>>,
     /// Rust crate name -> its `src/lib.rs`, from every `Cargo.toml` next to a `src/lib.rs`.
     rust_crates: HashMap<String, String>,
     /// elm.json directory (relative to root, "" = root) -> that project.
@@ -53,7 +57,20 @@ pub struct Resolver {
     probed_outside: AtomicBool,
     /// Swift module name -> the module keys (directories) bearing it.
     swift_modules: HashMap<String, Vec<String>>,
+    /// (importing directory, bare specifier) -> the npm package module it names (`pkgview::npm`).
+    npm: Mutex<HashMap<(String, String), NpmHit>>,
+    /// Directory (relative to root) -> the Cargo package whose `Cargo.toml` is there, if any.
+    rust_packages: Mutex<HashMap<String, Option<Arc<RustDeps>>>>,
+    /// The crates a Rust file outside every Cargo package can name: std alone.
+    rust_std_only: OnceLock<Arc<RustDeps>>,
+    /// The Elixir project (standard library and `mix.lock` dependencies) above each directory.
+    elixir_projects: crate::hexview::ProjectCache,
+    /// What imports through Cargo/npm/tsconfig/mix links need, read on first use (`links.rs`).
+    links: links::LinkState,
 }
+
+/// A bare specifier's package module, or none (no declarations installed).
+type NpmHit = Option<Arc<ModuleExports>>;
 
 /// One `elm.json`.
 struct ElmProject {
@@ -68,7 +85,11 @@ const TS_EXTS: &[&str] = &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"]
 
 impl Resolver {
     pub fn new(root: &Path, files: &[crate::git::FileRef]) -> Resolver {
-        let paths: HashSet<String> = files.iter().map(|f| f.path.clone()).collect();
+        Resolver::with_paths(root, Arc::new(files.iter().map(|f| f.path.clone()).collect()))
+    }
+
+    /// A resolver for the view under `root` whose files are `paths` (another resolver's, shared).
+    pub fn with_paths(root: &Path, paths: Arc<HashSet<String>>) -> Resolver {
         let mut rust_crates = HashMap::new();
         for p in paths.iter().filter(|p| *p == "src/lib.rs" || p.ends_with("/src/lib.rs")) {
             let dir = p.trim_end_matches("src/lib.rs").trim_end_matches('/');
@@ -78,12 +99,17 @@ impl Resolver {
             }
         }
         let swift_modules = swift::swift_module_names(paths.iter());
-        Resolver { root: root.to_path_buf(), paths, rust_crates, elm_projects: Mutex::new(HashMap::new()), probed_outside: AtomicBool::new(false), swift_modules }
+        Resolver { root: root.to_path_buf(), paths, rust_crates, elm_projects: Mutex::new(HashMap::new()), probed_outside: AtomicBool::new(false), swift_modules, npm: Mutex::new(HashMap::new()), rust_packages: Mutex::new(HashMap::new()), rust_std_only: OnceLock::new(), elixir_projects: Default::default(), links: Default::default() }
     }
 
     /// Did any resolution look outside the worktree (whether or not it found anything)?
     pub fn probed_outside(&self) -> bool {
         self.probed_outside.load(Ordering::Relaxed)
+    }
+
+    /// The view's paths, to share with a resolver of the same files elsewhere (`with_paths`).
+    pub fn paths(&self) -> &Arc<HashSet<String>> {
+        &self.paths
     }
 
     pub fn has_path(&self, p: &str) -> bool {
@@ -98,7 +124,7 @@ impl Resolver {
             "typescript" | "tsx" | "javascript" => self.ts_specifier(from, &imp.specifier),
             "rust" => {
                 if imp.kind == ImportKind::ModDecl {
-                    return self.rust_mod_decl(from, &imp.specifier);
+                    return self.rust_mod_decl(from, &imp.specifier, imp.alias.as_deref());
                 }
                 let segs: Vec<String> = imp.specifier.split("::").filter(|s| !s.is_empty()).map(String::from).collect();
                 self.rust_path(from, &segs)
@@ -149,6 +175,11 @@ impl Resolver {
         Some(p.packages.get_or_init(|| Arc::new(crate::pkgview::elm_project_packages(&p.manifest, crate::pkgview::elm_home().as_deref()))).clone())
     }
 
+    /// The Elixir packages a file at `from` can call (see `hexview`).
+    pub fn elixir_packages(&self, from: &str) -> Option<Arc<crate::hexview::ExProject>> {
+        self.elixir_projects.for_file(&self.root, from)
+    }
+
     fn elm_module(&self, from: &str, module: &str) -> Resolved {
         let rel_file = format!("{}.elm", module.replace('.', "/"));
         if let Some(dirs) = self.elm_source_dirs(from) {
@@ -184,11 +215,61 @@ impl Resolver {
         Resolved::Unresolved
     }
 
+    // ---- Rust packages -------------------------------------------------------------------
+
+    /// The crates a Rust file can name (see `pkgview::cargo`): the dependencies, in the nearest
+    /// `Cargo.lock` at or above it, of the nearest Cargo package above it, plus std. Read once
+    /// per package per resolver; the crates themselves once per process. A lock outside the
+    /// worktree is not looked for, so the answer never depends on where the worktree stands.
+    pub fn rust_packages(&self, from: &str) -> Option<Arc<RustDeps>> {
+        let mut dir = Path::new(from).parent();
+        while let Some(d) = dir {
+            let key = d.to_string_lossy().to_string();
+            let cached = self.rust_packages.lock().unwrap().get(&key).cloned();
+            let deps = match cached {
+                Some(v) => v,
+                None => {
+                    let v = std::fs::read_to_string(self.root.join(d).join("Cargo.toml")).ok().filter(|t| t.lines().any(|l| l.trim() == "[package]")).map(|manifest| {
+                        let mut up = Some(d);
+                        let mut lock = None;
+                        while let Some(u) = up {
+                            if let Ok(t) = std::fs::read_to_string(self.root.join(u).join("Cargo.lock")) {
+                                lock = Some((t, std::fs::read_to_string(self.root.join(u).join("Cargo.toml")).ok()));
+                                break;
+                            }
+                            up = u.parent();
+                        }
+                        let (lock, ws) = lock.map_or((None, None), |(l, w)| (Some(l), w));
+                        Arc::new(RustDeps::new(&manifest, lock.as_deref(), ws.as_deref()))
+                    });
+                    self.rust_packages.lock().unwrap().insert(key, v.clone());
+                    v
+                }
+            };
+            if deps.is_some() {
+                return deps;
+            }
+            dir = d.parent();
+        }
+        Some(self.rust_std_only.get_or_init(|| Arc::new(RustDeps::new("", None, None))).clone())
+    }
+
+    /// Every Cargo package this resolver has read, each once.
+    pub fn rust_packages_seen(&self) -> Vec<Arc<RustDeps>> {
+        self.rust_packages.lock().unwrap().values().flatten().cloned().collect()
+    }
+
     // ---- TypeScript / JavaScript -------------------------------------------------------
 
     fn ts_specifier(&self, from: &str, spec: &str) -> Resolved {
         if !(spec.starts_with("./") || spec.starts_with("../") || spec == "." || spec == "..") {
-            return Resolved::Unresolved; // a package; tsconfig `paths` come with step 7
+            // A tsconfig alias, a baseUrl path or a linked workspace package comes first, so a
+            // package view never claims a name the repository's own links own; what they leave
+            // unresolved may be an installed package.
+            return match self.ts_bare(from, spec) {
+                Resolved::Unresolved => self.npm_module(from, spec),
+                linked => linked,
+            };
         }
         let base = normalize_rel(&join_rel(Path::new(from).parent().unwrap_or(Path::new("")), spec));
         let Some(base) = base else { return self.ts_external(from, spec) };
@@ -197,6 +278,23 @@ impl Resolver {
             Some(path) => Resolved::File { path, rest: vec![] },
             None => Resolved::Unresolved,
         }
+    }
+
+    /// A bare specifier: the package module whose declarations the nearest `node_modules` holds
+    /// (see `pkgview::npm`), once per directory and specifier. `node_modules` is read where it
+    /// is, under this worktree's root, and never above it.
+    fn npm_module(&self, from: &str, spec: &str) -> Resolved {
+        if spec.is_empty() || spec.starts_with('/') || spec.contains(':') && !spec.starts_with("node:") {
+            return Resolved::Unresolved;
+        }
+        let dir = Path::new(from).parent().unwrap_or(Path::new("")).to_string_lossy().to_string();
+        let key = (dir, spec.to_string());
+        if let Some(m) = self.npm.lock().unwrap().get(&key) {
+            return m.clone().map_or(Resolved::Unresolved, Resolved::Package);
+        }
+        let m = crate::pkgview::npm::resolve(&self.root, &self.root.join(&key.0), spec);
+        self.npm.lock().unwrap().insert(key, m.clone());
+        m.map_or(Resolved::Unresolved, Resolved::Package)
     }
 
     /// A relative import that climbs out of the worktree (`../../shared/util`): a file of the
@@ -228,7 +326,16 @@ impl Resolver {
 
     /// `mod foo;` in `from`: `<dir>/foo.rs` or `<dir>/foo/mod.rs`, where `<dir>` depends on whether
     /// `from` is a module-root file (`lib.rs`, `main.rs`, `mod.rs`) or a plain `x.rs`.
-    fn rust_mod_decl(&self, from: &str, name: &str) -> Resolved {
+    /// `mod name;` in `from`. `path` is its `#[path = "..."]`, relative to `from`'s own directory
+    /// (the rule for a declaration outside an inline module); a path that names no file of the
+    /// view falls back to the usual places.
+    fn rust_mod_decl(&self, from: &str, name: &str, path: Option<&str>) -> Resolved {
+        if let Some(p) = path
+            && let Some(cand) = normalize_rel(&join_rel(Path::new(from).parent().unwrap_or(Path::new("")), p))
+            && self.paths.contains(&cand)
+        {
+            return Resolved::File { path: cand, rest: vec![] };
+        }
         let dir = rust_child_dir(from);
         for cand in [join_rel(Path::new(&dir), &format!("{name}.rs")), join_rel(Path::new(&dir), &format!("{name}/mod.rs"))] {
             if self.paths.contains(&cand) {
@@ -299,8 +406,12 @@ impl Resolver {
                 }
             }
             other => {
-                if let Some(lib) = self.rust_crates.get(other) {
-                    (lib.clone(), &segs[1..])
+                if let Some(lib) = self.rust_crates.get(other).cloned().or_else(|| self.rust_linked_inside(other)) {
+                    (lib, &segs[1..])
+                } else if let Some((ext, _)) = self.rust_external(segs) {
+                    // A Cargo path dependency outside the worktree. The unresolved tail is lost
+                    // here; callers that need it ask `rust_external` themselves.
+                    return Resolved::External(ext);
                 } else {
                     // 2018 relative path: `use child::item` where `child` is a module of this file.
                     let dir = rust_child_dir(from);
@@ -313,7 +424,7 @@ impl Resolver {
         };
         // Descend through child modules.
         while let Some(seg) = rest.first() {
-            match self.rust_mod_decl(&cur, seg) {
+            match self.rust_mod_decl(&cur, seg, None) {
                 Resolved::File { path, .. } => {
                     cur = path;
                     rest = &rest[1..];
@@ -327,7 +438,7 @@ impl Resolver {
     fn rust_file_for_module(&self, crate_root: &str, module: &[String]) -> Option<String> {
         let mut cur = crate_root.to_string();
         for seg in module {
-            match self.rust_mod_decl(&cur, seg) {
+            match self.rust_mod_decl(&cur, seg, None) {
                 Resolved::File { path, .. } => cur = path,
                 _ => return None,
             }

@@ -1,0 +1,1688 @@
+{
+  "appKitVersion" : 2685.5999999999999,
+  "method" : "offscreen geometry, layout points; no visible-bezel or visual fidelity acceptance",
+  "os" : "Version 26.5.1 (Build 25F80)",
+  "rows" : [
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 16,
+        "width" : 38
+      },
+      "appearance" : "light",
+      "control" : "Button",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 16,
+        "width" : 38
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 12,
+        "width" : 52
+      },
+      "appearance" : "light",
+      "control" : "Checkbox",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 12,
+        "width" : 52
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 19,
+        "width" : 45
+      },
+      "appearance" : "light",
+      "control" : "TextField",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 19,
+        "width" : 45
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 15,
+        "width" : 78
+      },
+      "appearance" : "light",
+      "control" : "SearchField",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 15,
+        "width" : 78
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 19,
+        "width" : 48
+      },
+      "appearance" : "light",
+      "control" : "SecureField",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 19,
+        "width" : 48
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 16,
+        "width" : 66
+      },
+      "appearance" : "light",
+      "control" : "PopUpButton",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 16,
+        "width" : 66
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 16,
+        "width" : 106
+      },
+      "appearance" : "light",
+      "control" : "SegmentedControl",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 16,
+        "width" : 106
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 12,
+        "width" : 160
+      },
+      "appearance" : "light",
+      "control" : "Slider",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 12,
+        "width" : 160
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 20,
+        "width" : 13
+      },
+      "appearance" : "light",
+      "control" : "Stepper",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 20,
+        "width" : 13
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "appearance" : "light",
+      "control" : "Toggle",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 20,
+        "width" : 46
+      },
+      "appearance" : "light",
+      "control" : "Button",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 20,
+        "width" : 46
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 14,
+        "width" : 61
+      },
+      "appearance" : "light",
+      "control" : "Checkbox",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 14,
+        "width" : 61
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 22,
+        "width" : 51
+      },
+      "appearance" : "light",
+      "control" : "TextField",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 22,
+        "width" : 51
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 22,
+        "width" : 85
+      },
+      "appearance" : "light",
+      "control" : "SearchField",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 22,
+        "width" : 85
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 22,
+        "width" : 54
+      },
+      "appearance" : "light",
+      "control" : "SecureField",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 22,
+        "width" : 54
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 20,
+        "width" : 80
+      },
+      "appearance" : "light",
+      "control" : "PopUpButton",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 20,
+        "width" : 80
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 20,
+        "width" : 131
+      },
+      "appearance" : "light",
+      "control" : "SegmentedControl",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 20,
+        "width" : 131
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 14,
+        "width" : 160
+      },
+      "appearance" : "light",
+      "control" : "Slider",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 14,
+        "width" : 160
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 22,
+        "width" : 17
+      },
+      "appearance" : "light",
+      "control" : "Stepper",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 22,
+        "width" : 17
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "appearance" : "light",
+      "control" : "Toggle",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "appearance" : "light",
+      "control" : "Button",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 16,
+        "width" : 71
+      },
+      "appearance" : "light",
+      "control" : "Checkbox",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 16,
+        "width" : 71
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 57
+      },
+      "appearance" : "light",
+      "control" : "TextField",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 24,
+        "width" : 57
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 97
+      },
+      "appearance" : "light",
+      "control" : "SearchField",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 24,
+        "width" : 97
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 61
+      },
+      "appearance" : "light",
+      "control" : "SecureField",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 24,
+        "width" : 61
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 94
+      },
+      "appearance" : "light",
+      "control" : "PopUpButton",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 24,
+        "width" : 94
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 148
+      },
+      "appearance" : "light",
+      "control" : "SegmentedControl",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 24,
+        "width" : 148
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 16,
+        "width" : 160
+      },
+      "appearance" : "light",
+      "control" : "Slider",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 16,
+        "width" : 160
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 26,
+        "width" : 20
+      },
+      "appearance" : "light",
+      "control" : "Stepper",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 26,
+        "width" : 20
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "appearance" : "light",
+      "control" : "Toggle",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 28,
+        "width" : 58
+      },
+      "appearance" : "light",
+      "control" : "Button",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 28,
+        "width" : 58
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 18,
+        "width" : 73
+      },
+      "appearance" : "light",
+      "control" : "Checkbox",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 18,
+        "width" : 73
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 57
+      },
+      "appearance" : "light",
+      "control" : "TextField",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 24,
+        "width" : 57
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 103
+      },
+      "appearance" : "light",
+      "control" : "SearchField",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 24,
+        "width" : 103
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 61
+      },
+      "appearance" : "light",
+      "control" : "SecureField",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 24,
+        "width" : 61
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 28,
+        "width" : 102
+      },
+      "appearance" : "light",
+      "control" : "PopUpButton",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 28,
+        "width" : 102
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 28,
+        "width" : 160
+      },
+      "appearance" : "light",
+      "control" : "SegmentedControl",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 28,
+        "width" : 160
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 20,
+        "width" : 160
+      },
+      "appearance" : "light",
+      "control" : "Slider",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 20,
+        "width" : 160
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 30,
+        "width" : 23
+      },
+      "appearance" : "light",
+      "control" : "Stepper",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 30,
+        "width" : 23
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "appearance" : "light",
+      "control" : "Toggle",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 16,
+        "width" : 38
+      },
+      "appearance" : "dark",
+      "control" : "Button",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 16,
+        "width" : 38
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 12,
+        "width" : 52
+      },
+      "appearance" : "dark",
+      "control" : "Checkbox",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 12,
+        "width" : 52
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 19,
+        "width" : 45
+      },
+      "appearance" : "dark",
+      "control" : "TextField",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 19,
+        "width" : 45
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 15,
+        "width" : 78
+      },
+      "appearance" : "dark",
+      "control" : "SearchField",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 15,
+        "width" : 78
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 19,
+        "width" : 48
+      },
+      "appearance" : "dark",
+      "control" : "SecureField",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 19,
+        "width" : 48
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 16,
+        "width" : 66
+      },
+      "appearance" : "dark",
+      "control" : "PopUpButton",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 16,
+        "width" : 66
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 16,
+        "width" : 106
+      },
+      "appearance" : "dark",
+      "control" : "SegmentedControl",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 16,
+        "width" : 106
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 12,
+        "width" : 160
+      },
+      "appearance" : "dark",
+      "control" : "Slider",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 12,
+        "width" : 160
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 20,
+        "width" : 13
+      },
+      "appearance" : "dark",
+      "control" : "Stepper",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 20,
+        "width" : 13
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 9,
+      "alignment" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "appearance" : "dark",
+      "control" : "Toggle",
+      "controlSize" : "mini",
+      "frame" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 9
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 20,
+        "width" : 46
+      },
+      "appearance" : "dark",
+      "control" : "Button",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 20,
+        "width" : 46
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 14,
+        "width" : 61
+      },
+      "appearance" : "dark",
+      "control" : "Checkbox",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 14,
+        "width" : 61
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 22,
+        "width" : 51
+      },
+      "appearance" : "dark",
+      "control" : "TextField",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 22,
+        "width" : 51
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 22,
+        "width" : 85
+      },
+      "appearance" : "dark",
+      "control" : "SearchField",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 22,
+        "width" : 85
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 22,
+        "width" : 54
+      },
+      "appearance" : "dark",
+      "control" : "SecureField",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 22,
+        "width" : 54
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 20,
+        "width" : 80
+      },
+      "appearance" : "dark",
+      "control" : "PopUpButton",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 20,
+        "width" : 80
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 20,
+        "width" : 131
+      },
+      "appearance" : "dark",
+      "control" : "SegmentedControl",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 20,
+        "width" : 131
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 14,
+        "width" : 160
+      },
+      "appearance" : "dark",
+      "control" : "Slider",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 14,
+        "width" : 160
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 22,
+        "width" : 17
+      },
+      "appearance" : "dark",
+      "control" : "Stepper",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 22,
+        "width" : 17
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 11,
+      "alignment" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "appearance" : "dark",
+      "control" : "Toggle",
+      "controlSize" : "small",
+      "frame" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 11
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "appearance" : "dark",
+      "control" : "Button",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 16,
+        "width" : 71
+      },
+      "appearance" : "dark",
+      "control" : "Checkbox",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 16,
+        "width" : 71
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 57
+      },
+      "appearance" : "dark",
+      "control" : "TextField",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 24,
+        "width" : 57
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 97
+      },
+      "appearance" : "dark",
+      "control" : "SearchField",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 24,
+        "width" : 97
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 61
+      },
+      "appearance" : "dark",
+      "control" : "SecureField",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 24,
+        "width" : 61
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 94
+      },
+      "appearance" : "dark",
+      "control" : "PopUpButton",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 24,
+        "width" : 94
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 148
+      },
+      "appearance" : "dark",
+      "control" : "SegmentedControl",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 24,
+        "width" : 148
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 16,
+        "width" : 160
+      },
+      "appearance" : "dark",
+      "control" : "Slider",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 16,
+        "width" : 160
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 26,
+        "width" : 20
+      },
+      "appearance" : "dark",
+      "control" : "Stepper",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 26,
+        "width" : 20
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "appearance" : "dark",
+      "control" : "Toggle",
+      "controlSize" : "regular",
+      "frame" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 28,
+        "width" : 58
+      },
+      "appearance" : "dark",
+      "control" : "Button",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 28,
+        "width" : 58
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 18,
+        "width" : 73
+      },
+      "appearance" : "dark",
+      "control" : "Checkbox",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 18,
+        "width" : 73
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 57
+      },
+      "appearance" : "dark",
+      "control" : "TextField",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 24,
+        "width" : 57
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 103
+      },
+      "appearance" : "dark",
+      "control" : "SearchField",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 24,
+        "width" : 103
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 61
+      },
+      "appearance" : "dark",
+      "control" : "SecureField",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 24,
+        "width" : 61
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 28,
+        "width" : 102
+      },
+      "appearance" : "dark",
+      "control" : "PopUpButton",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 28,
+        "width" : 102
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 28,
+        "width" : 160
+      },
+      "appearance" : "dark",
+      "control" : "SegmentedControl",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 28,
+        "width" : 160
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 20,
+        "width" : 160
+      },
+      "appearance" : "dark",
+      "control" : "Slider",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 20,
+        "width" : 160
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 30,
+        "width" : 23
+      },
+      "appearance" : "dark",
+      "control" : "Stepper",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 30,
+        "width" : 23
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    },
+    {
+      "actualFontSize" : 13,
+      "alignment" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "appearance" : "dark",
+      "control" : "Toggle",
+      "controlSize" : "large",
+      "frame" : {
+        "height" : 24,
+        "width" : 54
+      },
+      "insets" : {
+        "bottom" : 0,
+        "left" : 0,
+        "right" : 0,
+        "top" : 0
+      },
+      "requestedFontSize" : 13
+    }
+  ],
+  "visibleWindows" : 0
+}

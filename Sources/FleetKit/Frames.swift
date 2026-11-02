@@ -367,6 +367,20 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     case handoffConfirm(id: UUID)
     case handoffDecline(id: UUID)
 
+    /// The phone telling the Mac a message it sent was lost (`client.lostMessage`): never
+    /// acked, never typed, never seen in the transcript, or refused. See `LostMessageDetector`
+    /// for what counts, and `LostMessageReport` for what travels.
+    ///
+    /// `token` is a fresh idempotency key minted once per report and reused for every resend
+    /// of it, so a retry after a lost ack is free: the Mac logs and dispatches on the first
+    /// and acks the rest. It is NOT the lost message's token (that is `report.messageToken`).
+    ///
+    /// **An older Mac throws on this op and drops the socket**, since `onUndecodable` salvages
+    /// only a `req`. The phone has no capability to check this against, so
+    /// `FleetModel.flushLostMessages` stops sending after the link has dropped twice with a
+    /// report in flight.
+    case reportLostMessage(token: UUID, report: LostMessageReport)
+
     enum CodingKeys: String, CodingKey {
         case op, id, token, text, call, answer, index, label
         case isCollapsed, project, title, agent, accountIndex
@@ -374,7 +388,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case command, stage, mode, noteID, kind, checkpoint, quote, preset, config, base
         case round, digest, answers
         case threadID, anchor, diffID, accept, turn
-        case intent
+        case intent, report
     }
 
     private enum Op: String, Codable {
@@ -410,6 +424,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case swarmResume = "swarm.resume"
         case handoffConfirm = "handoff.confirm"
         case handoffDecline = "handoff.decline"
+        case reportLostMessage = "client.lostMessage"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -582,6 +597,10 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(Op.handoffConfirm, forKey: .op); try c.encode(id, forKey: .id)
         case .handoffDecline(let id):
             try c.encode(Op.handoffDecline, forKey: .op); try c.encode(id, forKey: .id)
+        case .reportLostMessage(let token, let report):
+            try c.encode(Op.reportLostMessage, forKey: .op)
+            try c.encode(token, forKey: .token)
+            try c.encode(report, forKey: .report)
         case .abortPrompt(let id, let token):
             try c.encode(Op.abortPrompt, forKey: .op)
             try c.encode(id, forKey: .id)
@@ -783,6 +802,11 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case .swarmResume: self = .swarmResume(project: try c.decode(UUID.self, forKey: .project))
         case .handoffConfirm: self = .handoffConfirm(id: try c.decode(UUID.self, forKey: .id))
         case .handoffDecline: self = .handoffDecline(id: try c.decode(UUID.self, forKey: .id))
+        case .reportLostMessage:
+            self = .reportLostMessage(
+                token: try c.decode(UUID.self, forKey: .token),
+                report: try c.decode(LostMessageReport.self, forKey: .report)
+            )
         }
     }
 }
@@ -923,6 +947,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     /// A private, unsequenced CLI result. JSON stays a string here so the public fleet wire
     /// does not acquire Claude's internal envelope schema or its versioning obligations.
     case peer(cid: Int, json: String)
+    case canvas(cid: Int, json: String)
     /// `epoch` names the run of the Mac that counted `seq` — see `ClientFrame.hello`'s
     /// `epoch`, which is this value coming back. Optional and omitted when nil, so a Mac built
     /// before it and every test fixture keep their bytes; an older phone's keyed decode never
@@ -1058,7 +1083,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     case infraBudget(cid: Int, WireSessionBudget)
 
     enum CodingKeys: String, CodingKey {
-        case t, seq, fleet, reason, epoch, cid, code, message, page, options, endpoints, peerJSON
+        case t, seq, fleet, reason, epoch, cid, code, message, page, options, endpoints, peerJSON, canvasJSON
         case conversations, hits, session, closed, detail, plan, hosts, info
         case run, stream, data, status, runs, patch, applied, recipes, problems, offset, usage
         case line, machine, machines, orphans, unreadable, checks, choices, switched, budget
@@ -1067,7 +1092,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
 
     /// Undotted, deliberately, and the newer five along with it — see the decoder below.
     private enum Tag: String, Codable {
-        case peer, snapshot, caughtUp, ack, err, page, options, endpoints, conversations, hits, session
+        case canvas, peer, snapshot, caughtUp, ack, err, page, options, endpoints, conversations, hits, session
         case ask, closed, intakeDetail, intakePlan, intakeThread, hosts, hostInfo
         case delegateStarted, delegateNotice, delegateOutput, delegateExit, delegateRuns
         case delegatePatch, delegateApplied, recipes, recipeCheck, hostDisk
@@ -1079,6 +1104,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
+        case .canvas(let cid, let json):
+            try c.encode(Tag.canvas, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(json, forKey: .canvasJSON)
         case .peer(let cid, let json):
             try c.encode(Tag.peer, forKey: .t)
             try c.encode(cid, forKey: .cid)
@@ -1248,6 +1277,8 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         // and none of these are, which keeps that a property rather than a promise.
         if let tag = try? c.decode(Tag.self, forKey: .t) {
             switch tag {
+            case .canvas:
+                self = .canvas(cid: try c.decode(Int.self, forKey: .cid), json: try c.decode(String.self, forKey: .canvasJSON))
             case .peer:
                 self = .peer(cid: try c.decode(Int.self, forKey: .cid), json: try c.decode(String.self, forKey: .peerJSON))
             case .snapshot:
@@ -1393,6 +1424,7 @@ public extension ServerFrame {
     /// reply case cannot compile until someone decides whether it is correlated.
     var correlationID: Int? {
         switch self {
+        case .canvas(let cid, _): return cid
         case .peer(let cid, _): return cid
         case .snapshot, .event, .caughtUp: return nil
         case .ack(let cid), .err(let cid, _, _), .page(let cid, _), .newSessionOptions(let cid, _),

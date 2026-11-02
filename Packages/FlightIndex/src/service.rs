@@ -38,6 +38,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 mod multi;
+mod xview;
 
 /// A request never waits on a build longer than this, whatever it asks for: an agent blocked on
 /// the index is worse off than one told "building" (spec §6 puts the ceiling at the 30 s lock
@@ -55,6 +56,8 @@ pub struct Config {
     /// Cap on the estimated size of cached graphs; `None` is everything the memory target allows.
     pub graph_budget: Option<usize>,
     pub watch: WatchConfig,
+    /// A peer daemon's socket to fetch missing blob facts from before parsing (`--peer-socket`).
+    pub peer_socket: Option<PathBuf>,
 }
 
 impl Config {
@@ -67,7 +70,7 @@ impl Config {
     }
 
     pub fn new(store: impl Into<PathBuf>) -> Config {
-        Config { store: store.into(), build_wait: DEFAULT_BUILD_WAIT, memory_target: DEFAULT_MEMORY_TARGET, graph_budget: None, watch: WatchConfig::default() }
+        Config { store: store.into(), build_wait: DEFAULT_BUILD_WAIT, memory_target: DEFAULT_MEMORY_TARGET, graph_budget: None, watch: WatchConfig::default(), peer_socket: None }
     }
 }
 
@@ -146,6 +149,12 @@ pub struct Service {
     started: Instant,
     requests: AtomicU64,
     errors: AtomicU64,
+    /// What this daemon has served to peers asking for facts (`peer_facts` connections).
+    served: crate::peer::serve::ServeCounters,
+    /// The last request that failed on the daemon's side (`ERROR`, `VERSION_MISMATCH`), for
+    /// `status`'s `last_error`: (state, tool, message, when). A caller's own mistake
+    /// (`BAD_REQUEST`) and "ask again" (`BUILDING`) are counted in `errors` but not kept here.
+    last_error: Mutex<Option<(String, String, String, SystemTime)>>,
 }
 
 impl Drop for Service {
@@ -159,6 +168,9 @@ impl Service {
         let engine = Engine::open(&cfg.store)?;
         engine.set_heap_limit(heap_limit_for(cfg.memory_target));
         engine.set_graph_budget(cfg.graph_budget.unwrap_or(heap_limit_for(cfg.memory_target)));
+        if let Some(sock) = &cfg.peer_socket {
+            engine.set_peer(Some(Arc::new(crate::peer::socket::SocketPeer::new(sock))));
+        }
         let svc = Arc::new_cyclic(|me: &std::sync::Weak<Service>| {
             // The refs callback runs on the watcher's own thread, after the service exists.
             let me = me.clone();
@@ -184,6 +196,8 @@ impl Service {
                 started: Instant::now(),
                 requests: AtomicU64::new(0),
                 errors: AtomicU64::new(0),
+                served: Default::default(),
+                last_error: Mutex::new(None),
             }
         });
         svc.watch_known_repos();
@@ -333,27 +347,41 @@ impl Service {
         Ok(view)
     }
 
+    /// Answer a connection that asked to become a fact stream (`peer_facts`), until the asker
+    /// closes it. Reads only the store's files, never the writer: a fetch never waits on a build.
+    pub fn serve_peer(&self, r: &mut impl std::io::Read, w: &mut impl std::io::Write) {
+        if let Err(e) = crate::peer::serve::serve_stream(&self.cfg.store, r, w, &self.served) {
+            log::info(&format!("peer fact stream ended: {e}"));
+        }
+    }
+
     /// Answer one request. Never panics out: a bug in a tool costs that request, not the daemon.
     pub fn handle(self: &Arc<Self>, req: Request) -> Response {
         self.requests.fetch_add(1, Ordering::Relaxed);
         let id = req.id.clone();
+        let tool = req.tool.clone();
         if let Some(v) = req.v
             && v != PROTOCOL_VERSION
         {
-            return self.fail(Response::error(id, state::VERSION_MISMATCH, format!("client speaks protocol {v}, daemon speaks {PROTOCOL_VERSION}")));
+            return self.fail(&tool, Response::error(id, state::VERSION_MISMATCH, format!("client speaks protocol {v}, daemon speaks {PROTOCOL_VERSION}")));
         }
         let svc = self.clone();
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || svc.dispatch(&req)));
         self.shed_memory();
         match outcome {
             Ok(Ok(resp)) => resp.with_id(id),
-            Ok(Err(e)) => self.fail(Response::error(id, e.state, e.message)),
-            Err(_) => self.fail(Response::error(id, state::ERROR, "internal error: the request panicked (see the daemon log)")),
+            Ok(Err(e)) => self.fail(&tool, Response::error(id, e.state, e.message)),
+            Err(_) => self.fail(&tool, Response::error(id, state::ERROR, "internal error: the request panicked (see the daemon log)")),
         }
     }
 
-    fn fail(&self, r: Response) -> Response {
+    fn fail(&self, tool: &str, r: Response) -> Response {
         self.errors.fetch_add(1, Ordering::Relaxed);
+        if let (Some(st), Some(msg)) = (r.state.as_deref(), r.error.as_deref())
+            && (st == state::ERROR || st == state::VERSION_MISMATCH)
+        {
+            *self.last_error.lock().unwrap() = Some((st.to_string(), tool.to_string(), msg.to_string(), SystemTime::now()));
+        }
         r
     }
 
@@ -389,6 +417,11 @@ impl Service {
         }
         let args = Args::new(req.args.clone(), PathBuf::from(&req.cwd));
         let (format, token_budget) = tools::common_params(tool, &args)?;
+        // `analyze report=help` is documentation: no view, no index. A bad report fails here, before
+        // a view is located or built.
+        if tool == "analyze" && tools::analyze::report(&args)? == "help" {
+            return Ok(tools::analyze::HELP.to_string());
+        }
         let wait = self.wait_bound(&args);
         // One body search over many worktrees of the repository (`multi.rs`): no graph, no gate.
         if tool == "grep" && args.has(&["worktrees"]) {
@@ -488,7 +521,18 @@ impl Service {
         let Some(file) = file else { return answer(json!({"state": "READY", "worktree": worktree})) };
         let graph = self.engine.graph(&view)?;
         let Some(fi) = graph.file_idx(&file) else { return answer(json!({"state": "READY", "worktree": worktree, "in_index": false})) };
-        let blast = crate::links::Views::new(&graph, &[]).blast_radius(0, fi).len();
+        // Dependent views (repositories whose manifests link into this one) count when the
+        // engine already holds a graph for them; nothing is built or read from git for them here.
+        let dependents: Vec<Member> = self
+            .links
+            .dependents_of(&worktree)
+            .into_iter()
+            .filter_map(|(root, via)| {
+                let graph = self.engine.held_graph(&root)?;
+                Some(Member { graph, role: Role::Dependent, scopes: Vec::new(), via, dirty_files: 0, building: None })
+            })
+            .collect();
+        let blast = crate::links::Views::new(&graph, &dependents).blast_radius(0, fi).len();
         let mut hot: Vec<crate::query::SymbolHit> = graph
             .file(fi)
             .facts
@@ -522,8 +566,10 @@ impl Service {
         let wait = self.wait_bound(&args);
         let located = git::locate(&anchor)?;
         check_indexable(&located, &anchor)?;
-        let gate = self.gate(&located.root);
-        let _writing = gate.write().unwrap_or_else(|e| e.into_inner());
+        // The write gates of every worktree this call may write, taken in path order (see `xview`).
+        let writable = self.writable_roots(tool, &args, &located.root)?;
+        let gates: Vec<Arc<RwLock<()>>> = writable.iter().map(|r| self.gate(r)).collect();
+        let _writing: Vec<_> = gates.iter().map(|g| g.write().unwrap_or_else(|e| e.into_inner())).collect();
 
         let mut attempt = 0;
         let (view, mut plan) = loop {
@@ -546,7 +592,7 @@ impl Service {
                 Err(e) => return Err(self.explain_linked_definition(tool, &args, &view, &graph, &req.cwd, wait, e)),
             }
         };
-        self.refuse_cross_view(tool, &args, &view, &mut plan, &req.cwd)?;
+        let sides = self.cross_view(tool, &args, &view, &mut plan, &req.cwd, &writable)?;
 
         // An agent that named a path in another checkout asked for that checkout, but the answer
         // must still say so: an edit landing somewhere unexpected, unlabelled, is the failure to avoid.
@@ -564,15 +610,20 @@ impl Service {
                 out.push_str(&format!("\nwarning: {w}"));
             }
         };
-        if plan.changes.is_empty() {
+        if plan.changes.is_empty() && sides.is_empty() {
             out.push_str(&format!("\nno change: {} would not alter any file", plan.summary));
             return Ok(out);
         }
+        let files = plan.changes.len() + sides.iter().map(|s| s.plan.changes.len()).sum::<usize>();
+        let in_views = if sides.is_empty() { String::new() } else { format!(" in {} view(s)", 1 + sides.len()) };
         if !apply {
-            out.push_str(&format!("\npreview: {} ({} file(s)); nothing written, pass apply=true to write", plan.summary, plan.changes.len()));
+            out.push_str(&format!("\npreview: {} ({files} file(s){in_views}); nothing written, pass apply=true to write", plan.summary));
             lists(&mut out, &plan);
+            for s in &sides {
+                lists(&mut out, &s.plan);
+            }
             let mut diff = String::new();
-            for c in &plan.changes {
+            for c in plan.changes.iter().chain(sides.iter().flat_map(|s| s.plan.changes.iter())) {
                 let text = |b: &Option<Vec<u8>>| b.as_ref().map(|b| String::from_utf8_lossy(b).to_string());
                 diff.push_str(&edit::unified_diff(&c.path, text(&c.before).as_deref(), text(&c.after).as_deref()));
             }
@@ -582,35 +633,37 @@ impl Service {
         }
 
         let parsed_before = self.engine.parse_count();
-        edit::apply_changes(&view.label.worktree, &plan.changes).map_err(ToolError::failed)?;
-        log::info(&format!("{tool}: wrote {} file(s) in {}", plan.changes.len(), view.label.worktree.display()));
+        let mut sets: Vec<(&Path, &[edit::Change])> = vec![(view.label.worktree.as_path(), &plan.changes[..])];
+        sets.extend(sides.iter().map(|s| (s.root.as_path(), &s.plan.changes[..])));
+        edit::apply_change_sets(&sets).map_err(ToolError::failed)?;
+        log::info(&format!("{tool}: wrote {files} file(s) in {}{}", view.label.worktree.display(), sides.iter().map(|s| format!(", {}", s.root.display())).collect::<String>()));
+        // Each other view is re-indexed too, so the next query from that checkout sees the change.
+        let mut stale: Vec<String> = Vec::new();
+        for s in &sides {
+            let v = self.view(&s.root)?;
+            let written: Vec<PathBuf> = s.plan.changes.iter().filter(|c| c.after.is_some()).map(|c| c.path.clone()).collect();
+            self.ensure_built(&v, &written, false, Some(MAX_BUILD_WAIT))?;
+            stale.extend(self.not_reflected(&v, &s.plan)?);
+        }
 
         // Re-index before answering: the next query from this cwd must see the change, so look at
         // the worktree again now (the writes are on disk) and make its graph.
         let view = self.view(&anchor)?;
         let written: Vec<PathBuf> = plan.changes.iter().filter(|c| c.after.is_some()).map(|c| c.path.clone()).collect();
         self.ensure_built(&view, &written, false, Some(MAX_BUILD_WAIT))?;
-        let graph = self.engine.graph(&view)?;
-        let stale: Vec<String> = plan
-            .changes
-            .iter()
-            .filter(|c| match &c.after {
-                Some(b) => graph.file_idx(&c.path).is_none_or(|i| graph.file(i).blob_id != git::blob_id(b)) && tools::mutate::indexable(&c.path),
-                None => graph.file_idx(&c.path).is_some(),
-            })
-            .map(|c| c.path.display().to_string())
-            .collect();
+        stale.splice(0..0, self.not_reflected(&view, &plan)?);
 
         let mut out = tools::header(&view.label, view.overlay.len(), None);
         out.push_str(elsewhere.as_deref().unwrap_or(""));
         out.push_str(&format!("\napplied: {}", plan.summary));
-        out.push_str(&format!("\nwrote {} file(s):", plan.changes.len()));
-        for c in &plan.changes {
+        out.push_str(&format!("\nwrote {files} file(s){in_views}:"));
+        for c in plan.changes.iter().chain(sides.iter().flat_map(|s| s.plan.changes.iter())) {
             out.push_str(&format!("\n  {} {}", if c.after.is_none() { "deleted" } else if c.before.is_none() { "created" } else { "modified" }, c.path.display()));
         }
         if stale.is_empty() {
+            let also = if sides.is_empty() { String::new() } else { format!(" in each of the {} views", 1 + sides.len()) };
             out.push_str(&format!(
-                "\nview updated: {} blob(s) re-parsed and the graph recomputed; the next query from {} sees the change",
+                "\nview updated: {} blob(s) re-parsed and the graph recomputed{also}; the next query from {} sees the change",
                 self.engine.parse_count().saturating_sub(parsed_before),
                 req.cwd
             ));
@@ -618,7 +671,25 @@ impl Service {
             out.push_str(&format!("\nwarning: the index does not yet reflect {} (a concurrent edit changed it again); the next query re-reads it", stale.join(", ")));
         }
         lists(&mut out, &plan);
+        for s in &sides {
+            lists(&mut out, &s.plan);
+        }
         Ok(out)
+    }
+
+    /// The files of `plan` that `view`'s graph does not yet show as written (a concurrent edit
+    /// changed one again between the write and the re-index).
+    fn not_reflected(&self, view: &View, plan: &tools::mutate::Plan) -> std::result::Result<Vec<String>, ToolError> {
+        let graph = self.engine.graph(view)?;
+        Ok(plan
+            .changes
+            .iter()
+            .filter(|c| match &c.after {
+                Some(b) => graph.file_idx(&c.path).is_none_or(|i| graph.file(i).blob_id != git::blob_id(b)) && tools::mutate::indexable(&c.path),
+                None => graph.file_idx(&c.path).is_some(),
+            })
+            .map(|c| c.path.display().to_string())
+            .collect())
     }
 
     // ---- linked views -------------------------------------------------------------------------
@@ -708,75 +779,14 @@ impl Service {
             return e;
         }
         let mut m = format!(
-            "refusing: '{name}' is not defined in your view {}, but a linked view defines it; {tool} never writes into a linked view unless you name a path inside it, so nothing was changed. To change it there, pass file_path=<one of these>:\n",
+            "refusing: '{name}' is not defined in your view {}, but a linked view defines it; {tool} never writes into a linked view unless you name a path inside it, so nothing was changed. To change it there, pass file_path=<one of these> (and views=[\"{}\"] to rewrite your view's uses too):\n",
+            view.label.worktree.display(),
             view.label.worktree.display()
         );
         for h in hits {
             m.push_str(&format!("  {} {} [L{}-L{}] in {}\n", h.kind.as_str(), h.path.display(), h.start_line, h.end_line, views.tag(h.view).unwrap_or_default()));
         }
         ToolError::failed(m.trim_end().to_string())
-    }
-
-    /// A rename, move, delete or file rename in `view` that views depending on it would not
-    /// follow: refused, with the sites in both views. A mutator writes into one view, so applying
-    /// it would leave every importer elsewhere pointing at a name or path that is gone. The
-    /// alternative (also rewriting the other checkout) would edit a view the agent did not name,
-    /// which the spec rules out (§5.5); the safe first cut is to say what to change in each.
-    fn refuse_cross_view(self: &Arc<Self>, tool: &str, args: &Args, view: &View, plan: &mut tools::mutate::Plan, cwd: &str) -> std::result::Result<(), ToolError> {
-        use tools::mutate::{self, MutCtx};
-        if !matches!(tool, "rename" | "move" | "safe_delete" | "rename_file") {
-            return Ok(());
-        }
-        let planned = self.plan_members(view, cwd, true);
-        if planned.is_empty() {
-            return Ok(());
-        }
-        let member_gates: Vec<Arc<RwLock<()>>> = planned.iter().map(|p| self.gate(&p.root)).collect();
-        let _reading: Vec<_> = member_gates.iter().filter_map(|g| read_unless_blocked(g)).collect();
-        let roots: Vec<PathBuf> = planned.iter().map(|p| p.root.clone()).collect();
-        let begun = self.begin_members(planned, cwd);
-        let members = self.finish_members(begun, MAX_BUILD_WAIT);
-        let unchecked: Vec<String> = roots.iter().filter(|r| !members.iter().any(|m| m.graph.label.worktree == **r)).map(|r| r.display().to_string()).collect();
-        let graph = self.engine.graph(view)?;
-        let views = crate::links::Views::new(&graph, &members);
-        let ctx = MutCtx { graph: &graph, args };
-        let (file, name, mut sites) = match mutate::symbol_keys(tool) {
-            Some(keys) => {
-                let h = mutate::select(&ctx, keys)?;
-                let uses = views.references(&h).into_iter().filter(|(v, _)| *v != 0).map(|(v, r)| (v, r.path, r.line)).collect::<Vec<_>>();
-                (h.id.file, Some(h.name), uses)
-            }
-            None => match args.path(&["from", "old_path", "file_path"]).and_then(|p| graph.file_idx(&p)) {
-                Some(f) => (f, None, Vec::new()),
-                None => return Ok(()),
-            },
-        };
-        sites.extend(views.import_sites(0, file, name.as_deref()));
-        sites.sort();
-        sites.dedup();
-        if sites.is_empty() {
-            if !unchecked.is_empty() {
-                plan.warnings.push(format!("views that link into this one were not indexed, so their uses were not checked: {}", unchecked.join(", ")));
-            }
-            return Ok(());
-        }
-        let mut m = format!("refusing: {} would break views that use it; nothing was changed.\n", plan.summary);
-        m.push_str(&format!("in this view ({}), it would change {} file(s):\n", crate::tools::view_tag(&graph.label), plan.changes.len()));
-        for c in &plan.changes {
-            m.push_str(&format!("  {}\n", c.path.display()));
-        }
-        let mut by_view: std::collections::BTreeMap<usize, Vec<(&PathBuf, u32)>> = Default::default();
-        for (v, p, l) in &sites {
-            by_view.entry(*v).or_default().push((p, *l));
-        }
-        for (v, rows) in by_view {
-            m.push_str(&format!("in {} it is used at {} site(s) that would no longer resolve:\n", views.tag(v).unwrap_or_default(), rows.len()));
-            for (p, l) in rows {
-                m.push_str(&format!("  {}:{l}\n", p.display()));
-            }
-        }
-        m.push_str(&format!("A {tool} writes into one view only and never into a linked one. Make the change in each view, starting with the dependent one(s), or drop it."));
-        Err(ToolError::failed(m))
     }
 
     /// The default `near` seeds of a view: its changed files, then what was read last.
@@ -896,7 +906,8 @@ impl Service {
             }));
             let finished = match result {
                 Ok(Ok(report)) => {
-                    log::info(&format!("built {} in {:?}: {} files, {} parsed", view.label.worktree.display(), report.elapsed, report.total_files, report.parsed));
+                    let fetched = if report.fetched > 0 { format!(", {} fetched from the peer ({} bytes)", report.fetched, report.fetched_bytes) } else { String::new() };
+                    log::info(&format!("built {} in {:?}: {} files, {} parsed{fetched}", view.label.worktree.display(), report.elapsed, report.total_files, report.parsed));
                     Ok(())
                 }
                 Ok(Err(e)) => {
@@ -1118,23 +1129,25 @@ impl Service {
             "uptime_seconds": self.started.elapsed().as_secs(),
             "rss_bytes": rss, "memory_target": self.cfg.memory_target,
             "requests": self.requests.load(Ordering::Relaxed), "errors": self.errors.load(Ordering::Relaxed),
+            "last_error": self.last_error.lock().unwrap().as_ref().map(|(st, tool, msg, at)| json!({"state": st, "tool": tool, "message": msg, "seconds_ago": ago(*at)})),
             "parses": self.engine.parse_count(),
             "views": views, "builds": builds,
             "vm": {"resident": vm.resident, "internal": vm.internal, "reusable": vm.reusable, "compressed": vm.compressed, "footprint": vm.footprint},
             "heap_bytes": crate::alloc::live_bytes(), "heap_peak_bytes": crate::alloc::peak_bytes(),
-            "graphs": {"count": g.graphs, "bytes": g.bytes, "facts_bytes": g.facts_bytes, "blocks": g.blocks, "block_bytes": g.block_bytes, "budget": g.budget, "evictions": g.evictions, "heap_limit": g.heap_limit},
+            "graphs": {"count": g.graphs, "bytes": g.bytes, "facts_bytes": g.facts_bytes, "blocks": g.blocks, "block_bytes": g.block_bytes, "budget": g.budget, "evictions": g.evictions, "heap_limit": g.heap_limit, "pkg_bytes": g.pkg_bytes},
             "stores": stores, "history": history,
             "watch": watch, "gc": gc,
         });
         let mb = |b: u64| format!("{:.1} MB", b as f64 / 1_048_576.0);
         let text = format!(
-            "fdindex {} (protocol {PROTOCOL_VERSION}), pid {}, up {}s\nrss {} (target {}, heap {}); {} request(s), {} error(s), {} blob(s) parsed\nviews known: {}; builds running: {}\ngraphs cached: {} ({} of {} budget, {} evicted)\nstore: {} db file(s), {}, {} free page(s)\nwatch: {}\ngc: {}",
+            "fdindex {} (protocol {PROTOCOL_VERSION}), pid {}, up {}s\nrss {} (target {}, heap {}, package views {}); {} request(s), {} error(s), {} blob(s) parsed\nviews known: {}; builds running: {}\ngraphs cached: {} ({} + {} package views of {} budget, {} evicted)\nstore: {} db file(s), {}, {} free page(s)\nwatch: {}\ngc: {}",
             env!("CARGO_PKG_VERSION"),
             std::process::id(),
             self.started.elapsed().as_secs(),
             mb(rss),
             mb(self.cfg.memory_target as u64),
             mb(crate::alloc::live_bytes() as u64),
+            mb(g.pkg_bytes as u64),
             self.requests.load(Ordering::Relaxed),
             self.errors.load(Ordering::Relaxed),
             self.engine.parse_count(),
@@ -1142,6 +1155,7 @@ impl Service {
             data["builds"].as_array().map(|v| v.len()).unwrap_or(0),
             g.graphs,
             mb(g.bytes as u64),
+            mb(g.pkg_bytes as u64),
             mb(g.budget as u64),
             g.evictions,
             stores.len(),
@@ -1162,12 +1176,65 @@ impl Service {
         let p = crate::pkgview::stats();
         let mut data = data;
         data["packages"] = json!({"parsed": p.packages, "names": p.names, "missing_docs": p.missing_docs});
+        data["crates"] = json!({"parsed": p.crates.crates, "names": p.crates.names, "missing": p.crates.missing});
+        // The package cache (`pkgstore`): parsed package sources kept beside the databases, what a
+        // restart loaded instead of parsing, and the heap the views held by this process take.
+        let kinds = crate::pkgstore::kind_stats();
+        let (cache_entries, cache_bytes) = crate::pkgstore::entries();
+        let ms = |us: u64| (us as f64 / 100.0).round() / 10.0;
+        data["package_cache"] = json!({
+            "file": crate::pkgstore::path(), "parser_version": crate::pkgstore::PARSER_VERSION,
+            "entries": cache_entries, "stored_bytes": cache_bytes, "file_bytes": crate::pkgstore::file_bytes(),
+            "heap_bytes": crate::pkgstore::heap_bytes(),
+            "kinds": kinds.iter().map(|(k, s)| (k.to_string(), json!({"hits": s.hits, "misses": s.misses, "load_ms": ms(s.load_us), "build_ms": ms(s.build_us), "store_ms": ms(s.store_us), "written_bytes": s.written, "heap_bytes": s.heap}))).collect::<serde_json::Map<_, _>>(),
+        });
         let text = format!(
-            "{text}\npackages: {} parsed, {} names{}",
+            "{text}\npackage cache: {} entr(ies), {} on disk; this process: {} loaded, {} parsed ({} ms loading, {} ms parsing); package views hold {} ({})",
+            cache_entries,
+            mb(crate::pkgstore::file_bytes()),
+            kinds.values().map(|s| s.hits).sum::<u64>(),
+            kinds.values().map(|s| s.misses).sum::<u64>(),
+            ms(kinds.values().map(|s| s.load_us).sum()),
+            ms(kinds.values().map(|s| s.build_us).sum()),
+            mb(crate::pkgstore::heap_bytes()),
+            kinds.iter().filter(|(_, s)| s.heap > 0).map(|(k, s)| format!("{k} {}", mb(s.heap))).collect::<Vec<_>>().join(", ")
+        );
+        // The fact exchange (`peer`): what this daemon fetched from its peer, and served to others.
+        let ps = self.engine.peer_stats();
+        let ld = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        data["peer"] = json!({"peer": ps.peer, "fetches": ps.fetches, "fetched": ps.fetched, "missing": ps.missing, "bytes_in": ps.bytes_in, "bytes_out": ps.bytes_out, "failures": ps.failures, "last_error": ps.last_error});
+        data["peer_served"] = json!({"connections": ld(&self.served.connections), "served": ld(&self.served.served), "missing": ld(&self.served.missing), "bytes_out": ld(&self.served.bytes_out)});
+        let text = match &ps.peer {
+            Some(peer) => format!("{text}
+peer: {peer}; {} blob(s) fetched ({}), {} not held, {} failure(s)", ps.fetched, mb(ps.bytes_in), ps.missing, ps.failures),
+            None => text,
+        };
+        let text = format!(
+            "{text}\npackages: {} parsed, {} names{}\ncrates: {} parsed, {} names{}",
             p.packages,
             p.names,
-            if p.missing_docs.is_empty() { String::new() } else { format!("; no docs.json: {}", p.missing_docs.join(", ")) }
+            if p.missing_docs.is_empty() { String::new() } else { format!("; no docs.json: {}", p.missing_docs.join(", ")) },
+            p.crates.crates,
+            p.crates.names,
+            if p.crates.missing.is_empty() { String::new() } else { format!("; not read: {}", p.crates.missing.join(", ")) }
         );
+        // Elixir's (`hexview`): standard-library applications and Mix dependencies parsed, and
+        // locked versions with no matching `deps/` copy.
+        let x = crate::hexview::stats();
+        data["elixir_packages"] = json!({"parsed": x.packages, "names": x.names, "missing": x.missing});
+        let text = format!(
+            "{text}\nelixir packages: {} parsed, {} names{}",
+            x.packages,
+            x.names,
+            if x.missing.is_empty() { String::new() } else { format!("; not found: {}", x.missing.join(", ")) }
+        );
+        // Swift package views (`pkgview_swift`): the SDK, and its modules parsed so far.
+        let sw = crate::pkgview_swift::stats();
+        data["swift_sdk"] = json!({"sdk": sw.sdk, "modules": sw.modules, "names": sw.names, "not_in_sdk": sw.missing});
+        let text = match &sw.sdk {
+            Some(sdk) => format!("{text}\nswift sdk: {sdk}, {} modules parsed, {} names", sw.modules, sw.names),
+            None => format!("{text}\nswift sdk: none (no xcrun); SDK names stay unresolved"),
+        };
         Response { ok: true, text: Some(text), data: Some(data), ..Default::default() }
     }
 }
