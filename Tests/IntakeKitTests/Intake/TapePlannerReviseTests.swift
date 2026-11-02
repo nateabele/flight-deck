@@ -21,8 +21,11 @@ final class TapePlannerReviseTests: XCTestCase {
     func testSequenceAppendsReviewThenRevisePerRevision() throws {
         let cfg = try XCTUnwrap(PresetExpansion.config(for: .fullPlan, available: .defaults))
         let planned = TapePlanner.plannedRounds(config: cfg, tape: Tape())
-        var tape = Tape()
-        tape.revisions = [revision(1), revision(2)]
+        // Send-back 1 ran to its Revise round; send-back 2 is waiting.
+        var tape = landed(cfg)
+        tape.revisions = [revision(1)]
+        tape = landed(cfg, tape)
+        tape.revisions.append(revision(2))
         let rounds = TapePlanner.plannedRounds(config: cfg, tape: tape)
         XCTAssertEqual(Array(rounds.prefix(planned.count)), planned, "the planned rounds are untouched")
         XCTAssertEqual(Array(rounds.dropFirst(planned.count)), [
@@ -157,5 +160,21 @@ final class TapePlannerReviseTests: XCTestCase {
         XCTAssertEqual(Stage.yourReview.rawValue, "yourReview")
         XCTAssertEqual(Stage.revise.rawValue, "revise")
         XCTAssertEqual(Array(Stage.allCases.suffix(3)), [.dedup, .yourReview, .revise])
+    }
+
+    /// Review checkpoint 1 never landed and the user sent back again: revision 1's rounds are
+    /// replaced, not planned a second time before the head.
+    func testSupersededRevisionWhoseReviewNeverLandedIsNotPlanned() throws {
+        let cfg = try XCTUnwrap(PresetExpansion.config(for: .sketch, available: .defaults))
+        var tape = landed(cfg)
+        tape.revisions = [revision(1), revision(2)]
+        for stage in [Stage.yourReview, .revise] {
+            tape.checkpoints.append(Checkpoint(id: tape.checkpoints.count + 1, parent: tape.head?.id,
+                                               stage: stage, round: 2, major: stage == .revise, createdAt: Date()))
+        }
+        let rounds = TapePlanner.plannedRounds(config: cfg, tape: tape)
+        XCTAssertEqual(rounds.filter { $0.round == 1 && ($0.stage == .yourReview || $0.stage == .revise) }, [])
+        XCTAssertEqual(rounds.suffix(2).map(\.stage), [.yourReview, .revise])
+        XCTAssertNil(TapePlanner.next(after: tape, config: cfg))
     }
 }
