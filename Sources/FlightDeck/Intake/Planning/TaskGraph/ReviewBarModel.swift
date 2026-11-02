@@ -36,6 +36,13 @@ struct ReviewBarModel {
         self.exportRefusal = exportRefusal
     }
 
+    /// The read, when it is of the plan on screen: drift is computed over the amended set, so a
+    /// read taken before the latest edit (a restore of a drifted task, a deleted edge) can call a
+    /// drifted task free. Nil until the read of the current patch lands.
+    static func current(_ review: ReleaseReview?, for intake: Intake) -> ReleaseReview? {
+        review.flatMap { $0.intake.reviewPatch == intake.reviewPatch ? $0 : nil }
+    }
+
     /// `drift` as the array `ReleaseSummary` reads, parallel to `count` ops.
     static func parallel(_ drift: [Int: OpDrift], count: Int) -> [OpDrift] { (0..<count).map { drift[$0] ?? .holds } }
 
@@ -122,9 +129,9 @@ struct ReviewBarModel {
     func line(_ op: ChangeOp) -> Line {
         switch op {
         case .createBead(let task):
-            return Line(text: task.title, help: BeadRef.new(task.tempId).wireValue)
-        case .followUp(let tempId, let of, let title, _, _):
-            return Line(text: "\(title) · follow-up to \(name(.existing(of)))", help: "\(BeadRef.new(tempId).wireValue) · \(of)")
+            return Line(text: task.title, help: "New task")
+        case .followUp(_, let of, let title, _, _):
+            return Line(text: "\(title) · follow-up to \(name(.existing(of)))", help: "\(title) · \(of)")
         case .editBead(let id, _, _, _):
             return Line(text: name(.existing(id)), help: id)
         case .reopen(let id, let reason, _):
@@ -136,8 +143,15 @@ struct ReviewBarModel {
             case .related: "relates to"
             case .parentChild: "is part of"
             }
-            return Line(text: "\(name(from)) \(verb) \(name(to))", help: "\(from.wireValue) → \(to.wireValue)")
+            return Line(text: "\(name(from)) \(verb) \(name(to))", help: "\(helpID(from)) → \(helpID(to))")
         }
+    }
+
+    /// The id behind a name for a help tag: an existing task's id; a task this plan creates has
+    /// none yet, so its title (never the `new:` temp id).
+    func helpID(_ ref: BeadRef) -> String {
+        if case .existing(let id) = ref { return id }
+        return name(ref)
     }
 
     /// A task's title: the change set's own for one it creates, the live graph's for one that

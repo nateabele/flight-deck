@@ -26,7 +26,6 @@ struct RoundChipModel: Equatable, Identifiable {
     var checkpointID: Int?
 
     var id: RoundKey { key }
-    var section: RoundsSection { .of(key.stage) }
 
     /// "Refine 1, cross-check, done" — the chip reads as one element; the agents follow in the
     /// stack's own wording.
@@ -65,7 +64,10 @@ enum RoundTimeline {
         var section: RoundsSection
         var round: RoundKey?
 
-        static func round(_ key: RoundKey) -> Selection { Selection(section: .of(key.stage), round: key) }
+        static func round(_ key: RoundKey) -> Selection { round(key, config: nil) }
+        static func round(_ key: RoundKey, config: RoundConfig?) -> Selection {
+            Selection(section: .of(key.stage, config: config), round: key)
+        }
     }
 
     // MARK: - Chips
@@ -121,7 +123,7 @@ enum RoundTimeline {
         chips.sort { (BoardModel.rank($0.key.stage), $0.key.round) < (BoardModel.rank($1.key.stage), $1.key.round) }
 
         return sections(config: config).map { section in
-            Row(section: section, chips: chips.filter { $0.section == section })
+            Row(section: section, chips: chips.filter { RoundsSection.of($0.key.stage, config: config) == section })
         }
     }
 
@@ -152,15 +154,15 @@ enum RoundTimeline {
     /// The stage revealed when nothing is picked: the running round's, else the first stage
     /// with a round still to run, else Draft — the pickers that can still change something.
     static func defaultSection(_ rows: [Row]) -> RoundsSection {
-        if let live = rows.flatMap(\.chips).first(where: { $0.progress == .live }) { return live.section }
+        if let live = rows.first(where: { $0.chips.contains { $0.progress == .live } }) { return live.section }
         if let open = rows.first(where: { $0.chips.contains { $0.progress == .planned } }) { return open.section }
         return rows.first?.section ?? .draft
     }
 
     /// Clicking a chip: picks it; clicking the picked chip again leaves its stage revealed with
     /// no chip picked. Clicking a stage's name reveals the stage alone.
-    static func select(_ current: Selection?, chip key: RoundKey) -> Selection {
-        current?.round == key ? Selection(section: .of(key.stage), round: nil) : .round(key)
+    static func select(_ current: Selection?, chip key: RoundKey, config: RoundConfig? = nil) -> Selection {
+        current?.round == key ? Selection(section: .of(key.stage, config: config), round: nil) : .round(key, config: config)
     }
 
     /// The round a checkpoint id on `tape` is — the main view selects by checkpoint, the
@@ -172,9 +174,9 @@ enum RoundTimeline {
     /// The inspector's pick when the main view moves its plan to a round (a card, the board,
     /// ⌘[): that round's chip — nil checkpoint meaning the head, which the main view follows.
     /// nil when the tape has no such round, so the pick is left as it was.
-    static func selection(forPlanCheckpoint id: Int?, in tape: Tape) -> Selection? {
+    static func selection(forPlanCheckpoint id: Int?, in tape: Tape, config: RoundConfig? = nil) -> Selection? {
         guard let cp = id.flatMap({ id in tape.checkpoints.first { $0.id == id } }) ?? tape.head else { return nil }
-        return .round(RoundKey(stage: cp.stage, round: cp.round))
+        return .round(RoundKey(stage: cp.stage, round: cp.round), config: config)
     }
 
     /// Where a chip picked in the inspector takes the main view: a round that ran shows its

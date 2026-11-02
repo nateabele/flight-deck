@@ -2959,7 +2959,8 @@ none of it is engine state, all of it is a view or the service glue that feeds o
     clicked in the main view opens Rounds on it; a chip picked in the inspector shows that round
     in the main view (a done round's checkpoint, the live card), and a card or board pick moves
     the inspector's pick to its chip.
-  - `ReleaseReviewView.swift` — the release sheet (spec §10); `IntakeGraphReader.swift` and
+  - `Planning/TaskGraph/` — the task views, the review and released bars and the inspector's Task
+    mode (see "Task views and inline review" below); `IntakeGraphReader.swift` and
     `BeadWriter.swift`/`IntakeDelivery.swift` are release's engine-facing neighbors, not views.
   - `Planning/FloatingCard.swift`, `Planning/UIText.swift` — shared across the above (see below).
 - **`DecorationLayer`** (`PlanEditor/DecorationLayer.swift`) is a shared, key-scoped helper: each
@@ -2983,6 +2984,58 @@ none of it is engine state, all of it is a view or the service glue that feeds o
   target — and in each case only with no commands pending (an unacked command is queued work, not
   a wait on the human); idle with a target is a runner about to start. Discard while shaping sends
   ⏹, reaps, then discards.
+
+### Task views and inline review (`Sources/IntakeKit/Tasks/`, `Intake/Planning/TaskGraph/`)
+
+Spec: `docs/superpowers/specs/2026-11-01-task-graph-and-review-design.md`. The release sheet
+(`ReleaseReviewView`) is gone: review happens in the task views, which take over the detail pane
+from `.review` on.
+
+- **The model (IntakeKit, no UI imports).** `TaskSet` is one picture of a change set over a task
+  graph: nodes (new, edited, reopened, existing ones the plan names), typed edges
+  (`.addEdge(from: A, to: B, kind: .blocks)` means A depends on B), each node's wave (longest
+  path over `blocks` only), planned status (a new task is Ready when everything it depends on is
+  done or outside the graph), tone and marks. `TaskSet.review(amendments:graph:drift:live:idMap:partial:)`
+  builds the review's and the released states' set; `TaskSetDiff` is what Task Changes and the
+  "revised" marks draw (`overlay` keeps removed tasks as struck ghosts; `isDropped` means only
+  "dropped in review"). `TaskGraphLayout.make` places the cards (bands per wave, Sugiyama-style
+  lanes for long edges, so no line crosses a card) with a `topologyHash` a status change never
+  moves; `TaskSet.sample(nodes:edges:seed:)` is the seeded set the perf checks use.
+- **The views.** `TaskViews` hosts Graph (`TaskGraphCanvas`, one `Canvas` under one camera, pan,
+  pinch, minimap), Board and Outline, with search, filters, ⌘1–3 and ⌘F. Selection lives in
+  `TaskFocusModel`, which the inspector's Task mode (`TaskInspector`) reads, so a click redraws the
+  inspector and not the pane. The layout is built in a `.task` keyed on the set and filters, not
+  per redraw; layout and each canvas frame are signposted (`TaskViews.signposter`, Points of
+  Interest: `TaskGraphLayout.make`, `TaskGraphCanvas.draw`). The planning tabs (Task Graph, Task
+  Changes) draw the same views, read-only.
+- **The takeover.** From review on, `IntakeDetailView` shows Tasks | Plan (remembered per intake),
+  the task views over the review's set, and a pinned bar: `ReviewBar` (counts, the drift count
+  that steps to the next drifted task, details, Send Back…, Release on ⌘↩ — given up while an
+  inspector field is being edited) or, once released, `ReleasedBar` (gauge, Run Tasks…, Dismiss).
+- **Review edits: `reviewPatch` and `reviewDrops`.** The reviewer's edits never rewrite
+  `intake.changeSet`. They are a `ChangeSetPatch` over it (`Intake.reviewPatch`) plus, per dropped
+  op, a `ReviewDrop {removedBase, removedAdded, stashedReplacements}` (`Intake.reviewDrops`), so
+  Restore undoes exactly what its drop took. `ReviewAmendments` applies both and keeps each op's
+  **stable index** (its index in the change set as encoded, added ops after), which
+  `confirmedDrift`, `ratingOverrides`, the review's drift and `TaskSet.Node.opIndex` are keyed by;
+  release writes the amended set. `TaskEditActions` is the view-side surface (set a field, drop,
+  restore, add or remove a dependency, confirm drift, rate), each call one named undo step on the
+  window's undo manager; the canvas drags a dependency from a card's handle and refuses a cycle
+  with a callout. The patch and drops are cleared wherever the change set is replaced.
+- **Revise and the review checkpoint.** Send Back (`IntakeService.sendBack`) writes the amended set
+  and the triage graph to `TapeStore.revisionDirectory(k)`, appends `TapeCommand.revise(Revision)`
+  (the chosen tasks, the note, the reviewer-edited ops `locked`, the dropped ops' signatures) and
+  puts the intake back in `.shaping`. The runner then writes two checkpoints: `.yourReview k`
+  (the review as the human left it, so Task Changes diffs against it) and `.revise k`, whose seat
+  answers with a `ChangeSetPatchOutput` that `ReviseScope` keeps to the chosen tasks and away from
+  anything locked or dropped. Back in review, `IntakeService.reviseDiff` marks what the round changed
+  `.revised`. A failed Revise returns to review with the edits kept and the reason on the bar.
+- **Live status after release.** While a released intake's Tasks view is on screen,
+  `ReleasedTaskWatcher` (on `WatchClock`, like `FlywheelWatcher`) stats the `br` store's files
+  (`beads.db`, its WAL, the `dolt` files, `issues.jsonl` — never the lock or `-shm`/`ns-use` files
+  a read itself touches) and only on a moved mtime reads the graph (`br list` + `br graph`),
+  filtered to the released tasks and what they wait on. A failing read backs off 2 s to 60 s. The
+  Board, node colours, holders and the "Released: …" gauge follow it; leaving Tasks stops it.
 
 **Held edges.** An edge from an *existing* bead onto a *new* one is always held — written last
 in a release, after every create, edit and reopen has landed and been rechecked — because
@@ -3226,3 +3279,107 @@ fleet state behind a type whose every mutator records its own event
 ([spec](superpowers/specs/2026-08-18-fleet-state-encapsulation-design.md)). The `#if DEBUG`
 drift assertion described above is the interim measure standing in for it, and must not be
 removed before it lands.
+
+
+## Canvas Apple-style kit
+
+The default-off Canvas renderer remains TS-owned. `Resources/Canvas/src/kit/` defines the
+strict semantic catalog, aliases, inherited layout/profile environment, prepared safe DOM
+props, local interaction bindings and immutable resource hooks. `renderer/plan.ts` validates
+the complete document before `DOMRenderer` changes live nodes; durable acceptance and applied
+preview revision remain distinct. Compatible keyed DOM state stays local through patches,
+while actions/bindings always read the latest metadata. No Swift semantic model was added.
+
+Only the sandboxed preview imports the pinned Puppertino/owned CSS cascade. The trusted
+shell owns the engine and the only authorized native bridge. `bundledResource` exposes fixed,
+hash-verified bundled bytes to that registered shell under its current lease; it is not a file
+API and grants no preview authority. TS distinguishes semantic dependency fingerprints from
+native raw-byte blob hashes. `kit-manifest.json`, `kit-lock.json` and the append-only release
+ledger preserve exact implementation/profile/CSS/notices versions for checkpoint work.
+See [CANVAS.md](CANVAS.md) for the byte hook, evidence and remaining effect gaps.
+
+`engine/checkpoints.ts` captures immutable scoped Merkle manifests and supported interaction
+serializers; `dependencies.ts` captures/compares immutable resource/action closures and external
+node references; `restore.ts` prepares explicit whole-subtree plans and applies them atomically.
+The same TS engine accepts high-level checkpoint/preview/apply commands through the existing
+native opaque apply route. A checkpoint can supply any contained scope. Current placement and
+sibling state survive; deleted roots need explicit insertion. Grouping, revision ancestry and
+scoped source/previous history are separate metadata. Restores append history, never rewrite it.
+
+`checkpoint.created` and `restore.applied` events retain stable typed `originalIntent` apart from
+their derived sequence/hash/plan payloads. The one-request/one-event invariant remains intact.
+Recovery validates the request index against full retained intent, raw and semantic blob hashes,
+checkpoint creation state and restore provenance. The renderer reports compatibility resets
+before commit and captures only fully applied revision-bound supported scalar state. Replay can
+recover explicitly captured compatible values without resurrecting state deleted in between.
+All transitive blob hashes cross native append for export indexing; Swift still owns authority
+and opaque bytes only. Historical implementation mismatches are explicit read-only states.
+
+
+`engine/branches.ts` projects scoped logical cursors independently of checkpoint containment
+and chronological restore provenance. Restores/edits from history fork while retaining original
+branch tips. `history.applied` and `branch.forked` retain stable original intent like checkpoints;
+embedded Merkle before-images make restores undoable, including deleting a resurrected scope.
+A retained edit becomes an explicit forward choice before another named checkpoint. Branch-tip
+adoption stores its capture only on explicit Apply, using the same dependency/identity/placement rules.
+Recovery replays branch transitions and validates before/source snapshots, logical edit links,
+original requests and the materialized state; Swift remains an opaque authority/storage boundary.
+
+`history/panel.ts` lives in the trusted mounted shell with its own CSS. Before/After uses inert
+comparison DOM inside the opaque preview while the live keyed renderer stays mounted with its
+private dirty state. Only Apply enters the native commit route. `history/preview.ts` provides one
+stable element/bounds/selection channel for history and annotations, bound to the exact
+frame, opaque origin and mount nonce. Selection stamps the actual applied revision and uses
+frame-local CSS rectangles. Comparison revisions never replace the committed renderer cursor;
+receipt-time prefix trimming and ordered IME catch-up retain their existing behavior. History
+and legacy restore caches each retain at most 64 plans; expired tokens require fresh comparison.
+
+
+Task6 review fix: pending edit lineage is tracked per restored scope independently of the
+single document fork. Sibling edits cannot consume a different scope’s later retained edit.
+Mutation lineage v2 binds that policy into its revision hash; v1 records keep their original
+validation/hash algorithm. History request controls invalidate the reviewed Apply on change,
+and the panel rechecks visible scope/policy/placement/target before accepting an async
+comparison or submitting Apply. No planner/native authority or renderer state-policy bypass
+is introduced by those UI checks.
+
+
+Canvas feedback remains TS-owned in `engine/annotations.ts`, `engine/feedback.ts` and
+`annotations/{panel,overlay}.ts`. `annotation.changed` and `feedback.sent` retain typed original
+intent, immutable rendered subject revisions and frozen included threads through replay. Feedback
+advances journal seq only. Geometry refreshes are separate from explicit selection changes.
+Native `CanvasDelivery` owns bounded intent grants, durable opaque outbox and receipts; it has no
+thread/reply/restore model. `CanvasAgentDelivery` binds actual project/agent/account/conversation
+and supported native endpoints, with no general peer flush or terminal typing fallback. Attempt
+state persists before RPC; ambiguous handoff remains uncertain and never blindly retries. Native
+receipts do not advance journal clocks. See [CANVAS.md](CANVAS.md) for statuses, restart/disable
+policy, export privacy, runtime boundaries and the windowless fake-channel WK target.
+
+### Canvas comps for Flight Control v2
+
+A comp is a canvas an intake owns (`CanvasControl.Registration.owner`, bound to the intake's UUID), not a tab's. The control socket has a fourth caller,
+`ControlCaller.intakeRunner(UUID)`, verified statelessly from the persisted control secret (`ControlEnvironment.intakeRunnerToken`; Planning v2's P1 will put one in each runner's environment, nothing does yet);
+`CanvasControl.authorize` lets an intake canvas be used only by that runner and by in-process callers (`appRequest`). TypeScript still owns every document
+decision: the root's `screens`/`viewports` declaration is validated in `validateDocument` (`engine/screens.ts`) and frozen by root checkpoints;
+`engine/export.ts` and `renderer/static.ts` turn one retained checkpoint into script-less pages plus its pinned kit bytes (`checkpoint.export`), and
+`CanvasExportWriter`/`CanvasConfinedFolder` write that plan, confined to the caller's `--out` folder. `CanvasSnapshotter` rasterizes the exported pages in an
+offscreen WKWebView after `CanvasLayoutProof` shows layout final (no `requestAnimationFrame`). `CanvasAttachmentModel` (modes `.readOnly`, `.edit`,
+`.annotate`, limits enforced by `CanvasAttachmentPolicy` where commands are sent) sits under `CanvasAttachmentView`, the component Planning v2's `VisualBlockView`
+will embed. `CanvasProvider` is the default-off rollout seam with legacy fallback. An intake canvas's comments leave through the `intakeThread` outbox
+destination and `IntakeThreadInbox`, which IntakeKit's owner of `commands.jsonl` will implement; with none installed the click is refused `threads_unavailable`.
+See [CANVAS.md](CANVAS.md) "Flight Control v2 comps".
+
+### Canvas acceptance gates and the measured limits of the engine
+
+Task 11 changed no engine byte. It added the gates that say what the structure above does under fault, and measured where it is slow. The seams the gates use:
+`CanvasStorage.beforeCommit` (a fault between the writes and COMMIT, where the second authority check also sits), `CanvasEngineCoordinator.processLost` (a lost or replaced
+engine), `CanvasControl.delivery(forTesting:)` (the real delivery worker under a real controller), and an Objective-C level probe (`CanvasDelegateProbe.swift`) that records every
+navigation-policy callback of the production delegates without editing them. The Node side builds its replay corpus with a writer that mirrors `CanvasEngine`'s commit with the engine's
+own primitives (`Resources/Canvas/acceptance/corpus.ts`) and proves it equal to the engine at a size the engine can build.
+
+The engine's cost, not Swift's, is the remaining limit. Before the Task 11 fix round a commit hashed the whole tree, `replay` retained the state of every revision, a snapshot carried the whole journal (and could block the 100th
+commit), recovery had the 20 s command deadline, and a checkpoint, restore, annotation, feedback or fork replayed the whole history. Fix round 1 made recovery a paged single pass judged by progress, retained one document state per 32 events, made snapshots a compact
+checked anchor, bounded one append's blob references, and made those commands validate against a fork of the validated journal (CANVAS.md, "Task 11 fix round 1"). What remains: every event costs O(nodes) to validate and hash (about 13 ms at 1,000 nodes), so recovery
+is O(history x nodes): 134 s to 149 s for the 1,000-node, 10,000-event corpus in Node and 28 to 31 s for 1,510 events at 1,000 nodes in real WebKit, against a 2 s budget; and small documents are not exempt, since cost scales with history length as well as node count (60 nodes and 301
+events took 2.8 s before the round). These are measurements on one machine each, not bounds. Native storage has a streaming archive export and paged journal reads (the transport stays one 4 MiB line), no importer and no collector, and
+engine eviction by idleness does not exist; closing a canvas keeps its engine and its lease.

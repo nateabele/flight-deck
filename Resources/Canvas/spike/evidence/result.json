@@ -1,0 +1,1194 @@
+{
+  "accent": "Catalog color: System controlAccentColor",
+  "closed": {
+    "engine": "closed",
+    "nodes": 1000,
+    "samples": [
+      {
+        "applied": 2132,
+        "applyMs": 0,
+        "committed": 2132,
+        "frame": null,
+        "storageMs": 1,
+        "submitted": 2131,
+        "totalMs": null
+      },
+      {
+        "applied": 2235,
+        "applyMs": 0,
+        "committed": 2235,
+        "frame": null,
+        "storageMs": 1,
+        "submitted": 2234,
+        "totalMs": null
+      },
+      {
+        "applied": 2338,
+        "applyMs": 0,
+        "committed": 2338,
+        "frame": null,
+        "storageMs": 3,
+        "submitted": 2335,
+        "totalMs": null
+      },
+      {
+        "applied": 2442,
+        "applyMs": 1,
+        "committed": 2441,
+        "frame": null,
+        "storageMs": 2,
+        "submitted": 2439,
+        "totalMs": null
+      },
+      {
+        "applied": 2544,
+        "applyMs": 0,
+        "committed": 2544,
+        "frame": null,
+        "storageMs": 1.9999999999995453,
+        "submitted": 2542.0000000000005,
+        "totalMs": null
+      }
+    ],
+    "sequence": 5,
+    "state": {
+      "end": 5,
+      "focused": true,
+      "start": 2,
+      "value": "dirty local"
+    }
+  },
+  "duplicate": {
+    "duplicate": true,
+    "sequence": 1
+  },
+  "fingerprintRejected": true,
+  "galleries": {
+    "macvue-dark": [
+      {
+        "classes": "macvue-button macvue-button--mini macvue-button--default",
+        "disabled": false,
+        "font": "500 10px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "10px",
+        "height": 16,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 37.578125
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": false,
+        "font": "500 10px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "10px",
+        "height": 16,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 128
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 12,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 12
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 16,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 36
+      },
+      {
+        "classes": "macvue-button macvue-button--mini macvue-button--default",
+        "disabled": true,
+        "font": "500 10px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "10px",
+        "height": 16,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 37.578125
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": true,
+        "font": "500 10px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "10px",
+        "height": 16,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 128
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 12,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 12
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 16,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 36
+      },
+      {
+        "classes": "macvue-button macvue-button--small macvue-button--default",
+        "disabled": false,
+        "font": "500 11px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "11px",
+        "height": 20,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 45.671875
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": false,
+        "font": "500 11px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "11px",
+        "height": 20,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 128.5
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 14,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 14
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 20,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 44
+      },
+      {
+        "classes": "macvue-button macvue-button--small macvue-button--default",
+        "disabled": true,
+        "font": "500 11px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "11px",
+        "height": 20,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 45.671875
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": true,
+        "font": "500 11px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "11px",
+        "height": 20,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 128.5
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 14,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 14
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 20,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 44
+      },
+      {
+        "classes": "macvue-button macvue-button--regular macvue-button--default",
+        "disabled": false,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 24,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 61.734375
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": false,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 24,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 132
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 16,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 16
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 24,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 54
+      },
+      {
+        "classes": "macvue-button macvue-button--regular macvue-button--default",
+        "disabled": true,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 24,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 61.734375
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": true,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 24,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 132
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 16,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 16
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 24,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 54
+      },
+      {
+        "classes": "macvue-button macvue-button--large macvue-button--default",
+        "disabled": false,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 28,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 61.734375
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": false,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 28,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 134
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 18,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 18
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 28,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 64
+      },
+      {
+        "classes": "macvue-button macvue-button--large macvue-button--default",
+        "disabled": true,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 28,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 61.734375
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": true,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 28,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 134
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 18,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 18
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 28,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 64
+      }
+    ],
+    "macvue-light": [
+      {
+        "classes": "macvue-button macvue-button--mini macvue-button--default",
+        "disabled": false,
+        "font": "500 10px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "10px",
+        "height": 16,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 37.578125
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": false,
+        "font": "500 10px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "10px",
+        "height": 16,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 128
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 12,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 12
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 16,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 36
+      },
+      {
+        "classes": "macvue-button macvue-button--mini macvue-button--default",
+        "disabled": true,
+        "font": "500 10px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "10px",
+        "height": 16,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 37.578125
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": true,
+        "font": "500 10px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "10px",
+        "height": 16,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 128
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 12,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 12
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 16,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 36
+      },
+      {
+        "classes": "macvue-button macvue-button--small macvue-button--default",
+        "disabled": false,
+        "font": "500 11px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "11px",
+        "height": 20,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 45.671875
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": false,
+        "font": "500 11px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "11px",
+        "height": 20,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 128.5
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 14,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 14
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 20,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 44
+      },
+      {
+        "classes": "macvue-button macvue-button--small macvue-button--default",
+        "disabled": true,
+        "font": "500 11px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "11px",
+        "height": 20,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 45.671875
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": true,
+        "font": "500 11px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "11px",
+        "height": 20,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 128.5
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 14,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 14
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 20,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 44
+      },
+      {
+        "classes": "macvue-button macvue-button--regular macvue-button--default",
+        "disabled": false,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 24,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 61.734375
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": false,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 24,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 132
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 16,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 16
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 24,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 54
+      },
+      {
+        "classes": "macvue-button macvue-button--regular macvue-button--default",
+        "disabled": true,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 24,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 61.734375
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": true,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 24,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 132
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 16,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 16
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 24,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 54
+      },
+      {
+        "classes": "macvue-button macvue-button--large macvue-button--default",
+        "disabled": false,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 28,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 61.734375
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": false,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 28,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 134
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 18,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 18
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 28,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 64
+      },
+      {
+        "classes": "macvue-button macvue-button--large macvue-button--default",
+        "disabled": true,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 28,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 61.734375
+      },
+      {
+        "classes": "macvue-field-input",
+        "disabled": true,
+        "font": "500 13px system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif",
+        "fontSize": "13px",
+        "height": 28,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 134
+      },
+      {
+        "classes": "macvue-checkbox-box",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 18,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 18
+      },
+      {
+        "classes": "macvue-switch-input",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 28,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 64
+      }
+    ],
+    "puppertino-dark": [
+      {
+        "classes": "p-btn",
+        "disabled": false,
+        "font": "17.6px -apple-system, Inter, sans-serif",
+        "fontSize": "17.6px",
+        "height": 35.78125,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 78.40625
+      },
+      {
+        "classes": "p-form-text",
+        "disabled": false,
+        "font": "13px -apple-system, Inter, sans-serif",
+        "fontSize": "13px",
+        "height": 24,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 180.25
+      },
+      {
+        "classes": "",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 12,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 12
+      },
+      {
+        "classes": "",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 17,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 129
+      },
+      {
+        "classes": "p-btn",
+        "disabled": true,
+        "font": "17.6px -apple-system, Inter, sans-serif",
+        "fontSize": "17.6px",
+        "height": 35.78125,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 78.40625
+      },
+      {
+        "classes": "p-form-text",
+        "disabled": true,
+        "font": "13px -apple-system, Inter, sans-serif",
+        "fontSize": "13px",
+        "height": 24,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 178.25
+      },
+      {
+        "classes": "",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 12,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 12
+      },
+      {
+        "classes": "",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 17,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 129
+      }
+    ],
+    "puppertino-light": [
+      {
+        "classes": "p-btn",
+        "disabled": false,
+        "font": "17.6px -apple-system, Inter, sans-serif",
+        "fontSize": "17.6px",
+        "height": 35.78125,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 78.40625
+      },
+      {
+        "classes": "p-form-text",
+        "disabled": false,
+        "font": "13px -apple-system, Inter, sans-serif",
+        "fontSize": "13px",
+        "height": 24,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 180.25
+      },
+      {
+        "classes": "",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 12,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 12
+      },
+      {
+        "classes": "",
+        "disabled": false,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 17,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 129
+      },
+      {
+        "classes": "p-btn",
+        "disabled": true,
+        "font": "17.6px -apple-system, Inter, sans-serif",
+        "fontSize": "17.6px",
+        "height": 35.78125,
+        "scale": 2,
+        "tag": "BUTTON",
+        "width": 78.40625
+      },
+      {
+        "classes": "p-form-text",
+        "disabled": true,
+        "font": "13px -apple-system, Inter, sans-serif",
+        "fontSize": "13px",
+        "height": 24,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 178.25
+      },
+      {
+        "classes": "",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 12,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 12
+      },
+      {
+        "classes": "",
+        "disabled": true,
+        "font": "11px system-ui",
+        "fontSize": "11px",
+        "height": 17,
+        "scale": 2,
+        "tag": "INPUT",
+        "width": 129
+      }
+    ]
+  },
+  "handlerAfterNavigation": false,
+  "isolationAfterNavigation": {
+    "fileRead": false,
+    "handler": false,
+    "networkRead": false,
+    "token": false
+  },
+  "isolationBeforeNavigation": {
+    "fileRead": false,
+    "handler": false,
+    "networkRead": false,
+    "token": false
+  },
+  "native": [
+    {
+      "appearance": "NSAppearanceNameAqua",
+      "control": "button",
+      "fontSize": 13,
+      "height": 16,
+      "size": "mini",
+      "width": 40
+    },
+    {
+      "appearance": "NSAppearanceNameAqua",
+      "control": "button",
+      "fontSize": 13,
+      "height": 27,
+      "size": "small",
+      "width": 54
+    },
+    {
+      "appearance": "NSAppearanceNameAqua",
+      "control": "button",
+      "fontSize": 13,
+      "height": 32,
+      "size": "regular",
+      "width": 64
+    },
+    {
+      "appearance": "NSAppearanceNameAqua",
+      "control": "button",
+      "fontSize": 13,
+      "height": 40,
+      "size": "large",
+      "width": 62
+    },
+    {
+      "appearance": "NSAppearanceNameDarkAqua",
+      "control": "button",
+      "fontSize": 13,
+      "height": 16,
+      "size": "mini",
+      "width": 40
+    },
+    {
+      "appearance": "NSAppearanceNameDarkAqua",
+      "control": "button",
+      "fontSize": 13,
+      "height": 27,
+      "size": "small",
+      "width": 54
+    },
+    {
+      "appearance": "NSAppearanceNameDarkAqua",
+      "control": "button",
+      "fontSize": 13,
+      "height": 32,
+      "size": "regular",
+      "width": 64
+    },
+    {
+      "appearance": "NSAppearanceNameDarkAqua",
+      "control": "button",
+      "fontSize": 13,
+      "height": 40,
+      "size": "large",
+      "width": 62
+    }
+  ],
+  "offscreen": {
+    "engine": "boot-1",
+    "nodes": 1000,
+    "samples": [
+      {
+        "applied": 54,
+        "applyMs": 1,
+        "committed": 53,
+        "frame": null,
+        "storageMs": 0,
+        "submitted": 53,
+        "totalMs": null
+      },
+      {
+        "applied": 157,
+        "applyMs": 0,
+        "committed": 157,
+        "frame": null,
+        "storageMs": 1,
+        "submitted": 156,
+        "totalMs": null
+      },
+      {
+        "applied": 257,
+        "applyMs": 0,
+        "committed": 257,
+        "frame": null,
+        "storageMs": 0,
+        "submitted": 257,
+        "totalMs": null
+      },
+      {
+        "applied": 362,
+        "applyMs": 0,
+        "committed": 362,
+        "frame": null,
+        "storageMs": 2,
+        "submitted": 360,
+        "totalMs": null
+      },
+      {
+        "applied": 467,
+        "applyMs": 0,
+        "committed": 467,
+        "frame": null,
+        "storageMs": 3,
+        "submitted": 464,
+        "totalMs": null
+      },
+      {
+        "applied": 570.0000000000001,
+        "applyMs": 0,
+        "committed": 570.0000000000001,
+        "frame": null,
+        "storageMs": 1,
+        "submitted": 569.0000000000001,
+        "totalMs": null
+      },
+      {
+        "applied": 674,
+        "applyMs": 1,
+        "committed": 673,
+        "frame": null,
+        "storageMs": 1,
+        "submitted": 672,
+        "totalMs": null
+      },
+      {
+        "applied": 777,
+        "applyMs": 0,
+        "committed": 777,
+        "frame": null,
+        "storageMs": 2,
+        "submitted": 775,
+        "totalMs": null
+      },
+      {
+        "applied": 879,
+        "applyMs": 0,
+        "committed": 879,
+        "frame": null,
+        "storageMs": 1,
+        "submitted": 878,
+        "totalMs": null
+      },
+      {
+        "applied": 982,
+        "applyMs": 0,
+        "committed": 982,
+        "frame": null,
+        "storageMs": 1,
+        "submitted": 981,
+        "totalMs": null
+      },
+      {
+        "applied": 1087,
+        "applyMs": 0,
+        "committed": 1087,
+        "frame": null,
+        "storageMs": 2,
+        "submitted": 1085,
+        "totalMs": null
+      },
+      {
+        "applied": 1192,
+        "applyMs": 1,
+        "committed": 1191,
+        "frame": null,
+        "storageMs": 2,
+        "submitted": 1189,
+        "totalMs": null
+      },
+      {
+        "applied": 1296,
+        "applyMs": 0,
+        "committed": 1296,
+        "frame": null,
+        "storageMs": 2,
+        "submitted": 1294,
+        "totalMs": null
+      },
+      {
+        "applied": 1400.0000000000002,
+        "applyMs": 0,
+        "committed": 1400.0000000000002,
+        "frame": null,
+        "storageMs": 2,
+        "submitted": 1398.0000000000002,
+        "totalMs": null
+      },
+      {
+        "applied": 1504,
+        "applyMs": 0,
+        "committed": 1504,
+        "frame": null,
+        "storageMs": 2,
+        "submitted": 1502,
+        "totalMs": null
+      },
+      {
+        "applied": 1607,
+        "applyMs": 0,
+        "committed": 1607,
+        "frame": null,
+        "storageMs": 1,
+        "submitted": 1606,
+        "totalMs": null
+      },
+      {
+        "applied": 1711,
+        "applyMs": 0,
+        "committed": 1711,
+        "frame": null,
+        "storageMs": 1,
+        "submitted": 1710,
+        "totalMs": null
+      },
+      {
+        "applied": 1814,
+        "applyMs": 0,
+        "committed": 1814,
+        "frame": null,
+        "storageMs": 2,
+        "submitted": 1812,
+        "totalMs": null
+      },
+      {
+        "applied": 1916.0000000000002,
+        "applyMs": 0,
+        "committed": 1916.0000000000002,
+        "frame": null,
+        "storageMs": 2,
+        "submitted": 1914.0000000000002,
+        "totalMs": null
+      },
+      {
+        "applied": 2018.0000000000002,
+        "applyMs": 0,
+        "committed": 2018.0000000000002,
+        "frame": null,
+        "storageMs": 2.0000000000002274,
+        "submitted": 2016,
+        "totalMs": null
+      }
+    ],
+    "sequence": 20,
+    "state": {
+      "end": 5,
+      "focused": true,
+      "start": 2,
+      "value": "dirty local"
+    }
+  },
+  "offscreenBootMs": 140.49696922302246,
+  "os": "Version 15.7.2 (Build 24G325)",
+  "reduceMotion": false,
+  "reduceTransparency": false,
+  "restart": {
+    "engine": "restart",
+    "nodes": 1000,
+    "samples": [
+      {
+        "applied": 13.000000000000002,
+        "applyMs": 1.0000000000000018,
+        "committed": 12,
+        "frame": null,
+        "storageMs": 0,
+        "submitted": 12,
+        "totalMs": null
+      },
+      {
+        "applied": 115,
+        "applyMs": 0,
+        "committed": 115,
+        "frame": null,
+        "storageMs": 0,
+        "submitted": 115,
+        "totalMs": null
+      }
+    ],
+    "sequence": 2,
+    "state": {
+      "end": 5,
+      "focused": true,
+      "start": 2,
+      "value": "dirty local"
+    }
+  },
+  "restartMs": 59.22996997833252,
+  "revokedRejected": true,
+  "subframeRejected": true,
+  "terminatedPID": 93378,
+  "terminationDelegate": true,
+  "visibleWindowsAfterOffscreen": 0,
+  "windowClasses": [
+    "TUINSWindow"
+  ],
+  "windowsAfterOffscreen": 1,
+  "windowsBefore": 0
+}

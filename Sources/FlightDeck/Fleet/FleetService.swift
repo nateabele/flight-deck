@@ -115,6 +115,7 @@ final class FleetService: ObservableObject {
     var cloudMonitor: SessionCloudMonitor?
     /// Injectable for hermetic loopback tests; the production instance is built in startLocal.
     var peerMessaging: PeerMessagingService?
+    var canvas: CanvasControl?
     private(set) var boundPort: NWEndpoint.Port?
     /// The window's own listener, and the port it is on. Both are `nil` whenever no window is
     /// open, which is invariant 2 stated as a field rather than as a comment.
@@ -684,11 +685,23 @@ final class FleetService: ObservableObject {
             }
         }
         switch request {
+        case .canvas(let request):
+            guard client.isLocal, let service = canvas else {
+                return reply(.err(cid: cid, code: "canvas_unavailable", message: "Canvas requires the local Flight Deck control socket."))
+            }
+            let caller = controlCaller(client), scope = scopeLevel()
+            Task { @MainActor in
+                do { reply(.canvas(cid: cid, json: try await service.request(request, caller: caller, scope: scope))) }
+                catch let error as CanvasControlError { reply(.err(cid: cid, code: error.code, message: error.message)) }
+                catch { reply(.err(cid: cid, code: "canvas_refused", message: String(describing: error))) }
+            }
         case .peer(let request):
             guard client.isLocal, let service = peerMessaging else {
                 return reply(.err(cid: cid, code: "peer_unavailable", message: "Peer messaging requires the local Flight Deck control socket."))
             }
             let caller = controlCaller(client)
+            // Already refused by `ControlScope.permits`; kept here so no other path can hand a runner to the peer service or get another code.
+            if case .intakeRunner = caller { return reply(.err(cid: cid, code: "out_of_scope")) }
             Task { @MainActor in
                 do {
                     let json = try await service.request(request, caller: caller)

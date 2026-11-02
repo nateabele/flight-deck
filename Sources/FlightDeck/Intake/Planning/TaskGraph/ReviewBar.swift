@@ -160,9 +160,9 @@ struct ReviewBar: View {
                 Button("Retry", action: onRetry)
                     .buttonStyle(.link)
                     .accessibilityIdentifier("review-bar-retry")
-            }
-            // Only review reads the graph: a release in flight has nothing left to check.
-            if review == nil, intake.state == .review {
+            } else if ReviewBarModel.current(review, for: intake) == nil, intake.state == .review {
+                // Only review reads the graph: a release in flight has nothing left to check. A
+                // read of an earlier patch is being replaced, so it checks as if there were none.
                 Text("·").foregroundStyle(.tertiary)
                 if loadFailed {
                     Text("Couldn't check the task graph").foregroundStyle(.secondary)
@@ -190,10 +190,14 @@ struct ReviewBar: View {
             }
             .accessibilityIdentifier("review-bar-releasing")
         } else {
+            let current = ReviewBarModel.current(review, for: intake)
             Button(model.releaseButton) {
                 // Synchronous, before the Task: a second click landing before this re-renders
                 // the button still sees `releasing` and bails, so release is entered once.
                 guard !releasing else { return }
+                // A click doesn't take the keyboard from an inspector field, so what it holds is
+                // committed here; a refused commit releases nothing, and the field says why.
+                guard tasks.commitPending() else { return }
                 releasing = true
                 Task {
                     await service.release(intake.id)
@@ -204,8 +208,8 @@ struct ReviewBar: View {
             // ⌘↩, not Return: Return belongs to the task search field above, and Release writes.
             // Not while an inspector field is being edited: there ⌘↩ commits the field.
             .keyboardShortcut(tasks.editingField ? nil : KeyboardShortcut(.return, modifiers: .command))
-            .disabled(review == nil || !model.canRelease)
-            .help(model.releaseHelp ?? (review == nil ? "Release waits until the task graph is checked for changes since triage." : ""))
+            .disabled(current == nil || !model.canRelease)
+            .help(model.releaseHelp ?? (current == nil ? "Release waits until the task graph is checked for changes since triage." : ""))
             .accessibilityIdentifier("review-bar-release")
         }
     }

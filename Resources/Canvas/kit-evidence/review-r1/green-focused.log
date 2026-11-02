@@ -1,0 +1,29 @@
+
+> flightdeck-canvas-spike@0.0.0 test:browser
+> playwright test --grep R[1-7]
+
+(node:45661) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[2m[WebServer] [22m(node:46255) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[2m[WebServer] [22m(Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 11 tests using 1 worker
+
+(node:47013) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:47013) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(node:47013) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓   1 browser/review-r1.spec.ts:13:1 › R1 overflowing derived progress refuses validate/apply before touching any DOM or dirty state (555ms)
+  ✓   2 browser/review-r1.spec.ts:44:52 › R2 row-general embedded editor keeps editing keys and already-handled group keys (863ms)
+  ✓   3 browser/review-r1.spec.ts:44:52 › R2 cell-name embedded editor keeps editing keys and already-handled group keys (394ms)
+  ✓   4 browser/review-r1.spec.ts:94:59 › R3 changed max resets incompatible dirty state with a diagnostic (341ms)
+  ✓   5 browser/review-r1.spec.ts:94:59 › R3 changed min resets incompatible dirty state with a diagnostic (389ms)
+  ✓   6 browser/review-r1.spec.ts:94:59 › R3 changed step resets incompatible dirty state with a diagnostic (390ms)
+  ✓   7 browser/review-r1.spec.ts:94:59 › R3 changed maxLength resets incompatible dirty state with a diagnostic (463ms)
+  ✓   8 browser/review-r1.spec.ts:139:1 › R4 nested light/dark/system scopes override tokens and patch without replacing the field (454ms)
+  ✓   9 browser/review-r1.spec.ts:162:1 › R5 NavigationSplitView keeps keyed panes and dirty detail edits across column-visibility patches (614ms)
+  ✓  10 browser/review-r1.spec.ts:199:1 › R6 slider paints local fill and profile/size thumbs through input and compatible patches (619ms)
+  ✓  11 browser/review-r1.spec.ts:225:1 › R7 explicit authored disclosure changes override local expansion but unrelated patches preserve it (454ms)
+
+  11 passed (16.7s)

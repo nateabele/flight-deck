@@ -618,6 +618,18 @@ public enum CLIHelp {
             ]
         ),
         Section(
+            title: "Canvas",
+            blurb: "Persistent previews the app keeps and shows in a window. Turn them on in Settings → Devices.",
+            pages: [
+                Page(
+                    name: "canvas", summary: "persistent app-owned previews (comps, checkpoints, export)",
+                    usage: ["flightdeck canvas OPERATION [ID] [ARGUMENTS]"],
+                    about: "Create, open, read, apply commands to, stream into and export a canvas. flightdeck canvas --help prints every operation.",
+                    options: [("--help, -h", "every operation, with its arguments")]
+                ),
+            ]
+        ),
+        Section(
             title: "Code index",
             blurb: """
             One machine-wide index of your code, kept by a background daemon that any session or

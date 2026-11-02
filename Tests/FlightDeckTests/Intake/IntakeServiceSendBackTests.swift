@@ -202,6 +202,28 @@ final class IntakeServiceSendBackTests: XCTestCase {
         XCTAssertGreaterThan(runner.ensured.count, ensured, "a runner is brought back for it", file: file, line: line)
     }
 
+    /// A tape whose head the planner no longer finds would run no Revise round and finish review
+    /// again, losing the edits: the send-back is refused before anything is written.
+    func testSendBackRefusedWhenThePlannerLostTheHead() async throws {
+        let (svc, id) = try await reviewed()
+        XCTAssertNil(svc.setField(id, op: 0, .title, "First, edited"))
+        var tape = tapeStore(id).loadTape()
+        tape.checkpoints.append(Checkpoint(id: tape.checkpoints.count + 1, parent: tape.head?.id, stage: .polish, round: 7,
+                                           major: false, createdAt: Date()))
+        try tapeStore(id).saveTape(tape)
+        svc.pollTapes()
+        let before = commands(id)
+
+        let refusal = svc.sendBack(id, note: "Split it.", chosen: ["new:t1"])
+
+        XCTAssertEqual(refusal?.contains("can't be sent back"), true, refusal ?? "nil")
+        XCTAssertEqual(commands(id), before, "nothing queued")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tapeStore(id).revisionDirectory(1).path), "nothing written")
+        XCTAssertEqual(svc.intake(id)?.state, .review)
+        XCTAssertEqual(svc.amendments(id)?.amended.ops.first.flatMap { op -> String? in
+            if case .createBead(let b) = op { return b.title } else { return nil } }, "First, edited", "the edits are kept")
+    }
+
     /// A `.revise` no runner has acked yet (the app quit before one started) is counted: the next
     /// send-back is numbered past it.
     func testANumberQueuedButUnackedIsNotReused() async throws {

@@ -1,0 +1,1251 @@
+{
+  "generatedBy": "bench/benchmark.ts",
+  "date": "2026-10-31",
+  "estimators": "tokensBytes4 = ceil(utf8 bytes / 4); tokensPieces = count of words, digit runs and punctuation marks. Both are estimates of emitted text, not model usage.",
+  "legacyComparator": "Efficient single Edit-tool patch against a modeled one-element-per-line HTML file; full rewrite is reference only",
+  "firstUse": {
+    "instructionText": {
+      "canvasSkillPlusCommandsPlusKit": {
+        "files": [
+          "SKILL.md",
+          "references/commands.md",
+          "references/kit.md"
+        ],
+        "bytes": 14775
+      },
+      "legacyVisualCompanionGuide": {
+        "bytes": 13383
+      },
+      "note": "Read once per session (first use). The legacy figure is its guide only; the canvas figure is the create/edit subset, without the checkpoint and comment references."
+    },
+    "projectManifest": {
+      "compact": {
+        "bytes": 369,
+        "tokensBytes4": 93,
+        "tokensPieces": 126
+      },
+      "tokenQuery": {
+        "bytes": 475,
+        "tokensBytes4": 119,
+        "tokensPieces": 248
+      },
+      "fullManifestJson": {
+        "bytes": 3917,
+        "tokensBytes4": 980,
+        "tokensPieces": 1866
+      },
+      "note": "Paid once on first use. Both methods are given the same token manifest by the protocol; later edits add nothing."
+    },
+    "discovery": {
+      "cold": {
+        "ms": 10.95,
+        "listed": 6,
+        "read": 10,
+        "bytesRead": 131023,
+        "reused": 0
+      },
+      "warm": {
+        "ms": 0.64,
+        "listed": 6,
+        "read": 0,
+        "bytesRead": 0,
+        "reused": 10
+      },
+      "note": "In-memory reader: no native IPC or disk. Counts are exact; milliseconds are not a WebKit measurement."
+    }
+  },
+  "workloads": [
+    {
+      "workload": "desktop-settings",
+      "description": "Sidebar, pane title, search, account field, default Save, checkbox, switch, segmented control, slider, 4-row table, toolbar, status text.",
+      "creation": {
+        "legacyHtmlOnlyCreate": {
+          "bytes": 2139,
+          "tokensBytes4": 535,
+          "tokensPieces": 880
+        },
+        "canvasOnePassCompact": {
+          "bytes": 2740,
+          "tokensBytes4": 685,
+          "tokensPieces": 1516
+        },
+        "canvasOnePassVerbose": {
+          "bytes": 5614,
+          "tokensBytes4": 1404,
+          "tokensPieces": 2900
+        },
+        "canvasStagesRecord": {
+          "bytes": 2739,
+          "tokensBytes4": 685,
+          "tokensPieces": 1512,
+          "records": 26,
+          "sameTreeAsOnePass": true
+        },
+        "canvasThreeStageHandWritten": {
+          "bytes": 4793,
+          "tokensBytes4": 1199,
+          "tokensPieces": 2802,
+          "records": 26,
+          "perStage": {
+            "skeleton": 14,
+            "content": 11,
+            "polish": 1
+          },
+          "sameTreeAsOnePass": true
+        }
+      },
+      "edits": [
+        {
+          "edit": "section width and spacing",
+          "legacyPatch": {
+            "bytes": 232,
+            "tokensBytes4": 58,
+            "tokensPieces": 102,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 2140,
+            "tokensBytes4": 535,
+            "tokensPieces": 880
+          },
+          "canvasCompact": {
+            "bytes": 152,
+            "tokensBytes4": 38,
+            "tokensPieces": 77
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 78,
+            "tokensBytes4": 20,
+            "tokensPieces": 52
+          },
+          "canvasVerbose": {
+            "bytes": 330,
+            "tokensBytes4": 83,
+            "tokensPieces": 157
+          }
+        },
+        {
+          "edit": "replace title",
+          "legacyPatch": {
+            "bytes": 171,
+            "tokensBytes4": 43,
+            "tokensPieces": 71,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 2148,
+            "tokensBytes4": 537,
+            "tokensPieces": 881
+          },
+          "canvasCompact": {
+            "bytes": 155,
+            "tokensBytes4": 39,
+            "tokensPieces": 74
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 81,
+            "tokensBytes4": 21,
+            "tokensPieces": 49
+          },
+          "canvasVerbose": {
+            "bytes": 333,
+            "tokensBytes4": 84,
+            "tokensPieces": 145
+          }
+        },
+        {
+          "edit": "edit button label",
+          "legacyPatch": {
+            "bytes": 191,
+            "tokensBytes4": 48,
+            "tokensPieces": 77,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 2156,
+            "tokensBytes4": 539,
+            "tokensPieces": 882
+          },
+          "canvasCompact": {
+            "bytes": 151,
+            "tokensBytes4": 38,
+            "tokensPieces": 74
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 77,
+            "tokensBytes4": 20,
+            "tokensPieces": 49
+          },
+          "canvasVerbose": {
+            "bytes": 329,
+            "tokensBytes4": 83,
+            "tokensPieces": 146
+          }
+        },
+        {
+          "edit": "change button role",
+          "legacyPatch": {
+            "bytes": 198,
+            "tokensBytes4": 50,
+            "tokensPieces": 78,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 2155,
+            "tokensBytes4": 539,
+            "tokensPieces": 882
+          },
+          "canvasCompact": {
+            "bytes": 149,
+            "tokensBytes4": 38,
+            "tokensPieces": 73
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 75,
+            "tokensBytes4": 19,
+            "tokensPieces": 48
+          },
+          "canvasVerbose": {
+            "bytes": 327,
+            "tokensBytes4": 82,
+            "tokensPieces": 146
+          }
+        },
+        {
+          "edit": "toggle disabled state",
+          "legacyPatch": {
+            "bytes": 230,
+            "tokensBytes4": 58,
+            "tokensPieces": 91,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 2164,
+            "tokensBytes4": 541,
+            "tokensPieces": 883
+          },
+          "canvasCompact": {
+            "bytes": 146,
+            "tokensBytes4": 37,
+            "tokensPieces": 71
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 72,
+            "tokensBytes4": 18,
+            "tokensPieces": 46
+          },
+          "canvasVerbose": {
+            "bytes": 324,
+            "tokensBytes4": 81,
+            "tokensPieces": 146
+          }
+        },
+        {
+          "edit": "change one table cell",
+          "legacyPatch": {
+            "bytes": 117,
+            "tokensBytes4": 30,
+            "tokensPieces": 56,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 2164,
+            "tokensBytes4": 541,
+            "tokensPieces": 883
+          },
+          "canvasCompact": {
+            "bytes": 139,
+            "tokensBytes4": 35,
+            "tokensPieces": 76
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 65,
+            "tokensBytes4": 17,
+            "tokensPieces": 51
+          },
+          "canvasVerbose": {
+            "bytes": 317,
+            "tokensBytes4": 80,
+            "tokensPieces": 152
+          }
+        },
+        {
+          "edit": "insert row",
+          "legacyPatch": {
+            "bytes": 242,
+            "tokensBytes4": 61,
+            "tokensPieces": 106,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 2255,
+            "tokensBytes4": 564,
+            "tokensPieces": 921
+          },
+          "canvasCompact": {
+            "bytes": 268,
+            "tokensBytes4": 67,
+            "tokensPieces": 152
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 194,
+            "tokensBytes4": 49,
+            "tokensPieces": 127
+          },
+          "canvasVerbose": {
+            "bytes": 616,
+            "tokensBytes4": 154,
+            "tokensPieces": 311
+          }
+        },
+        {
+          "edit": "move row",
+          "legacyPatch": {
+            "bytes": 449,
+            "tokensBytes4": 113,
+            "tokensPieces": 196,
+            "calls": 2
+          },
+          "legacyFullRewrite": {
+            "bytes": 2255,
+            "tokensBytes4": 564,
+            "tokensPieces": 921
+          },
+          "canvasCompact": {
+            "bytes": 144,
+            "tokensBytes4": 36,
+            "tokensPieces": 77
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 70,
+            "tokensBytes4": 18,
+            "tokensPieces": 52
+          },
+          "canvasVerbose": {
+            "bytes": 316,
+            "tokensBytes4": 79,
+            "tokensPieces": 145
+          }
+        },
+        {
+          "edit": "remove row",
+          "legacyPatch": {
+            "bytes": 163,
+            "tokensBytes4": 41,
+            "tokensPieces": 74,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 2165,
+            "tokensBytes4": 542,
+            "tokensPieces": 883
+          },
+          "canvasCompact": {
+            "bytes": 116,
+            "tokensBytes4": 29,
+            "tokensPieces": 60
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 42,
+            "tokensBytes4": 11,
+            "tokensPieces": 35
+          },
+          "canvasVerbose": {
+            "bytes": 283,
+            "tokensBytes4": 71,
+            "tokensPieces": 127
+          }
+        },
+        {
+          "edit": "change authored field default",
+          "legacyPatch": {
+            "bytes": 311,
+            "tokensBytes4": 78,
+            "tokensPieces": 131,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 2179,
+            "tokensBytes4": 545,
+            "tokensPieces": 888
+          },
+          "canvasCompact": {
+            "bytes": 170,
+            "tokensBytes4": 43,
+            "tokensPieces": 79
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 96,
+            "tokensBytes4": 24,
+            "tokensPieces": 54
+          },
+          "canvasVerbose": {
+            "bytes": 349,
+            "tokensBytes4": 88,
+            "tokensPieces": 159
+          }
+        }
+      ],
+      "totals": {
+        "legacyPatch": {
+          "bytes": 2304,
+          "tokensBytes4": 580,
+          "tokensPieces": 982
+        },
+        "legacyFullRewrite": {
+          "bytes": 21781,
+          "tokensBytes4": 5447,
+          "tokensPieces": 8904
+        },
+        "canvasCompact": {
+          "bytes": 1590,
+          "tokensBytes4": 400,
+          "tokensPieces": 813
+        },
+        "canvasCompactRecordOnly": {
+          "bytes": 850,
+          "tokensBytes4": 217,
+          "tokensPieces": 563
+        },
+        "canvasVerbose": {
+          "bytes": 3524,
+          "tokensBytes4": 885,
+          "tokensPieces": 1634
+        }
+      },
+      "canvasCompactBatchedOneCall": {
+        "bytes": 933,
+        "tokensBytes4": 234,
+        "tokensPieces": 588
+      },
+      "reductionVsLegacyPatch": {
+        "perCallCompact": {
+          "bytes": 31,
+          "tokensPieces": 17.2
+        },
+        "batchedCompact": {
+          "bytes": 59.5,
+          "tokensPieces": 40.1
+        },
+        "verbose": {
+          "bytes": -53,
+          "tokensPieces": -66.4
+        }
+      },
+      "reductionVsFullRewriteReferenceOnly": {
+        "bytes": 92.7,
+        "tokensPieces": 90.9
+      },
+      "editsWhereCanvasCostsMoreThanLegacyPatch": [
+        "change one table cell",
+        "insert row"
+      ],
+      "equalOutput": {
+        "canvasFinalTreeEqualsDirectReduce": true,
+        "legacyPatchesReproduceTargetHtml": true,
+        "committedRecords": 11,
+        "note": "Offline: both methods end at the same semantic document. Preserving a dirty local value across the default-change edit is a renderer capability verified in the browser tests; a legacy reload does not preserve it. No rendered-quality comparison was run."
+      },
+      "inProcessCommitMs": {
+        "samples": 11,
+        "p50": 5.18,
+        "p95": 24.02,
+        "note": "validate + commit through an in-memory host; no native storage, no render, not the 100 ms visible-update target"
+      }
+    },
+    {
+      "workload": "project-web-dashboard",
+      "description": "Navigation, 3 metric cards, search, filter, 4-row table and an action button, reusing the discovered project accent token.",
+      "creation": {
+        "legacyHtmlOnlyCreate": {
+          "bytes": 1638,
+          "tokensBytes4": 410,
+          "tokensPieces": 678
+        },
+        "canvasOnePassCompact": {
+          "bytes": 2238,
+          "tokensBytes4": 560,
+          "tokensPieces": 1268
+        },
+        "canvasOnePassVerbose": {
+          "bytes": 4599,
+          "tokensBytes4": 1150,
+          "tokensPieces": 2398
+        },
+        "canvasStagesRecord": {
+          "bytes": 2237,
+          "tokensBytes4": 560,
+          "tokensPieces": 1264,
+          "records": 25,
+          "sameTreeAsOnePass": true
+        },
+        "canvasThreeStageHandWritten": {
+          "bytes": 4242,
+          "tokensBytes4": 1061,
+          "tokensPieces": 2513,
+          "records": 25,
+          "perStage": {
+            "skeleton": 14,
+            "content": 10,
+            "polish": 1
+          },
+          "sameTreeAsOnePass": true
+        }
+      },
+      "edits": [
+        {
+          "edit": "section width and spacing",
+          "legacyPatch": {
+            "bytes": 212,
+            "tokensBytes4": 53,
+            "tokensPieces": 100,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1639,
+            "tokensBytes4": 410,
+            "tokensPieces": 678
+          },
+          "canvasCompact": {
+            "bytes": 148,
+            "tokensBytes4": 37,
+            "tokensPieces": 77
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 74,
+            "tokensBytes4": 19,
+            "tokensPieces": 52
+          },
+          "canvasVerbose": {
+            "bytes": 326,
+            "tokensBytes4": 82,
+            "tokensPieces": 154
+          }
+        },
+        {
+          "edit": "replace title",
+          "legacyPatch": {
+            "bytes": 145,
+            "tokensBytes4": 37,
+            "tokensPieces": 57,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1643,
+            "tokensBytes4": 411,
+            "tokensPieces": 679
+          },
+          "canvasCompact": {
+            "bytes": 158,
+            "tokensBytes4": 40,
+            "tokensPieces": 76
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 84,
+            "tokensBytes4": 21,
+            "tokensPieces": 51
+          },
+          "canvasVerbose": {
+            "bytes": 336,
+            "tokensBytes4": 84,
+            "tokensPieces": 144
+          }
+        },
+        {
+          "edit": "edit button label",
+          "legacyPatch": {
+            "bytes": 196,
+            "tokensBytes4": 49,
+            "tokensPieces": 78,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1646,
+            "tokensBytes4": 412,
+            "tokensPieces": 679
+          },
+          "canvasCompact": {
+            "bytes": 150,
+            "tokensBytes4": 38,
+            "tokensPieces": 74
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 76,
+            "tokensBytes4": 19,
+            "tokensPieces": 49
+          },
+          "canvasVerbose": {
+            "bytes": 328,
+            "tokensBytes4": 82,
+            "tokensPieces": 144
+          }
+        },
+        {
+          "edit": "change button role",
+          "legacyPatch": {
+            "bytes": 187,
+            "tokensBytes4": 47,
+            "tokensPieces": 75,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1634,
+            "tokensBytes4": 409,
+            "tokensPieces": 676
+          },
+          "canvasCompact": {
+            "bytes": 143,
+            "tokensBytes4": 36,
+            "tokensPieces": 73
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 69,
+            "tokensBytes4": 18,
+            "tokensPieces": 48
+          },
+          "canvasVerbose": {
+            "bytes": 321,
+            "tokensBytes4": 81,
+            "tokensPieces": 143
+          }
+        },
+        {
+          "edit": "toggle disabled state",
+          "legacyPatch": {
+            "bytes": 148,
+            "tokensBytes4": 37,
+            "tokensPieces": 61,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1643,
+            "tokensBytes4": 411,
+            "tokensPieces": 677
+          },
+          "canvasCompact": {
+            "bytes": 146,
+            "tokensBytes4": 37,
+            "tokensPieces": 71
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 72,
+            "tokensBytes4": 18,
+            "tokensPieces": 46
+          },
+          "canvasVerbose": {
+            "bytes": 324,
+            "tokensBytes4": 81,
+            "tokensPieces": 142
+          }
+        },
+        {
+          "edit": "change one table cell",
+          "legacyPatch": {
+            "bytes": 119,
+            "tokensBytes4": 30,
+            "tokensPieces": 56,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1643,
+            "tokensBytes4": 411,
+            "tokensPieces": 677
+          },
+          "canvasCompact": {
+            "bytes": 142,
+            "tokensBytes4": 36,
+            "tokensPieces": 76
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 68,
+            "tokensBytes4": 17,
+            "tokensPieces": 51
+          },
+          "canvasVerbose": {
+            "bytes": 320,
+            "tokensBytes4": 80,
+            "tokensPieces": 148
+          }
+        },
+        {
+          "edit": "insert row",
+          "legacyPatch": {
+            "bytes": 240,
+            "tokensBytes4": 60,
+            "tokensPieces": 108,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1730,
+            "tokensBytes4": 433,
+            "tokensPieces": 717
+          },
+          "canvasCompact": {
+            "bytes": 272,
+            "tokensBytes4": 68,
+            "tokensPieces": 154
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 198,
+            "tokensBytes4": 50,
+            "tokensPieces": 129
+          },
+          "canvasVerbose": {
+            "bytes": 620,
+            "tokensBytes4": 155,
+            "tokensPieces": 311
+          }
+        },
+        {
+          "edit": "move row",
+          "legacyPatch": {
+            "bytes": 439,
+            "tokensBytes4": 110,
+            "tokensPieces": 200,
+            "calls": 2
+          },
+          "legacyFullRewrite": {
+            "bytes": 1730,
+            "tokensBytes4": 433,
+            "tokensPieces": 717
+          },
+          "canvasCompact": {
+            "bytes": 144,
+            "tokensBytes4": 36,
+            "tokensPieces": 77
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 70,
+            "tokensBytes4": 18,
+            "tokensPieces": 52
+          },
+          "canvasVerbose": {
+            "bytes": 316,
+            "tokensBytes4": 79,
+            "tokensPieces": 147
+          }
+        },
+        {
+          "edit": "remove row",
+          "legacyPatch": {
+            "bytes": 160,
+            "tokensBytes4": 40,
+            "tokensPieces": 76,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1643,
+            "tokensBytes4": 411,
+            "tokensPieces": 677
+          },
+          "canvasCompact": {
+            "bytes": 116,
+            "tokensBytes4": 29,
+            "tokensPieces": 60
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 42,
+            "tokensBytes4": 11,
+            "tokensPieces": 35
+          },
+          "canvasVerbose": {
+            "bytes": 283,
+            "tokensBytes4": 71,
+            "tokensPieces": 126
+          }
+        },
+        {
+          "edit": "change authored field default",
+          "legacyPatch": {
+            "bytes": 281,
+            "tokensBytes4": 71,
+            "tokensPieces": 119,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1647,
+            "tokensBytes4": 412,
+            "tokensPieces": 680
+          },
+          "canvasCompact": {
+            "bytes": 153,
+            "tokensBytes4": 39,
+            "tokensPieces": 75
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 79,
+            "tokensBytes4": 20,
+            "tokensPieces": 50
+          },
+          "canvasVerbose": {
+            "bytes": 332,
+            "tokensBytes4": 83,
+            "tokensPieces": 151
+          }
+        }
+      ],
+      "totals": {
+        "legacyPatch": {
+          "bytes": 2127,
+          "tokensBytes4": 534,
+          "tokensPieces": 930
+        },
+        "legacyFullRewrite": {
+          "bytes": 16598,
+          "tokensBytes4": 4153,
+          "tokensPieces": 6857
+        },
+        "canvasCompact": {
+          "bytes": 1572,
+          "tokensBytes4": 396,
+          "tokensPieces": 813
+        },
+        "canvasCompactRecordOnly": {
+          "bytes": 832,
+          "tokensBytes4": 211,
+          "tokensPieces": 563
+        },
+        "canvasVerbose": {
+          "bytes": 3506,
+          "tokensBytes4": 878,
+          "tokensPieces": 1610
+        }
+      },
+      "canvasCompactBatchedOneCall": {
+        "bytes": 915,
+        "tokensBytes4": 229,
+        "tokensPieces": 588
+      },
+      "reductionVsLegacyPatch": {
+        "perCallCompact": {
+          "bytes": 26.1,
+          "tokensPieces": 12.6
+        },
+        "batchedCompact": {
+          "bytes": 57,
+          "tokensPieces": 36.8
+        },
+        "verbose": {
+          "bytes": -64.8,
+          "tokensPieces": -73.1
+        }
+      },
+      "reductionVsFullRewriteReferenceOnly": {
+        "bytes": 90.5,
+        "tokensPieces": 88.1
+      },
+      "editsWhereCanvasCostsMoreThanLegacyPatch": [
+        "replace title",
+        "change one table cell",
+        "insert row"
+      ],
+      "equalOutput": {
+        "canvasFinalTreeEqualsDirectReduce": true,
+        "legacyPatchesReproduceTargetHtml": true,
+        "committedRecords": 11,
+        "note": "Offline: both methods end at the same semantic document. Preserving a dirty local value across the default-change edit is a renderer capability verified in the browser tests; a legacy reload does not preserve it. No rendered-quality comparison was run."
+      },
+      "inProcessCommitMs": {
+        "samples": 11,
+        "p50": 4.77,
+        "p95": 18.61,
+        "note": "validate + commit through an in-memory host; no native storage, no render, not the 100 ms visible-update target"
+      }
+    },
+    {
+      "workload": "mobile-settings",
+      "description": "Navigation title, two grouped sections, text field, switch, segmented control, progress and action button at a 390-point viewport (HTML representation, not native execution).",
+      "creation": {
+        "legacyHtmlOnlyCreate": {
+          "bytes": 1246,
+          "tokensBytes4": 312,
+          "tokensPieces": 563
+        },
+        "canvasOnePassCompact": {
+          "bytes": 1548,
+          "tokensBytes4": 387,
+          "tokensPieces": 887
+        },
+        "canvasOnePassVerbose": {
+          "bytes": 3312,
+          "tokensBytes4": 828,
+          "tokensPieces": 1720
+        },
+        "canvasStagesRecord": {
+          "bytes": 1547,
+          "tokensBytes4": 387,
+          "tokensPieces": 883,
+          "records": 20,
+          "sameTreeAsOnePass": true
+        },
+        "canvasThreeStageHandWritten": {
+          "bytes": 2845,
+          "tokensBytes4": 712,
+          "tokensPieces": 1680,
+          "records": 20,
+          "perStage": {
+            "skeleton": 10,
+            "content": 9,
+            "polish": 1
+          },
+          "sameTreeAsOnePass": true
+        }
+      },
+      "edits": [
+        {
+          "edit": "section width and spacing",
+          "legacyPatch": {
+            "bytes": 256,
+            "tokensBytes4": 64,
+            "tokensPieces": 119,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1259,
+            "tokensBytes4": 315,
+            "tokensPieces": 568
+          },
+          "canvasCompact": {
+            "bytes": 152,
+            "tokensBytes4": 38,
+            "tokensPieces": 77
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 78,
+            "tokensBytes4": 20,
+            "tokensPieces": 52
+          },
+          "canvasVerbose": {
+            "bytes": 330,
+            "tokensBytes4": 83,
+            "tokensPieces": 160
+          }
+        },
+        {
+          "edit": "replace title",
+          "legacyPatch": {
+            "bytes": 158,
+            "tokensBytes4": 40,
+            "tokensPieces": 70,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1262,
+            "tokensBytes4": 316,
+            "tokensPieces": 568
+          },
+          "canvasCompact": {
+            "bytes": 154,
+            "tokensBytes4": 39,
+            "tokensPieces": 75
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 80,
+            "tokensBytes4": 20,
+            "tokensPieces": 50
+          },
+          "canvasVerbose": {
+            "bytes": 332,
+            "tokensBytes4": 83,
+            "tokensPieces": 151
+          }
+        },
+        {
+          "edit": "edit button label",
+          "legacyPatch": {
+            "bytes": 185,
+            "tokensBytes4": 47,
+            "tokensPieces": 77,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1270,
+            "tokensBytes4": 318,
+            "tokensPieces": 569
+          },
+          "canvasCompact": {
+            "bytes": 153,
+            "tokensBytes4": 39,
+            "tokensPieces": 74
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 79,
+            "tokensBytes4": 20,
+            "tokensPieces": 49
+          },
+          "canvasVerbose": {
+            "bytes": 331,
+            "tokensBytes4": 83,
+            "tokensPieces": 154
+          }
+        },
+        {
+          "edit": "change button role",
+          "legacyPatch": {
+            "bytes": 192,
+            "tokensBytes4": 48,
+            "tokensPieces": 78,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1269,
+            "tokensBytes4": 318,
+            "tokensPieces": 569
+          },
+          "canvasCompact": {
+            "bytes": 150,
+            "tokensBytes4": 38,
+            "tokensPieces": 73
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 76,
+            "tokensBytes4": 19,
+            "tokensPieces": 48
+          },
+          "canvasVerbose": {
+            "bytes": 328,
+            "tokensBytes4": 82,
+            "tokensPieces": 146
+          }
+        },
+        {
+          "edit": "toggle disabled state",
+          "legacyPatch": {
+            "bytes": 214,
+            "tokensBytes4": 54,
+            "tokensPieces": 89,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1278,
+            "tokensBytes4": 320,
+            "tokensPieces": 570
+          },
+          "canvasCompact": {
+            "bytes": 148,
+            "tokensBytes4": 37,
+            "tokensPieces": 71
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 74,
+            "tokensBytes4": 19,
+            "tokensPieces": 46
+          },
+          "canvasVerbose": {
+            "bytes": 326,
+            "tokensBytes4": 82,
+            "tokensPieces": 147
+          }
+        },
+        {
+          "edit": "change one list cell",
+          "legacyPatch": {
+            "bytes": 168,
+            "tokensBytes4": 42,
+            "tokensPieces": 73,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1283,
+            "tokensBytes4": 321,
+            "tokensPieces": 573
+          },
+          "canvasCompact": {
+            "bytes": 152,
+            "tokensBytes4": 38,
+            "tokensPieces": 79
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 78,
+            "tokensBytes4": 20,
+            "tokensPieces": 54
+          },
+          "canvasVerbose": {
+            "bytes": 330,
+            "tokensBytes4": 83,
+            "tokensPieces": 152
+          }
+        },
+        {
+          "edit": "insert row",
+          "legacyPatch": {
+            "bytes": 264,
+            "tokensBytes4": 66,
+            "tokensPieces": 119,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1366,
+            "tokensBytes4": 342,
+            "tokensPieces": 610
+          },
+          "canvasCompact": {
+            "bytes": 209,
+            "tokensBytes4": 53,
+            "tokensPieces": 117
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 135,
+            "tokensBytes4": 34,
+            "tokensPieces": 92
+          },
+          "canvasVerbose": {
+            "bytes": 488,
+            "tokensBytes4": 122,
+            "tokensPieces": 247
+          }
+        },
+        {
+          "edit": "move row",
+          "legacyPatch": {
+            "bytes": 417,
+            "tokensBytes4": 105,
+            "tokensPieces": 198,
+            "calls": 2
+          },
+          "legacyFullRewrite": {
+            "bytes": 1366,
+            "tokensBytes4": 342,
+            "tokensPieces": 610
+          },
+          "canvasCompact": {
+            "bytes": 143,
+            "tokensBytes4": 36,
+            "tokensPieces": 77
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 69,
+            "tokensBytes4": 18,
+            "tokensPieces": 52
+          },
+          "canvasVerbose": {
+            "bytes": 315,
+            "tokensBytes4": 79,
+            "tokensPieces": 146
+          }
+        },
+        {
+          "edit": "remove row",
+          "legacyPatch": {
+            "bytes": 157,
+            "tokensBytes4": 40,
+            "tokensPieces": 73,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1282,
+            "tokensBytes4": 321,
+            "tokensPieces": 573
+          },
+          "canvasCompact": {
+            "bytes": 116,
+            "tokensBytes4": 29,
+            "tokensPieces": 60
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 42,
+            "tokensBytes4": 11,
+            "tokensPieces": 35
+          },
+          "canvasVerbose": {
+            "bytes": 283,
+            "tokensBytes4": 71,
+            "tokensPieces": 130
+          }
+        },
+        {
+          "edit": "change authored field default",
+          "legacyPatch": {
+            "bytes": 269,
+            "tokensBytes4": 68,
+            "tokensPieces": 118,
+            "calls": 1
+          },
+          "legacyFullRewrite": {
+            "bytes": 1294,
+            "tokensBytes4": 324,
+            "tokensPieces": 575
+          },
+          "canvasCompact": {
+            "bytes": 159,
+            "tokensBytes4": 40,
+            "tokensPieces": 74
+          },
+          "canvasCompactRecordOnly": {
+            "bytes": 85,
+            "tokensBytes4": 22,
+            "tokensPieces": 49
+          },
+          "canvasVerbose": {
+            "bytes": 338,
+            "tokensBytes4": 85,
+            "tokensPieces": 148
+          }
+        }
+      ],
+      "totals": {
+        "legacyPatch": {
+          "bytes": 2280,
+          "tokensBytes4": 574,
+          "tokensPieces": 1014
+        },
+        "legacyFullRewrite": {
+          "bytes": 12929,
+          "tokensBytes4": 3237,
+          "tokensPieces": 5785
+        },
+        "canvasCompact": {
+          "bytes": 1536,
+          "tokensBytes4": 387,
+          "tokensPieces": 777
+        },
+        "canvasCompactRecordOnly": {
+          "bytes": 796,
+          "tokensBytes4": 203,
+          "tokensPieces": 527
+        },
+        "canvasVerbose": {
+          "bytes": 3401,
+          "tokensBytes4": 853,
+          "tokensPieces": 1581
+        }
+      },
+      "canvasCompactBatchedOneCall": {
+        "bytes": 879,
+        "tokensBytes4": 220,
+        "tokensPieces": 552
+      },
+      "reductionVsLegacyPatch": {
+        "perCallCompact": {
+          "bytes": 32.6,
+          "tokensPieces": 23.4
+        },
+        "batchedCompact": {
+          "bytes": 61.4,
+          "tokensPieces": 45.6
+        },
+        "verbose": {
+          "bytes": -49.2,
+          "tokensPieces": -55.9
+        }
+      },
+      "reductionVsFullRewriteReferenceOnly": {
+        "bytes": 88.1,
+        "tokensPieces": 86.6
+      },
+      "editsWhereCanvasCostsMoreThanLegacyPatch": [],
+      "equalOutput": {
+        "canvasFinalTreeEqualsDirectReduce": true,
+        "legacyPatchesReproduceTargetHtml": true,
+        "committedRecords": 11,
+        "note": "Offline: both methods end at the same semantic document. Preserving a dirty local value across the default-change edit is a renderer capability verified in the browser tests; a legacy reload does not preserve it. No rendered-quality comparison was run."
+      },
+      "inProcessCommitMs": {
+        "samples": 11,
+        "p50": 4.4,
+        "p95": 18.39,
+        "note": "validate + commit through an in-memory host; no native storage, no render, not the 100 ms visible-update target"
+      }
+    }
+  ]
+}

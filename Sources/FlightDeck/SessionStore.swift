@@ -2360,6 +2360,9 @@ final class SessionStore: ObservableObject {
     /// Cloud machines, which a closing tab takes with it. Set once the app has built them.
     var infraHooks: InfraSessionHooks?
 
+    /// Injected before restore; nil in ordinary unit stores and reset launches.
+    var canvasSkills: CanvasSkillLifecycle?
+
     /// Claude tabs whose agent was already running in its daemon when this run restored them
     /// (`restore`'s `isLive`). Only these can hold a plugin older than this bundle's, since a
     /// tab this run launches loads the current one itself. See `armPluginReload`.
@@ -3489,6 +3492,7 @@ final class SessionStore: ObservableObject {
         daemon: SessionDaemon = SessionDaemon(),
         intakesRoot: URL? = nil,
         delegationHooks: DelegationSessionHooks? = nil,
+        canvasSkills: CanvasSkillLifecycle? = nil,
         flywheelTools: FlywheelToolPaths = .system,
         swarmsRoot: URL? = nil,
         controlSocket: URL? = nil,
@@ -3541,6 +3545,7 @@ final class SessionStore: ObservableObject {
         // Before `restore()` too: it launches every restored tab, and a tab launched without
         // its shim directory on `PATH` never routes a command for the life of its shell.
         self.delegationHooks = delegationHooks
+        self.canvasSkills = canvasSkills
         self.statusIsAlive = statusIsAlive
         // Before the sweep below, which reports through it.
         if let reapReporter { self.reapReporter = reapReporter }
@@ -4386,7 +4391,13 @@ final class SessionStore: ObservableObject {
     /// waits for it, which is a visible hitch where the UI lives. Everything after it is
     /// main-actor work by construction: the transport and the client both are.
     private func startCodex(account: UUID?) async throws {
-        if let handshake = codexHandshake[account] { return try await handshake.value }
+        if let handshake = codexHandshake[account] {
+            try await handshake.value
+            if let stack = codexStacks[account] {
+                await canvasSkills?.prepare(skillsRoot: CodexDelegateSkill.resolvedHome(stack.transport.home).appendingPathComponent("skills"))
+            }
+            return
+        }
         let stack = makeCodexStackIfNeeded(account: account)
         let task = Task { @MainActor in
             // Bounded, and that matters more here than anywhere else in this method: this
@@ -4409,6 +4420,7 @@ final class SessionStore: ObservableObject {
             // a file written into their codex home. It also runs before any of this account's
             // tabs spawns its TUI, so even the first tab starts with the skill on disk. It is
             // off-main and bounded; see `installBundledOffMainActor`.
+            await canvasSkills?.prepare(skillsRoot: CodexDelegateSkill.resolvedHome(stack.transport.home).appendingPathComponent("skills"))
             await CodexBundledSkill.installOffMainActor(
                 skills: [.delegate, .visualProvider], codexHome: stack.transport.home)
             if CodexVersionProbe.isAtLeast(version, minimum: "0.163.0") {
@@ -4420,6 +4432,9 @@ final class SessionStore: ObservableObject {
                 try stack.transport.start()
             }
             try await CodexProcessTransport.verifyHandshake(stack.rpc)
+            // The account daemon may already have loaded threads from before this app run.
+            // Refresh only after initialize, on that same daemon, without starting a turn.
+            if canvasSkills != nil { await refreshCanvasSkills(account: account, stack: stack) }
             if stack.transport.sharedSocketPath != nil {
                 // Restore attached tabs only after initialize: an earlier request is dropped
                 // by the unopened transport and would leave its sidebar status idle forever.
@@ -4444,6 +4459,60 @@ final class SessionStore: ObservableObject {
             // land after a later creation has already replaced it.
             stopCodex(account: account, expected: stack)
             throw error
+        }
+    }
+
+    func canvasCodexHome(for session: Session) -> URL {
+        home(ofAccount: instance(for: session).account, agent: .codex)
+    }
+
+    /// Called after materialization/reconciliation, including startup with adopted tabs.
+    /// Never builds a stack just to refresh it: only the account's existing connection is used.
+    func canvasSkillsReconciled(skillsRoot: URL, changed: Bool, isCurrent: @escaping () -> Bool) {
+        guard isCurrent() else { return }
+        if CanvasSkill.sameRoot(skillsRoot, ClaudePluginLocation.materializedDirectory.appendingPathComponent("skills")) {
+            if changed {
+                let tabs = Set(repos.flatMap(\.sessions).filter { $0.agent == .claude }.map(\.id))
+                armPluginReload(pluginChanged: true, adopted: tabs.union(pluginReload.stale),
+                                stillStale: pluginReload.stale, save: savePluginReloadStale)
+            }
+            return
+        }
+        for (account, stack) in codexStacks where CanvasSkill.sameRoot(CodexDelegateSkill.resolvedHome(stack.transport.home).appendingPathComponent("skills"), skillsRoot) {
+            Task { @MainActor [weak self, weak stack] in
+                guard let self, let stack, self.codexStacks[account] === stack,
+                      let handshake = self.codexHandshake[account] else { return }
+                // Startup registration can finish while initialize is still in flight. Wait
+                // for that SAME handshake; never send skills/list into an unopened transport.
+                await Self.refreshCanvasSkillsAfterHandshake({ try await handshake.value }, isCurrent: isCurrent) {
+                    guard self.codexStacks[account] === stack else { return }
+                    await self.refreshCanvasSkills(account: account, stack: stack, isCurrent: isCurrent)
+                }
+            }
+        }
+    }
+
+    /// Shared with the in-memory deferred-handshake regression; no process/stack is built here.
+    static func refreshCanvasSkillsAfterHandshake(_ handshake: () async throws -> Void,
+                                                  isCurrent: () -> Bool,
+                                                  refresh: () async -> Void) async {
+        guard isCurrent() else { return }
+        do { try await handshake() } catch { return }
+        // The same stack can survive a disable while initialize is suspended. Its identity
+        // does not authorize a refresh from the superseded enable generation.
+        guard isCurrent() else { return }
+        await refresh()
+    }
+
+    private func refreshCanvasSkills(account: UUID?, stack: CodexStack, isCurrent: () -> Bool = { true }) async {
+        guard isCurrent() else { return }
+        let cwds = repos.flatMap(\.sessions).filter {
+            instance(for: $0) == AgentInstance(agent: .codex, account: account)
+        }.map(\.transcriptDirectory)
+        let refreshed = await CanvasSkillRefresh.codex(rpc: stack.rpc,
+            shared: stack.transport.sharedSocketPath != nil, cwds: cwds, isCurrent: isCurrent)
+        if !refreshed && !cwds.isEmpty && isCurrent() {
+            NSLog("[CanvasSkill] Codex skill refresh unavailable; if missing, open a new tab or restart the terminal when convenient. Existing sessions were retained.")
         }
     }
 

@@ -18,8 +18,9 @@ struct TaskInspector: View {
     var previous: TaskSet?
     /// Review only.
     var editing: TaskEditActions?
-    /// A field (by editor id) took (true) or gave up the keyboard: ⌘↩ is the field's while it has it.
-    var onFieldFocus: (String, Bool) -> Void
+    /// A field (by editor id) took the keyboard, with how to commit its draft now, or gave it up
+    /// (nil): ⌘↩ is the field's while it has it, and Release commits it first.
+    var onFieldFocus: (_ editor: String, _ commit: (() -> Bool)?) -> Void
     var onSelect: (String) -> Void
     /// Review only, and not for a single task: send this task (by id) back with a note to start from.
     var onSendBack: ((_ id: String, _ note: String) -> Void)?
@@ -33,7 +34,7 @@ struct TaskInspector: View {
     static let placeholder = "Select a task to see it here."
 
     init(set: TaskSet, id: String?, diff: TaskSetDiff.Entry? = nil, previous: TaskSet? = nil,
-         editing: TaskEditActions? = nil, onFieldFocus: @escaping (String, Bool) -> Void = { _, _ in },
+         editing: TaskEditActions? = nil, onFieldFocus: @escaping (_ editor: String, _ commit: (() -> Bool)?) -> Void = { _, _ in },
          onSelect: @escaping (String) -> Void, onSendBack: ((_ id: String, _ note: String) -> Void)? = nil) {
         self.set = set; self.id = id; self.diff = diff; self.previous = previous
         self.editing = editing; self.onFieldFocus = onFieldFocus; self.onSelect = onSelect; self.onSendBack = onSendBack
@@ -44,6 +45,9 @@ struct TaskInspector: View {
             let fields = editing == nil || node.isDropped || node.opIndex == nil ? [] : Self.editableFields(node)
             VStack(alignment: .leading, spacing: 10) {
                 header(node)
+                if let editing, let dropped = Self.droppedChange(node, ops: editing.service.reviewOps(editing.intakeID)) {
+                    droppedChange(dropped, editing)
+                }
                 if let editing, let op = node.opIndex { review(node, op: op, editing) }
                 if !fields.isEmpty, let editing, let op = node.opIndex {
                     fieldEditors(node, op: op, fields: fields, editing)
@@ -88,13 +92,14 @@ struct TaskInspector: View {
 
     private func header(_ node: TaskSet.Node) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            FlowBadges(badges: Self.badges(node))
+            FlowBadges(badges: Self.badges(node, in: set, previous: previous))
             Text(node.title).font(.headline).strikethrough(node.isDropped || node.tone == .removed)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
-                Text(node.id).font(.caption.monospaced()).foregroundStyle(.secondary)
-                ForEach(Self.facts(node), id: \.self) { fact in
-                    Text("·").font(.caption).foregroundStyle(.tertiary)
+                let shown = TaskItemStyle.shownID(node)
+                if let shown { Text(shown).font(.caption.monospaced()).foregroundStyle(.secondary) }
+                ForEach(Array(Self.facts(node).enumerated()), id: \.element) { i, fact in
+                    if shown != nil || i > 0 { Text("·").font(.caption).foregroundStyle(.tertiary) }
                     Text(fact).font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -109,6 +114,27 @@ struct TaskInspector: View {
     }
 
     // MARK: - Review
+
+    /// An edit or reopen the review dropped on a task kept ops or edges still draw (`droppedOp`):
+    /// the task stays, so the drop is said here, with its Restore.
+    private func droppedChange(_ dropped: (line: String, op: Int), _ editing: TaskEditActions) -> some View {
+        HStack(spacing: 8) {
+            Text(dropped.line).font(.callout).foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Button("Restore") { editing.restore(dropped.op) }
+                .help("Put this change back in the plan")
+                .accessibilityIdentifier("task-restore-change")
+        }
+        .controlSize(.small)
+    }
+
+    /// "Edit dropped in review" or "Reopen dropped in review", and the op Restore puts back; nil
+    /// when the task has no dropped change of its own. `ops` by stable index (`reviewOps`).
+    static func droppedChange(_ node: TaskSet.Node, ops: [ChangeOp]) -> (line: String, op: Int)? {
+        guard let op = node.droppedOp else { return nil }
+        let word = if case .reopen? = ops[safe: op] { "Reopen" } else { "Edit" }
+        return ("\(word) dropped in review", op)
+    }
 
     /// Drop or Restore, then what the review must decide about this task: its drift, and the
     /// rating an in-progress holder is told with (spec §7.6).
@@ -398,7 +424,8 @@ struct TaskInspector: View {
                 .accessibilityLabel("Add to \(group.rawValue)")
                 .accessibilityIdentifier("task-link-add-\(group)")
                 .popover(isPresented: Binding(get: { picking == group }, set: { if !$0 { picking = nil } }), arrowEdge: .leading) {
-                    TaskLinkPicker(candidates: editing.linkCandidates(in: set).filter { $0.id != node.id && !existing.contains($0.id) }) { other in
+                    TaskLinkPicker(candidates: editing.linkCandidates(in: set).filter { $0.id != node.id && !existing.contains($0.id) },
+                                   shownID: { Self.shownID(of: $0, in: set, previous: nil) }) { other in
                         picking = nil
                         let e = Self.edge(group, this: node.id, other: other)
                         linkErrors[group] = editing.addEdge(from: e.from, to: e.to, kind: e.kind)?.message
@@ -412,8 +439,9 @@ struct TaskInspector: View {
     }
 
     private func linkButton(_ target: String, title: String, tint: Color? = nil, struck: Bool = false) -> some View {
-        Button { onSelect(target) } label: {
-            (Text(title).font(.callout) + Text("  " + target).font(.caption.monospaced()).foregroundColor(.secondary))
+        let shown = Self.shownID(of: target, in: set, previous: previous)
+        return Button { onSelect(target) } label: {
+            (Text(title).font(.callout) + Text(shown.map { "  " + $0 } ?? "").font(.caption.monospaced()).foregroundColor(.secondary))
                 .strikethrough(struck)
                 .foregroundStyle(tint ?? .primary)
                 .multilineTextAlignment(.leading)
@@ -470,6 +498,13 @@ struct TaskInspector: View {
         set.node(target)?.title ?? previous?.node(target)?.title ?? target
     }
 
+    /// A linked task's id as a person sees it (`TaskItemStyle.shownID`), from the plan or the
+    /// earlier set; nil for a task not yet created.
+    static func shownID(of target: String, in set: TaskSet, previous: TaskSet?) -> String? {
+        if let node = set.node(target) ?? previous?.node(target) { return TaskItemStyle.shownID(node) }
+        return target.hasPrefix("new:") ? nil : target
+    }
+
     /// A link selects its task only while the task is in the plan; a removed link's target isn't.
     static func isLinkEnabled(_ target: String, in set: TaskSet) -> Bool { set.node(target) != nil }
 
@@ -498,9 +533,11 @@ struct TaskInspector: View {
     // MARK: - Words
 
     /// Origin first, then what the task is marked with: the round's change, a Revise round, a
-    /// review drop, drift, and its status.
-    static func badges(_ node: TaskSet.Node) -> [(text: String, color: Color)] {
-        var out: [(text: String, color: Color)] = [(origin(node.origin), .secondary)]
+    /// review drop, drift, and its status. A follow-up names its task by title, from `set` (or
+    /// `previous`, the set a diff was taken against).
+    static func badges(_ node: TaskSet.Node, in set: TaskSet, previous: TaskSet? = nil) -> [(text: String, color: Color)] {
+        let named = origin(node.origin) { title(of: $0, in: set, previous: previous) }
+        var out: [(text: String, color: Color)] = [(named, .secondary)]
         switch node.tone {
         case .none: break
         case .added: out.append(("Added", TaskChangeTone.added))
@@ -518,10 +555,11 @@ struct TaskInspector: View {
         return out
     }
 
-    static func origin(_ origin: TaskSet.Origin) -> String {
+    /// `title` names a task by id: a follow-up's reads "Follow-up on Font menu", never an id.
+    static func origin(_ origin: TaskSet.Origin, title: (String) -> String) -> String {
         switch origin {
         case .new: "New"
-        case .followUp(let of): "Follow-up on \(of)"
+        case .followUp(let of): "Follow-up on \(title(of))"
         case .edit: "Edit"
         case .reopen: "Reopen"
         case .existing: "Existing"
@@ -664,7 +702,8 @@ private struct TaskFieldEditor: View {
     let edited: Bool
     let commit: (String?) -> ReviewEditError?
     let revert: () -> Void
-    let onFocus: (Bool) -> Void
+    /// Took the keyboard, with how to commit now (`save`), or gave it up (nil).
+    let onFocus: ((() -> Bool)?) -> Void
 
     @State private var draft: TaskFieldDraft
     @State private var error: String?
@@ -672,7 +711,7 @@ private struct TaskFieldEditor: View {
     @FocusState private var focused: Bool
 
     init(field: TaskSet.Field, value: String?, optional: Bool, edited: Bool, commit: @escaping (String?) -> ReviewEditError?,
-         revert: @escaping () -> Void, onFocus: @escaping (Bool) -> Void) {
+         revert: @escaping () -> Void, onFocus: @escaping ((() -> Bool)?) -> Void) {
         self.field = field; self.value = value; self.optional = optional; self.edited = edited
         self.commit = commit; self.revert = revert; self.onFocus = onFocus
         _draft = State(initialValue: TaskFieldDraft(value))
@@ -720,11 +759,11 @@ private struct TaskFieldEditor: View {
         }
         .onChange(of: value) { _, new in draft.valueChanged(to: new, focused: focused) }
         .onChange(of: focused) { _, now in
-            onFocus(now)
+            onFocus(now ? { save() } : nil)
             if !now { save() }
         }
         .onDisappear {
-            if focused { onFocus(false) }
+            if focused { onFocus(nil) }
             save()
         }
         .background {
@@ -779,21 +818,26 @@ private struct TaskFieldEditor: View {
                 .textFieldStyle(.roundedBorder)
                 .font(.callout)
                 .focused($focused)
-                .onSubmit(save)
+                .onSubmit { save() }
                 .accessibilityIdentifier("task-field-\(field.rawValue)")
         }
     }
 
-    private func save() {
-        guard draft.isPending else { return }
+    /// True when nothing is left uncommitted; false when the commit was refused (`error` says why).
+    @discardableResult
+    private func save() -> Bool {
+        guard draft.isPending else { return true }
         error = commit(draft.text)?.message
         if error == nil { draft.committed() }
+        return error == nil
     }
 }
 
 /// A link group's "+": the plan's tasks and the graph's, searched by title or id. Return picks the first.
 private struct TaskLinkPicker: View {
     let candidates: [(id: String, title: String)]
+    /// The id a person sees for a candidate; nil for a task not yet created.
+    let shownID: (String) -> String?
     let onPick: (String) -> Void
 
     @State private var query = ""
@@ -817,7 +861,9 @@ private struct TaskLinkPicker: View {
                                 HStack(spacing: 8) {
                                     Text(candidate.title).font(.callout).lineLimit(1)
                                     Spacer(minLength: 8)
-                                    Text(candidate.id).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                                    if let shown = shownID(candidate.id) {
+                                        Text(shown).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                                    }
                                 }
                                 .padding(.vertical, 4)
                                 .padding(.horizontal, 6)

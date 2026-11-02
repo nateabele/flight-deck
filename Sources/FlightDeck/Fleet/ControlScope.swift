@@ -36,10 +36,8 @@ enum ControlCaller: Equatable {
     /// different secret. Treated the same as a caller with no standing at all: scoped levels
     /// fail closed rather than falling back to `.human`'s trust.
     case invalid
-    /// A detached planning runner (IntakeRunner or ThreadRunner) for intake `UUID`, proven by
-    /// `ControlEnvironment.intakeRunner(forToken:)`. Least privilege: neither runner uses the
-    /// socket for intake ops (each writes its own files), so it reaches no command and no request
-    /// at any level (`out_of_scope`). The canvas branch adds its own canvas requests back.
+    /// A detached planning runner (`IntakeRunner` or `ThreadRunner`) of one intake, proven by a stateless token the app derives for that intake and nothing else
+    /// (`ControlEnvironment.intakeRunnerToken`). It has no tab: it reaches only the canvases its intake owns, and it survives an app restart.
     case intakeRunner(UUID)
 }
 
@@ -133,16 +131,12 @@ enum ControlScope {
         }
     }
 
-    /// Exhaustive with no `default`, same reasoning as the command overload. `.openConversation`
-    /// is a request that writes — it opens a tab — so it follows the fleet-wide command rule
-    /// (`.full` or `.human` only), as do the infra requests that write. The delegation requests
-    /// that write follow the own-session rule instead (see their arm). Every other request only
-    /// reads and is always allowed.
-    /// What an intake's runner may ask, listed arm by arm with no `default` so a new request kind
-    /// cannot compile until it is decided here. Nothing on this branch: the canvas branch adds its
-    /// canvas requests (`case .canvas`) as the one reach.
+    /// What an intake's runner may ask, listed arm by arm with no `default` so a new request kind cannot compile until it is decided here:
+    /// only the canvas requests (the app then checks they are of the runner's own intake), reads at any scope and writes unless the user chose
+    /// read-only. Everything else is `out_of_scope`.
     private static func runnerPermits(_ request: FleetRequest, level: ControlScopeLevel) -> Bool {
         switch request {
+        case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
              .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
              .infra, .accountList, .accountSwitch:
@@ -152,11 +146,27 @@ enum ControlScope {
         }
     }
 
+    /// Exhaustive with no `default`, same reasoning as the command overload. `.openConversation`
+    /// is a request that writes — it opens a tab — so it follows the fleet-wide command rule
+    /// (`.full` or `.human` only), as do the infra requests that write. The delegation requests
+    /// that write follow the own-session rule instead (see their arm). Every other request only
+    /// reads and is always allowed.
+
     static func permits(_ request: FleetRequest, level: ControlScopeLevel, caller: ControlCaller) -> Bool {
         // Before the full-scope and read shortcuts: a runner holds no tab's trust, so those
         // shortcuts do not apply to it.
         if case .intakeRunner = caller { return runnerPermits(request, level: level) }
         switch request {
+        case .canvas(let canvas):
+            if caller == .invalid { return false }
+            if canvas.isReadOnly { return true }
+            if level == .full || caller == .human { return true }
+            // A tab's agent, or an intake's runner: each reaches only what it owns (the app checks which), and only when
+            // the user has not narrowed scope to read-only.
+            switch caller {
+            case .session: return level == .ownSession
+            case .human, .invalid, .intakeRunner: return false   // a runner never gets here: `runnerPermits` answered above
+            }
         case .peer(let peer):
             if caller == .invalid { return false }
             if ["list", "receive", "whoami"].contains(peer.operation) { return true }

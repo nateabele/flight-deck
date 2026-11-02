@@ -1,0 +1,1 @@
+{ "name": "orders-dashboard", "private": true, "version": "0.0.0", "description": "Test fixture: a tiny prebuilt web component bundle in bundle/. Nothing here is installed or built.", "dependencies": { "react": "^18.0.0" } }

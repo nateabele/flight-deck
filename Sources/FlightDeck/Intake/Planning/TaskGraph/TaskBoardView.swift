@@ -10,27 +10,41 @@ struct TaskBoardView: View {
 
     var body: some View {
         let dimmed = state.dimmed(set)
-        ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 12) {
-                ForEach(TaskViewState.columns(set, showDropped: state.showDropped), id: \.0) { column, nodes in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(Self.title(column)).font(.headline)
-                            Text("\(nodes.count)").font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 4)
-                        ScrollView {
-                            LazyVStack(spacing: 8) {
-                                ForEach(nodes) { node in card(node, dimmed: dimmed.contains(node.id)) }
+        let columns = TaskViewState.columns(set, showDropped: state.showDropped)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(columns, id: \.0) { column, nodes in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(Self.title(column)).font(.headline)
+                                Text("\(nodes.count)").font(.subheadline).foregroundStyle(.secondary)
                             }
-                            .padding(4)
+                            .padding(.horizontal, 4)
+                            // Its own reader: the outer one cannot find a card a lazy column has not drawn.
+                            ScrollViewReader { columnProxy in
+                                ScrollView {
+                                    LazyVStack(spacing: 8) {
+                                        ForEach(nodes) { node in card(node, dimmed: dimmed.contains(node.id)).id(node.id) }
+                                    }
+                                    .padding(4)
+                                }
+                                .onChange(of: state.focus) { _, id in
+                                    if let id, nodes.contains(where: { $0.id == id }) { columnProxy.scrollTo(id) }
+                                }
+                            }
                         }
+                        .frame(width: Self.columnWidth)
+                        .id(column)
                     }
-                    .frame(width: Self.columnWidth)
                 }
+                .padding(12)
+                .frame(maxHeight: .infinity, alignment: .top)
             }
-            .padding(12)
-            .frame(maxHeight: .infinity, alignment: .top)
+            // Arrow keys and the inspector's links move the focus: its column, then its card, come into view.
+            .onChange(of: state.focus) { _, id in
+                if let id, let column = columns.first(where: { $0.1.contains { $0.id == id } })?.0 { proxy.scrollTo(column) }
+            }
         }
         .accessibilityIdentifier("task-board")
     }
@@ -54,7 +68,7 @@ struct TaskBoardView: View {
             }
             Text(TaskItemStyle.summary(node)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             HStack(spacing: 4) {
-                ForEach(Array(TaskInspector.badges(node).dropLast().enumerated()), id: \.offset) { _, badge in
+                ForEach(Array(TaskInspector.badges(node, in: set).dropLast().enumerated()), id: \.offset) { _, badge in
                     TaskBadge(text: badge.text, color: badge.color)
                 }
             }

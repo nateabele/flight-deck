@@ -1,5 +1,6 @@
 import Combine
 import IntakeKit
+import os
 import SwiftUI
 
 /// What the task views tell the inspector, and the inspector tells them: the tasks on screen and
@@ -41,8 +42,24 @@ final class TaskFocusModel: ObservableObject {
 
     func select(_ ids: Set<String>) { if selection != ids { selection = ids } }
 
-    func fieldFocus(_ editor: String, _ focused: Bool) {
-        if focused { editingFields.insert(editor) } else { editingFields.remove(editor) }
+    /// How each field in `editingFields` commits what it holds, by editor id: a click on Release
+    /// does not take the keyboard, so the field's own focus-loss commit would come too late.
+    private var pendingCommits: [String: () -> Bool] = [:]
+
+    /// `commit` saves the field's draft now and says whether it landed (the field shows why not).
+    func fieldFocus(_ editor: String, _ focused: Bool, commit: (() -> Bool)? = nil) {
+        if focused {
+            editingFields.insert(editor)
+            pendingCommits[editor] = commit
+        } else {
+            editingFields.remove(editor)
+            pendingCommits[editor] = nil
+        }
+    }
+
+    /// Commits every field that has the keyboard, before Release writes; false if any refused.
+    func commitPending() -> Bool {
+        pendingCommits.values.map { $0() }.allSatisfy { $0 }
     }
 
     /// The view showing `set` is gone. Clears only if `set` is still what is shown: SwiftUI does not
@@ -50,7 +67,7 @@ final class TaskFocusModel: ObservableObject {
     /// `show` must not be wiped by the older view going away.
     func clear(ifShowing set: TaskSet) {
         guard tasks == set else { return }
-        tasks = nil; diff = nil; previous = nil; focus = nil; editable = false; editingFields = []; selection = []
+        tasks = nil; diff = nil; previous = nil; focus = nil; editable = false; editingFields = []; pendingCommits = [:]; selection = []
     }
 }
 
@@ -126,10 +143,16 @@ struct TaskViews: View {
         .onChange(of: state.mode) { _, mode in onModeChange(mode) }
         .task(id: LayoutKey(set: set, showRelated: state.showRelated, showDropped: state.showDropped, graph: state.mode == .graph)) {
             guard state.mode == .graph else { return }
-            layout = TaskGraphLayout.make(set, showRelated: state.showRelated, showDropped: state.showDropped)
+            layout = Self.signposter.withIntervalSignpost("TaskGraphLayout.make") {
+                TaskGraphLayout.make(set, showRelated: state.showRelated, showDropped: state.showDropped)
+            }
         }
         .accessibilityIdentifier("task-views")
     }
+
+    /// Instruments' Points of Interest lane: each graph layout, and each frame the canvas draws
+    /// (`TaskGraphCanvas`), against spec §9's budgets (layout < 50 ms, 60 fps at 150 tasks).
+    static let signposter = OSSignposter(subsystem: "dev.flightdeck.FlightDeck", category: .pointsOfInterest)
 
     /// What the layout is drawn from; it moves with the set and the two filters.
     private struct LayoutKey: Equatable {

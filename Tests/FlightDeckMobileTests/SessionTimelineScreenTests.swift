@@ -131,12 +131,9 @@ final class SessionTimelineScreenTests: XCTestCase {
 
     // MARK: What the session is doing
 
-    /// **`subagentCount` is 0 for codex at all times and 0 there means unknown**, which is
-    /// why this goes through `subagentSummary` and why the second half of this test is not
-    /// redundant: an implementation that read the count directly would say "0 subagents" for
-    /// every codex session on the fleet, and one that special-cased only zero would start
-    /// claiming counts the moment a future Mac put a number there for another reason.
-    func testACodexSessionNeverClaimsANumberOfSubagents() {
+    /// Codex now supplies live counts (6711df05). Keep zero silent, but do not suppress a
+    /// positive runtime count: the timeline and fleet list must describe the same session.
+    func testACodexSessionShowsOnlyPositiveRuntimeSubagentCounts() {
         XCTAssertEqual(
             SessionTimelineScreen.activityFooter(
                 for: session(agent: "codex", activity: "busy", subagentCount: 0)
@@ -147,8 +144,22 @@ final class SessionTimelineScreenTests: XCTestCase {
             SessionTimelineScreen.activityFooter(
                 for: session(agent: "codex", activity: "busy", subagentCount: 3)
             ),
-            .working("Working"),
-            "nothing emits a sub-agent count for codex, so a count there is not ground truth"
+            .working("Working — 3 subagents")
+        )
+        XCTAssertEqual(
+            SessionTimelineScreen.activityFooter(
+                for: session(agent: "codex", activity: "busy", subagentCount: 1)
+            ),
+            .working("Working — 1 subagent")
+        )
+    }
+
+    func testAnUnknownAgentDoesNotClaimASubagentCount() {
+        XCTAssertEqual(
+            SessionTimelineScreen.activityFooter(
+                for: session(agent: "future-agent", activity: "busy", subagentCount: 3)
+            ),
+            .working("Working")
         )
     }
 

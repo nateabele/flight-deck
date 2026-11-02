@@ -265,4 +265,43 @@ final class ReviewAmendmentsTests: XCTestCase {
         XCTAssertEqual(back.reviewPatch, ChangeSetPatch(remove: [2, 4]))
         XCTAssertEqual(back.droppedOps, [2, 4])
     }
+
+    func testLegacyDroppedOpsMigrateWithTheirCascade() throws {
+        var i = Intake(projectPath: "/p", intent: "x")
+        i.changeSet = base
+        var json = try JSONSerialization.jsonObject(with: IntakeJSON.encoder.encode(i)) as! [String: Any]
+        json["droppedOps"] = [2]
+        let back = try IntakeJSON.decoder.decode(Intake.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(back.reviewPatch?.remove, [2, 4])
+        XCTAssertEqual(back.reviewDrops[2], ReviewDrop(removedBase: [2, 4]))
+        var r = ReviewAmendments(base: base, patch: back.reviewPatch, drops: back.reviewDrops)
+        r.restore(2)
+        XCTAssertEqual(r.amended, base)
+    }
+
+    func testRestoreHandsBackATaskWithoutARecordWithTheTaskItself() {
+        // Task apply (1) dropped without a record, as a legacy drop left it; edge 3 names it.
+        var r = ReviewAmendments(base: base, patch: ChangeSetPatch(remove: [1]))
+        r.drop(0)
+        r.restore(0)
+        XCTAssertEqual(r.drops[1]?.removedBase.contains(1), true)
+        r.restore(1)
+        XCTAssertFalse(r.patch.remove.contains(1))
+        XCTAssertEqual(r.amended, base)
+    }
+
+    func testBlankTitleIsRefusedForANewTaskAndAFollowUp() {
+        var r = ReviewAmendments(base: base, patch: nil)
+        XCTAssertThrowsError(try r.set(.title, to: "  \n", at: 0)) { XCTAssertEqual($0 as? ReviewEditError, .emptyTitle) }
+        XCTAssertThrowsError(try r.set(.title, to: nil, at: 6)) { XCTAssertEqual($0 as? ReviewEditError, .emptyTitle) }
+        XCTAssertEqual(r.patch, ChangeSetPatch())
+        XCTAssertNoThrow(try r.set(.title, to: "Real", at: 0))
+    }
+
+    func testAPersistedRedirectIsIgnored() {
+        let patch = ChangeSetPatch(redirect: [.init(from: "new:store", to: "new:apply")])
+        let r = ReviewAmendments(base: base, patch: patch)
+        XCTAssertEqual(r.amended.ops.count, r.stableIndices.count)
+        XCTAssertEqual(r.amended, base)
+    }
 }

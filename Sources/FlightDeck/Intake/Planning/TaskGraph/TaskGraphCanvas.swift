@@ -39,7 +39,7 @@ struct TaskGraphCanvas: View {
 
     /// Below this scale a card shows its title only.
     static let titleOnlyBelow: CGFloat = 0.55
-    private static let scaleRange: ClosedRange<CGFloat> = 0.04...4
+    static let scaleRange: ClosedRange<CGFloat> = 0.04...4
     private static let minimapSize = CGSize(width: 160, height: 100)
     /// Room above the bands for their "Wave n" labels.
     private static let labelHeight: CGFloat = 26
@@ -48,16 +48,35 @@ struct TaskGraphCanvas: View {
     static let handleRadius: CGFloat = 9
     /// How long a refused link's reason stays up.
     static let calloutDuration = Duration.seconds(3)
+    /// How much one point of ⌘-scroll zooms: 100 points doubles or halves the scale about 2.7 times.
+    static let scrollZoomRate: CGFloat = 0.01
+    /// How far inside the edges a focused card must sit before the camera leaves it alone.
+    static let followMargin: CGFloat = 24
 
     @State private var camera = DAGCamera(scale: 1, center: .zero)
     @State private var fittedHash: Int?
     @State private var derived = Derived(dimmed: [], critical: [], chain: nil)
     @GestureState private var panTranslation: CGSize = .zero
-    @GestureState private var magnification: CGFloat = 1
+    @GestureState private var pinch: Pinch?
+    /// The camera the accessibility frames use: the camera once it has stopped moving, so a pan
+    /// or a scroll does not rebuild a frame per card on every tick. A fit or a follow is one
+    /// jump, and sets it at once.
+    @State private var restingCamera = DAGCamera(scale: 1, center: .zero)
+    /// `searchKey(set)`, worked out when the set changes rather than on every gesture tick.
+    @State private var searched = 0
+    /// The last set change dropped a task in review: the Dropped filter turning on next is the
+    /// review showing that ghost, not the user, and keeps the camera.
+    @State private var droppedJustNow = false
     /// A dependency being dragged out of a card's handle, in view points.
     @GestureState private var link: LinkDrag?
     /// Why the last dragged dependency was refused, where it was let go.
     @State private var callout: Callout?
+
+    /// A pinch in progress, anchored where it started.
+    private struct Pinch: Equatable {
+        var magnification: CGFloat
+        var anchor: CGPoint
+    }
 
     private struct LinkDrag: Equatable {
         var source: String
@@ -76,12 +95,16 @@ struct TaskGraphCanvas: View {
             let live = displayCamera(viewport: viewport)
             ZStack(alignment: .bottomTrailing) {
                 Canvas { context, size in
-                    Self.draw(set: set, layout: layout, state: state, dimmed: derived.dimmed, critical: derived.critical, chain: derived.chain,
-                              handles: editing != nil, camera: live, in: &context, size: size)
+                    RenderProbe.hit("taskCanvasDraw")
+                    TaskViews.signposter.withIntervalSignpost("TaskGraphCanvas.draw") {
+                        Self.draw(set: set, layout: layout, state: state, dimmed: derived.dimmed, critical: derived.critical, chain: derived.chain,
+                                  handles: editing != nil, camera: live, in: &context, size: size)
+                    }
                 }
                 .contentShape(Rectangle())
+                .background(CanvasScrollCatcher { scroll($0, viewport: viewport) })
                 .gesture(dragGesture(viewport: viewport))
-                .gesture(magnifyGesture)
+                .gesture(magnifyGesture(viewport: viewport))
                 .onTapGesture { location in
                     tap(at: live.graphPoint(fromViewPoint: location, viewport: viewport), scale: live.scale)
                 }
@@ -95,7 +118,7 @@ struct TaskGraphCanvas: View {
                     }
                 }
                 .accessibilityElement(children: .contain)
-                .accessibilityChildren { accessibilityNodes(camera: live, viewport: viewport) }
+                .accessibilityChildren { accessibilityNodes(camera: restingCamera, viewport: viewport) }
 
                 if let link { rubberBand(link, camera: live, viewport: viewport) }
                 if let callout { calloutView(callout) }
@@ -113,9 +136,28 @@ struct TaskGraphCanvas: View {
                       callout?.id == shown else { return }
                 callout = nil
             }
-            .onAppear { fit(viewport) }
+            .task(id: camera) {
+                guard (try? await Task.sleep(for: .milliseconds(150))) != nil else { return }
+                restingCamera = camera
+            }
+            // In review a topology change keeps the camera, so coming back from Board or Outline
+            // fits what this set lays out now, not the layout left over from the last Graph.
+            .onAppear { fit(viewport, to: editing == nil ? layout : freshLayout) }
+            .onChange(of: set, initial: true) { old, new in
+                searched = Self.searchKey(new)
+                droppedJustNow = editing != nil && TaskViews.droppedCount(new) > TaskViews.droppedCount(old)
+            }
+            .onChange(of: filters) { old, new in
+                defer { droppedJustNow = false }
+                // Outside review the new layout refits when it lands.
+                guard editing != nil, Self.filterChangeRefits(from: old, to: new, afterDrop: droppedJustNow) else { return }
+                fit(viewport, to: freshLayout)
+            }
             .onChange(of: derivedKey, initial: true) { _, _ in derived = Derived(set, state: state) }
-            .onChange(of: layout.topologyHash) { _, _ in fit(viewport) }
+            .onChange(of: layout.topologyHash) { _, _ in
+                if Self.shouldRefit(fitted: fittedHash, editing: editing != nil) { fit(viewport) }
+            }
+            .onChange(of: state.focus) { _, id in follow(id, viewport: viewport) }
             .onChange(of: fitRequest) { _, _ in fit(viewport) }
             .onChange(of: viewport) { _, new in if fittedHash == nil { fit(new) } }
         }
@@ -128,6 +170,8 @@ struct TaskGraphCanvas: View {
     /// out when one of these changes and not on every pan or zoom tick.
     private struct DerivedKey: Equatable {
         var topology: Int
+        /// The searched text, only while there is a search: a rename can move a task in or out of it.
+        var searched: Int
         var focus: String?
         var selection: Set<String>
         var search: String
@@ -135,8 +179,21 @@ struct TaskGraphCanvas: View {
     }
 
     private var derivedKey: DerivedKey {
-        DerivedKey(topology: layout.topologyHash, focus: state.focus, selection: state.selection,
+        DerivedKey(topology: layout.topologyHash, searched: state.search.isEmpty ? 0 : searched,
+                   focus: state.focus, selection: state.selection,
                    search: state.search, showCriticalPath: state.showCriticalPath)
+    }
+
+    /// What `TaskViewState.matches` reads from each task.
+    static func searchKey(_ set: TaskSet) -> Int {
+        var hasher = Hasher()
+        for node in set.nodes {
+            hasher.combine(node.id)
+            hasher.combine(node.releasedID)
+            hasher.combine(node.title)
+            hasher.combine(node.labels)
+        }
+        return hasher.finalize()
     }
 
     struct Derived {
@@ -158,10 +215,47 @@ struct TaskGraphCanvas: View {
 
     private func displayCamera(viewport: CGSize) -> DAGCamera {
         var live = camera
-        live.scale = min(max(live.scale * magnification, Self.scaleRange.lowerBound), Self.scaleRange.upperBound)
-        live.center.x -= panTranslation.width / live.scale
-        live.center.y -= panTranslation.height / live.scale
-        return live
+        if let pinch { live = Self.zoomed(live, by: pinch.magnification, about: pinch.anchor, viewport: viewport) }
+        return Self.panned(live, by: panTranslation)
+    }
+
+    /// The picture moved by `delta` screen points, as a drag or a scroll moves it.
+    static func panned(_ camera: DAGCamera, by delta: CGSize) -> DAGCamera {
+        var moved = camera
+        moved.center.x -= delta.width / camera.scale
+        moved.center.y -= delta.height / camera.scale
+        return moved
+    }
+
+    /// The scale times `factor`, within `scaleRange`, with the graph point under `viewPoint`
+    /// kept under it: a zoom goes toward the pointer, not the middle of the view.
+    static func zoomed(_ camera: DAGCamera, by factor: CGFloat, about viewPoint: CGPoint, viewport: CGSize) -> DAGCamera {
+        let anchor = camera.graphPoint(fromViewPoint: viewPoint, viewport: viewport)
+        let scale = min(max(camera.scale * factor, scaleRange.lowerBound), scaleRange.upperBound)
+        return DAGCamera(scale: scale, center: CGPoint(x: anchor.x - (viewPoint.x - viewport.width / 2) / scale,
+                                                       y: anchor.y - (viewPoint.y - viewport.height / 2) / scale))
+    }
+
+    /// Scroll pans; ⌘-scroll zooms about the pointer, scrolling up to zoom in.
+    private func scroll(_ scroll: CanvasScroll, viewport: CGSize) {
+        camera = scroll.zooms
+            ? Self.zoomed(camera, by: exp(scroll.delta.height * Self.scrollZoomRate), about: scroll.location, viewport: viewport)
+            : Self.panned(camera, by: scroll.delta)
+    }
+
+    /// A camera at the same scale centred on `rect`, or nil when `rect` is already on screen
+    /// (inside the viewport less `followMargin`).
+    static func following(_ camera: DAGCamera, rect: CGRect, viewport: CGSize) -> DAGCamera? {
+        let shown = CGRect(origin: .zero, size: viewport).insetBy(dx: followMargin, dy: followMargin)
+        guard !shown.contains(rect.applying(camera.transform(viewport: viewport))) else { return nil }
+        return DAGCamera(scale: camera.scale, center: CGPoint(x: rect.midX, y: rect.midY))
+    }
+
+    /// The arrow keys and the inspector's links can focus a task off screen: bring it into view.
+    private func follow(_ id: String?, viewport: CGSize) {
+        guard let id, let rect = layout.positions[id], let moved = Self.following(camera, rect: rect, viewport: viewport) else { return }
+        camera = moved
+        restingCamera = moved
     }
 
     /// A drag pans, unless it starts on a card's handle in review: then it draws a dependency.
@@ -179,22 +273,42 @@ struct TaskGraphCanvas: View {
                 if let source = handle(at: value.startLocation, viewport: viewport) {
                     finishLink(from: source, at: value.location, viewport: viewport)
                 } else {
-                    camera.center.x -= value.translation.width / camera.scale
-                    camera.center.y -= value.translation.height / camera.scale
+                    camera = Self.panned(camera, by: value.translation)
                 }
             }
     }
 
-    private var magnifyGesture: some Gesture {
-        MagnificationGesture()
-            .updating($magnification) { value, state, _ in state = value }
+    /// A pinch zooms about where it started.
+    private func magnifyGesture(viewport: CGSize) -> some Gesture {
+        MagnifyGesture()
+            .updating($pinch) { value, pinch, _ in pinch = Pinch(magnification: value.magnification, anchor: value.startLocation) }
             .onEnded { value in
-                camera.scale = min(max(camera.scale * value, Self.scaleRange.lowerBound), Self.scaleRange.upperBound)
+                camera = Self.zoomed(camera, by: value.magnification, about: value.startLocation, viewport: viewport)
             }
     }
 
+    /// The Related and Dropped filters, which change what the layout holds.
+    struct Filters: Equatable {
+        var related: Bool
+        var dropped: Bool
+    }
+
+    private var filters: Filters { Filters(related: state.showRelated, dropped: state.showDropped) }
+
+    /// In review, a filter the user changed refits, as a new layout outside review does. The one
+    /// exception is the review turning Dropped on to show the ghost of a drop just made.
+    static func filterChangeRefits(from old: Filters, to new: Filters, afterDrop: Bool) -> Bool {
+        !(afterDrop && new == Filters(related: old.related, dropped: true) && !old.dropped)
+    }
+
+    /// The layout the host is about to hand in for the current set and filters (about 6 ms at
+    /// 150 tasks), for a fit that must not wait for it.
+    private var freshLayout: TaskGraphLayout {
+        TaskGraphLayout.make(set, showRelated: state.showRelated, showDropped: state.showDropped)
+    }
+
     /// The layout's bounds plus the wave labels above them.
-    private var fitRect: CGRect {
+    private static func fitRect(_ layout: TaskGraphLayout) -> CGRect {
         guard !layout.positions.isEmpty else { return .zero }
         var rect = layout.bounds
         rect.origin.y -= Self.labelHeight
@@ -210,15 +324,22 @@ struct TaskGraphCanvas: View {
         return fitted
     }
 
+    /// Whether a change of the layout's topology should zoom to fit. Before the first fit, always.
+    /// After it, only outside review: there every change is the user's own (a link, a drop, a
+    /// restore, an undo), and a refit would throw away the place they zoomed in to.
+    static func shouldRefit(fitted: Int?, editing: Bool) -> Bool { fitted == nil || !editing }
+
     /// Only a real fit counts as fitted: at zero size `fittedHash` stays nil, so the first real size fits.
-    private func fit(_ viewport: CGSize) {
-        guard let fitted = Self.fittedCamera(camera, to: fitRect, viewport: viewport) else {
+    private func fit(_ viewport: CGSize, to layout: TaskGraphLayout? = nil) {
+        let layout = layout ?? self.layout
+        guard let fitted = Self.fittedCamera(camera, to: Self.fitRect(layout), viewport: viewport) else {
             fittedHash = nil
             if layout.positions.isEmpty { camera = DAGCamera(scale: 1, center: .zero) }
             return
         }
         fittedHash = layout.topologyHash
         camera = fitted
+        restingCamera = fitted
     }
 
     // MARK: - Interaction
@@ -363,9 +484,40 @@ struct TaskGraphCanvas: View {
         }
     }
 
-    /// "title, id, status, wave n" (1-based).
+    /// "title, id, origin, status, wave n" (1-based), then its drift. No id for a task not yet
+    /// created, and no origin for an existing task.
     static func accessibilityLabel(_ node: TaskSet.Node) -> String {
-        "\(node.title), \(node.id), \(statusWord(node.status)), wave \(node.wave + 1)"
+        let origin = originWord(node.origin)?.lowercased()
+        return ([node.title, TaskItemStyle.shownID(node), origin, statusWord(node.status), "wave \(node.wave + 1)", driftBadge(node.drift)?.text.lowercased()]
+            .compactMap { $0 }).joined(separator: ", ")
+    }
+
+    /// A card's short word for how the plan touches the task; nil for one it leaves alone.
+    static func originWord(_ origin: TaskSet.Origin) -> String? {
+        switch origin {
+        case .new: "New"
+        case .followUp: "Follow-up"
+        case .edit: "Edit"
+        case .reopen: "Reopen"
+        case .existing: nil
+        }
+    }
+
+    /// The Board's and Outline's drift badge, as the cards show it.
+    static func driftBadge(_ drift: OpDrift?) -> (text: String, color: Color)? {
+        switch drift {
+        case nil, .holds?: nil
+        case .drifted?: ("Drifted", .orange)
+        case .impossible?: ("Can't apply", .red)
+        }
+    }
+
+    /// The capsules on a full-size card's top edge (spec §6.1): its origin, then its drift.
+    static func cardBadges(_ node: TaskSet.Node) -> [(text: String, color: Color)] {
+        var out: [(text: String, color: Color)] = []
+        if let origin = originWord(node.origin) { out.append((origin, outlineColor(node) ?? .secondary)) }
+        if let drift = driftBadge(node.drift) { out.append(drift) }
+        return out
     }
 
     static func statusWord(_ status: TaskSet.Status) -> String {
@@ -514,6 +666,12 @@ struct TaskGraphCanvas: View {
                 let title = Text(node.title).font(.system(size: min(max(17, 9 * px), 22), weight: .medium)).foregroundStyle(.primary)
                 layer.draw(layer.resolve(title), in: rect.insetBy(dx: 10, dy: 6))
                 if struck { strike(rect.insetBy(dx: 10, dy: 0), y: rect.midY, px: px, in: &layer) }
+                // Too small for the badges: a dot on the corner, a fixed size on screen, says it drifted.
+                if let drift = driftBadge(node.drift) {
+                    let dot = CGRect(x: rect.maxX - 6 * px, y: rect.minY - 6 * px, width: 12 * px, height: 12 * px)
+                    layer.fill(Path(ellipseIn: dot), with: .color(drift.color))
+                    layer.stroke(Path(ellipseIn: dot), with: .color(Color(nsColor: .controlBackgroundColor)), lineWidth: 1.5 * px)
+                }
             } else {
                 layer.fill(Path(ellipseIn: CGRect(x: rect.minX + 9, y: rect.minY + 11, width: 8, height: 8)),
                            with: .color(statusColor(node.status)))
@@ -522,6 +680,7 @@ struct TaskGraphCanvas: View {
                 let sub = Text(subline(node)).font(.system(size: 10)).foregroundStyle(.secondary)
                 layer.draw(layer.resolve(sub), in: CGRect(x: rect.minX + 10, y: rect.maxY - 18, width: rect.width - 20, height: 14))
                 if struck { strike(CGRect(x: rect.minX + 22, y: rect.minY, width: rect.width - 30, height: 0), y: rect.minY + 14, px: px, in: &layer) }
+                drawBadges(cardBadges(node), rightOf: rect, in: &layer)
             }
         }
         if opacity == 1 { paint(&context) } else { context.drawLayer { layer in layer.opacity = opacity; paint(&layer) } }
@@ -531,10 +690,28 @@ struct TaskGraphCanvas: View {
         }
     }
 
-    /// "id · status · holder", the holder cut short so a long name stays on the card's one line.
+    /// "id · P2 · task · status · holder", the holder cut short so a long name stays on the card's
+    /// one line. No id for a task not yet created: its "New" badge says what it is.
     static func subline(_ node: TaskSet.Node) -> String {
         let holder = node.holder.map { $0.count > 14 ? String($0.prefix(13)) + "…" : $0 }
-        return ([node.id, statusWord(node.status)] + (holder.map { [$0] } ?? [])).joined(separator: " · ")
+        return [TaskItemStyle.shownID(node), node.priority.map { "P\($0)" }, node.type, statusWord(node.status), holder]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Small capsules sitting on the card's top edge, right-aligned, like a tab.
+    private static func drawBadges(_ badges: [(text: String, color: Color)], rightOf rect: CGRect, in context: inout GraphicsContext) {
+        var maxX = rect.maxX - 10
+        for badge in badges.reversed() {
+            let text = context.resolve(Text(badge.text).font(.system(size: 9, weight: .semibold)).foregroundStyle(badge.color))
+            let size = text.measure(in: CGSize(width: rect.width, height: 20))
+            let capsule = CGRect(x: maxX - size.width - 10, y: rect.minY - 7, width: size.width + 10, height: 14)
+            let shape = Capsule().path(in: capsule)
+            context.fill(shape, with: .color(Color(nsColor: .controlBackgroundColor)))
+            context.fill(shape, with: .color(badge.color.opacity(0.14)))
+            context.stroke(shape, with: .color(badge.color.opacity(0.5)), lineWidth: 0.75)
+            context.draw(text, at: CGPoint(x: capsule.midX, y: capsule.midY))
+            maxX = capsule.minX - 4
+        }
     }
 
     private static func strike(_ span: CGRect, y: CGFloat, px: CGFloat, in context: inout GraphicsContext) {

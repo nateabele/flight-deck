@@ -1,0 +1,82 @@
+{
+  "lastSeq": 1,
+  "snapshot": null,
+  "events": [
+    {
+      "seq": 1,
+      "body": {
+        "schemaVersion": 1,
+        "canvasId": "canvas-a",
+        "documentId": "document-a",
+        "sessionId": "session-a",
+        "eventId": "event-a",
+        "actorId": "actor-a",
+        "scopeId": "page",
+        "branchId": "main",
+        "baseRevision": "d18c70ee49cbb47ead958bdda4d82a825fa42fb602cd1b3e9a30fdf5da028bfb",
+        "revision": "21dfac1e75655c85ed3484e04ca4d9ed89d2344aa4aa6d7bf748411d886309d7",
+        "transactionId": "transaction-a",
+        "kind": "mutation",
+        "payload": {
+          "eventId": "event-a",
+          "actorId": "actor-a",
+          "scopeId": "page",
+          "branchId": "main",
+          "baseRevision": "d18c70ee49cbb47ead958bdda4d82a825fa42fb602cd1b3e9a30fdf5da028bfb",
+          "transactionId": "transaction-a",
+          "operations": [
+            {
+              "op": "insert",
+              "parentId": "page",
+              "beforeId": null,
+              "node": {
+                "id": "__proto__",
+                "type": "VStack",
+                "props": {
+                  "__proto__": {
+                    "constructor": {
+                      "prototype": [
+                        1,
+                        {
+                          "__proto__": true
+                        }
+                      ]
+                    }
+                  },
+                  "constructor": 2,
+                  "prototype": 3,
+                  "toString": 4,
+                  "hasOwnProperty": 5,
+                  "": null
+                },
+                "children": []
+              }
+            },
+            {
+              "op": "setProps",
+              "nodeId": "sidebar",
+              "set": {
+                "__proto__": {
+                  "constructor": {
+                    "prototype": [
+                      1,
+                      {
+                        "__proto__": true
+                      }
+                    ]
+                  }
+                },
+                "constructor": 2,
+                "prototype": 3,
+                "toString": 4,
+                "hasOwnProperty": 5,
+                "": null
+              },
+              "unset": []
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

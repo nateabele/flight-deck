@@ -47,12 +47,14 @@ struct TaskViewState: Equatable {
 
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// Tasks whose title, id or a label contains the search, ignoring case; every task when there is no search.
+    /// Tasks whose title, id (raw or as shown: a released task's real one) or a label contains the
+    /// search, ignoring case; every task when there is no search.
     func matches(_ set: TaskSet) -> Set<String> {
         let query = query
         guard !query.isEmpty else { return Set(set.nodes.map(\.id)) }
         return Set(set.nodes.filter {
             $0.title.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query)
+                || TaskItemStyle.shownID($0)?.localizedCaseInsensitiveContains(query) == true
                 || $0.labels.contains { $0.localizedCaseInsensitiveContains(query) }
         }.map(\.id))
     }
@@ -70,8 +72,15 @@ struct TaskViewState: Equatable {
 
     // MARK: - Board and outline
 
+    /// What the Outline lists and the Graph's arrow keys reach: a removed task too, as the ghost
+    /// Task Changes always shows (spec §5); a dropped one only with Show dropped.
     private static func shown(_ set: TaskSet, showDropped: Bool) -> [TaskSet.Node] {
-        set.nodes.filter { $0.tone != .removed && (showDropped || !$0.isDropped) }
+        set.nodes.filter { showDropped || !$0.isDropped }
+    }
+
+    /// The Board, which Task Changes never offers, leaves removed tasks out.
+    private static func onBoard(_ set: TaskSet, showDropped: Bool) -> [TaskSet.Node] {
+        shown(set, showDropped: showDropped).filter { $0.tone != .removed }
     }
 
     private static func column(_ status: TaskSet.Status) -> TaskBoardColumn {
@@ -86,7 +95,7 @@ struct TaskViewState: Equatable {
 
     /// The board's columns in order, each in dependency order; Deferred only when something is in it.
     static func columns(_ set: TaskSet, showDropped: Bool = false) -> [(TaskBoardColumn, [TaskSet.Node])] {
-        let nodes = shown(set, showDropped: showDropped)
+        let nodes = onBoard(set, showDropped: showDropped)
         return TaskBoardColumn.allCases.compactMap { column in
             let inColumn = nodes.filter { Self.column($0.status) == column }
             return column == .deferred && inColumn.isEmpty ? nil : (column, inColumn)

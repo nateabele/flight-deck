@@ -1,0 +1,39 @@
+✔ every kit recipe, supported style and AppKit alias has a strict working render plan (46.386333ms)
+✔ all recipes reject unsupported styles, props and executable/URL attributes (14.84725ms)
+✔ unsupported props in the final node refuse a complete plan (0.542167ms)
+✔ checkpoint hook supplies exact bytes, distinct semantic hashes, immutable versions and corruption refusal (218.828084ms)
+✔ semantic component/alias references depend on a pinned catalog and explicit OS profile (11.942458ms)
+✔ button chrome uses measured padding for every title without a fixture-only width (1.599333ms)
+✔ manifest rejects substituted implementation versions and mismatched resource roles (4.87975ms)
+✖ controlSize applies system-font sizes to radio, editor and container recipes (7.153042ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 7
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1204.894959
+
+✖ failing tests:
+
+test at Resources/Canvas/test/kit.test.ts:91:1
+✖ controlSize applies system-font sizes to radio, editor and container recipes (7.153042ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+  undefined !== '9px'
+
+      at TestContext.<anonymous> (file:///private/tmp/flightdeck-canvas-20261027/Resources/Canvas/test/kit.test.ts:94:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: '9px',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

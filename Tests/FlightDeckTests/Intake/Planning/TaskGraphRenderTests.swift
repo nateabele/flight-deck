@@ -362,10 +362,32 @@ final class TaskGraphRenderTests: XCTestCase {
         try renderGraph(kitchenSink, state: state, size: NSSize(width: 1100, height: 560), name: "graph-focus")
     }
 
+    /// D6: the cards' origin and drift badges, a released task's real id, and no raw `new:` id.
+    func testGraphCardBadges() throws {
+        var set = kitchenSink
+        if let i = set.nodes.firstIndex(where: { $0.id == "fd-9" }) { set.nodes[i].drift = .drifted(reason: "claimed", suggested: nil) }
+        if let i = set.nodes.firstIndex(where: { $0.id == "fd-3" }) { set.nodes[i].drift = .impossible(reason: "gone") }
+        if let i = set.nodes.firstIndex(where: { $0.id == "new:store" }) { set.nodes[i].releasedID = "fd-123" }
+        var state = TaskViewState(mode: .graph)
+        state.showRelated = true
+        state.showDropped = true
+        try renderGraph(set, state: state, size: NSSize(width: 1100, height: 560), name: "graph-badges")
+    }
+
     func testGraph150Nodes() throws {
         let sample = TaskSet.sample(nodes: 150, edges: 300, seed: 7)
         let set = TaskSet(changeSet: sample.changeSet, graph: sample.graph)
         try renderGraph(set, state: TaskViewState(mode: .graph), size: NSSize(width: 1400, height: 900), name: "graph-150")
+    }
+
+    /// Round 2, D6: at fit, 150 cards are titles only; the drifted three still carry a corner dot.
+    func testGraph150NodesDriftAtFit() throws {
+        let sample = TaskSet.sample(nodes: 150, edges: 300, seed: 7)
+        var set = TaskSet(changeSet: sample.changeSet, graph: sample.graph)
+        for (n, i) in [10, 70, 130].enumerated() {
+            set.nodes[i].drift = n == 2 ? .impossible(reason: "gone") : .drifted(reason: "claimed", suggested: nil)
+        }
+        try renderGraph(set, state: TaskViewState(mode: .graph), size: NSSize(width: 1400, height: 900), name: "graph-150-drift")
     }
 
     func testGraphEmptyAndSingle() throws {

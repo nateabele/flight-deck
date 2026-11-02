@@ -26,13 +26,18 @@ struct TaskOutlineView: View {
             .controlSize(.small)
             .padding(8)
             Divider()
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    ForEach(rows, id: \.node.id) { row in
-                        self.row(row.node, depth: row.depth, hasChildren: row.hasChildren, dimmed: dimmed.contains(row.node.id))
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(rows, id: \.node.id) { row in
+                            self.row(row.node, depth: row.depth, hasChildren: row.hasChildren, dimmed: dimmed.contains(row.node.id))
+                                .id(row.node.id)
+                        }
                     }
+                    .padding(8)
                 }
-                .padding(8)
+                // Arrow keys and the inspector's links move the focus: its row comes into view.
+                .onChange(of: state.focus) { _, id in if let id { proxy.scrollTo(id) } }
             }
         }
         .accessibilityIdentifier("task-outline")
@@ -62,7 +67,7 @@ struct TaskOutlineView: View {
             TaskTitleText(node: node).frame(maxWidth: .infinity, alignment: .leading)
             Text(TaskInspector.statusWord(node.status)).font(.caption2).foregroundStyle(.secondary)
             Text(TaskItemStyle.summary(node)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-            ForEach(Array(TaskInspector.badges(node).dropLast().enumerated()), id: \.offset) { _, badge in
+            ForEach(Array(TaskInspector.badges(node, in: set).dropLast().enumerated()), id: \.offset) { _, badge in
                 TaskBadge(text: badge.text, color: badge.color)
             }
             Text("Wave \(node.wave + 1)").font(.caption).foregroundStyle(.secondary)

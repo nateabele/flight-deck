@@ -95,7 +95,7 @@ struct IntakeDetailView: View {
     /// The task shown in the plan area's task views and the inspector's Task mode. `@State` for
     /// the same reason as `notes`: only the inspector and the task views observe it, so a click
     /// on a task never re-renders this body.
-    @State private var taskFocus = TaskFocusModel()
+    @State private var taskFocus: TaskFocusModel
     /// The plan section being read, for the pinned board's breadcrumb (`PlanReadingPosition`).
     @State private var reading = PlanReadingPosition()
     /// Whether the control bar and board have scrolled above the document's top edge and are
@@ -153,7 +153,7 @@ struct IntakeDetailView: View {
          selectedSeat: String? = nil,
          heatmap: HeatmapFocus? = nil, opensConvergenceCard: Bool = false,
          review: ReleaseReview? = nil, reviewExpanded: Bool = false,
-         liveTasks: [String: BeadSnapshot]? = nil) {
+         liveTasks: [String: BeadSnapshot]? = nil, taskFocus: TaskFocusModel = TaskFocusModel()) {
         _heatmap = State(initialValue: heatmap)
         self.opensConvergenceCard = opensConvergenceCard
         self.service = service
@@ -161,6 +161,7 @@ struct IntakeDetailView: View {
         self.onRunTasks = onRunTasks
         _review = State(initialValue: review)
         _liveTasks = State(initialValue: liveTasks)
+        _taskFocus = State(initialValue: taskFocus)
         self.reviewExpanded = reviewExpanded
         _tasksOrPlanChoice = State(initialValue: service.tasksOrPlan(intake.id))
         _showsInspector = showsInspector
@@ -233,6 +234,9 @@ struct IntakeDetailView: View {
                 TaskEditActions.forgetUndo(intake.id, in: undoManager)
             }
         }
+        // Leaving the intake (another one, another project; the pane is keyed on the id) takes
+        // its steps too: ⌘Z elsewhere must not restore a drop here, unseen.
+        .onDisappear { TaskEditActions.forgetUndo(intake.id, in: undoManager) }
         .inspector(isPresented: inspectorPresented) {
             inspector
                 .inspectorColumnWidth(min: 300, ideal: 440, max: 640)
@@ -276,7 +280,7 @@ struct IntakeDetailView: View {
         .onChange(of: selectedCheckpoint) { _, checkpoint in
             // The plan moved to a round (a card, the board, ⌘[): the inspector's pick follows,
             // so its chip and the card picked here are the same round.
-            if let tape, let pick = RoundTimeline.selection(forPlanCheckpoint: checkpoint, in: tape), pick != roundPick {
+            if let tape, let pick = RoundTimeline.selection(forPlanCheckpoint: checkpoint, in: tape, config: intake.roundConfig), pick != roundPick {
                 roundPick = pick
             }
             guard openRound != nil, let round = checkpoint ?? tape?.head?.id, round != openRound else { return }
@@ -1114,7 +1118,7 @@ struct IntakeDetailView: View {
         selectedSeat = nil
         showInspector(.rounds)
         roundPick = .round(key)
-        roundsReveal = RoundsReveal(section: .of(key.stage))
+        roundsReveal = RoundsReveal(section: .of(key.stage, config: intake.roundConfig))
     }
 
     /// A chip picked in the inspector: the round it names, shown here — a finished round's
@@ -1189,7 +1193,7 @@ struct IntakeDetailView: View {
                             case .roundsRecord: roundsRecord
                             case .seat: seatInspector
                             case .notesRail: EmptyView()
-                            case .task: taskInspector
+                            case .task: TaskFocusReader(tasks: taskFocus) { taskInspector }
                             case .empty(let placeholder):
                                 InspectorPlaceholder(title: placeholder.title, message: placeholder.message)
                             }
@@ -1226,7 +1230,7 @@ struct IntakeDetailView: View {
                           // Only the review's own tasks (the takeover's task views say so); the plan
                           // area's task views show a round's, read-only.
                           editing: taskFocus.editable ? editActions : nil,
-                          onFieldFocus: { [taskFocus] in taskFocus.fieldFocus($0, $1) },
+                          onFieldFocus: { [taskFocus] in taskFocus.fieldFocus($0, $1 != nil, commit: $1) },
                           onSelect: { [taskFocus] in taskFocus.focus = $0 },
                           // The review bar's sheet takes it from here; a single task has no rounds to go back to.
                           onSendBack: taskFocus.editable && DetailLayout.showsPlanToggle(preset: intake.chosenPreset)
@@ -1839,6 +1843,17 @@ private struct WheelToDocument: NSViewRepresentable {
 /// the detail pane, `ProjectView` or `RootView` around it (`InspectorModeStore`).
 private struct InspectorModeReader<Content: View>: View {
     @ObservedObject var store: InspectorModeStore
+    @ObservedObject var tasks: TaskFocusModel
+    @ViewBuilder let content: () -> Content
+
+    var body: some View { content() }
+}
+
+/// Observes the task focus where the Task inspector reads it. `InspectorModeReader` re-evaluates
+/// the column on a focus change, but the ScrollViewReader between the two keeps the content it
+/// built while nothing it captured has changed, and the focus lives in the model, not in a
+/// captured value: without this the inspector stayed on the first task it showed.
+private struct TaskFocusReader<Content: View>: View {
     @ObservedObject var tasks: TaskFocusModel
     @ViewBuilder let content: () -> Content
 

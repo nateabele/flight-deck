@@ -1,0 +1,40 @@
+flightdeck: r15914 running on m3
+flightdeck: waiting for a free checkout on m3
+{
+  "os" : "Version 15.7.2 (Build 24G325)",
+  "rows" : [
+    {
+      "barHeight" : 3,
+      "barWidth" : 100,
+      "knobHeight" : 17,
+      "knobThickness" : 17,
+      "knobWidth" : 17,
+      "size" : "mini"
+    },
+    {
+      "barHeight" : 4,
+      "barWidth" : 100,
+      "knobHeight" : 20,
+      "knobThickness" : 20,
+      "knobWidth" : 20,
+      "size" : "small"
+    },
+    {
+      "barHeight" : 4,
+      "barWidth" : 100,
+      "knobHeight" : 28,
+      "knobThickness" : 24,
+      "knobWidth" : 24,
+      "size" : "regular"
+    },
+    {
+      "barHeight" : 4,
+      "barWidth" : 100,
+      "knobHeight" : 28,
+      "knobThickness" : 24,
+      "knobWidth" : 24,
+      "size" : "large"
+    }
+  ],
+  "visibleWindows" : 0
+}

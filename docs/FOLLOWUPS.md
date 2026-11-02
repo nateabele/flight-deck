@@ -1923,12 +1923,16 @@ feasibility unknown.
   `ReleaseRecord.error` — it never applies over the change. An upstream `br update --if-version <n>` (or similar optimistic-lock
   primitive) would close the window instead of narrowing it; filed as a `br` feature request,
   not something FD can fix on its own side.
-- **No Beads tab, no graph review UI yet.** The release review sheet (`ReleaseReviewView`)
-  shows drift and lets you confirm or drop each drifted op, but there is no dedicated place to browse
-  the bead graph itself, see an intake's change set laid over it, or navigate from a bead to
-  the intake that touched it. Spec §8.3–8.4 sketches this and §14 phases it as step 4, after
-  phases 1–3 this plan covers — expected, not a gap in this work.
-- **A drifted op cannot be re-triaged.** Confirm (release against the bead as it is now) and
+- **No graph review UI yet — DONE (task-graph-views, 2026-11-02).** The release sheet is gone:
+  from review on the task views (Graph, Board, Outline) take over the detail pane over the
+  change set laid on the triage graph, with drift, drops, edits and Release in place
+  (ARCHITECTURE.md, "Task views and inline review"). Still not built: a project-wide Tasks tab
+  over the whole graph, and navigating from a task to the intake that touched it.
+- **A drifted op cannot be re-triaged — covered by Send Back (2026-11-02).** A drifted task's
+  inspector offers Send Back…, with the note started from the drift ("Drifted: <reason>.
+  Suggested: <rating>"), and a Revise round re-derives the chosen tasks against the triage graph.
+  It is not a re-triage against the *live* graph; the original note follows.
+  Confirm (release against the bead as it is now) and
   Drop are the only answers the review offers to drift. Sending just the drifted ops back to
   the triage agent against the live graph — so it can re-derive the edit rather than the human
   accepting or discarding it wholesale — is deferred; today the nearest thing is discarding the
@@ -2510,7 +2514,8 @@ flagged as most likely to differ from the tests. The maintainer's to run.
       regression; the fix is to settle on a condition instead of a fixed sleep.
   - **Still deferred (Level 3 follow-on, unchanged):** the remaining tending actions (reclaim and
     respawn a stuck task, "fresh eyes", "reread AGENTS.md", a tend-cadence nudge), the Agent Mail
-    inbox anchored to tasks, and the task-graph convergence gauge. Unresolved: whether
+    inbox anchored to tasks. (The task-graph convergence gauge shipped with the task views, 2026-11-02:
+    the released bar's "Released: …" gauge over live status.) Unresolved: whether
     `AgentAdapter`/`AgentKind` should share `ntm`'s agent taxonomy, and whether `ntm serve`'s
     event stream is worth a transport spike ([FLYWHEEL-SPIKE-FINDINGS.md](FLYWHEEL-SPIKE-FINDINGS.md)
     already ruled it out as FD's own runner).
@@ -2568,9 +2573,11 @@ flagged as most likely to differ from the tests. The maintainer's to run.
 - **A cancel after the export commit** would leave the plan committed with no tasks written
   (`IntakeService.runRelease`). Nothing cancels a release today; if something starts to, it must
   either finish the tasks or say the plan is committed without them.
-- **The release export reads every exported byte** (up to 10 MB a file) whenever the release sheet
-  loads its preview. It runs off the main actor, but the sheet re-reads on each rating, drop or
-  confirm.
+- **The release export reads every exported byte** (up to 10 MB a file) whenever the review is
+  read (`IntakeService.reviewModel`, for the review bar's details). It runs off the main actor. Since
+  the task views (2026-11-02) the read re-runs on a confirm or a review edit (drop, restore, field,
+  dependency), 300 ms after the last of a burst (`IntakeDetailView.reviewDebounce`), not on a
+  rating.
 - **Adapters that cannot read images** get the snapshot path in the catalogue anyway; the
   `image.read` cell in `test-adapters.sh` (spec §11) is not built.
 - **The P2a GUI is unverified** until the maintainer runs `FLIGHT-CONTROL-PLANNING-V2-CHECKLIST.md`, P2a.
@@ -3854,3 +3861,95 @@ ran the 17:09 move already had `terminateCore`'s argv fallback (3cdacb66), and t
 kept nothing from it, so why the move missed daemon 46819 is unknown. Next step: reproduce a
 `/switch-account` on a tab whose daemon predates pidfiles, with `log stream` on the
 `DaemonControl` logger, and have restore/reconcile flag any conversation with two live claudes.
+
+## Task views and inline review (2026-11-02, branch `feat/task-graph-views`)
+
+Live-checked on the UI-test Mac by `TaskViewsLiveTests` (`FD_TASK_VIEWS_LIVE_DIR=<dir>
+FD_TASK_VIEWS_BR=<br> FD_TEST_FILTER=TaskViewsLiveTests ./scripts/test-unit.sh`): an on-screen window
+over a real `IntakeService` and a real `br` store, driven by window events, photographed and read
+back with Vision. What it could not drive, and what is still open:
+
+- **Not driven by the harness: popovers, Delete, sheets, pinch.** The ssh-started xctest is refused
+  activation, so its window is never really key: SwiftUI popovers (the drop's cascade) close at
+  once, keyboard focus never lands in the task views (Delete on a task or an edge does nothing), the
+  review bar's Send Back… opened no sheet, and synthesized magnify events do not reach the canvas.
+  The steps after them ran through the same calls (`TaskEditActions.drop`, `removeEdge`,
+  `IntakeService.sendBack`). Check these four by hand, or give the harness an activatable host.
+- **The graph keeps its camera when the inspector opens.** Opening the inspector beside the graph
+  narrows the canvas and cuts off its left wave; zoom-to-fit puts it back. Refit (or keep the
+  selection in view) when the viewport shrinks.
+- **The minimap covers the last wave in the plan's Task Graph tab**, where the canvas is short.
+- **Back in review after a send-back, the header's round summary omits Your review and Revise**
+  (it still reads Triage · Draft · Refine · Encode); the strip shows them only while shaping.
+- **The cycle callout can run under the inspector** at the right edge of the canvas.
+- **Pinch frame time is unmeasured** (above); pan at 150 tasks / 314 edges measured 120 fps on the
+  UI-test Mac's 120 Hz display, layout 6.4 ms median, 21 ms max.
+- **Scroll and zoom are unit-tested, not tried on a trackpad.** Scroll pans and ⌘-scroll zooms
+  about the pointer. In the plan tabs, a plain scroll is the page's. Check by hand that ⌘-scroll
+  zooms over a Task Graph tab inside the intake document. The hosted test uses a plain
+  `ScrollView`, and a hit test that lands on the root hosting view would silently never zoom. In
+  the takeover, the "nothing drawn over it" check only compares against the canvas's own host.
+- **`setRating` / `confirmDrift` have no state guard** (they act outside review). Adding one changes
+  behaviour the phone review (`fc-mobile-review`) relies on, so agree it with that branch first.
+- **The triage graph is decoded from disk on the main actor at every use**, which after release
+  means every agent write. It is unmeasured: there was no intake graph file to time.
+- **Kept from the task reviews:**
+  - The edge hit test uses the polyline, not the drawn curve.
+  - A send-back round trip clears drift confirmations and ratings; the sheet promises only edits and drops.
+  - `IntakeService.reviseDiffs` is not pruned for released intakes; trash and archive do prune it.
+  - `commands.jsonl` is re-decoded each tick while a command is pending and the runner can't start.
+  - Older builds read a newer intake without its review drops (forward-only).
+  - A whole-release skipped op never reads "not released".
+  - A review checkpoint's previous set is loaded and diffed on the main actor.
+  - A ghost with its own op and a second dropped op offers only one Restore.
+  - A field editor that goes away without reporting it lost focus can hide Release's ⌘↩.
+  - Each dimmed or ghost card draws in its own layer every frame. This is unmeasured: the live pan ran with nothing dimmed.
+
+## Canvas: what Task 11 measured and did not close (2026-10-31, `feat/canvas-ts-engine`)
+
+The acceptance report is `.superpowers/sdd/2026-10-24-visual-companion-canvas/task-11-report.md`; the behavior is in
+[CANVAS.md](CANVAS.md), "Acceptance, recovery and performance". What is still open, in order of cost to a user:
+
+- **Recovery is still not under 2 s at the benchmark size; fix round 1 changed what it costs, not that it is large.** Same corpus (1,000 nodes, 10,000 events, 100 checkpoints; Node 26.11, the developer Mac; `task-11-fix1-corpus.json`):
+  393.6 s by full replay and 481.6 s from a snapshot plus a 100-event tail, 7.6 GB peak, before; 133.7 s and 149.3 s, 3.0 GB peak (that process also holds the writer's host and bundles, so recovery alone is lower), after; same state hash and the same
+  10,000-entry request index. What changed: recovery is one streaming pass over the stored journal in pages (each event hydrated and replayed once, where it used to replay the snapshot's embedded prefix, then everything, then again in `reload`); no document state is retained
+  per revision (one keyframe per 32 events, the rest rebuilt on demand); a snapshot is a compact record checked against the replay rather than a copy of the journal; and checkpoint, restore, annotation, feedback and fork commits validate against a fork of the validated
+  journal (checkpoint commit at 1,000 nodes 97 / 91 / 94 / 97 ms at 50 / 100 / 150 / 200 events, was 0.62 / 1.19 / 1.76 / 2.39 s). What did not change: every event is O(nodes) to validate and hash (about 13 ms at 1,000 nodes), so recovery is O(history x nodes), and a snapshot
+  still cannot shorten it, because skipping the prefix would mean trusting the snapshot instead of replaying the retained records (the reviews required the replay). Recovery has no fixed deadline now; it has a 20 s stall deadline that every bridge call re-arms. The earlier
+  extrapolation "about 2 minutes per checkpoint near 10,000 events" was never a completed production submit at that size, and is superseded by the flat per-commit cost above (measured to 200 events only).
+  Open: an incremental or sharded validation that keeps every provenance check but does not re-hash the whole tree per event.
+- **Native archive import is DEFERRED, not implemented (first release); there is no garbage collector either.** Ruling recorded in the SDD `progress.md`: the first release supports `html.import` (legacy markup, bound to its complete intent) plus durable state, raw
+  journal/blob export (`canvas export ID --out DIR`) and static checkpoint export, matching the approved design ("a legacy HTML import path and an explicit export path"). The cost to users: an exported archive keeps every durable byte, but no supported command reads it back, so a lost canvas
+  cannot be restored from one yet. The Task 11 plan's "export/import bundle" roundtrip line is therefore only partly met: `testAnExportCarries...ItsRequestsReconstructTheSameBytesThroughAppend` rebuilds each append request from an export and replays it through `append` (a synthetic fixture,
+  one event per request, no outbox state), which is reconstruction, not an importer. A later importer needs its own design (descriptor authorization, identity remapping, missing-version handling, a semantic roundtrip). Nothing deletes a blob or an event (a test asserts the
+  storage sources contain no delete), so "protect in-progress exports from collection" holds only because collection does not exist; a collector needs the reference trace and the in-progress export marker the spec describes.
+- **`html.import` made before intent binding is refused on retry.** Imports are now bound to a hash of their complete intent in their event IDs. One made by an earlier build (IDs without the hash) cannot be verified, so a retry of its `importId` is refused `import_conflict`; use a new ID.
+  No such import exists outside development.
+- **The version bump read-only-s older checkpoints.** Fix round 1 changed engine and renderer bytes (renderer 2.5.6, engine `recovery-1.0.0`), as every earlier round did: a canvas whose latest checkpoint pinned an earlier kit manifest is read-only (`missing-version`) under this build until a
+  migration exists, and exporting such a checkpoint's pages refuses `version_missing`. The journal, reads and raw export are untouched. No canvas with checkpoints exists outside development.
+- **The Task 10 CLI tests were never running, and `--out` could not be parsed.** `CanvasCLITests` had its Task 10 tests declared inside `extension XCTestExpectation` (a missing brace), so XCTest never discovered them, and `--out`, `--screen`, `--viewport`, `--intake`
+  and `--visual` were missing from the CLI's value-flag list, so `flightdeck canvas export-checkpoint ID CP --out DIR` and `create --intake` were refused ("--out requires a value"). Both are fixed in fix round 1 (the flags are listed, the tests are discovered); the Task 10 export, snapshot and
+  intake create paths had only been exercised through the socket, not through the CLI parser.
+- **Engine idle eviction does not exist.** The spec says an idle engine MAY be disposed; closing a canvas keeps it, and a measured idle run shows it
+  stays ready. The stream registry does drop an idle producer, after 60 s, and only when the next envelope arrives: a producer that disconnects is
+  noticed 60 s later, not at the disconnect.
+- **Rendering an old checkpoint's export from its pinned blobs.** `export-checkpoint` refuses `version_missing` for any checkpoint whose renderer is
+  older than the current one, because the markup comes from the current build's render plan. The pinned renderer, catalog and profile bytes are
+  retained, so an exporter that runs the pinned implementation could draw them; none does.
+- **Native RED tests for the first Task 9 round were never run.** The first round's native tests (project access, adapter host, bridge pieces) were
+  written alongside the code and only run green; there is no log of them failing against the code they test. Later rounds have RED logs.
+- **A CLI stream disconnect is detected only after 60 s idle** (above): there is no connection-level signal from the socket into the registry.
+- **Transient storage APIs in the project adapter.** Its `WKWebsiteDataStore` is non-persistent, which keeps website data off disk and apart from the
+  shell's. It does not disable in-memory cookies or page-lifetime storage and caches, and none is blocked on purpose. A project
+  that needs them works until its view ends; one that must not is out of scope.
+- **GUI evidence is one machine and one OS, and the SwiftUI attachment's input is not physical.** The consent alert, the canvas window and the adapter pick were driven by real mouse and keyboard events (an XCUITest
+  launching a small app) on macOS 15.7.2. macOS 14 has no host, and the only macOS 26 machine is the developer's, so a visible macOS 26 run (kit focus, raster, native effects) is unverified. `CanvasAttachmentView` is
+  exercised in a real window, but a process started over ssh cannot post window-server events there (`CGPreflightPostEventAccess` is false), so its clicks are queued to the application: they run hit testing and tracking
+  but not the window server; typing that cannot reach a focused field falls back to calling the text editor's `insertText` directly, which does not verify hardware keyboard routing, and the navigation-delegate observations are an indirect proxy for the order of SwiftUI's `updateNSView` calls, not a trace of each one. A UI test that hosts the attachment (it needs FleetKit, so it cannot be the small app) would make them physical; SwiftUI's buttons are neither `NSButton`s nor in an in-process accessibility tree, so
+  the test clicks where the layout puts them. The Flight Deck app itself cannot be the app under UI test for Canvas: under `-FlightDeckResetState` Canvas is off and the control socket is not started.
+- **A hidden canvas's timers.** A first perf run waited 50 ms for a frame between commits in a hidden page and measured 1.4 s per commit; the rerun without that wait did not reproduce a timer delay. The commit path uses no
+  timer, but the adapter's one-second recovery watch and the preview's 5 s call timeout do. Whether WebKit throttles them in a long-hidden canvas, and how late adapter recovery then is, was not established.
+- **Recovery cost per event is O(nodes)** in real WebKit too (before fix round 1: 9, 26 and 70 ms per replayed event at 60, 300 and 1,000 nodes; only an empty canvas recovered in 115 ms). After it, a 1,510-event journal at 1,000 nodes recovered in 27.9 s and 31.5 s kill-to-ready on m3 (macOS 15.7.2); 60 nodes / 301 events now take 1.5 s and 1,000 nodes / 70 events 2.8 s (were 2.8 s and 5.0 s).
+  Dividing the old 2 s budget by the 60-node per-event rate gives about 220 events, an **estimate**, not a tested boundary.
+- **Live-model token measurement.** Output tokens at equal rendered quality were not measured; the benchmark is an offline estimate (CANVAS.md,
+  "Measured costs").

@@ -1,0 +1,86 @@
+{
+  "scheme": "FD-C14N-1",
+  "vectors": [
+    {
+      "name": "null",
+      "value": null,
+      "canonical": "n",
+      "sha256": "1b16b1df538ba12dc3f97edbb85caa7050d46c148134290feba80f8236c83db9"
+    },
+    {
+      "name": "unicode-keys",
+      "value": {
+        "\ud83d\ude00": 1,
+        "\ue000": 2,
+        "\u00e9": 3,
+        "e\u0301": 4,
+        "a": 5
+      },
+      "canonical": "o5:s1:0061d4014000000000000s2:00650301d4010000000000000s1:00e9d4008000000000000s2:d83dde00d3ff0000000000000s1:e000d4000000000000000",
+      "sha256": "ceca10a423e4b98086ebc5db959e67fdd24493ba53f97d9d8cdce8f79df79c4d"
+    },
+    {
+      "name": "escapes",
+      "value": "\"\\\n\t\u0000/\u2028\u2029",
+      "canonical": "s8:0022005c000a00090000002f20282029",
+      "sha256": "eb0a4864b5b3120b844c7e6c2a0fdb4dd3a6ee38603807ed71f4996e30fdf676"
+    },
+    {
+      "name": "numbers",
+      "value": [
+        1e-07,
+        1e+21,
+        1e-06,
+        1.2345678901234567,
+        5e-324,
+        1.7976931348623157e+308,
+        -0.0,
+        0,
+        9007199254740991
+      ],
+      "canonical": "a9:d3e7ad7f29abcaf48d444b1ae4d6e2ef50d3eb0c6f7a0b5ed8dd3ff3c0ca428c59fbd0000000000000001d7fefffffffffffffd0000000000000000d0000000000000000d433fffffffffffff",
+      "sha256": "923aa858fea0a33176747285f2f709f32be90993ab127a1ca8743ff48fcc0319"
+    },
+    {
+      "name": "lone-surrogate",
+      "value": "\ud800",
+      "canonical": "s1:d800",
+      "sha256": "6958da686d7bd7cd333a5d3e55822bfe5b80a4904cbffe209a80705c3baab4d9"
+    },
+    {
+      "name": "nested",
+      "value": {
+        "b": [
+          true,
+          false,
+          null
+        ],
+        "a": {}
+      },
+      "canonical": "o2:s1:0061o0:s1:0062a3:tfn",
+      "sha256": "6e897422764d27849331c3de3141a7604765243699145b320b10ddf2e6dab331"
+    },
+    {
+      "name": "prototype-names",
+      "value": {
+        "__proto__": {
+          "constructor": {
+            "prototype": [
+              1,
+              {
+                "__proto__": true
+              }
+            ]
+          }
+        },
+        "constructor": 2,
+        "prototype": 3,
+        "toString": 4,
+        "hasOwnProperty": 5,
+        "": null
+      },
+      "canonical": "o6:s0:ns9:005f005f00700072006f0074006f005f005fo1:s11:0063006f006e007300740072007500630074006f0072o1:s9:00700072006f0074006f0074007900700065a2:d3ff0000000000000o1:s9:005f005f00700072006f0074006f005f005fts11:0063006f006e007300740072007500630074006f0072d4000000000000000s14:006800610073004f0077006e00500072006f00700065007200740079d4014000000000000s9:00700072006f0074006f0074007900700065d4008000000000000s8:0074006f0053007400720069006e0067d4010000000000000",
+      "sha256": "cc44219869276c07ecc4f1e1932f550cda181734c196020765a526f0967702e5"
+    }
+  ]
+}

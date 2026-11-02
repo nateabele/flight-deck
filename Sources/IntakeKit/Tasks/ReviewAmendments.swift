@@ -26,7 +26,9 @@ public struct ReviewAmendments: Equatable, Sendable {
         var seen = Set<Int>()
         p.remove = p.remove.filter { base.ops.indices.contains($0) && seen.insert($0).inserted }
         p.replace = p.replace.filter { base.ops.indices.contains($0.index) && seen.insert($0.index).inserted }
-        p.redirect = p.redirect.filter { $0.from != $0.to }
+        // Review never writes a redirect, and one can delete edges in `apply`, breaking the
+        // parallel between `amended.ops` and `stableIndices`.
+        p.redirect = []
         self.patch = p
     }
 
@@ -133,7 +135,7 @@ public struct ReviewAmendments: Equatable, Sendable {
         /// restoring that task brings it back.
         func hand(_ blocked: Int, _ move: (inout ReviewDrop) -> Void) {
             let key = drops.first { $0.value.removedBase.contains(blocked) }?.key ?? blocked
-            move(&drops[key, default: ReviewDrop()])
+            move(&drops[key, default: ReviewDrop(removedBase: [blocked])])
         }
         for i in edges {
             if let b = blocker(base.ops[i]) { hand(b) { $0.removedBase.append(i) } } else { patch.remove.removeAll { $0 == i } }
@@ -221,6 +223,12 @@ public struct ReviewAmendments: Equatable, Sendable {
         }
     }
 
+    private static func title(_ value: String?) throws(ReviewEditError) -> String {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else { throw .emptyTitle }
+        return value ?? ""
+    }
+
     private static func assign(_ field: TaskSet.Field, _ value: String?, to op: inout ChangeOp) throws(ReviewEditError) {
         func priority() throws(ReviewEditError) -> Int {
             guard let value, let p = Int(value.trimmingCharacters(in: .whitespaces)) else { throw .notEditable }
@@ -229,7 +237,7 @@ public struct ReviewAmendments: Equatable, Sendable {
         switch op {
         case .createBead(var b):
             switch field {
-            case .title: b.title = value ?? ""
+            case .title: b.title = try Self.title(value)
             case .description: b.description = value ?? ""
             case .acceptance: b.acceptance = value
             case .priority: b.priority = try priority()
@@ -240,7 +248,7 @@ public struct ReviewAmendments: Equatable, Sendable {
             op = .createBead(b)
         case .followUp(let tempId, let of, var title, var description, let pre):
             switch field {
-            case .title: title = value ?? ""
+            case .title: title = try Self.title(value)
             case .description: description = value ?? ""
             default: throw .notEditable
             }
@@ -300,12 +308,14 @@ public enum ReviewEditError: Error, Equatable, Sendable {
     /// An existing-only task, or a field the op kind doesn't carry.
     case notEditable
     case duplicateEdge
+    case emptyTitle
 
     public var message: String {
         switch self {
         case .invalid(let error): error.userMessage
         case .notEditable: "that can't be edited here"
         case .duplicateEdge: "that dependency is already in the plan"
+        case .emptyTitle: "a task needs a title"
         }
     }
 }

@@ -219,7 +219,17 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         confirmedDrift = Set(confirmedDriftArray)
         // Written before the review patch: the dropped indices are the patch's `remove`.
         let legacyDropped = try container.decodeIfPresent([Int].self, forKey: .droppedOps) ?? []
-        if !legacyDropped.isEmpty { droppedOps = droppedOps.union(legacyDropped) }
+        if let changeSet, !legacyDropped.isEmpty {
+            // Drop through review so each legacy drop takes its edges and follow-ups with it.
+            var amendments = ReviewAmendments(base: changeSet, patch: reviewPatch, drops: reviewDrops)
+            for i in legacyDropped where changeSet.ops.indices.contains(i) && !amendments.patch.remove.contains(i) {
+                amendments.drop(i)
+            }
+            reviewPatch = amendments.patch == ChangeSetPatch() ? nil : amendments.patch
+            reviewDrops = amendments.drops
+        } else if !legacyDropped.isEmpty {
+            droppedOps = droppedOps.union(legacyDropped)
+        }
     }
 
     public func encode(to encoder: Encoder) throws {

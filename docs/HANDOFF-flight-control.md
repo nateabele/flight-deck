@@ -1088,7 +1088,7 @@ Already merged; their worktrees could be removed: `rounds-timeline-editor`, `rou
 
 - **Gap:** `.parked` is never assigned. Either remove it or give it a meaning.
 - **Gap:** triage and release run as in-process `Task`s, so quitting the app loses them. They come back as `interrupted`.
-- **Gap:** a drifted op cannot be re-triaged, and a partial release cannot be released again.
+- **Gap:** a partial release cannot be released again. (A drifted task can now be sent back with a note: Send Back.)
 - **Gap:** the convergence and coverage thresholds are uncalibrated.
 - **Open bug:** plain refine rounds ignore the reviewer's fallback (FOLLOWUPS, "Round engine").
 - **Open bug:** a cross-reviewer setup I/O error pauses the round instead of failing only the cross-check.
@@ -1096,7 +1096,7 @@ Already merged; their worktrees could be removed: `rounds-timeline-editor`, `rou
 - **Gap:** a mid-round edit carries forward only on a clean merge.
 - **Idea:** `commands.jsonl` grows without bound.
 - **Gap:** there has been no live whole-tape run with Claude seats, and the main-thread cost during a run has not been measured.
-- **Ideas:** branches and rewind, an oracle seat, per-round agent overrides, a task graph review tab.
+- **Ideas:** branches and rewind, an oracle seat, per-round agent overrides.
 - **Gap (threads):** a ThreadRunner resolves no accounts. Its turns bill whatever the round runner's
   `accounts.json` says, an agent the round config does not use runs on its built-in home, and no
   pool lease is held for a turn while no round runner is live.
@@ -1125,8 +1125,6 @@ Already merged; their worktrees could be removed: `rounds-timeline-editor`, `rou
 - **Gap:** the ask-thread UI (P1) is unverified in the GUI: `FLIGHT-CONTROL-PLANNING-V2-CHECKLIST.md`, P1.
 - **Gap:** about 13 behaviours have never been checked by a person in the GUI. They are listed under FOLLOWUPS "Unverified in the GUI", "Inspector modes" and "Rounds timeline editor". The pinned notes rail and the newer table editing are not on that list but are in the same position.
 - **Gap:** stale comments.
-  - `ProjectView`'s doc comment still promises a task-graph tab "with the next plan".
-  - `ReleaseReviewView` quotes an old button title.
   - `MarkdownStyler` line 84 quotes old pt sizes.
   - `IntakeScreen` and `IntakeRoute` (phone) say "read-only".
 

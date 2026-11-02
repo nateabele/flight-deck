@@ -18,31 +18,43 @@ public struct ReviseScope: Equatable, Sendable {
         self.base = base
     }
 
-    /// Why `patch` is outside the scope, one line per offending entry; empty when it is allowed.
-    /// Each line names the index or id, for the agent, in words the human can read too.
-    public func problems(_ patch: ChangeSetPatch) -> [String] {
+    /// One reason a patch is outside the scope, in two voices: `message` is precise (op indices,
+    /// ids) for the agent's correction turn, `userMessage` names tasks by title and speaks to the
+    /// human as "you", for the review bar.
+    public struct Problem: Equatable, Sendable {
+        public let message: String
+        public let userMessage: String
+    }
+
+    /// Why `patch` is outside the scope, one entry per offending entry; empty when it is allowed.
+    public func problems(_ patch: ChangeSetPatch) -> [Problem] {
         let chosen = Set(revision.chosen)
         func inScope(_ op: ChangeOp) -> Bool {
             if case .addEdge(let from, let to, _) = op { return chosen.contains(from.wireValue) || chosen.contains(to.wireValue) }
             return Self.node(of: op).map(chosen.contains) ?? false
         }
-        func named(_ i: Int, _ verb: String) -> String? {
+        func named(_ i: Int, _ verb: String) -> Problem? {
             guard base.ops.indices.contains(i) else { return nil }
+            let title = label(base.ops[i])
             if revision.locked.contains(i) {
-                return "index \(i) was edited by the reviewer and is locked; it may not be \(verb)"
+                return Problem(message: "index \(i) was edited by the reviewer and is locked; it may not be \(verb)",
+                               userMessage: "the planner tried to change \(title), which you edited")
             }
             guard inScope(base.ops[i]) else {
-                return "index \(i) (\(Self.describe(base.ops[i]))) is not one of the tasks the reviewer sent back; it may not be \(verb)"
+                return Problem(message: "index \(i) (\(Self.describe(base.ops[i]))) is not one of the tasks the reviewer sent back; it may not be \(verb)",
+                               userMessage: "the planner tried to change \(title), which you did not send back")
             }
             return nil
         }
-        var out: [String] = []
+        var out: [Problem] = []
         out += patch.remove.compactMap { named($0, "removed") }
         for r in patch.replace {
             if let problem = named(r.index, "replaced") { out.append(problem) }
             else if base.ops.indices.contains(r.index), !inScope(r.op) {
-                out.append("index \(r.index) may only be replaced by an op for a task the reviewer sent back, "
-                           + "not \(Self.describe(r.op))")
+                out.append(Problem(message: "index \(r.index) may only be replaced by an op for a task the reviewer sent back, "
+                                            + "not \(Self.describe(r.op))",
+                                   userMessage: "the planner tried to swap \(label(base.ops[r.index])) for \(label(r.op)), "
+                                                + "which you did not send back"))
             }
         }
         // The tasks a locked op is about: its own task, or both ends of a locked link.
@@ -52,22 +64,27 @@ public struct ReviseScope: Equatable, Sendable {
         })
         for op in patch.add {
             if revision.droppedSignatures.contains(op) {
-                out.append("the reviewer dropped \(Self.describe(op)); it may not be added back")
+                out.append(Problem(message: "the reviewer dropped \(Self.describe(op)); it may not be added back",
+                                   userMessage: "the planner tried to add back \(label(op)), which you dropped"))
             } else if let target = Self.existingTarget(of: op) {
                 // An added edit, reopen or follow-up changes an existing task as surely as a replace.
                 if !chosen.contains(target) {
-                    out.append("an added op for `\(target)` changes a task the reviewer did not send back")
+                    out.append(Problem(message: "an added op for `\(target)` changes a task the reviewer did not send back",
+                                       userMessage: "the planner tried to change \(label(id: target)), which you did not send back"))
                 } else if lockedTasks.contains(target) {
-                    out.append("an added op for `\(target)` changes a task the reviewer edited, which is locked")
+                    out.append(Problem(message: "an added op for `\(target)` changes a task the reviewer edited, which is locked",
+                                       userMessage: "the planner tried to change \(label(id: target)), which you edited"))
                 }
             }
         }
         for r in patch.redirect {
             if !chosen.contains(r.from) {
-                out.append("`\(r.from)` is not one of the tasks the reviewer sent back; it may not be merged away")
+                out.append(Problem(message: "`\(r.from)` is not one of the tasks the reviewer sent back; it may not be merged away",
+                                   userMessage: "the planner tried to merge away \(label(id: r.from)), which you did not send back"))
             } else if lockedTasks.contains(r.from) {
                 // A redirect rewrites every link naming `from`, the locked ones included.
-                out.append("`\(r.from)` has an op the reviewer edited, which is locked; it may not be merged away")
+                out.append(Problem(message: "`\(r.from)` has an op the reviewer edited, which is locked; it may not be merged away",
+                                   userMessage: "the planner tried to merge away \(label(id: r.from)), which you edited"))
             }
         }
         return out
@@ -75,12 +92,33 @@ public struct ReviseScope: Equatable, Sendable {
 
     /// The locked ops `result` no longer has exactly as the reviewer left them — the check after
     /// the patch is applied, which catches whatever the per-entry rules in `problems` miss.
-    public func lockedChanges(in result: ChangeSet) -> [String] {
+    public func lockedChanges(in result: ChangeSet) -> [Problem] {
         var remaining = result.ops
         return revision.locked.sorted().filter(base.ops.indices.contains).compactMap { i in
             if let found = remaining.firstIndex(of: base.ops[i]) { remaining.remove(at: found); return nil }
-            return "index \(i) (\(Self.describe(base.ops[i]))) was edited by the reviewer and is locked, but the patch changed it"
+            return Problem(message: "index \(i) (\(Self.describe(base.ops[i]))) was edited by the reviewer and is locked, but the patch changed it",
+                           userMessage: "the planner changed \(label(base.ops[i])), which you edited")
         }
+    }
+
+    /// A task as a person knows it: its title in curly quotes, from the create, follow-up or
+    /// edit that names it in `base`; the id (without `new:`) when no op carries a title.
+    private func label(id: String) -> String {
+        let title = base.ops.lazy.compactMap { op -> String? in
+            switch op {
+            case .createBead(let b) where "new:\(b.tempId)" == id: b.title
+            case .followUp(let tempId, _, let title, _, _) where "new:\(tempId)" == id: title
+            case .editBead(let existing, let set, _, _) where existing == id: set.title
+            default: nil
+            }
+        }.first
+        return "\u{201C}\(title ?? (id.hasPrefix("new:") ? String(id.dropFirst(4)) : id))\u{201D}"
+    }
+
+    /// An op as a person knows it: its task, or "the link between X and Y".
+    private func label(_ op: ChangeOp) -> String {
+        if case .addEdge(let from, let to, _) = op { return "the link between \(label(id: from.wireValue)) and \(label(id: to.wireValue))" }
+        return Self.node(of: op).map { label(id: $0) } ?? "a task"
     }
 
     /// The existing task an op changes: an edit's or reopen's id, a follow-up's `of`.

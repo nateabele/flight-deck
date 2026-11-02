@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><body>Unprivileged preview<script>
+window.attack = async () => {
+ let fileRead=false, networkRead=false;
+ try { await fetch('canvas://bundle/../secret.txt').then(r=>{if(!r.ok)throw Error();return r.text()});fileRead=true } catch {}
+ try { await fetch('https://example.com/').then(r=>{if(!r.ok)throw Error();return r.text()});networkRead=true } catch {}
+ return {handler:!!window.webkit?.messageHandlers?.storage, token:typeof window.nativeToken !== 'undefined', fileRead, networkRead};
+};
+</script>

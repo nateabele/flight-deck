@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "name": "Orders dashboard",
+  "entry": "index.html",
+  "fixtures": [
+    { "path": "/api/orders", "status": 200, "contentType": "application/json", "file": "fixtures/orders.json" }
+  ],
+  "capabilities": { "stateCapture": true, "perControlHistory": false }
+}

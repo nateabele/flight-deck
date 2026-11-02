@@ -122,8 +122,11 @@ final class ReviewBarModelTests: XCTestCase {
             XCTAssertFalse(line.text.contains("fd-9"), line.text)
             XCTAssertFalse(line.text.contains("new:"), line.text)
         }
+        XCTAssertEqual(lines[2].help, "Auto-assignment mode · fd-9-dsp")
+        XCTAssertFalse(lines[2].help.contains("new:"), lines[2].help)
         XCTAssertEqual(lines[3].help, "fd-9-sfr")
-        XCTAssertEqual(lines[6].help, "fd-9-sfr → new:t1")
+        XCTAssertTrue(lines[6].help.hasPrefix("fd-9-sfr → "), lines[6].help)
+        for line in lines { XCTAssertFalse(line.help.contains("new:"), line.help) }
         // A task the live graph no longer knows falls back to its id rather than to nothing.
         XCTAssertEqual(model(titles: [:]).line(ops[3]).text, "fd-9-sfr")
     }
@@ -202,5 +205,17 @@ final class ReviewBarModelTests: XCTestCase {
         XCTAssertEqual(ReviewBarModel.sendBackHelp(selected: 0), "Select the tasks to send back")
         XCTAssertEqual(ReviewBarModel.sendBackHelp(selected: 1), "Send the selected task back to planning with a note")
         XCTAssertEqual(ReviewBarModel.sendBackHelp(selected: 3), "Send the 3 selected tasks back to planning with a note")
+    }
+
+    /// C3: a read taken before the latest edit (a restore, a deleted edge) is not the review of
+    /// the plan on screen: Release waits for the read of the current patch.
+    func testAReadOfAnEarlierPatchIsNotCurrent() {
+        var intake = Intake(projectPath: "/p", intent: "Plan the thing")
+        let read = ReleaseReview(intake: intake, drift: [:], summary: "", canRelease: true)
+        XCTAssertNotNil(ReviewBarModel.current(read, for: intake))
+        intake.droppedOps = [1]
+        XCTAssertNil(ReviewBarModel.current(read, for: intake), "the read predates the drop")
+        XCTAssertNotNil(ReviewBarModel.current(ReleaseReview(intake: intake, drift: [:], summary: "", canRelease: true), for: intake))
+        XCTAssertNil(ReviewBarModel.current(nil, for: intake))
     }
 }
