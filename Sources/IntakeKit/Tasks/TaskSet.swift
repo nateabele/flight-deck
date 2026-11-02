@@ -129,6 +129,7 @@ public struct TaskSet: Equatable, Sendable {
         let keptEdgeIDs = Set(ops.flatMap { entry -> [String] in
             if !entry.dropped, case .addEdge(let from, let to, _) = entry.op { [from.wireValue, to.wireValue] } else { [] }
         })
+        var droppedOps: [String: Int] = [:]
         for (index, op, isDropped) in ops {
             func claim(_ node: inout Node) {
                 node.opIndex = index
@@ -140,7 +141,11 @@ public struct TaskSet: Equatable, Sendable {
             case .editBead(let id, _, _, _), .reopen(let id, _, _): id
             case .addEdge: nil
             }
-            if isDropped, let target, byID[target] != nil || keptEdgeIDs.contains(target) { continue }
+            if isDropped, let target, byID[target] != nil || keptEdgeIDs.contains(target) {
+                // Kept as a record on the node, so the inspector can offer Restore.
+                if droppedOps[target] == nil { droppedOps[target] = index }
+                continue
+            }
             switch op {
             case .createBead(let b):
                 upsert("new:\(b.tempId)", {
@@ -180,12 +185,20 @@ public struct TaskSet: Equatable, Sendable {
                 rawEdges.append((id, of, .related, node.opIndex, node.isDropped))
             }
         }
+        // Kept edges first, so a task a kept edge names is never a ghost; one only dropped edges
+        // name is a ghost too, not a lone live card.
+        rawEdges = rawEdges.filter { !$0.dropped } + rawEdges.filter(\.dropped)
         for edge in rawEdges {
             for id in [edge.from, edge.to] where byID[id] == nil {
                 // A `new:` id nothing creates fails validation; drawn anyway, by its id.
-                upsert(id, { id.hasPrefix("new:") ? blank(id, .new, title: id) : existing(id) })
+                upsert(id, {
+                    var n = id.hasPrefix("new:") ? blank(id, .new, title: id) : existing(id)
+                    n.isDropped = edge.dropped
+                    return n
+                })
             }
         }
+        for (id, index) in droppedOps { byID[id]?.droppedOp = index }
         let builtEdges = rawEdges.map {
             Edge(from: $0.from, to: $0.to, kind: $0.kind, opIndex: $0.opIndex,
                  isHeld: $0.opIndex.map(heldOps.contains) ?? false, isDropped: $0.dropped)
@@ -211,6 +224,7 @@ public struct TaskSet: Equatable, Sendable {
             let snapshot = (live != nil ? beadID.flatMap { live?[$0] } : nil) ?? (isCreate ? nil : graph?.beads[id])
             node.rawStatus = snapshot?.status
             node.holder = snapshot?.assignee
+            if isCreate { node.releasedID = beadID }
 
             if isCreate, let applied, !(node.opIndex.map(applied.contains) ?? false) {
                 node.status = .notReleased

@@ -245,6 +245,37 @@ final class TaskSetTests: XCTestCase {
         XCTAssertFalse(kept.node("fd-9")?.isDropped ?? true)
     }
 
+    func testDroppedEditOnADrawnTaskKeepsItsStableIndex() throws {
+        let edit = ChangeOp.editBead(id: "fd-9", set: FieldSet(title: "New"), pre: open, delivery: nil)
+        let tasks = TaskSet(changeSet: set([task("a", "A"), .addEdge(from: .new("a"), to: .existing("fd-9"), kind: .blocks)]),
+                            graph: graph, dropped: .init(ops: [9: edit]))
+        XCTAssertEqual(tasks.node("fd-9")?.droppedOp, 9)
+        XCTAssertNil(tasks.node("new:a")?.droppedOp)
+    }
+
+    func testTaskOnlyDroppedEdgesNameIsAGhost() {
+        let edge = ChangeOp.addEdge(from: .new("a"), to: .existing("fd-9"), kind: .blocks)
+        let tasks = TaskSet(changeSet: set([]), graph: graph, dropped: .init(ops: [0: task("a", "A"), 1: edge]))
+        XCTAssertEqual(tasks.node("fd-9")?.isDropped, true)
+        let kept = TaskSet(changeSet: set([.addEdge(from: .new("b"), to: .existing("fd-9"), kind: .blocks), task("b", "B")]),
+                           graph: graph, dropped: .init(ops: [5: task("a", "A"), 6: edge]))
+        XCTAssertEqual(kept.node("fd-9")?.isDropped, false, "a kept edge names it too")
+    }
+
+    func testDroppedFollowUpLeavesItsTargetAGhost() {
+        let fu = ChangeOp.followUp(tempId: "fu", of: "fd-9", title: "L", description: "d", pre: open)
+        let tasks = TaskSet(changeSet: set([]), graph: graph, dropped: .init(ops: [0: fu]))
+        XCTAssertEqual(tasks.node("fd-9")?.isDropped, true)
+    }
+
+    func testReleasedIDOfACreateComesFromTheIdMap() {
+        let live = TaskSet(changeSet: set(chain), graph: graph, live: [:], idMap: ["store": "fd-40"])
+        XCTAssertEqual(live.node("new:store")?.releasedID, "fd-40")
+        XCTAssertNil(live.node("new:apply")?.releasedID)
+        XCTAssertNil(live.node("fd-12")?.releasedID)
+        XCTAssertNil(TaskSet(changeSet: set(chain), graph: graph).node("new:store")?.releasedID)
+    }
+
     func testDroppedEditOfAnUnreferencedTaskIsAGhost() {
         let edit = ChangeOp.editBead(id: "fd-9", set: FieldSet(title: "New"), pre: open, delivery: nil)
         let tasks = TaskSet(changeSet: set([task("a", "A")]), graph: graph, dropped: .init(ops: [9: edit]))
