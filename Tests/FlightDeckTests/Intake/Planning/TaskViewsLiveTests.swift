@@ -235,7 +235,7 @@ final class TaskViewsLiveTests: XCTestCase {
         let fieldsNow = all(NSTextField.self, in: window.contentView).filter { $0.placeholderString == "Title" }.map(\.stringValue)
         record("12 select menu items then Store: title fields \(fieldsNow)")
         try shot(window, "12-select-switch")
-        XCTAssertEqual(fieldsNow, ["Store font size per project"], "the inspector shows the task selected second (deferred to the fix wave)")
+        XCTAssertEqual(fieldsNow, ["Store font size per project"], "the inspector shows the task selected second")
 
         // Drop a task with Delete: the cascade asks first. Neither the Delete nor the popover can be
         // driven here (see the report), so each is tried and what happened recorded, and the drop
