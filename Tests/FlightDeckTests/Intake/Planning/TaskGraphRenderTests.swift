@@ -162,20 +162,74 @@ final class TaskGraphRenderTests: XCTestCase {
         }
     }
 
+    /// The inspector in review: a new task with two fields edited, fd-9's edit drifted and in
+    /// progress (Confirm, Drop, the holder and rating), a dropped task with Restore; the drop
+    /// popover's cascade; and the graph's handles with a selected edge.
+    func testInspectorEditing() throws {
+        guard let dir = ProcessInfo.processInfo.environment["FD_PLANNING_RENDER_DIR"] else {
+            throw XCTSkip("set FD_PLANNING_RENDER_DIR to render the planning PNGs")
+        }
+        let out = URL(fileURLWithPath: dir)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("TaskGraphRenderTests-\(UUID())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = IntakeStore(root: root)
+        var i = Intake(projectPath: "/tmp/project", intent: "Remember the terminal font size per project")
+        i.state = .review
+        i.chosenPreset = .featurePlan
+        i.changeSet = after
+        try store.save(i)
+        let triage = store.directory(for: i.id).appendingPathComponent("triage", isDirectory: true)
+        try FileManager.default.createDirectory(at: triage, withIntermediateDirectories: true)
+        try IntakeJSON.encoder.encode(graph).write(to: triage.appendingPathComponent("graph.json"))
+        let service = IntakeService(store: store, triageSettings: TriageSettings(agent: .codex, model: "gpt-6-sol", effort: "high"),
+                                    availableModels: .defaults, inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
+        var review = ReleaseReview(intake: i, drift: [6: .drifted(reason: "BlueFalcon started it since triage", suggested: .scopeChange)],
+                                   summary: "", canRelease: false)
+        review.livePre = [6: Precondition(status: "in_progress", assignee: "BlueFalcon")]
+        review.titles = graph.beads.mapValues(\.title)
+        let edit = TaskEditActions(service: service, intakeID: i.id, undo: nil, review: review)
+        XCTAssertNil(edit.setField(0, .title, "Store the font size per project"))
+        XCTAssertNil(edit.setField(0, .description, "Persist the chosen size in the project's **own** settings file, so it survives a relaunch."))
+        edit.drop(2)
+        let set = TaskSet.review(amendments: try XCTUnwrap(service.amendments(i.id)), graph: graph, drift: review.drift)
+        var state = TaskViewState(mode: .graph)
+        state.showDropped = true
+        state.selectedEdge = set.edges.first { $0.from == "new:apply" && $0.to == "new:store" }
+        for (appearance, suffix) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
+            for (name, id) in [("new", "new:store"), ("drifted", "fd-9"), ("dropped", "new:migrate")] {
+                try PlanningRender.write(
+                    ScrollView { TaskInspector(set: set, id: id, editing: edit, onSelect: { _ in }).padding(16) }
+                        .background(Color(nsColor: .windowBackgroundColor)),
+                    size: NSSize(width: 360, height: 900),
+                    to: out.appendingPathComponent("task-inspector-editing-\(name)-\(suffix).png"), appearance: appearance)
+            }
+            try PlanningRender.write(
+                TaskDropConfirmation(editing: edit, node: try XCTUnwrap(set.node("new:store"))) {}
+                    .background(Color(nsColor: .windowBackgroundColor)),
+                size: NSSize(width: 300, height: 220),
+                to: out.appendingPathComponent("task-drop-confirmation-\(suffix).png"), appearance: appearance)
+            try PlanningRender.write(CanvasHost(set: set, state: state, editing: edit), size: NSSize(width: 1000, height: 520),
+                                     to: out.appendingPathComponent("task-graph-review-handles-\(suffix).png"), appearance: appearance)
+        }
+    }
+
     // MARK: - Graph canvas
 
     private struct CanvasHost: View {
         let set: TaskSet
         let showRelated: Bool
+        var editing: TaskEditActions?
         @State var state: TaskViewState
-        init(set: TaskSet, state: TaskViewState, showRelated: Bool = true) {
+        init(set: TaskSet, state: TaskViewState, showRelated: Bool = true, editing: TaskEditActions? = nil) {
             self.set = set
             self.showRelated = showRelated
+            self.editing = editing
             _state = State(initialValue: state)
         }
         var body: some View {
             let layout = TaskGraphLayout.make(set, showRelated: state.showRelated, showDropped: state.showDropped)
-            TaskGraphCanvas(set: set, layout: layout, state: $state)
+            TaskGraphCanvas(set: set, layout: layout, state: $state, editing: editing)
         }
     }
 

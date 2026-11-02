@@ -5,6 +5,7 @@ import SwiftUI
 extension TaskViewState {
     /// Click semantics shared with the canvas: plain click selects one; ⌘/⇧-click toggles it in the selection.
     mutating func select(_ id: String, extend: Bool) {
+        selectedEdge = nil
         if extend {
             if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
             focus = selection.contains(id) ? id : selection.first

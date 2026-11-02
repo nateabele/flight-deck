@@ -2,9 +2,13 @@ import IntakeKit
 import SwiftUI
 
 /// Parent-child as an indented tree with disclosure triangles; the dependency counts sit on each row.
+/// In review (`editing`) a row's context menu drops or restores its task, and a drop (from there
+/// or Delete) asks first, beside the row.
 struct TaskOutlineView: View {
     let set: TaskSet
     @Binding var state: TaskViewState
+    /// Review only.
+    var editing: TaskEditActions? = nil
 
     var body: some View {
         let dimmed = state.dimmed(set)
@@ -72,6 +76,22 @@ struct TaskOutlineView: View {
         .opacity(TaskItemStyle.opacity(node, dimmed: dimmed))
         .contentShape(Rectangle())
         .onTapGesture { state.select(node.id, extend: TaskItemStyle.extending) }
+        .contextMenu {
+            if let editing, let op = node.opIndex {
+                if node.isDropped {
+                    Button("Restore Task") { editing.restore(op) }
+                } else {
+                    Button("Drop Task…", role: .destructive) {
+                        state.select(node.id, extend: false)
+                        state.pendingDrop = node.id
+                    }
+                }
+            }
+        }
+        .popover(isPresented: Binding(get: { editing != nil && state.pendingDrop == node.id },
+                                      set: { if !$0 { state.pendingDrop = nil } }), arrowEdge: .trailing) {
+            if let editing { TaskDropConfirmation(editing: editing, node: node) { state.pendingDrop = nil } }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(TaskItemStyle.accessibilityLabel(node))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

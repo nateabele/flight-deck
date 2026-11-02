@@ -152,16 +152,6 @@ final class ReviewBarModelTests: XCTestCase {
         XCTAssertEqual(ReviewBarModel.fieldDiff(FieldSet()), [])
     }
 
-    /// The interim drift list (until the inspector takes it, Task 12): every drifted op, named by
-    /// title, with its reason and whether it is still open.
-    func testDriftRows() {
-        let rows = model(drift: [3: drifted, 4: drifted, 0: .holds], dropped: [4]).driftRows
-        XCTAssertEqual(rows, [
-            .init(index: 3, text: "Skill match is a soft constraint", reason: "claimed since triage", resolution: .open),
-            .init(index: 4, text: "Reopen Dispatch board v1: one more pass", reason: "claimed since triage", resolution: .dropped),
-        ])
-    }
-
     /// The drift count's click walks the drifted tasks in op order and wraps: an edit selects
     /// the task it edits, a drifted edge the task that depends.
     func testNextDriftedTaskWalksAndWraps() {

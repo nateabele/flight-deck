@@ -5,11 +5,8 @@ import SwiftUI
 /// release will write, counted; the drift count, which selects the next drifted task; a
 /// disclosure for the export, its refusal, visual warnings and carried notes; and **Send Back…**
 /// and **Release**, whose help says why when it is disabled. Discard sits alone on the leading
-/// edge, as it did in the action bar this replaces.
-///
-/// Interim, until the inspector edits the review (Task 12): the disclosure also lists each
-/// drifted op with Confirm and Drop, and each in-progress edit's holder with its rating —
-/// the release sheet's own rows, so release still works end to end without it.
+/// edge, as it did in the action bar this replaces. Each drifted op's Confirm and Drop, and an
+/// in-progress edit's holder and rating, are the selected task's, in the inspector (spec §7.6).
 struct ReviewBar: View {
     let service: IntakeService
     let intake: Intake
@@ -22,13 +19,15 @@ struct ReviewBar: View {
     /// The drift count was clicked: select the next drifted task.
     var onNextDrifted: () -> Void = {}
     var onRetry: () -> Void = {}
+    /// Whose inspector field has the keyboard, when one does: ⌘↩ commits that field instead.
+    @ObservedObject var tasks: TaskFocusModel
 
     @State private var releasing = false
     @State private var expanded: Bool
 
     init(service: IntakeService, intake: Intake, review: ReleaseReview?, loadFailed: Bool = false,
          expanded: Bool = false, onDiscard: (() -> Void)? = nil, onNextDrifted: @escaping () -> Void = {},
-         onRetry: @escaping () -> Void = {}) {
+         onRetry: @escaping () -> Void = {}, tasks: TaskFocusModel = TaskFocusModel()) {
         self.service = service
         self.intake = intake
         self.review = review
@@ -36,6 +35,7 @@ struct ReviewBar: View {
         self.onDiscard = onDiscard
         self.onNextDrifted = onNextDrifted
         self.onRetry = onRetry
+        self.tasks = tasks
         _expanded = State(initialValue: expanded)
     }
 
@@ -181,7 +181,8 @@ struct ReviewBar: View {
             }
             .buttonStyle(.borderedProminent)
             // ⌘↩, not Return: Return belongs to the task search field above, and Release writes.
-            .keyboardShortcut(.return, modifiers: .command)
+            // Not while an inspector field is being edited: there ⌘↩ commits the field.
+            .keyboardShortcut(tasks.editingField ? nil : KeyboardShortcut(.return, modifiers: .command))
             .disabled(review == nil || !model.canRelease)
             .help(model.releaseHelp ?? (review == nil ? "Release waits until the task graph is checked for changes since triage." : ""))
             .accessibilityIdentifier("review-bar-release")
@@ -201,8 +202,6 @@ struct ReviewBar: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                driftRows(model)
-                inProgressRows(model, review)
             }
             exportSection(model.exportLines)
             // Why release would refuse to export (A-M4), before Release is pressed; and the visual
@@ -221,81 +220,6 @@ struct ReviewBar: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// Each drifted op, with Confirm and Drop while it is open (interim; Task 12).
-    @ViewBuilder
-    private func driftRows(_ model: ReviewBarModel) -> some View {
-        let rows = model.driftRows
-        if !rows.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Changed since triage").font(.caption).bold()
-                ForEach(rows) { row in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(row.text).strikethrough(row.resolution == .dropped)
-                            Text(row.reason).font(.caption).foregroundStyle(row.resolution == .open ? Color.orange : Color.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        switch row.resolution {
-                        case .open:
-                            Button("Confirm") { service.confirmDrift(intake.id, op: row.index) }
-                                .accessibilityIdentifier("review-bar-confirm-\(row.index)")
-                            Button("Drop", role: .destructive) { service.dropTask(intake.id, op: row.index) }
-                                .accessibilityIdentifier("review-bar-drop-\(row.index)")
-                        case .confirmed: Text("Confirmed").font(.caption2).foregroundStyle(.secondary)
-                        case .dropped: Text("Dropped").font(.caption2).foregroundStyle(.secondary)
-                        }
-                    }
-                    .controlSize(.small)
-                }
-            }
-        }
-    }
-
-    /// The holder of each in-progress task an edit changes, an editable rating, and what release
-    /// will do about it — mail always, plus a message or a take-back when the holder has a live
-    /// session (interim; Task 12). Gated on the LIVE state for a drifted op, not the triage-time
-    /// `pre`: a confirmed drift releases against the task as it is now.
-    @ViewBuilder
-    private func inProgressRows(_ model: ReviewBarModel, _ review: ReleaseReview) -> some View {
-        let rows: [(index: Int, assignee: String, delivery: Delivery?)] = ops.indices.compactMap { i in
-            guard case .editBead(_, _, _, let delivery) = ops[i], !intake.droppedOps.contains(i),
-                  let pre = review.effectivePre(i), pre.status == "in_progress", let assignee = pre.assignee else { return nil }
-            return (i, assignee, delivery)
-        }
-        if !rows.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Tasks in progress").font(.caption).bold()
-                ForEach(rows, id: \.index) { row in
-                    let effective = intake.ratingOverrides[row.index] ?? row.delivery?.rating
-                        ?? suggestedRating(review, row.index) ?? .scopeChange
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(model.line(ops[row.index]).text).lineLimit(1)
-                            Text("Holder: \(row.assignee)").font(.caption).foregroundStyle(.secondary)
-                            Spacer(minLength: 8)
-                            Picker("Rating", selection: Binding(
-                                get: { effective },
-                                set: { service.setRating(intake.id, op: row.index, $0) }
-                            )) {
-                                ForEach(DeliveryRating.allCases, id: \.self) { Text(label($0)).tag($0) }
-                            }
-                            .labelsHidden()
-                            .frame(width: 140)
-                            .accessibilityIdentifier("review-bar-rating-\(row.index)")
-                        }
-                        Text(ReviewBarModel.plannedDelivery(
-                            assignee: row.assignee, rating: effective,
-                            reason: row.delivery?.reason ?? driftReason(review, row.index) ?? "",
-                            hasSession: service.holderHasSession(project: intake.projectPath, agent: row.assignee)))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    .controlSize(.small)
-                }
-            }
-        }
     }
 
     /// The repo files and the commit (spec §12, "Confirmation").
@@ -346,13 +270,5 @@ struct ReviewBar: View {
     private func driftReason(_ review: ReleaseReview, _ i: Int) -> String? {
         guard case .drifted(let reason, _)? = review.drift[i] else { return nil }
         return reason
-    }
-
-    private func label(_ rating: DeliveryRating) -> String {
-        switch rating {
-        case .clarifying: "Clarifying"
-        case .scopeChange: "Scope change"
-        case .invalidating: "Invalidating"
-        }
     }
 }

@@ -13,6 +13,8 @@ final class TaskFocusModel: ObservableObject {
     @Published private(set) var diff: TaskSetDiff?
     @Published private(set) var previous: TaskSet?
     @Published var focus: String?
+    /// A review field in the inspector has the keyboard: ⌘↩ commits it, so Release gives the key up.
+    @Published var editingField = false
 
     var hasTasks: Bool { tasks.map { !$0.nodes.isEmpty } ?? false }
 
@@ -42,6 +44,8 @@ struct TaskViews: View {
     /// The views on offer: Task Changes has no Board.
     var modes: [TaskViewMode] = TaskViewMode.allCases
     @ObservedObject var focus: TaskFocusModel
+    /// Review only: what makes the views editable. Every other state passes none and stays read-only.
+    var editing: TaskEditActions?
     var onModeChange: (TaskViewMode) -> Void = { _ in }
 
     @State private var state: TaskViewState
@@ -52,12 +56,13 @@ struct TaskViews: View {
 
     init(set: TaskSet, diff: TaskSetDiff? = nil, previous: TaskSet? = nil, mode: TaskViewMode,
          modes: [TaskViewMode] = TaskViewMode.allCases, focus: TaskFocusModel = TaskFocusModel(),
-         onModeChange: @escaping (TaskViewMode) -> Void = { _ in }) {
+         editing: TaskEditActions? = nil, onModeChange: @escaping (TaskViewMode) -> Void = { _ in }) {
         self.set = set
         self.diff = diff
         self.previous = previous
         self.modes = modes
         self.focus = focus
+        self.editing = editing
         self.onModeChange = onModeChange
         let start = modes.contains(mode) ? mode : (modes.first ?? .graph)
         _state = State(initialValue: TaskViewState(mode: start))
@@ -70,9 +75,9 @@ struct TaskViews: View {
             Group {
                 switch state.mode {
                 case .graph:
-                    if let layout { TaskGraphCanvas(set: set, layout: layout, state: $state, fitRequest: fitRequest) }
+                    if let layout { TaskGraphCanvas(set: set, layout: layout, state: $state, fitRequest: fitRequest, editing: editing) }
                 case .board: TaskBoardView(set: set, state: $state)
-                case .outline: TaskOutlineView(set: set, state: $state)
+                case .outline: TaskOutlineView(set: set, state: $state, editing: editing)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -82,11 +87,17 @@ struct TaskViews: View {
             .onKeyPress(.leftArrow) { move(.left) }
             .onKeyPress(.rightArrow) { move(.right) }
             .onKeyPress(.escape) { state.escape(); return .handled }
+            .onKeyPress(keys: [.delete, .deleteForward]) { _ in deleteSelection() }
         }
         .background { shortcuts }
         .onAppear { publish() }
         .onDisappear { focus.clear(ifShowing: set) }
-        .onChange(of: set) { _, _ in publish() }
+        .onChange(of: set) { old, new in
+            // A drop in review leaves a ghost, with Restore in its inspector: show it, in this view.
+            if editing != nil, Self.droppedCount(new) > Self.droppedCount(old) { state.showDropped = true }
+            if let edge = state.selectedEdge, !new.edges.contains(edge) { state.selectedEdge = nil }
+            publish()
+        }
         .onChange(of: state.focus) { _, id in if focus.focus != id { focus.focus = id } }
         // The inspector's link buttons select a task too.
         .onChange(of: focus.focus) { _, id in if state.focus != id, let id { state.select(id, extend: false) } }
@@ -117,6 +128,25 @@ struct TaskViews: View {
         } else {
             focus.focus = state.focus
         }
+    }
+
+    static func droppedCount(_ set: TaskSet) -> Int {
+        set.nodes.filter(\.isDropped).count + set.edges.filter(\.isDropped).count
+    }
+
+    /// Delete in review: removes the selected edge, or asks to drop the task in focus (its
+    /// cascade listed first). The Board has nowhere to anchor the question, so it passes.
+    private func deleteSelection() -> KeyPress.Result {
+        guard let editing, state.mode != .board else { return .ignored }
+        if let edge = state.selectedEdge {
+            guard let op = editing.edgeOp(edge), !edge.isDropped else { return .handled }
+            editing.removeEdge(op)
+            state.selectedEdge = nil
+            return .handled
+        }
+        guard let id = state.focus, let node = set.node(id), node.opIndex != nil, !node.isDropped else { return .ignored }
+        state.pendingDrop = id
+        return .handled
     }
 
     private func move(_ direction: MoveDirection) -> KeyPress.Result {

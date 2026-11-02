@@ -4,6 +4,11 @@ import SwiftUI
 /// The inspector's Task mode: the selected task in full — header, description, acceptance, what
 /// an edit sets, delivery, reopen reason, the five link groups (each a button that selects that
 /// task) and, when Task Changes is showing, what the round changed in it, word by word.
+///
+/// In review (`editing`, spec §7.2–§7.4, §7.6) the task's fields are editable, each link group
+/// has "+" and "−", and the task can be dropped (with its cascade listed first) or restored; a
+/// drifted op shows Confirm and Drop, an in-progress edit its holder and rating. Every other
+/// state passes no `editing` and reads as before.
 struct TaskInspector: View {
     let set: TaskSet
     let id: String?
@@ -11,29 +16,47 @@ struct TaskInspector: View {
     /// The set `diff` was taken against: where the title of a link the diff removed is found,
     /// since the task is no longer in `set`.
     var previous: TaskSet?
+    /// Review only.
+    var editing: TaskEditActions?
+    /// A field took (true) or gave up the keyboard: ⌘↩ is the field's while it has it.
+    var onFieldFocus: (Bool) -> Void
     var onSelect: (String) -> Void
+
+    /// The link group whose "+" picker is open.
+    @State private var picking: LinkGroup?
+    /// Why the last add to a group was refused, by group.
+    @State private var linkErrors: [LinkGroup: String] = [:]
+    @State private var confirmingDrop = false
 
     static let placeholder = "Select a task to see it here."
 
     init(set: TaskSet, id: String?, diff: TaskSetDiff.Entry? = nil, previous: TaskSet? = nil,
+         editing: TaskEditActions? = nil, onFieldFocus: @escaping (Bool) -> Void = { _ in },
          onSelect: @escaping (String) -> Void) {
-        self.set = set; self.id = id; self.diff = diff; self.previous = previous; self.onSelect = onSelect
+        self.set = set; self.id = id; self.diff = diff; self.previous = previous
+        self.editing = editing; self.onFieldFocus = onFieldFocus; self.onSelect = onSelect
     }
 
     var body: some View {
         if let node = id.flatMap({ set.node($0) }) {
+            let fields = editing == nil || node.isDropped || node.opIndex == nil ? [] : Self.editableFields(node)
             VStack(alignment: .leading, spacing: 10) {
                 header(node)
-                if let description = node.description, !description.isEmpty {
-                    Text(description).font(.callout).fixedSize(horizontal: false, vertical: true)
-                }
-                if let acceptance = node.acceptance, !acceptance.isEmpty {
-                    section("Acceptance") { Text(acceptance).font(.callout).fixedSize(horizontal: false, vertical: true) }
-                }
-                if let edits = node.edits, !Self.editLines(edits).isEmpty {
-                    section("Changes to this task") {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(Self.editLines(edits), id: \.0) { fieldLine($0.0, $0.1) }
+                if let editing, let op = node.opIndex { review(node, op: op, editing) }
+                if !fields.isEmpty, let editing, let op = node.opIndex {
+                    fieldEditors(node, op: op, fields: fields, editing)
+                } else {
+                    if let description = node.description, !description.isEmpty {
+                        Text(description).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let acceptance = node.acceptance, !acceptance.isEmpty {
+                        section("Acceptance") { Text(acceptance).font(.callout).fixedSize(horizontal: false, vertical: true) }
+                    }
+                    if let edits = node.edits, !Self.editLines(edits).isEmpty {
+                        section("Changes to this task") {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(Self.editLines(edits), id: \.0) { fieldLine($0.0, $0.1) }
+                            }
                         }
                     }
                 }
@@ -44,6 +67,11 @@ struct TaskInspector: View {
             }
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: id) { _, _ in
+                picking = nil
+                linkErrors = [:]
+                confirmingDrop = false
+            }
             .accessibilityIdentifier("task-inspector")
         } else {
             Text(Self.placeholder)
@@ -78,23 +106,237 @@ struct TaskInspector: View {
         }
     }
 
+    // MARK: - Review
+
+    /// Drop or Restore, then what the review must decide about this task: its drift, and the
+    /// rating an in-progress holder is told with (spec §7.6).
+    @ViewBuilder private func review(_ node: TaskSet.Node, op: Int, _ editing: TaskEditActions) -> some View {
+        if node.isDropped {
+            HStack(spacing: 8) {
+                Text("Dropped in review").font(.callout).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Button("Restore") { editing.restore(op) }
+                    .help("Put this task back in the plan, with everything its drop took")
+                    .accessibilityIdentifier("task-restore")
+            }
+            .controlSize(.small)
+        } else {
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button("Drop Task…", role: .destructive) { confirmingDrop = true }
+                    .help("Leave this task out of the release")
+                    .accessibilityIdentifier("task-drop")
+                    .popover(isPresented: $confirmingDrop, arrowEdge: .bottom) {
+                        TaskDropConfirmation(editing: editing, node: node) { confirmingDrop = false }
+                    }
+            }
+            .controlSize(.small)
+            ForEach(editing.drifts(for: node, in: set), id: \.op) { drift in
+                section("Changed since triage") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        // The task's own drift is in the header already; an edge's is said here.
+                        if drift.op != op {
+                            Text(drift.text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                            Text(drift.reason).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let suggested = drift.suggested { fieldLine("Suggested rating", Self.ratingWord(suggested)) }
+                        HStack(spacing: 8) {
+                            if editing.isConfirmed(drift.op) {
+                                Text("Confirmed").font(.caption).foregroundStyle(.secondary)
+                            } else {
+                                Button("Confirm") { editing.confirmDrift(drift.op) }
+                                    .help("Release this as planned, against the task as it is now")
+                                    .accessibilityIdentifier("task-confirm-\(drift.op)")
+                            }
+                            Button("Drop", role: .destructive) {
+                                if drift.op == op { confirmingDrop = true } else { editing.removeEdge(drift.op) }
+                            }
+                            .accessibilityIdentifier("task-drift-drop-\(drift.op)")
+                            // Task 14 turns this on.
+                            Button("Send Back…") {}
+                                .disabled(true)
+                                .help("Sending tasks back to planning with a note isn't available yet.")
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
+            if let progress = editing.inProgress(op) {
+                section("In progress") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            fieldLine("Holder", progress.holder)
+                            Spacer(minLength: 8)
+                            Picker("Rating", selection: Binding(get: { progress.rating }, set: { editing.setRating(op, $0) })) {
+                                ForEach(DeliveryRating.allCases, id: \.self) { Text(Self.ratingWord($0)).tag($0) }
+                            }
+                            .labelsHidden()
+                            .fixedSize()
+                            .accessibilityIdentifier("task-rating-\(op)")
+                        }
+                        Text(progress.planned).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    // MARK: - Fields
+
+    private func fieldEditors(_ node: TaskSet.Node, op: Int, fields: [TaskSet.Field], _ editing: TaskEditActions) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(fields, id: \.self) { field in
+                TaskFieldEditor(field: field, value: Self.value(field, of: node), optional: node.origin == .edit,
+                                edited: node.reviewEdited.contains(field),
+                                commit: { editing.setField(op, field, Self.committed($0, field, origin: node.origin)) },
+                                revert: { editing.revert(op, field) }, onFocus: onFieldFocus)
+                    .id("\(node.id)|\(field.rawValue)")
+            }
+        }
+    }
+
+    /// What review can edit on each kind of task (spec §7.3): all of a new task, a follow-up's
+    /// title and description, the fields an edit's `FieldSet` carries; nothing on a reopen or a
+    /// task the plan only names.
+    static func editableFields(_ node: TaskSet.Node) -> [TaskSet.Field] {
+        switch node.origin {
+        case .new: TaskSet.Field.allCases
+        case .followUp: [.title, .description]
+        case .edit: [.title, .description, .acceptance, .priority]
+        case .reopen, .existing: []
+        }
+    }
+
+    /// The field as the plan (with review edits) has it; an edit's are what it sets, nil where it
+    /// leaves the task's own.
+    static func value(_ field: TaskSet.Field, of node: TaskSet.Node) -> String? {
+        if node.origin == .edit {
+            return switch field {
+            case .title: node.edits?.title
+            case .description: node.edits?.description
+            case .acceptance: node.edits?.acceptance
+            case .priority: node.edits?.priority.map(String.init)
+            case .labels, .type: nil
+            }
+        }
+        return switch field {
+        case .title: node.title
+        case .description: node.description
+        case .acceptance: node.acceptance
+        case .priority: node.priority.map(String.init)
+        case .labels: node.labels.joined(separator: ", ")
+        case .type: node.type
+        }
+    }
+
+    /// A draft as `setField` takes it: an empty field on an edit leaves the task's own value
+    /// (nil), and an empty acceptance is none.
+    static func committed(_ draft: String?, _ field: TaskSet.Field, origin: TaskSet.Origin) -> String? {
+        guard let draft else { return nil }
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, origin == .edit || field == .acceptance { return nil }
+        return draft
+    }
+
+    /// "Also drops 3 dependencies and 1 follow-up"; nil when the drop takes nothing else.
+    static func cascadeLine(dependencies: Int, followUps: Int) -> String? {
+        let parts = [dependencies > 0 ? "\(dependencies) \(dependencies == 1 ? "dependency" : "dependencies")" : nil,
+                     followUps > 0 ? "\(followUps) \(followUps == 1 ? "follow-up" : "follow-ups")" : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : "Also drops " + parts.joined(separator: " and ")
+    }
+
     // MARK: - Links
 
+    /// Depends on, Needed by, Child of, Parent of, Related to: the five ways a task links to
+    /// another, and the edge each adds (`edge(_:this:other:)`).
+    enum LinkGroup: String, CaseIterable, Identifiable {
+        case dependsOn = "Depends on", neededBy = "Needed by", childOf = "Child of", parentOf = "Parent of", related = "Related to"
+        var id: Self { self }
+    }
+
+    func items(_ group: LinkGroup, of id: String) -> [TaskSet.Node] {
+        switch group {
+        case .dependsOn: set.dependsOn(id)
+        case .neededBy: set.neededBy(id)
+        case .childOf: set.parents(id)
+        case .parentOf: set.children(id)
+        case .related: set.related(id)
+        }
+    }
+
+    /// The edge a link in `group` between `this` and `other` is: `from` depends on `to` for
+    /// `.blocks`, and is the child of it for `.parentChild` (`TaskSet.parents`).
+    static func edge(_ group: LinkGroup, this: String, other: String) -> (from: String, to: String, kind: EdgeKind) {
+        switch group {
+        case .dependsOn: (this, other, .blocks)
+        case .neededBy: (other, this, .blocks)
+        case .childOf: (this, other, .parentChild)
+        case .parentOf: (other, this, .parentChild)
+        case .related: (this, other, .related)
+        }
+    }
+
+    /// The set's live edges a listed link stands for; a related link either way round.
+    static func edges(_ group: LinkGroup, this: String, other: String, in set: TaskSet) -> [TaskSet.Edge] {
+        let e = edge(group, this: this, other: other)
+        return set.edges.filter { edge in
+            guard !edge.isDropped, edge.kind == e.kind else { return false }
+            return (edge.from == e.from && edge.to == e.to) || (e.kind == .related && edge.from == e.to && edge.to == e.from)
+        }
+    }
+
     @ViewBuilder private func links(_ node: TaskSet.Node) -> some View {
-        let groups = [("Depends on", set.dependsOn(node.id)), ("Needed by", set.neededBy(node.id)),
-                      ("Child of", set.parents(node.id)), ("Parent of", set.children(node.id)),
-                      ("Related to", set.related(node.id))].filter { !$0.1.isEmpty }
+        let editing = node.isDropped ? nil : editing
+        let groups = LinkGroup.allCases.map { ($0, items($0, of: node.id)) }.filter { editing != nil || !$0.1.isEmpty }
         if !groups.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(groups, id: \.0) { relation, items in
+                ForEach(groups, id: \.0) { group, items in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(relation).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Text(group.rawValue).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             .frame(width: 84, alignment: .leading)
                         VStack(alignment: .leading, spacing: 2) {
-                            ForEach(items) { linkButton($0.id, title: $0.title) }
+                            ForEach(items) { item in
+                                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                    linkButton(item.id, title: item.title)
+                                    if let editing, let op = Self.edges(group, this: node.id, other: item.id, in: set)
+                                        .lazy.compactMap(editing.edgeOp).first {
+                                        Spacer(minLength: 4)
+                                        Button { editing.removeEdge(op) } label: { Image(systemName: "minus.circle") }
+                                            .buttonStyle(.borderless)
+                                            .help("Remove this link")
+                                            .accessibilityLabel("Remove \(group.rawValue.lowercased()) \(item.title)")
+                                            .accessibilityIdentifier("task-link-remove-\(op)")
+                                    }
+                                }
+                            }
+                            if let editing { addLink(group, node: node, existing: Set(items.map(\.id)), editing) }
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// The group's "+": a searchable picker over the plan's tasks and the graph's, and the
+    /// reason under the group when the add is refused.
+    private func addLink(_ group: LinkGroup, node: TaskSet.Node, existing: Set<String>, _ editing: TaskEditActions) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Button { picking = group } label: { Image(systemName: "plus.circle") }
+                .buttonStyle(.borderless)
+                .help("Add a task to “\(group.rawValue)”")
+                .accessibilityLabel("Add to \(group.rawValue)")
+                .accessibilityIdentifier("task-link-add-\(group)")
+                .popover(isPresented: Binding(get: { picking == group }, set: { if !$0 { picking = nil } }), arrowEdge: .leading) {
+                    TaskLinkPicker(candidates: editing.linkCandidates(in: set).filter { $0.id != node.id && !existing.contains($0.id) }) { other in
+                        picking = nil
+                        let e = Self.edge(group, this: node.id, other: other)
+                        linkErrors[group] = editing.addEdge(from: e.from, to: e.to, kind: e.kind)?.message
+                    }
+                }
+            if let error = linkErrors[group] {
+                Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("task-link-error-\(group)")
             }
         }
     }
@@ -255,13 +497,14 @@ struct TaskInspector: View {
         return out
     }
 
-    static func delivery(_ d: Delivery) -> String {
-        let rating = switch d.rating {
+    static func delivery(_ d: Delivery) -> String { "\(ratingWord(d.rating)): \(d.reason)" }
+
+    static func ratingWord(_ rating: DeliveryRating) -> String {
+        switch rating {
         case .clarifying: "Clarifying"
         case .scopeChange: "Scope change"
         case .invalidating: "Invalidating"
         }
-        return "\(rating): \(d.reason)"
     }
 
     /// Old and new in one run of text: kept words plain, dropped ones struck through in red,
@@ -329,5 +572,245 @@ private struct FlowLayout: Layout {
             maxX = max(maxX, x - spacing)
         }
         return (CGSize(width: maxX, height: y + rowHeight), origins)
+    }
+}
+
+// MARK: - Review editing
+
+/// One review field (spec §7.3). Commits when it loses focus, on Return in a one-line field, or on
+/// ⌘↩ — never per keystroke, so each commit is one undo step. Description and acceptance are
+/// Markdown, with a preview.
+private struct TaskFieldEditor: View {
+    let field: TaskSet.Field
+    let value: String?
+    /// An edit's field, where blank leaves the task's own value.
+    let optional: Bool
+    let edited: Bool
+    let commit: (String?) -> ReviewEditError?
+    let revert: () -> Void
+    let onFocus: (Bool) -> Void
+
+    @State private var draft: String
+    @State private var error: String?
+    @State private var preview = false
+    @FocusState private var focused: Bool
+
+    init(field: TaskSet.Field, value: String?, optional: Bool, edited: Bool, commit: @escaping (String?) -> ReviewEditError?,
+         revert: @escaping () -> Void, onFocus: @escaping (Bool) -> Void) {
+        self.field = field; self.value = value; self.optional = optional; self.edited = edited
+        self.commit = commit; self.revert = revert; self.onFocus = onFocus
+        _draft = State(initialValue: value ?? "")
+    }
+
+    private var isMarkdown: Bool { field == .description || field == .acceptance }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(TaskEditActions.name(field).uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if isMarkdown {
+                    Button(preview ? "Edit" : "Preview") {
+                        if !preview { save() }
+                        preview.toggle()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption2)
+                    .accessibilityIdentifier("task-field-preview-\(field.rawValue)")
+                }
+            }
+            control
+            if edited {
+                HStack(spacing: 6) {
+                    Text("Edited in review").font(.caption2).foregroundStyle(.secondary)
+                    Button("Revert") {
+                        error = nil
+                        revert()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption2)
+                    .help("Put back the plan's own \(TaskEditActions.name(field).lowercased())")
+                    .accessibilityIdentifier("task-field-revert-\(field.rawValue)")
+                }
+            }
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("task-field-error-\(field.rawValue)")
+            }
+        }
+        .onChange(of: value) { _, new in if !focused { draft = new ?? "" } }
+        .onChange(of: focused) { _, now in
+            onFocus(now)
+            if !now { save() }
+        }
+        .onDisappear {
+            if focused { onFocus(false) }
+            save()
+        }
+        .background {
+            // ⌘↩ while this field has the keyboard; the review bar gives up Release's ⌘↩ meanwhile.
+            if focused {
+                Button("Commit") { save() }
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    @ViewBuilder private var control: some View {
+        switch field {
+        case .priority:
+            Picker("Priority", selection: Binding(get: { value.flatMap { Int($0) } },
+                                                  set: { error = commit($0.map(String.init))?.message })) {
+                if optional { Text("Unchanged").tag(Int?.none) }
+                ForEach(0...4, id: \.self) { Text("P\($0)").tag(Int?.some($0)) }
+            }
+            .labelsHidden()
+            .fixedSize()
+            .controlSize(.small)
+            .accessibilityIdentifier("task-field-priority")
+        case .description, .acceptance:
+            if preview {
+                Text(TaskInspector.markdown(draft)).font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.1)))
+            } else {
+                TextEditor(text: $draft)
+                    .font(.callout)
+                    .focused($focused)
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 64, maxHeight: 180)
+                    .overlay(alignment: .topLeading) {
+                        if draft.isEmpty && !focused {
+                            Text(optional ? "Unchanged" : "None").font(.callout).foregroundStyle(.tertiary)
+                                .padding(.leading, 5).allowsHitTesting(false)
+                        }
+                    }
+                    .padding(4)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
+                    .accessibilityIdentifier("task-field-\(field.rawValue)")
+            }
+        default:
+            TextField(optional ? "Unchanged" : TaskEditActions.name(field), text: $draft)
+                .textFieldStyle(.roundedBorder)
+                .font(.callout)
+                .focused($focused)
+                .onSubmit(save)
+                .accessibilityIdentifier("task-field-\(field.rawValue)")
+        }
+    }
+
+    private func save() {
+        guard draft != (value ?? "") else { return }
+        error = commit(draft)?.message
+    }
+}
+
+/// A link group's "+": the plan's tasks and the graph's, searched by title or id. Return picks the first.
+private struct TaskLinkPicker: View {
+    let candidates: [(id: String, title: String)]
+    let onPick: (String) -> Void
+
+    @State private var query = ""
+    @FocusState private var searching: Bool
+
+    var body: some View {
+        let shown = TaskInspector.linkMatches(candidates, query: query)
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("Search by title or id", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .focused($searching)
+                .onSubmit { if let first = shown.first { onPick(first.id) } }
+                .accessibilityIdentifier("task-link-search")
+            if shown.isEmpty {
+                Text("No tasks match.").font(.caption).foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(shown, id: \.id) { candidate in
+                            Button { onPick(candidate.id) } label: {
+                                HStack(spacing: 8) {
+                                    Text(candidate.title).font(.callout).lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    Text(candidate.id).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                .padding(.vertical, 4)
+                                .padding(.horizontal, 6)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("task-link-pick-\(candidate.id)")
+                        }
+                    }
+                }
+                .frame(height: min(CGFloat(shown.count) * 26, 240))
+            }
+        }
+        .padding(10)
+        .frame(width: 320)
+        .onAppear { searching = true }
+    }
+}
+
+/// The drop's confirmation (spec §7.2): what goes with the task, before anything does.
+struct TaskDropConfirmation: View {
+    let editing: TaskEditActions
+    let node: TaskSet.Node
+    var onDone: () -> Void
+
+    private static let listed = 8
+
+    var body: some View {
+        let preview = node.opIndex.map(editing.dropPreview) ?? (dependencies: [], followUps: [])
+        let lines = preview.dependencies + preview.followUps
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Drop “\(node.title)”?").font(.headline).fixedSize(horizontal: false, vertical: true)
+            Text(TaskInspector.cascadeLine(dependencies: preview.dependencies.count, followUps: preview.followUps.count)
+                 ?? "Nothing else goes with it.")
+                .font(.callout)
+                .accessibilityIdentifier("task-drop-cascade")
+            if !lines.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(lines.prefix(Self.listed).enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    if lines.count > Self.listed {
+                        Text("and \(lines.count - Self.listed) more").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Text("Restore brings it all back.").font(.caption).foregroundStyle(.tertiary)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: onDone).keyboardShortcut(.cancelAction)
+                Button("Drop", role: .destructive) {
+                    if let op = node.opIndex { editing.drop(op) }
+                    onDone()
+                }
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("task-drop-confirm")
+            }
+            .controlSize(.small)
+        }
+        .padding(14)
+        .frame(width: 300)
+    }
+}
+
+extension TaskInspector {
+    /// Candidates whose title or id contains the query, ignoring case; all of them for none.
+    static func linkMatches(_ candidates: [(id: String, title: String)], query: String) -> [(id: String, title: String)] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return candidates }
+        return candidates.filter { $0.title.localizedCaseInsensitiveContains(q) || $0.id.localizedCaseInsensitiveContains(q) }
+    }
+
+    /// Markdown as the preview shows it: inline marks, the line breaks kept.
+    static func markdown(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
     }
 }

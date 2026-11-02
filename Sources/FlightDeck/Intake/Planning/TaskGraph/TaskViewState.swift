@@ -31,6 +31,10 @@ struct TaskViewState: Equatable {
     var showRelated = false, showDropped = false, showCriticalPath = true
     /// Outline rows whose subtree is hidden.
     var collapsed: Set<String> = []
+    /// Review only: the graph edge a click picked, which Delete removes. A task selection clears it.
+    var selectedEdge: TaskSet.Edge?
+    /// Review only: the task whose drop is waiting on its confirmation popover (Delete, a context menu).
+    var pendingDrop: String?
 
     init(mode: TaskViewMode, selection: Set<String> = [], focus: String? = nil, search: String = "") {
         self.mode = mode
@@ -191,6 +195,7 @@ struct TaskViewState: Equatable {
         } else {
             focus = nil
             selection = []
+            selectedEdge = nil
         }
     }
 

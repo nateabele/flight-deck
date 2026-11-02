@@ -90,25 +90,6 @@ struct ReviewBarModel {
             + ["Commits only those paths: \(export.commitMessage)"]
     }
 
-    /// A drifted op as the interim list in the bar's disclosure shows it (Task 12 moves it into
-    /// the inspector): its words, why it drifted, and what the human decided.
-    struct DriftRow: Equatable, Identifiable {
-        enum Resolution: Equatable { case open, confirmed, dropped }
-        let index: Int
-        let text: String
-        let reason: String
-        let resolution: Resolution
-        var id: Int { index }
-    }
-
-    var driftRows: [DriftRow] {
-        drift.keys.sorted().compactMap { i in
-            guard i < ops.count, case .drifted(let reason, _)? = drift[i] else { return nil }
-            let resolution: DriftRow.Resolution = dropped.contains(i) ? .dropped : confirmed.contains(i) ? .confirmed : .open
-            return DriftRow(index: i, text: line(ops[i]).text, reason: reason, resolution: resolution)
-        }
-    }
-
     /// The task the drift count's click selects: the next unresolved drifted one after `current`
     /// in op order, wrapping; the first when `current` is none of them. An op's task is the one
     /// it makes or changes, a drifted edge's the task that depends.

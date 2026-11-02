@@ -109,6 +109,7 @@ struct IntakeDetailView: View {
     /// the pinned block covers leaves it out (`DetailLayout.pinnedBlockHeight`).
     @State private var heatmapHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.undoManager) private var undoManager
     /// Derived from files, so kept rather than re-read on every service publish (a running
     /// round publishes about once a second): see `refreshDerived`.
     @State private var summary: [ProgressItem] = []
@@ -199,7 +200,7 @@ struct IntakeDetailView: View {
                 ReviewBar(service: service, intake: intake, review: review, loadFailed: reviewFailed,
                           expanded: reviewExpanded,
                           onDiscard: DetailLayout.closeAction(for: intake.state) != nil ? { confirmingDiscard = true } : nil,
-                          onNextDrifted: showNextDrifted, onRetry: { reviewRetry += 1 })
+                          onNextDrifted: showNextDrifted, onRetry: { reviewRetry += 1 }, tasks: taskFocus)
             }
             if sections.contains(.releasedBar) {
                 Divider()
@@ -369,7 +370,8 @@ struct IntakeDetailView: View {
             Group {
                 if let reviewTasks, !reviewTasks.nodes.isEmpty {
                     TaskViews(set: reviewTasks, mode: service.taskViewMode(intake.id) ?? TaskViewState.defaultMode(for: intake.state),
-                              focus: taskFocus, onModeChange: { [service, id = intake.id] in service.setTaskViewMode($0, for: id) })
+                              focus: taskFocus, editing: editActions,
+                              onModeChange: { [service, id = intake.id] in service.setTaskViewMode($0, for: id) })
                 } else {
                     InspectorPlaceholder(title: "No Tasks", message: "This change set writes no tasks.")
                 }
@@ -415,7 +417,8 @@ struct IntakeDetailView: View {
         }
     }
 
-    /// The review bar's drift count: the next drifted task, on the Tasks side, in the inspector.
+    /// The review bar's drift count: the next drifted task, on the Tasks side, in the inspector's
+    /// Task mode, where its Confirm and Drop are.
     private func showNextDrifted() {
         guard let reviewTasks, let review else { return }
         let model = ReviewBarModel(ops: service.reviewOps(intake.id), drift: review.drift, dropped: intake.droppedOps,
@@ -423,6 +426,14 @@ struct IntakeDetailView: View {
         guard let id = model.nextDriftedTask(after: taskFocus.focus, in: reviewTasks) else { return }
         show(.tasks)
         taskFocus.focus = id
+        showInspector(.task)
+    }
+
+    /// What edits the review's tasks (spec §7.2–§7.4): in `.review` only, so every other state's
+    /// task views and inspector stay read-only. Edits are undone through the window's undo manager.
+    private var editActions: TaskEditActions? {
+        guard intake.state == .review else { return nil }
+        return TaskEditActions(service: service, intakeID: intake.id, undo: undoManager, review: review)
     }
 
     /// Quiet time after the last review edit before the review is read again (FOLLOWUPS:2567).
@@ -1167,7 +1178,11 @@ struct IntakeDetailView: View {
         if let set = taskFocus.tasks {
             TaskInspector(set: set, id: taskFocus.focus,
                           diff: taskFocus.focus.flatMap { id in taskFocus.diff?.entries.first { $0.id == id } },
-                          previous: taskFocus.previous, onSelect: { [taskFocus] in taskFocus.focus = $0 })
+                          previous: taskFocus.previous,
+                          // Only the review's own tasks: Task Changes in the plan area shows a round's, read-only.
+                          editing: taskFocus.diff == nil && set == reviewTasks ? editActions : nil,
+                          onFieldFocus: { [taskFocus] in taskFocus.editingField = $0 },
+                          onSelect: { [taskFocus] in taskFocus.focus = $0 })
         }
     }
 

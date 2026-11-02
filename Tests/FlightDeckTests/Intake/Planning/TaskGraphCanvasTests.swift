@@ -23,4 +23,28 @@ final class TaskGraphCanvasTests: XCTestCase {
         XCTAssertLessThanOrEqual(rect.width * camera.scale, 600)
         XCTAssertLessThanOrEqual(rect.height * camera.scale, 300)
     }
+
+    /// A card's handle is on its right edge, below where lines land; a dropped card has none.
+    func testHandleHitsTheRightEdgeOfLiveCards() throws {
+        var set = TaskSet(changeSet: ChangeSet(graphObservedAt: .distantPast, ops: [
+            .createBead(NewBead(tempId: "a", title: "A", description: "d")),
+            .createBead(NewBead(tempId: "b", title: "B", description: "d")),
+        ]), graph: nil)
+        let layout = TaskGraphLayout.make(set, showDropped: true)
+        let rect = try XCTUnwrap(layout.positions["new:a"])
+        let edge = TaskGraphCanvas.handlePoint(rect)
+        XCTAssertEqual(edge.x, rect.maxX)
+        XCTAssertGreaterThan(edge.y, rect.midY, "clear of the arrowheads at mid-height")
+        XCTAssertEqual(TaskGraphCanvas.handle(at: edge, in: set, layout: layout, tolerance: 9), "new:a")
+        XCTAssertEqual(TaskGraphCanvas.handle(at: CGPoint(x: edge.x + 8, y: edge.y), in: set, layout: layout, tolerance: 9), "new:a")
+        XCTAssertNil(TaskGraphCanvas.handle(at: CGPoint(x: rect.midX, y: rect.midY), in: set, layout: layout, tolerance: 9),
+                     "the middle of a card selects it; it is no handle")
+        set.nodes[set.nodes.firstIndex { $0.id == "new:a" }!].isDropped = true
+        XCTAssertNil(TaskGraphCanvas.handle(at: edge, in: set, layout: layout, tolerance: 9))
+    }
+
+    func testLinkLabelSaysWhichWayTheDependencyGoes() {
+        XCTAssertEqual(TaskGraphCanvas.linkLabel(target: "Store font size"), "Depends on Store font size")
+        XCTAssertEqual(TaskGraphCanvas.linkLabel(target: nil), "Drop on the task this one depends on")
+    }
 }

@@ -24,12 +24,18 @@ enum TaskChangeTone {
 
 /// The task graph: a band per wave, typed edges, a card per task, pan, zoom and a minimap.
 /// Every drawn point goes through the one camera transform, so cards and lines cannot drift apart.
+///
+/// In review (`editing`, spec §7.4) each card has a handle on its right edge: dragging it onto
+/// another card makes the first depend on the second, and a refusal snaps back with the reason.
+/// A click on a line selects that edge, which Delete removes (`TaskViews`).
 struct TaskGraphCanvas: View {
     let set: TaskSet
     let layout: TaskGraphLayout
     @Binding var state: TaskViewState
     /// A host increments this to ask for zoom-to-fit (the toolbar button).
     var fitRequest = 0
+    /// Review only.
+    var editing: TaskEditActions? = nil
 
     /// Below this scale a card shows its title only.
     static let titleOnlyBelow: CGFloat = 0.55
@@ -37,12 +43,32 @@ struct TaskGraphCanvas: View {
     private static let minimapSize = CGSize(width: 160, height: 100)
     /// Room above the bands for their "Wave n" labels.
     private static let labelHeight: CGFloat = 26
+    /// How near a click must land to a line to pick it, and to a handle to grab it, in screen points.
+    static let edgeTolerance: CGFloat = 6
+    static let handleRadius: CGFloat = 9
+    /// How long a refused link's reason stays up.
+    static let calloutDuration = Duration.seconds(3)
 
     @State private var camera = DAGCamera(scale: 1, center: .zero)
     @State private var fittedHash: Int?
     @State private var derived = Derived(dimmed: [], critical: [], chain: nil)
     @GestureState private var panTranslation: CGSize = .zero
     @GestureState private var magnification: CGFloat = 1
+    /// A dependency being dragged out of a card's handle, in view points.
+    @GestureState private var link: LinkDrag?
+    /// Why the last dragged dependency was refused, where it was let go.
+    @State private var callout: Callout?
+
+    private struct LinkDrag: Equatable {
+        var source: String
+        var location: CGPoint
+    }
+
+    private struct Callout: Equatable {
+        var id = UUID()
+        var message: String
+        var at: CGPoint
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -51,18 +77,32 @@ struct TaskGraphCanvas: View {
             ZStack(alignment: .bottomTrailing) {
                 Canvas { context, size in
                     Self.draw(set: set, layout: layout, state: state, dimmed: derived.dimmed, critical: derived.critical, chain: derived.chain,
-                              camera: live, in: &context, size: size)
+                              handles: editing != nil, camera: live, in: &context, size: size)
                 }
                 .contentShape(Rectangle())
-                .gesture(panGesture)
+                .gesture(dragGesture(viewport: viewport))
                 .gesture(magnifyGesture)
                 .onTapGesture { location in
-                    tap(at: live.graphPoint(fromViewPoint: location, viewport: viewport))
+                    tap(at: live.graphPoint(fromViewPoint: location, viewport: viewport), scale: live.scale)
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityChildren { accessibilityNodes(camera: live, viewport: viewport) }
 
+                if let link { rubberBand(link, camera: live, viewport: viewport) }
+                if let callout { calloutView(callout) }
+
                 minimap(camera: live, viewport: viewport).padding(12)
+            }
+            .popover(isPresented: dropBinding, attachmentAnchor: .rect(.rect(dropAnchor(camera: live, viewport: viewport))),
+                     arrowEdge: .trailing) {
+                if let editing, let node = state.pendingDrop.flatMap(set.node) {
+                    TaskDropConfirmation(editing: editing, node: node) { state.pendingDrop = nil }
+                }
+            }
+            .task(id: callout?.id) {
+                guard let shown = callout?.id, (try? await Task.sleep(for: Self.calloutDuration)) != nil,
+                      callout?.id == shown else { return }
+                callout = nil
             }
             .onAppear { fit(viewport) }
             .onChange(of: derivedKey, initial: true) { _, _ in derived = Derived(set, state: state) }
@@ -115,12 +155,24 @@ struct TaskGraphCanvas: View {
         return live
     }
 
-    private var panGesture: some Gesture {
+    /// A drag pans, unless it starts on a card's handle in review: then it draws a dependency.
+    private func dragGesture(viewport: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 2)
-            .updating($panTranslation) { value, state, _ in state = value.translation }
+            .updating($panTranslation) { value, pan, _ in
+                if handle(at: value.startLocation, viewport: viewport) == nil { pan = value.translation }
+            }
+            .updating($link) { value, link, _ in
+                if let source = handle(at: value.startLocation, viewport: viewport) {
+                    link = LinkDrag(source: source, location: value.location)
+                }
+            }
             .onEnded { value in
-                camera.center.x -= value.translation.width / camera.scale
-                camera.center.y -= value.translation.height / camera.scale
+                if let source = handle(at: value.startLocation, viewport: viewport) {
+                    finishLink(from: source, at: value.location, viewport: viewport)
+                } else {
+                    camera.center.x -= value.translation.width / camera.scale
+                    camera.center.y -= value.translation.height / camera.scale
+                }
             }
     }
 
@@ -162,23 +214,116 @@ struct TaskGraphCanvas: View {
 
     // MARK: - Interaction
 
-    private func tap(at point: CGPoint) {
-        guard let id = layout.node(at: point) else {
-            state.selection = []
-            state.focus = nil
+    /// A card selects; off the cards, in review, a line within reach selects its edge.
+    private func tap(at point: CGPoint, scale: CGFloat) {
+        if let id = layout.node(at: point) {
+            select(id, extend: NSEvent.modifierFlags.contains(.command) || NSEvent.modifierFlags.contains(.shift))
             return
         }
-        select(id, extend: NSEvent.modifierFlags.contains(.command) || NSEvent.modifierFlags.contains(.shift))
+        state.selection = []
+        state.focus = nil
+        state.selectedEdge = editing == nil ? nil : layout.edge(near: point, tolerance: Self.edgeTolerance / scale)
     }
 
-    private func select(_ id: String, extend: Bool) {
-        if extend {
-            if state.selection.contains(id) { state.selection.remove(id) } else { state.selection.insert(id) }
-            state.focus = state.selection.contains(id) ? id : state.selection.first
-        } else {
-            state.selection = [id]
-            state.focus = id
+    private func select(_ id: String, extend: Bool) { state.select(id, extend: extend) }
+
+    /// The card whose handle is under `viewPoint`, in review only.
+    private func handle(at viewPoint: CGPoint, viewport: CGSize) -> String? {
+        guard editing != nil else { return nil }
+        return Self.handle(at: camera.graphPoint(fromViewPoint: viewPoint, viewport: viewport), in: set, layout: layout,
+                           tolerance: Self.handleRadius / camera.scale)
+    }
+
+    /// The live card whose right-edge handle is within `tolerance` of `point` (graph units).
+    static func handle(at point: CGPoint, in set: TaskSet, layout: TaskGraphLayout, tolerance: CGFloat) -> String? {
+        set.nodes.first { node in
+            guard !node.isDropped, let rect = layout.positions[node.id] else { return false }
+            let h = handlePoint(rect)
+            return hypot(point.x - h.x, point.y - h.y) <= tolerance
+        }?.id
+    }
+
+    /// On the right edge, below the middle: the middle is where the lines into the card land.
+    static func handlePoint(_ rect: CGRect) -> CGPoint { CGPoint(x: rect.maxX, y: rect.maxY - 13) }
+
+    /// The card a dependency dragged from `source` would land on: any other live card.
+    private func linkTarget(_ source: String, at viewPoint: CGPoint, camera: DAGCamera, viewport: CGSize) -> TaskSet.Node? {
+        guard let id = layout.node(at: camera.graphPoint(fromViewPoint: viewPoint, viewport: viewport)), id != source,
+              let node = set.node(id), !node.isDropped else { return nil }
+        return node
+    }
+
+    private func finishLink(from source: String, at viewPoint: CGPoint, viewport: CGSize) {
+        guard let editing, let target = linkTarget(source, at: viewPoint, camera: camera, viewport: viewport) else { return }
+        if let error = editing.addEdge(from: source, to: target.id, kind: .blocks) {
+            callout = Callout(message: error.message, at: viewPoint)
         }
+    }
+
+    private var dropBinding: Binding<Bool> {
+        Binding(get: { editing != nil && state.pendingDrop.flatMap(set.node) != nil },
+                set: { if !$0 { state.pendingDrop = nil } })
+    }
+
+    /// The card waiting on its drop's answer, where the popover points.
+    private func dropAnchor(camera: DAGCamera, viewport: CGSize) -> CGRect {
+        guard let id = state.pendingDrop, let rect = layout.positions[id] else {
+            return CGRect(x: viewport.width / 2, y: viewport.height / 2, width: 1, height: 1)
+        }
+        return rect.applying(camera.transform(viewport: viewport))
+    }
+
+    // MARK: - Dragging a dependency
+
+    /// The band from the handle to the pointer, an arrow at the task depended on (as the edges
+    /// draw it), that task ringed, and which way the dependency goes.
+    private func rubberBand(_ link: LinkDrag, camera: DAGCamera, viewport: CGSize) -> some View {
+        let transform = camera.transform(viewport: viewport)
+        let start = layout.positions[link.source].map { Self.handlePoint($0).applying(transform) } ?? link.location
+        let target = linkTarget(link.source, at: link.location, camera: camera, viewport: viewport)
+        let ring = target.flatMap { layout.positions[$0.id] }?.applying(transform)
+        return ZStack {
+            Canvas { context, _ in
+                var band = Path()
+                band.move(to: start)
+                band.addLine(to: link.location)
+                context.stroke(band, with: .color(.accentColor), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [6, 4]))
+                context.fill(Self.arrowhead(tip: link.location, from: start, size: 10), with: .color(.accentColor))
+                if let ring {
+                    context.stroke(RoundedRectangle(cornerRadius: 10).path(in: ring.insetBy(dx: -3, dy: -3)),
+                                   with: .color(.accentColor), lineWidth: 2.5)
+                }
+            }
+            Text(Self.linkLabel(target: target?.title))
+                .font(.caption)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(.regularMaterial, in: Capsule())
+                .fixedSize()
+                .position(x: link.location.x, y: link.location.y - 22)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    static func linkLabel(target: String?) -> String {
+        target.map { "Depends on \($0)" } ?? "Drop on the task this one depends on"
+    }
+
+    private func calloutView(_ callout: Callout) -> some View {
+        Text(callout.message)
+            .font(.callout)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: 320)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.orange.opacity(0.6)))
+            .position(x: callout.at.x, y: callout.at.y - 30)
+            .allowsHitTesting(false)
+            .transition(.opacity)
+            .accessibilityIdentifier("task-graph-callout")
     }
 
     // MARK: - Accessibility
@@ -196,6 +341,11 @@ struct TaskGraphCanvas: View {
                     .accessibilityLabel(Self.accessibilityLabel(node))
                     .accessibilityAddTraits(state.selection.contains(node.id) ? [.isButton, .isSelected] : .isButton)
                     .accessibilityAction { select(node.id, extend: false) }
+                    .accessibilityActions {
+                        if editing != nil, node.opIndex != nil, !node.isDropped {
+                            Button("Drop Task…") { state.pendingDrop = node.id }
+                        }
+                    }
             }
         }
     }
@@ -244,7 +394,8 @@ struct TaskGraphCanvas: View {
     }
 
     private static func draw(set: TaskSet, layout: TaskGraphLayout, state: TaskViewState, dimmed: Set<String>,
-                             critical: Set<Set<String>>, chain: Set<String>?, camera: DAGCamera, in context: inout GraphicsContext, size: CGSize) {
+                             critical: Set<Set<String>>, chain: Set<String>?, handles: Bool, camera: DAGCamera,
+                             in context: inout GraphicsContext, size: CGSize) {
         let scale = camera.scale
         let px = 1 / scale   // one screen point, in graph units
         context.concatenate(camera.transform(viewport: size))
@@ -274,6 +425,7 @@ struct TaskGraphCanvas: View {
                 if let chain { if !(chain.contains(edge.from) && chain.contains(edge.to)) { color = color.opacity(0.12) } }
                 else { color = color.opacity(0.35) }
             }
+            if edge == state.selectedEdge { width = 3; color = .accentColor }
             var style = StrokeStyle(lineWidth: width * px, lineCap: .round, lineJoin: .round)
             if edge.kind == .related { style.dash = [1 * px, 4 * px]; style.lineWidth = 1.5 * px }
             else if edge.isHeld { style.dash = [6 * px, 4 * px] }
@@ -291,6 +443,12 @@ struct TaskGraphCanvas: View {
             guard let rect = layout.positions[node.id], rect.intersects(visible) else { continue }
             drawNode(node, rect: rect, titleOnly: titleOnly, px: px, selected: state.selection.contains(node.id),
                      focused: state.focus == node.id, dimmed: dimmed.contains(node.id), in: &context)
+            if handles && !node.isDropped {
+                let h = handlePoint(rect)
+                let dot = CGRect(x: h.x - 4.5 * px, y: h.y - 4.5 * px, width: 9 * px, height: 9 * px)
+                context.fill(Path(ellipseIn: dot), with: .color(Color(nsColor: .controlBackgroundColor)))
+                context.stroke(Path(ellipseIn: dot), with: .color(.accentColor), lineWidth: 1.5 * px)
+            }
         }
     }
 

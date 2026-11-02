@@ -107,4 +107,81 @@ final class TaskInspectorTests: XCTestCase {
         XCTAssertTrue(TaskInspector.isLinkEnabled("new:c", in: new), "an added link's task is in the plan")
         XCTAssertFalse(TaskInspector.isLinkEnabled("new:b", in: new), "a removed link's task is gone")
     }
+
+    // MARK: - Review editing
+
+    func testEditableFieldsByOrigin() {
+        XCTAssertEqual(TaskInspector.editableFields(node(.new)), TaskSet.Field.allCases)
+        XCTAssertEqual(TaskInspector.editableFields(node(.followUp(of: "fd-3"))), [.title, .description])
+        XCTAssertEqual(TaskInspector.editableFields(node(.edit)), [.title, .description, .acceptance, .priority])
+        XCTAssertEqual(TaskInspector.editableFields(node(.reopen)), [])
+        XCTAssertEqual(TaskInspector.editableFields(node(.existing)), [])
+    }
+
+    /// A new task's fields are its own; an edit's are what it sets, nil where it leaves the task's.
+    func testFieldValues() {
+        var n = node()
+        n.labels = ["ui", "prefs"]
+        n.type = "task"
+        XCTAssertEqual(TaskInspector.value(.title, of: n), "A")
+        XCTAssertEqual(TaskInspector.value(.priority, of: n), "2")
+        XCTAssertEqual(TaskInspector.value(.labels, of: n), "ui, prefs")
+        XCTAssertEqual(TaskInspector.value(.acceptance, of: n), "a")
+        n.origin = .edit
+        n.edits = FieldSet(title: "Renamed", priority: 1)
+        XCTAssertEqual(TaskInspector.value(.title, of: n), "Renamed")
+        XCTAssertEqual(TaskInspector.value(.priority, of: n), "1")
+        XCTAssertNil(TaskInspector.value(.description, of: n))
+    }
+
+    func testBlankCommitsAsNoneOnlyWhereNoneMeansSomething() {
+        XCTAssertNil(TaskInspector.committed("  ", .title, origin: .edit), "an edit's blank title leaves the task's own")
+        XCTAssertNil(TaskInspector.committed("", .acceptance, origin: .new), "no acceptance")
+        XCTAssertEqual(TaskInspector.committed("", .title, origin: .new), "", "a new task's title is the validator's to refuse")
+        XCTAssertEqual(TaskInspector.committed("x", .description, origin: .edit), "x")
+    }
+
+    func testCascadeLine() {
+        XCTAssertEqual(TaskInspector.cascadeLine(dependencies: 3, followUps: 0), "Also drops 3 dependencies")
+        XCTAssertEqual(TaskInspector.cascadeLine(dependencies: 1, followUps: 2), "Also drops 1 dependency and 2 follow-ups")
+        XCTAssertEqual(TaskInspector.cascadeLine(dependencies: 0, followUps: 1), "Also drops 1 follow-up")
+        XCTAssertNil(TaskInspector.cascadeLine(dependencies: 0, followUps: 0))
+    }
+
+    /// Depends on X: this depends on X. Needed by X: X depends on this. Child of X: this is X's
+    /// child (`TaskSet.parents`). Parent of X: X is this one's child.
+    func testLinkGroupsMapToEdges() {
+        func e(_ g: TaskInspector.LinkGroup) -> String {
+            let edge = TaskInspector.edge(g, this: "me", other: "x")
+            return "\(edge.from)>\(edge.to):\(edge.kind.rawValue)"
+        }
+        XCTAssertEqual(e(.dependsOn), "me>x:blocks")
+        XCTAssertEqual(e(.neededBy), "x>me:blocks")
+        XCTAssertEqual(e(.childOf), "me>x:parent-child")
+        XCTAssertEqual(e(.parentOf), "x>me:parent-child")
+        XCTAssertEqual(e(.related), "me>x:related")
+        // And each group lists what that edge adds.
+        let s = set([create("a", "A"), create("b", "B"),
+                     .addEdge(from: .new("a"), to: .new("b"), kind: .parentChild),
+                     .addEdge(from: .new("b"), to: .new("a"), kind: .related)])
+        XCTAssertEqual(s.parents("new:a").map(\.id), ["new:b"])
+        XCTAssertEqual(TaskInspector.edges(.childOf, this: "new:a", other: "new:b", in: s).map(\.opIndex), [2])
+        XCTAssertEqual(TaskInspector.edges(.parentOf, this: "new:b", other: "new:a", in: s).map(\.opIndex), [2])
+        XCTAssertEqual(TaskInspector.edges(.related, this: "new:a", other: "new:b", in: s).map(\.opIndex), [3], "either way round")
+    }
+
+    func testLinkPickerSearchesTitleAndId() {
+        let all = [(id: "new:a", title: "Store font size"), (id: "fd-9", title: "Font at surface init"), (id: "fd-12", title: "Settings")]
+        XCTAssertEqual(TaskInspector.linkMatches(all, query: "").map(\.id), ["new:a", "fd-9", "fd-12"])
+        XCTAssertEqual(TaskInspector.linkMatches(all, query: "FONT").map(\.id), ["new:a", "fd-9"])
+        XCTAssertEqual(TaskInspector.linkMatches(all, query: "fd-1").map(\.id), ["fd-12"])
+    }
+
+    /// No "bead" in anything review editing says.
+    func testReviewEditingWordsSayTask() {
+        let words = [TaskInspector.cascadeLine(dependencies: 2, followUps: 1)!, TaskGraphCanvas.linkLabel(target: "X"),
+                     TaskGraphCanvas.linkLabel(target: nil)]
+            + TaskSet.Field.allCases.map(TaskEditActions.name) + [EdgeKind.blocks, .related, .parentChild].map(TaskEditActions.noun)
+        for w in words { XCTAssertFalse(w.localizedCaseInsensitiveContains("bead"), w) }
+    }
 }
