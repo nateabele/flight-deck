@@ -28,6 +28,7 @@
 
 mod clang;
 mod interface;
+mod persist;
 
 use crate::pkgview::{PackageId, PkgKind, PkgSymbol};
 use std::collections::{BTreeSet, HashMap};
@@ -188,6 +189,11 @@ fn cache() -> &'static Mutex<Cache> {
     C.get_or_init(Default::default)
 }
 
+/// Drop every SDK module this process holds (see `pkgview::forget_loaded`).
+pub fn forget() {
+    *cache().lock().unwrap() = Cache::default();
+}
+
 /// What `status` reports: SDK modules parsed, the names they declare, and modules imported that
 /// the SDK has no surface for (a repository module, a package checkout, a C module like `Darwin`).
 pub struct SdkStats {
@@ -221,7 +227,15 @@ pub fn module(sdk: &Sdk, name: &str) -> Option<Arc<SwiftModule>> {
     if parsed.is_none() {
         c.missing.insert(name.to_string());
     }
-    c.loaded.entry(key).or_insert(parsed).clone()
+    c.loaded
+        .entry(key)
+        .or_insert_with(|| {
+            if let Some(m) = &parsed {
+                crate::pkgstore::charge("swift", persist::heap_estimate(m));
+            }
+            parsed
+        })
+        .clone()
 }
 
 /// Modules every Swift file imports without saying so.
@@ -328,17 +342,20 @@ fn load(sdk: &Sdk, name: &str) -> Option<SwiftModule> {
     if iface.is_none() && headers.is_none() {
         return None;
     }
-    let mut m = SwiftModule::new(name, pkg);
-    if let Some(h) = &headers {
-        clang::parse_framework(&mut m, h, name, sdk);
-    }
-    if let Some(i) = iface
-        && let Ok(text) = std::fs::read_to_string(&i)
-    {
-        interface::parse(&mut m, &text);
-    }
-    m.reexports.retain(|r| r != name);
-    Some(m)
+    let sources: Vec<&Path> = headers.iter().map(PathBuf::as_path).chain(iface.as_deref()).collect();
+    persist::module(sdk, name, &pkg, &sources, || {
+        let mut m = SwiftModule::new(name, pkg.clone());
+        if let Some(h) = &headers {
+            clang::parse_framework(&mut m, h, name, sdk);
+        }
+        if let Some(i) = &iface
+            && let Ok(text) = std::fs::read_to_string(i)
+        {
+            interface::parse(&mut m, &text);
+        }
+        m.reexports.retain(|r| r != name);
+        Some(m)
+    })
 }
 
 // ---- lookups ----------------------------------------------------------------------------------

@@ -18,6 +18,7 @@
 //! lists it. A miss is not cached, so a package built later is picked up by the next project load.
 
 pub mod cargo;
+pub(crate) mod persist;
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -72,6 +73,35 @@ pub enum PkgKind {
 }
 
 impl PkgKind {
+    /// Every kind, in the order whose positions are the codes `pkgstore` writes: append, never
+    /// reorder (a change that cannot be appended bumps `pkgstore::PARSER_VERSION`).
+    pub const ALL: [PkgKind; 16] = [
+        PkgKind::Function,
+        PkgKind::Type,
+        PkgKind::TypeAlias,
+        PkgKind::Constructor,
+        PkgKind::Operator,
+        PkgKind::Class,
+        PkgKind::Interface,
+        PkgKind::Variable,
+        PkgKind::Namespace,
+        PkgKind::Enum,
+        PkgKind::Member,
+        PkgKind::Trait,
+        PkgKind::Macro,
+        PkgKind::Method,
+        PkgKind::Const,
+        PkgKind::Module,
+    ];
+
+    pub fn code(self) -> u8 {
+        Self::ALL.iter().position(|k| *k == self).unwrap_or(0) as u8
+    }
+
+    pub fn from_code(c: u8) -> Option<PkgKind> {
+        Self::ALL.get(c as usize).copied()
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             PkgKind::Function => "function",
@@ -250,6 +280,18 @@ fn cache() -> &'static Mutex<Cache> {
     C.get_or_init(Default::default)
 }
 
+/// Drop every package view this process holds (Elm, Rust, npm, Elixir, Swift SDK) and the heap
+/// they were charged, as a daemon restart would, without touching the persistent cache. For
+/// tests, which cannot restart a process in the middle of a test.
+pub fn forget_loaded() {
+    *cache().lock().unwrap() = Cache::default();
+    cargo::forget();
+    npm::forget();
+    crate::hexview::forget();
+    crate::pkgview_swift::forget();
+    crate::pkgstore::reset_heap();
+}
+
 /// What `status` reports: package versions parsed, exported names, and versions skipped for want
 /// of a docs.json.
 pub struct PackageStats {
@@ -282,18 +324,48 @@ pub fn elm_package(home: &Path, name: &str, version: &str) -> Option<Arc<PkgModu
     // Parsed outside the lock: two threads may both parse a package once, which is cheaper than
     // making every other lookup wait behind a 1 MB JSON parse.
     let id = Arc::new(PackageId { manager: "elm", name: name.to_string(), version: version.to_string() });
-    let parsed = std::fs::read_to_string(&path).ok().and_then(|t| parse_docs(&t, &id));
+    let parsed = parse_cached(&path, &id);
     let mut c = cache().lock().unwrap();
     match parsed {
         Some(m) => {
             c.missing.remove(&id.to_string());
-            Some(c.loaded.entry(path).or_insert_with(|| Arc::new(m)).clone())
+            Some(
+                c.loaded
+                    .entry(path)
+                    .or_insert_with(|| {
+                        crate::pkgstore::charge("elm", persist::modules_heap(&m));
+                        Arc::new(m)
+                    })
+                    .clone(),
+            )
         }
         None => {
             c.missing.insert(id.to_string());
             None
         }
     }
+}
+
+/// `parse_docs` of the file at `path`, from the persistent cache when the file is as it was
+/// (size and modification time) when it was parsed.
+fn parse_cached(path: &Path, id: &Arc<PackageId>) -> Option<PkgModules> {
+    use crate::pkgstore::{self, Dec, Enc};
+    let (size, mtime) = pkgstore::stat_sig(path)?;
+    pkgstore::cached(
+        "elm",
+        &format!("{id}|{}", path.display()),
+        &format!("{size}:{mtime}"),
+        |raw| {
+            let mut d = Dec::new(raw, id.clone())?;
+            let m = persist::decode_modules(&mut d)?;
+            d.end().then_some(m)
+        },
+        || std::fs::read_to_string(path).ok().and_then(|t| parse_docs(&t, id)),
+        |m| {
+            let mut e = Enc::new(id);
+            persist::encode_modules(&mut e, m).then(|| e.finish()).flatten()
+        },
+    )
 }
 
 /// Parse a docs.json (`[{name, comment, unions, aliases, values, binops}]`; the schema is the same

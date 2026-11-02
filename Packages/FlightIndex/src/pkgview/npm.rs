@@ -34,6 +34,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 use tree_sitter::Node;
 
+mod persist;
+
 /// How many re-export, import and `extends` hops one lookup may take. Bundled declaration
 /// chunks import each other in cycles; a lookup that goes round one stops here.
 const MAX_DEPTH: u8 = 16;
@@ -725,6 +727,11 @@ fn cache() -> &'static Mutex<Cache> {
     C.get_or_init(Default::default)
 }
 
+/// Drop every declaration file this process holds (see `pkgview::forget_loaded`).
+pub(super) fn forget() {
+    *cache().lock().unwrap() = Cache::default();
+}
+
 /// npm package versions read and module tables built, for `status`.
 pub fn stats() -> (usize, usize) {
     let c = cache().lock().unwrap();
@@ -750,13 +757,19 @@ fn load(package: &Arc<PackageId>, root: &Path, path: &Path) -> Option<Arc<DtsFil
         package: package.clone(),
         root: root.to_path_buf(),
         path: path.to_path_buf(),
-        scopes: parse_dts(&src, module),
+        scopes: persist::scopes(&src, module, package),
         syms: Default::default(),
         bindings: Default::default(),
         type_tables: Default::default(),
         ns_tables: Default::default(),
     });
-    Some(cache().lock().unwrap().files.entry(key).or_insert(f).clone())
+    match cache().lock().unwrap().files.entry(key) {
+        std::collections::hash_map::Entry::Occupied(o) => Some(o.get().clone()),
+        std::collections::hash_map::Entry::Vacant(v) => {
+            crate::pkgstore::charge("npm", persist::heap_estimate(&f.scopes));
+            Some(v.insert(f).clone())
+        }
+    }
 }
 
 fn file_key(f: &DtsFile) -> FileKey {
@@ -914,7 +927,13 @@ fn sym(f: &DtsFile, s: usize, name: &str, kind: PkgKind, sig: &str, ns: u8) -> A
     }
     let sc = &f.scopes[s];
     let x = Arc::new(PkgSymbol { package: f.package.clone(), module: sc.module.clone(), name: format!("{}{name}", sc.prefix), kind, signature: Some(sig.to_string()) });
-    f.syms.lock().unwrap().entry(key).or_insert(x).clone()
+    match f.syms.lock().unwrap().entry(key) {
+        std::collections::hash_map::Entry::Occupied(o) => o.get().clone(),
+        std::collections::hash_map::Entry::Vacant(v) => {
+            crate::pkgstore::charge("npm", persist::symbol_heap(&x, v.key().1.len()));
+            v.insert(x).clone()
+        }
+    }
 }
 
 fn table(f: &DtsFile, name: &str) -> ModuleExports {
@@ -1247,7 +1266,13 @@ fn module_table(f: &Arc<DtsFile>, s: usize) -> Arc<ModuleExports> {
         Arc::new(t)
     });
     match built {
-        Some(t) => cache().lock().unwrap().entries.entry(key).or_insert(t).clone(),
+        Some(t) => match cache().lock().unwrap().entries.entry(key) {
+            std::collections::hash_map::Entry::Occupied(o) => o.get().clone(),
+            std::collections::hash_map::Entry::Vacant(v) => {
+                crate::pkgstore::charge("npm", persist::table_heap(&t));
+                v.insert(t).clone()
+            }
+        },
         // Asked for while being built (two modules that `import * as` each other).
         None => Arc::new(table(f, &f.scopes[s].module)),
     }
