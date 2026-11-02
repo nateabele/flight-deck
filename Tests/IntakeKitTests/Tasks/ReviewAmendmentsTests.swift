@@ -1,0 +1,199 @@
+import Foundation
+import XCTest
+@testable import IntakeKit
+
+final class ReviewAmendmentsTests: XCTestCase {
+    private let at = Date(timeIntervalSince1970: 1_790_000_000)
+    private let open = Precondition(status: "open", assignee: nil)
+    private let graph = GraphSnapshot(
+        beads: [
+            "fd-1": BeadSnapshot(id: "fd-1", title: "One", status: "open"),
+            "fd-2": BeadSnapshot(id: "fd-2", title: "Two", status: "open"),
+        ],
+        edges: [DepEdge(dependent: "fd-1", dependency: "fd-2")])
+
+    private func task(_ t: String, title: String = "T", priority: Int = 2) -> ChangeOp {
+        .createBead(NewBead(tempId: t, title: title, priority: priority, description: "d", acceptance: "a", labels: ["x"]))
+    }
+
+    /// 0 store, 1 apply, 2 menu, 3 apply->store, 4 menu->apply, 5 store->fd-2, 6 followUp of fd-1,
+    /// 7 edit fd-1, 8 reopen fd-2.
+    private var base: ChangeSet {
+        ChangeSet(graphObservedAt: at, ops: [
+            task("store"), task("apply"), task("menu"),
+            .addEdge(from: .new("apply"), to: .new("store"), kind: .blocks),
+            .addEdge(from: .new("menu"), to: .new("apply"), kind: .blocks),
+            .addEdge(from: .new("store"), to: .existing("fd-2"), kind: .blocks),
+            .followUp(tempId: "fu", of: "fd-1", title: "Later", description: "d", pre: open),
+            .editBead(id: "fd-1", set: FieldSet(title: "Uno"), pre: open, delivery: nil),
+            .reopen(id: "fd-2", reason: "r", pre: open),
+        ])
+    }
+
+    func testDropTaskCascadesEdgesAndFollowUps() {
+        var r = ReviewAmendments(base: base, patch: nil)
+        XCTAssertEqual(r.cascade(dropping: 0), [0, 3, 5])
+        XCTAssertEqual(r.drop(0), [0, 3, 5])
+        XCTAssertEqual(r.patch.remove, [0, 3, 5])
+        XCTAssertEqual(r.amended.ops.count, 6)
+        XCTAssertEqual(r.dropped.ops.keys.sorted(), [0, 3, 5])
+        XCTAssertEqual(r.cascade(dropping: 7), [7])
+        XCTAssertEqual(r.cascade(dropping: 4), [4])
+    }
+
+    func testDropTaskCascadesToItsFollowUps() {
+        let cs = ChangeSet(graphObservedAt: at, ops: [
+            task("a"), .followUp(tempId: "fu", of: "new:a", title: "L", description: "d", pre: open),
+            .addEdge(from: .new("fu"), to: .new("a"), kind: .related),
+        ])
+        XCTAssertEqual(ReviewAmendments(base: cs, patch: nil).cascade(dropping: 0), [0, 1, 2])
+    }
+
+    func testRestoreUndoesCascade() {
+        var r = ReviewAmendments(base: base, patch: nil)
+        r.drop(0)
+        r.restore(0)
+        XCTAssertEqual(r.patch.remove, [])
+        XCTAssertEqual(r.amended, base)
+    }
+
+    func testRestoreKeepsEdgeOfAnotherDroppedTaskDropped() {
+        var r = ReviewAmendments(base: base, patch: nil)
+        r.drop(1)
+        r.drop(0)
+        r.restore(0)
+        XCTAssertEqual(r.patch.remove, [1, 3, 4])
+        _ = r.amended
+    }
+
+    func testStableIndexSurvivesEarlierDrop() throws {
+        var r = ReviewAmendments(base: base, patch: nil)
+        r.drop(2)
+        try r.addEdge(from: .new("apply"), to: .existing("fd-1"), kind: .blocks, graph: graph)
+        XCTAssertEqual(r.stableIndices, [0, 1, 3, 5, 6, 7, 8, 9])
+        XCTAssertEqual(r.stableIndices.count, r.amended.ops.count)
+        XCTAssertEqual(r.dropped.ops.keys.sorted(), [2, 4])
+    }
+
+    func testAddEdgeRefusesCycleThroughExistingGraph() {
+        var r = ReviewAmendments(base: ChangeSet(graphObservedAt: at, ops: [task("a")]), patch: nil)
+        XCTAssertThrowsError(try r.addEdge(from: .existing("fd-2"), to: .existing("fd-1"), kind: .blocks, graph: graph)) {
+            XCTAssertEqual($0 as? ReviewEditError, .invalid(.cycle))
+        }
+        XCTAssertEqual(r.patch, ChangeSetPatch())
+    }
+
+    func testAddEdgeRefusesDuplicate() {
+        var r = ReviewAmendments(base: base, patch: nil)
+        XCTAssertThrowsError(try r.addEdge(from: .new("apply"), to: .new("store"), kind: .blocks, graph: graph)) {
+            XCTAssertEqual($0 as? ReviewEditError, .duplicateEdge)
+        }
+    }
+
+    func testRemoveEdgeBaseAndAdded() throws {
+        var r = ReviewAmendments(base: base, patch: nil)
+        try r.addEdge(from: .new("menu"), to: .new("store"), kind: .related, graph: graph)
+        r.removeEdge(at: 9)
+        XCTAssertEqual(r.patch.add, [])
+        r.removeEdge(at: 3)
+        XCTAssertEqual(r.patch.remove, [3])
+    }
+
+    func testSetFieldOnCreateTask() throws {
+        var r = ReviewAmendments(base: base, patch: nil)
+        try r.set(.title, to: "Better", at: 0)
+        try r.set(.priority, to: "1", at: 0)
+        try r.set(.labels, to: "a, b ,", at: 0)
+        guard case .createBead(let b) = r.amended.ops[0] else { return XCTFail() }
+        XCTAssertEqual([b.title, "\(b.priority)"], ["Better", "1"])
+        XCTAssertEqual(b.labels, ["a", "b"])
+        XCTAssertEqual(r.editedFields[0], [.title, .priority, .labels])
+        XCTAssertThrowsError(try r.set(.priority, to: "high", at: 0)) { XCTAssertEqual($0 as? ReviewEditError, .notEditable) }
+        try r.set(.title, to: "T", at: 0)
+        XCTAssertEqual(r.editedFields[0], [.priority, .labels])
+    }
+
+    func testSetFieldOnExistingOnlyIsNotEditable() {
+        var r = ReviewAmendments(base: base, patch: nil)
+        XCTAssertThrowsError(try r.set(.title, to: "x", at: 8)) { XCTAssertEqual($0 as? ReviewEditError, .notEditable) }
+        XCTAssertThrowsError(try r.set(.acceptance, to: "x", at: 6)) { XCTAssertEqual($0 as? ReviewEditError, .notEditable) }
+        XCTAssertThrowsError(try r.set(.labels, to: "x", at: 7)) { XCTAssertEqual($0 as? ReviewEditError, .notEditable) }
+        XCTAssertThrowsError(try r.set(.title, to: "x", at: 3)) { XCTAssertEqual($0 as? ReviewEditError, .notEditable) }
+        XCTAssertThrowsError(try r.set(.title, to: "x", at: 99)) { XCTAssertEqual($0 as? ReviewEditError, .notEditable) }
+    }
+
+    func testSetFieldOnEditAndFollowUp() throws {
+        var r = ReviewAmendments(base: base, patch: nil)
+        try r.set(.priority, to: "0", at: 7)
+        try r.set(.description, to: "new", at: 6)
+        XCTAssertEqual(r.editedFields, [7: [.priority], 6: [.description]])
+    }
+
+    func testRevertRemovesReplacement() throws {
+        var r = ReviewAmendments(base: base, patch: nil)
+        try r.set(.title, to: "Better", at: 0)
+        try r.set(.description, to: "Other", at: 0)
+        r.revert(.title, at: 0)
+        XCTAssertEqual(r.editedFields[0], [.description])
+        r.revert(.description, at: 0)
+        XCTAssertEqual(r.patch.replace, [])
+        XCTAssertEqual(r.amended, base)
+    }
+
+    func testLockedIndices() throws {
+        var r = ReviewAmendments(base: base, patch: nil)
+        try r.set(.title, to: "Better", at: 1)
+        r.drop(2)
+        XCTAssertEqual(r.lockedIndices, [1, 2, 4])
+    }
+
+    func testDropClearsAReplacementOnTheDroppedOp() throws {
+        var r = ReviewAmendments(base: base, patch: nil)
+        try r.set(.title, to: "Better", at: 2)
+        r.drop(2)
+        XCTAssertEqual(r.patch.replace, [])
+        _ = r.amended
+    }
+
+    func testStaleSavedPatchIsTrimmedNotTrapped() {
+        let r = ReviewAmendments(base: base, patch: ChangeSetPatch(remove: [99, 1, 1]))
+        XCTAssertEqual(r.patch.remove, [1])
+    }
+
+    func testIntakeRoundTripsReviewPatch() throws {
+        var i = Intake(projectPath: "/p", intent: "x")
+        i.changeSet = base
+        var r = ReviewAmendments(base: base, patch: nil)
+        r.drop(0)
+        try r.set(.title, to: "Better", at: 1)
+        i.reviewPatch = r.patch
+        let data = try IntakeJSON.encoder.encode(i)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("droppedOps"))
+        let back = try IntakeJSON.decoder.decode(Intake.self, from: data)
+        XCTAssertEqual(back, i)
+        XCTAssertEqual(back.droppedOps, [0, 3, 5])
+    }
+
+    func testDroppedOpsViewRewritesAndClearsPatch() {
+        var i = Intake(projectPath: "/p", intent: "x")
+        i.droppedOps = [2, 1]
+        XCTAssertEqual(i.reviewPatch, ChangeSetPatch(remove: [1, 2]))
+        i.reviewPatch?.add = [task("z")]
+        i.droppedOps = []
+        XCTAssertEqual(i.reviewPatch?.add.count, 1)
+        i.reviewPatch?.add = []
+        i.droppedOps = []
+        XCTAssertNil(i.reviewPatch)
+    }
+
+    func testLegacyDroppedOpsDecodeToPatch() throws {
+        var i = Intake(projectPath: "/p", intent: "x")
+        i.droppedOps = [4, 2]
+        var json = try JSONSerialization.jsonObject(with: IntakeJSON.encoder.encode(i)) as! [String: Any]
+        json["reviewPatch"] = nil
+        json["droppedOps"] = [4, 2]
+        let back = try IntakeJSON.decoder.decode(Intake.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(back.reviewPatch, ChangeSetPatch(remove: [2, 4]))
+        XCTAssertEqual(back.droppedOps, [2, 4])
+    }
+}

@@ -124,9 +124,24 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
     public var failure: String?
     public var rawFailureOutput: String?
     public var release: ReleaseRecord?
+    /// Keyed by stable index (`ReviewAmendments`: base op i is i, the k-th added op is
+    /// `changeSet.ops.count + k`).
     public var ratingOverrides: [Int: DeliveryRating]
-    public var droppedOps: Set<Int>
+    /// The human's review edits to `changeSet`, as the patch a polish round would hand back.
+    public var reviewPatch: ChangeSetPatch?
+    /// Stable indices of ops whose drift the human confirmed.
     public var confirmedDrift: Set<Int>
+
+    /// Base indices the review dropped: a view over `reviewPatch.remove`. Setting it rewrites
+    /// `remove`, and clears the patch when nothing else is in it. Never encoded on its own.
+    public var droppedOps: Set<Int> {
+        get { Set(reviewPatch?.remove ?? []) }
+        set {
+            var patch = reviewPatch ?? ChangeSetPatch()
+            patch.remove = newValue.sorted()
+            reviewPatch = patch == ChangeSetPatch() ? nil : patch
+        }
+    }
 
     /// Create a new intake with the given project path and intent.
     /// - Parameters:
@@ -164,7 +179,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         self.rawFailureOutput = nil
         self.release = nil
         self.ratingOverrides = [:]
-        self.droppedOps = Set<Int>()
+        self.reviewPatch = nil
         self.confirmedDrift = Set<Int>()
     }
 
@@ -172,7 +187,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         case id, projectPath, intent, createdAt, state, recommended, recommendationReason
         case chosenPreset, roundConfig
         case triage, exchanges, changeSet, failure, rawFailureOutput, release
-        case ratingOverrides, droppedOps, confirmedDrift
+        case ratingOverrides, reviewPatch, droppedOps, confirmedDrift
     }
 
     public init(from decoder: Decoder) throws {
@@ -195,10 +210,12 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         rawFailureOutput = try container.decodeIfPresent(String.self, forKey: .rawFailureOutput)
         release = try container.decodeIfPresent(ReleaseRecord.self, forKey: .release)
         ratingOverrides = try container.decodeIfPresent([Int: DeliveryRating].self, forKey: .ratingOverrides) ?? [:]
-        let droppedOpsArray = try container.decodeIfPresent([Int].self, forKey: .droppedOps) ?? []
-        droppedOps = Set(droppedOpsArray)
+        reviewPatch = try container.decodeIfPresent(ChangeSetPatch.self, forKey: .reviewPatch)
         let confirmedDriftArray = try container.decodeIfPresent([Int].self, forKey: .confirmedDrift) ?? []
         confirmedDrift = Set(confirmedDriftArray)
+        // Written before the review patch: the dropped indices are the patch's `remove`.
+        let legacyDropped = try container.decodeIfPresent([Int].self, forKey: .droppedOps) ?? []
+        if !legacyDropped.isEmpty { droppedOps = droppedOps.union(legacyDropped) }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -221,10 +238,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         if !ratingOverrides.isEmpty {
             try container.encode(ratingOverrides, forKey: .ratingOverrides)
         }
-        let droppedOpsArray = Array(droppedOps).sorted()
-        if !droppedOpsArray.isEmpty {
-            try container.encode(droppedOpsArray, forKey: .droppedOps)
-        }
+        try container.encodeIfPresent(reviewPatch, forKey: .reviewPatch)
         let confirmedDriftArray = Array(confirmedDrift).sorted()
         if !confirmedDriftArray.isEmpty {
             try container.encode(confirmedDriftArray, forKey: .confirmedDrift)

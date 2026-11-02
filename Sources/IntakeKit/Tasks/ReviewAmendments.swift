@@ -1,0 +1,267 @@
+import Foundation
+
+/// A human's review edits to a plan, held as a `ChangeSetPatch` on the checkpoint's change set
+/// (the same shape a polish round hands back), so the change set itself is never rewritten.
+///
+/// Every op has a stable index: base op *i* keeps *i*, whatever is dropped before it; the op at
+/// `patch.add[k]` is `base.ops.count + k`. A `replace` keeps its index, and a `remove` keeps it
+/// too (the op becomes a dropped ghost). Review state keyed by op (`confirmedDrift`,
+/// `ratingOverrides`) uses these indices.
+///
+/// Every mutating method leaves the patch valid, so `amended` always applies. Review never
+/// writes `patch.redirect`.
+public struct ReviewAmendments: Equatable, Sendable {
+    public var base: ChangeSet
+    public var patch: ChangeSetPatch
+
+    /// A patch from disk that no longer fits `base` (an index past the end, one named twice) is
+    /// trimmed to the part that does, so `amended` can never trap on a stale file.
+    public init(base: ChangeSet, patch: ChangeSetPatch?) {
+        self.base = base
+        var p = patch ?? ChangeSetPatch()
+        var seen = Set<Int>()
+        p.remove = p.remove.filter { base.ops.indices.contains($0) && seen.insert($0).inserted }
+        p.replace = p.replace.filter { base.ops.indices.contains($0.index) && seen.insert($0.index).inserted }
+        p.redirect = p.redirect.filter { $0.from != $0.to }
+        self.patch = p
+    }
+
+    /// The patch applied to the base.
+    public var amended: ChangeSet {
+        switch patch.apply(to: base) {
+        case .success(let changeSet): return changeSet
+        case .failure(let problems):
+            preconditionFailure("review patch no longer applies: \(problems.problems.map(\.message))")
+        }
+    }
+
+    /// Parallel to `amended.ops`.
+    public var stableIndices: [Int] {
+        let removed = Set(patch.remove)
+        return base.ops.indices.filter { !removed.contains($0) } + patch.add.indices.map { base.ops.count + $0 }
+    }
+
+    /// Ops the review dropped, by stable index.
+    public var dropped: TaskSet.Dropped {
+        TaskSet.Dropped(ops: Dictionary(uniqueKeysWithValues: patch.remove.map { ($0, base.ops[$0]) }))
+    }
+
+    /// The fields each replaced op now differs from the base in.
+    public var editedFields: [Int: Set<TaskSet.Field>] {
+        var out: [Int: Set<TaskSet.Field>] = [:]
+        for r in patch.replace {
+            let fields = Set(TaskSet.Field.allCases.filter { Self.carry($0, from: base.ops[r.index], to: r.op) != r.op })
+            if !fields.isEmpty { out[r.index] = fields }
+        }
+        return out
+    }
+
+    /// Ops Revise must not touch: the ones the human replaced or dropped.
+    public var lockedIndices: Set<Int> { Set(patch.replace.map(\.index)).union(patch.remove) }
+
+    // MARK: - Drop and restore
+
+    private var allOps: [ChangeOp] { base.ops + patch.add }
+
+    /// The task, every edge (base or added) naming it, and every follow-up of it, transitively
+    /// (a follow-up is a task too). An edge, an edit or a reopen drops alone.
+    public func cascade(dropping index: Int) -> [Int] {
+        let ops = allOps
+        guard ops.indices.contains(index) else { return [] }
+        var out: Set<Int> = [index]
+        var queue = [index]
+        while let i = queue.popLast() {
+            guard let ref = Self.newRef(of: ops[i]) else { continue }
+            for (j, op) in ops.enumerated() where !out.contains(j) {
+                let names: Bool
+                switch op {
+                case .addEdge(let from, let to, _): names = from.wireValue == ref || to.wireValue == ref
+                case .followUp(_, let of, _, _, _): names = of == ref
+                default: names = false
+                }
+                if names { out.insert(j); queue.append(j) }
+            }
+        }
+        return out.sorted()
+    }
+
+    /// Drops the task and its cascade; returns the cascade. An added edge in it is deleted from
+    /// the patch (later added indices shift) and cannot be restored.
+    @discardableResult
+    public mutating func drop(_ index: Int) -> [Int] {
+        let cascade = cascade(dropping: index)
+        patch.replace.removeAll { cascade.contains($0.index) }
+        for i in cascade where base.ops.indices.contains(i) && !patch.remove.contains(i) { patch.remove.append(i) }
+        for i in cascade.reversed() where i >= base.ops.count { patch.add.remove(at: i - base.ops.count) }
+        patch.remove.sort()
+        return cascade
+    }
+
+    /// Restores the op and what its drop cascaded. An edge stays dropped while a task it names
+    /// is still dropped, so the plan never names a task it does not create. Edits made to a
+    /// dropped op are gone.
+    public mutating func restore(_ index: Int) {
+        let cascade = cascade(dropping: index).filter { base.ops.indices.contains($0) }
+        let (edges, others) = (cascade.filter { Self.isEdge(base.ops[$0]) }, cascade.filter { !Self.isEdge(base.ops[$0]) })
+        patch.remove.removeAll { others.contains($0) }
+        let stillRemoved = Set(patch.remove)
+        let removedRefs = Set(base.ops.indices.filter(stillRemoved.contains).compactMap { Self.newRef(of: base.ops[$0]) })
+        for i in edges {
+            guard case .addEdge(let from, let to, _) = base.ops[i], !removedRefs.contains(from.wireValue), !removedRefs.contains(to.wireValue) else { continue }
+            patch.remove.removeAll { $0 == i }
+        }
+    }
+
+    // MARK: - Fields
+
+    public mutating func set(_ field: TaskSet.Field, to value: String?, at index: Int) throws(ReviewEditError) {
+        guard base.ops.indices.contains(index), !patch.remove.contains(index) else { throw .notEditable }
+        var op = current(index)
+        try Self.assign(field, value, to: &op)
+        store(op, at: index)
+    }
+
+    /// Puts a field back to the plan's own value.
+    public mutating func revert(_ field: TaskSet.Field, at index: Int) {
+        guard base.ops.indices.contains(index), patch.replace.contains(where: { $0.index == index }) else { return }
+        store(Self.carry(field, from: base.ops[index], to: current(index)), at: index)
+    }
+
+    private func current(_ index: Int) -> ChangeOp {
+        patch.replace.first { $0.index == index }?.op ?? base.ops[index]
+    }
+
+    /// A replacement equal to the base op is no replacement.
+    private mutating func store(_ op: ChangeOp, at index: Int) {
+        patch.replace.removeAll { $0.index == index }
+        if op != base.ops[index] {
+            patch.replace.append(.init(index: index, op: op))
+            patch.replace.sort { $0.index < $1.index }
+        }
+    }
+
+    // MARK: - Edges
+
+    public mutating func addEdge(from: BeadRef, to: BeadRef, kind: EdgeKind, graph: GraphSnapshot) throws(ReviewEditError) {
+        let edge = ChangeOp.addEdge(from: from, to: to, kind: kind)
+        guard !amended.ops.contains(edge) else { throw .duplicateEdge }
+        var trial = self
+        trial.patch.add.append(edge)
+        if case .failure(let failure) = ChangeSetValidator.validate(trial.amended, against: graph), let first = failure.errors.first {
+            throw .invalid(first)
+        }
+        self = trial
+    }
+
+    /// A base edge is dropped; an added edge is deleted from the patch (later added indices shift).
+    public mutating func removeEdge(at index: Int) {
+        if base.ops.indices.contains(index) {
+            guard Self.isEdge(base.ops[index]), !patch.remove.contains(index) else { return }
+            patch.remove.append(index)
+            patch.remove.sort()
+        } else if patch.add.indices.contains(index - base.ops.count), Self.isEdge(patch.add[index - base.ops.count]) {
+            patch.add.remove(at: index - base.ops.count)
+        }
+    }
+
+    // MARK: - Op helpers
+
+    private static func isEdge(_ op: ChangeOp) -> Bool { if case .addEdge = op { true } else { false } }
+
+    /// `new:<tempId>` for an op that creates a task.
+    private static func newRef(of op: ChangeOp) -> String? {
+        switch op {
+        case .createBead(let b): "new:\(b.tempId)"
+        case .followUp(let tempId, _, _, _, _): "new:\(tempId)"
+        default: nil
+        }
+    }
+
+    private static func assign(_ field: TaskSet.Field, _ value: String?, to op: inout ChangeOp) throws(ReviewEditError) {
+        func priority() throws(ReviewEditError) -> Int {
+            guard let value, let p = Int(value.trimmingCharacters(in: .whitespaces)) else { throw .notEditable }
+            return p
+        }
+        switch op {
+        case .createBead(var b):
+            switch field {
+            case .title: b.title = value ?? ""
+            case .description: b.description = value ?? ""
+            case .acceptance: b.acceptance = value
+            case .priority: b.priority = try priority()
+            case .labels:
+                b.labels = (value ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            case .type: b.type = value ?? ""
+            }
+            op = .createBead(b)
+        case .followUp(let tempId, let of, var title, var description, let pre):
+            switch field {
+            case .title: title = value ?? ""
+            case .description: description = value ?? ""
+            default: throw .notEditable
+            }
+            op = .followUp(tempId: tempId, of: of, title: title, description: description, pre: pre)
+        case .editBead(let id, var set, let pre, let delivery):
+            switch field {
+            case .title: set.title = value
+            case .description: set.description = value
+            case .acceptance: set.acceptance = value
+            case .priority: set.priority = value == nil ? nil : try priority()
+            case .labels, .type: throw .notEditable
+            }
+            op = .editBead(id: id, set: set, pre: pre, delivery: delivery)
+        case .addEdge, .reopen:
+            throw .notEditable
+        }
+    }
+
+    /// `dst` with `field` taken from `src`; `dst` unchanged where the op kind doesn't carry it.
+    private static func carry(_ field: TaskSet.Field, from src: ChangeOp, to dst: ChangeOp) -> ChangeOp {
+        switch (src, dst) {
+        case (.createBead(let s), .createBead(var d)):
+            switch field {
+            case .title: d.title = s.title
+            case .description: d.description = s.description
+            case .acceptance: d.acceptance = s.acceptance
+            case .priority: d.priority = s.priority
+            case .labels: d.labels = s.labels
+            case .type: d.type = s.type
+            }
+            return .createBead(d)
+        case (.followUp(_, _, let sTitle, let sDescription, _), .followUp(let tempId, let of, var title, var description, let pre)):
+            switch field {
+            case .title: title = sTitle
+            case .description: description = sDescription
+            default: break
+            }
+            return .followUp(tempId: tempId, of: of, title: title, description: description, pre: pre)
+        case (.editBead(_, let s, _, _), .editBead(let id, var d, let pre, let delivery)):
+            switch field {
+            case .title: d.title = s.title
+            case .description: d.description = s.description
+            case .acceptance: d.acceptance = s.acceptance
+            case .priority: d.priority = s.priority
+            case .labels, .type: break
+            }
+            return .editBead(id: id, set: d, pre: pre, delivery: delivery)
+        default:
+            return dst
+        }
+    }
+}
+
+public enum ReviewEditError: Error, Equatable, Sendable {
+    /// The edit would make the plan invalid; the message is `ValidationError.userMessage`.
+    case invalid(ValidationError)
+    /// An existing-only task, or a field the op kind doesn't carry.
+    case notEditable
+    case duplicateEdge
+
+    public var message: String {
+        switch self {
+        case .invalid(let error): error.userMessage
+        case .notEditable: "that can't be edited here"
+        case .duplicateEdge: "that dependency is already in the plan"
+        }
+    }
+}
