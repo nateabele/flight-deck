@@ -48,7 +48,9 @@ public struct TaskSet: Equatable, Sendable {
         /// 0-based; the longest path over `blocks` edges to it.
         public var wave: Int
         public var drift: OpDrift?
+        /// The review dropped the op that made this task; drawn as a ghost.
         public var isDropped: Bool
+        /// Set by the Task Changes diff or a Revise round's diff, never by `TaskSet.init`.
         public var tone: Tone
         public var reviewEdited: Set<Field>
     }
@@ -92,6 +94,7 @@ public struct TaskSet: Equatable, Sendable {
                 reviewEdited: [Int: Set<Field>] = [:], live: [String: BeadSnapshot]? = nil,
                 idMap: [String: String] = [:], applied: Set<Int>? = nil, stableIndices: [Int]? = nil) {
         let stable = stableIndices ?? Array(changeSet.ops.indices)
+        precondition(stable.count == changeSet.ops.count, "stableIndices is parallel to changeSet.ops")
         var order: [String] = []
         var byID: [String: Node] = [:]
         func existingTitle(_ id: String) -> String { graph?.beads[id]?.title ?? id }
@@ -116,13 +119,23 @@ public struct TaskSet: Equatable, Sendable {
         var rawEdges: [(from: String, to: String, kind: EdgeKind, opIndex: Int?, dropped: Bool)] = []
         let ops = zip(stable, changeSet.ops).map { (index: $0, op: $1, dropped: false) }
             + dropped.ops.sorted { $0.key < $1.key }.map { (index: $0.key, op: $0.value, dropped: true) }
+        // Ids a kept edge names: a dropped op never touches such a task, which stays as the kept
+        // ops and edges draw it.
+        let keptEdgeIDs = Set(ops.flatMap { entry -> [String] in
+            if !entry.dropped, case .addEdge(let from, let to, _) = entry.op { [from.wireValue, to.wireValue] } else { [] }
+        })
         for (index, op, isDropped) in ops {
-            // A ghost never overrides a task a kept op made.
             func claim(_ node: inout Node) {
-                guard node.opIndex == nil || !isDropped else { return }
                 node.opIndex = index
                 node.isDropped = isDropped
             }
+            let target: String? = switch op {
+            case .createBead(let b): "new:\(b.tempId)"
+            case .followUp(let tempId, _, _, _, _): "new:\(tempId)"
+            case .editBead(let id, _, _, _), .reopen(let id, _, _): id
+            case .addEdge: nil
+            }
+            if isDropped, let target, byID[target] != nil || keptEdgeIDs.contains(target) { continue }
             switch op {
             case .createBead(let b):
                 upsert("new:\(b.tempId)", {
@@ -187,8 +200,7 @@ public struct TaskSet: Equatable, Sendable {
             node.wave = waves[id] ?? 0
             node.drift = node.opIndex.flatMap { drift[$0] }
             node.reviewEdited = node.opIndex.flatMap { reviewEdited[$0] } ?? []
-            node.tone = node.isDropped ? .removed : node.reviewEdited.isEmpty ? .none : .revised
-
+            
             let isCreate = node.origin == .new || { if case .followUp = node.origin { true } else { false } }()
             let beadID = isCreate ? idMap[String(id.dropFirst(4))] : id
             let snapshot = (live != nil ? beadID.flatMap { live?[$0] } : nil) ?? (isCreate ? nil : graph?.beads[id])
@@ -199,7 +211,11 @@ public struct TaskSet: Equatable, Sendable {
                 node.status = .notReleased
             } else {
                 // An open task waits while anything it depends on is not done.
-                var waiting = (dependsIDs[id] ?? []).contains { status[$0] != .done }
+                // A dependency on an id outside the graph (and not in the plan) does not block.
+                func outsideGraph(_ dep: String) -> Bool {
+                    byID[dep]?.origin == .existing && graph?.beads[dep] == nil && live?[dep] == nil
+                }
+                var waiting = (dependsIDs[id] ?? []).contains { status[$0] != .done && !outsideGraph($0) }
                 if !isCreate, !waiting {
                     waiting = (graph?.edges ?? []).contains {
                         $0.dependent == id && graph?.beads[$0.dependency].map { $0.status != "closed" } ?? false
@@ -228,7 +244,7 @@ public struct TaskSet: Equatable, Sendable {
     public func node(_ id: String) -> Node? { position[id].map { nodes[$0] } }
 
     private func resolve(_ ids: [String]?) -> [Node] {
-        (ids ?? []).compactMap { position[$0] }.sorted().map { nodes[$0] }
+        Set((ids ?? []).compactMap { position[$0] }).sorted().map { nodes[$0] }
     }
 
     /// What `id` waits on.

@@ -175,7 +175,7 @@ final class TaskSetTests: XCTestCase {
         let ghost = try XCTUnwrap(tasks.node("new:gone"))
         XCTAssertTrue(ghost.isDropped)
         XCTAssertEqual(ghost.opIndex, 5)
-        XCTAssertEqual(ghost.tone, .removed)
+        XCTAssertEqual(ghost.tone, .none)
         XCTAssertEqual(tasks.edges.first?.isDropped, true)
         XCTAssertEqual(tasks.edges.first?.opIndex, 6)
         XCTAssertEqual(tasks.node("new:keep")?.wave, 0, "a dropped edge does not push a wave")
@@ -191,12 +191,42 @@ final class TaskSetTests: XCTestCase {
         XCTAssertEqual(store.opIndex, 7)
         XCTAssertEqual(store.drift, .drifted(reason: "moved", suggested: nil))
         XCTAssertEqual(store.reviewEdited, [.title, .priority])
-        XCTAssertEqual(store.tone, .revised)
+        XCTAssertEqual(store.tone, .none, "tone comes from a diff, not from review marks")
         XCTAssertEqual(tasks.node("new:menu")?.opIndex, 9)
         XCTAssertEqual(tasks.edges.map(\.opIndex), [10, 11, 12])
         XCTAssertEqual(tasks.edges.map(\.isHeld), [false, false, false])
         let held = TaskSet(changeSet: set(chain), graph: graph, heldOps: [11], stableIndices: [7, 8, 9, 10, 11, 12])
         XCTAssertEqual(held.edges.map(\.isHeld), [false, true, false])
+    }
+
+    func testDroppedEditNeverTouchesATaskAKeptEdgeNames() throws {
+        let edit = ChangeOp.editBead(id: "fd-9", set: FieldSet(title: "New"), pre: open, delivery: nil)
+        let tasks = TaskSet(changeSet: set([task("a", "A"), .addEdge(from: .new("a"), to: .existing("fd-9"), kind: .blocks)]),
+                            graph: graph, dropped: .init(ops: [9: edit]))
+        let node = try XCTUnwrap(tasks.node("fd-9"))
+        XCTAssertEqual(node.origin, .existing)
+        XCTAssertFalse(node.isDropped)
+        XCTAssertNil(node.edits)
+        XCTAssertNil(node.opIndex)
+        let kept = TaskSet(changeSet: set([.editBead(id: "fd-9", set: FieldSet(title: "Kept"), pre: open, delivery: nil)]),
+                           graph: graph, dropped: .init(ops: [9: edit]))
+        XCTAssertEqual(kept.node("fd-9")?.edits?.title, "Kept")
+        XCTAssertFalse(kept.node("fd-9")?.isDropped ?? true)
+    }
+
+    func testDroppedEditOfAnUnreferencedTaskIsAGhost() {
+        let edit = ChangeOp.editBead(id: "fd-9", set: FieldSet(title: "New"), pre: open, delivery: nil)
+        let tasks = TaskSet(changeSet: set([task("a", "A")]), graph: graph, dropped: .init(ops: [9: edit]))
+        XCTAssertEqual(tasks.node("fd-9")?.isDropped, true)
+        XCTAssertEqual(tasks.node("fd-9")?.origin, .edit)
+    }
+
+    func testDependencyOutsideTheGraphDoesNotBlock() {
+        let ops = set([task("a", "A"), .addEdge(from: .new("a"), to: .existing("fd-99"), kind: .blocks)])
+        XCTAssertEqual(TaskSet(changeSet: ops, graph: graph).node("new:a")?.status, .ready)
+        XCTAssertEqual(TaskSet(changeSet: ops, graph: nil).node("new:a")?.status, .ready)
+        let known = set([task("a", "A"), .addEdge(from: .new("a"), to: .existing("fd-9"), kind: .blocks)])
+        XCTAssertEqual(TaskSet(changeSet: known, graph: graph).node("new:a")?.status, .blocked, "fd-9 is open in the graph")
     }
 
     // MARK: - Sample
