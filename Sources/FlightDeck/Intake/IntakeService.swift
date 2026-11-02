@@ -1842,13 +1842,13 @@ final class IntakeService: ObservableObject {
         tapes[id].map { tapeStore(id).notes(in: $0) } ?? []
     }
 
-    /// How many notes a round consumed on `id`'s tape, once shaping has ended too
-    /// (`storedTape`'s disk fallback, unlike `notes(_:)` above) — the release review's "N
-    /// notes carried into task notes" (spec §10).
     /// Whether `agent` has a live Flight Deck session in `project` — what release's delivery
     /// checks before it messages or takes back a task (`DeliveryPlanner`).
     func holderHasSession(project: String, agent: String) -> Bool { hasSession(project, agent) }
 
+    /// How many notes a round consumed on `id`'s tape, once shaping has ended too
+    /// (`storedTape`'s disk fallback, unlike `notes(_:)` above) — the release review's "N
+    /// notes carried into task notes" (spec §10).
     func consumedNotesCount(_ id: UUID) -> Int {
         tapeStore(id).notes(in: storedTape(id)).lazy.filter { $0.consumedBy != nil }.count
     }

@@ -15,7 +15,8 @@ struct ReviewBar: View {
     let intake: Intake
     /// Nil until the task graph has been read for drift (`IntakeService.reviewModel`).
     let review: ReleaseReview?
-    /// The read came back empty: the bar says so and offers Retry, with Release held.
+    /// The last read came back empty: the bar says so and offers Retry — with Release held when
+    /// there is no earlier read, over the earlier read when there is.
     let loadFailed: Bool
     var onDiscard: (() -> Void)?
     /// The drift count was clicked: select the next drifted task.
@@ -129,7 +130,17 @@ struct ReviewBar: View {
                     .help(model.exportRefusal ?? "")
                     .accessibilityIdentifier("review-bar-export-warning")
             }
-            if review == nil {
+            if review != nil, loadFailed {
+                // A re-read failed: the last read stays, and says it is the last one.
+                Text("·").foregroundStyle(.tertiary)
+                Text("Couldn't refresh — showing the last loaded review.").foregroundStyle(.orange)
+                    .accessibilityIdentifier("review-bar-stale")
+                Button("Retry", action: onRetry)
+                    .buttonStyle(.link)
+                    .accessibilityIdentifier("review-bar-retry")
+            }
+            // Only review reads the graph: a release in flight has nothing left to check.
+            if review == nil, intake.state == .review {
                 Text("·").foregroundStyle(.tertiary)
                 if loadFailed {
                     Text("Couldn't check the task graph").foregroundStyle(.secondary)

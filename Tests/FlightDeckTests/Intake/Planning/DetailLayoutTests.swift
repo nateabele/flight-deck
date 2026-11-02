@@ -245,11 +245,13 @@ final class DetailLayoutTests: XCTestCase {
 
     /// Return presses the primary everywhere except where it would hide trouble: a partial
     /// release's Dismiss must be clicked, not taken by a stray Return. Send Answers is ⌘↩,
-    /// since Return belongs to the multi-line answers.
+    /// since Return belongs to the multi-line answers; a release's Dismiss is ⌘↩ too, since
+    /// Return belongs to the task search field above it.
     func testPrimaryKey() {
         XCTAssertEqual(DetailLayout.primaryKey(for: .needsAnswers), .commandReturn)
+        XCTAssertEqual(DetailLayout.primaryKey(for: .released), .commandReturn)
         XCTAssertEqual(DetailLayout.primaryKey(for: .partiallyReleased), DetailLayout.PrimaryKey.none)
-        for state in [IntakeState.awaitingChoice, .parked, .review, .released, .failed, .interrupted] {
+        for state in [IntakeState.awaitingChoice, .parked, .review, .failed, .interrupted] {
             XCTAssertEqual(DetailLayout.primaryKey(for: state), .defaultAction, "\(state)")
         }
     }
@@ -276,7 +278,9 @@ final class DetailLayoutTests: XCTestCase {
         XCTAssertEqual(DetailLayout.driftLine([0: .holds, 1: .holds], confirmed: [], dropped: []),
                        "Nothing has changed in the task graph since triage.")
         XCTAssertEqual(DetailLayout.driftLine([0: drifted, 1: .holds, 2: drifted], confirmed: [], dropped: []),
-                       "2 tasks changed since triage — confirm or drop them in the review.")
+                       "2 tasks changed since triage — confirm or drop them.")
+        XCTAssertEqual(DetailLayout.driftLine([0: drifted], confirmed: [], dropped: []),
+                       "1 task changed since triage — confirm or drop it.")
         XCTAssertEqual(DetailLayout.driftLine([0: drifted, 1: .holds], confirmed: [0], dropped: []),
                        "1 task changed since triage, already confirmed.")
         XCTAssertEqual(DetailLayout.driftLine([0: .impossible(reason: "gone"), 1: .holds], confirmed: [], dropped: []),

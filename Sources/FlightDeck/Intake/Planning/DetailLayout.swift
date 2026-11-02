@@ -131,13 +131,14 @@ enum DetailLayout {
     }
 
     /// How the keyboard reaches the primary. Return everywhere it is safe; ⌘↩ for Send Answers,
-    /// whose multi-line fields own Return; and none for a partial release, whose Dismiss would
-    /// otherwise put a half-written release out of sight on a stray Return.
+    /// whose multi-line fields own Return, and for a release's Dismiss, under the task search
+    /// field that owns it there; and none for a partial release, whose Dismiss would otherwise
+    /// put a half-written release out of sight on a stray key.
     enum PrimaryKey: Equatable { case defaultAction, commandReturn, none }
 
     static func primaryKey(for state: IntakeState) -> PrimaryKey {
         switch state {
-        case .needsAnswers: .commandReturn
+        case .needsAnswers, .released: .commandReturn
         case .partiallyReleased: .none
         default: .defaultAction
         }
@@ -175,7 +176,7 @@ enum DetailLayout {
         }
         let tasks = { (n: Int) in n == 1 ? "1 task" : "\(n) tasks" }
         var lines: [String] = []
-        if open > 0 { lines.append("\(tasks(open)) changed since triage — confirm or drop them in the review.") }
+        if open > 0 { lines.append("\(tasks(open)) changed since triage — confirm or drop \(open == 1 ? "it" : "them").") }
         if kept > 0 { lines.append("\(tasks(kept)) changed since triage, already confirmed.") }
         if left > 0 { lines.append("\(tasks(left)) changed since triage, already dropped.") }
         if gone > 0 {

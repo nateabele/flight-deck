@@ -381,7 +381,10 @@ struct IntakeDetailView: View {
     /// What the review's tasks are built from; the set is rebuilt only when this moves.
     private var reviewTasksKey: ReviewTasksKey? {
         guard DetailLayout.planIsFinal(for: intake.state), let changeSet = intake.changeSet else { return nil }
-        return ReviewTasksKey(id: intake.id, changeSet: changeSet, drift: review?.drift ?? [:], dropped: intake.droppedOps)
+        // Drift is the review's question; once released it is answered, and its marks would
+        // only read as trouble that is no longer there.
+        let drift = intake.state == .review ? review?.drift ?? [:] : [:]
+        return ReviewTasksKey(id: intake.id, changeSet: changeSet, drift: drift, dropped: intake.droppedOps)
     }
 
     /// The change set over the triage graph — the graph its tasks were written against — with the

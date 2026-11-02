@@ -129,6 +129,11 @@ final class TaskGraphRenderTests: XCTestCase {
                                      to: out.appendingPathComponent("review-takeover-plan-\(suffix).png"), appearance: appearance)
             try PlanningRender.write(IntakeDetailView(service: service, intake: released), size: size,
                                      to: out.appendingPathComponent("review-takeover-released-\(suffix).png"), appearance: appearance)
+            // A re-read that failed over an earlier one: the bar keeps the read and says so.
+            try PlanningRender.write(ReviewBar(service: service, intake: review, review: read(review), loadFailed: true)
+                                        .frame(maxHeight: .infinity, alignment: .bottom),
+                                     size: NSSize(width: 1200, height: 120),
+                                     to: out.appendingPathComponent("review-bar-stale-\(suffix).png"), appearance: appearance)
         }
     }
 
