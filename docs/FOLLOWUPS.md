@@ -3134,6 +3134,9 @@ Still open:
   or answer. **Fixed:** the watcher persists the pending set (`pending-dialogs.json`) and replays
   the backlog into the attribution at launch, and `PromptService` refuses a restored call whose
   subagent file predates the tab's claude process. See ARCHITECTURE.md, "Dialog attribution".
+  `flightdeck prompt`/`answer` had the same gap on their own side: they read the parent's page and
+  answered without `agent`, so they said `no_prompt` over a subagent's dialog even once the Mac
+  named it. They now read `openPromptAgent`'s page and answer naming it, as the phone does.
 
 Known gaps in the subagent model (2026-10-06):
 - `AskUserQuestion` raised by a subagent is out of scope. Only permission dialogs are attributed.

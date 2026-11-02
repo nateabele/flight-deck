@@ -238,6 +238,46 @@ final class CLIRunnerTests: XCTestCase {
         XCTAssertTrue(err.joined().contains("no_prompt"), "\(err)")
     }
 
+    /// **A subagent's dialog, "Skills" (2026-11-02).** The Mac named the call and the
+    /// subagent (`openPromptAgent`), but the CLI read the parent's page, found nothing open and
+    /// said `no_prompt`. It must read that subagent's page, as the phone does, and answer naming
+    /// the subagent, which the Mac requires for a subagent's call.
+    private func subagentFleet() -> FleetSnapshot {
+        FleetSnapshot(projects: [
+            WireProject(id: project, name: "a", path: "/w/a", sessions: [
+                WireSession(id: a, title: "alpha", agent: "claude", activity: "waiting",
+                            openPromptCall: .call("toolu_SUB"), openPromptAgent: "a4007ba5dd16f59f1"),
+            ]),
+        ])
+    }
+
+    private func subagentBashPage() -> TimelinePage {
+        let item = TimelineItem(
+            id: TimelineItem.identifier(offset: 0, index: 0), kind: .toolCall, status: .complete,
+            body: .init(text: #"{"command":"grok -p probe"}"#, tool: "Bash", callID: "toolu_SUB"))
+        return TimelinePage(session: a, items: [item], start: 0, end: 100, hasMore: false, reset: false)
+    }
+
+    func testPromptReadsASubagentsDialogFromThatSubagentsPage() {
+        let t = FakeTransport()
+        _ = runner("prompt", "alpha", transport: t)
+        t.push(.snapshot(seq: 1, fleet: subagentFleet(), reason: .initial))
+        guard case .req(let cid, .timeline(a, .latest, _, .some("a4007ba5dd16f59f1"))) = t.sent.last
+        else { return XCTFail("the subagent's page, not the parent's: \(t.sent)") }
+        t.push(.page(cid: cid, subagentBashPage()))
+        XCTAssertTrue(out.joined().contains("toolu_SUB"), "\(out) \(err)")
+    }
+
+    func testAnswerToASubagentsDialogNamesTheSubagent() {
+        let t = FakeTransport()
+        _ = runner("answer", "alpha", "allow", transport: t)
+        t.push(.snapshot(seq: 1, fleet: subagentFleet(), reason: .initial))
+        guard case .req(let cid, _) = t.sent.last else { return XCTFail("\(t.sent)") }
+        t.push(.page(cid: cid, subagentBashPage()))
+        guard case .cmd(_, .answerPrompt(a, _, "toolu_SUB", .allow, .some("a4007ba5dd16f59f1"))) = t.sent.last
+        else { return XCTFail("\(t.sent) \(err)") }
+    }
+
     func testAnswerOutOfRangeIsExitTwoAndSendsNothing() {
         let t = FakeTransport()
         _ = runner("answer", "alpha", "[[5]]", transport: t)
