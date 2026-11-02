@@ -1116,6 +1116,15 @@ long answer into a grey wall, and a `.toolResult` rendered through the command s
     "Can't find that Mac on this network. Scan the QR code instead." — the same message an
     unarmed Mac produces. If this checklist ever finds a user stuck there, the prompt is the
     first thing to check, not the code.
+16. **Review and release a real plan from the phone.** Needs a Mac in review with a plan whose
+    task has drifted since triage (claim a task with `br` after triage). Offscreen renders cannot
+    show the alert, the swipe or the sheet, so on the device: the screen shows "Needs a decision"
+    with DRIFTED, Confirm and Drop; Release is disabled with the Mac's reason until it is
+    decided; swiping a task Drops it ("Also drops N linked items" first when it has some) and
+    Undo brings it back; Send Back… takes a note and ticks, and a blank note reads the Mac's
+    sentence inline; a drop made on the Mac appears on the phone within a poll; Release shows
+    the Mac's confirmation sentence, then "Releasing…" and "Released N tasks." without waiting
+    on the ack; with `docs/plans/<slug>/` dirty the red notice shows and Release stays off.
 
 ## The one item on the Mac
 

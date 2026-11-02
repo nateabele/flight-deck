@@ -71,8 +71,9 @@ Answers (`needsAnswers` form, drafts persisted on the phone), fidelity + Start P
 (`awaitingChoice`), Retry (`failed`/`interrupted`), Discard (⋯ menu, confirmed), New intake (**built**: sheet
 from a project header's long-press menu, `intake.create` with a phone-supplied id so it can navigate
 before the ack, licensed by `WireProject.canCreateIntake`; MOBILE.md item 104), Review + Release
-(`intake.review` request + `intakeReviewOp`/`intakeRelease` commands, drift decisions gate the
-button, Release confirms). The Phase-1 waiting states currently say "… on your Mac for now" — those
+(**built**, simple: `intake.review` request + `intakeReviewOp`/`intakeRelease`/`intakeSendBack`
+commands licensed by `WireIntakeDetail.review`; drift decisions and the Mac's gate disable the
+button, Release confirms with the Mac's sentence; MOBILE.md item 16; editing tasks stays on the Mac). The Phase-1 waiting states currently say "… on your Mac for now" — those
 are the placeholders Phase 3 replaces. Process: `superpowers:brainstorming` is already done (the spec
 covers it) → `superpowers:writing-plans` → Plannotator → subagent-driven, as Phases 1–2.
 

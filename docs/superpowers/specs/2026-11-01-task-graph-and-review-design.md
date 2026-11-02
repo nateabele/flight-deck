@@ -42,7 +42,9 @@ view as the detail pane's main content. The plan stays one click away.
 ## 3. Non-goals
 
 - The phone app. It keeps its "Review and release on your Mac" placeholder. The pure model and
-  layout must not depend on AppKit or SwiftUI, so the phone can use them later.
+  layout must not depend on AppKit or SwiftUI, so the phone can use them later. (The phone's
+  simple Review and Release was built afterwards by the Mobile session, on `intake.review`; it
+  edits no task or link.)
 - A project-wide Beads tab that shows all of a project's tasks outside any intake.
 - Editing existing tasks that the change set does not already touch. They appear as ghost
   nodes because an edge names them, and they can be selected and read, but not edited.

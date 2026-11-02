@@ -14,4 +14,6 @@ enum IntakeRoute: Hashable {
     /// The read-only Rounds inspector: the intake's own configuration, or the one `preset` would
     /// seat while the fidelity is still being chosen.
     case rounds(intake: UUID, preset: String?)
+    /// One task of the review, read-only; `task` is its node id (`WireReviewTask.id`).
+    case reviewTask(intake: UUID, task: String)
 }

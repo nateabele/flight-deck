@@ -16,7 +16,7 @@ import UIKit
 /// simulator — see `scripts/test-ios.sh`.
 @MainActor
 @Observable
-final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, PresenceReporting, TranscriptSearching, IntakeFetching, ThreadFetching, IntakeCommanding, FileReading, VisualFetching {
+final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, PresenceReporting, TranscriptSearching, IntakeFetching, ThreadFetching, ReviewFetching, IntakeCommanding, FileReading, VisualFetching {
     /// The Sessions list's navigation stack. Lives here, not in `FleetListScreen`'s `@State`,
     /// because the in-app attention banner (app level) and the board strip (deep in the stack)
     /// must push onto the same stack the list owns. Observed: the stack binds to it.
@@ -646,6 +646,14 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
     ) {
         guard let connector else { return completion(.failure(.disconnected)) }
         connector.requestIntakePlan(id: id, checkpoint: checkpoint, changes: changes, then: completion)
+    }
+
+    func intakeReview(
+        _ id: UUID,
+        then completion: @escaping (Result<WireReleaseReview, FleetRequestError>) -> Void
+    ) {
+        guard let connector else { return completion(.failure(.disconnected)) }
+        connector.requestIntakeReview(id: id, then: completion)
     }
 
     func intakeThread(

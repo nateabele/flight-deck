@@ -11,6 +11,9 @@ struct IntakeScreen: View {
     @State private var confirmingFidelity: FidelityOption?
     private var commands: IntakeCommandModel { fleet.flightControl.commands(for: id) }
     private var answerForm: AnswerFormModel { fleet.flightControl.answerForm(for: id) }
+    private var review: IntakeReviewModel { fleet.flightControl.reviewModel(for: id) }
+    /// After a review command's ack: the detail (its state may have moved) and the review.
+    private func refreshReview() { model.refresh(); review.refresh() }
     private var frozenAt: Date? { if case .lost = fleet.state { return fleet.lastLive }; return nil }
 
     var body: some View {
@@ -51,11 +54,17 @@ struct IntakeScreen: View {
             }
         }
         .intakePresence(id: id, model: model, flightControl: fleet.flightControl)
-        .onChange(of: model.detail) { _, detail in answerForm.observe(detail) }
+        .onChange(of: model.detail) { _, detail in
+            answerForm.observe(detail)
+            review.observe(detail)
+        }
         // The form model outlives the screen (one per intake), and `onChange` never fires for the
         // value a pushed screen first shows: a round that moved on while the screen was popped
         // left "Sending…" up for good. Settle the marker against the detail on every appearance.
-        .onAppear { answerForm.observe(model.detail) }
+        .onAppear {
+            answerForm.observe(model.detail)
+            review.observe(model.detail)
+        }
     }
 
     @ViewBuilder private func content(_ d: WireIntakeDetail) -> some View {
@@ -96,6 +105,10 @@ struct IntakeScreen: View {
                 .opacity(frozenAt == nil ? 1 : 0.5)
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ReviewReleaseBar(model: review, commands: commands, live: frozenAt == nil)
+        }
+        .reviewPresentations(model: review, commands: commands, refresh: refreshReview)
         .confirmationDialog(
             confirmingFidelity.map { FidelityChooser.confirmation(for: $0).title } ?? "", isPresented: fidelityConfirmation,
             titleVisibility: .visible, presenting: confirmingFidelity
@@ -239,7 +252,10 @@ struct IntakeScreen: View {
                 }
             }
         }
-        if d.summary.state == "review" {
+        if d.review == true, IntakeReviewModel.states.contains(d.summary.state) {
+            IntakeReviewSections(intake: id, detail: d, model: review, commands: commands, live: frozenAt == nil,
+                                 refresh: refreshReview)
+        } else if d.summary.state == "review" {
             Section { Text("Review and release on your Mac for now.").font(.subheadline) }
         }
         if let failure = d.failure {

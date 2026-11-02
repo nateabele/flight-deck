@@ -582,7 +582,58 @@ final class IntakeRenderHarness: XCTestCase {
         }
     }
 
+    /// Review and Release (spec §4.5): a drifted task with its decision, an impossible one, a dropped
+    /// row with Undo, an export refusal, and the Release button blocked; then the ready plan, Send
+    /// Back…, a task in full, and a release under way and done.
+    func testDrawReview() throws {
+        try begin()
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let name = Self.styleName(style)
+            try drawReview(Fixture.reviewDetail, Fixture.reviewBlocked, style: style, to: "review-blocked-\(name).png", height: 1500)
+            try drawReview(Fixture.reviewDetail, Fixture.reviewReady, style: style, to: "review-ready-\(name).png", height: 1300)
+            try drawReview(Fixture.reviewDetail, Fixture.reviewReady, style: style, to: "review-confirm-\(name).png",
+                           height: 1300, confirming: true)
+            try drawReview(Fixture.reviewDetail, Fixture.reviewBlocked, style: style, to: "review-ready-ax5-\(name).png",
+                           size: .accessibility5, height: 2600, only: style == .light)
+            for (state, review) in [("releasing", Fixture.releasing), ("released", Fixture.released), ("partial", Fixture.partial)] {
+                try drawReview(Fixture.reviewing(review.state), review, style: style,
+                               to: "review-\(state)-\(name).png", height: 700)
+            }
+            // Send Back… and one task in full.
+            let fetcher = stub(Fixture.reviewDetail)
+            let flightControl = FlightControlModel(fetcher: fetcher)
+            let id = Fixture.reviewDetail.summary.id
+            let model = flightControl.reviewModel(for: id)
+            model.load(Fixture.reviewReady)
+            model.sendBack.note = "Split the cache task: the in-memory part and the on-disk part are different jobs."
+            model.sendBack.chosen = ["new:t1"]
+            let commands = flightControl.commands(for: id)
+            try write(screenImage(of: SendBackSheet(model: model, commands: commands, refresh: {}), style: style, size: nil, height: 700),
+                      to: "review-sendback-\(name).png")
+            flightControl.detailModel(for: id).refresh()
+            let screen = NavigationStack {
+                ReviewTaskScreen(intake: id, taskID: "new:t1", model: flightControl.detailModel(for: id), review: model,
+                                 flightControl: flightControl)
+            }
+            try write(screenImage(of: screen, style: style, size: nil, height: 700), to: "review-task-\(name).png")
+        }
+    }
+
     // MARK: - Drawing
+
+    private func drawReview(_ detail: WireIntakeDetail, _ review: WireReleaseReview, style: UIUserInterfaceStyle,
+                            to name: String, size: DynamicTypeSize? = nil, height: CGFloat = screenHeight,
+                            confirming: Bool = false, only: Bool = true) throws {
+        guard only else { return }
+        let fleet = FleetModel(store: InMemoryPairedMacStore())
+        let model = IntakeDetailModel(id: detail.summary.id, fetcher: stub(detail))
+        model.refresh()
+        let reviewModel = fleet.flightControl.reviewModel(for: detail.summary.id)
+        reviewModel.load(review)
+        reviewModel.confirmingRelease = confirming
+        let view = NavigationStack { IntakeScreen(id: detail.summary.id, model: model, fleet: fleet) }
+        try write(screenImage(of: view, style: style, size: size, height: height), to: name)
+    }
 
     private func draw(intake detail: WireIntakeDetail, style: UIUserInterfaceStyle, size: DynamicTypeSize?,
                       to name: String, height: CGFloat = screenHeight) throws {
@@ -698,7 +749,7 @@ final class IntakeRenderHarness: XCTestCase {
 /// Answers every detail request with one fixture (then "unchanged"), and every plan request
 /// with `Fixture.plan` — synchronously, so a screen has content by its first layout.
 @MainActor
-private final class StubFetcher: IntakeFetching, ThreadFetching {
+private final class StubFetcher: IntakeFetching, ThreadFetching, ReviewFetching {
     let detail: WireIntakeDetail
     private var served = false
     /// Served for every thread request when set.
@@ -706,6 +757,9 @@ private final class StubFetcher: IntakeFetching, ThreadFetching {
 
     func intakeThread(_ id: UUID, threadID: UUID, since: Int?, then: @escaping (Result<WireThreadPage, FleetRequestError>) -> Void) {
         then(threadPage.map { .success($0) } ?? .failure(.server(code: "unknown_thread")))
+    }
+    func intakeReview(_ id: UUID, then: @escaping (Result<WireReleaseReview, FleetRequestError>) -> Void) {
+        then(.failure(.disconnected))
     }
     /// Served instead of `Fixture.plan` when set.
     var plan: WireIntakePlan?
@@ -971,6 +1025,83 @@ private enum Fixture {
         failure: WireFailure(reason: "Every reviewer failed in Refine 2: claude exited 1, codex hit its rate limit twice.",
                              output: "error: rate limit exceeded (429)\nretry-after: 60\nexit status 1"),
         pendingNotes: 1, headCheckpoint: 3, servedAt: t)
+
+    // MARK: Review
+
+    static let reviewID = UUID()
+
+    /// An intake in review, from a Mac that licenses it (`review`).
+    static func reviewing(_ state: String = "review") -> WireIntakeDetail {
+        var d = WireIntakeDetail(
+            etag: "review-\(state)", project: project,
+            summary: WireIntakeSummary(id: reviewID, title: "Drain the queue before the flag flip", state: state,
+                                       needsAttention: state == "review", preset: "fullPlan", now: "Review",
+                                       releasedTaskCount: state == "review" ? nil : 3, createdAt: ago(9_000)),
+            intent: "Drain the queue before flipping the flag.",
+            board: board(live: nil, caption: "READY FOR", since: ago(300), convergence: WireConvergence(word: "SETTLED", spark: [41, 12])),
+            rounds: rounds, pendingNotes: 0, headCheckpoint: 3, servedAt: t)
+        d.steer = true
+        d.review = true
+        return d
+    }
+    static let reviewDetail = reviewing()
+
+    static func task(_ op: Int, _ title: String, origin: String = "new", priority: Int? = 2, description: String? = nil,
+                     acceptance: String? = nil, dropped: Bool = false, drift: WireTaskDrift? = nil, also: Int = 0,
+                     revised: Bool = false, edited: Bool = false, waits: Bool = false,
+                     dependsOn: [String] = [], neededBy: [String] = []) -> WireReviewTask {
+        WireReviewTask(op: op, id: "new:t\(op)", title: title, origin: origin, type: "task", priority: priority,
+                       labels: ["queue"], description: description, acceptance: acceptance, isDropped: dropped,
+                       undoOp: dropped ? op : nil, alsoDrops: also, drift: drift, revised: revised, reviewEdited: edited,
+                       waitsForRelease: waits, dependsOn: dependsOn, neededBy: neededBy)
+    }
+
+    static let readyTasks: [WireReviewTask] = [
+        task(0, "Pause producers before the flag flips", priority: 1,
+             description: "Stop every `Producer` from enqueueing while the flag flips, so nothing starts under the old flag and finishes under the new one.",
+             acceptance: "No job is enqueued between `pause(all:)` and `resume(all:)`; a test enqueues from three threads and sees zero.",
+             also: 2, revised: true, neededBy: ["Wait for in-flight jobs"]),
+        task(1, "Wait for in-flight jobs", priority: 2, edited: true, dependsOn: ["Pause producers before the flag flips"]),
+        task(3, "Flip queue_v2", origin: "edit", priority: 2, waits: true),
+    ]
+
+    static let readyBase = WireReleaseReview(
+        state: "review", summary: "3 new tasks · 1 edit · 2 dependencies", canRelease: true,
+        releaseButton: "Release 3 New Tasks",
+        confirmation: "Writes 3 new tasks · 1 edit · 2 dependencies · 1 notice (1 session message).",
+        tasks: readyTasks)
+
+    static let reviewReady = readyBase
+
+    static let reviewBlocked: WireReleaseReview = {
+        var r = readyBase
+        r.droppedLine = "1 dropped"
+        r.canRelease = false
+        r.releaseHelp = "Release is blocked: docs/plans/drain-queue has uncommitted changes. Commit or stash them, then try again."
+        r.exportRefusal = "docs/plans/drain-queue has uncommitted changes. Commit or stash them, then try again."
+        r.visualWarnings = ["A chart of the queue depth was removed from the plan, so a task no longer cites it."]
+        r.tasks = [
+            task(4, "Alert when a producer ignores the pause", priority: 1,
+                 drift: WireTaskDrift(kind: "drifted", reason: "fd-q2 was open at triage and is in_progress by BlueFalcon now")),
+            task(5, "Delete the old drain script", origin: "edit", priority: 3,
+                 drift: WireTaskDrift(kind: "impossible", reason: "fd-q9 no longer exists")),
+        ] + readyTasks + [
+            task(6, "Rename the flag in the dashboards", dropped: true),
+        ]
+        return r
+    }()
+
+    static let releasing = WireReleaseReview(
+        state: "releasing", summary: "3 new tasks · 1 edit · 2 dependencies", canRelease: false,
+        releaseButton: "Release 3 New Tasks", confirmation: "", canSendBack: false, result: WireReleaseResult())
+    static let released = WireReleaseReview(
+        state: "released", summary: "3 new tasks · 1 edit · 2 dependencies", canRelease: false,
+        releaseButton: "Release 3 New Tasks", confirmation: "", canSendBack: false,
+        result: WireReleaseResult(taskCount: 3, warnings: ["BlueFalcon has no Flight Deck session, so the notice went to mail only."]))
+    static let partial = WireReleaseReview(
+        state: "partiallyReleased", summary: "3 new tasks · 1 edit · 2 dependencies", canRelease: false,
+        releaseButton: "Release 3 New Tasks", confirmation: "", canSendBack: false,
+        result: WireReleaseResult(taskCount: 2, error: "br create failed: the database is locked."))
 
     /// `detail` from a Mac that takes commands: `steer`, the board's controls with `enabled` live,
     /// and a Refine cycle of five that both ± act on.

@@ -26,6 +26,10 @@ enum IntakeAction: Hashable {
     /// from a lost ✓ reused for a ✗ was acked as a duplicate while the plan took the edit, and one
     /// kept from turn N's answers reused for turn N+1's dropped them without a word.
     case threadSend(UUID), threadResolve(UUID), threadAnswer(UUID, turn: Int), diffDecide(UUID, accept: Bool)
+    /// Review: one op's drop, undo or confirm (by stable index and action, so an Undo after a
+    /// timed-out Drop is a new press and not the kept one); the release; and a send-back keyed on
+    /// what it says, so a token kept from one note is never reused for another.
+    case reviewOp(Int, String), release, sendBack(note: String, chosen: [String])
 }
 
 enum CommandCopy {
@@ -66,6 +70,10 @@ enum CommandCopy {
             case "unknown_checkpoint", "unknown_block", "rounds_changed":
                 return "The plan changed — reopen it and try again."
             case "invalid_config": return "Your Mac couldn't use those settings."
+            case "unknown_op": return "That task is no longer in this plan."
+            case "unknown_action": return "Your Mac couldn't do that to this task."
+            case "release_blocked": return "Release is blocked right now. Check the review and try again."
+            case "review_unavailable": return "Your Mac couldn't check the task graph for changes. Try again."
             // The Mac's own sentence, as the Rounds editor words it ("The reviewer already ran…").
             case _ where code.hasPrefix(RoundsRefusal.prefix): return String(code.dropFirst(RoundsRefusal.prefix.count))
             default: return "Your Mac wouldn't do that (\(code))."

@@ -24,6 +24,7 @@ final class FlightControlModel {
     @ObservationIgnored private weak var fetcher: IntakeFetching?
     @ObservationIgnored private weak var commander: IntakeCommanding?
     @ObservationIgnored private var commandModels: [UUID: IntakeCommandModel] = [:]
+    @ObservationIgnored private var reviewModels: [UUID: IntakeReviewModel] = [:]
     @ObservationIgnored private var answerForms: [UUID: AnswerFormModel] = [:]
     @ObservationIgnored private var threadOutboxes: [UUID: ThreadOutboxModel] = [:]
     @ObservationIgnored private let answerDrafts: AnswerDraftStore?
@@ -85,6 +86,7 @@ final class FlightControlModel {
         details = [:]
         for m in commandModels.values { m.cancelAll() }
         commandModels = [:]
+        reviewModels = [:]
         answerForms = [:]
         threadOutboxes = [:]
         purgeAnswerDrafts()
@@ -109,6 +111,16 @@ final class FlightControlModel {
         if let m = commandModels[id] { return m }
         let m = IntakeCommandModel(intake: id, commander: commander)
         commandModels[id] = m
+        return m
+    }
+
+    /// One review model per intake, so the read, the Send Back draft and an open confirmation
+    /// survive the task screens being pushed and popped. Reads need a fetcher that can (`FleetModel`
+    /// can; a test stub that does not conform reads nothing).
+    func reviewModel(for id: UUID) -> IntakeReviewModel {
+        if let m = reviewModels[id] { return m }
+        let m = IntakeReviewModel(id: id, fetcher: fetcher as? ReviewFetching)
+        reviewModels[id] = m
         return m
     }
 
