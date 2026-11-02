@@ -82,6 +82,7 @@ final class FleetService: ObservableObject {
     /// store, and because there is exactly one of it — a request carries its own session id,
     /// so nothing about it is per-connection.
     private let timeline: TimelineService
+    private let files: FileReadService
     /// Carries out a phone's answer to a blocked dialog. Held here rather than built per
     /// command for the reason `timeline` is: it holds the store, and there is exactly one of
     /// it — a command carries its own session id, so nothing about it is per-connection.
@@ -175,15 +176,19 @@ final class FleetService: ObservableObject {
                 else { return nil }
                 // Widened, the way `PromptService.openPrompt` widens: a fixed window lost a
                 // live gate to bookkeeping and queued-message lines — see
-                // `ClaudeOpenPlanGate.find(tail:)`.
-                return ClaudeOpenPlanGate.find { limit in
-                    let page = TranscriptPager.page(url: url, anchor: .latest, limit: limit)
-                    return (page?.lines ?? [], page?.hasMore ?? false)
-                }
+                // `ClaudeOpenPlanGate.find(tail:)`. Off the main actor, and memoized by
+                // `PlanGateService` against `transcriptStamp`.
+                return await ClaudeOpenPlanGate.find(url: url)
             },
             pid: { [weak store] session in store?.claudePID(of: session) },
             sessions: { [weak store] in store?.allSessionIDs() ?? [] }
         )
+        planGates.transcriptStamp = { [weak store] session in
+            guard let store,
+                  case .file(.claude, let url) = store.timelineSource(of: session)
+            else { return nil }
+            return ClaudeOpenPlanGate.Stamp(of: url)
+        }
         self.planGates = planGates
         self.replicator = FleetReplicator { [weak store] in
             guard let store else { return .empty }
@@ -191,6 +196,7 @@ final class FleetService: ObservableObject {
         }
         self.socketLog = SocketLog(replicator.log)
         self.timeline = TimelineService(store: store)
+        self.files = FileReadService(store: store)
         let prompts = PromptService(store: store)
         self.prompts = prompts
         // Built on the same `PromptService`, deliberately: what the log says is open has to be
@@ -731,6 +737,43 @@ final class FleetService: ObservableObject {
                 return reply(.err(cid: cid, code: "unknown_checkpoint"))
             }
             reply(.intakePlan(cid: cid, plan))
+        case .intakeThreadGet(let id, let threadID, let since):
+            // Read from `threads/`, which only ThreadRunner writes; nothing here writes and
+            // nothing enters `FleetSnapshot`, as for `intakePlan`.
+            switch store.intakeService.phoneThreadGet(id, threadID: threadID, since: since) {
+            case .success(let page): reply(.intakeThread(cid: cid, page))
+            case .failure(let refusal): reply(.err(cid: cid, code: refusal.code))
+            }
+        case .intakeVisualFetch(let id, let visualID, let revision, let part, let offset, let limit):
+            // Bytes from `visuals/`, which only ThreadRunner writes; nothing here writes and
+            // nothing enters `FleetSnapshot`. Replies `fileChunk`, as `fileRead` does. A `Task`
+            // for `fileRead`'s reason: reading and hashing up to `VisualLimits.maxBytes` must
+            // not block the main actor, and `reply` lands back here on `queue`.
+            let reader = store.intakeService.visualReader(id)
+            Task { @MainActor in
+                switch await VisualFetch.serve(
+                    reader, visualID: visualID, revision: revision, part: part, offset: offset, limit: limit
+                ) {
+                case .success(let chunk): reply(.fileChunk(cid: cid, chunk))
+                case .failure(let refusal):
+                    Self.logger.info("check=visual_fetch code=\(refusal.code, privacy: .public)")
+                    reply(.err(cid: cid, code: refusal.code))
+                }
+            }
+        case .fileRead(let session, let path, let offset, let limit, let maxPixel):
+            // A `Task` for `timeline`'s reason: the read and any image decode run detached,
+            // and `reply` lands back here on `queue`. Nothing is written and nothing enters
+            // `FleetSnapshot`.
+            Task { @MainActor in
+                switch await self.files.read(
+                    session: session, path: path, offset: offset, limit: limit, maxPixel: maxPixel
+                ) {
+                case .success(let chunk): reply(.fileChunk(cid: cid, chunk))
+                case .failure(let code):
+                    Self.logger.info("check=file_read code=\(code.code, privacy: .public)")
+                    reply(.err(cid: cid, code: code.code))
+                }
+            }
         case .recentlyClosed:
             // Answered synchronously, the same as `newSessionOptions` and `macEndpoints`:
             // the stack is in memory on this actor, so there is nothing to hop a `Task`
@@ -845,8 +888,8 @@ final class FleetService: ObservableObject {
                 }
             }
         case .accountList(let session):
-            // Local callers only, like `delegate`: a phone has no tab to move.
-            guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
+            // A read, so a phone may ask too: its session sheet shows the tab's account, usage
+            // and context, and moves the tab by typing `/switch-account <id>` into it.
             guard let choices = store.accountChoices(for: session) else {
                 return reply(.err(cid: cid, code: "unknown_session"))
             }
@@ -882,7 +925,9 @@ final class FleetService: ObservableObject {
             }
             // No cancellation: a CLI that goes away mid-`up` must not abandon a machine that
             // is half created. The app finishes it, and `infra down` cancels it.
-            infra.handle(request, cid: cid, reply: reply)
+            // The session is the token's, so a tab spends against, and sets, only its own budget.
+            let session: UUID? = if case .session(let id) = controlCaller(client) { id } else { nil }
+            infra.handle(request, session: session, cid: cid, reply: reply)
         }
     }
 
@@ -1411,6 +1456,10 @@ final class FleetService: ObservableObject {
             if let code = store.intakeService.phoneTape(id, token: token, command: command, stage: stage) {
                 return .err(cid: cid, code: code)
             }
+        case .intakeRetry(let id, let token):
+            if let code = store.intakeService.phoneRetry(id, token: token) {
+                return .err(cid: cid, code: code)
+            }
         case .intakeDefaultPlay(let id, let token, let mode):
             if let code = store.intakeService.phoneDefaultPlay(id, token: token, mode: mode) {
                 return .err(cid: cid, code: code)
@@ -1434,12 +1483,46 @@ final class FleetService: ObservableObject {
             if let code = store.intakeService.phoneChoose(id, token: token, preset: preset) {
                 return .err(cid: cid, code: code)
             }
+        case .intakeAnswer(let id, let token, let round, let digest, let answers):
+            if let code = store.intakeService.phoneAnswer(id, round: round, digest: digest, answers: answers, token: token) {
+                return .err(cid: cid, code: code)
+            }
         case .intakeStart(let id, let token, let preset, let config, let base):
             if let code = store.intakeService.phoneStart(id, token: token, preset: preset, config: config, base: base) {
                 return .err(cid: cid, code: code)
             }
         case .intakeRounds(let id, let token, let config, let base):
             if let code = store.intakeService.phoneRounds(id, token: token, config: config, base: base) {
+                return .err(cid: cid, code: code)
+            }
+        case .intakeThreadSend(let id, let token, let threadID, let anchor, let text):
+            // Every thread refusal is `IntakeService`'s (`IntakeService+PhoneThreads`), as for
+            // the sibling intake ops.
+            if let code = store.intakeService.phoneThreadSend(id, token: token, threadID: threadID, anchor: anchor, text: text) {
+                return .err(cid: cid, code: code)
+            }
+        case .intakeThreadAnswer(let id, let token, let threadID, let answers, let turn):
+            if let code = store.intakeService.phoneThreadAnswer(id, token: token, threadID: threadID, answers: answers,
+                                                                turn: turn) {
+                return .err(cid: cid, code: code)
+            }
+        case .intakeThreadResolve(let id, let token, let threadID):
+            if let code = store.intakeService.phoneThreadResolve(id, token: token, threadID: threadID) {
+                return .err(cid: cid, code: code)
+            }
+        case .intakeDiffDecide(let id, let token, let threadID, let diffID, let accept):
+            if let code = store.intakeService.phoneDiffDecide(id, token: token, threadID: threadID, diffID: diffID,
+                                                               accept: accept) {
+                return .err(cid: cid, code: code)
+            }
+        case .intakeCreate(let id, let token, let project, let intent):
+            // The two refusals that need what only the store knows — which project this id is,
+            // and whether Flight Control is on for it — are made here; the rest is the service's.
+            guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
+            guard store.preferences?.projectSettings(path).flywheelEnabled == true else {
+                return .err(cid: cid, code: "no_flight_control")
+            }
+            if let code = store.intakeService.phoneCreate(id, token: token, project: path, intent: intent) {
                 return .err(cid: cid, code: code)
             }
         case .swarmPause(let project):

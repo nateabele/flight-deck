@@ -357,8 +357,15 @@ final class PeerMessagingService {
         }
     }
     func request(_ request: WirePeerRequest, caller: ControlCaller) async throws -> String {
-        guard ["list", "send", "receive"].contains(request.operation), request.after >= 0 else {
+        guard ["list", "send", "receive", "whoami"].contains(request.operation), request.after >= 0 else {
             throw PeerFailure.invalid("invalid peer operation or cursor")
+        }
+        // The tab the caller runs in, as the app resolved it. A codex command cannot know this
+        // itself: its environment is the shared daemon's (see `ControlCallerHello`), so the CLI
+        // asks here before it can resolve `self`.
+        if request.operation == "whoami" {
+            guard case .session(let id) = caller else { throw PeerFailure.invalid("not running inside a Flight Deck tab") }
+            return String(decoding: try PeerJSON.data(["tabId": id.uuidString]), as: UTF8.self)
         }
         let sourceID: UUID?
         switch caller {
@@ -367,7 +374,8 @@ final class PeerMessagingService {
             sourceID = id
         case .human: sourceID = request.source
         case .invalid: throw PeerFailure.invalid("invalid tab token")
-        case .intakeRunner: throw PeerFailure.invalid("an intake runner is not a tab and cannot use peer messaging")
+        // A planning runner is no tab: it has no inbox and no one to speak as.
+        case .intakeRunner: throw PeerFailure.invalid("a planning runner cannot message tabs")
         }
         synchronize()
         let result: Any

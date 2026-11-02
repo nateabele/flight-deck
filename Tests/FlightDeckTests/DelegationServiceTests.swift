@@ -629,6 +629,29 @@ final class DelegationServiceTests: XCTestCase {
         XCTAssertThrowsError(try DelegationService.command(argv: [], recipe: nil, routed: false))
     }
 
+    /// A backslash or quote in a word is written so sh and fish both read it back unchanged.
+    func testBackslashesAndQuotesInAWordAreQuotedForEveryShell() throws {
+        XCTAssertEqual(try DelegationService.command(argv: ["echo", #"a\\b"#, "it's"], recipe: nil, routed: false),
+                       #"echo 'a'\\''\\'b' 'it'\''s'"#)
+    }
+
+    /// The positional-words form mirrors `command`: nothing for a single word of shell text, the
+    /// whole argv for several, and the recipe's `run` as the prefix of its extra arguments.
+    func testPositionalWordsFollowTheCommandComposition() {
+        typealias S = DelegationService
+        XCTAssertNil(S.positional(argv: ["make && make test"], recipe: nil, routed: false))
+        XCTAssertNil(S.positional(argv: [], recipe: Recipe(run: "make"), routed: false))
+        let plain = S.positional(argv: ["xcodebuild", "-scheme", #"My\\App"#], recipe: nil, routed: false)
+        XCTAssertEqual(plain?.words, ["xcodebuild", "-scheme", #"My\\App"#])
+        XCTAssertNil(plain?.prefix)
+        let recipe = S.positional(argv: ["one"], recipe: Recipe(run: "xcodebuild test"), routed: false)
+        XCTAssertEqual(recipe?.words, ["one"])
+        XCTAssertEqual(recipe?.prefix, "xcodebuild test")
+        let routed = S.positional(argv: ["xcodebuild", "test"], recipe: Recipe(run: "ignored"), routed: true)
+        XCTAssertEqual(routed?.words, ["xcodebuild", "test"], "a routed command is its own argv")
+        XCTAssertNil(routed?.prefix)
+    }
+
     // MARK: Fix round 1
 
     /// A `long` recipe run without `detach` streams to its end: only the request's `detach`
@@ -912,11 +935,13 @@ final class DelegationServiceTests: XCTestCase {
     final class FakeInfraUp: InfraUpProviding {
         let hosts: FakeHosts
         var ensured: [String] = []
+        var sessions: [UUID?] = []
         var costLines: [String: String] = [:]
         var failure: Error?
         init(hosts: FakeHosts) { self.hosts = hosts }
-        func ensureUp(name: String, config: InfraConfig, repoRoot: URL, notice: @escaping (String) -> Void) async throws {
+        func ensureUp(name: String, config: InfraConfig, repoRoot: URL, session: UUID?, notice: @escaping (String) -> Void) async throws {
             ensured.append(name)
+            sessions.append(session)
             notice("tofu init")
             if let failure { throw failure }
             hosts.links[name] = FakeHostLink(name: name)
@@ -947,6 +972,7 @@ final class DelegationServiceTests: XCTestCase {
         let frames = send(.run(WireDelegateRun(cwd: "/w/proj", host: "gpu", command: ["make"])))
         _ = try await started(frames)
         XCTAssertEqual(infra.ensured, ["gpu"])
+        XCTAssertEqual(infra.sessions, [tab], "the machine is the asking tab's, for its session budget")
         XCTAssertEqual(Array(notices(frames).prefix(2)), ["creating gpu (aws-linux, t3.small)…", "tofu init"])
         let gpu = try XCTUnwrap(hosts.links["gpu"])
         XCTAssertEqual(gpu.requests.map(Self.op).prefix(3), ["sync.tips", "sync.push", "run.start"],

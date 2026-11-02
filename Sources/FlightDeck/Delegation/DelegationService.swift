@@ -88,8 +88,9 @@ protocol DelegationHostDirectory: AnyObject {
 protocol InfraUpProviding: AnyObject {
     /// Creates `[infra.<name>]` (or takes over the one already running), returning once it is
     /// a paired, online host. `notice` gets each progress line. Throws `DelegationError` with
-    /// the `infra_*` code and its finished line.
-    @MainActor func ensureUp(name: String, config: InfraConfig, repoRoot: URL,
+    /// the `infra_*` code and its finished line. A machine it creates is `session`'s, and
+    /// counts against that session's budget.
+    @MainActor func ensureUp(name: String, config: InfraConfig, repoRoot: URL, session: UUID?,
                              notice: @escaping (String) -> Void) async throws
     /// The §8.4 line for a cloud machine; nil for any other host.
     @MainActor func costLine(host: String) -> String?
@@ -311,6 +312,10 @@ final class DelegationService {
             // about, so every answer would be wrong; refused like a scoped write is.
             return reply(.err(cid: cid, code: "out_of_scope",
                               message: "this tab's control token is not valid — reopen the tab and retry"))
+        case .intakeRunner:
+            // A planning runner delegates nothing; `ControlScope` already refuses it, and this
+            // arm keeps that true if a caller ever reaches here some other way.
+            return reply(.err(cid: cid, code: "out_of_scope", message: "a planning runner cannot delegate work"))
         }
         Task { @MainActor in
             do {
@@ -465,7 +470,7 @@ final class DelegationService {
         let service = mode == .up || recipe?.service == true
         let include = config.include + run.include
         let fetch = (recipe?.fetch ?? []) + run.fetch
-        let spec = RunSpec(
+        var spec = RunSpec(
             command: command, subdir: subdir,
             env: (recipe?.env ?? [:]).merging(run.env) { _, cli in cli },
             pty: run.pty, screen: run.screen || recipe?.screen == true, service: service,
@@ -473,7 +478,7 @@ final class DelegationService {
             ptySize: run.columns.flatMap { columns in run.rows.map { TerminalSize(columns: columns, rows: $0) } },
             // Only a service is kept alive past a lost controller, so only a service's counts.
             fetch: fetch, pool: recipe?.pool, orphanTimeout: service ? recipe?.orphanTimeout : nil)
-        try await ensureCloudHost(host, config: config, worktree: worktree, cid: cid, reply: reply)
+        try await ensureCloudHost(host, config: config, worktree: worktree, owner: owner, cid: cid, reply: reply)
         let link = try deps.hosts.link(named: host)
         // Before anything streams, so a detached run (whose stream ends on `delegateStarted`)
         // still shows what the machine it lands on is costing.
@@ -484,6 +489,13 @@ final class DelegationService {
         let plan = DelegationPlan(host: host, worktree: worktree, subdir: subdir, spec: spec,
                                   include: include, fetch: fetch, sync: mode != .exec)
         let reservation = try await deps.preflight.preflight(plan, link: link)
+        // Only for a host that says it takes them (the preflight has just talked to it); an
+        // older hostd reads `command` alone, which is quoted for every shell either way.
+        if (link as? LiveHostLink)?.capabilities?.contains(.runArgv) == true,
+           let positional = Self.positional(argv: run.command, recipe: recipe, routed: run.recipe == nil) {
+            spec.argv = positional.words
+            spec.argvPrefix = positional.prefix
+        }
         // Nothing after this point may leave the reservation held on failure.
         let hostRunID: String
         let snapshot: SnapshotRef
@@ -542,7 +554,7 @@ final class DelegationService {
     /// A run aimed at a `[infra.<name>]` machine that is not a paired host yet: created first
     /// when the recipe says `auto_up`, with its progress as notices; otherwise refused with the
     /// command that creates it, rather than the directory's bare "unknown host".
-    private func ensureCloudHost(_ host: String, config: DelegateConfig, worktree: URL, cid: Int,
+    private func ensureCloudHost(_ host: String, config: DelegateConfig, worktree: URL, owner: UUID?, cid: Int,
                                  reply: @escaping (ServerFrame) -> Void) async throws {
         guard let recipe = config.infra[host],
               !deps.hosts.hostNames.contains(where: { $0.caseInsensitiveCompare(host) == .orderedSame }) else { return }
@@ -560,7 +572,7 @@ final class DelegationService {
         case .module(let path): what = "module \(path)"
         }
         reply(.delegateNotice(cid: cid, message: "creating \(host) (\(what))…"))
-        try await infra.ensureUp(name: host, config: recipe, repoRoot: worktree) { line in
+        try await infra.ensureUp(name: host, config: recipe, repoRoot: worktree, session: owner) { line in
             reply(.delegateNotice(cid: cid, message: line))
         }
     }
@@ -1135,18 +1147,21 @@ final class DelegationService {
     /// reaches the host as the three words it was.
     static func command(argv: [String], recipe: Recipe?, routed: Bool) throws -> String {
         if let recipe, !routed || argv.isEmpty {
-            return ([recipe.run] + argv.map(shellQuote)).joined(separator: " ")
+            return ([recipe.run] + argv.map(ShellQuote.word)).joined(separator: " ")
         }
         guard !argv.isEmpty else {
             throw DelegationError(code: "no_command", message: "nothing to run — name a recipe, or give the command after --")
         }
-        return argv.count == 1 ? argv[0] : argv.map(shellQuote).joined(separator: " ")
+        return argv.count == 1 ? argv[0] : argv.map(ShellQuote.word).joined(separator: " ")
     }
 
-    static func shellQuote(_ word: String) -> String {
-        let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "@%_+=:,./-"))
-        if !word.isEmpty, word.unicodeScalars.allSatisfy(safe.contains) { return word }
-        return "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    /// The words to hand a host's login shell as positional parameters instead of as shell
+    /// text, with the shell text they follow (nil when they are the whole command): the same
+    /// split `command` makes, but nothing parses them on the host, so no quoting can go wrong
+    /// there. nil where `command` is a single word of shell text, which stays shell text.
+    static func positional(argv: [String], recipe: Recipe?, routed: Bool) -> (words: [String], prefix: String?)? {
+        if let recipe, !routed || argv.isEmpty { return argv.isEmpty ? nil : (argv, recipe.run) }
+        return argv.count > 1 ? (argv, nil) : nil
     }
 
     // MARK: Transfer

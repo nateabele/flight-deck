@@ -111,24 +111,29 @@ enum ControlEnvironment {
         return session
     }
 
-    /// Runner tokens are stateless, like tab tokens, because a ThreadRunner outlives the app: nothing is held in memory, so a token the
-    /// app handed to a runner still verifies after the app restarts. It depends only on the persisted control secret.
     static let intakeRunnerPrefix = "intake-runner:"
 
-    /// `intake-runner:<UUID>.<hex HMAC-SHA256(utf8("intake-runner:<UUID>"), key: secret)>`, the UUID as `uuidString` (uppercase).
+    /// "intake-runner:<UUID>.<hex HMAC-SHA256(utf8("intake-runner:<UUID>"), key: secret)>", UUID = uuidString (uppercase)
+    ///
+    /// A detached planning runner's identity, derived like a tab's so nothing is registered or
+    /// persisted per runner. The prefix is inside the MAC'd bytes, so a tab token (a MAC over the
+    /// bare id) can never be replayed as a runner token or the other way round.
     static func intakeRunnerToken(for intake: UUID, secret: Data) -> String {
-        let subject = intakeRunnerPrefix + intake.uuidString
-        let mac = HMAC<SHA256>.authenticationCode(for: Data(subject.utf8), using: SymmetricKey(data: secret))
-        return "\(subject).\(hex(mac))"
+        let claim = "\(intakeRunnerPrefix)\(intake.uuidString)"
+        let mac = HMAC<SHA256>.authenticationCode(for: Data(claim.utf8), using: SymmetricKey(data: secret))
+        return "\(claim).\(hex(mac))"
     }
 
-    /// The intake a runner token speaks for, or `nil` for anything else: no prefix, not exactly two parts, a UUID that does not
-    /// parse, or a MAC this secret would not have produced. A tab token has no prefix, so it can never verify here.
+    /// The intake a runner token names, or `nil` if it is not a runner token, is malformed, or
+    /// its MAC is not what this secret would produce. Compares the recomputed token, as
+    /// `session(forToken:)` does.
     static func intakeRunner(forToken token: String, secret: Data) -> UUID? {
         guard token.hasPrefix(intakeRunnerPrefix) else { return nil }
-        let parts = token.dropFirst(intakeRunnerPrefix.count).split(separator: ".", omittingEmptySubsequences: false)
+        let rest = token.dropFirst(intakeRunnerPrefix.count)
+        let parts = rest.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 2, let intake = UUID(uuidString: String(parts[0])) else { return nil }
-        return token == intakeRunnerToken(for: intake, secret: secret) ? intake : nil
+        guard token == intakeRunnerToken(for: intake, secret: secret) else { return nil }
+        return intake
     }
 
     /// The three variables a launched tab needs to reach this Mac's control socket as itself:

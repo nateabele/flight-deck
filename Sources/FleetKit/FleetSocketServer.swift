@@ -1100,10 +1100,10 @@ public extension ServerFrame {
         case .delegateStarted, .delegateNotice, .delegateOutput, .infraProgress:
             return true
         case .canvas, .peer, .snapshot, .event, .caughtUp, .ack, .err, .page, .newSessionOptions, .macEndpoints, .recentlyClosed,
-             .conversations, .searchHits, .session, .phoneRequest, .intakeDetail, .intakePlan, .hostList,
+             .conversations, .searchHits, .session, .phoneRequest, .intakeDetail, .intakePlan, .intakeThread, .fileChunk, .hostList,
              .hostInfo, .delegateExit, .delegateRuns, .delegatePatch, .delegateApplied, .recipes,
              .recipeCheck, .hostDisk, .infraMachine, .infraList, .infraDoctor, .infraDone,
-             .accountChoices, .accountSwitched:
+             .infraBudget, .accountChoices, .accountSwitched:
             return false
         }
     }
