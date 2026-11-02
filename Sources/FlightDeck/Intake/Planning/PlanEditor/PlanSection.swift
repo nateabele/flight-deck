@@ -457,7 +457,16 @@ struct PlanSectionBody: View {
                 taskGraph = current
             } else {
                 let previous = TaskSet.previousWithChangeSet(before: checkpoint, tape: tape, loadFile: loadFile)
-                let old = previous.flatMap { try? TaskSet.load(checkpoint: $0, loadFile: loadFile)?.get() }
+                var old: TaskSet?
+                if let previous {
+                    // An earlier round that can't be read is not "the first task graph": diffing
+                    // against nothing would call every task added.
+                    guard case .success(let set)? = TaskSet.load(checkpoint: previous, loadFile: loadFile) else {
+                        message = "The tasks before this round couldn't be read."
+                        return
+                    }
+                    old = set
+                }
                 // The first task set has nothing before it: every task is new.
                 let diff = TaskSetDiff(from: old ?? TaskSet(changeSet: ChangeSet(graphObservedAt: .distantPast, ops: []), graph: nil), to: current)
                 taskChanges = TaskChangesLoaded(overlay: diff.overlay(current), diff: diff, current: current, previousSet: old,

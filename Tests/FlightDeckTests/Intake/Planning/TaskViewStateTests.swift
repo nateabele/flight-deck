@@ -206,6 +206,33 @@ final class TaskViewStateTests: XCTestCase {
         XCTAssertEqual(state.focus, "new:d", "movement follows what the board shows")
     }
 
+    /// D5: Task Changes' Outline lists a removed task as its ghost, as the Graph draws it, and
+    /// arrow keys reach it in both; a dropped one still waits on Show dropped.
+    func testOutlineAndGraphMovementKeepRemovedTasks() {
+        var set = chain
+        let c = set.nodes.firstIndex { $0.id == "new:c" }!, d = set.nodes.firstIndex { $0.id == "new:d" }!
+        set.nodes[c].tone = .removed
+        set.nodes[d].isDropped = true
+        XCTAssertEqual(Set(TaskViewState.outline(set, collapsed: []).map(\.node.id)), ["new:a", "new:b", "new:c"])
+        var outline = TaskViewState(mode: .outline, focus: "new:b")
+        outline.move(.down, in: set, layout: nil)
+        XCTAssertEqual(outline.focus, "new:c")
+        var graph = TaskViewState(mode: .graph, focus: "new:b")
+        graph.move(.right, in: set, layout: nil)
+        XCTAssertEqual(graph.focus, "new:c", "the removed ghost is a wave the graph draws")
+    }
+
+    /// D4: search finds a task by the id a person sees, its released one, as well as the raw id.
+    func testSearchMatchesTheShownID() {
+        var set = chain
+        set.nodes[set.nodes.firstIndex { $0.id == "new:d" }!].releasedID = "fd-123"
+        var state = TaskViewState(mode: .board)
+        state.search = "FD-123"
+        XCTAssertEqual(state.matches(set), ["new:d"])
+        state.search = "new:a"
+        XCTAssertEqual(state.matches(set), ["new:a"], "the raw id still matches")
+    }
+
     func testNotReleasedLandsInBlocked() {
         let partial = TaskSet(changeSet: ChangeSet(graphObservedAt: at, ops: [task("a", "A"), task("b", "B")]), graph: graph,
                               applied: [0])

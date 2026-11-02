@@ -10,27 +10,31 @@ struct TaskBoardView: View {
 
     var body: some View {
         let dimmed = state.dimmed(set)
-        ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 12) {
-                ForEach(TaskViewState.columns(set, showDropped: state.showDropped), id: \.0) { column, nodes in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text(Self.title(column)).font(.headline)
-                            Text("\(nodes.count)").font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 4)
-                        ScrollView {
-                            LazyVStack(spacing: 8) {
-                                ForEach(nodes) { node in card(node, dimmed: dimmed.contains(node.id)) }
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(TaskViewState.columns(set, showDropped: state.showDropped), id: \.0) { column, nodes in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(Self.title(column)).font(.headline)
+                                Text("\(nodes.count)").font(.subheadline).foregroundStyle(.secondary)
                             }
-                            .padding(4)
+                            .padding(.horizontal, 4)
+                            ScrollView {
+                                LazyVStack(spacing: 8) {
+                                    ForEach(nodes) { node in card(node, dimmed: dimmed.contains(node.id)).id(node.id) }
+                                }
+                                .padding(4)
+                            }
                         }
+                        .frame(width: Self.columnWidth)
                     }
-                    .frame(width: Self.columnWidth)
                 }
+                .padding(12)
+                .frame(maxHeight: .infinity, alignment: .top)
             }
-            .padding(12)
-            .frame(maxHeight: .infinity, alignment: .top)
+            // Arrow keys and the inspector's links move the focus: its card comes into view.
+            .onChange(of: state.focus) { _, id in if let id { proxy.scrollTo(id) } }
         }
         .accessibilityIdentifier("task-board")
     }
