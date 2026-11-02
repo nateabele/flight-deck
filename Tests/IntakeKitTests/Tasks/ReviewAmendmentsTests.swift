@@ -33,7 +33,7 @@ final class ReviewAmendmentsTests: XCTestCase {
     func testDropTaskCascadesEdgesAndFollowUps() {
         var r = ReviewAmendments(base: base, patch: nil)
         XCTAssertEqual(r.cascade(dropping: 0), [0, 3, 5])
-        XCTAssertEqual(r.drop(0), [0, 3, 5])
+        XCTAssertEqual(r.drop(0), ReviewDrop(removedBase: [0, 3, 5]))
         XCTAssertEqual(r.patch.remove, [0, 3, 5])
         XCTAssertEqual(r.amended.ops.count, 6)
         XCTAssertEqual(r.dropped.ops.keys.sorted(), [0, 3, 5])
@@ -64,6 +64,45 @@ final class ReviewAmendmentsTests: XCTestCase {
         r.restore(0)
         XCTAssertEqual(r.patch.remove, [1, 3, 4])
         _ = r.amended
+    }
+
+    func testRestoreLeavesAnEdgeRemovedSeparatelyRemoved() {
+        var r = ReviewAmendments(base: base, patch: nil)
+        r.removeEdge(at: 3)
+        let d = r.drop(0)
+        XCTAssertEqual(d.removedBase, [0, 5])
+        r.restore(0)
+        XCTAssertEqual(r.patch.remove, [3])
+        XCTAssertEqual(r.drops, [:])
+    }
+
+    func testDropThenRestoreKeepsEditsAndAddedEdges() throws {
+        var r = ReviewAmendments(base: base, patch: nil)
+        try r.set(.title, to: "Better", at: 2)
+        try r.addEdge(from: .new("menu"), to: .existing("fd-1"), kind: .blocks, graph: graph)
+        let before = r.amended
+        let d = r.drop(2)
+        XCTAssertEqual(d.removedAdded.count, 1)
+        XCTAssertEqual(d.stashedReplacements.count, 1)
+        XCTAssertEqual(r.patch.add, [])
+        r.restore(2)
+        XCTAssertEqual(r.amended, before)
+        XCTAssertEqual(r.editedFields[2], [.title])
+    }
+
+    func testAddEdgeUnremovesARemovedBaseEdge() throws {
+        var r = ReviewAmendments(base: base, patch: nil)
+        r.removeEdge(at: 3)
+        try r.addEdge(from: .new("apply"), to: .new("store"), kind: .blocks, graph: graph)
+        XCTAssertEqual(r.patch, ChangeSetPatch())
+    }
+
+    func testAddEdgeIgnoresErrorsThePlanAlreadyHad() throws {
+        var bad = base
+        bad.ops.append(.editBead(id: "gone", set: FieldSet(title: "x"), pre: open, delivery: nil))
+        var r = ReviewAmendments(base: bad, patch: nil)
+        try r.addEdge(from: .new("menu"), to: .existing("fd-1"), kind: .blocks, graph: graph)
+        XCTAssertEqual(r.patch.add.count, 1)
     }
 
     func testStableIndexSurvivesEarlierDrop() throws {
@@ -167,11 +206,13 @@ final class ReviewAmendmentsTests: XCTestCase {
         r.drop(0)
         try r.set(.title, to: "Better", at: 1)
         i.reviewPatch = r.patch
+        i.reviewDrops = r.drops
         let data = try IntakeJSON.encoder.encode(i)
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("droppedOps"))
         let back = try IntakeJSON.decoder.decode(Intake.self, from: data)
         XCTAssertEqual(back, i)
         XCTAssertEqual(back.droppedOps, [0, 3, 5])
+        XCTAssertEqual(back.reviewDrops[0]?.removedBase, [0, 3, 5])
     }
 
     func testDroppedOpsViewRewritesAndClearsPatch() {

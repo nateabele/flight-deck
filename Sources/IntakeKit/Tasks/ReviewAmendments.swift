@@ -13,11 +13,15 @@ import Foundation
 public struct ReviewAmendments: Equatable, Sendable {
     public var base: ChangeSet
     public var patch: ChangeSetPatch
+    /// What each drop newly removed, keyed by the stable index of the op the user dropped, so
+    /// `restore` can undo exactly that and nothing else.
+    public var drops: [Int: ReviewDrop]
 
     /// A patch from disk that no longer fits `base` (an index past the end, one named twice) is
     /// trimmed to the part that does, so `amended` can never trap on a stale file.
-    public init(base: ChangeSet, patch: ChangeSetPatch?) {
+    public init(base: ChangeSet, patch: ChangeSetPatch?, drops: [Int: ReviewDrop] = [:]) {
         self.base = base
+        self.drops = drops
         var p = patch ?? ChangeSetPatch()
         var seen = Set<Int>()
         p.remove = p.remove.filter { base.ops.indices.contains($0) && seen.insert($0).inserted }
@@ -85,31 +89,49 @@ public struct ReviewAmendments: Equatable, Sendable {
         return out.sorted()
     }
 
-    /// Drops the task and its cascade; returns the cascade. An added edge in it is deleted from
-    /// the patch (later added indices shift) and cannot be restored.
+    /// Drops the task and its cascade; returns what this drop newly removed (also kept in
+    /// `drops`, for `restore`). An added edge in the cascade is deleted from the patch, so later
+    /// added indices shift; the drop holds it by value. Field edits on dropped ops are stashed.
     @discardableResult
-    public mutating func drop(_ index: Int) -> [Int] {
+    public mutating func drop(_ index: Int) -> ReviewDrop {
         let cascade = cascade(dropping: index)
+        let alreadyRemoved = Set(patch.remove)
+        var delta = ReviewDrop(
+            removedBase: cascade.filter { base.ops.indices.contains($0) && !alreadyRemoved.contains($0) },
+            removedAdded: cascade.filter { $0 >= base.ops.count }.map { patch.add[$0 - base.ops.count] },
+            stashedReplacements: patch.replace.filter { cascade.contains($0.index) })
         patch.replace.removeAll { cascade.contains($0.index) }
-        for i in cascade where base.ops.indices.contains(i) && !patch.remove.contains(i) { patch.remove.append(i) }
+        patch.remove = (patch.remove + delta.removedBase).sorted()
         for i in cascade.reversed() where i >= base.ops.count { patch.add.remove(at: i - base.ops.count) }
-        patch.remove.sort()
-        return cascade
+        if let earlier = drops[index] {
+            delta.removedBase = earlier.removedBase + delta.removedBase
+            delta.removedAdded = earlier.removedAdded + delta.removedAdded
+            delta.stashedReplacements = earlier.stashedReplacements + delta.stashedReplacements
+        }
+        if delta != ReviewDrop() { drops[index] = delta }
+        return delta
     }
 
-    /// Restores the op and what its drop cascaded. An edge stays dropped while a task it names
-    /// is still dropped, so the plan never names a task it does not create. Edits made to a
-    /// dropped op are gone.
+    /// Undoes exactly what `drop(index)` removed, field edits and added edges included (added
+    /// edges come back at the end, under new stable indices). An edge stays dropped while a task
+    /// it names is still dropped, so the plan never names a task it does not create. An index
+    /// dropped without a record (a legacy `droppedOps`) restores just that op.
     public mutating func restore(_ index: Int) {
-        let cascade = cascade(dropping: index).filter { base.ops.indices.contains($0) }
-        let (edges, others) = (cascade.filter { Self.isEdge(base.ops[$0]) }, cascade.filter { !Self.isEdge(base.ops[$0]) })
+        let drop = drops.removeValue(forKey: index)
+            ?? ReviewDrop(removedBase: patch.remove.contains(index) ? [index] : [])
+        let (edges, others) = (drop.removedBase.filter { Self.isEdge(base.ops[$0]) }, drop.removedBase.filter { !Self.isEdge(base.ops[$0]) })
         patch.remove.removeAll { others.contains($0) }
-        let stillRemoved = Set(patch.remove)
-        let removedRefs = Set(base.ops.indices.filter(stillRemoved.contains).compactMap { Self.newRef(of: base.ops[$0]) })
-        for i in edges {
-            guard case .addEdge(let from, let to, _) = base.ops[i], !removedRefs.contains(from.wireValue), !removedRefs.contains(to.wireValue) else { continue }
-            patch.remove.removeAll { $0 == i }
+        func namesRemoved(_ op: ChangeOp) -> Bool {
+            let removed = Set(patch.remove.compactMap { Self.newRef(of: base.ops[$0]) })
+            guard case .addEdge(let from, let to, _) = op else { return false }
+            return removed.contains(from.wireValue) || removed.contains(to.wireValue)
         }
+        for i in edges where !namesRemoved(base.ops[i]) { patch.remove.removeAll { $0 == i } }
+        for r in drop.stashedReplacements where !patch.remove.contains(r.index) && !patch.replace.contains(where: { $0.index == r.index }) {
+            patch.replace.append(r)
+        }
+        patch.replace.sort { $0.index < $1.index }
+        for edge in drop.removedAdded where !namesRemoved(edge) && !amended.ops.contains(edge) { patch.add.append(edge) }
     }
 
     // MARK: - Fields
@@ -142,14 +164,22 @@ public struct ReviewAmendments: Equatable, Sendable {
 
     // MARK: - Edges
 
+    /// Adding back an edge the review removed un-removes it. Refuses only what the add itself
+    /// breaks: an error the plan already had is not the human's to answer for.
     public mutating func addEdge(from: BeadRef, to: BeadRef, kind: EdgeKind, graph: GraphSnapshot) throws(ReviewEditError) {
         let edge = ChangeOp.addEdge(from: from, to: to, kind: kind)
         guard !amended.ops.contains(edge) else { throw .duplicateEdge }
         var trial = self
-        trial.patch.add.append(edge)
-        if case .failure(let failure) = ChangeSetValidator.validate(trial.amended, against: graph), let first = failure.errors.first {
-            throw .invalid(first)
+        if let i = base.ops.indices.first(where: { patch.remove.contains($0) && base.ops[$0] == edge }) {
+            trial.patch.remove.removeAll { $0 == i }
+        } else {
+            trial.patch.add.append(edge)
         }
+        func errors(_ r: ReviewAmendments) -> [ValidationError] {
+            if case .failure(let f) = ChangeSetValidator.validate(r.amended, against: graph) { f.errors } else { [] }
+        }
+        let before = errors(self)
+        if let new = errors(trial).first(where: { !before.contains($0) }) { throw .invalid(new) }
         self = trial
     }
 
@@ -263,5 +293,16 @@ public enum ReviewEditError: Error, Equatable, Sendable {
         case .notEditable: "that can't be edited here"
         case .duplicateEdge: "that dependency is already in the plan"
         }
+    }
+}
+
+/// What one drop newly removed, by value, so restoring it is exact: the base ops it removed,
+/// the added ops it deleted from the patch, and the field edits it set aside.
+public struct ReviewDrop: Codable, Equatable, Sendable {
+    public var removedBase: [Int]
+    public var removedAdded: [ChangeOp]
+    public var stashedReplacements: [ChangeSetPatch.Replacement]
+    public init(removedBase: [Int] = [], removedAdded: [ChangeOp] = [], stashedReplacements: [ChangeSetPatch.Replacement] = []) {
+        self.removedBase = removedBase; self.removedAdded = removedAdded; self.stashedReplacements = stashedReplacements
     }
 }

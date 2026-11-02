@@ -129,6 +129,8 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
     public var ratingOverrides: [Int: DeliveryRating]
     /// The human's review edits to `changeSet`, as the patch a polish round would hand back.
     public var reviewPatch: ChangeSetPatch?
+    /// What each review drop removed, keyed by the stable index the user dropped, so a restore is exact.
+    public var reviewDrops: [Int: ReviewDrop]
     /// Stable indices of ops whose drift the human confirmed.
     public var confirmedDrift: Set<Int>
 
@@ -180,6 +182,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         self.release = nil
         self.ratingOverrides = [:]
         self.reviewPatch = nil
+        self.reviewDrops = [:]
         self.confirmedDrift = Set<Int>()
     }
 
@@ -187,7 +190,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         case id, projectPath, intent, createdAt, state, recommended, recommendationReason
         case chosenPreset, roundConfig
         case triage, exchanges, changeSet, failure, rawFailureOutput, release
-        case ratingOverrides, reviewPatch, droppedOps, confirmedDrift
+        case ratingOverrides, reviewPatch, reviewDrops, droppedOps, confirmedDrift
     }
 
     public init(from decoder: Decoder) throws {
@@ -211,6 +214,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         release = try container.decodeIfPresent(ReleaseRecord.self, forKey: .release)
         ratingOverrides = try container.decodeIfPresent([Int: DeliveryRating].self, forKey: .ratingOverrides) ?? [:]
         reviewPatch = try container.decodeIfPresent(ChangeSetPatch.self, forKey: .reviewPatch)
+        reviewDrops = try container.decodeIfPresent([Int: ReviewDrop].self, forKey: .reviewDrops) ?? [:]
         let confirmedDriftArray = try container.decodeIfPresent([Int].self, forKey: .confirmedDrift) ?? []
         confirmedDrift = Set(confirmedDriftArray)
         // Written before the review patch: the dropped indices are the patch's `remove`.
@@ -239,6 +243,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
             try container.encode(ratingOverrides, forKey: .ratingOverrides)
         }
         try container.encodeIfPresent(reviewPatch, forKey: .reviewPatch)
+        if !reviewDrops.isEmpty { try container.encode(reviewDrops, forKey: .reviewDrops) }
         let confirmedDriftArray = Array(confirmedDrift).sorted()
         if !confirmedDriftArray.isEmpty {
             try container.encode(confirmedDriftArray, forKey: .confirmedDrift)
