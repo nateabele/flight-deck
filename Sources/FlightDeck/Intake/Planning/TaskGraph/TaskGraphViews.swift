@@ -1,30 +1,6 @@
 import IntakeKit
 import SwiftUI
 
-/// The colours Task Changes marks a task with. Green and red are the plan editor's additions
-/// and removals; changed is orange, the round-changed colour the board uses for an exception.
-enum TaskChangeTone {
-    static let added = Color.green
-    static let removed = Color.red
-    static let changed = Color.orange
-
-    static func color(_ kind: TaskGraphDiff.Kind) -> Color {
-        switch kind {
-        case .added: added
-        case .removed: removed
-        case .changed: changed
-        }
-    }
-
-    static func word(_ kind: TaskGraphDiff.Kind) -> String {
-        switch kind {
-        case .added: "Added"
-        case .removed: "Removed"
-        case .changed: "Changed"
-        }
-    }
-}
-
 /// Every task in the checkpoint's change set, in full, each after what it depends on.
 struct TaskGraphView: View {
     let model: TaskGraphModel

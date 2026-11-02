@@ -93,4 +93,92 @@ final class TaskGraphRenderTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - Graph canvas
+
+    private struct CanvasHost: View {
+        let set: TaskSet
+        let showRelated: Bool
+        @State var state: TaskViewState
+        init(set: TaskSet, state: TaskViewState, showRelated: Bool = true) {
+            self.set = set
+            self.showRelated = showRelated
+            _state = State(initialValue: state)
+        }
+        var body: some View {
+            let layout = TaskGraphLayout.make(set, showRelated: state.showRelated, showDropped: state.showDropped)
+            TaskGraphCanvas(set: set, layout: layout, state: $state)
+        }
+    }
+
+    private func renderGraph(_ set: TaskSet, state: TaskViewState, size: NSSize, name: String) throws {
+        guard let dir = ProcessInfo.processInfo.environment["FD_PLANNING_RENDER_DIR"] else {
+            throw XCTSkip("set FD_PLANNING_RENDER_DIR to render the planning PNGs")
+        }
+        let out = URL(fileURLWithPath: dir)
+        for (appearance, suffix) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
+            try PlanningRender.write(CanvasHost(set: set, state: state), size: size,
+                                     to: out.appendingPathComponent("\(name)-\(suffix).png"), appearance: appearance)
+        }
+    }
+
+    /// A plan with every edge kind, a held edge, an edit, a reopen, a follow-up and a dropped task.
+    private var kitchenSink: TaskSet {
+        let changes = ChangeSet(graphObservedAt: Date(timeIntervalSince1970: 0), ops: [
+            task("store", "Store font size per project", "Persist it.", "Round-trips."),
+            task("apply", "Apply the project's font size to new tabs", "Hand it to the surface.", "A new tab gets it."),
+            task("menu", "Font size menu items", "View menu.", "Each item works."),
+            task("migrate", "Migrate the global font size", "Copy once.", "Projects get it."),
+            task("polish", "Polish the settings pane", "Spacing.", "Looks right."),
+            .followUp(tempId: "fu", of: "fd-12", title: "Follow up on the settings window", description: "Later.", pre: pre),
+            .editBead(id: "fd-9", set: FieldSet(title: "Resolve font at surface init"), pre: pre, delivery: nil),
+            .reopen(id: "fd-3", reason: "Regressed", pre: pre),
+            .addEdge(from: .new("apply"), to: .new("store"), kind: .blocks),
+            .addEdge(from: .new("store"), to: .existing("fd-12"), kind: .blocks),
+            .addEdge(from: .new("menu"), to: .new("apply"), kind: .blocks),
+            .addEdge(from: .new("migrate"), to: .new("store"), kind: .blocks),
+            .addEdge(from: .new("menu"), to: .new("store"), kind: .blocks),
+            .addEdge(from: .new("polish"), to: .new("menu"), kind: .parentChild),
+            .addEdge(from: .new("polish"), to: .existing("fd-9"), kind: .related),
+            .addEdge(from: .new("migrate"), to: .existing("fd-9"), kind: .blocks),
+        ])
+        let live = GraphSnapshot(beads: [
+            "fd-12": BeadSnapshot(id: "fd-12", title: "Settings window", status: "in_progress"),
+            "fd-9": BeadSnapshot(id: "fd-9", title: "Font at surface init", status: "open"),
+            "fd-3": BeadSnapshot(id: "fd-3", title: "Tab restore", status: "closed"),
+        ])
+        var set = TaskSet(changeSet: changes, graph: live, heldOps: [10])
+        if let i = set.nodes.firstIndex(where: { $0.id == "new:migrate" }) { set.nodes[i].tone = .added }
+        if let i = set.nodes.firstIndex(where: { $0.id == "new:polish" }) { set.nodes[i].tone = .removed }
+        if let i = set.nodes.firstIndex(where: { $0.id == "new:menu" }) { set.nodes[i].tone = .revised }
+        if let i = set.nodes.firstIndex(where: { $0.id == "new:apply" }) { set.nodes[i].isDropped = true }
+        return set
+    }
+
+    func testGraphRendersWavesAndEdgeKinds() throws {
+        var state = TaskViewState(mode: .graph, selection: ["new:store"], focus: "new:store")
+        state.showRelated = true
+        state.showDropped = true
+        try renderGraph(kitchenSink, state: state, size: NSSize(width: 1100, height: 560), name: "graph-kinds")
+    }
+
+    func testGraphFocusMode() throws {
+        var state = TaskViewState(mode: .graph, selection: ["new:apply"], focus: "new:apply")
+        state.showRelated = true
+        try renderGraph(kitchenSink, state: state, size: NSSize(width: 1100, height: 560), name: "graph-focus")
+    }
+
+    func testGraph150Nodes() throws {
+        let sample = TaskSet.sample(nodes: 150, edges: 300, seed: 7)
+        let set = TaskSet(changeSet: sample.changeSet, graph: sample.graph)
+        try renderGraph(set, state: TaskViewState(mode: .graph), size: NSSize(width: 1400, height: 900), name: "graph-150")
+    }
+
+    func testGraphEmptyAndSingle() throws {
+        let empty = TaskSet(changeSet: ChangeSet(graphObservedAt: Date(timeIntervalSince1970: 0), ops: []), graph: nil)
+        try renderGraph(empty, state: TaskViewState(mode: .graph), size: NSSize(width: 600, height: 360), name: "graph-empty")
+        let single = TaskSet(changeSet: ChangeSet(graphObservedAt: Date(timeIntervalSince1970: 0),
+                                                  ops: [task("only", "The only task", "Alone.", "Done.")]), graph: nil)
+        try renderGraph(single, state: TaskViewState(mode: .graph), size: NSSize(width: 600, height: 360), name: "graph-single")
+    }
 }
