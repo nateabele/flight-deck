@@ -120,6 +120,9 @@ enum ControlScope {
             // An intake is a project's, not the asking session's: no session id names it. Its
             // ask threads too — a thread's agent is not the tab that asked.
             return false
+        case .reportLostMessage:
+            // A phone's report about its own link; no tab's agent has any business filing one.
+            return false
         case .swarmPause, .swarmResume, .handoffConfirm, .handoffDecline:
             // A swarm and its hand-offs are a project's, not the asking session's.
             return false

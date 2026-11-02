@@ -3125,8 +3125,23 @@ Still open:
   tick were ~4.5% of a core in the same sample. An FSEvents or `DISPATCH_SOURCE_TYPE_VNODE` watch
   on the status directory could replace the 500ms rescan. Not done: it is a separate, smaller win.
 
+- **Resolved 2026-11-02 (branch `subagent-prompt-relaunch`): a subagent's dialog was lost from
+  the phone by any relaunch of the app.** "Skills": a background subagent's Bash dialog was raised
+  at 23:48:55 and correctly attributed (PreToolUse + PermissionRequest, both with `agent_id`).
+  A release swap relaunched the app at 00:01:09, and `HookEventWatcher` started at EOF with the
+  attribution only in memory. From then on the tab read `waiting` / "permission prompt" with
+  `openPromptCall: null`: `flightdeck prompt` said `no_prompt` and the phone had nothing to show
+  or answer. **Fixed:** the watcher persists the pending set (`pending-dialogs.json`) and replays
+  the backlog into the attribution at launch, and `PromptService` refuses a restored call whose
+  subagent file predates the tab's claude process. See ARCHITECTURE.md, "Dialog attribution".
+  `flightdeck prompt`/`answer` had the same gap on their own side: they read the parent's page and
+  answered without `agent`, so they said `no_prompt` over a subagent's dialog even once the Mac
+  named it. They now read `openPromptAgent`'s page and answer naming it, as the phone does.
+
 Known gaps in the subagent model (2026-10-06):
 - `AskUserQuestion` raised by a subagent is out of scope. Only permission dialogs are attributed.
+  Checked 2026-11-02 against claude 2.1.316: a subagent is not given the `AskUserQuestion` tool at
+  all, so a permission dialog is the only prompt a subagent can raise today. Revisit if that changes.
 - A second tab that joins an existing conversation gets no tree replay until the tree changes.
 - A subagent dialog already open when Flight Deck relaunches is never attributed: the hook
   watcher starts at the end of the log, so the `PermissionRequest` that raised it is never read.

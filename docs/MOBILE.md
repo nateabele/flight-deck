@@ -1126,6 +1126,25 @@ long answer into a grey wall, and a `.toolResult` rendered through the command s
     the Mac's confirmation sentence, then "Releasing…" and "Released N tasks." without waiting
     on the ack; with `docs/plans/<slug>/` dirty the red notice shows and Release stays off.
 
+## Lost-message reports
+
+When a message the phone sent goes missing, the phone tells the Mac (`client.lostMessage`; the
+mechanism is in ARCHITECTURE.md, "A message that disappears is reported"). Nothing is shown on
+the phone: the report is diagnostics, and the outbox row's own failure copy is still what the
+reader sees. Logic is covered by `LostMessageReportingTests` (`FD_IOS_ONLY=SessionTimelineLostMessageTests,FleetModelLostMessageTests ./scripts/test-ios.sh`); what no test reaches:
+
+- **A real loss reaches the Mac's log.** Send a message, then kill the Mac app's agent tab
+  (or turn the Mac's Wi-Fi off for a minute and send). Within about 30 s to 90 s a line appears
+  in `~/Library/Application Support/Flight Deck/lost-messages.jsonl` (the Debug build uses
+  `Flight Deck (Debug)`), with the stage, the text preview and the app build.
+- **A report made offline is sent on reconnect**, once. Lose a message with the Mac unreachable,
+  restore the link, and confirm exactly one line, not one per reconnect.
+- **With the `flight-deck` project open on the Mac**, a new claude tab opens in it with the
+  report in its first prompt. With no such project open, the line is still written (outcome
+  `no-project`).
+- **An older Mac** (built before this op) drops the connection on the report; the phone sends at
+  most twice and then stops until relaunch.
+
 ## The one item on the Mac
 
 **Open Settings → Devices → Pair a Device and look at the sheet in a real Preferences window.**

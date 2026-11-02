@@ -383,6 +383,20 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     case handoffConfirm(id: UUID)
     case handoffDecline(id: UUID)
 
+    /// The phone telling the Mac a message it sent was lost (`client.lostMessage`): never
+    /// acked, never typed, never seen in the transcript, or refused. See `LostMessageDetector`
+    /// for what counts, and `LostMessageReport` for what travels.
+    ///
+    /// `token` is a fresh idempotency key minted once per report and reused for every resend
+    /// of it, so a retry after a lost ack is free: the Mac logs and dispatches on the first
+    /// and acks the rest. It is NOT the lost message's token (that is `report.messageToken`).
+    ///
+    /// **An older Mac throws on this op and drops the socket**, since `onUndecodable` salvages
+    /// only a `req`. The phone has no capability to check this against, so
+    /// `FleetModel.flushLostMessages` stops sending after the link has dropped twice with a
+    /// report in flight.
+    case reportLostMessage(token: UUID, report: LostMessageReport)
+
     enum CodingKeys: String, CodingKey {
         case op, id, token, text, call, answer, index, label
         case isCollapsed, project, title, agent, accountIndex
@@ -390,7 +404,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case command, stage, mode, noteID, kind, checkpoint, quote, preset, config, base
         case round, digest, answers
         case threadID, anchor, diffID, accept, turn
-        case intent
+        case intent, report
         case action, chosen
     }
 
@@ -430,6 +444,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case swarmResume = "swarm.resume"
         case handoffConfirm = "handoff.confirm"
         case handoffDecline = "handoff.decline"
+        case reportLostMessage = "client.lostMessage"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -618,6 +633,10 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(Op.handoffConfirm, forKey: .op); try c.encode(id, forKey: .id)
         case .handoffDecline(let id):
             try c.encode(Op.handoffDecline, forKey: .op); try c.encode(id, forKey: .id)
+        case .reportLostMessage(let token, let report):
+            try c.encode(Op.reportLostMessage, forKey: .op)
+            try c.encode(token, forKey: .token)
+            try c.encode(report, forKey: .report)
         case .abortPrompt(let id, let token):
             try c.encode(Op.abortPrompt, forKey: .op)
             try c.encode(id, forKey: .id)
@@ -838,6 +857,11 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case .swarmResume: self = .swarmResume(project: try c.decode(UUID.self, forKey: .project))
         case .handoffConfirm: self = .handoffConfirm(id: try c.decode(UUID.self, forKey: .id))
         case .handoffDecline: self = .handoffDecline(id: try c.decode(UUID.self, forKey: .id))
+        case .reportLostMessage:
+            self = .reportLostMessage(
+                token: try c.decode(UUID.self, forKey: .token),
+                report: try c.decode(LostMessageReport.self, forKey: .report)
+            )
         }
     }
 }

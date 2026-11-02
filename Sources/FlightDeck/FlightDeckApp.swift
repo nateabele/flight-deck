@@ -281,14 +281,15 @@ struct FlightDeckApp: App {
     ///
     /// Under a UITest reset its admin socket is a path nothing listens on and its LaunchAgent is
     /// `InertAgentService`, so a reset run never reads, arms or revokes the developer's real
-    /// hostd, and never registers (or unregisters) the real `dev.flightdeck.hostd` agent.
+    /// hostd, and never registers (or unregisters) the real `dev.flightdeck.hostd` agent. Its
+    /// Code Index model is inert too: a reset run never reads or restarts the real index daemon.
     @MainActor
     private static func makeHostingController() -> HostingController {
         guard !isResettingState else {
             return HostingController(service: InertAgentService(),
                                      adminPath: "/tmp/fd-uitest-\(UUID().uuidString.prefix(8)).sock")
         }
-        return HostingController(adminPath: HostingController.defaultAdminPath)
+        return HostingController(adminPath: HostingController.defaultAdminPath, index: .live())
     }
 
     /// Builds the fleet service and starts its listener, unless the launch is a UITest
@@ -303,6 +304,11 @@ struct FlightDeckApp: App {
         // Before either socket starts, like delegation below, so no `infra.*` request is ever
         // answered `infra_unavailable` by a fleet that had not been handed its service yet.
         service.infra = infra
+        // Reads only (the registry, the ledger), so it runs under a reset too: a reset run has
+        // no machines and the monitor then does nothing.
+        service.cloudMonitor = SessionCloudMonitor(service: infra, store: store)
+        service.cloudMonitor?.start()
+        store.infraHooks = infra  // a closing tab destroys its cloud machines
         fleetRef.fleet = service
         // The UITest gate is hermetic: a listener advertising this Mac on the real LAN
         // during a GUI test would be a live service, not a test fixture.
@@ -534,6 +540,8 @@ struct FlightDeckApp: App {
     var body: some Scene {
         RootWindow(store: store, preferences: preferences,
                    phoneActiveSessions: fleet.phoneActiveSessions)
+            .environment(\.sessionCloudActions,
+                         .live(service: infra.service, preferences: preferences))
             .commands {
                 FlightDeckCommands(store: store, preferences: preferences)
             }

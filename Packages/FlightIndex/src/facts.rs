@@ -157,7 +157,8 @@ impl ImportName {
 pub struct Import {
     /// Raw, unresolved: `Json.Decode`, `./util`, `crate::store`.
     pub specifier: String,
-    /// `import X as Alias`, `import * as ns`, `import def from`.
+    /// `import X as Alias`, `import * as ns`, `import def from`. For a Rust `mod` declaration
+    /// (`ImportKind::ModDecl`), the file its `#[path = "..."]` attribute names, as written.
     pub alias: Option<String>,
     pub names: Vec<ImportName>,
     pub line: u32,
@@ -172,6 +173,9 @@ pub enum RefKind {
     Type,
     /// Any other mention of the name (passing a function, constructor in a pattern, …).
     Use,
+    /// A Rust macro invocation (`println!`): macros have their own namespace, and a method call
+    /// on an expression (`a.b().write(…)`) is recorded as an unqualified call of the same name.
+    Macro,
 }
 
 impl RefKind {
@@ -180,6 +184,7 @@ impl RefKind {
             RefKind::Call => "call",
             RefKind::Type => "type",
             RefKind::Use => "use",
+            RefKind::Macro => "macro",
         }
     }
 
@@ -187,6 +192,7 @@ impl RefKind {
         match s {
             "call" => RefKind::Call,
             "type" => RefKind::Type,
+            "macro" => RefKind::Macro,
             _ => RefKind::Use,
         }
     }
@@ -198,6 +204,7 @@ impl RefKind {
             RefKind::Call => 0,
             RefKind::Type => 1,
             RefKind::Use => 2,
+            RefKind::Macro => 3,
         }
     }
 
@@ -205,6 +212,7 @@ impl RefKind {
         match c {
             0 => RefKind::Call,
             1 => RefKind::Type,
+            3 => RefKind::Macro,
             _ => RefKind::Use,
         }
     }
@@ -319,59 +327,6 @@ pub struct TypeFacts {
 impl TypeFacts {
     pub fn is_empty(&self) -> bool {
         self.bindings.is_empty() && self.members.is_empty() && self.returns.is_empty()
-    }
-
-    /// The store's form: one tab-separated line per fact (`b`inding, `m`ember, `r`eturn), a
-    /// third the size of the JSON (11 MB → under 4 MB for Flight Deck's 1,800 Swift files). No
-    /// field can hold a tab or newline: names are identifiers, types are normalised and
-    /// expressions went through `one_line`.
-    pub fn encode(&self) -> String {
-        use std::fmt::Write;
-        let mut out = String::new();
-        for b in &self.bindings {
-            let (k, t) = match &b.ty {
-                None => ("-", ""),
-                Some(TypeSource::Named(t)) => ("n", t.as_str()),
-                Some(TypeSource::Expr(t)) => ("e", t.as_str()),
-                Some(TypeSource::Each(t)) => ("f", t.as_str()),
-            };
-            let enc = b.enclosing.map(|e| e.to_string()).unwrap_or_default();
-            let _ = writeln!(out, "b\t{}\t{k}\t{t}\t{}\t{}\t{}\t{enc}", b.name, b.decl_line, b.scope_start, b.scope_end);
-        }
-        for m in &self.members {
-            let _ = writeln!(out, "m\t{}\t{}\t{}", m.owner, m.member, m.ty);
-        }
-        for r in &self.returns {
-            let _ = writeln!(out, "r\t{}\t{}\t{}", r.owner, r.name, r.ty.as_deref().unwrap_or("-"));
-        }
-        out
-    }
-
-    /// Inverse of `encode`; a malformed line is skipped (the facts are derived, never precious).
-    pub fn decode(s: &str) -> TypeFacts {
-        let mut t = TypeFacts::default();
-        for line in s.lines() {
-            let f: Vec<&str> = line.split('\t').collect();
-            match f.as_slice() {
-                ["b", name, k, ty, decl, start, end, enc] => {
-                    let ty = match *k {
-                        "n" => Some(TypeSource::Named(ty.to_string())),
-                        "e" => Some(TypeSource::Expr(ty.to_string())),
-                        "f" => Some(TypeSource::Each(ty.to_string())),
-                        _ => None,
-                    };
-                    let (Ok(decl_line), Ok(scope_start), Ok(scope_end)) = (decl.parse(), start.parse(), end.parse()) else { continue };
-                    t.bindings.push(Binding { name: name.to_string(), ty, decl_line, scope_start, scope_end, enclosing: enc.parse().ok() });
-                }
-                ["m", owner, member, ty] => t.members.push(MemberType { owner: owner.to_string(), member: member.to_string(), ty: ty.to_string() }),
-                ["r", owner, name, ty] => {
-                    let ty = (*ty != "-").then(|| ty.to_string());
-                    t.returns.push(ReturnType { owner: owner.to_string(), name: name.to_string(), ty });
-                }
-                _ => {}
-            }
-        }
-        t
     }
 }
 

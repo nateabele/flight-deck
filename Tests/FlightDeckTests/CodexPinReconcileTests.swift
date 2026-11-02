@@ -42,14 +42,23 @@ final class CodexPinReconcileTests: XCTestCase {
         /// Fired the moment a withheld request arrives, so the test can wait for the
         /// suspension it needs rather than guessing at it.
         var onWithheld: (() -> Void)?
-        private var held: [Int] = []
+        private var held: [(id: Int, method: String, line: String)] = []
 
         /// Answers everything `withholding` parked, in arrival order, so the suspended caller
         /// can finish and the test does not leak a task.
         func release() {
             let pending = held
             held.removeAll()
-            for id in pending { onLine?(#"{"id":\#(id),"result":{}}"#) }
+            for request in pending { onLine?(#"{"id":\#(request.id),"result":{}}"#) }
+        }
+
+        /// Answers the parked requests for `method` as an unparked one would have been, with
+        /// `thread/list` reading `threads` as it stands now, and leaves the rest parked.
+        func release(_ method: String) {
+            withholding.remove(method)
+            let pending = held.filter { $0.method == method }
+            held.removeAll { $0.method == method }
+            for request in pending { send(request.line) }
         }
 
         func forgetRecording() {
@@ -62,7 +71,7 @@ final class CodexPinReconcileTests: XCTestCase {
                   let method = obj["method"] as? String, let id = obj["id"] as? Int else { return }
             methods.append(method)
             guard !withholding.contains(method) else {
-                held.append(id)
+                held.append((id, method, line))
                 onWithheld?()
                 return
             }
@@ -173,12 +182,14 @@ final class CodexPinReconcileTests: XCTestCase {
     private func makeUnrestoredStore(
         _ sessions: [SessionSnapshot.Entry],
         transport: ThreadListTransport,
-        injector: TextInjecting
+        injector: TextInjecting,
+        everPinned: [UUID]? = nil
     ) -> SessionStore {
         let persistence = FakePersistence()
         persistence.stored = SessionSnapshot(
             sessions: sessions, selectedSessionID: sessions.first?.id, sessionCounter: sessions.count
         )
+        persistence.stored?.codexThreadsEverPinned = everPinned
         let store = SessionStore(provider: NullProvider(), persistence: persistence)
         store.transcriptsRootOverride = projectsRoot
         // Never the user's real `~/.codex/session_index.jsonl`.
@@ -570,6 +581,66 @@ final class CodexPinReconcileTests: XCTestCase {
         // nothing is left suspended past the end of the test.
         t.release()
         _ = await creating.value
+    }
+
+    /// The same window entered from the other side: the pass is already waiting on
+    /// `thread/list` when the creation starts, and the answer it gets back already lists the
+    /// thread the new tab is being born on. 2026-11-01: a test tab created in
+    /// flight-deck's directory this way moved the Visual Companion tab's pin onto the test
+    /// tab's thread, and its title with it, while its terminal kept driving its own thread.
+    func testAPassThatACreationOvertakesDuringItsRoundTripMovesNothing() async {
+        let tabID = UUID()
+        let t = ThreadListTransport()
+        let store = await makeStore(
+            [codexEntry(tabID, pinned: stale, directory: "/w/a")], transport: t
+        )
+        t.threads["/w/a"] = [
+            entry(live, updatedAt: 9_000, path: "/r/live.jsonl", name: "the new tab's"),
+            entry(stale, updatedAt: 1_000, path: "/r/stale.jsonl"),
+        ]
+
+        let listing = expectation(description: "the pass is waiting on thread/list")
+        t.onWithheld = { listing.fulfill() }
+        t.withholding = ["thread/list"]
+        let pass = Task { await store.reconcileCodexPins() }
+        await fulfillment(of: [listing], timeout: 5)
+
+        let starting = expectation(description: "the creation reached the app-server")
+        t.onWithheld = { starting.fulfill() }
+        t.withholding.insert("thread/start")
+        let creating = Task { await store.createSession(agent: .codex, in: "/w/a") }
+        await fulfillment(of: [starting], timeout: 5)
+
+        t.release("thread/list")
+        await pass.value
+
+        XCTAssertEqual(store.pinnedConversationID(of: tabID), stale,
+                       "an answer that arrives while a creation is uncommitted is not acted on")
+
+        t.release()
+        _ = await creating.value
+    }
+
+    /// A closed tab's thread stays off-limits across a relaunch. 2026-11-01: after a test tab
+    /// in flight-deck's directory was closed, the first pass of the next launch moved the
+    /// Visual Companion tab onto the test tab's newer thread, because the remembered set
+    /// restarted from the open tabs' pins alone.
+    func testAThreadAClosedTabHeldLastRunIsNotTakenAfterARelaunch() async {
+        let tabID = UUID()
+        let t = ThreadListTransport()
+        t.threads["/w/a"] = [
+            entry(live, updatedAt: 9_000, path: "/r/live.jsonl", name: "the closed tab's"),
+            entry(stale, updatedAt: 1_000, path: "/r/stale.jsonl"),
+        ]
+        let store = makeUnrestoredStore(
+            [codexEntry(tabID, pinned: stale, directory: "/w/a")], transport: t,
+            injector: NullInjector(), everPinned: [live]
+        )
+        XCTAssertTrue(store.restore(directoryExists: { _ in true }))
+        await store.codexRestoreTask?.value
+        await store.reconcileCodexPins()
+
+        XCTAssertEqual(store.pinnedConversationID(of: tabID), stale)
     }
 
     // MARK: - 9b. That refusal, when the pass being refused is the restore's own

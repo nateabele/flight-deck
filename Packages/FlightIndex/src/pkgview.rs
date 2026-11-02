@@ -17,14 +17,20 @@
 //! downloaded, never built) is skipped, its references stay unresolved as before, and `status`
 //! lists it. A miss is not cached, so a package built later is picked up by the next project load.
 
+pub mod cargo;
+pub(crate) mod persist;
+
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
+pub mod npm;
+
 /// One package at one version, as a package manager names it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PackageId {
-    /// `elm` today; `cargo`, `hex`, `npm`, `swiftpm` later.
+    /// `elm`, `npm`, `cargo` (crates and std/core/alloc, see `cargo`); `elixir` (the standard
+    /// library) and `hex` / `git` (Mix dependencies, see `hexview`); `swiftpm` later.
     pub manager: &'static str,
     /// `elm/core`
     pub name: String,
@@ -46,9 +52,56 @@ pub enum PkgKind {
     TypeAlias,
     Constructor,
     Operator,
+    /// TypeScript declarations (`npm`): a class, an interface, a `const`/`let`/`var`, a
+    /// namespace, an enum, and a member of a class, interface or enum.
+    Class,
+    Interface,
+    Variable,
+    Namespace,
+    Enum,
+    Member,
+    /// Rust: a trait.
+    Trait,
+    /// A macro: a Rust exported `macro_rules!`, or an Elixir macro (`assert`, `Kernel.then`).
+    Macro,
+    /// Rust: a function of an `impl` or `trait` block; its module ends with the type's name.
+    Method,
+    /// Rust: a `const` or `static`.
+    Const,
+    /// An Elixir module (`MapSet`, `Phoenix.Socket`): `module` is its full name.
+    Module,
 }
 
 impl PkgKind {
+    /// Every kind, in the order whose positions are the codes `pkgstore` writes: append, never
+    /// reorder (a change that cannot be appended bumps `pkgstore::PARSER_VERSION`).
+    pub const ALL: [PkgKind; 16] = [
+        PkgKind::Function,
+        PkgKind::Type,
+        PkgKind::TypeAlias,
+        PkgKind::Constructor,
+        PkgKind::Operator,
+        PkgKind::Class,
+        PkgKind::Interface,
+        PkgKind::Variable,
+        PkgKind::Namespace,
+        PkgKind::Enum,
+        PkgKind::Member,
+        PkgKind::Trait,
+        PkgKind::Macro,
+        PkgKind::Method,
+        PkgKind::Const,
+        PkgKind::Module,
+    ];
+
+    pub fn code(self) -> u8 {
+        Self::ALL.iter().position(|k| *k == self).unwrap_or(0) as u8
+    }
+
+    pub fn from_code(c: u8) -> Option<PkgKind> {
+        Self::ALL.get(c as usize).copied()
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             PkgKind::Function => "function",
@@ -56,6 +109,17 @@ impl PkgKind {
             PkgKind::TypeAlias => "type_alias",
             PkgKind::Constructor => "constructor",
             PkgKind::Operator => "operator",
+            PkgKind::Class => "class",
+            PkgKind::Interface => "interface",
+            PkgKind::Variable => "variable",
+            PkgKind::Namespace => "namespace",
+            PkgKind::Enum => "enum",
+            PkgKind::Member => "member",
+            PkgKind::Trait => "trait",
+            PkgKind::Macro => "macro",
+            PkgKind::Method => "method",
+            PkgKind::Const => "const",
+            PkgKind::Module => "module",
         }
     }
 }
@@ -72,18 +136,41 @@ pub struct PkgSymbol {
 }
 
 impl PkgSymbol {
-    /// `elm/core@1.0.5 List.map`: what `find`/`refs` print.
+    /// `elm/core@1.0.5 List.map`, `std@1.96.0 collections::hash::map::HashMap::new`: what
+    /// `find`/`refs` print. A Rust crate-root item has no module (`serde_json@1.0.140 json`).
     pub fn display(&self) -> String {
-        format!("{} {}.{}", self.package, self.module, self.name)
+        match (self.package.manager, self.kind, self.module.is_empty()) {
+            (_, PkgKind::Module, _) => format!("{} {}", self.package, self.module),
+            ("cargo", _, true) => format!("{} {}", self.package, self.name),
+            ("cargo", _, false) => format!("{} {}::{}", self.package, self.module, self.name),
+            _ => format!("{} {}.{}", self.package, self.module, self.name),
+        }
     }
 
-    /// The SCIP symbol string: `elm elm/core 1.0.5 List/map.` (a type descriptor ends `#`).
+    /// The SCIP symbol string: `elm elm/core 1.0.5 List/map.` (a type descriptor ends `#`), and
+    /// for a crate `cargo alloc 1.96.0 vec/Vec#new().` (a member's type is a type descriptor).
     pub fn scip(&self) -> String {
         let suffix = match self.kind {
-            PkgKind::Type | PkgKind::TypeAlias => "#",
+            PkgKind::Type | PkgKind::TypeAlias | PkgKind::Class | PkgKind::Interface | PkgKind::Enum | PkgKind::Trait => "#",
+            PkgKind::Namespace => "/",
+            PkgKind::Method => "().",
+            PkgKind::Macro => "!",
+            // A namespace descriptor: `hex jason 1.4.4 Jason/`.
+            PkgKind::Module => return format!("{} {} {} {}/", self.package.manager, self.package.name, self.package.version, self.module.replace('.', "/")),
             _ => ".",
         };
-        format!("{} {} {} {}/{}{suffix}", self.package.manager, self.package.name, self.package.version, self.module.replace('.', "/"), self.name)
+        let p = &self.package;
+        if p.manager != "cargo" {
+            return format!("{} {} {} {}/{}{suffix}", p.manager, p.name, p.version, self.module.replace('.', "/"), self.name);
+        }
+        let mut path = String::new();
+        let segs: Vec<&str> = self.module.split("::").filter(|s| !s.is_empty()).collect();
+        let member = matches!(self.kind, PkgKind::Method) || matches!(self.kind, PkgKind::Constructor | PkgKind::Const) && segs.last().is_some_and(|s| s.starts_with(char::is_uppercase));
+        for (i, s) in segs.iter().enumerate() {
+            path.push_str(s);
+            path.push_str(if member && i + 1 == segs.len() { "#" } else { "/" });
+        }
+        format!("{} {} {} {path}{}{suffix}", p.manager, p.name, p.version, self.name)
     }
 }
 
@@ -113,6 +200,10 @@ pub struct ModuleExports {
     pub types: HashMap<String, Arc<PkgSymbol>>,
     /// Union type -> its constructors, for `exposing (Maybe(..))`.
     pub ctors_of: HashMap<String, Vec<String>>,
+    /// Value name -> what `name.member` reaches (npm: a namespace's declarations, a class's
+    /// members, the members of a constant's declared type). Empty for Elm, whose qualified names
+    /// are module names.
+    pub members: HashMap<String, Arc<ModuleExports>>,
 }
 
 /// Two views of one module are the same module: identity is (package, module), never contents.
@@ -189,20 +280,38 @@ fn cache() -> &'static Mutex<Cache> {
     C.get_or_init(Default::default)
 }
 
+/// Drop every package view this process holds (Elm, Rust, npm, Elixir, Swift SDK) and the heap
+/// they were charged, as a daemon restart would, without touching the persistent cache. For
+/// tests, which cannot restart a process in the middle of a test.
+pub fn forget_loaded() {
+    *cache().lock().unwrap() = Cache::default();
+    cargo::forget();
+    npm::forget();
+    crate::hexview::forget();
+    crate::pkgview_swift::forget();
+    crate::pkgstore::reset_heap();
+}
+
 /// What `status` reports: package versions parsed, exported names, and versions skipped for want
 /// of a docs.json.
 pub struct PackageStats {
     pub packages: usize,
     pub names: usize,
+    /// Elm versions without docs.json.
     pub missing_docs: Vec<String>,
+    /// Rust crates read, and those that could not be (see `cargo::stats`).
+    pub crates: cargo::CrateStats,
 }
 
 pub fn stats() -> PackageStats {
+    let (npm_packages, npm_names) = npm::stats();
     let c = cache().lock().unwrap();
+    let crates = cargo::stats();
     PackageStats {
-        packages: c.loaded.len(),
-        names: c.loaded.values().flat_map(|m| m.values()).map(|m| m.values.len() + m.types.len()).sum(),
+        packages: c.loaded.len() + npm_packages,
+        names: c.loaded.values().flat_map(|m| m.values()).map(|m| m.values.len() + m.types.len()).sum::<usize>() + npm_names,
         missing_docs: c.missing.iter().cloned().collect(),
+        crates,
     }
 }
 
@@ -215,18 +324,48 @@ pub fn elm_package(home: &Path, name: &str, version: &str) -> Option<Arc<PkgModu
     // Parsed outside the lock: two threads may both parse a package once, which is cheaper than
     // making every other lookup wait behind a 1 MB JSON parse.
     let id = Arc::new(PackageId { manager: "elm", name: name.to_string(), version: version.to_string() });
-    let parsed = std::fs::read_to_string(&path).ok().and_then(|t| parse_docs(&t, &id));
+    let parsed = parse_cached(&path, &id);
     let mut c = cache().lock().unwrap();
     match parsed {
         Some(m) => {
             c.missing.remove(&id.to_string());
-            Some(c.loaded.entry(path).or_insert_with(|| Arc::new(m)).clone())
+            Some(
+                c.loaded
+                    .entry(path)
+                    .or_insert_with(|| {
+                        crate::pkgstore::charge("elm", persist::modules_heap(&m));
+                        Arc::new(m)
+                    })
+                    .clone(),
+            )
         }
         None => {
             c.missing.insert(id.to_string());
             None
         }
     }
+}
+
+/// `parse_docs` of the file at `path`, from the persistent cache when the file is as it was
+/// (size and modification time) when it was parsed.
+fn parse_cached(path: &Path, id: &Arc<PackageId>) -> Option<PkgModules> {
+    use crate::pkgstore::{self, Dec, Enc};
+    let (size, mtime) = pkgstore::stat_sig(path)?;
+    pkgstore::cached(
+        "elm",
+        &format!("{id}|{}", path.display()),
+        &format!("{size}:{mtime}"),
+        |raw| {
+            let mut d = Dec::new(raw, id.clone())?;
+            let m = persist::decode_modules(&mut d)?;
+            d.end().then_some(m)
+        },
+        || std::fs::read_to_string(path).ok().and_then(|t| parse_docs(&t, id)),
+        |m| {
+            let mut e = Enc::new(id);
+            persist::encode_modules(&mut e, m).then(|| e.finish()).flatten()
+        },
+    )
 }
 
 /// Parse a docs.json (`[{name, comment, unions, aliases, values, binops}]`; the schema is the same
@@ -240,7 +379,7 @@ pub fn parse_docs(text: &str, id: &Arc<PackageId>) -> Option<PkgModules> {
     for m in json.as_array()? {
         let Some(mname) = s(m, "name") else { continue };
         let module: Arc<str> = Arc::from(mname.as_str());
-        let mut ex = ModuleExports { package: id.clone(), name: module.clone(), values: HashMap::new(), types: HashMap::new(), ctors_of: HashMap::new() };
+        let mut ex = ModuleExports { package: id.clone(), name: module.clone(), values: HashMap::new(), types: HashMap::new(), ctors_of: HashMap::new(), members: HashMap::new() };
         let sym = |name: &str, kind: PkgKind, signature: Option<String>| {
             Arc::new(PkgSymbol { package: id.clone(), module: module.clone(), name: name.to_string(), kind, signature })
         };
