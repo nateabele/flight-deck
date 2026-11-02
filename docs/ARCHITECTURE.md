@@ -1989,6 +1989,28 @@ shape in the other direction: an open question replicates as `OpenPrompt`, the p
 a card with one button per option, and `FleetCommand.answerPrompt` sends the choice.
 `PhonePromptLoopbackTests` and `AnswerLoopbackTests` are the end-to-end proofs.
 
+**A message that disappears is reported, and the report can start an agent.** The outbox knows
+when a send stalls; `LostMessageDetector` (FleetKit, pure, injectable clock) turns that into
+reports, one per entry per stage. `noAck`: still `.sending` after 30 s, or the send failed at
+the transport. `neverDelivered`: acked, but no `promptTyped` after the session has been idle or
+waiting for 60 s unbroken (the Mac legitimately holds a prompt through a busy turn, so busy time
+proves nothing) or after 15 min in any state. `neverApplied`: typed, but `reconcile` has not
+retired it 90 s later. `failed`: the Mac itself refused (`err`, `promptExpired`). Time with no
+link counts against nothing. Each report (`LostMessageReport`: token, session, stage, text length
+and first 200 characters, the timestamps of each transition, activity, connection, app build)
+travels as `FleetCommand.reportLostMessage`, op `client.lostMessage`, under a token minted once
+per report so a resend is free. `FleetModel` keeps at most 50 unacked reports and resends them
+on each connection; **an older Mac drops the socket on this op**, so it stops after the link has
+died twice with a report on it. On the Mac, `LostMessageService` acks, dedupes on the token, and
+appends every report to `lost-messages.jsonl` beside `sessions.json` (and os_log) whether or not
+anything else happens. If an open project is the Flight Deck repo (directory named `flight-deck`,
+or a git remote containing it: `LostMessageDispatchPolicy.isFlightDeckRepo`) it opens a claude tab
+there and types a prompt carrying the whole report, asking the agent to find the root cause and fix it on a branch.
+At most one agent per (session, stage) per 30 minutes and three an hour overall; a suppressed
+report is logged with the reason. Tests: `LostMessageDetectorTests`, `LostMessageWireTests`
+(FleetKit), `LostMessageDispatchTests`, `LostMessageServiceTests` (app),
+`LostMessageReportingTests` (phone).
+
 **Requests carry the things that are not state at all.** The pulled channel described above is
 not only for history. The phone's New Session menu is the other user of it: its rows come from
 `NewSessionAffordance.menu` — the same function the desktop sidebar draws from, so the two
