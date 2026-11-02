@@ -954,7 +954,7 @@ Swift only: no engine or renderer byte changed, so versions (renderer 2.5.7, eng
 
 ## Performance round: recovery from a sealed snapshot, and edits that cost what they change
 
-Engine `canvas-engine-1+recovery-1.2.0` and renderer `canvas-renderer-2.5.8` (the renderer bundle contains the engine's reduce and hash code); two ledger entries appended (84), none edited. The journal format, event kinds, request hashes, revisions, tree hashes, scope hashes, journal digests and checkpoint hashes
+Engine `canvas-engine-1+recovery-1.2.1` and renderer `canvas-renderer-2.5.9` (the renderer bundle contains the engine's reduce and hash code); two ledger entries appended (84), none edited. The journal format, event kinds, request hashes, revisions, tree hashes, scope hashes, journal digests and checkpoint hashes
 are byte for byte what the previous engine computes for the same history. The `canvas.*` interfaces Flight Control Planning v2 consumes did not change: the only wire additions are optional (`snapshot.journalDigest` on an append's reference, `snapshot.sealed` on a loaded bundle, both absent for an unsealed snapshot).
 
 **Part A: an edit costs what it changes.** Document states are structurally shared (`src/engine/tree.ts`). A state the engine produced, or adopted from validated input, is deeply frozen and registered; it carries a parent index (replacing `parentOf` scans and subtree walks for scope and
