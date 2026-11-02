@@ -1250,6 +1250,16 @@ claude tab closes, so two logins' registries are never merged into one scan.
   unattributed open subagent call still refuses `subagent_prompt`. `answer(session:agent:…)`
   needs a valid id and a matching `pendingDialog`, else it refuses (`unknown_agent`,
   `prompt_changed`).
+  **The attribution survives a relaunch of the app.** A release swap relaunches Flight Deck under
+  claude processes that keep running, dialogs included, and `PermissionRequest` fires only once.
+  So `HookEventWatcher` persists the pending set to `pending-dialogs.json` beside the log and, at
+  launch, seeds `DialogAttribution` from it and replays the log's backlog (up to 1 MiB) through
+  the attribution only. Readiness still starts at EOF. The file covers a dialog whose lines
+  rotation has deleted, the backlog covers one raised or answered while the app was down, and
+  replaying after the file lets a later `PostToolUse` clear it. `retireEndedDialogs` also drops
+  the watcher's entry (`forgetDialog`), so a wait that ended is never restored. `PromptService`
+  refuses an attribution into a subagent file last written before the tab's current claude
+  process started: the dead process's call is unresolved forever, and no screen shows it.
 - **Subagents on the wire** — `WireSession.subagents` (`[]` for claude, `nil` for codex and older
   Macs) and `openPromptAgent`, both carried by `activityChanged`. A claude tab with no status
   projects `[]`, never its stored tree, since no event could have carried it; the tree goes out
