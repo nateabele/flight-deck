@@ -56,6 +56,7 @@ struct TaskGraphCanvas: View {
 
     @State private var camera = DAGCamera(scale: 1, center: .zero)
     @State private var fittedHash: Int?
+    @State private var derived = Derived(dimmed: [], critical: [], chain: nil)
     @GestureState private var panTranslation: CGSize = .zero
     @GestureState private var magnification: CGFloat = 1
 
@@ -63,12 +64,9 @@ struct TaskGraphCanvas: View {
         GeometryReader { proxy in
             let viewport = proxy.size
             let live = displayCamera(viewport: viewport)
-            let dimmed = state.dimmed(set)
-            let critical = state.showCriticalPath ? Self.criticalEdges(set) : []
-            let chain = Self.focusChain(set, state: state)
             ZStack(alignment: .bottomTrailing) {
                 Canvas { context, size in
-                    Self.draw(set: set, layout: layout, state: state, dimmed: dimmed, critical: critical, chain: chain,
+                    Self.draw(set: set, layout: layout, state: state, dimmed: derived.dimmed, critical: derived.critical, chain: derived.chain,
                               camera: live, in: &context, size: size)
                 }
                 .contentShape(Rectangle())
@@ -78,16 +76,49 @@ struct TaskGraphCanvas: View {
                     tap(at: live.graphPoint(fromViewPoint: location, viewport: viewport))
                 }
                 .accessibilityElement(children: .contain)
-                .accessibilityChildren { accessibilityNodes }
+                .accessibilityChildren { accessibilityNodes(camera: live, viewport: viewport) }
 
                 minimap(camera: live, viewport: viewport).padding(12)
             }
             .onAppear { fit(viewport) }
+            .onChange(of: derivedKey, initial: true) { _, _ in derived = Derived(set, state: state) }
             .onChange(of: layout.topologyHash) { _, _ in fit(viewport) }
             .onChange(of: fitRequest) { _, _ in fit(viewport) }
             .onChange(of: viewport) { _, new in if fittedHash == nil { fit(new) } }
         }
         .accessibilityIdentifier("task-graph-canvas")
+    }
+
+    // MARK: - Derived
+
+    /// What the picture's dimming, critical path and focus chain depend on, so they are worked
+    /// out when one of these changes and not on every pan or zoom tick.
+    private struct DerivedKey: Equatable {
+        var topology: Int
+        var focus: String?
+        var selection: Set<String>
+        var search: String
+        var showCriticalPath: Bool
+    }
+
+    private var derivedKey: DerivedKey {
+        DerivedKey(topology: layout.topologyHash, focus: state.focus, selection: state.selection,
+                   search: state.search, showCriticalPath: state.showCriticalPath)
+    }
+
+    struct Derived {
+        var dimmed: Set<String>
+        var critical: Set<Set<String>>
+        var chain: Set<String>?
+
+        init(dimmed: Set<String>, critical: Set<Set<String>>, chain: Set<String>?) {
+            self.dimmed = dimmed; self.critical = critical; self.chain = chain
+        }
+
+        init(_ set: TaskSet, state: TaskViewState) {
+            self.init(dimmed: state.dimmed(set), critical: state.showCriticalPath ? TaskGraphCanvas.criticalEdges(set) : [],
+                      chain: TaskGraphCanvas.focusChain(set, state: state))
+        }
     }
 
     // MARK: - Camera
@@ -126,14 +157,22 @@ struct TaskGraphCanvas: View {
         return rect.union(layout.bands.map(\.rect).reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: 0, dy: -Self.labelHeight))
     }
 
+    /// A camera showing all of `rect`, or nil when there is nothing to fit or no room yet.
+    static func fittedCamera(_ camera: DAGCamera, to rect: CGRect, viewport: CGSize) -> DAGCamera? {
+        guard viewport.width > 0, viewport.height > 0, !rect.isEmpty, !rect.isNull else { return nil }
+        var fitted = camera.fitting(rect, viewport: viewport, padding: 0.94)
+        fitted.scale = min(fitted.scale, 1.25)
+        return fitted
+    }
+
+    /// Only a real fit counts as fitted: at zero size `fittedHash` stays nil, so the first real size fits.
     private func fit(_ viewport: CGSize) {
-        fittedHash = layout.topologyHash
-        guard viewport.width > 0, viewport.height > 0, !layout.positions.isEmpty else {
-            camera = DAGCamera(scale: 1, center: .zero)
+        guard let fitted = Self.fittedCamera(camera, to: fitRect, viewport: viewport) else {
+            fittedHash = nil
+            if layout.positions.isEmpty { camera = DAGCamera(scale: 1, center: .zero) }
             return
         }
-        var fitted = camera.fitting(fitRect, viewport: viewport, padding: 0.94)
-        fitted.scale = min(fitted.scale, 1.25)
+        fittedHash = layout.topologyHash
         camera = fitted
     }
 
@@ -160,11 +199,15 @@ struct TaskGraphCanvas: View {
 
     // MARK: - Accessibility
 
-    private var accessibilityNodes: some View {
-        VStack {
+    /// One element per card, at the card's place under the live camera.
+    private func accessibilityNodes(camera: DAGCamera, viewport: CGSize) -> some View {
+        let transform = camera.transform(viewport: viewport)
+        return ZStack {
             ForEach(set.nodes.filter { layout.positions[$0.id] != nil }) { node in
+                let frame = layout.positions[node.id]!.applying(transform)
                 Color.clear
-                    .frame(width: 1, height: 1)
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
                     .accessibilityElement()
                     .accessibilityLabel(Self.accessibilityLabel(node))
                     .accessibilityAddTraits(state.selection.contains(node.id) ? [.isButton, .isSelected] : .isButton)
@@ -302,8 +345,7 @@ struct TaskGraphCanvas: View {
         var opacity = node.origin == .existing ? 0.45 : 1.0
         if node.isDropped || node.tone == .removed { opacity = min(opacity, 0.6) }
         if dimmed { opacity *= 0.25 }
-        context.drawLayer { layer in
-            layer.opacity = opacity
+        func paint(_ layer: inout GraphicsContext) {
             let shape = RoundedRectangle(cornerRadius: 8).path(in: rect)
             let tone = outlineColor(node)
             layer.fill(shape, with: .color(Color(nsColor: .controlBackgroundColor)))
@@ -327,6 +369,7 @@ struct TaskGraphCanvas: View {
                 if struck { strike(CGRect(x: rect.minX + 22, y: rect.minY, width: rect.width - 30, height: 0), y: rect.minY + 14, px: px, in: &layer) }
             }
         }
+        if opacity == 1 { paint(&context) } else { context.drawLayer { layer in layer.opacity = opacity; paint(&layer) } }
         if selected || focused {
             let ring = RoundedRectangle(cornerRadius: 10).path(in: rect.insetBy(dx: -3, dy: -3))
             context.stroke(ring, with: .color(.accentColor), lineWidth: (focused ? 3 : 2) * px)
