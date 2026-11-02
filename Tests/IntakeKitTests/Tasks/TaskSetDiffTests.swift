@@ -110,4 +110,27 @@ final class TaskSetDiffTests: XCTestCase {
         XCTAssertEqual(overlaid.node("fd-9")?.tone, .changed)
         XCTAssertEqual(overlaid.node("new:t1")?.tone, TaskSet.Tone.none)
     }
+
+    func testARemovedTailTaskSitsInTheLastSurvivingWaveAndAddsNoColumn() throws {
+        let head: [ChangeOp] = [task("a", "A"), task("b", "B"), .addEdge(from: .new("b"), to: .new("a"), kind: .blocks)]
+        let old = plan(head + [task("c", "C"), .addEdge(from: .new("c"), to: .new("b"), kind: .blocks)])
+        let new = plan(head)
+        XCTAssertEqual(old.node("new:c")?.wave, 2)
+        let overlaid = TaskSetDiff(from: old, to: new).overlay(new)
+        XCTAssertEqual(overlaid.waveCount, new.waveCount)
+        XCTAssertEqual(try XCTUnwrap(overlaid.node("new:c")).wave, new.waveCount - 1)
+    }
+
+    func testAnUnchangedExistingTaskIsNotCounted() {
+        let a = plan([task("t1", "One"), .addEdge(from: .new("t1"), to: .existing("fd-12"), kind: .blocks)])
+        let diff = TaskSetDiff(from: a, to: a)
+        XCTAssertEqual(diff.unchangedCount, 1, "t1 only; fd-12 is the graph's")
+    }
+
+    func testAChangedKindOfChangeIsAFieldChange() {
+        let old = plan([task("t1", "One")])
+        let new = plan([.followUp(tempId: "t1", of: "fd-4", title: "One", description: "d", pre: Precondition(status: "closed", assignee: nil))])
+        let change = TaskSetDiff(from: old, to: new).entries.first?.fields.first { $0.field == "Kind of change" }
+        XCTAssertEqual(change, .init(field: "Kind of change", old: "New task", new: "Follow-up on fd-4"))
+    }
 }

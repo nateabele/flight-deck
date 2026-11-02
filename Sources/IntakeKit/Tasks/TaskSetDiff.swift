@@ -69,7 +69,7 @@ public struct TaskSetDiff: Equatable, Sendable {
     /// `set` with its tones from this diff: added, `changedTone` for a changed task (`.revised`
     /// when the diff is a Revise round's), and each removed task appended as a ghost with tone
     /// `.removed`. A ghost is not `isDropped` (that is only "dropped in review"), carries no
-    /// edges, and keeps the wave it had in the old set, so it never stretches the new set's waves.
+    /// edges, and keeps the wave it had in the old set, clamped to the new set's last wave so it never adds a column.
     public func overlay(_ set: TaskSet, changedTone: TaskSet.Tone = .changed) -> TaskSet {
         var out = set
         let tones = Dictionary(entries.compactMap { entry -> (String, TaskSet.Tone)? in
@@ -84,9 +84,11 @@ public struct TaskSetDiff: Equatable, Sendable {
             node.tone = tones[node.id] ?? .none
             return node
         }
+        let lastWave = max(set.waveCount - 1, 0)
         out.nodes += removedNodes.map { node in
             var ghost = node
             ghost.tone = .removed
+            ghost.wave = min(node.wave, lastWave)
             ghost.isDropped = false
             return ghost
         }
