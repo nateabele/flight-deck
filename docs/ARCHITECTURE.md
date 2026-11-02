@@ -2675,7 +2675,8 @@ none of it is engine state, all of it is a view or the service glue that feeds o
     clicked in the main view opens Rounds on it; a chip picked in the inspector shows that round
     in the main view (a done round's checkpoint, the live card), and a card or board pick moves
     the inspector's pick to its chip.
-  - `ReleaseReviewView.swift` — the release sheet (spec §10); `IntakeGraphReader.swift` and
+  - `Planning/TaskGraph/` — the task views, the review and released bars and the inspector's Task
+    mode (see "Task views and inline review" below); `IntakeGraphReader.swift` and
     `BeadWriter.swift`/`IntakeDelivery.swift` are release's engine-facing neighbors, not views.
   - `Planning/FloatingCard.swift`, `Planning/UIText.swift` — shared across the above (see below).
 - **`DecorationLayer`** (`PlanEditor/DecorationLayer.swift`) is a shared, key-scoped helper: each
@@ -2699,6 +2700,58 @@ none of it is engine state, all of it is a view or the service glue that feeds o
   target — and in each case only with no commands pending (an unacked command is queued work, not
   a wait on the human); idle with a target is a runner about to start. Discard while shaping sends
   ⏹, reaps, then discards.
+
+### Task views and inline review (`Sources/IntakeKit/Tasks/`, `Intake/Planning/TaskGraph/`)
+
+Spec: `docs/superpowers/specs/2026-11-01-task-graph-and-review-design.md`. The release sheet
+(`ReleaseReviewView`) is gone: review happens in the task views, which take over the detail pane
+from `.review` on.
+
+- **The model (IntakeKit, no UI imports).** `TaskSet` is one picture of a change set over a task
+  graph: nodes (new, edited, reopened, existing ones the plan names), typed edges
+  (`.addEdge(from: A, to: B, kind: .blocks)` means A depends on B), each node's wave (longest
+  path over `blocks` only), planned status (a new task is Ready when everything it depends on is
+  done or outside the graph), tone and marks. `TaskSet.review(amendments:graph:drift:live:idMap:partial:)`
+  builds the review's and the released states' set; `TaskSetDiff` is what Task Changes and the
+  "revised" marks draw (`overlay` keeps removed tasks as struck ghosts; `isDropped` means only
+  "dropped in review"). `TaskGraphLayout.make` places the cards (bands per wave, Sugiyama-style
+  lanes for long edges, so no line crosses a card) with a `topologyHash` a status change never
+  moves; `TaskSet.sample(nodes:edges:seed:)` is the seeded set the perf checks use.
+- **The views.** `TaskViews` hosts Graph (`TaskGraphCanvas`, one `Canvas` under one camera, pan,
+  pinch, minimap), Board and Outline, with search, filters, ⌘1–3 and ⌘F. Selection lives in
+  `TaskFocusModel`, which the inspector's Task mode (`TaskInspector`) reads, so a click redraws the
+  inspector and not the pane. The layout is built in a `.task` keyed on the set and filters, not
+  per redraw; layout and each canvas frame are signposted (`TaskViews.signposter`, Points of
+  Interest: `TaskGraphLayout.make`, `TaskGraphCanvas.draw`). The planning tabs (Task Graph, Task
+  Changes) draw the same views, read-only.
+- **The takeover.** From review on, `IntakeDetailView` shows Tasks | Plan (remembered per intake),
+  the task views over the review's set, and a pinned bar: `ReviewBar` (counts, the drift count
+  that steps to the next drifted task, details, Send Back…, Release on ⌘↩ — given up while an
+  inspector field is being edited) or, once released, `ReleasedBar` (gauge, Run Tasks…, Dismiss).
+- **Review edits: `reviewPatch` and `reviewDrops`.** The reviewer's edits never rewrite
+  `intake.changeSet`. They are a `ChangeSetPatch` over it (`Intake.reviewPatch`) plus, per dropped
+  op, a `ReviewDrop {removedBase, removedAdded, stashedReplacements}` (`Intake.reviewDrops`), so
+  Restore undoes exactly what its drop took. `ReviewAmendments` applies both and keeps each op's
+  **stable index** (its index in the change set as encoded, added ops after), which
+  `confirmedDrift`, `ratingOverrides`, the review's drift and `TaskSet.Node.opIndex` are keyed by;
+  release writes the amended set. `TaskEditActions` is the view-side surface (set a field, drop,
+  restore, add or remove a dependency, confirm drift, rate), each call one named undo step on the
+  window's undo manager; the canvas drags a dependency from a card's handle and refuses a cycle
+  with a callout. The patch and drops are cleared wherever the change set is replaced.
+- **Revise and the review checkpoint.** Send Back (`IntakeService.sendBack`) writes the amended set
+  and the triage graph to `TapeStore.revisionDirectory(k)`, appends `TapeCommand.revise(Revision)`
+  (the chosen tasks, the note, the reviewer-edited ops `locked`, the dropped ops' signatures) and
+  puts the intake back in `.shaping`. The runner then writes two checkpoints: `.yourReview k`
+  (the review as the human left it, so Task Changes diffs against it) and `.revise k`, whose seat
+  answers with a `ChangeSetPatchOutput` that `ReviseScope` keeps to the chosen tasks and away from
+  anything locked or dropped. Back in review, `IntakeService.reviseDiff` marks what the round changed
+  `.revised`. A failed Revise returns to review with the edits kept and the reason on the bar.
+- **Live status after release.** While a released intake's Tasks view is on screen,
+  `ReleasedTaskWatcher` (on `WatchClock`, like `FlywheelWatcher`) stats the `br` store's files
+  (`beads.db`, its WAL, the `dolt` files, `issues.jsonl` — never the lock or `-shm`/`ns-use` files
+  a read itself touches) and only on a moved mtime reads the graph (`br list` + `br graph`),
+  filtered to the released tasks and what they wait on. A failing read backs off 2 s to 60 s. The
+  Board, node colours, holders and the "Released: …" gauge follow it; leaving Tasks stops it.
 
 **Held edges.** An edge from an *existing* bead onto a *new* one is always held — written last
 in a release, after every create, edit and reopen has landed and been rechecked — because

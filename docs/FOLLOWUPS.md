@@ -1923,12 +1923,16 @@ feasibility unknown.
   `ReleaseRecord.error` — it never applies over the change. An upstream `br update --if-version <n>` (or similar optimistic-lock
   primitive) would close the window instead of narrowing it; filed as a `br` feature request,
   not something FD can fix on its own side.
-- **No Beads tab, no graph review UI yet.** The release review sheet (`ReleaseReviewView`)
-  shows drift and lets you confirm or drop each drifted op, but there is no dedicated place to browse
-  the bead graph itself, see an intake's change set laid over it, or navigate from a bead to
-  the intake that touched it. Spec §8.3–8.4 sketches this and §14 phases it as step 4, after
-  phases 1–3 this plan covers — expected, not a gap in this work.
-- **A drifted op cannot be re-triaged.** Confirm (release against the bead as it is now) and
+- **No graph review UI yet — DONE (task-graph-views, 2026-11-02).** The release sheet is gone:
+  from review on the task views (Graph, Board, Outline) take over the detail pane over the
+  change set laid on the triage graph, with drift, drops, edits and Release in place
+  (ARCHITECTURE.md, "Task views and inline review"). Still not built: a project-wide Tasks tab
+  over the whole graph, and navigating from a task to the intake that touched it.
+- **A drifted op cannot be re-triaged — covered by Send Back (2026-11-02).** A drifted task's
+  inspector offers Send Back…, with the note started from the drift ("Drifted: <reason>.
+  Suggested: <rating>"), and a Revise round re-derives the chosen tasks against the triage graph.
+  It is not a re-triage against the *live* graph; the original note follows.
+  Confirm (release against the bead as it is now) and
   Drop are the only answers the review offers to drift. Sending just the drifted ops back to
   the triage agent against the live graph — so it can re-derive the edit rather than the human
   accepting or discarding it wholesale — is deferred; today the nearest thing is discarding the
@@ -2510,7 +2514,8 @@ flagged as most likely to differ from the tests. The maintainer's to run.
       regression; the fix is to settle on a condition instead of a fixed sleep.
   - **Still deferred (Level 3 follow-on, unchanged):** the remaining tending actions (reclaim and
     respawn a stuck task, "fresh eyes", "reread AGENTS.md", a tend-cadence nudge), the Agent Mail
-    inbox anchored to tasks, and the task-graph convergence gauge. Unresolved: whether
+    inbox anchored to tasks. (The task-graph convergence gauge shipped with the task views, 2026-11-02:
+    the released bar's "Released: …" gauge over live status.) Unresolved: whether
     `AgentAdapter`/`AgentKind` should share `ntm`'s agent taxonomy, and whether `ntm serve`'s
     event stream is worth a transport spike ([FLYWHEEL-SPIKE-FINDINGS.md](FLYWHEEL-SPIKE-FINDINGS.md)
     already ruled it out as FD's own runner).
@@ -2568,9 +2573,11 @@ flagged as most likely to differ from the tests. The maintainer's to run.
 - **A cancel after the export commit** would leave the plan committed with no tasks written
   (`IntakeService.runRelease`). Nothing cancels a release today; if something starts to, it must
   either finish the tasks or say the plan is committed without them.
-- **The release export reads every exported byte** (up to 10 MB a file) whenever the release sheet
-  loads its preview. It runs off the main actor, but the sheet re-reads on each rating, drop or
-  confirm.
+- **The release export reads every exported byte** (up to 10 MB a file) whenever the review is
+  read (`IntakeService.reviewModel`, for the review bar's details). It runs off the main actor. Since
+  the task views (2026-11-02) the read re-runs on a confirm or a review edit (drop, restore, field,
+  dependency), 300 ms after the last of a burst (`IntakeDetailView.reviewDebounce`), not on a
+  rating.
 - **Adapters that cannot read images** get the snapshot path in the catalogue anyway; the
   `image.read` cell in `test-adapters.sh` (spec §11) is not built.
 - **The P2a GUI is unverified** until the maintainer runs `FLIGHT-CONTROL-PLANNING-V2-CHECKLIST.md`, P2a.
@@ -3839,3 +3846,38 @@ ran the 17:09 move already had `terminateCore`'s argv fallback (3cdacb66), and t
 kept nothing from it, so why the move missed daemon 46819 is unknown. Next step: reproduce a
 `/switch-account` on a tab whose daemon predates pidfiles, with `log stream` on the
 `DaemonControl` logger, and have restore/reconcile flag any conversation with two live claudes.
+
+## Task views and inline review (2026-11-02, branch `feat/task-graph-views`)
+
+Live-checked on the UI-test Mac by `TaskViewsLiveTests` (`FD_TASK_VIEWS_LIVE_DIR=<dir>
+FD_TASK_VIEWS_BR=<br> FD_TEST_FILTER=TaskViewsLiveTests ./scripts/test-unit.sh`): an on-screen window
+over a real `IntakeService` and a real `br` store, driven by window events, photographed and read
+back with Vision. What it could not drive, and what is still open:
+
+- **The inspector does not follow a second selection (open, fix wave).** In review, click a card:
+  the inspector opens on it. Click another card: the card is ringed, but the inspector keeps the
+  first task (header and fields) through a 3 s wait and a window resize, and an edit typed into
+  its title field lands on the first task. Seen only in the live harness so far (a window that is
+  not really key; see below), so first confirm by hand in the app.
+- **Not driven by the harness: popovers, Delete, sheets, pinch.** The ssh-started xctest is refused
+  activation, so its window is never really key: SwiftUI popovers (the drop's cascade) close at
+  once, keyboard focus never lands in the task views (Delete on a task or an edge does nothing), the
+  review bar's Send Back… opened no sheet, and synthesized magnify events do not reach the canvas.
+  The steps after them ran through the same calls (`TaskEditActions.drop`, `removeEdge`,
+  `IntakeService.sendBack`). Check these four by hand, or give the harness an activatable host.
+- **The graph keeps its camera when the inspector opens.** Opening the inspector beside the graph
+  narrows the canvas and cuts off its left wave; zoom-to-fit puts it back. Refit (or keep the
+  selection in view) when the viewport shrinks.
+- **The minimap covers the last wave in the plan's Task Graph tab**, where the canvas is short.
+- **The cycle callout can run under the inspector** at the right edge of the canvas.
+- **Pinch frame time is unmeasured** (above); pan at 150 tasks / 314 edges measured 120 fps on the
+  UI-test Mac's 120 Hz display, layout 6.4 ms median, 21 ms max.
+- **Kept from the task reviews:** zoom is not pointer-anchored and there is no two-finger pan
+  (matches Observe); the edge hit test uses the polyline, not the drawn curve; a window-wide ⌘Z can
+  undo another intake's review edit (each edit names its intake's target, but the stack is the
+  window's); drift confirmations and ratings are cleared by a send-back round trip (the sheet promises
+  only edits and drops); `IntakeService.reviseDiffs` is not pruned for released or deleted intakes;
+  `commands.jsonl` is re-decoded each tick while a command is pending and the runner can't start;
+  older builds read a newer intake without its review drops (forward-only); a whole-release
+  skipped op never reads "not released"; the triage graph is decoded on the main actor per key
+  change; a review checkpoint's previous set is loaded and diffed on the main actor.
