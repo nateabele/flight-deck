@@ -1,5 +1,6 @@
 import Combine
 import IntakeKit
+import os
 import SwiftUI
 
 /// What the task views tell the inspector, and the inspector tells them: the tasks on screen and
@@ -142,10 +143,16 @@ struct TaskViews: View {
         .onChange(of: state.mode) { _, mode in onModeChange(mode) }
         .task(id: LayoutKey(set: set, showRelated: state.showRelated, showDropped: state.showDropped, graph: state.mode == .graph)) {
             guard state.mode == .graph else { return }
-            layout = TaskGraphLayout.make(set, showRelated: state.showRelated, showDropped: state.showDropped)
+            layout = Self.signposter.withIntervalSignpost("TaskGraphLayout.make") {
+                TaskGraphLayout.make(set, showRelated: state.showRelated, showDropped: state.showDropped)
+            }
         }
         .accessibilityIdentifier("task-views")
     }
+
+    /// Instruments' Points of Interest lane: each graph layout, and each frame the canvas draws
+    /// (`TaskGraphCanvas`), against spec §9's budgets (layout < 50 ms, 60 fps at 150 tasks).
+    static let signposter = OSSignposter(subsystem: "dev.flightdeck.FlightDeck", category: .pointsOfInterest)
 
     /// What the layout is drawn from; it moves with the set and the two filters.
     private struct LayoutKey: Equatable {
