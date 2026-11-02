@@ -84,7 +84,7 @@ final class ReviewWireCodingTests: XCTestCase {
                            revised: true, reviewEdited: true, dependsOn: [], neededBy: ["Second"]),
             WireReviewTask(op: 5, id: "fd-1", title: "Old", origin: "edit",
                            drift: WireTaskDrift(kind: "drifted", reason: "fd-1 was open at triage and is in_progress now"),
-                           waitsForRelease: true),
+                           waitsForRelease: true, shownID: "fd-1"),
             WireReviewTask(op: 3, id: "new:t3", title: "Gone", origin: "new", isDropped: true, undoOp: 3),
         ],
         result: WireReleaseResult(taskCount: 3, error: nil, warnings: ["No session for alice."]))

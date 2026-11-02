@@ -107,12 +107,22 @@ struct IntakeReviewSections: View {
         .padding(.vertical, 2)
     }
 
+    /// An existing task stays when its edit or reopen is dropped; only the plan's change to it
+    /// is out, so the row says which.
+    static func droppedWord(_ origin: String) -> String {
+        switch origin {
+        case "edit": "Edit dropped"
+        case "reopen": "Reopen dropped"
+        default: "Dropped"
+        }
+    }
+
     @ViewBuilder private func taskRow(_ task: WireReviewTask) -> some View {
         if task.isDropped {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(task.title).font(.subheadline).strikethrough()
-                    Text("Dropped").font(.caption)
+                    Text(Self.droppedWord(task.origin)).font(.caption)
                 }
                 .foregroundStyle(.secondary)
                 Spacer()
@@ -341,6 +351,9 @@ struct ReviewTaskScreen: View {
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(task.title).font(.headline)
+                        if let shown = task.shownID {
+                            Text(shown).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
                         let facts = ReviewLayout.facts(task)
                         if !facts.isEmpty { Text(facts).font(.subheadline).foregroundStyle(.secondary) }
                         if !task.labels.isEmpty {

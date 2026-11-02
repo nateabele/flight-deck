@@ -171,6 +171,27 @@ final class IntakePhoneReviewTests: XCTestCase {
         XCTAssertNil(restored.droppedLine)
     }
 
+    func testTheShownIDIsTheRealIDNeverATempOne() async throws {
+        let id = try reviewIntake()
+        let review = try await read(service(runner()), id)
+        XCTAssertNil(review.tasks.first { $0.op == 0 }?.shownID, "a task not yet created has no id to show")
+        XCTAssertEqual(review.tasks.first { $0.op == 3 }?.shownID, "b1")
+        XCTAssertFalse(review.tasks.contains { $0.shownID?.hasPrefix("new:") == true })
+    }
+
+    func testADroppedEditReadsAsDroppedAndUndoesThroughItsOwnOp() async throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        XCTAssertNil(svc.phoneReviewOp(id, token: UUID(), op: 3, action: "drop"))
+        let review = try await read(svc, id)
+        let edit = try XCTUnwrap(review.tasks.first { $0.op == 3 })
+        XCTAssertTrue(edit.isDropped)
+        XCTAssertEqual(edit.undoOp, 3, "Undo restores the dropped edit, as the inspector's Restore does")
+        XCTAssertNil(svc.phoneReviewOp(id, token: UUID(), op: try XCTUnwrap(edit.undoOp), action: "restore"))
+        let restored = try await read(svc, id)
+        XCTAssertEqual(restored.tasks.first { $0.op == 3 }?.isDropped, false)
+    }
+
     func testTheReviewTagMovesWithAnEditMadeAnywhere() throws {
         let id = try reviewIntake()
         let svc = service(runner())

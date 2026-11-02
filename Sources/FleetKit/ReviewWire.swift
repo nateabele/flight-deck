@@ -76,19 +76,24 @@ public struct WireReviewTask: Codable, Equatable, Sendable, Identifiable {
     public var waitsForRelease: Bool
     public var dependsOn: [String]
     public var neededBy: [String]
+    /// The id a person should see (`TaskItemStyle.shownID` on the Mac): the released id, an
+    /// existing task's id, or nil for a task not yet created. Never the raw `new:` temp id, which
+    /// `id` still carries for addressing. Optional so a review from an older Mac decodes.
+    public var shownID: String?
 
     public init(
         op: Int, id: String, title: String, origin: String, type: String? = nil, priority: Int? = nil,
         labels: [String] = [], description: String? = nil, acceptance: String? = nil, isDropped: Bool = false,
         undoOp: Int? = nil, alsoDrops: Int = 0, drift: WireTaskDrift? = nil, revised: Bool = false,
-        reviewEdited: Bool = false, waitsForRelease: Bool = false, dependsOn: [String] = [], neededBy: [String] = []
+        reviewEdited: Bool = false, waitsForRelease: Bool = false, dependsOn: [String] = [], neededBy: [String] = [],
+        shownID: String? = nil
     ) {
         self.op = op; self.id = id; self.title = title; self.origin = origin; self.type = type
         self.priority = priority; self.labels = labels; self.description = description
         self.acceptance = acceptance; self.isDropped = isDropped; self.undoOp = undoOp
         self.alsoDrops = alsoDrops; self.drift = drift; self.revised = revised
         self.reviewEdited = reviewEdited; self.waitsForRelease = waitsForRelease
-        self.dependsOn = dependsOn; self.neededBy = neededBy
+        self.dependsOn = dependsOn; self.neededBy = neededBy; self.shownID = shownID
     }
 }
 

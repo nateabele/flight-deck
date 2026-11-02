@@ -102,16 +102,22 @@ extension IntakeService {
         case .reopen: "reopen"
         case .existing: "existing"
         }
-        // The drop that took a row, which for a follow-up or edge is the task it hung off.
-        let undoOp = node.isDropped ? am.drops.filter { $0.value.removedBase.contains(op) }.keys.min() ?? op : nil
+        // The drop that took a row, which for a follow-up or edge is the task it hung off. A
+        // dropped edit or reopen whose task kept ops still draw (`droppedOp`) is a dropped row
+        // on the phone too: the edit is out, and its Undo restores that op, as the inspector's
+        // Restore does.
+        let isDropped = node.isDropped || node.droppedOp != nil
+        let undoOp = node.droppedOp
+            ?? (node.isDropped ? am.drops.filter { $0.value.removedBase.contains(op) }.keys.min() ?? op : nil)
         return WireReviewTask(
             op: op, id: node.id, title: node.title, origin: origin, type: node.type, priority: node.priority,
             labels: node.labels, description: node.description, acceptance: node.acceptance,
-            isDropped: node.isDropped, undoOp: undoOp,
-            alsoDrops: node.isDropped ? 0 : max(0, am.cascade(dropping: op).count - 1), drift: drift,
+            isDropped: isDropped, undoOp: undoOp,
+            alsoDrops: isDropped ? 0 : max(0, am.cascade(dropping: op).count - 1), drift: drift,
             revised: node.tone == .revised, reviewEdited: !node.reviewEdited.isEmpty,
             waitsForRelease: set.edges.contains { $0.from == node.id && $0.isHeld && !$0.isDropped },
-            dependsOn: set.dependsOn(node.id).map(\.title), neededBy: set.neededBy(node.id).map(\.title))
+            dependsOn: set.dependsOn(node.id).map(\.title), neededBy: set.neededBy(node.id).map(\.title),
+            shownID: TaskItemStyle.shownID(node))
     }
 
     /// Moves with every review edit, so a phone showing the review hears about one made on the Mac
