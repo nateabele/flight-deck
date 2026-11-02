@@ -219,4 +219,23 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         // The override, not the default scope change, drove the delivery.
         XCTAssertTrue(br.calls.contains { $0.prefix(3) == ["am", "mail", "send"] && $0.contains { $0.contains("(invalidating)") } }, "\(br.calls)")
     }
+
+    /// I4: an undo snapshot from another round (the plan was replaced) or outside review is
+    /// refused, and leaves the review as it is.
+    func testRestoreReviewStateRefusesAnotherRoundOrState() throws {
+        let id = try reviewIntake()
+        let released = try reviewIntake(state: .released)
+        let svc = service(runner())
+        svc.dropTask(id, op: 0)
+        let now = intake(svc, id)
+        var earlier = now.changeSet!
+        earlier.ops.removeLast()
+        XCTAssertFalse(svc.restoreReviewState(id, round: earlier, patch: nil, drops: [:], confirmed: [], ratings: [:]))
+        XCTAssertEqual(intake(svc, id).droppedOps, [0, 2], "the later round is untouched")
+        XCTAssertTrue(svc.restoreReviewState(id, round: now.changeSet!, patch: nil, drops: [:], confirmed: [], ratings: [:]))
+        XCTAssertNil(intake(svc, id).reviewPatch)
+
+        XCTAssertFalse(svc.restoreReviewState(released, round: intake(svc, released).changeSet!, patch: nil, drops: [:],
+                                              confirmed: [], ratings: [:]))
+    }
 }

@@ -219,6 +219,13 @@ struct IntakeDetailView: View {
         .task(id: ReviewKey(id: intake.id, state: intake.state, confirmed: intake.confirmedDrift,
                             patch: intake.reviewPatch, retry: reviewRetry)) { await loadReview() }
         .onChange(of: reviewTasksKey, initial: true) { refreshReviewTasks() }
+        // Review is over (released, discarded, sent back): its undo steps go from the menu. A
+        // release refused before writing lands back in review, so `.releasing` keeps them.
+        .onChange(of: intake.state) { old, new in
+            if [.review, .releasing].contains(old), ![.review, .releasing].contains(new) {
+                TaskEditActions.forgetUndo(intake.id, in: undoManager)
+            }
+        }
         .inspector(isPresented: inspectorPresented) {
             inspector
                 .inspectorColumnWidth(min: 300, ideal: 440, max: 640)
@@ -1179,9 +1186,10 @@ struct IntakeDetailView: View {
             TaskInspector(set: set, id: taskFocus.focus,
                           diff: taskFocus.focus.flatMap { id in taskFocus.diff?.entries.first { $0.id == id } },
                           previous: taskFocus.previous,
-                          // Only the review's own tasks: Task Changes in the plan area shows a round's, read-only.
-                          editing: taskFocus.diff == nil && set == reviewTasks ? editActions : nil,
-                          onFieldFocus: { [taskFocus] in taskFocus.editingField = $0 },
+                          // Only the review's own tasks (the takeover's task views say so); the plan
+                          // area's task views show a round's, read-only.
+                          editing: taskFocus.editable ? editActions : nil,
+                          onFieldFocus: { [taskFocus] in taskFocus.fieldFocus($0, $1) },
                           onSelect: { [taskFocus] in taskFocus.focus = $0 })
         }
     }

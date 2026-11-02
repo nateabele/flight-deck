@@ -13,15 +13,27 @@ final class TaskFocusModel: ObservableObject {
     @Published private(set) var diff: TaskSetDiff?
     @Published private(set) var previous: TaskSet?
     @Published var focus: String?
-    /// A review field in the inspector has the keyboard: ⌘↩ commits it, so Release gives the key up.
-    @Published var editingField = false
+    /// The shown tasks are the review's own, which the inspector may edit: said by the view that
+    /// shows them, so it holds across every republish of an edited set (never a comparison of
+    /// two sets that update at different moments).
+    @Published private(set) var editable = false
+    /// The inspector's review fields that have the keyboard, by editor id. A set, not a flag:
+    /// focus moving from one field to the next can report the new field before the old one lets go.
+    @Published private(set) var editingFields: Set<String> = []
 
     var hasTasks: Bool { tasks.map { !$0.nodes.isEmpty } ?? false }
+    /// A review field has the keyboard: ⌘↩ commits it, so Release gives the key up.
+    var editingField: Bool { !editingFields.isEmpty }
 
-    func show(_ set: TaskSet, diff: TaskSetDiff? = nil, previous: TaskSet? = nil) {
+    func show(_ set: TaskSet, diff: TaskSetDiff? = nil, previous: TaskSet? = nil, editable: Bool = false) {
         if tasks != set { tasks = set }
         if self.diff != diff { self.diff = diff }
         if self.previous != previous { self.previous = previous }
+        if self.editable != editable { self.editable = editable }
+    }
+
+    func fieldFocus(_ editor: String, _ focused: Bool) {
+        if focused { editingFields.insert(editor) } else { editingFields.remove(editor) }
     }
 
     /// The view showing `set` is gone. Clears only if `set` is still what is shown: SwiftUI does not
@@ -29,7 +41,7 @@ final class TaskFocusModel: ObservableObject {
     /// `show` must not be wiped by the older view going away.
     func clear(ifShowing set: TaskSet) {
         guard tasks == set else { return }
-        tasks = nil; diff = nil; previous = nil; focus = nil
+        tasks = nil; diff = nil; previous = nil; focus = nil; editable = false; editingFields = []
     }
 }
 
@@ -119,7 +131,7 @@ struct TaskViews: View {
 
     /// Hands the inspector this set, dropping a focus or selection the set no longer has.
     private func publish() {
-        focus.show(set, diff: diff, previous: previous)
+        focus.show(set, diff: diff, previous: previous, editable: editing != nil)
         state.selection = state.selection.filter { set.node($0) != nil }
         if let id = state.focus, set.node(id) == nil { state.focus = nil }
         if let id = focus.focus, set.node(id) == nil { focus.focus = nil }

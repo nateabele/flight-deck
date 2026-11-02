@@ -47,4 +47,11 @@ final class TaskGraphCanvasTests: XCTestCase {
         XCTAssertEqual(TaskGraphCanvas.linkLabel(target: "Store font size"), "Depends on Store font size")
         XCTAssertEqual(TaskGraphCanvas.linkLabel(target: nil), "Drop on the task this one depends on")
     }
+
+    /// m4: no handles once the cards are zoomed down to titles.
+    func testHandlesOnlyAboveTheTitleOnlyZoom() {
+        XCTAssertTrue(TaskGraphCanvas.showsHandles(scale: 1))
+        XCTAssertTrue(TaskGraphCanvas.showsHandles(scale: TaskGraphCanvas.titleOnlyBelow))
+        XCTAssertFalse(TaskGraphCanvas.showsHandles(scale: TaskGraphCanvas.titleOnlyBelow - 0.01))
+    }
 }

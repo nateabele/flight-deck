@@ -2299,17 +2299,23 @@ final class IntakeService: ObservableObject {
         amending(id) { $0.removeEdge(at: op) }
     }
 
-    /// Puts the review's edit state back to a snapshot taken before (or after) an edit: undo and
-    /// redo (`TaskEditActions`), which so never invert an edit by hand. The keyed state goes with
-    /// the patch, because an edit that deletes added ops prunes it. Review only; saves.
-    func restoreReviewState(_ id: UUID, patch: ChangeSetPatch?, drops: [Int: ReviewDrop],
-                            confirmed: Set<Int>, ratings: [Int: DeliveryRating]) {
-        guard var i = intake(id), i.state == .review else { return }
+    /// Sets the review's edit state to a snapshot taken before or after an edit. Undo and redo
+    /// (`TaskEditActions`) use it, so no edit ever has to be inverted by hand. The drift confirms
+    /// and ratings go with the patch, because an edit that deletes added ops prunes them.
+    ///
+    /// `round` is the change set the snapshot was taken over: a snapshot from an earlier review
+    /// round (the plan has been replaced since) is refused, as is any state but `.review`, so a
+    /// stale undo step can never overwrite a later round. Saves; false when refused.
+    @discardableResult
+    func restoreReviewState(_ id: UUID, round: ChangeSet, patch: ChangeSetPatch?, drops: [Int: ReviewDrop],
+                            confirmed: Set<Int>, ratings: [Int: DeliveryRating]) -> Bool {
+        guard var i = intake(id), i.state == .review, i.changeSet == round else { return false }
         i.reviewPatch = patch
         i.reviewDrops = drops
         i.confirmedDrift = confirmed
         i.ratingOverrides = ratings
         save(i)
+        return true
     }
 
     /// Applies `change` to the intake's amendments and saves, in review only. Deleting added

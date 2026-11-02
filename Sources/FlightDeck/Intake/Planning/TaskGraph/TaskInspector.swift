@@ -18,8 +18,8 @@ struct TaskInspector: View {
     var previous: TaskSet?
     /// Review only.
     var editing: TaskEditActions?
-    /// A field took (true) or gave up the keyboard: ⌘↩ is the field's while it has it.
-    var onFieldFocus: (Bool) -> Void
+    /// A field (by editor id) took (true) or gave up the keyboard: ⌘↩ is the field's while it has it.
+    var onFieldFocus: (String, Bool) -> Void
     var onSelect: (String) -> Void
 
     /// The link group whose "+" picker is open.
@@ -31,7 +31,7 @@ struct TaskInspector: View {
     static let placeholder = "Select a task to see it here."
 
     init(set: TaskSet, id: String?, diff: TaskSetDiff.Entry? = nil, previous: TaskSet? = nil,
-         editing: TaskEditActions? = nil, onFieldFocus: @escaping (Bool) -> Void = { _ in },
+         editing: TaskEditActions? = nil, onFieldFocus: @escaping (String, Bool) -> Void = { _, _ in },
          onSelect: @escaping (String) -> Void) {
         self.set = set; self.id = id; self.diff = diff; self.previous = previous
         self.editing = editing; self.onFieldFocus = onFieldFocus; self.onSelect = onSelect
@@ -123,8 +123,8 @@ struct TaskInspector: View {
         } else {
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                Button("Drop Task…", role: .destructive) { confirmingDrop = true }
-                    .help("Leave this task out of the release")
+                Button(Self.dropWords(node.origin).button, role: .destructive) { confirmingDrop = true }
+                    .help(Self.dropWords(node.origin).help)
                     .accessibilityIdentifier("task-drop")
                     .popover(isPresented: $confirmingDrop, arrowEdge: .bottom) {
                         TaskDropConfirmation(editing: editing, node: node) { confirmingDrop = false }
@@ -138,6 +138,10 @@ struct TaskInspector: View {
                         if drift.op != op {
                             Text(drift.text).font(.callout).fixedSize(horizontal: false, vertical: true)
                             Text(drift.reason).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        }
+                        if drift.op == op, let line = Self.driftStatusLine(planned: node.status, live: editing.liveState(op)) {
+                            Text(line).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("task-drift-status")
                         }
                         if let suggested = drift.suggested { fieldLine("Suggested rating", Self.ratingWord(suggested)) }
                         HStack(spacing: 8) {
@@ -188,11 +192,14 @@ struct TaskInspector: View {
     private func fieldEditors(_ node: TaskSet.Node, op: Int, fields: [TaskSet.Field], _ editing: TaskEditActions) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(fields, id: \.self) { field in
+                let editor = "\(node.id)|\(field.rawValue)"
                 TaskFieldEditor(field: field, value: Self.value(field, of: node), optional: node.origin == .edit,
                                 edited: node.reviewEdited.contains(field),
                                 commit: { editing.setField(op, field, Self.committed($0, field, origin: node.origin)) },
-                                revert: { editing.revert(op, field) }, onFocus: onFieldFocus)
-                    .id("\(node.id)|\(field.rawValue)")
+                                revert: { editing.revert(op, field) }, onFocus: { onFieldFocus(editor, $0) })
+                    // Its own identity across every commit: the set republishes, the editor stays,
+                    // and with it the draft and the keyboard focus.
+                    .id(editor)
             }
         }
     }
@@ -239,11 +246,42 @@ struct TaskInspector: View {
         return draft
     }
 
-    /// "Also drops 3 dependencies and 1 follow-up"; nil when the drop takes nothing else.
-    static func cascadeLine(dependencies: Int, followUps: Int) -> String? {
-        let parts = [dependencies > 0 ? "\(dependencies) \(dependencies == 1 ? "dependency" : "dependencies")" : nil,
-                     followUps > 0 ? "\(followUps) \(followUps == 1 ? "follow-up" : "follow-ups")" : nil].compactMap { $0 }
-        return parts.isEmpty ? nil : "Also drops " + parts.joined(separator: " and ")
+    /// "Also drops 3 dependencies, 1 link and 1 follow-up": `blocks` edges are dependencies,
+    /// parent-child and related edges links. Nil when the drop takes nothing else.
+    static func cascadeLine(dependencies: Int, links: Int = 0, followUps: Int) -> String? {
+        func count(_ n: Int, _ one: String, _ many: String) -> String? { n > 0 ? "\(n) \(n == 1 ? one : many)" : nil }
+        let parts = [count(dependencies, "dependency", "dependencies"), count(links, "link", "links"),
+                     count(followUps, "follow-up", "follow-ups")].compactMap { $0 }
+        guard let last = parts.last else { return nil }
+        return "Also drops " + (parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last)
+    }
+
+    /// An edit or a reopen drops a change to a task that stays, not a task.
+    static func dropWords(_ origin: TaskSet.Origin) -> (button: String, help: String, question: String) {
+        switch origin {
+        case .edit, .reopen: ("Drop This Change…", "Leave this change out of the release", "Drop the change to")
+        default: ("Drop Task…", "Leave this task out of the release", "Drop")
+        }
+    }
+
+    /// "Ready at triage · now in progress (BlueFalcon)": the plan's status beside the live one.
+    static func driftStatusLine(planned: TaskSet.Status, live: Precondition?) -> String? {
+        guard let live else { return nil }
+        let now = switch live.status {
+        case "in_progress": "in progress"
+        case "closed": "done"
+        default: live.status.replacingOccurrences(of: "_", with: " ")
+        }
+        return "\(statusWord(planned)) at triage · now \(now)" + (live.assignee.map { " (\($0))" } ?? "")
+    }
+
+    /// Which group a dropped edge is listed in, seen from `id`.
+    static func group(of edge: TaskSet.Edge, at id: String) -> LinkGroup {
+        switch edge.kind {
+        case .blocks: edge.from == id ? .dependsOn : .neededBy
+        case .parentChild: edge.from == id ? .childOf : .parentOf
+        case .related: .related
+        }
     }
 
     // MARK: - Links
@@ -310,10 +348,33 @@ struct TaskInspector: View {
                                     }
                                 }
                             }
-                            if let editing { addLink(group, node: node, existing: Set(items.map(\.id)), editing) }
+                            if let editing {
+                                ForEach(set.edges.filter { $0.isDropped && ($0.from == node.id || $0.to == node.id)
+                                    && Self.group(of: $0, at: node.id) == group }, id: \.self) { edge in
+                                    droppedLink(edge, from: node.id, editing)
+                                }
+                                addLink(group, node: node, existing: Set(items.map(\.id)), editing)
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// A link the review dropped, struck through: Restore when both its tasks are still in the
+    /// plan (a dropped task's links come back with it).
+    private func droppedLink(_ edge: TaskSet.Edge, from id: String, _ editing: TaskEditActions) -> some View {
+        let other = edge.from == id ? edge.to : edge.from
+        return HStack(alignment: .firstTextBaseline, spacing: 4) {
+            linkButton(other, title: title(of: other), tint: .secondary, struck: true)
+            Spacer(minLength: 4)
+            if let op = editing.restorableEdge(edge, in: set) {
+                Button("Restore") { editing.restoreEdge(op) }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .help("Put this link back in the plan")
+                    .accessibilityIdentifier("task-link-restore-\(op)")
             }
         }
     }
@@ -590,7 +651,7 @@ private struct TaskFieldEditor: View {
     let revert: () -> Void
     let onFocus: (Bool) -> Void
 
-    @State private var draft: String
+    @State private var draft: TaskFieldDraft
     @State private var error: String?
     @State private var preview = false
     @FocusState private var focused: Bool
@@ -599,7 +660,7 @@ private struct TaskFieldEditor: View {
          revert: @escaping () -> Void, onFocus: @escaping (Bool) -> Void) {
         self.field = field; self.value = value; self.optional = optional; self.edited = edited
         self.commit = commit; self.revert = revert; self.onFocus = onFocus
-        _draft = State(initialValue: value ?? "")
+        _draft = State(initialValue: TaskFieldDraft(value))
     }
 
     private var isMarkdown: Bool { field == .description || field == .acceptance }
@@ -624,7 +685,11 @@ private struct TaskFieldEditor: View {
                 HStack(spacing: 6) {
                     Text("Edited in review").font(.caption2).foregroundStyle(.secondary)
                     Button("Revert") {
+                        // What is typed goes, and so does the keyboard: a focus loss after this
+                        // must not commit the old words over the reverted value.
                         error = nil
+                        draft.discard()
+                        focused = false
                         revert()
                     }
                     .buttonStyle(.link)
@@ -638,7 +703,7 @@ private struct TaskFieldEditor: View {
                     .accessibilityIdentifier("task-field-error-\(field.rawValue)")
             }
         }
-        .onChange(of: value) { _, new in if !focused { draft = new ?? "" } }
+        .onChange(of: value) { _, new in draft.valueChanged(to: new, focused: focused) }
         .onChange(of: focused) { _, now in
             onFocus(now)
             if !now { save() }
@@ -673,19 +738,19 @@ private struct TaskFieldEditor: View {
             .accessibilityIdentifier("task-field-priority")
         case .description, .acceptance:
             if preview {
-                Text(TaskInspector.markdown(draft)).font(.callout)
+                Text(TaskInspector.markdown(draft.text)).font(.callout)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(6)
                     .background(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.1)))
             } else {
-                TextEditor(text: $draft)
+                TextEditor(text: $draft.text)
                     .font(.callout)
                     .focused($focused)
                     .scrollContentBackground(.hidden)
                     .frame(minHeight: 64, maxHeight: 180)
                     .overlay(alignment: .topLeading) {
-                        if draft.isEmpty && !focused {
+                        if draft.text.isEmpty && !focused {
                             Text(optional ? "Unchanged" : "None").font(.callout).foregroundStyle(.tertiary)
                                 .padding(.leading, 5).allowsHitTesting(false)
                         }
@@ -695,7 +760,7 @@ private struct TaskFieldEditor: View {
                     .accessibilityIdentifier("task-field-\(field.rawValue)")
             }
         default:
-            TextField(optional ? "Unchanged" : TaskEditActions.name(field), text: $draft)
+            TextField(optional ? "Unchanged" : TaskEditActions.name(field), text: $draft.text)
                 .textFieldStyle(.roundedBorder)
                 .font(.callout)
                 .focused($focused)
@@ -705,8 +770,9 @@ private struct TaskFieldEditor: View {
     }
 
     private func save() {
-        guard draft != (value ?? "") else { return }
-        error = commit(draft)?.message
+        guard draft.isPending else { return }
+        error = commit(draft.text)?.message
+        if error == nil { draft.committed() }
     }
 }
 
@@ -765,11 +831,12 @@ struct TaskDropConfirmation: View {
     private static let listed = 8
 
     var body: some View {
-        let preview = node.opIndex.map(editing.dropPreview) ?? (dependencies: [], followUps: [])
-        let lines = preview.dependencies + preview.followUps
+        let preview = node.opIndex.map(editing.dropPreview) ?? TaskEditActions.DropPreview()
+        let lines = preview.all
         VStack(alignment: .leading, spacing: 8) {
-            Text("Drop “\(node.title)”?").font(.headline).fixedSize(horizontal: false, vertical: true)
-            Text(TaskInspector.cascadeLine(dependencies: preview.dependencies.count, followUps: preview.followUps.count)
+            Text("\(TaskInspector.dropWords(node.origin).question) “\(node.title)”?").font(.headline).fixedSize(horizontal: false, vertical: true)
+            Text(TaskInspector.cascadeLine(dependencies: preview.dependencies.count, links: preview.links.count,
+                                           followUps: preview.followUps.count)
                  ?? "Nothing else goes with it.")
                 .font(.callout)
                 .accessibilityIdentifier("task-drop-cascade")
@@ -813,4 +880,29 @@ extension TaskInspector {
     static func markdown(_ text: String) -> AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
     }
+}
+
+/// A review field's text and what it last agreed with the plan on. A change to the plan's value
+/// (a revert, an undo, a redo) replaces the text unless the human has typed since, even while
+/// the field has the keyboard, so the next focus loss can't put the old words back.
+struct TaskFieldDraft: Equatable {
+    var text: String
+    /// The plan's value as this field last saw it, or the text it last committed.
+    private(set) var agreed: String
+
+    init(_ value: String?) { text = value ?? ""; agreed = text }
+
+    /// Typed and not yet committed.
+    var isPending: Bool { text != agreed }
+
+    mutating func valueChanged(to value: String?, focused: Bool) {
+        let new = value ?? ""
+        if !focused || !isPending { text = new }
+        agreed = new
+    }
+
+    /// The text landed: it is what the plan says now, whatever form the plan keeps it in.
+    mutating func committed() { agreed = text }
+
+    mutating func discard() { text = agreed }
 }

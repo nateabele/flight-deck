@@ -25,6 +25,20 @@ struct TaskEditActions {
         record("Restore Task") { service.restore(intakeID, op: key) }
     }
 
+    /// Puts back an edge the review removed on its own (not one a task's drop took: that comes
+    /// back with the task). `restorableEdge` says which those are.
+    func restoreEdge(_ op: Int) {
+        let kind: EdgeKind = if case .addEdge(_, _, let kind)? = service.reviewOps(intakeID)[safe: op] { kind } else { .blocks }
+        record("Restore \(Self.noun(kind))") { service.restore(intakeID, op: op) }
+    }
+
+    /// A ghost edge whose two tasks are both still in the plan: restoring it names nothing dropped.
+    func restorableEdge(_ edge: TaskSet.Edge, in set: TaskSet) -> Int? {
+        guard edge.isDropped, let op = edgeOp(edge),
+              set.node(edge.from)?.isDropped == false, set.node(edge.to)?.isDropped == false else { return nil }
+        return op
+    }
+
     /// What dropping `op` would take with it, itself included, by stable index; changes nothing.
     func cascadePreview(_ op: Int) -> [Int] { service.cascade(intakeID, dropping: op) }
 
@@ -56,21 +70,35 @@ struct TaskEditActions {
 
     func isConfirmed(_ op: Int) -> Bool { service.intake(intakeID)?.confirmedDrift.contains(op) ?? false }
 
+    struct DropPreview: Equatable {
+        /// `blocks` edges.
+        var dependencies: [String] = []
+        /// Parent-child and related edges.
+        var links: [String] = []
+        var followUps: [String] = []
+        var all: [String] { dependencies + links + followUps }
+    }
+
     /// What a drop of `op` also takes, in words, for the confirmation popover: the edges naming
     /// it, and its follow-ups. What is already dropped is not counted again.
-    func dropPreview(_ op: Int) -> (dependencies: [String], followUps: [String]) {
+    func dropPreview(_ op: Int) -> DropPreview {
         let ops = service.reviewOps(intakeID)
         let gone = service.intake(intakeID)?.droppedOps ?? []
         let words = ReviewBarModel(ops: ops, drift: [:], dropped: [], titles: titles)
-        var out: (dependencies: [String], followUps: [String]) = ([], [])
+        var out = DropPreview()
         for i in cascadePreview(op) where i != op && !gone.contains(i) && ops.indices.contains(i) {
+            let line = words.line(ops[i]).text
             switch ops[i] {
-            case .addEdge: out.dependencies.append(words.line(ops[i]).text)
-            default: out.followUps.append(words.line(ops[i]).text)
+            case .addEdge(_, _, .blocks): out.dependencies.append(line)
+            case .addEdge: out.links.append(line)
+            default: out.followUps.append(line)
             }
         }
         return out
     }
+
+    /// The task as the live graph has it now, for a drifted op (nil while it holds).
+    func liveState(_ op: Int) -> Precondition? { review?.livePre[op] }
 
     /// The op behind a link the inspector lists, when it is an edge the review can remove (a
     /// follow-up's implied `related` link is the follow-up itself, not an edge).
@@ -128,8 +156,10 @@ struct TaskEditActions {
 
     // MARK: - Undo
 
-    /// The part of the intake an edit can change.
+    /// The part of the intake an edit can change, and the round it was taken in.
     private struct Snapshot: Equatable {
+        /// The change set under the review; a new round replaces it, and the step goes stale.
+        var round: ChangeSet
         var patch: ChangeSetPatch?
         var drops: [Int: ReviewDrop]
         var confirmed: Set<Int>
@@ -138,8 +168,8 @@ struct TaskEditActions {
 
     /// Review only: outside it the mutators change nothing, and nothing is registered.
     private var snapshot: Snapshot? {
-        guard let i = service.intake(intakeID), i.state == .review else { return nil }
-        return Snapshot(patch: i.reviewPatch, drops: i.reviewDrops, confirmed: i.confirmedDrift, ratings: i.ratingOverrides)
+        guard let i = service.intake(intakeID), i.state == .review, let round = i.changeSet else { return nil }
+        return Snapshot(round: round, patch: i.reviewPatch, drops: i.reviewDrops, confirmed: i.confirmedDrift, ratings: i.ratingOverrides)
     }
 
     /// Runs `edit` and registers one undo step for it, if it changed anything.
@@ -152,20 +182,31 @@ struct TaskEditActions {
     }
 
     /// Undo puts `back`, and registers the redo that puts `forward` (`registerUndo` during an
-    /// undo lands on the redo stack, and during a redo on the undo stack). A group of its own, so
-    /// two edits in one event are still two steps.
+    /// undo lands on the redo stack, and during a redo on the undo stack). A step from another
+    /// round, or once review is over, is refused by the service and registers no redo.
+    ///
+    /// The explicit group is what lets a manager with `groupsByEvent` off take the step at all.
+    /// With it on (the window's), this group nests in the event's own, so two edits made in one
+    /// event would undo together; every edit here is its own click or keystroke, so none do.
     private func register(_ name: String, back: Snapshot, forward: Snapshot) {
         guard let undo else { return }
         let id = intakeID
         undo.beginUndoGrouping()
         defer { undo.endUndoGrouping() }
-        undo.registerUndo(withTarget: service) { service in
+        undo.registerUndo(withTarget: ReviewUndoTarget.for(id)) { [weak service, weak undo] _ in
             MainActor.assumeIsolated {
-                service.restoreReviewState(id, patch: back.patch, drops: back.drops, confirmed: back.confirmed, ratings: back.ratings)
+                guard let service, service.restoreReviewState(
+                    id, round: back.round, patch: back.patch, drops: back.drops, confirmed: back.confirmed, ratings: back.ratings)
+                else { return }
                 TaskEditActions(service: service, intakeID: id, undo: undo).register(name, back: forward, forward: back)
             }
         }
         undo.setActionName(name)
+    }
+
+    /// The intake has left review: its steps can no longer apply, so they leave the menu too.
+    static func forgetUndo(_ id: UUID, in undo: UndoManager?) {
+        undo?.removeAllActions(withTarget: ReviewUndoTarget.for(id))
     }
 
     // MARK: - Words
@@ -178,5 +219,19 @@ struct TaskEditActions {
         case .parentChild: "Parent Link"
         case .related: "Related Link"
         }
+    }
+}
+
+/// What one intake's review steps are registered against, so they can be removed together
+/// (`TaskEditActions.forgetUndo`) without touching any other undo in the window.
+@MainActor
+final class ReviewUndoTarget {
+    private static var targets: [UUID: ReviewUndoTarget] = [:]
+
+    static func `for`(_ id: UUID) -> ReviewUndoTarget {
+        if let target = targets[id] { return target }
+        let target = ReviewUndoTarget()
+        targets[id] = target
+        return target
     }
 }

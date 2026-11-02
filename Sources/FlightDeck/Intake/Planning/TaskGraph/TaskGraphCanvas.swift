@@ -85,6 +85,15 @@ struct TaskGraphCanvas: View {
                 .onTapGesture { location in
                     tap(at: live.graphPoint(fromViewPoint: location, viewport: viewport), scale: live.scale)
                 }
+                .contextMenu {
+                    // A selected ghost edge whose tasks are both still in the plan.
+                    if let editing, let edge = state.selectedEdge, let op = editing.restorableEdge(edge, in: set) {
+                        Button("Restore \(TaskEditActions.noun(edge.kind))") {
+                            editing.restoreEdge(op)
+                            state.selectedEdge = nil
+                        }
+                    }
+                }
                 .accessibilityElement(children: .contain)
                 .accessibilityChildren { accessibilityNodes(camera: live, viewport: viewport) }
 
@@ -227,9 +236,10 @@ struct TaskGraphCanvas: View {
 
     private func select(_ id: String, extend: Bool) { state.select(id, extend: extend) }
 
-    /// The card whose handle is under `viewPoint`, in review only.
+    /// The card whose handle is under `viewPoint`, in review only, and only while cards are big
+    /// enough to show their handles (`titleOnlyBelow`).
     private func handle(at viewPoint: CGPoint, viewport: CGSize) -> String? {
-        guard editing != nil else { return nil }
+        guard editing != nil, Self.showsHandles(scale: camera.scale) else { return nil }
         return Self.handle(at: camera.graphPoint(fromViewPoint: viewPoint, viewport: viewport), in: set, layout: layout,
                            tolerance: Self.handleRadius / camera.scale)
     }
@@ -242,6 +252,9 @@ struct TaskGraphCanvas: View {
             return hypot(point.x - h.x, point.y - h.y) <= tolerance
         }?.id
     }
+
+    /// Zoomed out to titles only, a card is too small for a handle to be grabbed, or seen.
+    static func showsHandles(scale: CGFloat) -> Bool { scale >= titleOnlyBelow }
 
     /// On the right edge, below the middle: the middle is where the lines into the card land.
     static func handlePoint(_ rect: CGRect) -> CGPoint { CGPoint(x: rect.maxX, y: rect.maxY - 13) }
@@ -443,7 +456,7 @@ struct TaskGraphCanvas: View {
             guard let rect = layout.positions[node.id], rect.intersects(visible) else { continue }
             drawNode(node, rect: rect, titleOnly: titleOnly, px: px, selected: state.selection.contains(node.id),
                      focused: state.focus == node.id, dimmed: dimmed.contains(node.id), in: &context)
-            if handles && !node.isDropped {
+            if handles && !titleOnly && !node.isDropped {
                 let h = handlePoint(rect)
                 let dot = CGRect(x: h.x - 4.5 * px, y: h.y - 4.5 * px, width: 9 * px, height: 9 * px)
                 context.fill(Path(ellipseIn: dot), with: .color(Color(nsColor: .controlBackgroundColor)))

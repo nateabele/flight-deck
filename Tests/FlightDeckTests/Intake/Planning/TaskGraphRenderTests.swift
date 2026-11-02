@@ -192,12 +192,15 @@ final class TaskGraphRenderTests: XCTestCase {
         XCTAssertNil(edit.setField(0, .title, "Store the font size per project"))
         XCTAssertNil(edit.setField(0, .description, "Persist the chosen size in the project's **own** settings file, so it survives a relaunch."))
         edit.drop(2)
+        // apply's dependency on store removed on its own (a ghost with Restore); apply's on
+        // migrate went with migrate's drop (a ghost without).
+        edit.removeEdge(3)
         let set = TaskSet.review(amendments: try XCTUnwrap(service.amendments(i.id)), graph: graph, drift: review.drift)
         var state = TaskViewState(mode: .graph)
         state.showDropped = true
-        state.selectedEdge = set.edges.first { $0.from == "new:apply" && $0.to == "new:store" }
+        state.selectedEdge = set.edges.first { $0.from == "new:store" && $0.to == "fd-12" }
         for (appearance, suffix) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
-            for (name, id) in [("new", "new:store"), ("drifted", "fd-9"), ("dropped", "new:migrate")] {
+            for (name, id) in [("new", "new:store"), ("drifted", "fd-9"), ("dropped", "new:migrate"), ("ghost-links", "new:apply")] {
                 try PlanningRender.write(
                     ScrollView { TaskInspector(set: set, id: id, editing: edit, onSelect: { _ in }).padding(16) }
                         .background(Color(nsColor: .windowBackgroundColor)),

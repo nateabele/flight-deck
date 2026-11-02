@@ -146,6 +146,40 @@ final class TaskInspectorTests: XCTestCase {
         XCTAssertEqual(TaskInspector.cascadeLine(dependencies: 1, followUps: 2), "Also drops 1 dependency and 2 follow-ups")
         XCTAssertEqual(TaskInspector.cascadeLine(dependencies: 0, followUps: 1), "Also drops 1 follow-up")
         XCTAssertNil(TaskInspector.cascadeLine(dependencies: 0, followUps: 0))
+        // Parent-child and related edges are links, not dependencies.
+        XCTAssertEqual(TaskInspector.cascadeLine(dependencies: 2, links: 1, followUps: 1),
+                       "Also drops 2 dependencies, 1 link and 1 follow-up")
+        XCTAssertEqual(TaskInspector.cascadeLine(dependencies: 0, links: 2, followUps: 0), "Also drops 2 links")
+    }
+
+    /// An edit or a reopen drops a change, and says so; a task the plan makes drops the task.
+    func testDropWordsSayChangeForAnEditOrReopen() {
+        XCTAssertEqual(TaskInspector.dropWords(.edit).button, "Drop This Change…")
+        XCTAssertEqual(TaskInspector.dropWords(.reopen).help, "Leave this change out of the release")
+        XCTAssertEqual(TaskInspector.dropWords(.new).button, "Drop Task…")
+        XCTAssertEqual(TaskInspector.dropWords(.followUp(of: "fd-3")).help, "Leave this task out of the release")
+    }
+
+    func testDriftStatusLineSetsThePlanBesideTheLiveTask() {
+        XCTAssertEqual(TaskInspector.driftStatusLine(planned: .ready, live: Precondition(status: "in_progress", assignee: "BlueFalcon")),
+                       "Ready at triage · now in progress (BlueFalcon)")
+        XCTAssertEqual(TaskInspector.driftStatusLine(planned: .blocked, live: Precondition(status: "closed", assignee: nil)),
+                       "Blocked at triage · now done")
+        XCTAssertNil(TaskInspector.driftStatusLine(planned: .ready, live: nil))
+    }
+
+    /// A dropped edge is listed in the group it would be in, seen from either end.
+    func testDroppedEdgeGroup() {
+        let s = set([create("a", "A"), create("b", "B"),
+                     .addEdge(from: .new("a"), to: .new("b"), kind: .blocks),
+                     .addEdge(from: .new("a"), to: .new("b"), kind: .parentChild),
+                     .addEdge(from: .new("a"), to: .new("b"), kind: .related)])
+        let (blocks, part, related) = (s.edges[0], s.edges[1], s.edges[2])
+        XCTAssertEqual(TaskInspector.group(of: blocks, at: "new:a"), .dependsOn)
+        XCTAssertEqual(TaskInspector.group(of: blocks, at: "new:b"), .neededBy)
+        XCTAssertEqual(TaskInspector.group(of: part, at: "new:a"), .childOf)
+        XCTAssertEqual(TaskInspector.group(of: part, at: "new:b"), .parentOf)
+        XCTAssertEqual(TaskInspector.group(of: related, at: "new:b"), .related)
     }
 
     /// Depends on X: this depends on X. Needed by X: X depends on this. Child of X: this is X's

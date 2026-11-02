@@ -162,4 +162,49 @@ final class TaskEditActionsTests: XCTestCase {
         edge.opIndex = 0
         XCTAssertNil(edit.edgeOp(edge), "op 0 creates a task")
     }
+
+    /// G1: an edge removed on its own is a ghost with Restore, which puts it back as one step.
+    func testRestoreEdgeBringsBackARemovedEdge() throws {
+        let (edit, service, undo) = try actions()
+        edit.removeEdge(2)
+        let set = TaskSet.review(amendments: try XCTUnwrap(service.amendments(edit.intakeID)), graph: nil)
+        let ghost = try XCTUnwrap(set.edges.first { $0.isDropped })
+        XCTAssertEqual(edit.restorableEdge(ghost, in: set), 2)
+        edit.restoreEdge(2)
+        XCTAssertNil(service.intake(edit.intakeID)?.reviewPatch)
+        XCTAssertEqual(undo.undoActionName, "Restore Dependency")
+    }
+
+    /// An edge a task's drop took is not restorable on its own: it names the dropped task.
+    func testAnEdgeDroppedWithItsTaskIsNotRestorableAlone() throws {
+        let (edit, service, _) = try actions()
+        edit.drop(0)
+        let set = TaskSet.review(amendments: try XCTUnwrap(service.amendments(edit.intakeID)), graph: nil)
+        let ghost = try XCTUnwrap(set.edges.first { $0.isDropped })
+        XCTAssertNil(edit.restorableEdge(ghost, in: set))
+    }
+
+    /// m3: blocks edges are dependencies, others links.
+    func testDropPreviewSplitsDependenciesFromLinks() throws {
+        let (edit, _, _) = try actions()
+        XCTAssertNil(edit.addEdge(from: "new:n3", to: "new:n1", kind: .related))
+        let preview = edit.dropPreview(0)
+        XCTAssertEqual(preview.dependencies.count, 1)
+        XCTAssertEqual(preview.links.count, 1)
+    }
+
+    /// I4: once the intake leaves review its steps go from the menu, and no other target's do.
+    func testForgetUndoRemovesOnlyThisIntakesSteps() throws {
+        let (edit, service, undo) = try actions()
+        final class Other { var undone = false }
+        let other = Other()
+        undo.beginUndoGrouping()
+        undo.registerUndo(withTarget: other) { $0.undone = true }
+        undo.endUndoGrouping()
+        edit.drop(0)
+        TaskEditActions.forgetUndo(edit.intakeID, in: undo)
+        while undo.canUndo { undo.undo() }
+        XCTAssertTrue(other.undone, "the other target's step stays")
+        XCTAssertEqual(service.intake(edit.intakeID)?.droppedOps, [0, 2], "the forgotten drop is not undone")
+    }
 }
