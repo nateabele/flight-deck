@@ -12,6 +12,8 @@
 #                                       DerivedData/fd-test-shards/beeps.log. Off by default.
 #   FD_REMOTE_LOAD_RUNS=N               repeat the run N times under CPU burners (two per core)
 #   FD_RENDER_APPEARANCE=light          draw the planning renders (`PlanningRender`) in light, not dark
+#   FD_TASK_VIEWS_LIVE_DIR=<dir>        run TaskViewsLiveTests (on-screen windows, screenshots and frame
+#                                       times into <dir>); FD_TASK_VIEWS_BR=<path> is the `br` it uses there
 #
 # Why another machine: the suite is not headless. *LiveTests classes open real windows (a
 # ParkedWindow at -10000 plus orderFrontRegardless), NSHostingView renders run, and the menu-bar
@@ -160,7 +162,7 @@ REMOTE
     fi
   fi
   # A render run writes its PNGs on the UI-test Mac, to the same absolute path it was given here.
-for name in FD_PLAN_TABLE_RENDER_DIR FD_PLAN_TYPE_RENDER_DIR FD_PLANNING_RENDER_DIR FD_INTAKE_RENDER_DIR FD_FC_SIDEBAR_RENDER_DIR FD_ROUNDS_RENDER_DIR; do
+for name in FD_PLAN_TABLE_RENDER_DIR FD_PLAN_TYPE_RENDER_DIR FD_PLANNING_RENDER_DIR FD_INTAKE_RENDER_DIR FD_FC_SIDEBAR_RENDER_DIR FD_ROUNDS_RENDER_DIR FD_TASK_VIEWS_LIVE_DIR; do
   [ -n "${!name:-}" ] || continue
   mkdir -p "${!name}"
   rsync -a -e "$RSYNC_SSH" "$HOST:${!name}/" "${!name}/" >>"$LOG" 2>&1 || true
@@ -236,7 +238,7 @@ fi
 # --- Run -------------------------------------------------------------------
 # The knobs travel as NAME=VALUE arguments, never spliced into a command string.
 ENVARGS=(FD_TEST_LOCAL=1 FD_SKIP_BUILD=1 FD_MENUBAR_PREBUILT=1 FD_SKIP_LOGIC=1)
-for name in FD_TEST_FILTER FD_TEST_SHARDS FD_SKIP_MENUBAR FD_REMOTE_LOAD_RUNS FD_PLAN_TABLE_RENDER_DIR FD_NOTES_RENDER FD_PLAN_TYPE_RENDER_DIR FD_PLANNING_RENDER_DIR FD_INTAKE_RENDER_DIR FD_FC_SIDEBAR_RENDER_DIR FD_ROUNDS_RENDER_DIR FD_RENDER_APPEARANCE; do
+for name in FD_TEST_FILTER FD_TEST_SHARDS FD_SKIP_MENUBAR FD_REMOTE_LOAD_RUNS FD_PLAN_TABLE_RENDER_DIR FD_NOTES_RENDER FD_PLAN_TYPE_RENDER_DIR FD_PLANNING_RENDER_DIR FD_INTAKE_RENDER_DIR FD_FC_SIDEBAR_RENDER_DIR FD_ROUNDS_RENDER_DIR FD_RENDER_APPEARANCE FD_TASK_VIEWS_LIVE_DIR FD_TASK_VIEWS_BR; do
   [ -n "${!name:-}" ] && ENVARGS+=("$name=${!name}")
 done
 [ -n "${FD_TRACE_BEEPS:-}" ] && ENVARGS+=("FD_BEEP_DYLIB=$ROOT/DerivedData/beeptrace/libBeepTrace.dylib")
@@ -268,7 +270,7 @@ set -e
 rsync -a -e "$RSYNC_SSH" "$HOST:$ROOT/DerivedData/fd-test-shards" "$HOST:$ROOT/DerivedData/fd-test-class-timings.tsv" \
   DerivedData/ >>"$LOG" 2>&1 || true
 # A render run writes its PNGs on the UI-test Mac, to the same absolute path it was given here.
-for name in FD_PLAN_TABLE_RENDER_DIR FD_PLAN_TYPE_RENDER_DIR FD_PLANNING_RENDER_DIR FD_INTAKE_RENDER_DIR FD_FC_SIDEBAR_RENDER_DIR FD_ROUNDS_RENDER_DIR; do
+for name in FD_PLAN_TABLE_RENDER_DIR FD_PLAN_TYPE_RENDER_DIR FD_PLANNING_RENDER_DIR FD_INTAKE_RENDER_DIR FD_FC_SIDEBAR_RENDER_DIR FD_ROUNDS_RENDER_DIR FD_TASK_VIEWS_LIVE_DIR; do
   [ -n "${!name:-}" ] || continue
   mkdir -p "${!name}"
   rsync -a -e "$RSYNC_SSH" "$HOST:${!name}/" "${!name}/" >>"$LOG" 2>&1 || true

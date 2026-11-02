@@ -76,8 +76,11 @@ struct TaskGraphCanvas: View {
             let live = displayCamera(viewport: viewport)
             ZStack(alignment: .bottomTrailing) {
                 Canvas { context, size in
-                    Self.draw(set: set, layout: layout, state: state, dimmed: derived.dimmed, critical: derived.critical, chain: derived.chain,
-                              handles: editing != nil, camera: live, in: &context, size: size)
+                    RenderProbe.hit("taskCanvasDraw")
+                    TaskViews.signposter.withIntervalSignpost("TaskGraphCanvas.draw") {
+                        Self.draw(set: set, layout: layout, state: state, dimmed: derived.dimmed, critical: derived.critical, chain: derived.chain,
+                                  handles: editing != nil, camera: live, in: &context, size: size)
+                    }
                 }
                 .contentShape(Rectangle())
                 .gesture(dragGesture(viewport: viewport))
