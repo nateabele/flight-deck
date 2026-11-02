@@ -3889,15 +3889,26 @@ back with Vision. What it could not drive, and what is still open:
 - **The cycle callout can run under the inspector** at the right edge of the canvas.
 - **Pinch frame time is unmeasured** (above); pan at 150 tasks / 314 edges measured 120 fps on the
   UI-test Mac's 120 Hz display, layout 6.4 ms median, 21 ms max.
-- **Kept from the task reviews:** zoom is not pointer-anchored and there is no two-finger pan
-  (matches Observe); the edge hit test uses the polyline, not the drawn curve; a window-wide ⌘Z can
-  undo another intake's review edit (each edit names its intake's target, but the stack is the
-  window's); drift confirmations and ratings are cleared by a send-back round trip (the sheet promises
-  only edits and drops); `IntakeService.reviseDiffs` is not pruned for released or deleted intakes;
-  `commands.jsonl` is re-decoded each tick while a command is pending and the runner can't start;
-  older builds read a newer intake without its review drops (forward-only); a whole-release
-  skipped op never reads "not released"; the triage graph is decoded on the main actor per key
-  change; a review checkpoint's previous set is loaded and diffed on the main actor.
+- **Scroll and zoom are unit-tested, not tried on a trackpad.** Scroll pans and ⌘-scroll zooms
+  about the pointer. In the plan tabs, a plain scroll is the page's. Check by hand that ⌘-scroll
+  zooms over a Task Graph tab inside the intake document. The hosted test uses a plain
+  `ScrollView`, and a hit test that lands on the root hosting view would silently never zoom. In
+  the takeover, the "nothing drawn over it" check only compares against the canvas's own host.
+- **`setRating` / `confirmDrift` have no state guard** (they act outside review). Adding one changes
+  behaviour the phone review (`fc-mobile-review`) relies on, so agree it with that branch first.
+- **The triage graph is decoded from disk on the main actor at every use**, which after release
+  means every agent write. It is unmeasured: there was no intake graph file to time.
+- **Kept from the task reviews:**
+  - The edge hit test uses the polyline, not the drawn curve.
+  - A send-back round trip clears drift confirmations and ratings; the sheet promises only edits and drops.
+  - `IntakeService.reviseDiffs` is not pruned for released intakes; trash and archive do prune it.
+  - `commands.jsonl` is re-decoded each tick while a command is pending and the runner can't start.
+  - Older builds read a newer intake without its review drops (forward-only).
+  - A whole-release skipped op never reads "not released".
+  - A review checkpoint's previous set is loaded and diffed on the main actor.
+  - A ghost with its own op and a second dropped op offers only one Restore.
+  - A field editor that goes away without reporting it lost focus can hide Release's ⌘↩.
+  - Each dimmed or ghost card draws in its own layer every frame. This is unmeasured: the live pan ran with nothing dimmed.
 
 ## Canvas: what Task 11 measured and did not close (2026-10-31, `feat/canvas-ts-engine`)
 
