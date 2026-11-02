@@ -99,7 +99,7 @@ struct TaskViewState: Equatable {
         var children: [String: [TaskSet.Node]] = [:]
         var roots: [TaskSet.Node] = []
         for node in nodes {
-            if let parent = set.parents(node.id).filter({ ids.contains($0.id) }).min(by: before) {
+            if let parent = set.parents(node.id).filter({ $0.id != node.id && ids.contains($0.id) }).min(by: before) {
                 children[parent.id, default: []].append(node)
             } else {
                 roots.append(node)
@@ -107,13 +107,16 @@ struct TaskViewState: Equatable {
         }
         var out: [(node: TaskSet.Node, depth: Int, hasChildren: Bool)] = []
         var seen = Set<String>()
-        func walk(_ node: TaskSet.Node, _ depth: Int) {
+        func walk(_ node: TaskSet.Node, _ depth: Int, hidden: Bool = false) {
             guard seen.insert(node.id).inserted else { return }
             let kids = (children[node.id] ?? []).sorted(by: before)
-            out.append((node, depth, !kids.isEmpty))
-            if !collapsed.contains(node.id) { kids.forEach { walk($0, depth + 1) } }
+            if !hidden { out.append((node, depth, !kids.isEmpty)) }
+            // A collapsed subtree is walked unlisted, so the sweep below does not take it for a cycle.
+            kids.forEach { walk($0, depth + 1, hidden: hidden || collapsed.contains(node.id)) }
         }
         roots.sorted(by: before).forEach { walk($0, 0) }
+        // A parent-child cycle has no root: whatever the walk never reached starts a tree of its own.
+        nodes.sorted(by: before).forEach { walk($0, 0) }
         return out
     }
 
