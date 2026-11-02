@@ -259,12 +259,19 @@ pub struct GraphCacheStats {
     pub budget: usize,
     pub evictions: u64,
     pub heap_limit: usize,
+    /// Estimated heap of the package views the process holds (Rust crates, npm declaration files,
+    /// Elixir applications, SDK modules, Elm packages). Never evicted, so it counts against the
+    /// budget the graphs share: `bytes + pkg_bytes` is what is compared with `budget`.
+    pub pkg_bytes: usize,
 }
 
 impl Engine {
     pub fn open(store_root: impl Into<PathBuf>) -> Result<Engine> {
         let store_root = store_root.into();
         std::fs::create_dir_all(&store_root).map_err(|e| Error::io(&store_root, e))?;
+        // Parsed package sources are kept beside the repositories' databases; the cache is
+        // process-wide, so the engine opened last decides where (one per process in the daemon).
+        crate::pkgstore::set_dir(Some(&store_root));
         let pool = rayon::ThreadPoolBuilder::new()
             .stack_size(64 << 20)
             .thread_name(|i| format!("fdindex-parse-{i}"))
@@ -792,7 +799,7 @@ impl Engine {
         };
         let facts_bytes = self.live_facts_bytes();
         let (blocks, block_bytes) = self.live_share_bytes();
-        GraphCacheStats { graphs, bytes: charged(own + facts_bytes + block_bytes), facts_bytes, blocks, block_bytes, budget, evictions, heap_limit: self.heap_limit.load(Ordering::Relaxed) }
+        GraphCacheStats { graphs, bytes: charged(own + facts_bytes + block_bytes), facts_bytes, blocks, block_bytes, budget, evictions, heap_limit: self.heap_limit.load(Ordering::Relaxed), pkg_bytes: crate::pkgstore::heap_bytes() as usize }
     }
 
     /// The repository's share of numbering and blocks, created on first use.
@@ -824,7 +831,7 @@ impl Engine {
     fn over_budget(&self) -> bool {
         let facts = self.live_facts_bytes() + self.live_share_bytes().1;
         let c = self.graphs.lock().unwrap();
-        charged(c.map.values().map(|g| g.own_bytes).sum::<usize>() + facts) > c.budget
+        charged(c.map.values().map(|g| g.own_bytes).sum::<usize>() + facts) + crate::pkgstore::heap_bytes() as usize > c.budget
     }
 
     /// Is the live heap over the limit? The heap is what the daemon can free, and it is exact and

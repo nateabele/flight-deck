@@ -1134,19 +1134,20 @@ impl Service {
             "views": views, "builds": builds,
             "vm": {"resident": vm.resident, "internal": vm.internal, "reusable": vm.reusable, "compressed": vm.compressed, "footprint": vm.footprint},
             "heap_bytes": crate::alloc::live_bytes(), "heap_peak_bytes": crate::alloc::peak_bytes(),
-            "graphs": {"count": g.graphs, "bytes": g.bytes, "facts_bytes": g.facts_bytes, "blocks": g.blocks, "block_bytes": g.block_bytes, "budget": g.budget, "evictions": g.evictions, "heap_limit": g.heap_limit},
+            "graphs": {"count": g.graphs, "bytes": g.bytes, "facts_bytes": g.facts_bytes, "blocks": g.blocks, "block_bytes": g.block_bytes, "budget": g.budget, "evictions": g.evictions, "heap_limit": g.heap_limit, "pkg_bytes": g.pkg_bytes},
             "stores": stores, "history": history,
             "watch": watch, "gc": gc,
         });
         let mb = |b: u64| format!("{:.1} MB", b as f64 / 1_048_576.0);
         let text = format!(
-            "fdindex {} (protocol {PROTOCOL_VERSION}), pid {}, up {}s\nrss {} (target {}, heap {}); {} request(s), {} error(s), {} blob(s) parsed\nviews known: {}; builds running: {}\ngraphs cached: {} ({} of {} budget, {} evicted)\nstore: {} db file(s), {}, {} free page(s)\nwatch: {}\ngc: {}",
+            "fdindex {} (protocol {PROTOCOL_VERSION}), pid {}, up {}s\nrss {} (target {}, heap {}, package views {}); {} request(s), {} error(s), {} blob(s) parsed\nviews known: {}; builds running: {}\ngraphs cached: {} ({} + {} package views of {} budget, {} evicted)\nstore: {} db file(s), {}, {} free page(s)\nwatch: {}\ngc: {}",
             env!("CARGO_PKG_VERSION"),
             std::process::id(),
             self.started.elapsed().as_secs(),
             mb(rss),
             mb(self.cfg.memory_target as u64),
             mb(crate::alloc::live_bytes() as u64),
+            mb(g.pkg_bytes as u64),
             self.requests.load(Ordering::Relaxed),
             self.errors.load(Ordering::Relaxed),
             self.engine.parse_count(),
@@ -1154,6 +1155,7 @@ impl Service {
             data["builds"].as_array().map(|v| v.len()).unwrap_or(0),
             g.graphs,
             mb(g.bytes as u64),
+            mb(g.pkg_bytes as u64),
             mb(g.budget as u64),
             g.evictions,
             stores.len(),
@@ -1175,6 +1177,28 @@ impl Service {
         let mut data = data;
         data["packages"] = json!({"parsed": p.packages, "names": p.names, "missing_docs": p.missing_docs});
         data["crates"] = json!({"parsed": p.crates.crates, "names": p.crates.names, "missing": p.crates.missing});
+        // The package cache (`pkgstore`): parsed package sources kept beside the databases, what a
+        // restart loaded instead of parsing, and the heap the views held by this process take.
+        let kinds = crate::pkgstore::kind_stats();
+        let (cache_entries, cache_bytes) = crate::pkgstore::entries();
+        let ms = |us: u64| (us as f64 / 100.0).round() / 10.0;
+        data["package_cache"] = json!({
+            "file": crate::pkgstore::path(), "parser_version": crate::pkgstore::PARSER_VERSION,
+            "entries": cache_entries, "stored_bytes": cache_bytes, "file_bytes": crate::pkgstore::file_bytes(),
+            "heap_bytes": crate::pkgstore::heap_bytes(),
+            "kinds": kinds.iter().map(|(k, s)| (k.to_string(), json!({"hits": s.hits, "misses": s.misses, "load_ms": ms(s.load_us), "build_ms": ms(s.build_us), "store_ms": ms(s.store_us), "written_bytes": s.written, "heap_bytes": s.heap}))).collect::<serde_json::Map<_, _>>(),
+        });
+        let text = format!(
+            "{text}\npackage cache: {} entr(ies), {} on disk; this process: {} loaded, {} parsed ({} ms loading, {} ms parsing); package views hold {} ({})",
+            cache_entries,
+            mb(crate::pkgstore::file_bytes()),
+            kinds.values().map(|s| s.hits).sum::<u64>(),
+            kinds.values().map(|s| s.misses).sum::<u64>(),
+            ms(kinds.values().map(|s| s.load_us).sum()),
+            ms(kinds.values().map(|s| s.build_us).sum()),
+            mb(crate::pkgstore::heap_bytes()),
+            kinds.iter().filter(|(_, s)| s.heap > 0).map(|(k, s)| format!("{k} {}", mb(s.heap))).collect::<Vec<_>>().join(", ")
+        );
         // The fact exchange (`peer`): what this daemon fetched from its peer, and served to others.
         let ps = self.engine.peer_stats();
         let ld = |a: &AtomicU64| a.load(Ordering::Relaxed);

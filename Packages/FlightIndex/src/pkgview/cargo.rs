@@ -5,8 +5,9 @@
 //! Before this module a Rust reference into a dependency was unresolved (`serde_json::json!`,
 //! `HashMap::new`, `Some`) or, worse, bound by the unique-name fallback to whatever repository
 //! symbol shared its name. Each crate version is parsed once per process, on first use, and
-//! shared by every project, worktree and graph that names it; nothing is persisted, and the
-//! sources are only ever read.
+//! shared by every project, worktree and graph that names it. The sources are only ever read; what
+//! a parse produced is kept in the package cache (`persist`, `pkgstore`), so a restart decodes a
+//! crate instead of parsing it again.
 //!
 //! A crate view follows what rustc's name resolution sees of a crate from outside: `pub` items
 //! of every module (`pub(crate)` and narrower are not surface), the module tree from `mod`
@@ -30,6 +31,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use tree_sitter::Node;
+
+mod persist;
 
 /// A crate larger than this many source files is read only this far (the largest measured, the
 /// `windows` bindings, has thousands of generated modules nobody names by path).
@@ -564,6 +567,11 @@ fn cache() -> &'static Mutex<Cache> {
     C.get_or_init(Default::default)
 }
 
+/// Drop every crate view this process holds, as a restart would (see `pkgview::forget_loaded`).
+pub(super) fn forget() {
+    *cache().lock().unwrap() = Cache::default();
+}
+
 fn note_missing(what: String) {
     cache().lock().unwrap().missing.insert(what);
 }
@@ -794,6 +802,8 @@ struct Builder {
     extern_aliases: HashMap<String, Lazy>,
     deps: Deps,
     files: usize,
+    /// The files read, for the persistent cache's fingerprint.
+    read: Vec<PathBuf>,
     /// The directory of the root file: a `#[path]` module beyond it is detached.
     src_dir: PathBuf,
 }
@@ -814,6 +824,12 @@ fn normalize(p: &Path) -> PathBuf {
 }
 
 fn build(root: &Path, id: PackageId, deps: Deps, detached: Option<&Detached>) -> Option<CrateView> {
+    persist::build(root, id, deps, detached)
+}
+
+/// Parse a crate: read its files, build its module tree and link its re-exports. Also the files
+/// read, which is what a cached copy is valid for.
+fn parse_crate(root: &Path, id: PackageId, deps: Deps, detached: Option<&Detached>) -> Option<(CrateView, Vec<PathBuf>)> {
     let mut b = Builder {
         id: Arc::new(id),
         modules: vec![Module { path: Arc::from(detached.map_or("", |d| d.prefix.as_str())), scope: Some(Box::default()), ..Default::default() }],
@@ -824,6 +840,7 @@ fn build(root: &Path, id: PackageId, deps: Deps, detached: Option<&Detached>) ->
         extern_aliases: HashMap::new(),
         deps,
         files: 0,
+        read: Vec::new(),
         src_dir: normalize(root.parent().unwrap_or(Path::new(""))),
     };
     if let Some(d) = detached {
@@ -841,7 +858,7 @@ fn build(root: &Path, id: PackageId, deps: Deps, detached: Option<&Detached>) ->
         m.items.shrink_to_fit();
     }
     let by_path = b.modules.iter().enumerate().map(|(i, m)| (m.path.clone(), i as u32)).collect();
-    Some(CrateView { package: b.id, modules: b.modules, by_path, members: b.members, type_homes: b.type_homes, deps: b.deps, files: b.files })
+    Some((CrateView { package: b.id, modules: b.modules, by_path, members: b.members, type_homes: b.type_homes, deps: b.deps, files: b.files }, b.read))
 }
 
 fn is_pub(n: Node, src: &str) -> bool {
@@ -1206,6 +1223,7 @@ impl Builder {
         }
         let Ok(src) = std::fs::read_to_string(file) else { return };
         self.files += 1;
+        self.read.push(file.to_path_buf());
         let parent = file.parent().unwrap_or(Path::new(""));
         let child_dir = if mod_rs { parent.to_path_buf() } else { parent.join(file.file_stem().unwrap_or_default()) };
         self.source(m, &src, &child_dir, parent, depth, 0);

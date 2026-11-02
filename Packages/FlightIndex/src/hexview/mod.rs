@@ -22,6 +22,7 @@
 //! module itself under its last segment, which no lowercase type name can collide with).
 
 pub mod beam;
+mod persist;
 pub mod source;
 
 pub use beam::DefKind;
@@ -217,6 +218,11 @@ fn cache() -> &'static Mutex<Cache> {
     C.get_or_init(Default::default)
 }
 
+/// Drop every Elixir package this process holds (see `pkgview::forget_loaded`).
+pub fn forget() {
+    *cache().lock().unwrap() = Cache::default();
+}
+
 pub struct ExStats {
     pub packages: usize,
     pub names: usize,
@@ -238,7 +244,18 @@ fn cached_or(key: String, load: impl FnOnce() -> Option<ExPackage>) -> Option<Ar
     }
     // Parsed outside the lock, as Elm's docs.json are.
     let p = load()?;
-    Some(cache().lock().unwrap().loaded.entry(key).or_insert_with(|| Arc::new(p)).clone())
+    Some(
+        cache()
+            .lock()
+            .unwrap()
+            .loaded
+            .entry(key)
+            .or_insert_with(|| {
+                crate::pkgstore::charge("hex", crate::pkgview::persist::modules_heap(&p.modules));
+                Arc::new(p)
+            })
+            .clone(),
+    )
 }
 
 // ---- the standard library ----------------------------------------------------------------------
@@ -335,14 +352,17 @@ fn built_ebin(build: &Path, l: &Locked) -> Option<PathBuf> {
 fn stdlib_app(home: &Path, app: &'static str) -> Option<Arc<ExPackage>> {
     let ebin = home.join("lib").join(app).join("ebin");
     let version = app_version(&ebin, app)?;
-    cached_or(format!("stdlib {}", ebin.display()), || {
+    let key = format!("stdlib {}", ebin.display());
+    cached_or(key.clone(), || {
         let id = Arc::new(PackageId { manager: "elixir", name: app.to_string(), version });
-        let mut defs = read_ebin(&ebin);
-        if let Some(ts) = defs.get_mut(TYPESPEC) {
-            ts.extend(BUILTIN_TYPES.iter().map(|t| Def { kind: DefKind::Type, name: t.to_string(), signature: Some(format!("{t}() (built-in type)")) }));
-        }
-        let using = defs.keys().filter_map(|m| stdlib_using(m).map(|u| (m.clone(), Arc::from(u)))).collect();
-        Some(ExPackage { modules: build_modules(&id, defs), id, using })
+        persist::package(&key, &[&ebin], &id, || {
+            let mut defs = read_ebin(&ebin);
+            if let Some(ts) = defs.get_mut(TYPESPEC) {
+                ts.extend(BUILTIN_TYPES.iter().map(|t| Def { kind: DefKind::Type, name: t.to_string(), signature: Some(format!("{t}() (built-in type)")) }));
+            }
+            let using = defs.keys().filter_map(|m| stdlib_using(m).map(|u| (m.clone(), Arc::from(u)))).collect();
+            Some(ExPackage { modules: build_modules(&id, defs), id: id.clone(), using })
+        })
     })
 }
 
@@ -423,19 +443,23 @@ fn dependency(dirs: &[PathBuf], l: &Locked) -> Option<Arc<ExPackage>> {
             }
         }
         let key = format!("{} {}@{}", if l.hex { "hex" } else { "git" }, l.app, l.version);
-        return cached_or(key, || {
+        return cached_or(key.clone(), || {
             let id = Arc::new(PackageId { manager: if l.hex { "hex" } else { "git" }, name: l.app.clone(), version: l.version.clone() });
             // A compiled build of this version has every definition, including those made by
             // metaprogramming (`for m <- [:get, :post], do: defmacro unquote(m)(…)` in
             // Phoenix.ConnTest) that no source text shows, with the docs' signatures; and reading
             // it is quicker than parsing. The sources still say what each `__using__` imports.
             let ebin = base.parent().and_then(|p| built_ebin(&p.join("_build"), l));
-            let mut src = source::read_lib(&dir.join("lib"), ebin.is_some());
-            for (module, defs) in ebin.as_deref().map(read_ebin).unwrap_or_default() {
-                src.defs.entry(module).or_default().extend(defs);
-            }
-            let using = src.using.into_iter().map(|(m, u)| (m, Arc::from(u))).collect();
-            Some(ExPackage { modules: build_modules(&id, src.defs), id, using })
+            let lib = dir.join("lib");
+            let sources: Vec<&Path> = std::iter::once(lib.as_path()).chain(ebin.as_deref()).collect();
+            persist::package(&format!("{key}|{}", dir.display()), &sources, &id, || {
+                let mut src = source::read_lib(&lib, ebin.is_some());
+                for (module, defs) in ebin.as_deref().map(read_ebin).unwrap_or_default() {
+                    src.defs.entry(module).or_default().extend(defs);
+                }
+                let using = src.using.into_iter().map(|(m, u)| (m, Arc::from(u))).collect();
+                Some(ExPackage { modules: build_modules(&id, src.defs), id: id.clone(), using })
+            })
         });
     }
     let why = match seen {
