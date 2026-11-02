@@ -133,7 +133,7 @@ final class TaskGraphRenderTests: XCTestCase {
                                      appearance: appearance)
             try PlanningRender.write(IntakeDetailView(service: service, intake: planSide, review: read(planSide)), size: size,
                                      to: out.appendingPathComponent("review-takeover-plan-\(suffix).png"), appearance: appearance)
-            try PlanningRender.write(IntakeDetailView(service: service, intake: released, liveTasks: liveStatus), size: size,
+            try PlanningRender.write(IntakeDetailView(service: service, intake: released, onRunTasks: { _ in }, liveTasks: liveStatus), size: size,
                                      to: out.appendingPathComponent("review-takeover-released-\(suffix).png"), appearance: appearance)
             // A re-read that failed over an earlier one: the bar keeps the read and says so.
             try PlanningRender.write(ReviewBar(service: service, intake: review, review: read(review), loadFailed: true)

@@ -93,14 +93,18 @@ final class ReleasedTaskWatcherTests: XCTestCase {
         let (dir, _) = try project()
         let reads = Reads()
         struct Boom: Error {}
-        let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: nil, read: {
+        var time = Date(timeIntervalSince1970: 1_000_000)
+        let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: nil, now: { time }, read: {
             if reads.count == 0 { _ = reads.read(); throw Boom() }
             return reads.read()
         })
         await watcher.drain()
         XCTAssertEqual(reads.count, 1)
         await watcher.drain()
-        XCTAssertEqual(reads.count, 2, "no mtime moved, yet the failed read is tried again")
+        XCTAssertEqual(reads.count, 1, "inside the first 2 s of backoff nothing is spawned")
+        time.addTimeInterval(2)
+        await watcher.drain()
+        XCTAssertEqual(reads.count, 2, "no mtime moved, yet the failed read is tried again once the wait is up")
         await watcher.drain()
         XCTAssertEqual(reads.count, 2, "and once it lands the gate is shut again")
     }
@@ -131,5 +135,23 @@ final class ReleasedTaskWatcherTests: XCTestCase {
         consumer.cancel()
         await consumer.value
         XCTAssertFalse(clock.isRegistered(watcher), "leaving the view takes the watcher off the clock")
+    }
+
+    func testAFailingReadBacksOffAndAChangeEndsIt() async throws {
+        let (dir, db) = try project()
+        let reads = Reads()
+        struct Boom: Error {}
+        var time = Date(timeIntervalSince1970: 1_000_000)
+        let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: nil, now: { time },
+                                          read: { _ = reads.read(); throw Boom() })
+        // 120 s of beats at the clock's 500 ms, every read failing.
+        for _ in 0..<240 {
+            await watcher.drain()
+            time.addTimeInterval(0.5)
+        }
+        XCTAssertEqual(reads.count, 6, "reads at 0, 2, 6, 14, 30 and 62 s: 2 s doubling to 60 s, not 240")
+        try touch(db)
+        await watcher.drain()
+        XCTAssertEqual(reads.count, 7, "a real change to the store reads at once, mid-backoff")
     }
 }

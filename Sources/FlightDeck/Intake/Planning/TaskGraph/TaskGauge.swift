@@ -1,8 +1,9 @@
 import IntakeKit
 import SwiftUI
 
-/// How far a released intake's tasks have got: "12 ready · 3 in progress · 2 blocked · 40 done"
+/// How far a released intake's tasks have got: "Released: 12 ready · 3 in progress · 2 blocked · 40 done"
 /// over a bar split by the same status colours the graph draws. A status with no tasks is left out.
+/// It counts what the release wrote or touched; the Board also shows tasks only an edge names.
 struct TaskGauge: View {
     let counts: [TaskSet.Status: Int]
 
@@ -10,7 +11,7 @@ struct TaskGauge: View {
     static let order: [TaskSet.Status] = [.ready, .inProgress, .blocked, .done, .deferred, .notReleased]
 
     static func text(_ counts: [TaskSet.Status: Int]) -> String {
-        order.compactMap { status in
+        "Released: " + order.compactMap { status in
             counts[status].flatMap { $0 > 0 ? "\($0) \(TaskGraphCanvas.statusWord(status))" : nil }
         }.joined(separator: " · ")
     }

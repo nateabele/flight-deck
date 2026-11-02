@@ -40,7 +40,19 @@ final class ReleasedTaskWatcher: ObservableObject {
     private var isReading = false
     private var dirty = false
 
-    init(project: URL, ids: Set<String>, clock: WatchClock?, read: @escaping () async throws -> GraphSnapshot) {
+    /// Retries after a failed read back off 2 s, 4 s, 8 s ... up to 60 s, so a `br` that keeps
+    /// failing is not spawned twice every beat. A real change to the store, or a read that
+    /// lands, ends the wait.
+    static let firstRetry: TimeInterval = 2, longestRetry: TimeInterval = 60
+    private let now: () -> Date
+    private var failures = 0
+    private var retryAt: Date?
+    /// The store's mtimes when the read that failed began: what "nothing new since" means.
+    private var failedAt: [URL: Date] = [:]
+
+    init(project: URL, ids: Set<String>, clock: WatchClock?, now: @escaping () -> Date = Date.init,
+         read: @escaping () async throws -> GraphSnapshot) {
+        self.now = now
         self.watchPaths = Self.storeFiles.map { project.appendingPathComponent(".beads").appendingPathComponent($0) }
         self.ids = ids
         self.clock = clock
@@ -69,16 +81,22 @@ final class ReleasedTaskWatcher: ObservableObject {
         return (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
     }
 
+    private func currentMtimes() -> [URL: Date] {
+        Dictionary(uniqueKeysWithValues: watchPaths.compactMap { url in currentMtime(of: url).map { (url, $0) } })
+    }
+
     /// One beat: a `stat` per store file, and a read only for the first beat (to prime `live`)
     /// or a beat that found a moved mtime.
     func drain() async {
         guard !stopped else { return }
-        var changed = !primed
-        for url in watchPaths {
-            guard let mtime = currentMtime(of: url) else { continue }
-            if mtimes[url] != mtime { changed = true }
+        let current = currentMtimes()
+        guard !primed || current.contains(where: { mtimes[$0.key] != $0.value }) else { return }
+        if let retryAt, now() < retryAt {
+            // Waiting out a failure: only a store that moved since it ends the wait early.
+            guard current.contains(where: { failedAt[$0.key] != $0.value }) else { return }
+            failures = 0
+            self.retryAt = nil
         }
-        guard changed else { return }
         if isReading {
             dirty = true
             return
@@ -92,13 +110,18 @@ final class ReleasedTaskWatcher: ObservableObject {
             // The baseline is taken BEFORE the read, as `FlywheelWatcher.repollNow` does: a write
             // landing during the read then leaves a newer mtime than the cache, so the next beat
             // reads again rather than folding it into "already seen".
-            for url in watchPaths { if let mtime = currentMtime(of: url) { mtimes[url] = mtime } }
-            // A failed read gives the baseline back, so the next beat sees the store as changed
-            // and tries again rather than waiting for another write.
+            mtimes.merge(currentMtimes()) { $1 }
+            // A failed read gives the baseline back, so the store still reads as changed and the
+            // read is tried again once the backoff is up.
             guard let snapshot = try? await read() else {
+                failedAt = mtimes
                 (mtimes, primed) = before
+                failures += 1
+                retryAt = now().addingTimeInterval(min(Self.firstRetry * pow(2, Double(failures - 1)), Self.longestRetry))
                 continue
             }
+            failures = 0
+            retryAt = nil
             guard !stopped else { continue }
             let next = snapshot.beads.filter { ids.contains($0.key) }
             if !loaded || next != live { live = next }
