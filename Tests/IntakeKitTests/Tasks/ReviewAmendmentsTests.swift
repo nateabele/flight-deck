@@ -76,6 +76,34 @@ final class ReviewAmendmentsTests: XCTestCase {
         XCTAssertEqual(r.drops, [:])
     }
 
+    func testEdgeOfTwoDroppedTasksComesBackInEitherRestoreOrder() throws {
+        // apply (1) and store (0) are joined by edge 3; the added edge joins store and menu.
+        for order in [[1, 0], [0, 1]] {
+            var r = ReviewAmendments(base: base, patch: nil)
+            try r.addEdge(from: .new("menu"), to: .new("store"), kind: .related, graph: graph)
+            let before = r.amended
+            r.drop(1)
+            r.drop(0)
+            for i in order { r.restore(i) }
+            XCTAssertTrue(r.amended.ops.contains(base.ops[3]), "order \(order)")
+            XCTAssertEqual(Set(r.amended.ops.map { "\($0)" }), Set(before.ops.map { "\($0)" }), "order \(order)")
+            XCTAssertEqual(r.patch.remove, [], "order \(order)")
+            XCTAssertEqual(r.drops, [:], "order \(order)")
+        }
+    }
+
+    func testAddedEdgeOfTwoDroppedTasksComesBackInEitherRestoreOrder() throws {
+        for order in [[2, 0], [0, 2]] {
+            var r = ReviewAmendments(base: base, patch: nil)
+            try r.addEdge(from: .new("menu"), to: .new("store"), kind: .related, graph: graph)
+            r.drop(2)
+            r.drop(0)
+            for i in order { r.restore(i) }
+            XCTAssertEqual(r.patch.add.count, 1, "order \(order)")
+            XCTAssertEqual(r.patch.remove, [], "order \(order)")
+        }
+    }
+
     func testDropThenRestoreKeepsEditsAndAddedEdges() throws {
         var r = ReviewAmendments(base: base, patch: nil)
         try r.set(.title, to: "Better", at: 2)

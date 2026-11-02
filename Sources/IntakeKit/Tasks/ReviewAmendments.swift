@@ -121,17 +121,31 @@ public struct ReviewAmendments: Equatable, Sendable {
             ?? ReviewDrop(removedBase: patch.remove.contains(index) ? [index] : [])
         let (edges, others) = (drop.removedBase.filter { Self.isEdge(base.ops[$0]) }, drop.removedBase.filter { !Self.isEdge(base.ops[$0]) })
         patch.remove.removeAll { others.contains($0) }
-        func namesRemoved(_ op: ChangeOp) -> Bool {
-            let removed = Set(patch.remove.compactMap { Self.newRef(of: base.ops[$0]) })
-            guard case .addEdge(let from, let to, _) = op else { return false }
-            return removed.contains(from.wireValue) || removed.contains(to.wireValue)
+        /// The still-dropped task an edge names, as its base index.
+        func blocker(_ op: ChangeOp) -> Int? {
+            guard case .addEdge(let from, let to, _) = op else { return nil }
+            return patch.remove.first { i in
+                guard let ref = Self.newRef(of: base.ops[i]) else { return false }
+                return ref == from.wireValue || ref == to.wireValue
+            }
         }
-        for i in edges where !namesRemoved(base.ops[i]) { patch.remove.removeAll { $0 == i } }
+        /// An edge that stays dropped moves into the record of the task still holding it, so
+        /// restoring that task brings it back.
+        func hand(_ blocked: Int, _ move: (inout ReviewDrop) -> Void) {
+            let key = drops.first { $0.value.removedBase.contains(blocked) }?.key ?? blocked
+            move(&drops[key, default: ReviewDrop()])
+        }
+        for i in edges {
+            if let b = blocker(base.ops[i]) { hand(b) { $0.removedBase.append(i) } } else { patch.remove.removeAll { $0 == i } }
+        }
         for r in drop.stashedReplacements where !patch.remove.contains(r.index) && !patch.replace.contains(where: { $0.index == r.index }) {
             patch.replace.append(r)
         }
         patch.replace.sort { $0.index < $1.index }
-        for edge in drop.removedAdded where !namesRemoved(edge) && !amended.ops.contains(edge) { patch.add.append(edge) }
+        for edge in drop.removedAdded {
+            if let b = blocker(edge) { hand(b) { $0.removedAdded.append(edge) } }
+            else if !amended.ops.contains(edge) { patch.add.append(edge) }
+        }
     }
 
     // MARK: - Fields
