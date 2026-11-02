@@ -245,6 +245,16 @@ final class TaskSetTests: XCTestCase {
         XCTAssertFalse(kept.node("fd-9")?.isDropped ?? true)
     }
 
+    func testDroppedEditNamedOnlyByALaterKeptOpKeepsItsRecord() throws {
+        let edit = ChangeOp.editBead(id: "fd-9", set: FieldSet(title: "Dropped"), pre: open, delivery: nil)
+        let later = ChangeOp.reopen(id: "fd-9", reason: "again", pre: open)
+        let tasks = TaskSet(changeSet: set([later]), graph: graph, dropped: .init(ops: [9: edit]))
+        let node = try XCTUnwrap(tasks.node("fd-9"))
+        XCTAssertEqual(node.droppedOp, 9)
+        XCTAssertNil(node.edits, "the dropped op's fields are not the task's")
+        XCTAssertFalse(node.isDropped)
+    }
+
     func testDroppedEditOnADrawnTaskKeepsItsStableIndex() throws {
         let edit = ChangeOp.editBead(id: "fd-9", set: FieldSet(title: "New"), pre: open, delivery: nil)
         let tasks = TaskSet(changeSet: set([task("a", "A"), .addEdge(from: .new("a"), to: .existing("fd-9"), kind: .blocks)]),
