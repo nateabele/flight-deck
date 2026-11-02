@@ -17,7 +17,7 @@ struct TaskOutlineView: View {
                         .filter(\.hasChildren).map(\.node.id))
                 }
                 Spacer()
-                Text("\(rows.count) tasks").font(.caption).foregroundStyle(.secondary)
+                Text("\(set.nodes.count) tasks").font(.caption).foregroundStyle(.secondary)
             }
             .controlSize(.small)
             .padding(8)
@@ -34,15 +34,17 @@ struct TaskOutlineView: View {
         .accessibilityIdentifier("task-outline")
     }
 
+    private func toggle(_ id: String) {
+        if state.collapsed.contains(id) { state.collapsed.remove(id) } else { state.collapsed.insert(id) }
+    }
+
     private func row(_ node: TaskSet.Node, depth: Int, hasChildren: Bool, dimmed: Bool) -> some View {
         let selected = state.selection.contains(node.id)
         let open = !state.collapsed.contains(node.id)
         return HStack(spacing: 8) {
             Group {
                 if hasChildren {
-                    Button {
-                        if open { state.collapsed.insert(node.id) } else { state.collapsed.remove(node.id) }
-                    } label: {
+                    Button { toggle(node.id) } label: {
                         Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption.weight(.semibold))
                     }
                     .buttonStyle(.plain)
@@ -54,6 +56,7 @@ struct TaskOutlineView: View {
             .frame(width: 14)
             StatusDot(status: node.status)
             TaskTitleText(node: node).frame(maxWidth: .infinity, alignment: .leading)
+            Text(TaskInspector.statusWord(node.status)).font(.caption2).foregroundStyle(.secondary)
             Text(TaskItemStyle.summary(node)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             ForEach(Array(TaskInspector.badges(node).dropLast().enumerated()), id: \.offset) { _, badge in
                 TaskBadge(text: badge.text, color: badge.color)
@@ -73,5 +76,6 @@ struct TaskOutlineView: View {
         .accessibilityLabel(TaskItemStyle.accessibilityLabel(node))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { state.select(node.id, extend: false) }
+        .accessibilityAction(named: open ? "Collapse" : "Expand") { if hasChildren { toggle(node.id) } }
     }
 }

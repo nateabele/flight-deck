@@ -219,11 +219,28 @@ final class TaskGraphRenderTests: XCTestCase {
         try renderList(big, state: TaskViewState(mode: .board), outline: false, size: NSSize(width: 1400, height: 800), name: "task-board-150")
     }
 
+    /// An epic with two children, one of which has a grandchild, and a standalone task.
+    private var tree: TaskSet {
+        let changes = ChangeSet(graphObservedAt: Date(timeIntervalSince1970: 0), ops: [
+            task("epic", "Per-project font size", "The whole feature.", "Shipped."),
+            task("store", "Store font size per project", "Persist it.", "Round-trips."),
+            task("ui", "Font size controls", "View menu and pane.", "Each works."),
+            task("menu", "Font size menu items", "View menu.", "Each item works."),
+            task("solo", "Document the setting", "Docs.", "Written."),
+            .addEdge(from: .new("store"), to: .new("epic"), kind: .parentChild),
+            .addEdge(from: .new("ui"), to: .new("epic"), kind: .parentChild),
+            .addEdge(from: .new("menu"), to: .new("ui"), kind: .parentChild),
+            .addEdge(from: .new("menu"), to: .new("store"), kind: .blocks),
+        ])
+        return TaskSet(changeSet: changes, graph: nil)
+    }
+
     func testOutlineRenders() throws {
         var state = TaskViewState(mode: .outline, selection: ["new:menu"], focus: "new:menu")
         state.showDropped = true
         try renderList(kitchenSink, state: state, outline: true, size: NSSize(width: 1100, height: 460), name: "task-outline")
-        state.collapsed = ["new:menu"]
-        try renderList(kitchenSink, state: state, outline: true, size: NSSize(width: 1100, height: 460), name: "task-outline-collapsed")
+        try renderList(tree, state: state, outline: true, size: NSSize(width: 1100, height: 360), name: "task-outline-tree")
+        state.collapsed = ["new:epic"]
+        try renderList(tree, state: state, outline: true, size: NSSize(width: 1100, height: 360), name: "task-outline-collapsed")
     }
 }
