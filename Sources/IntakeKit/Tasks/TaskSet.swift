@@ -53,6 +53,11 @@ public struct TaskSet: Equatable, Sendable {
         /// Set by the Task Changes diff or a Revise round's diff, never by `TaskSet.init`.
         public var tone: Tone
         public var reviewEdited: Set<Field>
+        /// The real task id a release gave a created task (`idMap`); nil before release.
+        public var releasedID: String? = nil
+        /// The stable index of a review-dropped edit or reopen on this task while kept ops or
+        /// edges still draw it; the inspector offers Restore through it.
+        public var droppedOp: Int? = nil
     }
 
     public struct Edge: Hashable, Sendable {

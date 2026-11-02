@@ -20,6 +20,12 @@ extension TaskViewState {
 enum TaskItemStyle {
     static func isStruck(_ node: TaskSet.Node) -> Bool { node.isDropped || node.tone == .removed }
 
+    /// The id a person should see: the released id, an existing task's id, or nil for a task
+    /// not yet created (its "New" badge already says so). Never the raw `new:` temp id.
+    static func shownID(_ node: TaskSet.Node) -> String? {
+        node.releasedID ?? (node.id.hasPrefix("new:") ? nil : node.id)
+    }
+
     static func opacity(_ node: TaskSet.Node, dimmed: Bool) -> Double {
         (isStruck(node) ? 0.6 : 1) * (dimmed ? 0.25 : 1)
     }
