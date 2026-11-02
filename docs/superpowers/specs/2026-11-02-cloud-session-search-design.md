@@ -42,7 +42,7 @@ fetched ahead of time, stored compactly in the existing search index, and querie
 ## Facts established by live testing (2026-11-02, CLI 2.1.316)
 
 - **List:** `GET https://api.anthropic.com/v1/code/sessions?limit=N` with
-  `Authorization: Bearer <access token>`, `anthropic-version: 2023-06-01`. Paged by `resume_token`.
+  `Authorization: Bearer <access token>`, `anthropic-version: 2023-06-01`. Paged by `cursor` (see "List paging" below).
   The older `GET /v1/sessions` (+ `anthropic-beta: ccr-byoc-2025-07-29`) also answers; not used.
 - **Token:** macOS keychain generic password, service `Claude Code-credentials` for the built-in
   `~/.claude` home, otherwise `Claude Code-credentials-<first 8 hex of sha256(config dir path)>`.
@@ -53,8 +53,8 @@ fetched ahead of time, stored compactly in the existing search index, and querie
   `config.sources[{type: git_repository, url, revision}]`,
   `config.outcomes[{git_info{repo "Owner/name", branches[]}}]`, `config.origin` (`ios`),
   `config.model`, `user_message_count`, `unread`, `tags`. There is no `session_status` field; the CLI
-  derives state from `status`/`worker_status`/`connection_status`. How archived sessions appear has not
-  been observed (none existed); the CLI code knows an `archived` state.
+  derives state from `status`/`worker_status`/`connection_status`. Archived sessions: see the
+  "Archived" bullet below.
 - **Events:** `GET /v1/code/sessions/{id}/events?limit=500` returned all 318 events of a 2-hour session
   (1.2 MB) newest-first, paged by `resume_cursor`. Each event: `event_id`, `event_type`,
   `sequence_num`, `created_at`, `payload` (stream-json shape: `user`, `assistant`, `system`, `result`,
@@ -74,6 +74,44 @@ fetched ahead of time, stored compactly in the existing search index, and querie
   session's branch, new worktree detached at `origin/master`): teleport does not fail. It loads the
   full history and reports "Session resumed without branch: Failed to checkout branch …"; the
   worktree stays detached and the main checkout is untouched.
+- **Events paging (spike, 2026-11-02):** the page cursor query parameter is `cursor`. The response is
+  `{data, next_cursor, resume_cursor}`; `next_cursor == resume_cursor ==` the **lowest** `sequence_num`
+  on the page, and `next_cursor` is `null` on the last page (there `resume_cursor` is `1`). Pages are
+  newest-first and do not overlap: `cursor=N` returns events with `sequence_num < N`. 318 events with
+  `limit=50` came back as 7 pages (50x6 + 18), unique, contiguous 318..1. `limit` is honoured up to at
+  least 1000 (`limit=500` returned all 318); the default is 50. `sequence_num` is a **string** in JSON.
+  `resume_cursor` and `next_cursor` as *query* parameters are ignored (they return page 1 again).
+- **No incremental filter on events:** `after`, `after_sequence`, `afterSequence`, `since`, `after_seq`,
+  `min_sequence_num`, `sequence_num_gt`, `after_sequence_num`, `last_sequence_num`,
+  `from_sequence_num`, `after_event_id`, `order`, `direction`, `sort`, `order_by` are all ignored (full
+  result, 318 events, newest-first). The server does not narrow by sequence.
+  **Sync strategy:** keep `last_sequence` per session; fetch newest-first with `limit=500`; follow
+  `next_cursor` via `cursor=` and stop at the first event with `Int(sequence_num) <= last_sequence`
+  (drop that event and the rest of the page). Typical top-up is one request.
+- **List paging (correction):** the list response is `{data, next_cursor, resume_token}`. The page
+  parameter is `cursor` (value = `next_cursor`); `resume_token` is **not** a page cursor — passing it
+  as `resume_token`, `page_token`, `after`, etc. returns page 1 again (looping on it never ends).
+  `next_cursor` is `null` when done. With `limit=5` a 24-session account walked in 5 pages, 24 unique, the
+  same set as `limit=100` (one page). `limit=200` is accepted. Order is `last_event_at` descending.
+  Further keys seen on a session: `environment_id`, `environment_kind`, `external_metadata`,
+  `participants`, `relations`.
+- **Archived:** archived sessions appear in the **default** list, with `status == "archived"`
+  (`status_bucket` stays `completed`; `worker_status` e.g. `idle`/`requires_action`,
+  `connection_status` `disconnected`/`connected`). Seen on the radify (19 of 24) and summer-friday
+  (3 of 3) logins. `include_archived=true`, `status=archived`, `status_bucket=archived`,
+  `archived=true` change nothing (all ignored; `status=active` also does not filter). No separate
+  archived field exists; `external_metadata.archive_container_stop_pending_epoch` appeared on one.
+  `/events` still serves archived sessions (913 events paged to the end on one; `user_message_count`
+  was `0` on that remote-control session, so do not use it to decide whether a session has text).
+  `GET /v1/code/sessions/{id}` (no suffix) answers 200 with a single `response_shape` key (not useful).
+- **Token refresh (spike, inconclusive on subcommands):** the client token expired
+  (`expiresAt` 1792127984549). The probe loop meant to run `claude mcp list|plugin list|doctor` was
+  written in zsh with an unquoted `$c`, so the first call ran as `claude "mcp list"`, a **model
+  prompt**, not the subcommand. That call refreshed the token (`expiresAt` became 1793692572666).
+  After that the token was valid, so the later `plugin list` (also sent as a prompt) and `doctor`
+  (real subcommand) cannot show anything. No other login was expired, so the test could not be
+  repeated. Known: a model-prompt run refreshes; `claude auth status` does not (above); `doctor`
+  output shows no sign-in step.
 
 ## Design
 
@@ -256,13 +294,15 @@ phone, so they follow the Mac paths above. Changes:
 1. ~~Pinning the local id up front~~ — settled: `--session-id` works (see Facts).
 2. ~~Teleport into a worktree~~ — settled for the "branch checked out elsewhere" case (see Facts);
    confirm the plain case (branch already checked out in the new worktree) during the live test.
-3. **Token refresh without Flight Deck touching the token:** find a cheap CLI invocation that refreshes
-   an expired access token (if any). Otherwise the plan stands: wait for a live tab to refresh it, and
+3. ~~Token refresh without Flight Deck touching the token~~ — settled: no non-model command is known
+   to refresh. Only a model-prompt run was seen to (see Facts); `claude auth status` does not, and
+   `doctor` was not tested on an expired token. The plan stands: wait for a live tab to refresh it, and
    show `needsSignIn` in the footer.
-4. **Archived sessions:** confirm how they appear in the list (field and value) and whether
-   `/events` still serves them.
-5. **Events paging:** confirm `resume_cursor` semantics and whether an `after` / sequence filter
-   exists, so incremental sync does not refetch whole sessions.
+4. ~~Archived sessions~~ — settled: `status == "archived"` in the default list; no filter parameter;
+   `/events` still serves them. Map to `.archived`.
+5. ~~Events paging~~ — settled: `cursor=` pages newest-first, no overlap, no sequence filter. Sync
+   fetches newest-first and stops at the first `sequence_num <= last_sequence` (see Facts). The list
+   pages with `cursor=<next_cursor>`, not `resume_token`.
 
 ## Testing
 
