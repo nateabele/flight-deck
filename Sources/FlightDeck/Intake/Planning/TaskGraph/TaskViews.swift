@@ -41,8 +41,24 @@ final class TaskFocusModel: ObservableObject {
 
     func select(_ ids: Set<String>) { if selection != ids { selection = ids } }
 
-    func fieldFocus(_ editor: String, _ focused: Bool) {
-        if focused { editingFields.insert(editor) } else { editingFields.remove(editor) }
+    /// How each field in `editingFields` commits what it holds, by editor id: a click on Release
+    /// does not take the keyboard, so the field's own focus-loss commit would come too late.
+    private var pendingCommits: [String: () -> Bool] = [:]
+
+    /// `commit` saves the field's draft now and says whether it landed (the field shows why not).
+    func fieldFocus(_ editor: String, _ focused: Bool, commit: (() -> Bool)? = nil) {
+        if focused {
+            editingFields.insert(editor)
+            pendingCommits[editor] = commit
+        } else {
+            editingFields.remove(editor)
+            pendingCommits[editor] = nil
+        }
+    }
+
+    /// Commits every field that has the keyboard, before Release writes; false if any refused.
+    func commitPending() -> Bool {
+        pendingCommits.values.map { $0() }.allSatisfy { $0 }
     }
 
     /// The view showing `set` is gone. Clears only if `set` is still what is shown: SwiftUI does not
@@ -50,7 +66,7 @@ final class TaskFocusModel: ObservableObject {
     /// `show` must not be wiped by the older view going away.
     func clear(ifShowing set: TaskSet) {
         guard tasks == set else { return }
-        tasks = nil; diff = nil; previous = nil; focus = nil; editable = false; editingFields = []; selection = []
+        tasks = nil; diff = nil; previous = nil; focus = nil; editable = false; editingFields = []; pendingCommits = [:]; selection = []
     }
 }
 

@@ -18,8 +18,9 @@ struct TaskInspector: View {
     var previous: TaskSet?
     /// Review only.
     var editing: TaskEditActions?
-    /// A field (by editor id) took (true) or gave up the keyboard: ⌘↩ is the field's while it has it.
-    var onFieldFocus: (String, Bool) -> Void
+    /// A field (by editor id) took the keyboard, with how to commit its draft now, or gave it up
+    /// (nil): ⌘↩ is the field's while it has it, and Release commits it first.
+    var onFieldFocus: (_ editor: String, _ commit: (() -> Bool)?) -> Void
     var onSelect: (String) -> Void
     /// Review only, and not for a single task: send this task (by id) back with a note to start from.
     var onSendBack: ((_ id: String, _ note: String) -> Void)?
@@ -33,7 +34,7 @@ struct TaskInspector: View {
     static let placeholder = "Select a task to see it here."
 
     init(set: TaskSet, id: String?, diff: TaskSetDiff.Entry? = nil, previous: TaskSet? = nil,
-         editing: TaskEditActions? = nil, onFieldFocus: @escaping (String, Bool) -> Void = { _, _ in },
+         editing: TaskEditActions? = nil, onFieldFocus: @escaping (_ editor: String, _ commit: (() -> Bool)?) -> Void = { _, _ in },
          onSelect: @escaping (String) -> Void, onSendBack: ((_ id: String, _ note: String) -> Void)? = nil) {
         self.set = set; self.id = id; self.diff = diff; self.previous = previous
         self.editing = editing; self.onFieldFocus = onFieldFocus; self.onSelect = onSelect; self.onSendBack = onSendBack
@@ -664,7 +665,8 @@ private struct TaskFieldEditor: View {
     let edited: Bool
     let commit: (String?) -> ReviewEditError?
     let revert: () -> Void
-    let onFocus: (Bool) -> Void
+    /// Took the keyboard, with how to commit now (`save`), or gave it up (nil).
+    let onFocus: ((() -> Bool)?) -> Void
 
     @State private var draft: TaskFieldDraft
     @State private var error: String?
@@ -672,7 +674,7 @@ private struct TaskFieldEditor: View {
     @FocusState private var focused: Bool
 
     init(field: TaskSet.Field, value: String?, optional: Bool, edited: Bool, commit: @escaping (String?) -> ReviewEditError?,
-         revert: @escaping () -> Void, onFocus: @escaping (Bool) -> Void) {
+         revert: @escaping () -> Void, onFocus: @escaping ((() -> Bool)?) -> Void) {
         self.field = field; self.value = value; self.optional = optional; self.edited = edited
         self.commit = commit; self.revert = revert; self.onFocus = onFocus
         _draft = State(initialValue: TaskFieldDraft(value))
@@ -720,11 +722,11 @@ private struct TaskFieldEditor: View {
         }
         .onChange(of: value) { _, new in draft.valueChanged(to: new, focused: focused) }
         .onChange(of: focused) { _, now in
-            onFocus(now)
+            onFocus(now ? { save() } : nil)
             if !now { save() }
         }
         .onDisappear {
-            if focused { onFocus(false) }
+            if focused { onFocus(nil) }
             save()
         }
         .background {
@@ -779,21 +781,26 @@ private struct TaskFieldEditor: View {
                 .textFieldStyle(.roundedBorder)
                 .font(.callout)
                 .focused($focused)
-                .onSubmit(save)
+                .onSubmit { save() }
                 .accessibilityIdentifier("task-field-\(field.rawValue)")
         }
     }
 
-    private func save() {
-        guard draft.isPending else { return }
+    /// True when nothing is left uncommitted; false when the commit was refused (`error` says why).
+    @discardableResult
+    private func save() -> Bool {
+        guard draft.isPending else { return true }
         error = commit(draft.text)?.message
         if error == nil { draft.committed() }
+        return error == nil
     }
 }
 
 /// A link group's "+": the plan's tasks and the graph's, searched by title or id. Return picks the first.
 private struct TaskLinkPicker: View {
     let candidates: [(id: String, title: String)]
+    /// The id a person sees for a candidate; nil for a task not yet created.
+    let shownID: (String) -> String?
     let onPick: (String) -> Void
 
     @State private var query = ""

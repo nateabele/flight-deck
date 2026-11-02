@@ -56,4 +56,25 @@ final class TaskFocusModelTests: XCTestCase {
         XCTAssertFalse(model.editable)
         XCTAssertFalse(model.editingField)
     }
+
+    /// C2: Release commits every field that has the keyboard first, and says whether all landed;
+    /// a field that let go, or a view gone away, is not committed again.
+    func testCommitPendingRunsTheFocusedFieldsAndReportsARefusal() {
+        let model = TaskFocusModel()
+        var ran: [String] = []
+        XCTAssertTrue(model.commitPending(), "nothing to commit")
+        model.fieldFocus("A", true, commit: { ran.append("A"); return true })
+        model.fieldFocus("B", true, commit: { ran.append("B"); return false })
+        XCTAssertFalse(model.commitPending(), "B was refused")
+        XCTAssertEqual(Set(ran), ["A", "B"], "every field commits, not just the first")
+        model.fieldFocus("B", false)
+        ran = []
+        XCTAssertTrue(model.commitPending())
+        XCTAssertEqual(ran, ["A"])
+        model.show(set("a"))
+        model.clear(ifShowing: set("a"))
+        ran = []
+        XCTAssertTrue(model.commitPending())
+        XCTAssertEqual(ran, [], "the view went away with its fields")
+    }
 }
