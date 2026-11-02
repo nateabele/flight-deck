@@ -140,6 +140,13 @@ import WebKit
             // Storage has committed event + descriptor + authorization before any drain.
             didAppend?(append)
             result = try CanvasJSON.parse(JSONEncoder().encode(ack))
+        case "recordSnapshot":
+            // A snapshot of the head, no event: the same reference an append carries, the same authorization, sealed the same way.
+            guard canMutate() else { throw CanvasControlError.notReady }
+            guard case .object(let fields) = payload, Set(fields.map { $0.0 }) == Set(["throughSeq", "ref"]), let through = payload["throughSeq"]?.integer, let ref = payload["ref"] else { throw CanvasStorageError.invalid("snapshot record") }
+            let snapshot = try JSONDecoder().decode(CanvasSnapshotRef.self, from: ref.data)
+            try storage.recordSnapshot(snapshot, through: through, binding: binding)
+            result = .object([])
         case "putBlob":
             guard canMutate() else { throw CanvasControlError.notReady }
             guard payload["encoding"]?.text == "base64", let encoded = payload["data"]?.text,

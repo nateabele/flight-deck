@@ -334,3 +334,10 @@ import Foundation
         return restore
     }
 }
+
+/// The harness's storage seals snapshots the way the app does, so the WebKit cases run the recovery the product runs (a snapshot is a
+/// starting state only when sealed). `FD_SEAL=0` runs the same cases without a sealer, which is the unsealed full replay an existing
+/// canvas does until its next snapshot: the long-boot case prints both numbers by running twice.
+func webKitSealer(_ base: URL) -> CanvasSnapshotSealer? {
+    ProcessInfo.processInfo.environment["FD_SEAL"] == "0" ? nil : CanvasSnapshotSealer(keyURL: base.appendingPathComponent(".snapshot-seal-key"))
+}

@@ -11,7 +11,8 @@ struct CanvasEngineLease: Codable, Equatable {
 struct CanvasStorageAuthority: Equatable {
     let canvasId: String; let documentId: String; let sessionId: String; let lease: CanvasEngineLease
 }
-struct CanvasSnapshotRef: Codable { let hash: String; let engineVersion: String; let schemaVersion: Int }
+/// `journalDigest` is the engine's name for the journal prefix the snapshot stands for; native binds it into the seal (CanvasSnapshotSeal) and never interprets it.
+struct CanvasSnapshotRef: Codable { let hash: String; let engineVersion: String; let schemaVersion: Int; var journalDigest: String? = nil }
 /// Where a canvas owned by an intake delivers: one of that intake's threads, not a terminal session.
 struct CanvasDeliveryTarget: Codable, Equatable {
     static let intakeThread = "intakeThread"
@@ -31,7 +32,8 @@ struct CanvasDeliveryDescriptor: Codable {
 }
 struct CanvasCommitAck: Codable, Equatable { let firstSeq: Int64; let lastSeq: Int64; let duplicate: Bool }
 struct CanvasStoredEvent { let seq: Int64; let body: Data }
-struct CanvasRecoveryBundle { let lastSeq: Int64; let snapshot: (throughSeq: Int64, ref: CanvasSnapshotRef)?; let events: [CanvasStoredEvent] }
+/// `sealed` is true only when the snapshot's seal verified on this load (CanvasStorage.load); the engine replays the whole journal otherwise.
+struct CanvasRecoveryBundle { let lastSeq: Int64; let snapshot: (throughSeq: Int64, ref: CanvasSnapshotRef, sealed: Bool)?; let events: [CanvasStoredEvent] }
 struct CanvasAppendRequest {
     let canvasId: String; let lease: CanvasEngineLease; let requestId: String; let command: CanvasJSON
     let requestHash: String; let expectedSeq: Int64; let events: [CanvasJSON]
@@ -48,7 +50,7 @@ struct CanvasAppendRequest {
         events = try es.map { guard let b = $0["body"] else { throw CanvasStorageError.invalid("body") }; return b }
         blobRefs = try refs.map { try text($0, "blobRef") }
         guard let snap = v["snapshot"] else { throw CanvasStorageError.invalid("snapshot") }
-        if snap.isNull { snapshot = nil } else { snapshot = try JSONDecoder().decode(CanvasSnapshotRef.self, from: snap.data); guard snapshot!.schemaVersion == 1, !snapshot!.engineVersion.isEmpty, snapshot!.engineVersion.utf8.count <= 128 else { throw CanvasStorageError.invalid("snapshot version") } }
+        if snap.isNull { snapshot = nil } else { snapshot = try JSONDecoder().decode(CanvasSnapshotRef.self, from: snap.data); guard snapshot!.schemaVersion == 1, !snapshot!.engineVersion.isEmpty, snapshot!.engineVersion.utf8.count <= 128, snapshot!.journalDigest.map(CanvasBlobStore.validHash) ?? true else { throw CanvasStorageError.invalid("snapshot version") } }
         let tokens = v["deliveryIntents"]?.list ?? []
         guard tokens.count <= 64, v["deliveryIntents"] == nil || v["deliveryIntents"]?.list != nil else { throw CanvasStorageError.invalid("delivery intents") }
         deliveryIntents = try tokens.map { try text($0, "delivery intent") }
@@ -61,7 +63,10 @@ extension CanvasRecoveryBundle {
     // Encode opaque event bodies as JSON values, never Codable Data's base64 representation.
     func wireData() throws -> Data {
         let snapshotJSON: CanvasJSON
-        if let snapshot = snapshot { snapshotJSON = .object([("throughSeq",.number(Double(snapshot.throughSeq))), ("ref",try CanvasJSON.parse(JSONEncoder().encode(snapshot.ref)))]) } else { snapshotJSON = .null }
+        if let snapshot = snapshot {
+            // An unsealed snapshot has exactly the shape it always had; only a verified seal adds a field.
+            snapshotJSON = .object([("throughSeq",.number(Double(snapshot.throughSeq))), ("ref",try CanvasJSON.parse(JSONEncoder().encode(snapshot.ref)))] + (snapshot.sealed ? [("sealed",.bool(true))] : []))
+        } else { snapshotJSON = .null }
         return try CanvasJSON.object([("lastSeq",.number(Double(lastSeq))), ("snapshot",snapshotJSON), ("events",.array(events.map { .object([("seq",.number(Double($0.seq))), ("body",try CanvasJSON.parse($0.body))]) }))]).data
     }
 }

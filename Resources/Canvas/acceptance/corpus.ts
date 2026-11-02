@@ -85,7 +85,7 @@ export async function writeCorpus(shape: Shape = CORPUS, snapshotEvery = 100, sn
     if (wantSnapshot(n)) {
       const bytes = encodeSnapshot(identity, n, state, hashJson(state), hashJson(initial), digest);
       const hash = hashBytes(bytes); host.blobs.set(hash, bytes);
-      host.bundle.snapshot = { throughSeq: n, ref: { hash, engineVersion: ENGINE_VERSION, schemaVersion: 1 } }; snapshotSeqs.push(n);
+      host.bundle.snapshot = { throughSeq: n, ref: { hash, engineVersion: ENGINE_VERSION, schemaVersion: 1, journalDigest: digest } }; snapshotSeqs.push(n);
     }
   }
   return { genesis, host, initial, state, events, requests, options: { lease: host.lease, initial, sessionId: SESSION, snapshotEvery }, writeMs: performance.now() - started, snapshotSeqs };

@@ -1,4 +1,4 @@
-import { appendRequestSchema, commitAckSchema, recoveryBundleSchema, leaseSchema, deliveryStatusSchema, storedEventSchema, RECOVERY_PAGE_EVENTS } from '../engine/protocol.ts';
+import { snapshotRefSchema, appendRequestSchema, commitAckSchema, recoveryBundleSchema, leaseSchema, deliveryStatusSchema, storedEventSchema, RECOVERY_PAGE_EVENTS } from '../engine/protocol.ts';
 import type { CanvasHost, EngineLease, AppendRequest } from '../engine/protocol.ts';
 import { hashBytes } from './storage.ts';
 import { z } from 'zod';
@@ -24,6 +24,8 @@ export function createCanvasHost(canvasId: string, leaseInput: EngineLease, tran
         async progress(id, seq) { check(id); await call('recoveryProgress', seq); },
         async append(input: AppendRequest) { const r = appendRequestSchema.parse(input); check(r.canvasId); if (r.lease.instanceId !== lease.instanceId || r.lease.generation !== lease.generation)
             throw new Error('lease mismatch'); return commitAckSchema.parse(await call('append', r)); },
+        async recordSnapshot(id, input) { check(id); const ref = snapshotRefSchema.parse(input.ref); if (!Number.isSafeInteger(input.throughSeq) || input.throughSeq < 1) throw new Error('snapshot sequence');
+            await call('recordSnapshot', { throughSeq: input.throughSeq, ref }); },
         async putBlob(id, bytes) { check(id); if (bytes.length > 16 * 1024 * 1024)
             throw new Error('blob limit'); const hash = await call('putBlob', { encoding: 'base64', data: encodeBytes(bytes) }); if (hash !== hashBytes(bytes))
             throw new Error('blob hash'); return hash as string; },

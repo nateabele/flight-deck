@@ -1,4 +1,4 @@
-import type { CanvasHost, AppendRequest, RecoveryBundle, DocumentState, EngineLease, CommitAck } from '../../src/engine/protocol.ts';
+import type { CanvasHost, AppendRequest, RecoveryBundle, DocumentState, EngineLease, CommitAck, SnapshotRef } from '../../src/engine/protocol.ts';
 import { appendRequestSchema, ENGINE_VERSION } from '../../src/engine/protocol.ts';
 import { hashJson } from '../../src/engine/hash.ts';
 import { hashBytes } from '../../src/host/storage.ts';
@@ -17,6 +17,8 @@ export class MemoryCanvasHost implements CanvasHost {
     receipts = new Map<string, 'queued' | 'attempting' | 'delivered' | 'acknowledged' | 'failed' | 'uncertain'>();
     private failure: string | null = null;
     loseAck = false;
+    /** Models native sealing: an authorized append that carries a snapshot ref comes back from `load` marked sealed. */
+    sealSnapshots = false;
     seed(state: DocumentState) { const bytes = encodeSnapshot({ canvasId: 'canvas-a', sessionId: 'session-a' }, 0, state, hashJson(state), hashJson(state), hashJson(state)); const hash = hashBytes(bytes); this.blobs.set(hash, bytes); this.bundle.snapshot = { throughSeq: 0, ref: { hash, engineVersion: ENGINE_VERSION, schemaVersion: 1 } }; }
     failNextAppend(reason: string) { this.failure = reason; }
     private auth(id: string, lease = this.lease) { if (!this.enabled || id !== 'canvas-a' || lease.instanceId !== this.lease.instanceId || lease.generation !== this.lease.generation)
@@ -40,10 +42,13 @@ export class MemoryCanvasHost implements CanvasHost {
     } if (r.expectedSeq !== this.bundle.lastSeq)
         throw new Error('CAS'); for (const hash of [...r.blobRefs, ...(r.snapshot ? [r.snapshot.hash] : []), ...r.deliveries.map(d => d.contextHash)])
         await this.getBlob(r.canvasId, hash); const ack = { firstSeq: this.bundle.lastSeq + 1, lastSeq: this.bundle.lastSeq + r.events.length, duplicate: false }; const events = r.events.map((e, i) => ({ seq: ack.firstSeq + i, body: structuredClone(e.body) })); this.bundle.events.push(...events); this.bundle.lastSeq = ack.lastSeq; if (r.snapshot)
-        this.bundle.snapshot = { throughSeq: ack.lastSeq, ref: r.snapshot }; this.requests.set(r.requestId, { hash: r.requestHash, ack }); this.deliveries.push(...structuredClone(r.deliveries)); r.deliveries.forEach(d => this.receipts.set(d.messageId, 'queued')); if (this.loseAck) {
+        this.bundle.snapshot = { throughSeq: ack.lastSeq, ref: r.snapshot, ...(this.sealSnapshots ? { sealed: true } : {}) }; this.requests.set(r.requestId, { hash: r.requestHash, ack }); this.deliveries.push(...structuredClone(r.deliveries)); r.deliveries.forEach(d => this.receipts.set(d.messageId, 'queued')); if (this.loseAck) {
         this.loseAck = false;
         throw new Error('ack-lost');
     } return ack; }
+    snapshotRecords = 0;
+    async recordSnapshot(id: string, input: { throughSeq: number; ref: SnapshotRef }) { this.auth(id); if (input.throughSeq !== this.bundle.lastSeq || input.throughSeq < 1 || !input.ref.journalDigest) throw new Error('CAS'); await this.getBlob(id, input.ref.hash);
+        this.bundle.snapshot = { throughSeq: input.throughSeq, ref: input.ref, ...(this.sealSnapshots ? { sealed: true } : {}) }; this.snapshotRecords++; }
     async putBlob(id: string, bytes: Uint8Array) { this.auth(id); const hash = hashBytes(bytes); this.blobs.set(hash, bytes.slice()); return hash; }
     async getBlob(id: string, hash: string) { this.auth(id); const bytes = this.blobs.get(hash); if (!bytes || hashBytes(bytes) !== hash)
         throw new Error('missing/corrupt blob'); return bytes.slice(); }

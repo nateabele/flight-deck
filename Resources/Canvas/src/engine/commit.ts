@@ -9,9 +9,9 @@ import { reduce } from './reduce.ts';
 import { fail } from './model.ts';
 import { hashJson, hashScope } from './hash.ts';
 import { recoverCanvas, metadataCommandSchema, originalCommand, encodeSnapshot } from './recovery.ts';
-import type { EngineSnapshot, MetadataCommand, RequestRecord } from './recovery.ts';
+import type { EngineSnapshot, MetadataCommand, RecoveryReport, RecoveryTimings, RequestRecord, CheckpointHydrator } from './recovery.ts';
 import { hashBytes } from '../host/storage.ts';
-import { captureCheckpoint, loadCheckpoint, checkpointBlobRefs } from './checkpoints.ts';
+import { captureCheckpoint, loadCheckpoint, checkpointBlobRefs, isPendingCheckpoint } from './checkpoints.ts';
 import type { HydratedCheckpoint, BlobWrite } from './checkpoints.ts';
 import { captureDependencies, compareDependencies, registerDependency, inheritedContext, compareInheritedContext } from './dependencies.ts';
 import type { DependencyEnvironment } from './dependencies.ts';
@@ -38,6 +38,12 @@ export class CanvasEngine {
   /** The validated journal, folded once. Commands validate against a cheap fork of it, never a replay from genesis. */
   private replayer!: Replayer;
   private snapshotNote: { seq: number; reason: string } | null = null;
+  private recoveryNote: RecoveryReport | null = null;
+  private recoveryTime: RecoveryTimings | null = null;
+  /** Checkpoints of a sealed snapshot's prefix are verified after ready (see CheckpointHydrator); anything that reads one waits for `verified()`. */
+  private hydrator: CheckpointHydrator | null = null;
+  /** Set by a long full replay: the next commit carries a snapshot (through the normal leased append) so the next open starts from it. */
+  private sealPending = false;
   private requestIndex = new Map<string, RequestRecord>();
   private eventIndex = new Map<string, EventEnvelope>();
   private checkpointIndex = new Map<string, HydratedCheckpoint>();
@@ -58,6 +64,16 @@ export class CanvasEngine {
   private threads() { return this.replayer.annotations; }
   /** Why the last periodic snapshot was skipped, if it was. A snapshot is an optimization: its failure never refuses a command. */
   get snapshotStatus() { return this.snapshotNote ? { ...this.snapshotNote } : null; }
+  /** How the last recovery got to ready: from a sealed snapshot or by full replay (and why not), and how many events were reduced versus only folded in. */
+  get recoveryStatus() { return this.recoveryNote ? { ...this.recoveryNote } : null; }
+  /** Where the last recovery's time went (ms), for a diagnostic: reading, decoding, hydrating, absorbing or reducing, request hashing. */
+  get recoveryTimings() { return this.recoveryTime ? { ...this.recoveryTime } : null; }
+  /**
+   * Resolves when every retained checkpoint has been read and verified, or rejects with why one failed (and keeps rejecting: that checkpoint never
+   * becomes readable). Recovery from a sealed snapshot does not wait for this; the methods that read a checkpoint's blobs (previews, restore and history,
+   * inspect, export, new checkpoints) do, and the synchronous views that need a checkpoint's contents refuse with `verifying` until it has finished.
+   */
+  async verified(): Promise<void> { await this.hydrator?.all(); }
   /** Journaled diagnostic records in order. Producers use them for durable bindings (stream intents, adapter selection). */
   get diagnostics() { return this.current.events.flatMap(e => e.kind === 'diagnostic' ? [{ eventId: e.eventId, seq: e.seq, code: e.payload.code, explanation: e.payload.explanation }] : []); }
   get head() { return { revision: this.current.state.revision, branchId: this.current.state.branchId, rootId: this.current.state.rootId }; }
@@ -94,12 +110,33 @@ export class CanvasEngine {
   }
   private serialize<T>(work: () => Promise<T>): Promise<T> { const next = this.queue.then(work); this.queue = next.catch(() => {}); return next; }
   private async reload(bundle?: RecoveryBundle) {
-    const { replayer, checkpoints, captures, ...next } = await recoverCanvas(this.host, this.canvasId, this.options.lease, this.options.initial, this.options.sessionId, bundle);
+    const { replayer, checkpoints, captures, stateHash: _, recovery, timings, hydrator, needsSnapshot, ...next } = await recoverCanvas(this.host, this.canvasId, this.options.lease, this.options.initial, this.options.sessionId, bundle);
     const pinned = [...next.events].reverse().find(e => e.kind === 'checkpoint.created' || e.kind === 'restore.applied' || e.kind === 'history.applied');
+    // The one retained checkpoint recovery itself reads (to decide whether this build can still draw the newest pinned kit) is verified first.
+    if (pinned?.kind === 'checkpoint.created') await hydrator.ensure(pinned.payload.id); else if (pinned?.kind === 'history.applied') await hydrator.ensure(pinned.payload.before.id);
     const kit = pinned?.kind === 'checkpoint.created' ? checkpoints.get(pinned.payload.id)!.dependencies.kit : pinned?.kind === 'restore.applied' ? pinned.payload.plan.dependencyResolution.kit : pinned?.kind === 'history.applied' ? checkpoints.get(pinned.payload.before.id)!.dependencies.kit : null;
     const readOnlyReasons = kit ? compareDependencies({ resources: [], actions: [], kit, nodeReferences: [] }, await this.dependencies(next.events), next.state, new Set()).map(c => c.explanation) : [];
-    this.current = next; this.replayer = replayer; this.checkpointIndex = checkpoints; this.readOnlyReasons = readOnlyReasons; this.recoveredCaptures = captures;
+    if (this.hydrator) this.hydrator.cancelled = true;
+    this.hydrator = hydrator; if (hydrator.pending) void hydrator.all().catch(() => { });
+    this.recoveryNote = recovery; this.recoveryTime = timings; this.sealPending = needsSnapshot; this.current = next; this.replayer = replayer; this.checkpointIndex = checkpoints; this.readOnlyReasons = readOnlyReasons; this.recoveredCaptures = captures;
     this.requestIndex = new Map(next.requests.map(r => [r.requestId, r])); this.eventIndex = new Map(next.events.map(e => [e.eventId, e])); this.previews.clear(); this.historyPreviews.clear();
+    if (needsSnapshot) void this.serialize(() => this.sealHead());
+  }
+  /**
+   * After a long full replay, writes a snapshot of the head now instead of waiting for the next commit, so a canvas that is opened and never edited is
+   * fast the next time too. The journal was just validated whole, so this is the same claim a periodic snapshot makes; it reaches native as a reference
+   * to a stored blob, through the leased snapshot-only call, which refuses unless this engine's lease is current and the head has not moved, and seals it
+   * as an append would. A host without the call, or a refusal, leaves the snapshot to the next commit (`sealPending`).
+   */
+  private async sealHead() {
+    if (!this.sealPending || !this.host.recordSnapshot || this.uncertainAppend || this.current.throughSeq < 1) return;
+    const seq = this.current.throughSeq;
+    try {
+      const bytes = encodeSnapshot({ canvasId: this.canvasId, sessionId: this.options.sessionId }, seq, this.current.state, hashJson(this.current.state), this.current.initialHash, this.replayer.digest, this.replayer.capturedEntries());
+      const hash = await this.host.putBlob(this.canvasId, bytes); if (hash !== hashBytes(bytes)) fail('hash', 'snapshot write differs');
+      await this.host.recordSnapshot(this.canvasId, { throughSeq: seq, ref: { hash, engineVersion: ENGINE_VERSION, schemaVersion: 1, journalDigest: this.replayer.digest } });
+      this.sealPending = false; this.snapshotNote = null;
+    } catch (error) { this.snapshotNote = { seq, reason: String((error as Error)?.message ?? error) }; }
   }
   recover(bundle?: RecoveryBundle): Promise<void> { const copy = bundle ? structuredClone(bundle) : undefined; return this.serialize(() => this.reload(copy)); }
   private async dependencies(events = this.current.events): Promise<DependencyEnvironment> {
@@ -111,6 +148,7 @@ export class CanvasEngine {
   async previewRestore(input: RestoreRequest): Promise<RestorePreview> {
     const request = structuredClone(input);
     return this.serialize(async () => {
+      await this.verified();
       const c = this.checkpointIndex.get(request.checkpointId); if (!c) fail('identity', 'unknown checkpoint');
       const plan = await this.deriveRestore(c, request);
       this.previews.set(plan.planHash, structuredClone(plan));
@@ -120,6 +158,7 @@ export class CanvasEngine {
   }
   inspectCheckpoint(id: string) {
     return this.serialize(async () => {
+      await this.verified();
       const checkpoint = this.checkpointIndex.get(id);
       if (!checkpoint) fail('identity', 'unknown checkpoint');
       const reasons = compareDependencies(checkpoint.dependencies, await this.dependencies(), this.current.state, new Set(Object.keys(checkpoint.nodes))).map(c => c.explanation);
@@ -153,6 +192,7 @@ export class CanvasEngine {
   /** Read-only: pages, assets and checkpoint.json of one retained checkpoint. Never touches the head, a branch or the journal. */
   exportCheckpoint(id: string) {
     return this.serialize(async () => {
+      await this.verified();
       const checkpoint = this.checkpointIndex.get(id);
       if (!checkpoint) fail('checkpoint_missing', `no checkpoint named ${id}`);
       return buildCheckpointExport(checkpoint, hash => this.host.getBlob(this.canvasId, hash), this.canvasId);
@@ -160,7 +200,19 @@ export class CanvasEngine {
   }
   private projection() { return this.replayer.projector; }
   historyView(scopeId: string) { return structuredClone(historyView(this.current.state, this.projection(), scopeId)); }
-  get historyScopes() { return [...new Set([...Object.keys(this.current.state.nodes), ...[...this.checkpointIndex.values()].flatMap(c => Object.keys(c.nodes))])]; }
+  /** How many retained checkpoints recovery left to verify (0 once `verified()` has resolved). */
+  get checkpointsPending() { return this.hydrator?.pending ?? 0; }
+  /**
+   * The history of one scope as far as it can be read now: entries of checkpoints that are still being verified are left out, `unverified` says how many were,
+   * and nothing else about the view changes. For a panel that has to draw while recovery's checkpoint verification finishes; `historyView` itself refuses instead.
+   */
+  historyViewPartial(scopeId: string) {
+    const projection = this.projection(), hidden = new Set([...this.checkpointIndex.values()].filter(isPendingCheckpoint).map(c => c.checkpoint.id));
+    if (!hidden.size) return { ...this.historyView(scopeId), unverified: 0 };
+    const visible = Object.assign(Object.create(projection), { entries: new Map([...projection.entries].filter(([, entry]) => !hidden.has(entry.checkpointId))) });
+    return { ...structuredClone(historyView(this.current.state, visible, scopeId)), unverified: hidden.size };
+  }
+  get historyScopes() { return [...new Set([...Object.keys(this.current.state.nodes), ...[...this.checkpointIndex.values()].flatMap(c => Object.keys(c.checkpoint.nodes))])]; }
   private async captureHistory(state: DocumentState, eventId: string, purpose: string) {
     const environment = await this.dependencies();
     const result = captureCheckpoint(state, state.rootId, { id: `history-${hashJson({ eventId, purpose })}`, label: `${purpose} ${eventId}`,
@@ -208,6 +260,7 @@ export class CanvasEngine {
   previewHistory(input: HistoryRequest): Promise<HistoryPlan> {
     const request = historyRequestSchema.parse(structuredClone(input));
     return this.serialize(async () => {
+      await this.verified();
       const selected = await this.deriveHistory(request);
       this.historyPreviews.set(selected.plan.planHash, selected);
       if (this.historyPreviews.size > 64) this.historyPreviews.delete(this.historyPreviews.keys().next().value!);
@@ -370,6 +423,7 @@ export class CanvasEngine {
       await this.reload(); this.uncertainAppend = false;
       if (seq === this.lastSeq) { this.previews = previews; this.historyPreviews = historyPreviews; }
     }
+    if ('kind' in command && (command.kind === 'checkpoint.create' || command.kind === 'restore.apply' || command.kind === 'history.apply')) await this.verified();
     const requestId = 'kind' in command && (command.kind === 'restore.apply' || command.kind === 'history.apply') ? command.request.eventId : command.eventId;
     const requestHash = hashJson(command), known = this.requestIndex.get(requestId);
     if (known && known.requestHash !== requestHash) fail('duplicate', 'request ID reused');
@@ -385,8 +439,7 @@ export class CanvasEngine {
     blobRefs = [...new Set([...blobRefs, ...(prepared?.blobRefs ?? []), ...(prepared?.checkpoints ?? []).flatMap(checkpointBlobRefs), ...(event?.kind === 'history.applied' ? checkpointBlobRefs(checkpoints.get(event.payload.sourceCheckpointId)!) : [])])];
     // A blob an acknowledged checkpoint already names is durably retained (native references are insert-or-ignore and never pruned),
     // so a restore names only the blobs storage has not seen: its before-image's new ones, not the whole target again.
-    const retained = this.retainedBlobRefs();
-    blobRefs = blobRefs.filter(hash => !retained.has(hash));
+    if (blobRefs.length) { await this.verified(); const retained = this.retainedBlobRefs(); blobRefs = blobRefs.filter(hash => !retained.has(hash)); }
     // One commit names a bounded number of blobs, which native storage also enforces. Refuse here, before any write.
     if (blobRefs.length > MAX_APPEND_BLOB_REFS) fail('bounds', `this command references ${blobRefs.length} blobs; one commit may reference at most ${MAX_APPEND_BLOB_REFS}`);
     let trial: Replayer | undefined;
@@ -399,18 +452,18 @@ export class CanvasEngine {
       trial.apply(record);
       committedEvent = trial.events.at(-1)!;
       requestRecord = { requestId, requestHash, ack: { firstSeq: nextSeq, lastSeq: nextSeq, duplicate: false } };
-      candidate = { ...this.current, state: trial.state, stateHash: hashJson(trial.state), throughSeq: nextSeq };
+      candidate = { ...this.current, state: trial.state, throughSeq: nextSeq };
       const interval = this.options.snapshotEvery ?? 100;
       if (!Number.isSafeInteger(interval) || interval < 1) fail('bounds', 'invalid snapshot interval');
       // Every semantic check finishes before the first storage write.
       for (const b of prepared?.blobs ?? []) if (hashBytes(b.bytes) !== b.hash || await this.host.putBlob(this.canvasId, b.bytes) !== b.hash) fail('hash', 'checkpoint/resource write differs');
-      if (nextSeq % interval === 0) {
+      if (nextSeq % interval === 0 || this.sealPending) {
         // A snapshot is an optimization over the journal in storage, so failing to write one is recorded and skipped,
         // never a refusal of an otherwise valid command. It holds the head state and a digest of the journal, not the journal.
         try {
-          const bytes = encodeSnapshot({ canvasId: this.canvasId, sessionId: this.options.sessionId }, nextSeq, candidate.state, candidate.stateHash, candidate.initialHash, trial.digest);
+          const bytes = encodeSnapshot({ canvasId: this.canvasId, sessionId: this.options.sessionId }, nextSeq, candidate.state, hashJson(candidate.state), candidate.initialHash, trial.digest, trial.capturedEntries());
           const hash = await this.host.putBlob(this.canvasId, bytes); if (hash !== hashBytes(bytes)) fail('hash', 'snapshot write differs');
-          snapshot = { hash, engineVersion: ENGINE_VERSION, schemaVersion: 1 as const }; this.snapshotNote = null;
+          snapshot = { hash, engineVersion: ENGINE_VERSION, schemaVersion: 1 as const, journalDigest: trial.digest }; this.snapshotNote = null;
         } catch (error) { snapshot = null; this.snapshotNote = { seq: nextSeq, reason: String((error as Error)?.message ?? error) }; }
       }
     }
@@ -424,11 +477,12 @@ export class CanvasEngine {
     candidate!.requests.push(requestRecord!);
     this.requestIndex.set(requestId, requestRecord!); this.eventIndex.set(requestId, committedEvent!); this.checkpointIndex = checkpoints;
     this.replayer = trial!; this.current = { ...candidate!, events: trial!.events };
+    if (snapshot) this.sealPending = false;
     return ack;
   }
   /** Writes the compact head snapshot blob now and returns its hash. It does not enter the journal or the native snapshot table. */
   snapshot(): Promise<string> { return this.serialize(async () => {
-    const bytes = encodeSnapshot({ canvasId: this.canvasId, sessionId: this.options.sessionId }, this.current.throughSeq, this.current.state, this.current.stateHash, this.current.initialHash, this.replayer.digest);
+    const bytes = encodeSnapshot({ canvasId: this.canvasId, sessionId: this.options.sessionId }, this.current.throughSeq, this.current.state, hashJson(this.current.state), this.current.initialHash, this.replayer.digest, this.replayer.capturedEntries());
     const hash = await this.host.putBlob(this.canvasId, bytes);
     if (hash !== hashBytes(bytes)) fail('hash', 'snapshot write differs'); return hash;
   }); }

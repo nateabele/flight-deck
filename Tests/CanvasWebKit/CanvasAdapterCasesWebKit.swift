@@ -44,7 +44,7 @@ struct ConsentToAnything: CanvasAdapterConsentStoring {
             try FileManager.default.copyItem(at: fixture, to: projectDir)
         }
         let authority = CanvasStorageAuthority(canvasId: "canvas", documentId: "document", sessionId: "session", lease: .init(instanceId: "stopped", generation: "0"))
-        let world = AdapterWorld(base: base, projectDir: projectDir, storage: try CanvasStorage(root: base.appendingPathComponent("store"), authority: authority, canRead: { true }, canWrite: { true }))
+        let world = AdapterWorld(base: base, projectDir: projectDir, storage: try CanvasStorage(root: base.appendingPathComponent("store"), authority: authority, canRead: { true }, canWrite: { true }, sealer: webKitSealer(base)))
         let resources = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/Canvas/production")
         world.coordinator = CanvasEngineCoordinator(storage: world.storage, enabled: { true }) { [world] lease in
             let binding = CanvasStorageAuthority(canvasId: "canvas", documentId: "document", sessionId: "session", lease: lease)

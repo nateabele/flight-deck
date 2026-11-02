@@ -136,7 +136,7 @@ const api = {
     const result = await captureKitResources(manifest, readKit);
     return JSON.stringify({ manifest: result.manifest, dependencyHash: result.dependencyHash, count: result.blobs.length });
   },
-  inspect() { if (!engine) throw new Error("engine_not_ready"); return JSON.stringify({ state: engine.state, lastSeq: engine.lastSeq, checkpoints: checkpointSummaries(), history: engine.history, annotations: engine.annotations, feedback: engine.feedback, renderStatus: engine.renderStatus }); },
+  inspect() { if (!engine) throw new Error("engine_not_ready"); return JSON.stringify({ state: engine.state, lastSeq: engine.lastSeq, checkpoints: engine.checkpointsPending ? engine.checkpoints : checkpointSummaries(), checkpointsPending: engine.checkpointsPending, history: engine.history, annotations: engine.annotations, feedback: engine.feedback, renderStatus: engine.renderStatus, recovery: engine.recoveryStatus, recoveryTimings: engine.recoveryTimings }); },
   async boot(input: { canvasId: string; documentId: string; sessionId: string; lease: EngineLease; }) {
     if (engine || busy) throw new Error('engine already booted');
     busy = true;
@@ -189,8 +189,10 @@ const api = {
         } };
       project = new ProjectService({ reader: readProject, engine, host, canvasId: input.canvasId, actorId: 'producer', scopeId: () => engine!.head.rootId, isolated: isolatedHost });
       const rendered = await render();
-      historyPanel = new HistoryPanel(document.querySelector('#history')!, scope => ({ state: engine!.state, scopes: engine!.historyScopes, view: engine!.historyView(scope || engine!.state.rootId) }),
+      historyPanel = new HistoryPanel(document.querySelector('#history')!, scope => ({ state: engine!.state, scopes: engine!.historyScopes, view: engine!.historyViewPartial(scope || engine!.state.rootId) }),
         async command => JSON.parse(await api.apply(JSON.stringify(command))), panelPreview('history'));
+      // Recovery from a sealed snapshot leaves old checkpoints to verify after ready; the panel draws what it can and redraws when they are done.
+      void engine!.verified().then(() => historyPanel?.refresh(), () => historyPanel?.refresh());
       annotationPanel = new AnnotationPanel(document.querySelector('#annotations')!, engine, frame,
         async command => { const result = JSON.parse(await applyInternal(JSON.stringify(command))); if (result.refusal) throw new Error(result.refusal.message); }, panelPreview('comments'),
         async (action, selection) => {
@@ -238,6 +240,7 @@ async function applyInternal(json: string, deliveryIntent?: string) {
       const query = engineQuerySchema.safeParse(command);
       if (query.success && query.data.kind === 'annotation.list') return JSON.stringify({ annotations: engine.annotations, lastSeq: engine.lastSeq });
       if (query.success && query.data.kind === 'feedback.list') return JSON.stringify({ feedback: engine.feedback, lastSeq: engine.lastSeq });
+      if (query.success && (query.data.kind === 'history.list' || query.data.kind === 'checkpoint.list')) await engine.verified();
       if (query.success && query.data.kind === 'history.list') return JSON.stringify({ ...engine.historyView(query.data.scopeId), lastSeq: engine.lastSeq });
       if (query.success && query.data.kind === 'history.preview') {
         const plan = await engine.previewHistory(query.data.request);

@@ -15,7 +15,7 @@ PY
 for variant in baseline authority lifecycle; do
   xcrun swiftc -swift-version 5 -parse-as-library -lsqlite3 \
     Sources/FlightDeck/Canvas/CanvasJSON.swift Sources/FlightDeck/Canvas/CanvasBlobStore.swift \
-    Sources/FlightDeck/Canvas/CanvasStorage.swift Sources/FlightDeck/Canvas/CanvasStorageEnvelope.swift \
+    Sources/FlightDeck/Canvas/CanvasStorage.swift Sources/FlightDeck/Canvas/CanvasSnapshotSeal.swift Sources/FlightDeck/Canvas/CanvasStorageEnvelope.swift \
     "$trial/$variant.swift" Tests/CanvasLifecycle/CanvasLifecycleHarness.swift -o "$trial/check"
   if "$trial/check"; then
     [ "$variant" = baseline ] || { echo "SURVIVED mutation: $variant"; exit 1; }

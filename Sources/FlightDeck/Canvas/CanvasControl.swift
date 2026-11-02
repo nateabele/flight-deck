@@ -269,7 +269,8 @@ enum CanvasPreferences {
         if let store = stores[registration.canvasId] { return store }
         let authority = CanvasStorageAuthority(canvasId: registration.canvasId, documentId: registration.documentId, sessionId: registration.sessionId.uuidString, lease: .init(instanceId: "stopped", generation: UUID().uuidString))
         let delivery = deliveryChannel.map { CanvasDelivery(channel: $0, enabled: enabled) }
-        let store = try CanvasStorage(root: root.appendingPathComponent(registration.canvasId), authority: authority, canRead: { true }, canWrite: enabled)
+        let store = try CanvasStorage(root: root.appendingPathComponent(registration.canvasId), authority: authority, canRead: { true }, canWrite: enabled,
+                                      sealer: CanvasSnapshotSealer(keyURL: root.appendingPathComponent(".snapshot-seal-key")))
         if let delivery {
             if let owner = registration.owner {
                 delivery.intake = CanvasIntakeBinding(intakeId: owner.intakeId, visualId: owner.visualId,

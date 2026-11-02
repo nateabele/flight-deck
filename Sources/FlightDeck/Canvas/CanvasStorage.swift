@@ -11,12 +11,14 @@ final class CanvasStorage: @unchecked Sendable {
     private let canRead: () -> Bool
     private let canWrite: () -> Bool
     private let authorizeDelivery: (CanvasDeliveryDescriptor) -> Bool
+    /// Seals snapshots on authorized appends and verifies them on load. Without one, no snapshot is ever sealed and recovery always replays in full.
+    private let sealer: CanvasSnapshotSealer?
     var validateDeliveryIntent: ((CanvasDeliveryDescriptor, String?, CanvasStorageAuthority) -> Bool)?
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     // Tests can fail a statement inside the transaction to prove all records roll back.
     var beforeCommit: (() throws -> Void)?
-    init(root: URL, authority: CanvasStorageAuthority, canRead: @escaping () -> Bool, canWrite: @escaping () -> Bool, authorizeDelivery: @escaping (CanvasDeliveryDescriptor) -> Bool = { _ in false }) throws {
-        self.authority = authority; self.canRead = canRead; self.canWrite = canWrite; self.authorizeDelivery = authorizeDelivery
+    init(root: URL, authority: CanvasStorageAuthority, canRead: @escaping () -> Bool, canWrite: @escaping () -> Bool, authorizeDelivery: @escaping (CanvasDeliveryDescriptor) -> Bool = { _ in false }, sealer: CanvasSnapshotSealer? = nil) throws {
+        self.sealer = sealer; self.authority = authority; self.canRead = canRead; self.canWrite = canWrite; self.authorizeDelivery = authorizeDelivery
         blobs = try CanvasBlobStore(root: root.appendingPathComponent("blobs", isDirectory: true))
         let url = root.appendingPathComponent("journal.sqlite")
         guard !((try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) ?? false) else { throw CanvasStorageError.invalid("database symlink") }
@@ -25,7 +27,7 @@ final class CanvasStorage: @unchecked Sendable {
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             sqlite3_busy_timeout(database, 5000)
             let version = try query("PRAGMA user_version").first?.first?.integer ?? -1
-            guard version == 0 || version == 1 || version == 2 else { throw CanvasStorageError.invalid("unknown database schema") }
+            guard (0...3).contains(version) else { throw CanvasStorageError.invalid("unknown database schema") }
             try execute("PRAGMA journal_mode=WAL"); try execute("PRAGMA synchronous=FULL"); try execute("PRAGMA foreign_keys=ON")
             if version == 0 {
                 // A version-zero existing database is not silently treated as an empty canvas.
@@ -64,6 +66,15 @@ final class CanvasStorage: @unchecked Sendable {
                     try execute("PRAGMA user_version=2"); try execute("COMMIT")
                 } catch { try? execute("ROLLBACK"); throw error }
             }
+            if version < 3 {
+                // The seal beside a snapshot (CanvasSnapshotSeal). Rows written before it have none and read as unsealed, so an existing canvas
+                // opens exactly as before, by full replay, until its next snapshot is written and sealed.
+                try execute("BEGIN IMMEDIATE")
+                do {
+                    try execute("ALTER TABLE snapshots ADD COLUMN seal TEXT")
+                    try execute("PRAGMA user_version=3"); try execute("COMMIT")
+                } catch { try? execute("ROLLBACK"); throw error }
+            }
             // A prior process may have handed off before dying. No automatic resend.
             try execute("UPDATE receipts SET status='uncertain' WHERE status='attempting'")
 
@@ -84,6 +95,7 @@ final class CanvasStorage: @unchecked Sendable {
         guard canvasExact(request.canvasId,binding.canvasId), request.lease == binding.lease else { throw CanvasStorageError.authority }
         guard request.command.hash == request.requestHash else { throw CanvasStorageError.invalid("command fingerprint") }
         try execute("BEGIN IMMEDIATE")
+        var committedThrough: Int64?
         do {
             // Authorization and fingerprint precede dedup; CAS and derived records follow it.
             if let old = try query("SELECT hash,firstSeq,lastSeq FROM requests WHERE id=?", [.text(request.requestId)]).first {
@@ -103,7 +115,7 @@ final class CanvasStorage: @unchecked Sendable {
                 try execute("INSERT INTO events VALUES(?,?,?)", [.integer(seq + Int64(offset) + 1), .blob(event.data), .text(id)])
             }
             let final = seq + Int64(request.events.count)
-            if let snapshot = request.snapshot { try execute("INSERT INTO snapshots VALUES(?,?)", [.integer(final), .blob(try JSONEncoder().encode(snapshot))]) }
+            if let snapshot = request.snapshot { try execute("INSERT INTO snapshots(seq,ref) VALUES(?,?)", [.integer(final), .blob(try JSONEncoder().encode(snapshot))]) }
             for hash in references { try execute("INSERT OR IGNORE INTO refs VALUES(?)", [.text(hash)]) }
             for (index, delivery) in request.deliveries.enumerated() {
                 guard !delivery.messageId.isEmpty, delivery.messageId.utf8.count <= 512, !delivery.destinationSessionId.isEmpty, delivery.destinationSessionId.utf8.count <= 512, ["send-comments","revise-selection"].contains(delivery.action), (validateDeliveryIntent?(delivery, request.deliveryIntents.indices.contains(index) ? request.deliveryIntents[index] : nil, binding) ?? authorizeDelivery(delivery)) else { throw CanvasStorageError.authority }
@@ -112,18 +124,52 @@ final class CanvasStorage: @unchecked Sendable {
                 try execute("INSERT INTO receipts VALUES(?,'queued')", [.text(delivery.messageId)])
             }
             try execute("INSERT INTO requests VALUES(?,?,?,?,?)", [.text(request.requestId),.text(request.requestHash),.integer(seq+1),.integer(final),.blob(request.command.data)])
-            try beforeCommit?(); try checkWrite(binding); try execute("COMMIT")
-            return CanvasCommitAck(firstSeq: seq+1, lastSeq: final, duplicate: false)
+            try beforeCommit?(); try checkWrite(binding); try execute("COMMIT"); committedThrough = final
         } catch { try? execute("ROLLBACK"); throw error }
+        // Only now, with the append durable and the storage lock still held (so the lease cannot change in between), is the snapshot sealed, and only
+        // if the writer is still authorized. A stale lease, a refused or rolled-back append, a duplicate and a canvas that has been switched off never
+        // reach this line with a seal to write. A seal that cannot be written leaves an ordinary unsealed snapshot: recovery replays instead.
+        guard let final = committedThrough else { throw CanvasStorageError.conflict }
+        if let snapshot = request.snapshot { sealSnapshot(snapshot, through: final, binding: binding) }
+        return CanvasCommitAck(firstSeq: final - Int64(request.events.count) + 1, lastSeq: final, duplicate: false)
     } }
+    /// Records a snapshot of the journal head WITHOUT appending an event, for an engine that has just validated the whole journal by full replay and wants
+    /// the next open to start from a snapshot. It is the same claim an append carries (the engine's reference, naming a blob already stored), crossing the
+    /// same authorization (current lease, writes enabled), recorded only if `seq` is still the head, and sealed the same way after it commits.
+    func recordSnapshot(_ ref: CanvasSnapshotRef, through seq: Int64, binding: CanvasStorageAuthority) throws { try synchronized {
+        try checkWrite(binding)
+        guard ref.schemaVersion == 1, !ref.engineVersion.isEmpty, ref.engineVersion.utf8.count <= 128, CanvasBlobStore.validHash(ref.hash), ref.journalDigest.map(CanvasBlobStore.validHash) == true else { throw CanvasStorageError.invalid("snapshot reference") }
+        _ = try blobs.get(ref.hash)
+        try execute("BEGIN IMMEDIATE")
+        do {
+            guard seq > 0, try lastSequence() == seq else { throw CanvasStorageError.conflict }
+            try execute("INSERT OR REPLACE INTO snapshots(seq,ref) VALUES(?,?)", [.integer(seq), .blob(try JSONEncoder().encode(ref))])
+            try execute("INSERT OR IGNORE INTO refs VALUES(?)", [.text(ref.hash)])
+            try beforeCommit?(); try checkWrite(binding); try execute("COMMIT")
+        } catch { try? execute("ROLLBACK"); throw error }
+        sealSnapshot(ref, through: seq, binding: binding)
+    } }
+    private func seal(for ref: CanvasSnapshotRef, through seq: Int64, canvasId: String, sessionId: String) -> CanvasSnapshotSeal? {
+        ref.journalDigest.map { CanvasSnapshotSeal(canvasId: canvasId, sessionId: sessionId, throughSeq: seq, ref: ref, journalDigest: $0) }
+    }
+    private func sealSnapshot(_ ref: CanvasSnapshotRef, through seq: Int64, binding: CanvasStorageAuthority) {
+        guard let sealer, (try? checkWrite(binding)) != nil, let seal = seal(for: ref, through: seq, canvasId: binding.canvasId, sessionId: binding.sessionId), let mac = try? sealer.mac(seal) else { return }
+        try? execute("UPDATE snapshots SET seal=? WHERE seq=? AND seal IS NULL", [.text(mac), .integer(seq)])
+    }
     // Loading is a read permission, independent of opt-in/write readiness or a live engine.
     // `header` answers the head sequence and latest snapshot reference only; the engine then reads the journal in bounded pages.
     func load(canvasId: String, fullReplay: Bool = false, header: Bool = false) throws -> CanvasRecoveryBundle { try synchronized {
         try checkRead(canvasId); try execute("BEGIN")
         do {
             let seq = try lastSequence()
-            var snapshot: (throughSeq: Int64, ref: CanvasSnapshotRef)?
-            if !fullReplay, let row = try query("SELECT seq,ref FROM snapshots ORDER BY seq DESC LIMIT 1").first { snapshot = (row[0].integer!, try JSONDecoder().decode(CanvasSnapshotRef.self, from: row[1].bytes!)); _ = try blobs.get(snapshot!.ref.hash) }
+            var snapshot: (throughSeq: Int64, ref: CanvasSnapshotRef, sealed: Bool)?
+            if !fullReplay, let row = try query("SELECT seq,ref,COALESCE(seal,'') FROM snapshots ORDER BY seq DESC LIMIT 1").first {
+                guard let refBytes = row[1].bytes ?? row[1].text.map({ Data($0.utf8) }) else { throw CanvasStorageError.invalid("snapshot reference") }
+                let ref = try JSONDecoder().decode(CanvasSnapshotRef.self, from: refBytes); _ = try blobs.get(ref.hash)
+                // Offered as sealed only if the seal recomputes from this canvas's own identity and the stored reference. The row's seal is never taken at its word.
+                let sealed = sealer.map { sealer in seal(for: ref, through: row[0].integer!, canvasId: authority.canvasId, sessionId: authority.sessionId).map { sealer.verifies(row[2].text, for: $0) } ?? false } ?? false
+                snapshot = (row[0].integer!, ref, sealed)
+            }
             let events = header ? [] : try query("SELECT seq,body FROM events WHERE seq>? ORDER BY seq", [.integer(snapshot?.throughSeq ?? 0)]).map { CanvasStoredEvent(seq: $0[0].integer!, body: $0[1].bytes!) }
             try execute("COMMIT"); return CanvasRecoveryBundle(lastSeq:seq,snapshot:snapshot,events:events)
         } catch { try? execute("ROLLBACK"); throw error }
@@ -168,7 +214,8 @@ final class CanvasStorage: @unchecked Sendable {
         do {
             var tables: [(String, CanvasJSON)] = [("storageVersion",.number(2))]
             for name in ["identity","events","requests","snapshots","refs","outbox","receipts"] {
-                let rows = try query("SELECT * FROM \(name)")
+                // The archive format is unchanged: a seal is meaningful only to the install whose key made it.
+                let rows = try query(name == "snapshots" ? "SELECT seq,ref FROM snapshots" : "SELECT * FROM \(name)")
                 tables.append((name,.array(rows.map { .array($0.map { v in switch v { case .integer(let i): return .number(Double(i)); case .text(let s): return .string(s); case .blob(let b): return .string(b.base64EncodedString()) } }) })))
             }
             let content = try query("SELECT hash FROM refs").map { row -> (String,CanvasJSON) in let hash = row[0].text!; return (hash,.string(try blobs.get(hash).base64EncodedString())) }
@@ -224,7 +271,7 @@ final class CanvasStorage: @unchecked Sendable {
             after = last[2].integer!
         }
         try emit("]")
-        try paged("snapshots", key: "seq", select: "*", upTo: head)
+        try paged("snapshots", key: "seq", select: "seq,ref", upTo: head)
         let refs = try page { try query("SELECT hash FROM refs ORDER BY rowid") }
         try emit(#","refs":["# + refs.map(row).joined(separator: ",") + "]")
         try emit(#","outbox":["# + (try page { try query("SELECT * FROM outbox WHERE seq<=? ORDER BY rowid", [.integer(head)]).map(row).joined(separator: ",") }) + "]")

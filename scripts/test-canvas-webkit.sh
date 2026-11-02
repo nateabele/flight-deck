@@ -13,7 +13,7 @@ xcrun swiftc -swift-version 5 -parse-as-library ${CANVAS_WEBKIT_FLAGS:-} -framew
   Sources/FlightDeck/Canvas/CanvasJSON.swift Sources/FlightDeck/Canvas/CanvasStorageEnvelope.swift \
   Sources/FlightDeck/Canvas/CanvasDelivery.swift Sources/FlightDeck/Canvas/IntakeThreadInbox.swift \
   Sources/FlightDeck/Canvas/CanvasCheckpointExport.swift Sources/FlightDeck/Canvas/CanvasSnapshotter.swift Sources/FlightDeck/Intake/Canvas/CanvasArtifact.swift Sources/FlightDeck/Intake/Canvas/CanvasAttachmentPicker.swift \
-  Sources/FlightDeck/Canvas/CanvasStorage.swift Sources/FlightDeck/Canvas/CanvasBlobStore.swift \
+  Sources/FlightDeck/Canvas/CanvasStorage.swift Sources/FlightDeck/Canvas/CanvasSnapshotSeal.swift Sources/FlightDeck/Canvas/CanvasBlobStore.swift \
   Sources/FlightDeck/Canvas/CanvasEngineCoordinator.swift Sources/FlightDeck/Canvas/CanvasBridge.swift \
   Sources/FlightDeck/Canvas/CanvasResourceHandler.swift Sources/FlightDeck/Canvas/CanvasWindow.swift \
   Sources/FlightDeck/Canvas/CanvasProjectAccess.swift Sources/FlightDeck/Canvas/CanvasProjectAdapter.swift Sources/FlightDeck/Canvas/CanvasAdapterConsent.swift Sources/FlightDeck/Canvas/CanvasAdapterAlert.swift \

@@ -27,7 +27,8 @@ import Foundation
                 case "open":
                     let lease = CanvasEngineLease(instanceId: request["instanceId"]!.text!, generation: request["generation"]!.text!)
                     let authority = CanvasStorageAuthority(canvasId: request["canvasId"]!.text!, documentId: request["documentId"]!.text!, sessionId: request["sessionId"]!.text!, lease: lease)
-                    let store = try CanvasStorage(root: URL(fileURLWithPath: request["root"]!.text!), authority: authority, canRead: { true }, canWrite: { true })
+                    let root = URL(fileURLWithPath: request["root"]!.text!)
+                    let store = try CanvasStorage(root: root, authority: authority, canRead: { true }, canWrite: { true }, sealer: CanvasSnapshotSealer(keyURL: root.appendingPathComponent(".snapshot-seal-key")))
                     storage = store; binding = authority
                     bridge = CanvasBridge(binding: authority, storage: store, validateAuthority: {}, didLoad: {})
                     reply(id, [("ok", .string("open"))])

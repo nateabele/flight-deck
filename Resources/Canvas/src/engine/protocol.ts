@@ -150,7 +150,8 @@ export const feedbackSchema = z.strictObject({ threadId: id, nodeId: id, subject
 export type Feedback = z.infer<typeof feedbackSchema>;
 export const leaseSchema = z.strictObject({ instanceId: id, generation: id });
 export type EngineLease = z.infer<typeof leaseSchema>;
-export const snapshotRefSchema = z.strictObject({ hash, engineVersion: id, schemaVersion: z.literal(1) });
+/** `journalDigest` names the journal prefix the snapshot stands for; native binds it into the seal it computes when this ref arrives on an authorized append. */
+export const snapshotRefSchema = z.strictObject({ hash, engineVersion: id, schemaVersion: z.literal(1), journalDigest: hash.optional() });
 export type SnapshotRef = z.infer<typeof snapshotRefSchema>;
 export const storedEventSchema = z.strictObject({ seq: seq.positive(), body: jsonSchema });
 export type StoredEvent = z.infer<typeof storedEventSchema>;
@@ -163,7 +164,8 @@ export const appendRequestSchema = z.strictObject({ canvasId: id, lease: leaseSc
 export type AppendRequest = z.infer<typeof appendRequestSchema>;
 export const commitAckSchema = z.strictObject({ firstSeq: seq.positive(), lastSeq: seq.positive(), duplicate: z.boolean() }).refine(a => a.lastSeq >= a.firstSeq);
 export type CommitAck = z.infer<typeof commitAckSchema>;
-export const recoveryBundleSchema = z.strictObject({ lastSeq: seq, snapshot: z.strictObject({ throughSeq: seq, ref: snapshotRefSchema }).nullable(), events: z.array(storedEventSchema) });
+/** `snapshot.sealed` is true only when native verified the snapshot's seal on this load; absent means unsealed, and the engine then replays the whole journal. */
+export const recoveryBundleSchema = z.strictObject({ lastSeq: seq, snapshot: z.strictObject({ throughSeq: seq, ref: snapshotRefSchema, sealed: z.boolean().optional() }).nullable(), events: z.array(storedEventSchema) });
 export type RecoveryBundle = z.infer<typeof recoveryBundleSchema>;
 export interface CanvasHost {
   /** The journal header: head sequence and latest snapshot reference. A host MAY include leading events; recovery pages the rest. */
@@ -173,6 +175,8 @@ export interface CanvasHost {
   /** Recovery heartbeat: tells the host replay is still advancing, and gives it the chance to refuse (revoked lease). */
   progress?(canvasId: string, seq: number): Promise<void>;
   append(request: AppendRequest): Promise<CommitAck>;
+  /** Records (and has native seal) a snapshot of the head without appending an event. Refused unless `throughSeq` is still the head and the writer's lease is current. Optional: a host without it keeps the snapshot for the next commit. */
+  recordSnapshot?(canvasId: string, input: { throughSeq: number; ref: SnapshotRef }): Promise<void>;
   putBlob(canvasId: string, bytes: Uint8Array): Promise<string>;
   getBlob(canvasId: string, hash: string): Promise<Uint8Array>;
   deliveryStatus(canvasId: string, messageId: string): Promise<'queued' | 'attempting' | 'delivered' | 'acknowledged' | 'failed' | 'uncertain'>;

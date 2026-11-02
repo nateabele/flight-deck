@@ -499,6 +499,17 @@ extension CanvasWebKitHarness {
         let elapsed = Date().timeIntervalSince(started) * 1000
         try require(w.coordinator.failure == nil, "the recovered engine reported a failure: \(w.coordinator.failure ?? "")")
         try require(try await stateHash(w) == hash, "recovery changed the state hash")
+        let recovery = try await js(w.runtime, "const i=JSON.parse(window.flightdeckCanvas.inspect());return JSON.stringify({recovery:i.recovery,timingsMs:Object.fromEntries(Object.entries(i.recoveryTimings).map(([k,v])=>[k,Math.round(v)]))})")
+        print("LONGBOOT RECOVERY \(recovery)")
+        // The checkpoints of a sealed snapshot's prefix are verified after ready; how long that takes, measured from ready.
+        let verifyStart = Date()
+        var pending = -1
+        while Date().timeIntervalSince(verifyStart) < 300 {
+            pending = Int(try await js(w.runtime, "return String(JSON.parse(window.flightdeckCanvas.inspect()).checkpointsPending)")) ?? -1
+            if pending == 0 { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        print("LONGBOOT CHECKPOINTS VERIFIED pending=\(pending) \(Int(Date().timeIntervalSince(verifyStart) * 1000)) ms after ready")
         let beyond = elapsed > 20_000
         print("LONGBOOT kill -> ready \(Int(elapsed)) ms for journal \(seq) at \(nodes) nodes (the old fixed deadline was 20000 ms): \(beyond ? "BEYOND the old deadline and still became ready, state hash equal" : "within the old deadline (not a test of it; raise FD_LONGBOOT_EVENTS)")")
         if env["FD_LONGBOOT_REQUIRE_BEYOND"] == "1" { try require(beyond, "recovery finished inside the old deadline, so it did not exercise it") }

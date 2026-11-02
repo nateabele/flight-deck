@@ -16,7 +16,8 @@
     "typecheck": "tsc --noEmit",
     "build:production": "tsc --noEmit && node --experimental-strip-types build-production.mjs",
     "test:browser": "playwright test",
-    "bench": "node --experimental-strip-types bench/benchmark.ts"
+    "bench": "node --experimental-strip-types bench/benchmark.ts",
+    "bench:recovery": "node --experimental-strip-types bench/recovery.ts"
   },
   "devDependencies": {
     "@macvue/core": "0.1.0",

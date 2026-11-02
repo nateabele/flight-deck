@@ -48,7 +48,7 @@ extension CanvasWebKitHarness {
         try Data("API_KEY=TOP-SECRET-ENV".utf8).write(to: projectDir.appendingPathComponent("bundle/.env"))
         let counter = try ConnectionCounter(); defer { counter.stop() }
         let authority = CanvasStorageAuthority(canvasId: "canvas", documentId: "document", sessionId: "session", lease: .init(instanceId: "stopped", generation: "0"))
-        let storage = try CanvasStorage(root: base.appendingPathComponent("store"), authority: authority, canRead: { true }, canWrite: { true })
+        let storage = try CanvasStorage(root: base.appendingPathComponent("store"), authority: authority, canRead: { true }, canWrite: { true }, sealer: webKitSealer(base))
         let resources = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/Canvas/production")
         var coordinator: CanvasEngineCoordinator!
         var adapterHost: CanvasProjectAdapterHost!

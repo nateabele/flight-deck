@@ -8,7 +8,7 @@ import { restorePreviewSchema, planRestore, applyRestore, currentScopeHash } fro
 import type { DependencyEnvironment } from './dependencies.ts';
 import { danglingReferences } from './dependencies.ts';
 import { descendants, fail, validateDocument } from './model.ts';
-import { hashJson, hashScope } from './hash.ts';
+import { hashJson, hashJsonTrusted, hashScope } from './hash.ts';
 
 const id = z.string().min(1), hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const historyPlanSchema = z.strictObject({ request: historyRequestSchema, sourceCheckpointId: id,
@@ -17,7 +17,7 @@ export const historyPlanSchema = z.strictObject({ request: historyRequestSchema,
 export type HistoryPlan = z.infer<typeof historyPlanSchema>;
 export type HistoryEntry = { id: string; checkpointId: string; scopeId: string; previousEntryId: string | null;
   synthetic?: boolean; branchId: string; revision: string; checkpointScopeId: string; label: string; parentCheckpointId: string | null; treeHash: string; };
-export const entryId = (checkpointId: string, scopeId: string) => hashJson({ checkpointId, scopeId });
+export const entryId = (checkpointId: string, scopeId: string) => hashJsonTrusted({ checkpointId, scopeId });
 export function forkRecord(state: DocumentState, eventId: string, sourceCheckpointId: string | null, label: string): BranchRecord {
   return { id: `branch-${hashJson({ eventId }).slice(0, 24)}`, parentBranchId: state.branchId,
     forkRevision: state.revision, sourceCheckpointId, label };
@@ -66,13 +66,18 @@ export class HistoryProjector {
     const { entries, cursors, branches, provenance, undos, pendingScopeEdits, initial, checkpoints } = this;
     if (event.kind === 'checkpoint.created') {
       const c = checkpoints.get(event.payload.id)!;
-      for (const scopeId of Object.keys(c.nodes)) {
+      // The scopes come from the checkpoint's own record, so a checkpoint whose blobs are not loaded yet (CheckpointHydrator) can be folded in; its
+      // tree hashes are read when an entry's `treeHash` is, which is when the checkpoint has to be loaded anyway.
+      for (const scopeId of Object.keys(c.checkpoint.nodes)) {
         const cursor = cursors.get(scopeId), old = cursor ? entries.get(cursor) : undefined;
         const id = old?.synthetic && old.revision === c.checkpoint.revision ? old.id : entryId(c.checkpoint.id, scopeId);
-        const state = { ...initial, rootId: c.checkpoint.scopeId, nodes: c.nodes };
-        entries.set(id, { id, checkpointId: c.checkpoint.id, scopeId, previousEntryId: old?.id === id ? old.previousEntryId : cursors.get(scopeId) ?? null,
+        const entry: HistoryEntry = { id, checkpointId: c.checkpoint.id, scopeId, previousEntryId: old?.id === id ? old.previousEntryId : cursors.get(scopeId) ?? null,
           branchId: c.checkpoint.branchId, revision: c.checkpoint.revision, checkpointScopeId: c.checkpoint.scopeId, label: c.checkpoint.label,
-          parentCheckpointId: c.checkpoint.parentCheckpointId, treeHash: hashScope(state, scopeId) });
+          parentCheckpointId: c.checkpoint.parentCheckpointId, get treeHash() {
+            const value = c.treeHashes?.get(scopeId) ?? hashScope({ ...initial, rootId: c.checkpoint.scopeId, nodes: c.nodes }, scopeId);
+            Object.defineProperty(entry, 'treeHash', { value, enumerable: true, writable: true, configurable: true }); return value;
+          } };
+        entries.set(id, entry);
         cursors.set(scopeId, id); pendingScopeEdits.delete(scopeId);
       }
     }
