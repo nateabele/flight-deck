@@ -519,7 +519,7 @@ struct TaskGraphCanvas: View {
                            with: .color(statusColor(node.status)))
                 let title = Text(node.title).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary)
                 layer.draw(layer.resolve(title), in: CGRect(x: rect.minX + 22, y: rect.minY + 6, width: rect.width - 30, height: 30))
-                let sub = Text("\(node.id) · \(statusWord(node.status))").font(.system(size: 10)).foregroundStyle(.secondary)
+                let sub = Text(([node.id, statusWord(node.status)] + (node.holder.map { [$0] } ?? [])).joined(separator: " · ")).font(.system(size: 10)).foregroundStyle(.secondary)
                 layer.draw(layer.resolve(sub), in: CGRect(x: rect.minX + 10, y: rect.maxY - 18, width: rect.width - 20, height: 14))
                 if struck { strike(CGRect(x: rect.minX + 22, y: rect.minY, width: rect.width - 30, height: 0), y: rect.minY + 14, px: px, in: &layer) }
             }

@@ -118,6 +118,12 @@ final class TaskGraphRenderTests: XCTestCase {
             r.titles = graph.beads.mapValues(\.title)
             return r
         }
+        // What the watcher would have read: one task claimed, one done, one still waiting.
+        let liveStatus = [
+            "fd-20": BeadSnapshot(id: "fd-20", title: "Store", status: "closed", assignee: "BlueFalcon"),
+            "fd-21": BeadSnapshot(id: "fd-21", title: "Apply", status: "in_progress", assignee: "GreenOtter"),
+            "fd-22": BeadSnapshot(id: "fd-22", title: "Migrate", status: "open"),
+        ]
         let size = NSSize(width: 1200, height: 780)
         for (appearance, suffix) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
             try PlanningRender.write(IntakeDetailView(service: service, intake: review, review: read(review)), size: size,
@@ -127,7 +133,7 @@ final class TaskGraphRenderTests: XCTestCase {
                                      appearance: appearance)
             try PlanningRender.write(IntakeDetailView(service: service, intake: planSide, review: read(planSide)), size: size,
                                      to: out.appendingPathComponent("review-takeover-plan-\(suffix).png"), appearance: appearance)
-            try PlanningRender.write(IntakeDetailView(service: service, intake: released), size: size,
+            try PlanningRender.write(IntakeDetailView(service: service, intake: released, liveTasks: liveStatus), size: size,
                                      to: out.appendingPathComponent("review-takeover-released-\(suffix).png"), appearance: appearance)
             // A re-read that failed over an earlier one: the bar keeps the read and says so.
             try PlanningRender.write(ReviewBar(service: service, intake: review, review: read(review), loadFailed: true)

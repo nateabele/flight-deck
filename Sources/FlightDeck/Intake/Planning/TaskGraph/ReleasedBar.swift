@@ -3,9 +3,11 @@ import SwiftUI
 
 /// The bar under the task views once a release has run (spec §7.1): the steps it applied, its
 /// error for a partial release, and its delivery warnings in a disclosure; **Run Tasks…** and
-/// **Dismiss**, the intake's way off the list. The release gauge joins it in Task 15.
+/// **Dismiss**, the intake's way off the list; and the gauge of where its tasks stand now.
 struct ReleasedBar: View {
     let record: ReleaseRecord?
+    /// Where the released tasks stand (`TaskSet.statusCounts`); empty hides the gauge.
+    var counts: [TaskSet.Status: Int] = [:]
     /// How the keyboard reaches Dismiss (`DetailLayout.primaryKey`): none for a partial release,
     /// so a stray Return can't put a half-written release out of sight.
     let primaryKey: DetailLayout.PrimaryKey
@@ -41,6 +43,11 @@ struct ReleasedBar: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
                     .accessibilityIdentifier("released-bar-error")
+            }
+            if counts.values.contains(where: { $0 > 0 }) {
+                TaskGauge(counts: counts)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
             }
             HStack(spacing: 8) {
                 if let record {

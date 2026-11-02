@@ -166,6 +166,27 @@ final class TaskSetTests: XCTestCase {
         XCTAssertEqual(tasks.node("new:menu")?.status, .notReleased)
     }
 
+    func testStatusCounts() {
+        let tasks = TaskSet(changeSet: set(chain), graph: graph,
+                            live: ["fd-40": BeadSnapshot(id: "fd-40", title: "Store", status: "closed"),
+                                   "fd-41": BeadSnapshot(id: "fd-41", title: "Apply", status: "in_progress"),
+                                   "fd-12": BeadSnapshot(id: "fd-12", title: "Settings window", status: "closed")],
+                            idMap: ["store": "fd-40", "apply": "fd-41", "menu": "fd-42"])
+        XCTAssertEqual(tasks.statusCounts, [.done: 1, .inProgress: 1, .blocked: 1],
+                       "the three released tasks; fd-12, only named by an edge, is not counted")
+        let partial = TaskSet(changeSet: set(chain), graph: graph, applied: [0])
+        XCTAssertEqual(partial.statusCounts, [.blocked: 1, .notReleased: 2])
+    }
+
+    func testAPartialReleaseAppliedTheCreatesWithAnIdMapEntry() {
+        let amendments = ReviewAmendments(base: set(chain), patch: nil)
+        let partial = TaskSet.review(amendments: amendments, graph: graph, live: [:], idMap: ["store": "fd-40"], partial: true)
+        XCTAssertEqual(partial.node("new:store")?.status, .blocked)
+        XCTAssertEqual(partial.node("new:apply")?.status, .notReleased)
+        let whole = TaskSet.review(amendments: amendments, graph: graph, live: [:], idMap: ["store": "fd-40"])
+        XCTAssertEqual(whole.node("new:apply")?.status, .blocked, "a whole release has no unreleased task")
+    }
+
     // MARK: - Review state
 
     func testDroppedOpsAreGhosts() throws {

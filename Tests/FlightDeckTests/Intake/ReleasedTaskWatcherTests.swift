@@ -1,0 +1,90 @@
+import IntakeKit
+import XCTest
+@testable import FlightDeck
+
+@MainActor
+final class ReleasedTaskWatcherTests: XCTestCase {
+    private final class Reads: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        var snapshot = GraphSnapshot()
+        var count: Int { lock.withLock { n } }
+        func read() -> GraphSnapshot { lock.withLock { n += 1; return snapshot } }
+    }
+
+    private func project() throws -> (URL, URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let beads = dir.appendingPathComponent(".beads")
+        try FileManager.default.createDirectory(at: beads, withIntermediateDirectories: true)
+        let db = beads.appendingPathComponent("beads.db")
+        FileManager.default.createFile(atPath: db.path, contents: Data())
+        return (dir, db)
+    }
+
+    private func bead(_ id: String, _ status: String, _ assignee: String? = nil) -> BeadSnapshot {
+        BeadSnapshot(id: id, title: id, status: status, assignee: assignee)
+    }
+
+    /// Writes the store so its mtime is strictly later than before, whatever the file system's tick.
+    private func touch(_ db: URL) throws {
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(.random(in: 5...50))],
+                                              ofItemAtPath: db.path)
+    }
+
+    func testNoReadWithoutMtimeChange() async throws {
+        let (dir, db) = try project()
+        let reads = Reads()
+        let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: nil, read: { reads.read() })
+        await watcher.drain()
+        XCTAssertEqual(reads.count, 1, "the first beat primes the snapshot")
+        let ticks = 200
+        for _ in 0..<ticks { await watcher.drain() }
+        XCTAssertEqual(reads.count, 1, "\(ticks) idle ticks read nothing")
+        try touch(db)
+        await watcher.drain()
+        XCTAssertEqual(reads.count, 2, "one change, one read")
+        for _ in 0..<ticks { await watcher.drain() }
+        XCTAssertEqual(reads.count, 2, "and the read's own baseline does not retrigger")
+    }
+
+    func testReadFiltersToReleasedIds() async throws {
+        let (dir, _) = try project()
+        let reads = Reads()
+        reads.snapshot = GraphSnapshot(beads: ["a": bead("a", "in_progress", "ana"), "b": bead("b", "open"),
+                                               "other": bead("other", "closed")])
+        let watcher = ReleasedTaskWatcher(project: dir, ids: ["a", "b"], clock: nil, read: { reads.read() })
+        await watcher.drain()
+        XCTAssertEqual(Set(watcher.live.keys), ["a", "b"])
+        XCTAssertEqual(watcher.live["a"]?.assignee, "ana")
+    }
+
+    func testStopHaltsPolling() async throws {
+        let (dir, db) = try project()
+        let reads = Reads()
+        let clock = WatchClock()
+        let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: clock, read: { reads.read() })
+        XCTAssertTrue(clock.isRegistered(watcher))
+        await watcher.drain()
+        watcher.stop()
+        XCTAssertFalse(clock.isRegistered(watcher))
+        try touch(db)
+        await watcher.drain()
+        XCTAssertEqual(reads.count, 1, "a stopped watcher reads nothing more")
+    }
+
+    func testAChangeDuringAReadReadsOnceMore() async throws {
+        let (dir, db) = try project()
+        let reads = Reads()
+        var watcher: ReleasedTaskWatcher!
+        watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: nil, read: { [self] in
+            let n = reads.read()
+            if reads.count == 1 {
+                try? touch(db)
+                await watcher.drain()           // a beat lands while the first read is out
+            }
+            return n
+        })
+        await watcher.drain()
+        XCTAssertEqual(reads.count, 2, "the change that landed mid-read is read once, not dropped or doubled")
+    }
+}

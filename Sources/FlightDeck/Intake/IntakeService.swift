@@ -385,6 +385,8 @@ final class IntakeService: ObservableObject {
     private let headless: HeadlessRunner
     private let processRunner: FlywheelProcessRunner
     private let brPath: String, bvPath: String, amPath: String
+    /// The shared beat the released tasks' watcher registers on.
+    private let watchClock: WatchClock?
     /// nil until first needed: detection spawns a login shell, which must not run on the
     /// main actor, and must not run at all in a session that never triages.
     private var triageSettings: TriageSettings?
@@ -604,6 +606,7 @@ final class IntakeService: ObservableObject {
         self.headless = headless
         self.processRunner = processRunner
         self.brPath = brPath; self.bvPath = bvPath; self.amPath = amPath
+        self.watchClock = clock
         self.triageSettings = triageSettings
         self.availableModelsCache = availableModels
         self.runner = runner
@@ -2992,6 +2995,14 @@ final class IntakeService: ObservableObject {
     /// `<intake>/threads/`, ThreadRunner's alone to write (R5, R8); the app reads it and appends
     /// only to its `commands.jsonl` (`ThreadCommandStore`).
     func threadsDirectory(_ id: UUID) -> URL { ThreadCommandStore(intakeDirectory: store.directory(for: id)).threadsDirectory }
+
+    /// Keeps `ids`' live status for a released intake's Tasks view. The caller starts it and
+    /// stops it when that view leaves the screen.
+    func releasedTaskWatcher(project: String, ids: Set<String>) -> ReleasedTaskWatcher {
+        let reader = graphReader
+        return ReleasedTaskWatcher(project: URL(fileURLWithPath: project, isDirectory: true), ids: ids,
+                                   clock: watchClock, read: { try await reader.read(project: project) })
+    }
 
     private var graphReader: IntakeGraphReader { IntakeGraphReader(runner: processRunner, brPath: brPath) }
 

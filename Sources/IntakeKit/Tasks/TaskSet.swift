@@ -241,6 +241,13 @@ public struct TaskSet: Equatable, Sendable {
 
     // MARK: - Reading
 
+    /// How many tasks are in each status, for the released convergence gauge. Counts the tasks the
+    /// plan writes or touches; one only an edge names (`.existing`) and a dropped ghost are not
+    /// part of what the release converges on.
+    public var statusCounts: [Status: Int] {
+        nodes.filter { $0.origin != .existing && !$0.isDropped }.reduce(into: [:]) { $0[$1.status, default: 0] += 1 }
+    }
+
     public func node(_ id: String) -> Node? { position[id].map { nodes[$0] } }
 
     private func resolve(_ ids: [String]?) -> [Node] {

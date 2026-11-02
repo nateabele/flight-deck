@@ -132,6 +132,9 @@ struct IntakeDetailView: View {
     /// From review on, the tasks the task views draw: the change set over the triage graph, with
     /// drift and drops (`TaskSet.review`). Rebuilt when one of those changes, not per redraw.
     @State private var reviewTasks: TaskSet?
+    /// Once released, the released tasks' live snapshots while the Tasks view is on screen
+    /// (`ReleasedTaskWatcher`); nil until the first read lands. Kept when the view leaves.
+    @State private var liveTasks: [String: BeadSnapshot]?
     /// The Tasks | Plan side the human last chose here, as `IntakeService` keeps it.
     @State private var tasksOrPlanChoice: DetailLayout.TasksOrPlan?
     private let reviewExpanded: Bool
@@ -149,13 +152,15 @@ struct IntakeDetailView: View {
          showsInspector: Binding<Bool> = .constant(false), expandedRounds: Set<Int> = [], requestExpanded: Bool = false,
          selectedSeat: String? = nil,
          heatmap: HeatmapFocus? = nil, opensConvergenceCard: Bool = false,
-         review: ReleaseReview? = nil, reviewExpanded: Bool = false) {
+         review: ReleaseReview? = nil, reviewExpanded: Bool = false,
+         liveTasks: [String: BeadSnapshot]? = nil) {
         _heatmap = State(initialValue: heatmap)
         self.opensConvergenceCard = opensConvergenceCard
         self.service = service
         self.intake = intake
         self.onRunTasks = onRunTasks
         _review = State(initialValue: review)
+        _liveTasks = State(initialValue: liveTasks)
         self.reviewExpanded = reviewExpanded
         _tasksOrPlanChoice = State(initialValue: service.tasksOrPlan(intake.id))
         _showsInspector = showsInspector
@@ -204,7 +209,7 @@ struct IntakeDetailView: View {
             }
             if sections.contains(.releasedBar) {
                 Divider()
-                ReleasedBar(record: intake.release, primaryKey: DetailLayout.primaryKey(for: intake.state),
+                ReleasedBar(record: intake.release, counts: liveTasks == nil ? [:] : reviewTasks?.statusCounts ?? [:], primaryKey: DetailLayout.primaryKey(for: intake.state),
                             onRunTasks: onRunTasks, onDismiss: { [service, id = intake.id] in service.discard(id) })
             }
         }
@@ -379,6 +384,7 @@ struct IntakeDetailView: View {
                     TaskViews(set: reviewTasks, mode: service.taskViewMode(intake.id) ?? TaskViewState.defaultMode(for: intake.state),
                               focus: taskFocus, editing: editActions,
                               onModeChange: { [service, id = intake.id] in service.setTaskViewMode($0, for: id) })
+                        .task(id: releasedWatchKey) { await watchReleasedTasks() }
                 } else {
                     InspectorPlaceholder(title: "No Tasks", message: "This change set writes no tasks.")
                 }
@@ -393,7 +399,29 @@ struct IntakeDetailView: View {
         // Drift is the review's question; once released it is answered, and its marks would
         // only read as trouble that is no longer there.
         let drift = intake.state == .review ? review?.drift ?? [:] : [:]
-        return ReviewTasksKey(id: intake.id, amendments: amendments, drift: drift)
+        return ReviewTasksKey(id: intake.id, amendments: amendments, drift: drift, live: liveTasks,
+                              idMap: intake.release?.idMap ?? [:], partial: intake.state == .partiallyReleased)
+    }
+
+    /// Which released intake's Tasks view is on screen, or nil in any other state. `.task(id:)`
+    /// starts the watch with the view and ends it when the view leaves, so Tasks to Plan stops it.
+    private var releasedWatchKey: ReleasedWatchKey? {
+        guard intake.state == .released || intake.state == .partiallyReleased, let release = intake.release else { return nil }
+        return ReleasedWatchKey(id: intake.id, idMap: release.idMap)
+    }
+
+    /// Reads the released tasks' live status for as long as the Tasks view stays up, then stops.
+    private func watchReleasedTasks() async {
+        guard let key = releasedWatchKey, let tasks = reviewTasks else { return }
+        // The tasks the release wrote, and the existing ones its plan touched.
+        let ids = Set(key.idMap.values).union(tasks.nodes.map(\.id).filter { !$0.hasPrefix("new:") })
+        let watcher = service.releasedTaskWatcher(project: intake.projectPath, ids: ids)
+        // The last read stays up after the watch ends: the bar's gauge still reads true on Plan.
+        defer { watcher.stop() }
+        // Past the empty value it starts with: only a read that landed is news.
+        for await live in watcher.$live.values.dropFirst() {
+            liveTasks = live
+        }
     }
 
     /// The change set over the triage graph — the graph its tasks were written against — with the
@@ -404,7 +432,8 @@ struct IntakeDetailView: View {
             reviewTasks = nil
             return
         }
-        let set = TaskSet.review(amendments: key.amendments, graph: service.triageGraph(intake.id), drift: key.drift)
+        let set = TaskSet.review(amendments: key.amendments, graph: service.triageGraph(intake.id), drift: key.drift,
+                                 live: key.live, idMap: key.idMap, partial: key.partial)
         reviewTasks = service.reviseDiff(intake.id).map { IntakeService.markingRevised(set, by: $0) } ?? set
     }
 
@@ -1689,6 +1718,15 @@ private struct ReviewTasksKey: Equatable {
     let id: UUID
     let amendments: ReviewAmendments
     let drift: [Int: OpDrift]
+    /// Released only: the live snapshots, the release's temp-id map, and whether it stopped partway.
+    let live: [String: BeadSnapshot]?
+    let idMap: [String: String]
+    let partial: Bool
+}
+
+private struct ReleasedWatchKey: Equatable {
+    let id: UUID
+    let idMap: [String: String]
 }
 
 /// The document's `NSScrollView`, found by `DocumentScrollAnchor` from inside it. A class held

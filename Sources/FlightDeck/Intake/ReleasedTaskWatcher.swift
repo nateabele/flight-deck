@@ -1,0 +1,90 @@
+import Foundation
+import IntakeKit
+
+/// Keeps a released intake's tasks live: re-reads the project's task graph when the `br`
+/// store changes and publishes the released tasks' snapshots, so the board, graph and gauge
+/// follow the work as agents claim and close it.
+///
+/// Shaped like `FlywheelWatcher`: `WatchClock`-registered rather than owning a timer, `nil`
+/// clock in tests that drive `drain()` directly, and mtime-gated so an idle store costs a few
+/// `stat`s a beat and no `br` process. The read is the app's `GraphReader` (`br list`/`br graph`),
+/// so a change costs the same two spawns every other graph read does.
+///
+/// The view starts one while a released intake's Tasks view is on screen and stops it when it
+/// leaves (`IntakeDetailView`); nothing polls a released intake nobody is looking at.
+@MainActor
+final class ReleasedTaskWatcher: ObservableObject {
+    /// The files `br` writes a change to, by backend: the SQLite store and its write-ahead log,
+    /// the `dolt` store and its log, and the JSONL export. Their own mtimes move on a write; the
+    /// `.beads` directory's does not when a file is rewritten in place. Lock, shm and
+    /// `dolt-fsqlite-ns-use` files are left out: a plain read of the store touches those, and
+    /// watching them would turn each of this watcher's own reads into the next one's trigger.
+    nonisolated static let storeFiles = ["beads.db", "beads.db-wal", "dolt", "dolt-wal", "issues.jsonl"]
+
+    /// The released tasks' live snapshots, by task id. Empty until the first read lands.
+    @Published private(set) var live: [String: BeadSnapshot] = [:]
+
+    private let watchPaths: [URL]
+    private let ids: Set<String>
+    private let read: () async throws -> GraphSnapshot
+    private weak var clock: WatchClock?
+
+    /// Last mtime seen per watched path. A path with no mtime (this backend doesn't write it) is
+    /// skipped, so a store that never materializes can't thrash a read every beat.
+    private var mtimes: [URL: Date] = [:]
+    private var primed = false
+    private var stopped = false
+    /// A read is running; a change that lands meanwhile sets `dirty` so exactly one more follows.
+    private var isReading = false
+    private var dirty = false
+
+    init(project: URL, ids: Set<String>, clock: WatchClock?, read: @escaping () async throws -> GraphSnapshot) {
+        self.watchPaths = Self.storeFiles.map { project.appendingPathComponent(".beads").appendingPathComponent($0) }
+        self.ids = ids
+        self.clock = clock
+        self.read = read
+        clock?.add(self) { [weak self] in Task { await self?.drain() } }
+    }
+
+    func stop() {
+        stopped = true
+        clock?.remove(self)
+    }
+
+    /// `URL` caches resource values, so a stored URL would answer with the mtime of its first
+    /// look; the cache is cleared first so each beat really asks the file system.
+    private func currentMtime(of url: URL) -> Date? {
+        var url = url
+        url.removeAllCachedResourceValues()
+        return (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    }
+
+    /// One beat: a `stat` per store file, and a read only for the first beat (to prime `live`)
+    /// or a beat that found a moved mtime.
+    func drain() async {
+        guard !stopped else { return }
+        var changed = !primed
+        for url in watchPaths {
+            guard let mtime = currentMtime(of: url) else { continue }
+            if mtimes[url] != mtime { changed = true }
+        }
+        guard changed else { return }
+        if isReading {
+            dirty = true
+            return
+        }
+        isReading = true
+        defer { isReading = false }
+        repeat {
+            dirty = false
+            primed = true
+            // The baseline is taken BEFORE the read, as `FlywheelWatcher.repollNow` does: a write
+            // landing during the read then leaves a newer mtime than the cache, so the next beat
+            // reads again rather than folding it into "already seen".
+            for url in watchPaths { if let mtime = currentMtime(of: url) { mtimes[url] = mtime } }
+            guard let snapshot = try? await read(), !stopped else { continue }
+            let next = snapshot.beads.filter { ids.contains($0.key) }
+            if next != live { live = next }
+        } while dirty && !stopped
+    }
+}

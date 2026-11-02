@@ -26,10 +26,27 @@ extension TaskSet {
 extension TaskSet {
     /// The review's tasks with the human's edits applied: the amended change set under its stable
     /// indices, dropped ops as ghosts, and the fields edited in review marked.
-    public static func review(amendments: ReviewAmendments, graph: GraphSnapshot?, drift: [Int: OpDrift] = [:]) -> TaskSet {
+    ///
+    /// Once released, `live` (task id to its live snapshot) and `idMap` (temp id to task id) switch
+    /// status to what the graph says. `partial` marks a release that stopped partway: the release
+    /// applies every create first and in order, and records an `idMap` entry for each one it
+    /// wrote, so a create with no entry never landed and reads as not released.
+    public static func review(amendments: ReviewAmendments, graph: GraphSnapshot?, drift: [Int: OpDrift] = [:],
+                              live: [String: BeadSnapshot]? = nil, idMap: [String: String] = [:],
+                              partial: Bool = false) -> TaskSet {
         let amended = amendments.amended, stable = amendments.stableIndices
+        let applied: Set<Int>? = partial
+            ? Set(zip(stable, amended.ops).filter { index, op in
+                switch op {
+                case .createBead(let b): idMap[b.tempId] != nil
+                case .followUp(let tempId, _, _, _, _): idMap[tempId] != nil
+                default: false
+                }
+            }.map(\.0))
+            : nil
         return TaskSet(changeSet: amended, graph: graph, drift: drift, dropped: amendments.dropped,
                        heldOps: Set(zip(stable, amended.ops).filter { waitsForRelease($1) }.map(\.0)),
-                       reviewEdited: amendments.editedFields, stableIndices: stable)
+                       reviewEdited: amendments.editedFields, live: live, idMap: idMap, applied: applied,
+                       stableIndices: stable)
     }
 }
