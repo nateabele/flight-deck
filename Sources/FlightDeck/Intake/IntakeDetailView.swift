@@ -404,7 +404,10 @@ struct IntakeDetailView: View {
     private func loadReview() async {
         guard intake.state == .review else { return }
         if review != nil { guard (try? await Task.sleep(for: Self.reviewDebounce)) != nil else { return } }
-        if let latest = await service.reviewModel(intake.id) {
+        let latest = await service.reviewModel(intake.id)
+        // A newer edit cancelled this read; its answer is for a plan that is gone.
+        guard !Task.isCancelled else { return }
+        if let latest {
             review = latest
             reviewFailed = false
         } else {

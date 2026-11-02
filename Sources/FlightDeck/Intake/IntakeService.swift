@@ -2269,7 +2269,8 @@ final class IntakeService: ObservableObject {
         amending(id) { $0.restore(op) }
     }
 
-    /// Nil when the edit landed (or review is not open); otherwise why it was refused.
+    /// Nil both when the edit landed and when review is not open (nothing happens then); a caller
+    /// that must tell them apart checks `intake(id)?.state == .review`. Otherwise why it was refused.
     @discardableResult
     func setField(_ id: UUID, op: Int, _ field: TaskSet.Field, _ value: String?) -> ReviewEditError? {
         guard case .failure(let error)? = amending(id, { (am: inout ReviewAmendments) throws(ReviewEditError) in
@@ -2283,7 +2284,7 @@ final class IntakeService: ObservableObject {
     }
 
     /// `from` depends on `to` for `.blocks`. Checked against the triage graph, the one the plan
-    /// was validated against. Nil when it landed (or review is not open).
+    /// was validated against. Nil both when it landed and when review is not open, as `setField`.
     @discardableResult
     func addEdge(_ id: UUID, from: BeadRef, to: BeadRef, kind: EdgeKind) -> ReviewEditError? {
         guard intake(id)?.state == .review else { return nil }

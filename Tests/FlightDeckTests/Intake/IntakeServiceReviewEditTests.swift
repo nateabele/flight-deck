@@ -38,18 +38,18 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         ReplyRunner(["br list": list, "br graph": (#"{"components":[{"edges":[["b2","b1"]]}]}"#, 0),
                      "br create": (#"{"id":"b9"}"#, 0), "br sync": ("", 0), "br dep": ("", 0)])
     }
-    private func service(_ br: ReplyRunner) -> IntakeService {
+    private func service(_ br: ReplyRunner, hasSession: @escaping (String, String) -> Bool = { _, _ in false }) -> IntakeService {
         IntakeService(store: IntakeStore(root: root), headless: NoHeadless(), processRunner: br,
                       triageSettings: TriageSettings(agent: .codex, model: "m1", effort: "high"),
-                      inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
+                      inject: { _, _, _, _ in true }, hasSession: hasSession)
     }
 
     /// 0 create n1, 1 create n2, 2 n2 depends on n1, 3 create n3.
-    private func reviewIntake(state: IntakeState = .review) throws -> UUID {
+    private func reviewIntake(state: IntakeState = .review, ops: [ChangeOp]? = nil) throws -> UUID {
         var i = Intake(projectPath: "/p", intent: "Do things")
         i.state = state
         i.recommended = .fullPlan
-        i.changeSet = ChangeSet(graphObservedAt: Date(timeIntervalSince1970: 1_800_000_000), ops: [
+        i.changeSet = ChangeSet(graphObservedAt: Date(timeIntervalSince1970: 1_800_000_000), ops: ops ?? [
             .createBead(NewBead(tempId: "n1", title: "First", description: "d")),
             .createBead(NewBead(tempId: "n2", title: "Second", description: "d")),
             .addEdge(from: .new("n2"), to: .new("n1"), kind: .blocks),
@@ -182,5 +182,41 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         svc.dropTask(id, op: 0)
         let review = await svc.reviewModel(id)
         XCTAssertEqual(review?.drift.keys.sorted(), [1, 3], "the dropped ops are gone; the rest keep their indices")
+    }
+
+    /// Dropping a create before an in-progress edit moves the edit's amended index off its stable
+    /// one; confirmed drift, the rating and the live precondition must follow the stable index.
+    func testReleaseKeysDriftConfirmAndRatingByStableIndexAfterADrop() async throws {
+        let br = runner()
+        var injected: [String] = []
+        let id = try reviewIntake(ops: [
+            .createBead(NewBead(tempId: "n1", title: "First", description: "d")),
+            .editBead(id: "b1", set: FieldSet(title: "Edited"), pre: Precondition(status: "open", assignee: nil), delivery: nil),
+        ])
+        let svc = IntakeService(store: IntakeStore(root: root), headless: NoHeadless(), processRunner: br,
+                                triageSettings: TriageSettings(agent: .codex, model: "m1", effort: "high"),
+                                inject: { _, agent, _, _ in injected.append(agent); return true }, hasSession: { _, _ in true })
+        // BlueFalcon claims b1 after triage.
+        br.replies["br list"] = (#"{"issues":[{"id":"b1","title":"T b1","status":"in_progress","assignee":"BlueFalcon"},{"id":"b2","title":"T b2","status":"open"}]}"#, 0)
+        br.replies["br show"] = (#"[{"id":"b1","status":"in_progress","assignee":"BlueFalcon"}]"#, 0)
+        br.replies["br update"] = ("", 0)
+        br.replies["am macros"] = (#"{"agent":{"name":"FDName"},"inbox":[]}"#, 0)
+        br.replies["am mail"] = ("", 0)
+        br.replies["am file_reservations"] = ("", 0)
+        svc.dropTask(id, op: 0)
+        let review = await svc.reviewModel(id)
+        guard case .drifted? = review?.drift[1] else { return XCTFail("\(String(describing: review?.drift))") }
+        XCTAssertNil(review?.drift[0])
+        XCTAssertEqual(review?.livePre[1], Precondition(status: "in_progress", assignee: "BlueFalcon"))
+        XCTAssertEqual(review?.canRelease, false)
+        svc.confirmDrift(id, op: 1)
+        svc.setRating(id, op: 1, .invalidating)
+        await svc.release(id)
+        XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).release?.error ?? intake(svc, id).failure ?? "")
+        // The write's precondition is the live one: BeadWriter's own recheck would refuse the stale `open`.
+        XCTAssertTrue(br.calls.contains { $0.prefix(3) == ["br", "update", "b1"] && $0.contains("Edited") }, "\(br.calls)")
+        XCTAssertFalse(br.calls.contains { $0.prefix(2) == ["br", "create"] })
+        // The override, not the default scope change, drove the delivery.
+        XCTAssertTrue(br.calls.contains { $0.prefix(3) == ["am", "mail", "send"] && $0.contains { $0.contains("(invalidating)") } }, "\(br.calls)")
     }
 }
