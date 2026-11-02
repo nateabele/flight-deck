@@ -14,15 +14,18 @@ struct RoundAgent: Equatable {
 enum RoundsSection: String, CaseIterable {
     case draft, synthesis, refine, encode, polish
 
-    static func of(_ stage: Stage) -> RoundsSection {
+    /// `config` decides where the send-back rounds sit: without a polisher (Sketch) there is no
+    /// Polish row, so Your review and Revise belong to the encoder's row. Nil config keeps them in Polish.
+    static func of(_ stage: Stage, config: RoundConfig? = nil) -> RoundsSection {
         switch stage {
         case .draft: .draft
         case .synthesis: .synthesis
         case .refine: .refine
         case .encode: .encode
+        case .polish, .freshEyes, .dedup: .polish
         // Revise is seated by the polisher (the encoder without one); the review checkpoint
         // runs no agent, so it opens the section of the round it hands to.
-        case .polish, .freshEyes, .dedup, .yourReview, .revise: .polish
+        case .yourReview, .revise: config.map { $0.polisher == nil } == true ? .encode : .polish
         }
     }
 

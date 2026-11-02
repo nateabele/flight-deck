@@ -72,6 +72,24 @@ final class RoundTimelineTests: XCTestCase {
         XCTAssertEqual(RoundTimeline.rows(config: cfg, tape: nil).map(\.section), [.draft, .refine, .encode])
     }
 
+    /// Send Back in Sketch (no polisher): Your review and Revise chips sit in the Encode row.
+    func testSketchSendBackChipsStayInTheEncodeRow() {
+        var cfg = config()
+        cfg.synthesizer = nil
+        cfg.polisher = nil
+        var tape = Tape(checkpoints: [ran(1, .draft, 0), ran(2, .refine, 1), ran(3, .encode, 0), ran(4, .yourReview, 1)])
+        tape.revisions = [Revision(number: 1, note: "split", chosen: ["new:a"], locked: [], droppedSignatures: [])]
+        tape.roundInProgress = PlannedRound(stage: .revise, round: 1, major: true)
+        let rows = RoundTimeline.rows(config: cfg, tape: tape)
+        XCTAssertEqual(rows.map(\.section), [.draft, .refine, .encode])
+        XCTAssertEqual(names(rows.last!), ["Encode", "Your review", "Revise"])
+        XCTAssertEqual(rows.last!.chips.last?.progress, .live)
+        XCTAssertEqual(RoundTimeline.defaultSection(rows), .encode)
+        XCTAssertEqual(RoundTimeline.Selection.round(RoundKey(stage: .revise, round: 1), config: cfg).section, .encode)
+        let withPolisher = RoundTimeline.rows(config: config(), tape: tape).first { $0.section == .polish }
+        XCTAssertEqual(withPolisher.map(names)?.suffix(2), ["Your review", "Revise"], "with a polisher they stay in Polish")
+    }
+
     // MARK: - Done and live
 
     private func ran(_ id: Int, _ stage: Stage, _ round: Int, slots: [SlotOutcome] = []) -> Checkpoint {
