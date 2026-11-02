@@ -1,0 +1,315 @@
+import XCTest
+import FleetKit
+import IntakeKit
+@testable import FlightDeck
+
+private final class NoHeadless: HeadlessRunner, @unchecked Sendable {
+    func run(_ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
+             cwd: URL) async throws -> (stdout: Data, stderr: String, exitCode: Int32) { (Data(), "", 1) }
+}
+
+/// A `br` that answers by verb (`"br create"`), records every call, and can be told the graph moved.
+private final class ReplyRunner: FlywheelProcessRunner, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _calls: [[String]] = []
+    private var _replies: [String: (String, Int32)]
+    init(_ replies: [String: (String, Int32)]) { _replies = replies }
+    var calls: [[String]] { lock.withLock { _calls } }
+    func set(_ key: String, _ reply: (String, Int32)) { lock.withLock { _replies[key] = reply } }
+    func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
+        lock.withLock { _calls.append([exe] + args) }
+        return lock.withLock { _replies[([exe] + args.prefix(1)).joined(separator: " ")] } ?? ("", 127)
+    }
+}
+
+/// Records the runner start instead of spawning `fd-abduco`; a send-back asks for one.
+@MainActor
+private final class FakeRunnerController: IntakeRunnerControlling {
+    var running: Set<UUID> = []
+    var socketDirectory: URL = FileManager.default.temporaryDirectory
+    func ensureRunning(_ id: UUID) -> Result<Void, RunnerStartError> { .success(()) }
+    func isRunning(_ id: UUID, tape: Tape?) -> Bool { running.contains(id) }
+    func reap(_ id: UUID) {}
+    func socketPath(for id: UUID) -> String {
+        socketDirectory.appendingPathComponent("intake-\(id.uuidString.lowercased()).sock").path
+    }
+}
+
+/// The phone's Review and Release ops as the Mac applies them: the read is the Mac's own review
+/// model projected (stable op indices, drift, the gate and its words), and each command is one
+/// `IntakeService` call, refused with a named code and idempotent per token.
+@MainActor
+final class IntakePhoneReviewTests: XCTestCase {
+    private var root: URL!
+    override func setUp() {
+        super.setUp()
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("IntakePhoneReviewTests-\(UUID())", isDirectory: true)
+    }
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: root)
+        super.tearDown()
+    }
+
+    private static func list(_ b1: String = "open", gone: Bool = false) -> String {
+        let b2 = #"{"id":"b2","title":"T b2","status":"open"}"#
+        let first = gone ? "" : #"{"id":"b1","title":"T b1","status":"\#(b1)"},"#
+        return #"{"issues":[\#(first)\#(b2)]}"#
+    }
+    private func runner(b1: String = "open", gone: Bool = false) -> ReplyRunner {
+        ReplyRunner(["br list": (Self.list(b1, gone: gone), 0), "br graph": (#"{"components":[{"edges":[["b2","b1"]]}]}"#, 0),
+                     "br create": (#"{"id":"b9"}"#, 0), "br sync": ("", 0), "br dep": ("", 0), "br update": ("", 0)])
+    }
+    /// Built AFTER the intakes it is to know: a service loads what is on disk when it is made.
+    private func service(_ br: ReplyRunner) -> IntakeService {
+        let controller = FakeRunnerController()
+        controller.socketDirectory = root
+        return IntakeService(store: IntakeStore(root: root), headless: NoHeadless(), processRunner: br,
+                             triageSettings: TriageSettings(agent: .codex, model: "m1", effort: "high"),
+                             runner: controller, inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
+    }
+
+    /// 0 create n1, 1 create n2, 2 n2 depends on n1, 3 edit b1, 4 create n3, 5 n3 waits on nothing new.
+    private func reviewIntake(state: IntakeState = .review, preset: Preset = .bead) throws -> UUID {
+        var i = Intake(projectPath: "/p", intent: "Do things")
+        i.state = state
+        i.recommended = preset
+        i.chosenPreset = preset
+        if preset != .bead { i.roundConfig = PresetExpansion.config(for: preset, available: .defaults) }
+        i.changeSet = ChangeSet(graphObservedAt: Date(timeIntervalSince1970: 1_800_000_000), ops: [
+            .createBead(NewBead(tempId: "n1", title: "First", description: "d")),
+            .createBead(NewBead(tempId: "n2", title: "Second", description: "d")),
+            .addEdge(from: .new("n2"), to: .new("n1"), kind: .blocks),
+            .editBead(id: "b1", set: FieldSet(title: "Edited b1"), pre: Precondition(status: "open", assignee: nil), delivery: nil),
+            .createBead(NewBead(tempId: "n3", title: "Third", description: "d")),
+        ])
+        let intakes = IntakeStore(root: root)
+        try intakes.save(i)
+        let triage = intakes.directory(for: i.id).appendingPathComponent("triage", isDirectory: true)
+        try FileManager.default.createDirectory(at: triage, withIntermediateDirectories: true)
+        let graph = GraphSnapshot(beads: ["b1": BeadSnapshot(id: "b1", title: "T b1", status: "open"),
+                                          "b2": BeadSnapshot(id: "b2", title: "T b2", status: "open")])
+        try IntakeJSON.encoder.encode(graph).write(to: triage.appendingPathComponent("graph.json"))
+        return i.id
+    }
+
+    private func read(_ svc: IntakeService, _ id: UUID, file: StaticString = #filePath, line: UInt = #line) async throws -> WireReleaseReview {
+        switch await svc.phoneReview(id) {
+        case .success(let review): return review
+        case .failure(let refusal): XCTFail("refused: \(refusal.code)", file: file, line: line); throw refusal
+        }
+    }
+
+    // MARK: - read
+
+    func testTheReadCarriesTheMacsWordsGateAndRowsUnderStableIndices() async throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        let review = try await read(svc, id)
+
+        XCTAssertEqual(review.state, "review")
+        XCTAssertEqual(review.summary, "3 new tasks · 1 edit · 1 dependency")
+        XCTAssertEqual(review.releaseButton, "Release 3 New Tasks")
+        XCTAssertTrue(review.canRelease)
+        XCTAssertNil(review.releaseHelp)
+        XCTAssertEqual(review.confirmation, "Writes 3 new tasks · 1 edit · 1 dependency.")
+        XCTAssertFalse(review.canSendBack, "a single task has no rounds to go back to")
+        XCTAssertNil(review.droppedLine)
+        XCTAssertEqual(Set(review.tasks.map(\.op)), [0, 1, 3, 4], "edges are no rows")
+        let first = try XCTUnwrap(review.tasks.first { $0.op == 0 })
+        XCTAssertEqual(first.id, "new:n1")
+        XCTAssertEqual(first.neededBy, ["Second"])
+        XCTAssertEqual(first.alsoDrops, 1, "dropping the task takes the dependency naming it")
+        XCTAssertEqual(try XCTUnwrap(review.tasks.first { $0.op == 1 }).dependsOn, ["First"])
+        let edit = try XCTUnwrap(review.tasks.first { $0.op == 3 })
+        XCTAssertEqual(edit.origin, "edit")
+        XCTAssertEqual(edit.title, "T b1", "the task's own title; the edit is Mac-side")
+        XCTAssertNil(edit.drift)
+    }
+
+    func testDriftDecidesTheGateAndConfirmingOpensIt() async throws {
+        let id = try reviewIntake()
+        let br = runner(b1: "in_progress")
+        let svc = service(br)
+        var review = try await read(svc, id)
+        let edit = try XCTUnwrap(review.tasks.first { $0.op == 3 })
+        XCTAssertEqual(edit.drift?.kind, "drifted")
+        XCTAssertEqual(edit.drift?.confirmed, false)
+        XCTAssertFalse(review.canRelease)
+        XCTAssertEqual(review.releaseHelp, "Release is blocked: 1 task changed since triage. Confirm or drop it first.")
+
+        XCTAssertNil(svc.phoneReviewOp(id, token: UUID(), op: 3, action: "confirm"))
+        review = try await read(svc, id)
+        XCTAssertEqual(review.tasks.first { $0.op == 3 }?.drift?.confirmed, true)
+        XCTAssertTrue(review.canRelease)
+    }
+
+    func testATaskThatVanishedIsImpossibleAndDoesNotBlock() async throws {
+        let id = try reviewIntake()
+        let svc = service(runner(gone: true))
+        let review = try await read(svc, id)
+        XCTAssertEqual(review.tasks.first { $0.op == 3 }?.drift?.kind, "impossible")
+        XCTAssertTrue(review.canRelease, "release skips what cannot be written")
+        XCTAssertEqual(review.summary, "3 new tasks · 1 dependency", "the impossible edit is not counted")
+    }
+
+    func testADroppedRowStaysUnderItsIndexWithTheOpThatUndoesIt() async throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        XCTAssertNil(svc.phoneReviewOp(id, token: UUID(), op: 0, action: "drop"))
+        let review = try await read(svc, id)
+        let dropped = try XCTUnwrap(review.tasks.first { $0.op == 0 })
+        XCTAssertTrue(dropped.isDropped)
+        XCTAssertEqual(dropped.undoOp, 0)
+        XCTAssertEqual(review.droppedLine, "2 dropped")
+        XCTAssertEqual(review.summary, "2 new tasks · 1 edit")
+        // The row after it keeps its index; nothing renumbered.
+        XCTAssertEqual(review.tasks.first { $0.op == 1 }?.title, "Second")
+
+        XCTAssertNil(svc.phoneReviewOp(id, token: UUID(), op: 0, action: "restore"))
+        let restored = try await read(svc, id)
+        XCTAssertEqual(restored.tasks.first { $0.op == 0 }?.isDropped, false)
+        XCTAssertNil(restored.droppedLine)
+    }
+
+    func testTheReviewTagMovesWithAnEditMadeAnywhere() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        let before = svc.phoneReviewTag(svc.intake(id)!)
+        XCTAssertNotNil(before)
+        svc.dropTask(id, op: 4)
+        let after = svc.phoneReviewTag(svc.intake(id)!)
+        XCTAssertNotEqual(before, after)
+        XCTAssertEqual(after, svc.phoneReviewTag(svc.intake(id)!), "stable while nothing changes")
+        svc.restore(id, op: 4)
+        XCTAssertEqual(svc.phoneReviewTag(svc.intake(id)!), before)
+    }
+
+    func testOutsideReviewTheReadRefusesAndAReleasedIntakeReadsItsResult() async throws {
+        let id = try reviewIntake(state: .shaping)
+        let done = try reviewIntake(state: .review)
+        let svc = service(runner())
+        guard case .failure(let refusal) = await svc.phoneReview(id) else { return XCTFail("a shaping intake has no review") }
+        XCTAssertEqual(refusal.code, "intake_moved_on")
+        guard case .failure(let unknown) = await svc.phoneReview(UUID()) else { return XCTFail() }
+        XCTAssertEqual(unknown.code, "unknown_intake")
+
+        await svc.release(done)
+        let released = try await read(svc, done)
+        XCTAssertEqual(released.state, "released")
+        XCTAssertEqual(released.result?.taskCount, 3)
+        XCTAssertTrue(released.tasks.isEmpty)
+        XCTAssertFalse(released.canRelease)
+    }
+
+    // MARK: - ops
+
+    func testReviewOpRefusesOutOfRangeUnknownActionAndMovedOn() throws {
+        let id = try reviewIntake()
+        let shaping = try reviewIntake(state: .shaping)
+        let svc = service(runner())
+        XCTAssertEqual(svc.phoneReviewOp(id, token: UUID(), op: 99, action: "drop"), "unknown_op")
+        XCTAssertEqual(svc.phoneReviewOp(id, token: UUID(), op: -1, action: "drop"), "unknown_op")
+        XCTAssertEqual(svc.phoneReviewOp(id, token: UUID(), op: 0, action: "explode"), "unknown_action")
+        XCTAssertEqual(svc.phoneReviewOp(UUID(), token: UUID(), op: 0, action: "drop"), "unknown_intake")
+        XCTAssertTrue(svc.intake(id)!.droppedOps.isEmpty, "a refusal changes nothing")
+
+        XCTAssertEqual(svc.phoneReviewOp(shaping, token: UUID(), op: 0, action: "drop"), "intake_moved_on")
+    }
+
+    func testAReplayedTokenIsAckedWithoutApplyingTwice() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        let token = UUID()
+        XCTAssertNil(svc.phoneReviewOp(id, token: token, op: 0, action: "drop"))
+        XCTAssertNil(svc.phoneReviewOp(id, token: UUID(), op: 0, action: "restore"))
+        // The lost-ack retry of the first press arrives after the Undo: it must not drop again.
+        XCTAssertNil(svc.phoneReviewOp(id, token: token, op: 0, action: "drop"))
+        XCTAssertTrue(svc.intake(id)!.droppedOps.isEmpty)
+    }
+
+    // MARK: - release
+
+    func testReleaseIsBlockedWhileDriftIsUndecidedAndStartsOnceItIsNot() async throws {
+        let id = try reviewIntake()
+        let br = runner(b1: "in_progress")
+        let svc = service(br)
+        let blocked = await svc.phoneRelease(id, token: UUID())
+        XCTAssertEqual(blocked, "release_blocked")
+        XCTAssertEqual(svc.intake(id)?.state, .review)
+        XCTAssertFalse(br.calls.contains { $0.prefix(2) == ["br", "create"] }, "nothing written")
+
+        XCTAssertNil(svc.phoneReviewOp(id, token: UUID(), op: 3, action: "drop"))
+        let token = UUID()
+        let started = await svc.phoneRelease(id, token: token)
+        XCTAssertNil(started)
+        XCTAssertNotEqual(svc.intake(id)?.state, .review, "acked once the release has started")
+        // The ack did not wait for the release; it finishes on its own.
+        for _ in 0..<400 where svc.intake(id)?.state == .releasing { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(svc.intake(id)?.state, .released)
+        XCTAssertEqual(br.calls.filter { $0.prefix(2) == ["br", "create"] }.count, 3)
+
+        // The retry of a press whose ack was lost is acked, not refused as moved on.
+        let again = await svc.phoneRelease(id, token: token)
+        XCTAssertNil(again)
+        let late = await svc.phoneRelease(id, token: UUID())
+        XCTAssertEqual(late, "intake_moved_on")
+    }
+
+    func testReleaseWithNothingLeftToWriteIsBlocked() async throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        for op in [0, 1, 3, 4] { XCTAssertNil(svc.phoneReviewOp(id, token: UUID(), op: op, action: "drop")) }
+        let review = try await read(svc, id)
+        XCTAssertFalse(review.canRelease)
+        XCTAssertEqual(review.releaseHelp, "Release is blocked: there is nothing left to write.")
+        let blocked = await svc.phoneRelease(id, token: UUID())
+        XCTAssertEqual(blocked, "release_blocked")
+    }
+
+    func testReleaseWhenTheGraphCannotBeReadIsBlockedNotStarted() async throws {
+        let id = try reviewIntake()
+        let br = runner()
+        br.set("br list", ("", 1))
+        let svc = service(br)
+        let blocked = await svc.phoneRelease(id, token: UUID())
+        XCTAssertEqual(blocked, "release_blocked")
+        XCTAssertEqual(svc.intake(id)?.state, .review)
+        guard case .failure(let refusal) = await svc.phoneReview(id) else { return XCTFail("no review without the drift check") }
+        XCTAssertEqual(refusal.code, "review_unavailable")
+    }
+
+    // MARK: - send back
+
+    func testSendBackRefusalsComeAsTheMacsOwnSentence() throws {
+        let id = try reviewIntake(preset: .fullPlan)
+        let single = try reviewIntake()
+        let shaping = try reviewIntake(state: .shaping, preset: .fullPlan)
+        let svc = service(runner())
+        let blank = svc.phoneSendBack(id, token: UUID(), note: "  ", chosen: ["new:n1"])
+        XCTAssertEqual(blank, RoundsRefusal.prefix + "Write a note saying what to change.")
+        let none = svc.phoneSendBack(id, token: UUID(), note: "Split it", chosen: [])
+        XCTAssertEqual(none, RoundsRefusal.prefix + "Select the tasks to send back.")
+        let gone = svc.phoneSendBack(id, token: UUID(), note: "Split it", chosen: ["new:zzz"])
+        XCTAssertEqual(gone, RoundsRefusal.prefix + "“zzz” is no longer in this plan.")
+        svc.dropTask(id, op: 4)
+        let dropped = svc.phoneSendBack(id, token: UUID(), note: "Split it", chosen: ["new:n3"])
+        XCTAssertEqual(dropped, RoundsRefusal.prefix + "“Third” was dropped in review. Restore it first.")
+        XCTAssertEqual(svc.intake(id)?.state, .review, "nothing was sent")
+
+        XCTAssertEqual(svc.phoneSendBack(single, token: UUID(), note: "x", chosen: ["new:n1"]),
+                       RoundsRefusal.prefix + "A single task has no planning rounds to send it back to.")
+        XCTAssertEqual(svc.phoneSendBack(UUID(), token: UUID(), note: "x", chosen: []), "unknown_intake")
+        XCTAssertEqual(svc.phoneSendBack(shaping, token: UUID(), note: "x", chosen: ["new:n1"]), "intake_moved_on")
+    }
+
+    func testSendBackQueuesTheRevisionAndReplaysByToken() throws {
+        let id = try reviewIntake(preset: .fullPlan)
+        let svc = service(runner())
+        let token = UUID()
+        let sent = svc.phoneSendBack(id, token: token, note: "Split the first task", chosen: ["new:n1"])
+        XCTAssertNil(sent, "\(String(describing: sent))")
+        XCTAssertEqual(svc.intake(id)?.state, .shaping)
+        // The lost-ack retry finds the intake already back in shaping: acked, not moved on.
+        XCTAssertNil(svc.phoneSendBack(id, token: token, note: "Split the first task", chosen: ["new:n1"]))
+    }
+}

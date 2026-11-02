@@ -1,0 +1,175 @@
+import Foundation
+import FleetKit
+import IntakeKit
+
+/// The phone's Review and Release ops (`intake.review`, `intake.reviewOp`, `intake.release`,
+/// `intake.sendBack`), as `FleetService` dispatches them. Each is a thin call into the same
+/// `IntakeService` methods the Mac's review bar presses, and the read is assembled from the
+/// models the bar reads (`ReviewBarModel`, `TaskSet.review`, `ReleaseSummary`) — so the phone
+/// and the Mac count, gate and word the same moment the same way, and the phone derives nothing.
+///
+/// `String?` like the sibling phone ops: nil is accepted, otherwise the `err` code, logged as
+/// `check=<code> intake=<id>`. Token-idempotent through the same memory (`alreadyAccepted` /
+/// `accept` / `refuse`). A sentence the Mac itself refuses with (`sendBack`) goes out as
+/// `refused: <sentence>` (`RoundsRefusal`), which the phone shows as it came.
+struct PhoneReviewRefusal: Error { let code: String }
+
+extension IntakeService {
+    // MARK: - read
+
+    /// The review as the phone draws it. In `.review` the whole thing; once release has started
+    /// or finished only the counts and `result`; otherwise `intake_moved_on` (or `unknown_intake`).
+    /// `review_unavailable` when the task graph could not be read for drift: the phone must not
+    /// show a Release button over a check that did not run.
+    func phoneReview(_ id: UUID) async -> Result<WireReleaseReview, PhoneReviewRefusal> {
+        guard let first = intake(id) else { return .failure(PhoneReviewRefusal(code: refuse("unknown_intake", id))) }
+        switch first.state {
+        case .releasing, .released, .partiallyReleased:
+            return .success(releasedReview(first))
+        case .review:
+            break
+        default:
+            return .failure(PhoneReviewRefusal(code: refuse("intake_moved_on", id)))
+        }
+        guard let review = await reviewModel(id), let am = amendments(id) else {
+            return .failure(PhoneReviewRefusal(code: refuse("review_unavailable", id)))
+        }
+        // Re-read: an edit, a release or a send-back may have landed while the graph was read.
+        guard let i = intake(id), i.state == .review else {
+            return .failure(PhoneReviewRefusal(code: refuse("intake_moved_on", id)))
+        }
+        let model = reviewBar(i, review)
+        let set = TaskSet.review(amendments: am, graph: triageGraph(id), drift: review.drift)
+        let tasks = reviseDiff(id).map { Self.markingRevised(set, by: $0) } ?? set
+        return .success(WireReleaseReview(
+            state: i.state.rawValue, summary: model.countsLine, droppedLine: model.droppedLine,
+            canRelease: model.canRelease, releaseHelp: model.releaseHelp, releaseButton: model.releaseButton,
+            confirmation: "Writes " + releaseSentence(i, review, model: model) + ".",
+            exportRefusal: review.exportRefusal, visualWarnings: review.visualWarnings,
+            canSendBack: Self.canSendBack(i),
+            tasks: tasks.nodes.compactMap { wireTask($0, in: tasks, intake: i, amendments: am) }))
+    }
+
+    /// Release has started or finished: the counts, and what came of it. Nothing to decide.
+    private func releasedReview(_ i: Intake) -> WireReleaseReview {
+        let model = ReviewBarModel(ops: reviewOps(i.id), drift: [:], dropped: i.droppedOps, titles: [:])
+        let result: WireReleaseResult? = switch i.state {
+        case .releasing: WireReleaseResult()
+        default: i.release.map { WireReleaseResult(taskCount: $0.idMap.count, error: $0.error, warnings: $0.warnings) }
+        }
+        return WireReleaseReview(
+            state: i.state.rawValue, summary: model.countsLine, droppedLine: model.droppedLine, canRelease: false,
+            releaseButton: model.releaseButton, confirmation: "", canSendBack: false, result: result)
+    }
+
+    /// The bar's model over the intake's live drops and confirms and the read's drift, titles and
+    /// export — assembled exactly as `ReviewBar.model` does.
+    private func reviewBar(_ i: Intake, _ review: ReleaseReview) -> ReviewBarModel {
+        ReviewBarModel(ops: reviewOps(i.id), drift: review.drift, dropped: i.droppedOps, confirmed: i.confirmedDrift,
+                       titles: review.titles, export: review.export, exportRefusal: review.exportRefusal)
+    }
+
+    /// What release writes and whom it tells, as the bar's details say it (drifted ops counted as
+    /// release will write them — against the live state).
+    private func releaseSentence(_ i: Intake, _ review: ReleaseReview, model: ReviewBarModel) -> String {
+        var ops = model.ops
+        for (n, live) in review.livePre where n < ops.count {
+            var rating = i.ratingOverrides[n]
+            var reason = ""
+            if case .drifted(let why, let suggested)? = review.drift[n] { rating = rating ?? suggested; reason = why }
+            ops[n] = Self.refreshing(ops[n], to: live, rating: rating, reason: reason)
+        }
+        return ReleaseSummary.text(
+            ops, drift: ReviewBarModel.parallel(review.drift, count: ops.count), dropped: i.droppedOps,
+            ratings: i.ratingOverrides,
+            hasSession: { [project = i.projectPath] in self.holderHasSession(project: project, agent: $0) })
+    }
+
+    private static func canSendBack(_ i: Intake) -> Bool { i.chosenPreset != .bead && i.roundConfig != nil }
+
+    /// One row, or nil for a task only an edge names (it is no op of the review's).
+    private func wireTask(_ node: TaskSet.Node, in set: TaskSet, intake i: Intake, amendments am: ReviewAmendments) -> WireReviewTask? {
+        guard let op = node.opIndex else { return nil }
+        let drift: WireTaskDrift? = switch node.drift {
+        case .drifted(let reason, _)?: WireTaskDrift(kind: "drifted", reason: reason, confirmed: i.confirmedDrift.contains(op))
+        case .impossible(let reason)?: WireTaskDrift(kind: "impossible", reason: reason)
+        default: nil
+        }
+        let origin = switch node.origin {
+        case .new: "new"
+        case .followUp: "followUp"
+        case .edit: "edit"
+        case .reopen: "reopen"
+        case .existing: "existing"
+        }
+        // The drop that took a row, which for a follow-up or edge is the task it hung off.
+        let undoOp = node.isDropped ? am.drops.filter { $0.value.removedBase.contains(op) }.keys.min() ?? op : nil
+        return WireReviewTask(
+            op: op, id: node.id, title: node.title, origin: origin, type: node.type, priority: node.priority,
+            labels: node.labels, description: node.description, acceptance: node.acceptance,
+            isDropped: node.isDropped, undoOp: undoOp,
+            alsoDrops: node.isDropped ? 0 : max(0, am.cascade(dropping: op).count - 1), drift: drift,
+            revised: node.tone == .revised, reviewEdited: !node.reviewEdited.isEmpty,
+            waitsForRelease: set.edges.contains { $0.from == node.id && $0.isHeld && !$0.isDropped },
+            dependsOn: set.dependsOn(node.id).map(\.title), neededBy: set.neededBy(node.id).map(\.title))
+    }
+
+    /// Moves with every review edit, so a phone showing the review hears about one made on the Mac
+    /// (`WireIntakeDetail.reviewTag`). Hand-built from the pieces because an `Int`-keyed dictionary
+    /// encodes in no fixed order.
+    func phoneReviewTag(_ i: Intake) -> String? {
+        guard i.state == .review else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let patch = (i.reviewPatch.flatMap { try? encoder.encode($0) }).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let drops = i.reviewDrops.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.removedBase)" }
+        return IntakeDetailProjection.hash(Data("\(patch)|\(drops)|\(i.confirmedDrift.sorted())".utf8))
+    }
+
+    // MARK: - commands
+
+    /// `action` is `drop`, `restore` or `confirm`; `op` the op's stable index.
+    func phoneReviewOp(_ id: UUID, token: UUID, op: Int, action: String) -> String? {
+        if alreadyAccepted(token, for: id) { return nil }
+        guard let i = intake(id) else { return refuse("unknown_intake", id) }
+        guard i.state == .review else { return refuse("intake_moved_on", id) }
+        guard reviewOps(id).indices.contains(op) else { return refuse("unknown_op", id) }
+        switch action {
+        case "drop": if dropTask(id, op: op) == nil { return refuse("unknown_op", id) }
+        case "restore": restore(id, op: op)
+        case "confirm": confirmDrift(id, op: op)
+        default: return refuse("unknown_action", id)
+        }
+        accept(token, for: id)
+        return nil
+    }
+
+    /// Starts the release the Mac's Release button starts (`release`), once the whole gate holds
+    /// against a fresh read of the graph — the phone's copy of it may be seconds old. Acked when
+    /// the release has STARTED (`.releasing` is set before `release`'s first suspension), not
+    /// when it ends: the phone follows the state through the detail.
+    func phoneRelease(_ id: UUID, token: UUID) async -> String? {
+        if alreadyAccepted(token, for: id) { return nil }
+        guard let i = intake(id) else { return refuse("unknown_intake", id) }
+        guard i.state == .review else { return refuse("intake_moved_on", id) }
+        guard let review = await reviewModel(id), let latest = intake(id), latest.state == .review else {
+            return refuse(intake(id)?.state == .review ? "release_blocked" : "intake_moved_on", id)
+        }
+        guard reviewBar(latest, review).canRelease else { return refuse("release_blocked", id) }
+        accept(token, for: id)
+        Task { await self.release(id) }
+        // The task above runs to its first suspension before this continues (one main actor, FIFO).
+        await Task.yield()
+        return nil
+    }
+
+    /// `sendBack`'s own refusals are sentences, so they go out as `refused: <sentence>`.
+    func phoneSendBack(_ id: UUID, token: UUID, note: String, chosen: [String]) -> String? {
+        if alreadyAccepted(token, for: id) { return nil }
+        guard let i = intake(id) else { return refuse("unknown_intake", id) }
+        guard i.state == .review else { return refuse("intake_moved_on", id) }
+        if let sentence = sendBack(id, note: note, chosen: chosen) { return refuse(RoundsRefusal.prefix + sentence, id) }
+        accept(token, for: id)
+        return nil
+    }
+}

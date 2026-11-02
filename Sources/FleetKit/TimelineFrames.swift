@@ -223,6 +223,11 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// it answers with data on its `cid` and writes nothing — `intakePlan`'s shape. Sent only
     /// when the detail has `threads == true`.
     case intakeThreadGet(id: UUID, threadID: UUID, since: Int?)
+    /// An intake's Review and Release content (`intake.review`), answered with `WireReleaseReview`:
+    /// the tasks under review, the gate and its reason, and the confirmation sentence, all worked
+    /// out on the Mac. A request, not a `FleetCommand`, because it answers with data on its `cid`
+    /// and writes nothing — `intakePlan`'s shape. Sent only when the detail has `review == true`.
+    case intakeReview(id: UUID)
     /// A byte range of one visual revision's snapshot or listed file (`intake.visual.fetch`), answered
     /// with `WireFileChunk` as `fileRead` is. A request, not a `FleetCommand`: it answers with
     /// bytes on its `cid` and writes nothing. Not a `fileRead` either, which is scoped to a tab
@@ -280,6 +285,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case intakeDetail = "intake.detail"
         case intakePlan = "intake.plan"
         case intakeThreadGet = "intake.thread.get"
+        case intakeReview = "intake.review"
         case intakeVisualFetch = "intake.visual.fetch"
         case hostList = "host.list"
         case hostInfo = "host.info"
@@ -336,6 +342,9 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             try c.encode(id, forKey: .intake)
             try c.encode(threadID, forKey: .threadID)
             try c.encodeIfPresent(since, forKey: .since)
+        case .intakeReview(let id):
+            try c.encode(Op.intakeReview, forKey: .op)
+            try c.encode(id, forKey: .intake)
         case .intakeVisualFetch(let id, let visualID, let revision, let part, let offset, let limit):
             try c.encode(Op.intakeVisualFetch, forKey: .op)
             try c.encode(id, forKey: .intake)
@@ -434,6 +443,8 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             self = .intakeThreadGet(id: try c.decode(UUID.self, forKey: .intake),
                                     threadID: try c.decode(UUID.self, forKey: .threadID),
                                     since: try c.decodeIfPresent(Int.self, forKey: .since))
+        case .intakeReview:
+            self = .intakeReview(id: try c.decode(UUID.self, forKey: .intake))
         case .intakeVisualFetch:
             self = .intakeVisualFetch(id: try c.decode(UUID.self, forKey: .intake),
                                       visualID: try c.decode(String.self, forKey: .visualID),

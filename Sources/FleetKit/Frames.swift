@@ -357,6 +357,22 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// **Sent only to a project whose snapshot has `canCreateIntake == true`** — an older Mac
     /// drops the socket on this unknown op, and there is no intake yet to carry a flag on.
     case intakeCreate(id: UUID, token: UUID, project: UUID, intent: String)
+    /// The phone dropping, restoring or confirming one op of an intake in review
+    /// (`intake.reviewOp`). `op` is the op's STABLE index (`WireReviewTask.op`), not a position
+    /// in the amended list; `action` is `drop`, `restore` (undoes a drop) or `confirm` (drift).
+    /// A drop takes its linked edges and follow-ups with it, as on the Mac. The read is
+    /// `FleetRequest.intakeReview`. **Sent only when the detail has `review == true`** — an older
+    /// Mac drops the socket on this unknown op, as on the two below. `action` decodes unjudged.
+    case intakeReviewOp(id: UUID, token: UUID, op: Int, action: String)
+    /// The phone releasing a reviewed plan as tasks (`intake.release`): the Mac's own
+    /// `IntakeService.release`, after re-checking the whole gate (undecided drift, nothing to
+    /// write, an export that would refuse). Acked once release has STARTED, not when it ends —
+    /// the phone follows `state` through the detail. `release_blocked` when the gate is shut.
+    case intakeRelease(id: UUID, token: UUID)
+    /// The phone sending tasks back to planning with a note (`intake.sendBack`). `chosen` are node
+    /// ids (`WireReviewTask.id`). The Mac's refusal is a sentence ("Write a note saying what to
+    /// change.") and answers as `refused: <sentence>` (`RoundsRefusal`).
+    case intakeSendBack(id: UUID, token: UUID, note: String, chosen: [String])
 
     /// Pause or resume project `project`'s swarm (L3-S §8). Idempotent by state, so no token.
     /// Sent only for a project whose snapshot carries `swarm`, which an older Mac never sends —
@@ -375,6 +391,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case round, digest, answers
         case threadID, anchor, diffID, accept, turn
         case intent
+        case action, chosen
     }
 
     private enum Op: String, Codable {
@@ -406,6 +423,9 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case intakeThreadResolve = "intake.thread.resolve"
         case intakeDiffDecide = "intake.diff.decide"
         case intakeCreate = "intake.create"
+        case intakeReviewOp = "intake.reviewOp"
+        case intakeRelease = "intake.release"
+        case intakeSendBack = "intake.sendBack"
         case swarmPause = "swarm.pause"
         case swarmResume = "swarm.resume"
         case handoffConfirm = "handoff.confirm"
@@ -574,6 +594,22 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(token, forKey: .token)
             try c.encode(project, forKey: .project)
             try c.encode(intent, forKey: .intent)
+        case .intakeReviewOp(let id, let token, let op, let action):
+            try c.encode(Op.intakeReviewOp, forKey: .op)
+            try c.encode(id, forKey: .id)
+            try c.encode(token, forKey: .token)
+            try c.encode(op, forKey: .index)
+            try c.encode(action, forKey: .action)
+        case .intakeRelease(let id, let token):
+            try c.encode(Op.intakeRelease, forKey: .op)
+            try c.encode(id, forKey: .id)
+            try c.encode(token, forKey: .token)
+        case .intakeSendBack(let id, let token, let note, let chosen):
+            try c.encode(Op.intakeSendBack, forKey: .op)
+            try c.encode(id, forKey: .id)
+            try c.encode(token, forKey: .token)
+            try c.encode(note, forKey: .text)
+            try c.encode(chosen, forKey: .chosen)
         case .swarmPause(let project):
             try c.encode(Op.swarmPause, forKey: .op); try c.encode(project, forKey: .project)
         case .swarmResume(let project):
@@ -778,6 +814,25 @@ public enum FleetCommand: Codable, Equatable, Sendable {
                 token: try c.decode(UUID.self, forKey: .token),
                 project: try c.decode(UUID.self, forKey: .project),
                 intent: try c.decode(String.self, forKey: .intent)
+            )
+        case .intakeReviewOp:
+            self = .intakeReviewOp(
+                id: try c.decode(UUID.self, forKey: .id),
+                token: try c.decode(UUID.self, forKey: .token),
+                op: try c.decode(Int.self, forKey: .index),
+                action: try c.decode(String.self, forKey: .action)
+            )
+        case .intakeRelease:
+            self = .intakeRelease(
+                id: try c.decode(UUID.self, forKey: .id),
+                token: try c.decode(UUID.self, forKey: .token)
+            )
+        case .intakeSendBack:
+            self = .intakeSendBack(
+                id: try c.decode(UUID.self, forKey: .id),
+                token: try c.decode(UUID.self, forKey: .token),
+                note: try c.decode(String.self, forKey: .text),
+                chosen: try c.decode([String].self, forKey: .chosen)
             )
         case .swarmPause: self = .swarmPause(project: try c.decode(UUID.self, forKey: .project))
         case .swarmResume: self = .swarmResume(project: try c.decode(UUID.self, forKey: .project))
@@ -995,6 +1050,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     /// The reply to `FleetRequest.intakeThreadGet`. Unsequenced, like `page`: a conversation
     /// fetched on demand is not fleet state.
     case intakeThread(cid: Int, WireThreadPage)
+    /// The reply to `FleetRequest.intakeReview`. Unsequenced, like `page`: a review read on
+    /// demand is not fleet state.
+    case intakeReview(cid: Int, WireReleaseReview)
     /// The reply to `FleetRequest.fileRead`. Unsequenced, like `page`: a file is not fleet state.
     case fileChunk(cid: Int, WireFileChunk)
     /// The reply to `FleetRequest.hostList`. Unsequenced, like `page`: link state is not
@@ -1062,13 +1120,13 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case conversations, hits, session, closed, detail, plan, hosts, info
         case run, stream, data, status, runs, patch, applied, recipes, problems, offset, usage
         case line, machine, machines, orphans, unreadable, checks, choices, switched, budget
-        case file, thread
+        case file, thread, review
     }
 
     /// Undotted, deliberately, and the newer five along with it — see the decoder below.
     private enum Tag: String, Codable {
         case peer, snapshot, caughtUp, ack, err, page, options, endpoints, conversations, hits, session
-        case ask, closed, intakeDetail, intakePlan, intakeThread, hosts, hostInfo
+        case ask, closed, intakeDetail, intakePlan, intakeThread, intakeReview, hosts, hostInfo
         case delegateStarted, delegateNotice, delegateOutput, delegateExit, delegateRuns
         case delegatePatch, delegateApplied, recipes, recipeCheck, hostDisk
         case infraProgress, infraMachine, infraList, infraDoctor, infraDone, infraBudget
@@ -1151,6 +1209,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             try c.encode(Tag.intakeThread, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(page, forKey: .thread)
+        case .intakeReview(let cid, let review):
+            try c.encode(Tag.intakeReview, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(review, forKey: .review)
         case .fileChunk(let cid, let file):
             try c.encode(Tag.fileChunk, forKey: .t)
             try c.encode(cid, forKey: .cid)
@@ -1311,6 +1373,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             case .intakeThread:
                 self = .intakeThread(cid: try c.decode(Int.self, forKey: .cid),
                                      try c.decode(WireThreadPage.self, forKey: .thread))
+            case .intakeReview:
+                self = .intakeReview(cid: try c.decode(Int.self, forKey: .cid),
+                                     try c.decode(WireReleaseReview.self, forKey: .review))
             case .fileChunk:
                 self = .fileChunk(cid: try c.decode(Int.self, forKey: .cid),
                                   try c.decode(WireFileChunk.self, forKey: .file))
@@ -1398,7 +1463,7 @@ public extension ServerFrame {
         case .ack(let cid), .err(let cid, _, _), .page(let cid, _), .newSessionOptions(let cid, _),
              .macEndpoints(let cid, _), .recentlyClosed(let cid, _), .conversations(let cid, _),
              .searchHits(let cid, _), .session(let cid, _), .phoneRequest(let cid, _),
-             .intakeDetail(let cid, _), .intakePlan(let cid, _), .intakeThread(let cid, _), .fileChunk(let cid, _), .hostList(let cid, _),
+             .intakeDetail(let cid, _), .intakePlan(let cid, _), .intakeThread(let cid, _), .intakeReview(let cid, _), .fileChunk(let cid, _), .hostList(let cid, _),
              .hostInfo(let cid, _), .delegateStarted(let cid, _), .delegateNotice(let cid, _),
              .delegateOutput(let cid, _, _, _), .delegateExit(let cid, _), .delegateRuns(let cid, _),
              .delegatePatch(let cid, _), .delegateApplied(let cid, _), .recipes(let cid, _),

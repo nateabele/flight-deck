@@ -116,7 +116,7 @@ enum ControlScope {
             return true
         case .intakeTape, .intakeRetry, .intakeDefaultPlay, .intakeNote, .intakeRemoveNote, .intakeSetNoteKind, .intakeChoose,
              .intakeAnswer, .intakeStart, .intakeRounds, .intakeThreadSend, .intakeThreadAnswer, .intakeThreadResolve, .intakeDiffDecide,
-             .intakeCreate:
+             .intakeCreate, .intakeReviewOp, .intakeRelease, .intakeSendBack:
             // An intake is a project's, not the asking session's: no session id names it. Its
             // ask threads too — a thread's agent is not the tab that asked.
             return false
@@ -141,7 +141,7 @@ enum ControlScope {
     private static func runnerPermits(_ request: FleetRequest, level: ControlScopeLevel) -> Bool {
         switch request {
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
-             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
+             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
              .infra, .accountList, .accountSwitch:
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
             // process that writes `visuals/` and checkpoints) reads those files from disk itself.
@@ -160,7 +160,7 @@ enum ControlScope {
             // Messaging another tab is a cross-tab write, not a read disguised as a request.
             return level == .full || caller == .human
         case .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search,
-             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeVisualFetch:
+             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeVisualFetch:
             return true
         case .fileRead:
             // A read, and of nothing a local caller cannot already `cat` from its own shell.

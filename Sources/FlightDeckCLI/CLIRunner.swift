@@ -648,6 +648,7 @@ final class CLIRunner {
             case .intakeDetail(_, let detail): self.out(CLIOutput.json(detail))
             case .intakePlan(_, let plan): self.out(CLIOutput.json(plan))
             case .intakeThread(_, let page): self.out(CLIOutput.json(page))
+            case .intakeReview(_, let review): self.out(CLIOutput.json(review))
             case .fileChunk(_, let file): self.out(CLIOutput.json(file))
             case .macEndpoints(_, let endpoints): self.out(CLIOutput.json(endpoints))
             case .recentlyClosed(_, let closed): self.out(CLIOutput.json(closed))

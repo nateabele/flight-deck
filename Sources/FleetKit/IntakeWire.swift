@@ -123,6 +123,15 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
     /// true from a Mac that answers `intake.retry` — the phone's licence to offer Retry, separate
     /// from `steer` because an older Mac drops the socket on an op it does not know.
     public var retry: Bool?
+    /// true from a Mac that answers `intake.review` and accepts `intake.reviewOp`, `intake.release`
+    /// and `intake.sendBack` — the phone's licence to offer Review and Release. Separate from
+    /// `steer` for the same reason `choose` is: an older Mac drops the socket on an op it does
+    /// not know. nil from such a Mac, and the phone says to review on the Mac.
+    public var review: Bool?
+    /// Moves with every review edit made on the Mac (a drop, a confirm, a field), which `etag`
+    /// would otherwise miss while the phone shows the review: a changed tag is the phone's cue to
+    /// read `intake.review` again. nil outside review.
+    public var reviewTag: String?
 
     public init(
         etag: String, project: UUID, summary: WireIntakeSummary, intent: String,
@@ -133,7 +142,8 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
         roundConfig: WireRoundConfig? = nil, editRounds: Bool? = nil,
         roundsMenu: WireRoundsMenu? = nil, roundsLock: WireRoundsLock? = nil,
         structuredQuestions: Bool? = nil, threads: Bool? = nil,
-        visuals: Bool? = nil, halted: WireHalt? = nil, retry: Bool? = nil
+        visuals: Bool? = nil, halted: WireHalt? = nil, retry: Bool? = nil,
+        review: Bool? = nil, reviewTag: String? = nil
     ) {
         self.etag = etag; self.project = project; self.summary = summary; self.intent = intent
         self.progress = progress; self.board = board; self.agents = agents; self.rounds = rounds
@@ -147,6 +157,8 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
         self.visuals = visuals
         self.halted = halted
         self.retry = retry
+        self.review = review
+        self.reviewTag = reviewTag
     }
 }
 

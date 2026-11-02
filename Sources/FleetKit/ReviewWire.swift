@@ -1,0 +1,120 @@
+import Foundation
+
+/// The reply to `FleetRequest.intakeReview`: everything the phone's Review and Release section
+/// draws, worked out on the Mac from the same models its review bar reads (`ReviewBarModel`,
+/// `TaskSet`, `ReleaseSummary`). **The phone counts, gates and words nothing itself** — a count
+/// or a "why not" derived twice is how the release sheet once read "Release 7 Tasks" over
+/// "2 tasks". Strings, not enums, so a newer Mac's values degrade on an older phone instead of
+/// throwing and ending its socket.
+public struct WireReleaseReview: Codable, Equatable, Sendable {
+    /// `IntakeState` raw value when this was read: `review`, or `releasing` / `released` /
+    /// `partiallyReleased` with `tasks` empty and `result` set once there is one.
+    public var state: String
+    /// What release will write, counted: "3 new tasks · 2 edits · 1 dependency".
+    public var summary: String
+    /// "2 dropped"; nil while nothing is left out.
+    public var droppedLine: String?
+    /// The full release gate (`ReviewBarModel.canRelease`: undecided drift, nothing to write, an
+    /// export that would refuse) and, when false, why.
+    public var canRelease: Bool
+    public var releaseHelp: String?
+    /// The button's words: "Release 3 New Tasks", "Release Changes".
+    public var releaseButton: String
+    /// The confirmation alert's sentence: "Writes 3 new tasks · 2 notices (1 session message)."
+    public var confirmation: String
+    /// Why release would refuse to export the plan (`ReleaseReview.exportRefusal`).
+    public var exportRefusal: String?
+    /// What validation dropped from the change set; release goes ahead without it.
+    public var visualWarnings: [String]
+    /// False for a single task: it has no planning rounds to send it back to.
+    public var canSendBack: Bool
+    public var tasks: [WireReviewTask]
+    /// Once release has started or finished.
+    public var result: WireReleaseResult?
+
+    public init(
+        state: String, summary: String, droppedLine: String? = nil, canRelease: Bool, releaseHelp: String? = nil,
+        releaseButton: String, confirmation: String, exportRefusal: String? = nil, visualWarnings: [String] = [],
+        canSendBack: Bool = true, tasks: [WireReviewTask] = [], result: WireReleaseResult? = nil
+    ) {
+        self.state = state; self.summary = summary; self.droppedLine = droppedLine
+        self.canRelease = canRelease; self.releaseHelp = releaseHelp; self.releaseButton = releaseButton
+        self.confirmation = confirmation; self.exportRefusal = exportRefusal
+        self.visualWarnings = visualWarnings; self.canSendBack = canSendBack; self.tasks = tasks
+        self.result = result
+    }
+}
+
+/// One task the review shows. `op` is the op's STABLE index (the base change set's op `i` keeps
+/// `i` for the whole review; an op added in review is numbered after them), which is what
+/// `FleetCommand.intakeReviewOp` addresses; `id` is the node id (`new:<tempId>` for a task the
+/// plan creates, the task's own id for an existing one) that `intakeSendBack` addresses.
+public struct WireReviewTask: Codable, Equatable, Sendable, Identifiable {
+    public var op: Int
+    public var id: String
+    public var title: String
+    /// "new" | "followUp" | "edit" | "reopen" | "existing".
+    public var origin: String
+    public var type: String?
+    public var priority: Int?
+    public var labels: [String]
+    public var description: String?
+    public var acceptance: String?
+    public var isDropped: Bool
+    /// The op whose Undo brings this dropped row back: the drop that took it, which may be the
+    /// task it hung off. nil unless dropped.
+    public var undoOp: Int?
+    /// How many OTHER ops dropping this task takes with it (its edges and follow-ups); 0 for none.
+    public var alsoDrops: Int
+    /// nil while the task holds.
+    public var drift: WireTaskDrift?
+    /// A Revise round changed this task.
+    public var revised: Bool
+    /// Edited on the Mac in review.
+    public var reviewEdited: Bool
+    /// An existing task made to wait on a new one: written only once release makes the new task.
+    public var waitsForRelease: Bool
+    public var dependsOn: [String]
+    public var neededBy: [String]
+
+    public init(
+        op: Int, id: String, title: String, origin: String, type: String? = nil, priority: Int? = nil,
+        labels: [String] = [], description: String? = nil, acceptance: String? = nil, isDropped: Bool = false,
+        undoOp: Int? = nil, alsoDrops: Int = 0, drift: WireTaskDrift? = nil, revised: Bool = false,
+        reviewEdited: Bool = false, waitsForRelease: Bool = false, dependsOn: [String] = [], neededBy: [String] = []
+    ) {
+        self.op = op; self.id = id; self.title = title; self.origin = origin; self.type = type
+        self.priority = priority; self.labels = labels; self.description = description
+        self.acceptance = acceptance; self.isDropped = isDropped; self.undoOp = undoOp
+        self.alsoDrops = alsoDrops; self.drift = drift; self.revised = revised
+        self.reviewEdited = reviewEdited; self.waitsForRelease = waitsForRelease
+        self.dependsOn = dependsOn; self.neededBy = neededBy
+    }
+}
+
+/// How the graph moved under one task since triage.
+public struct WireTaskDrift: Codable, Equatable, Sendable {
+    /// "drifted" (confirm or drop it) | "impossible" (the task is gone; release skips it).
+    public var kind: String
+    public var reason: String
+    /// The person already confirmed a drifted task.
+    public var confirmed: Bool
+
+    public init(kind: String, reason: String, confirmed: Bool = false) {
+        self.kind = kind; self.reason = reason; self.confirmed = confirmed
+    }
+}
+
+/// What release did, or is doing: `releasing` carries no counts yet.
+public struct WireReleaseResult: Codable, Equatable, Sendable {
+    /// How many tasks were written; nil while still releasing.
+    public var taskCount: Int?
+    /// Why a partial release stopped.
+    public var error: String?
+    /// Delivery notices that went missing; the tasks were written regardless.
+    public var warnings: [String]
+
+    public init(taskCount: Int? = nil, error: String? = nil, warnings: [String] = []) {
+        self.taskCount = taskCount; self.error = error; self.warnings = warnings
+    }
+}

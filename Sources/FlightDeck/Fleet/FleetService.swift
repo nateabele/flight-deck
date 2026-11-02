@@ -638,6 +638,18 @@ final class FleetService: ObservableObject {
             Task { @MainActor in reply(await self.createSession(command, cid: cid)) }
             return
         }
+        // `intake.release` answers once the release has STARTED, which waits on a fresh read of the
+        // task graph for the gate; the other commands reply in the turn that received them.
+        if case .intakeRelease(let id, let token) = command {
+            Task { @MainActor in
+                if let code = await self.store.intakeService.phoneRelease(id, token: token) {
+                    reply(.err(cid: cid, code: code))
+                } else {
+                    reply(.ack(cid: cid))
+                }
+            }
+            return
+        }
         reply(self.apply(command, from: client, cid: cid))
     }
 
@@ -730,6 +742,15 @@ final class FleetService: ObservableObject {
             switch store.intakeService.phoneThreadGet(id, threadID: threadID, since: since) {
             case .success(let page): reply(.intakeThread(cid: cid, page))
             case .failure(let refusal): reply(.err(cid: cid, code: refusal.code))
+            }
+        case .intakeReview(let id):
+            // Reads the task graph for drift (`reviewModel`), so a `Task` for `intakeVisualFetch`'s
+            // reason; nothing is written and nothing enters `FleetSnapshot`.
+            Task { @MainActor in
+                switch await self.store.intakeService.phoneReview(id) {
+                case .success(let review): reply(.intakeReview(cid: cid, review))
+                case .failure(let refusal): reply(.err(cid: cid, code: refusal.code))
+                }
             }
         case .intakeVisualFetch(let id, let visualID, let revision, let part, let offset, let limit):
             // Bytes from `visuals/`, which only ThreadRunner writes; nothing here writes and
@@ -1510,6 +1531,18 @@ final class FleetService: ObservableObject {
                 return .err(cid: cid, code: "no_flight_control")
             }
             if let code = store.intakeService.phoneCreate(id, token: token, project: path, intent: intent) {
+                return .err(cid: cid, code: code)
+            }
+        case .intakeReviewOp(let id, let token, let op, let action):
+            if let code = store.intakeService.phoneReviewOp(id, token: token, op: op, action: action) {
+                return .err(cid: cid, code: code)
+            }
+        case .intakeRelease:
+            // Routed to `handleCommand`'s own arm before `apply` is ever reached.
+            assertionFailure("intake.release is answered by handleCommand")
+            return .err(cid: cid, code: "unhandled")
+        case .intakeSendBack(let id, let token, let note, let chosen):
+            if let code = store.intakeService.phoneSendBack(id, token: token, note: note, chosen: chosen) {
                 return .err(cid: cid, code: code)
             }
         case .swarmPause(let project):

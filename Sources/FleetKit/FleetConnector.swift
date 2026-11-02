@@ -144,6 +144,7 @@ public final class FleetConnector: @unchecked Sendable {
     private var pendingIntakeDetail: [Int: (Result<WireIntakeDetail?, FleetRequestError>) -> Void] = [:]
     private var pendingIntakePlan: [Int: (Result<WireIntakePlan, FleetRequestError>) -> Void] = [:]
     private var pendingIntakeThread: [Int: (Result<WireThreadPage, FleetRequestError>) -> Void] = [:]
+    private var pendingIntakeReview: [Int: (Result<WireReleaseReview, FleetRequestError>) -> Void] = [:]
     /// File reads for the phone's file viewer, one table per answer shape like the rest.
     private var pendingFile: [Int: (Result<WireFileChunk, FleetRequestError>) -> Void] = [:]
     /// A fourth answer type, on the same reasoning `pendingAcks` and `pendingOptions` give:
@@ -360,6 +361,19 @@ public final class FleetConnector: @unchecked Sendable {
         pendingIntakeThread[cid] = completion
     }
 
+    /// Ask for an intake's Review and Release content. Same contract as `requestIntakeDetail`.
+    /// Only for a Mac whose detail says `review == true`.
+    public func requestIntakeReview(
+        id: UUID,
+        then completion: @escaping (Result<WireReleaseReview, FleetRequestError>) -> Void
+    ) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let winner else { return completion(.failure(.disconnected)) }
+        let cid = winner.send(FleetRequest.intakeReview(id: id))
+        guard cid != 0 else { return completion(.failure(.disconnected)) }
+        pendingIntakeReview[cid] = completion
+    }
+
     /// Ask for a byte range of a file a transcript links. Same contract as
     /// `requestIntakeDetail`; a Mac too old to know `file.read` answers `unsupported`.
     public func requestFile(
@@ -557,6 +571,14 @@ public final class FleetConnector: @unchecked Sendable {
     ) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard let completion = pendingIntakeThread.removeValue(forKey: cid) else { return }
+        completion(result)
+    }
+
+    private func resolveIntakeReview(
+        _ cid: Int, with result: Result<WireReleaseReview, FleetRequestError>
+    ) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard let completion = pendingIntakeReview.removeValue(forKey: cid) else { return }
         completion(result)
     }
 
@@ -835,6 +857,9 @@ public final class FleetConnector: @unchecked Sendable {
         case .intakeThread(let cid, let page):
             resolveIntakeThread(cid, with: .success(page))
             return
+        case .intakeReview(let cid, let review):
+            resolveIntakeReview(cid, with: .success(review))
+            return
         case .fileChunk(let cid, let file):
             resolveFile(cid, with: .success(file))
             return
@@ -862,6 +887,10 @@ public final class FleetConnector: @unchecked Sendable {
             }
             if pendingIntakeThread[cid] != nil {
                 resolveIntakeThread(cid, with: .failure(.server(code: code)))
+                return
+            }
+            if pendingIntakeReview[cid] != nil {
+                resolveIntakeReview(cid, with: .failure(.server(code: code)))
                 return
             }
             if pendingFile[cid] != nil {
@@ -1142,6 +1171,9 @@ public final class FleetConnector: @unchecked Sendable {
         let outstandingIntakeThread = pendingIntakeThread
         pendingIntakeThread.removeAll()
         for completion in outstandingIntakeThread.values { completion(.failure(.disconnected)) }
+        let outstandingIntakeReview = pendingIntakeReview
+        pendingIntakeReview.removeAll()
+        for completion in outstandingIntakeReview.values { completion(.failure(.disconnected)) }
         let outstandingFile = pendingFile
         pendingFile.removeAll()
         for completion in outstandingFile.values { completion(.failure(.disconnected)) }

@@ -173,7 +173,9 @@ enum IntakeDetailProjection {
             // phone may offer Ask and send `intake.thread.*` / `intake.diff.decide`.
             threads: true,
             // Visual blocks (spec §10): the phone may send `intake.visual.fetch` and draw blocks.
-            visuals: service.visualsAvailable, halted: halted, retry: true)
+            visuals: service.visualsAvailable, halted: halted, retry: true,
+            // Review and Release from the phone (`intake.review` and its three commands).
+            review: true, reviewTag: service.phoneReviewTag(i))
         detail.etag = etag(detail)
         return detail
     }
