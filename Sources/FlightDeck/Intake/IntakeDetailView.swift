@@ -95,7 +95,7 @@ struct IntakeDetailView: View {
     /// The task shown in the plan area's task views and the inspector's Task mode. `@State` for
     /// the same reason as `notes`: only the inspector and the task views observe it, so a click
     /// on a task never re-renders this body.
-    @State private var taskFocus = TaskFocusModel()
+    @State private var taskFocus: TaskFocusModel
     /// The plan section being read, for the pinned board's breadcrumb (`PlanReadingPosition`).
     @State private var reading = PlanReadingPosition()
     /// Whether the control bar and board have scrolled above the document's top edge and are
@@ -153,7 +153,7 @@ struct IntakeDetailView: View {
          selectedSeat: String? = nil,
          heatmap: HeatmapFocus? = nil, opensConvergenceCard: Bool = false,
          review: ReleaseReview? = nil, reviewExpanded: Bool = false,
-         liveTasks: [String: BeadSnapshot]? = nil) {
+         liveTasks: [String: BeadSnapshot]? = nil, taskFocus: TaskFocusModel = TaskFocusModel()) {
         _heatmap = State(initialValue: heatmap)
         self.opensConvergenceCard = opensConvergenceCard
         self.service = service
@@ -161,6 +161,7 @@ struct IntakeDetailView: View {
         self.onRunTasks = onRunTasks
         _review = State(initialValue: review)
         _liveTasks = State(initialValue: liveTasks)
+        _taskFocus = State(initialValue: taskFocus)
         self.reviewExpanded = reviewExpanded
         _tasksOrPlanChoice = State(initialValue: service.tasksOrPlan(intake.id))
         _showsInspector = showsInspector
@@ -1192,7 +1193,7 @@ struct IntakeDetailView: View {
                             case .roundsRecord: roundsRecord
                             case .seat: seatInspector
                             case .notesRail: EmptyView()
-                            case .task: taskInspector
+                            case .task: TaskFocusReader(tasks: taskFocus) { taskInspector }
                             case .empty(let placeholder):
                                 InspectorPlaceholder(title: placeholder.title, message: placeholder.message)
                             }
@@ -1842,6 +1843,17 @@ private struct WheelToDocument: NSViewRepresentable {
 /// the detail pane, `ProjectView` or `RootView` around it (`InspectorModeStore`).
 private struct InspectorModeReader<Content: View>: View {
     @ObservedObject var store: InspectorModeStore
+    @ObservedObject var tasks: TaskFocusModel
+    @ViewBuilder let content: () -> Content
+
+    var body: some View { content() }
+}
+
+/// Observes the task focus where the Task inspector reads it. `InspectorModeReader` re-evaluates
+/// the column on a focus change, but the ScrollViewReader between the two keeps the content it
+/// built while nothing it captured has changed, and the focus lives in the model, not in a
+/// captured value: without this the inspector stayed on the first task it showed.
+private struct TaskFocusReader<Content: View>: View {
     @ObservedObject var tasks: TaskFocusModel
     @ViewBuilder let content: () -> Content
 
