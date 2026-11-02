@@ -14,12 +14,13 @@ import IntakeKit
 /// between) converges on its answer, with nothing of the guess left behind.
 enum TapeOverlay {
     /// The commands whose effect on the tape is decided by `TapePlanner.apply` alone, so folding
-    /// them here can't disagree with the runner. `.stop` is the runner's own (it also ends the
+    /// them here can't disagree with the runner (a send-back's `.revise` included: its files are
+    /// the app's own, written before it is sent). `.stop` is the runner's own (it also ends the
     /// round, and its "Stopping…" is `HaltRequest`'s); notes have the notes rail's own
     /// optimistic copy; a plan edit, a thread's accepted diff included, is a file, not tape state.
     static func folds(_ command: TapeCommand) -> Bool {
         switch command {
-        case .step, .nextMajor, .toReview, .pause, .extend, .trim: true
+        case .step, .nextMajor, .toReview, .pause, .extend, .trim, .revise: true
         case .stop, .note, .removeNote, .setNoteKind, .editPlan, .applyThreadDiff, .withdrawThreadEdit: false
         }
     }

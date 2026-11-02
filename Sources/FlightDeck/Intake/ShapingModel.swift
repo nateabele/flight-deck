@@ -364,6 +364,7 @@ struct ShapingModel {
         case .polish: "P\(round)"
         case .freshEyes: "fresh eyes"
         case .dedup: "dedup"
+        case .yourReview, .revise: stage.versionName(round: round).lowercased()
         }
     }
 
@@ -385,6 +386,8 @@ struct ShapingModel {
         case .encode: "ENCODE"
         case .polish: "POLISH"
         case .freshEyes, .dedup: "FINAL"
+        case .yourReview: "YOUR"
+        case .revise: "REV"
         }
     }
 

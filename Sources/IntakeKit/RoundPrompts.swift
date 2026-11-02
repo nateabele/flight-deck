@@ -652,6 +652,69 @@ public enum RoundPrompts {
         """)
     }
 
+    /// The Revise round (spec §7.5): one patch round on the tasks the reviewer sent back, with the
+    /// note. `base` is the review checkpoint's change set — the one `changeSetFile` numbers — so
+    /// each chosen task is listed with every op that makes or links it, under its index; `graph`
+    /// titles an existing task. The reviewer's edits are locked, and `ReviseScope` refuses a
+    /// patch that touches them, so the prompt says so up front rather than spending the
+    /// correction turn on it.
+    public static func revise(_ c: RoundContext, planFile: String, changeSetFile: String, revision: Revision,
+                              base: ChangeSet, graph: GraphSnapshot?) -> String {
+        let indexed = Array(base.ops.enumerated())
+        let tasks = revision.chosen.map { id -> String in
+            let ops = indexed.filter { _, op in
+                if case .addEdge(let from, let to, _) = op { return from.wireValue == id || to.wireValue == id }
+                return ReviseScope.node(of: op) == id
+            }
+            let title = ops.lazy.compactMap { reviseTitle($0.element) }.first ?? graph?.beads[id]?.title ?? id
+            let lines = ops.map { i, op in
+                "  - index \(i)\(revision.locked.contains(i) ? " (locked)" : ""): \(opJSON(op))"
+            }
+            return (["- `\(id)` — \(title)"] + (lines.isEmpty ? ["  - (no op in the change set yet)"] : lines))
+                .joined(separator: "\n")
+        }.joined(separator: "\n")
+        let locked = revision.locked.sorted().map(String.init).joined(separator: ", ")
+        return AgentVocabulary.closing("""
+        The human reviewing these tasks sent some of them back to you with a note. \(rereadAgents(c))Revise \
+        ONLY the tasks listed under "Reviewer requests", as the note asks, against the plan at \(planFile) \
+        and the proposed tasks at \(changeSetFile). You may split a task, add tasks and dependencies, \
+        and merge a listed task away. DO NOT OVERSIMPLIFY. DO NOT LOSE FEATURES.
+
+        Reviewer requests:
+        Note: \(revision.note)
+        Tasks:
+        \(tasks)
+
+        Locked ops: \(locked.isEmpty ? "none" : locked). The reviewer edited these by hand, and locked ops \
+        must not change: never `replace` or `remove` a locked index. Change only the listed tasks' ops and \
+        the links that name them, and never add back a task or link the reviewer dropped.
+
+        \(patchRules(changeSetFile))
+
+        \(changeSetInputs(c))
+
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(steering(c))
+
+        \(patchReturn)
+        """)
+    }
+
+    private static func reviseTitle(_ op: ChangeOp) -> String? {
+        switch op {
+        case .createBead(let b): b.title
+        case .followUp(_, _, let title, _, _): title
+        case .editBead(_, let set, _, _): set.title
+        case .reopen, .addEdge: nil
+        }
+    }
+
+    /// One op as the numbered change set spells it, on one line.
+    private static func opJSON(_ op: ChangeOp) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(op)).map { String(decoding: $0, as: UTF8.self) } ?? "\(op)"
+    }
+
     /// How polish, fresh eyes and dedup hand back their work: a patch keyed by the `index` the
     /// numbered change set gives every op (`ChangeSetPatch`), never the whole set retyped.
     static func patchRules(_ changeSetFile: String) -> String {

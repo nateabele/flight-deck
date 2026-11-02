@@ -9,10 +9,11 @@ import Foundation
 /// the head's position in the freshly rebuilt sequence is unchanged either way. A `.trim`
 /// shortens the stage the same way, from the other end.
 public enum TapePlanner {
-    /// The full stage/round/major sequence a config (with the tape's current extensions)
-    /// plans to run, ending at release review. Not part of the public interface — `next`,
-    /// `upcoming` and `planned` read it, expressed once so the ordering lives in one place.
-    private static func sequence(config: RoundConfig, extraRefinement: Int, extraPolish: Int) -> [PlannedRound] {
+    /// The full stage/round/major sequence a config (with the tape's current extensions and
+    /// send-backs) plans to run, ending at release review. Not part of the public interface —
+    /// `next`, `upcoming` and `planned` read it, expressed once so the ordering lives in one place.
+    private static func sequence(config: RoundConfig, tape: Tape) -> [PlannedRound] {
+        let (extraRefinement, extraPolish) = (tape.extraRefinement, tape.extraPolish)
         var seq: [PlannedRound] = [PlannedRound(stage: .draft, round: 0, major: true)]
 
         if config.synthesizer != nil {
@@ -44,6 +45,21 @@ public enum TapePlanner {
             seq.append(PlannedRound(stage: .dedup, round: 0, major: true, rotation: polishTotal + 1))
         }
 
+        // Each send-back (spec §7.5): its review checkpoint, then exactly one Revise round —
+        // after everything planned, which never runs again. A Revise round whose review
+        // checkpoint landed but which never did (it failed, and the human sent back from that
+        // review again) is superseded: planning it would put it between the head and the new
+        // review checkpoint, and play would rerun a send-back the human has replaced.
+        let landed = { (stage: Stage) in Set(tape.checkpoints.filter { $0.stage == stage }.map(\.round)) }
+        let (reviewed, revised) = (landed(.yourReview), landed(.revise))
+        let last = tape.revisions.map(\.number).max()
+        for revision in tape.revisions {
+            let k = revision.number
+            seq.append(PlannedRound(stage: .yourReview, round: k, major: false))
+            let superseded = k != last && reviewed.contains(k) && !revised.contains(k)
+            if !superseded { seq.append(PlannedRound(stage: .revise, round: k, major: true)) }
+        }
+
         return seq
     }
 
@@ -51,13 +67,13 @@ public enum TapePlanner {
     /// Rounds editor's timeline draws its chips from, so the strip shows the rounds the runner
     /// walks and not a second reckoning of them.
     public static func plannedRounds(config: RoundConfig, tape: Tape) -> [PlannedRound] {
-        sequence(config: config, extraRefinement: tape.extraRefinement, extraPolish: tape.extraPolish)
+        sequence(config: config, tape: tape)
     }
 
     /// The next round to run given what exists, or nil when the tape has reached release
     /// review.
     public static func next(after tape: Tape, config: RoundConfig) -> PlannedRound? {
-        let seq = sequence(config: config, extraRefinement: tape.extraRefinement, extraPolish: tape.extraPolish)
+        let seq = sequence(config: config, tape: tape)
         guard let head = tape.head else { return seq.first }
         // Match on (stage, round), not array position — an `.extend` that landed after `head`
         // ran only inserts rounds later in the same stage, so `head`'s tuple still identifies
@@ -82,7 +98,7 @@ public enum TapePlanner {
     /// running round is doing. `major` stays the planned one, as `planned` gives the runner.
     /// Empty when the head is no longer in the sequence, the same fail-safe as `next`.
     public static func upcoming(after tape: Tape, config: RoundConfig) -> [PlannedRound] {
-        let seq = sequence(config: config, extraRefinement: tape.extraRefinement, extraPolish: tape.extraPolish)
+        let seq = sequence(config: config, tape: tape)
         let start: Int
         if let head = tape.head {
             guard let index = seq.firstIndex(where: { $0.stage == head.stage && $0.round == head.round }) else { return [] }
@@ -103,7 +119,7 @@ public enum TapePlanner {
     /// at its start: an extend or trim that landed mid-round moved the stage's last round, and the
     /// board (which replays this sequence) already shows the new one as the major stop.
     public static func planned(stage: Stage, round: Int, tape: Tape, config: RoundConfig) -> PlannedRound? {
-        sequence(config: config, extraRefinement: tape.extraRefinement, extraPolish: tape.extraPolish)
+        sequence(config: config, tape: tape)
             .first { $0.stage == stage && $0.round == round }
     }
 
@@ -163,6 +179,16 @@ public enum TapePlanner {
         case .trim(let stage, let by):
             guard let config, by > 0 else { return }
             trim(stage, by: by, tape: &tape, config: config)
+        case .revise(let revision):
+            // A send-back reopens a tape that reached review: one review checkpoint and one Revise
+            // round, then review again — so it clears `.reachedReview` too, and aims at review.
+            guard !tape.revisions.contains(where: { $0.number == revision.number }) else { return }
+            tape.revisions.append(revision)
+            tape.target = .review
+            switch tape.status {
+            case .reachedReview, .paused, .stopped, .failed: tape.status = .idle
+            case .idle, .running: break
+            }
         }
     }
 

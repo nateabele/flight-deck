@@ -3,9 +3,37 @@ import Foundation
 /// A stop the round engine can land on. `draft`/`synthesis`/`encode`/`freshEyes`/`dedup` each
 /// run exactly once per tape (round 0); `refine` and `polish` repeat 1...N, capped by
 /// `RoundConfig.refinementCap`/`polishCap` plus whatever `.extend` has added on top (or `.trim`
-/// taken off). Declared in the order a tape runs them, which `allCases` is relied on for (the
-/// board's stage order, and which stages a shaping edit can still change).
-public enum Stage: String, Codable, Sendable, CaseIterable { case draft, synthesis, refine, encode, polish, freshEyes, dedup }
+/// taken off). `yourReview` and `revise` are never planned by the config: each send-back from
+/// review (`TapeCommand.revise`) appends one pair, round k for revision k — the review checkpoint
+/// no agent writes, then the one Revise round that reads it (spec §7.5). Declared in the order a
+/// tape runs them, which `allCases` is relied on for (the board's stage order, and which stages a
+/// shaping edit can still change).
+public enum Stage: String, Codable, Sendable, CaseIterable {
+    case draft, synthesis, refine, encode, polish, freshEyes, dedup, yourReview, revise
+}
+
+/// One send-back from review (spec §7.5): the reviewer's note and the tasks it is about, plus
+/// what the reviewer did that the Revise round may not undo. The amended change set itself is
+/// not here: the app leaves it, with its graph, in `TapeStore.revisionDirectory(number)`, and
+/// the `.yourReview` round copies it into the review checkpoint.
+public struct Revision: Codable, Equatable, Sendable {
+    /// k, 1-based: the round of this revision's `.yourReview` and `.revise` checkpoints.
+    public var number: Int
+    public var note: String
+    /// Node ids (`new:<tempId>` or an existing id) — the Revise round's scope.
+    public var chosen: [String]
+    /// Indices in the review checkpoint's change set that the reviewer edited: locked.
+    public var locked: Set<Int>
+    /// Ops the reviewer dropped; the patch may not add them back.
+    public var droppedSignatures: [ChangeOp]
+    public init(number: Int, note: String, chosen: [String], locked: Set<Int>, droppedSignatures: [ChangeOp]) {
+        self.number = number
+        self.note = note
+        self.chosen = chosen
+        self.locked = locked
+        self.droppedSignatures = droppedSignatures
+    }
+}
 
 /// How a review round's verdicts split, for the summary a human sees before deciding whether
 /// to extend refinement.
@@ -248,12 +276,15 @@ public struct Tape: Codable, Equatable, Sendable {
     public var roundStartedAt: Date?
     /// When the last round failed; cleared when the next one starts.
     public var failedAt: Date?
+    /// Every send-back from review, in order (`TapeCommand.revise`); `TapePlanner` plans one
+    /// review checkpoint and one Revise round for each.
+    public var revisions: [Revision]
 
     public init(checkpoints: [Checkpoint] = [], target: TapeTarget = .none, status: RunnerStatus = .idle,
                 pauseDiagnosis: Diagnosis? = nil, ackedCommandSeq: Int = 0, extraRefinement: Int = 0,
                 extraPolish: Int = 0, pendingNotes: [PlanNote] = [], runnerPID: Int32? = nil,
                 heartbeat: Date? = nil, roundInProgress: PlannedRound? = nil, roundStartedAt: Date? = nil,
-                failedAt: Date? = nil) {
+                failedAt: Date? = nil, revisions: [Revision] = []) {
         self.checkpoints = checkpoints
         self.target = target
         self.status = status
@@ -267,11 +298,12 @@ public struct Tape: Codable, Equatable, Sendable {
         self.roundInProgress = roundInProgress
         self.roundStartedAt = roundStartedAt.map(millisecondRounded)
         self.failedAt = failedAt.map(millisecondRounded)
+        self.revisions = revisions
     }
 
     private enum CodingKeys: String, CodingKey {
         case checkpoints, target, status, pauseDiagnosis, ackedCommandSeq, extraRefinement, extraPolish,
-             pendingNotes, runnerPID, heartbeat, roundInProgress, roundStartedAt, failedAt
+             pendingNotes, runnerPID, heartbeat, roundInProgress, roundStartedAt, failedAt, revisions
         /// Read-only: what `pendingNotes` was called when notes were bare strings.
         case pendingAnnotations
     }
@@ -294,6 +326,8 @@ public struct Tape: Codable, Equatable, Sendable {
         roundInProgress = try c.decodeIfPresent(PlannedRound.self, forKey: .roundInProgress)
         roundStartedAt = try c.decodeIfPresent(Date.self, forKey: .roundStartedAt)
         failedAt = try c.decodeIfPresent(Date.self, forKey: .failedAt)
+        // A tape written before send-back has none.
+        revisions = try c.decodeIfPresent([Revision].self, forKey: .revisions) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -311,6 +345,7 @@ public struct Tape: Codable, Equatable, Sendable {
         try c.encodeIfPresent(roundInProgress, forKey: .roundInProgress)
         try c.encodeIfPresent(roundStartedAt, forKey: .roundStartedAt)
         try c.encodeIfPresent(failedAt, forKey: .failedAt)
+        if !revisions.isEmpty { try c.encode(revisions, forKey: .revisions) }
     }
 
     public static let empty = Tape()
@@ -341,6 +376,10 @@ public struct Tape: Codable, Equatable, Sendable {
 ///   auto-accepts. A runner that predates it drops the
 ///   line as an unknown kind. Thread-only commands never come here: they go to
 ///   `threads/commands.jsonl` (`ThreadCommand`), which IntakeRunner never reads.
+/// - `revise` is a send-back from review (spec §7.5): the revision whose review checkpoint and
+///   one Revise round the runner then runs, back to review. The app writes the amended change set
+///   to `TapeStore.revisionDirectory` first. A runner that predates it drops the line as an
+///   unknown kind.
 public enum TapeCommand: Codable, Equatable, Sendable {
     case step, nextMajor, toReview, pause, stop, extend(Stage, by: Int), trim(Stage, by: Int)
     case note(PlanNote), removeNote(UUID), editPlan(checkpoint: Int, markdown: String)
@@ -349,6 +388,7 @@ public enum TapeCommand: Codable, Equatable, Sendable {
     /// N1: an accepted diff whose change the human's typing replaced before it landed. The runner
     /// drops its source from `checkpoint`'s `plan.user.threads.json`; the plan is the typing's.
     case withdrawThreadEdit(thread: ThreadID, diff: UUID, checkpoint: Int)
+    case revise(Revision)
 
     /// The old free-text ✎ — now an unanchored comment. Its id is derived from the text (see
     /// `PlanNote.legacy`), so it equals itself however many times it is built or decoded.
@@ -357,9 +397,11 @@ public enum TapeCommand: Codable, Equatable, Sendable {
     /// `annotate` is decode-only: a `commands.jsonl` written before `PlanNote` may still hold one.
     private enum Kind: String, Codable {
         case step, nextMajor, toReview, pause, stop, annotate, extend, trim, note, removeNote, editPlan, setNoteKind
-        case applyThreadDiff, withdrawThreadEdit
+        case applyThreadDiff, withdrawThreadEdit, revise
     }
-    private enum CodingKeys: String, CodingKey { case kind, text, stage, by, note, id, checkpoint, markdown, noteKind, thread, diff }
+    private enum CodingKeys: String, CodingKey {
+        case kind, text, stage, by, note, id, checkpoint, markdown, noteKind, thread, diff, revision
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -386,6 +428,7 @@ public enum TapeCommand: Codable, Equatable, Sendable {
             self = .withdrawThreadEdit(thread: try c.decode(ThreadID.self, forKey: .thread),
                                        diff: try c.decode(UUID.self, forKey: .diff),
                                        checkpoint: try c.decode(Int.self, forKey: .checkpoint))
+        case .revise: self = .revise(try c.decode(Revision.self, forKey: .revision))
         case .extend:
             self = .extend(try c.decode(Stage.self, forKey: .stage), by: try c.decode(Int.self, forKey: .by))
         case .trim:
@@ -426,6 +469,9 @@ public enum TapeCommand: Codable, Equatable, Sendable {
             try c.encode(thread, forKey: .thread)
             try c.encode(diff, forKey: .diff)
             try c.encode(checkpoint, forKey: .checkpoint)
+        case .revise(let revision):
+            try c.encode(Kind.revise, forKey: .kind)
+            try c.encode(revision, forKey: .revision)
         case .extend(let stage, let by):
             try c.encode(Kind.extend, forKey: .kind)
             try c.encode(stage, forKey: .stage)

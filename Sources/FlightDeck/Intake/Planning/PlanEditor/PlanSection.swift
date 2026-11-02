@@ -106,6 +106,7 @@ struct PlanSection: View {
         case .polish: "Polish \(checkpoint.round)"
         case .freshEyes: "Fresh eyes"
         case .dedup: "Dedup"
+        case .yourReview, .revise: checkpoint.stage.versionName(round: checkpoint.round)
         }
     }
 }

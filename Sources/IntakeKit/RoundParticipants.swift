@@ -43,7 +43,7 @@ public enum RoundParticipants {
 
     /// The agents `round` starts, in the order `RoundExecutor` starts them. Synthesis lists the
     /// integrator because the engine runs it there (`RoundExecutor.synthesis` → `integrate`);
-    /// fresh eyes and dedup run on the polisher, as polish does. A rotating role (`RoundConfig.reviewers`)
+    /// fresh eyes and dedup run on the polisher, as polish does; a review checkpoint runs nobody. A rotating role (`RoundConfig.reviewers`)
     /// is read at the round's `rotation`, and the engine picks its agents with the same
     /// `RoundConfig` accessors, so what this lists is what runs.
     public static func of(_ round: PlannedRound, config: RoundConfig) -> [RoundParticipant] {
@@ -64,6 +64,13 @@ public enum RoundParticipants {
             return [RoundParticipant(role: "encoder", slot: Slot(config.encoder))]
         case .polish, .freshEyes, .dedup:
             return [RoundParticipant(role: "polisher", slot: config.polisher(rotation: round.rotation).map { Slot($0) })]
+        case .yourReview:
+            // The review checkpoint is the human's: no agent runs.
+            return []
+        case .revise:
+            // The polisher, or the encoder when there is none (`RoundExecutor.revise`).
+            if let polisher = config.polisher(rotation: round.rotation) { return [RoundParticipant(role: "polisher", slot: Slot(polisher))] }
+            return [RoundParticipant(role: "encoder", slot: Slot(config.encoder))]
         }
     }
 }

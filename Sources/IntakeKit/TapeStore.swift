@@ -51,6 +51,13 @@ public struct TapeStore: Sendable {
     public func runDirectory(_ name: String) -> URL {
         intakeDirectory.appendingPathComponent("runs", isDirectory: true).appendingPathComponent(name, isDirectory: true)
     }
+    /// `revisions/<k>/`: where the app leaves a send-back's amended `changeset.json` and its
+    /// `graph.json` before sending `.revise`, for the `.yourReview` round to copy into the review
+    /// checkpoint. The app writes it; the runner only reads it.
+    public func revisionDirectory(_ number: Int) -> URL {
+        intakeDirectory.appendingPathComponent("revisions", isDirectory: true)
+            .appendingPathComponent(String(number), isDirectory: true)
+    }
 
     /// Every seat's `runs/<run>/activity.json` for one planned round, keyed by run directory
     /// name (`refine-1-reviewer`, `draft-0-drafter-1-fallback`, …). A pure read, safe from any

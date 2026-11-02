@@ -87,6 +87,8 @@ public struct RoundExecutor: Sendable {
             case .refine: files = try await refine(planned, inputs, &record)
             case .encode: files = try await encode(planned, inputs, &record)
             case .polish, .freshEyes, .dedup: files = try await polish(planned, inputs, &record)
+            case .yourReview: files = try yourReview(planned, inputs, &record)
+            case .revise: files = try await revise(planned, inputs, &record)
             }
         } catch let pause as Pause {
             return .paused(pause.diagnosis, partialRecord: record)
@@ -449,6 +451,72 @@ public struct RoundExecutor: Sendable {
         return ["changeset.json": try cs.encoded(), "plan.md": try unwrappedPlan(plan), "graph.json": graphData]
     }
 
+    /// The review checkpoint (spec §7.5): no agent, only the reviewer's amended change set and
+    /// its graph, copied from where the app left them (`TapeStore.revisionDirectory`), with the
+    /// head plan carried as every later checkpoint carries it. The note is the record's note. It
+    /// consumes no pending notes: those are for the Revise round's agent, which runs next.
+    private func yourReview(_ planned: PlannedRound, _ inputs: RoundInputs, _ record: inout RoundRecord) throws -> [String: Data] {
+        guard let revision = inputs.tape.revisions.first(where: { $0.number == planned.round }) else {
+            throw Pause(diagnosis: Diagnosis(category: .harnessError, detail: "no revision \(planned.round) on the tape",
+                                             action: "Send the tasks back from review again."))
+        }
+        let dir = inputs.store.revisionDirectory(revision.number)
+        let changeSetURL = dir.appendingPathComponent("changeset.json"), graphURL = dir.appendingPathComponent("graph.json")
+        guard FileManager.default.fileExists(atPath: changeSetURL.path), FileManager.default.fileExists(atPath: graphURL.path) else {
+            throw Pause(diagnosis: Diagnosis(category: .harnessError, detail: "the reviewed tasks for revision \(revision.number) are missing",
+                                             action: "Send the tasks back from review again."))
+        }
+        let amended = try ChangeSet.decode(Data(contentsOf: changeSetURL))
+        let graphData = try Data(contentsOf: graphURL)
+        _ = try IntakeJSON.decoder.decode(GraphSnapshot.self, from: graphData)
+        record.annotations = []
+        record.note = revision.note
+        if let previous = latestFile("changeset.json", inputs).flatMap({ try? ChangeSet.decode(Data(contentsOf: $0)) }) {
+            record.changeCount = PlanMetrics.opsChanged(from: previous, to: amended)
+            record.edgesChanged = PlanMetrics.edgesChanged(from: previous, to: amended)
+        }
+        return ["changeset.json": try amended.encoded(), "graph.json": graphData,
+                "plan.md": try unwrappedPlan(try currentPlan(inputs))]
+    }
+
+    /// The Revise round (spec §7.5): one patch against the review checkpoint's change set, held
+    /// to `ReviseScope` (the chosen tasks only, the reviewer's edits locked) through the same
+    /// single correction turn a polish patch gets. Seated by the polisher, or by the encoder when
+    /// there is none (Sketch). Validated against the review checkpoint's graph, which is encode's
+    /// carried forward, for the reason `polish` gives.
+    private func revise(_ planned: PlannedRound, _ inputs: RoundInputs, _ record: inout RoundRecord) async throws -> [String: Data] {
+        guard let revision = inputs.tape.revisions.first(where: { $0.number == planned.round }),
+              let review = inputs.tape.checkpoints.last(where: { $0.stage == .yourReview && $0.round == planned.round }) else {
+            throw Pause(diagnosis: Diagnosis(category: .harnessError, detail: "no review checkpoint for revision \(planned.round)",
+                                             action: "Send the tasks back from review again."))
+        }
+        let (role, seat) = inputs.config.polisher(rotation: planned.rotation).map { ("polisher", $0) }
+            ?? ("encoder", inputs.config.encoder)
+        let plan = try currentPlan(inputs)
+        let reviewDir = inputs.store.checkpointDirectory(review.id)
+        let old = try ChangeSet.decode(Data(contentsOf: reviewDir.appendingPathComponent("changeset.json")))
+        let graphData = try Data(contentsOf: reviewDir.appendingPathComponent("graph.json"))
+        let graph = try IntakeJSON.decoder.decode(GraphSnapshot.self, from: graphData)
+        let observedAt = old.graphObservedAt
+        let work = inputs.store.workDirectory()
+        let changeSetFile = work.appendingPathComponent("changeset.json"), graphFile = work.appendingPathComponent("graph.json")
+        try ChangeSetPatch.numbered(old).write(to: changeSetFile, options: .atomic)
+        try graphData.write(to: graphFile, options: .atomic)
+        var ctx = context(inputs, graphFile: graphFile, observedAt: observedAt)
+        ctx.visuals = visualCatalogue(inputs, plan: plan)
+        let prompt = RoundPrompts.revise(ctx, planFile: plan.path, changeSetFile: changeSetFile.path, revision: revision,
+                                         base: old, graph: graph)
+        let (cs, run) = try await patchSeat(planned, role, seat, prompt: prompt,
+                                            readable: [plan.deletingLastPathComponent(), work]
+                                                + (ctx.visuals.isEmpty ? [] : [inputs.store.visualsRoot]), base: old,
+                                            changeSetFile: changeSetFile, graph: graph, observedAt: observedAt,
+                                            scope: ReviseScope(revision: revision, base: old), inputs: inputs, &record)
+        record.changeCount = PlanMetrics.opsChanged(from: old, to: cs)
+        publish(SeatResult(kind: .changeSet, ops: record.changeCount), run: run, inputs)
+        record.edgesChanged = PlanMetrics.edgesChanged(from: old, to: cs)
+        return ["changeset.json": try cs.encoded(), "plan.md": try unwrappedPlan(plan), "graph.json": graphData]
+    }
+
     /// `bv`'s three robot reports, run by FD ITSELF against a fresh shadow of `changeSet` and
     /// written under `work/` as plain files for the polisher to read. No claude seat is ever
     /// granted `bv` (see `ShadowAnalytics`'s doc comment for why a scoped `--db` allow still
@@ -552,15 +620,19 @@ public struct RoundExecutor: Sendable {
     /// A polish-family seat: run it, apply its patch to `base`, validate what that makes, and
     /// on either failing resume the SAME session once with the problems listed — the rule
     /// `changeSetSeat` follows, for a patch. The correction is a whole patch again, applied to
-    /// the same `base`.
+    /// the same `base`. A Revise round's `scope` is checked first, and refused the same way.
     private func patchSeat(_ planned: PlannedRound, _ role: String, _ choice: ModelChoice, prompt: String,
                            readable: [URL], base: ChangeSet, changeSetFile: URL, graph: GraphSnapshot, observedAt: Date,
+                           scope: ReviseScope? = nil,
                            inputs: RoundInputs, _ record: inout RoundRecord) async throws -> (ChangeSet, run: String) {
         /// What the agent (`messages`) and the human (`userMessages`) are told is wrong.
         struct Rejected: Error { var messages: [String]; var userMessages: [String] }
         let (known, states) = knownVisuals(inputs)
         /// The change set the patch makes, or why it can't be taken.
         func resolve(_ output: ChangeSetPatchOutput) -> Result<ValidatedChangeSet, Rejected> {
+            if let outside = scope?.problems(output.patch), !outside.isEmpty {
+                return .failure(Rejected(messages: outside, userMessages: outside))
+            }
             switch output.patch.apply(to: base) {
             case .failure(let found):
                 return .failure(Rejected(messages: found.problems.map(\.message), userMessages: found.problems.map(\.userMessage)))

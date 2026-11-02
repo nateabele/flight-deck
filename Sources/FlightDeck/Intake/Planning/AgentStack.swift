@@ -20,7 +20,9 @@ enum RoundsSection: String, CaseIterable {
         case .synthesis: .synthesis
         case .refine: .refine
         case .encode: .encode
-        case .polish, .freshEyes, .dedup: .polish
+        // Revise is seated by the polisher (the encoder without one); the review checkpoint
+        // runs no agent, so it opens the section of the round it hands to.
+        case .polish, .freshEyes, .dedup, .yourReview, .revise: .polish
         }
     }
 

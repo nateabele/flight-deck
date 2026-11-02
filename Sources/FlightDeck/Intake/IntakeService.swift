@@ -1248,9 +1248,10 @@ final class IntakeService: ObservableObject {
             pending[id] = nil
             halts[id] = HaltRequest(kind: .stop, seq: seq)
             if runner?.isRunning(id, tape: nil) != true { startRunner(id) }
-        case .step, .nextMajor, .toReview:
+        case .step, .nextMajor, .toReview, .revise:
             // A play queued after a pause overrides it (commands apply in order), so the bar
-            // must stop saying "Pausing…" the moment the human changes their mind.
+            // must stop saying "Pausing…" the moment the human changes their mind. A send-back
+            // plays to review through its one Revise round.
             halts[id] = nil
             pending[id] = PendingStart(kind: .round(upcomingRound(id, config: intake(id)?.roundConfig)), since: now())
             startRunner(id)
@@ -1270,7 +1271,7 @@ final class IntakeService: ObservableObject {
 
     private static func startsRounds(_ command: TapeCommand) -> Bool {
         switch command {
-        case .step, .nextMajor, .toReview: true
+        case .step, .nextMajor, .toReview, .revise: true
         case .pause, .stop, .extend, .trim, .note, .removeNote, .setNoteKind, .editPlan, .applyThreadDiff, .withdrawThreadEdit: false
         }
     }

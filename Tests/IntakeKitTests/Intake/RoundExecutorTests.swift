@@ -1003,6 +1003,141 @@ final class RoundExecutorTests: XCTestCase {
         XCTAssertEqual(bad.calls("correction").count, 1)
     }
 
+    // MARK: - Your review / Revise (spec §7.5)
+
+    /// The reviewer's amended set: the encoded edit (locked: the reviewer edited it) and a new task.
+    var amended: ChangeSet {
+        ChangeSet(graphObservedAt: encodeObservedAt, ops: [
+            .editBead(id: "fd-1", set: FieldSet(title: "Renamed by you"), pre: existingPre, delivery: nil), newBead,
+        ])
+    }
+    let sentBack = Revision(number: 1, note: "Split the new task in two", chosen: ["new:t1"], locked: [0],
+                            droppedSignatures: [.addEdge(from: .new("t1"), to: .existing("fd-1"), kind: .blocks)])
+    let reviewGraph = GraphSnapshot(beads: ["fd-1": BeadSnapshot(id: "fd-1", title: "Existing", status: "open")])
+
+    /// Polish has landed and the review sent back `sentBack`; its files wait in `revisions/1/`.
+    func sentBackTape() throws -> Tape {
+        var tape = try polishTape()
+        let dir = store.revisionDirectory(1)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try amended.encoded().write(to: dir.appendingPathComponent("changeset.json"))
+        try Data(json(reviewGraph).utf8).write(to: dir.appendingPathComponent("graph.json"))
+        TapePlanner.apply(.revise(sentBack), to: &tape)
+        return tape
+    }
+
+    /// `sentBackTape` with the review checkpoint landed: what the Revise round reads.
+    func reviewedTape() throws -> Tape {
+        var tape = try sentBackTape()
+        try seed(&tape, .yourReview, round: 1, files: ["changeset.json": String(decoding: try amended.encoded(), as: UTF8.self),
+                                                       "graph.json": json(reviewGraph), "plan.md": draftPlan])
+        return tape
+    }
+
+    func testYourReviewCheckpointCopiesFilesNoAgent() async throws {
+        let runner = ScriptedHarnessRunner { _ in failed("no agent runs in a review checkpoint") }
+        var tape = try sentBackTape()
+        tape.pendingNotes = [.legacy("keep it small", index: 0)]
+        let (cp, files) = try checkpoint(try await executor(runner).run(PlannedRound(stage: .yourReview, round: 1, major: false),
+                                                                        inputs(config(), tape: tape)))
+        XCTAssertTrue(runner.calls.isEmpty, "\(runner.calls.map(\.executable))")
+        XCTAssertEqual(cp.stage, .yourReview)
+        XCTAssertEqual(cp.round, 1)
+        XCTAssertFalse(cp.major)
+        XCTAssertEqual(try ChangeSet.decode(try XCTUnwrap(files["changeset.json"])), amended)
+        XCTAssertEqual(try IntakeJSON.decoder.decode(GraphSnapshot.self, from: try XCTUnwrap(files["graph.json"])), reviewGraph)
+        XCTAssertEqual(text(files["plan.md"]), draftPlan, "the plan rides along, as on every later checkpoint")
+        XCTAssertEqual(cp.record.note, sentBack.note)
+        XCTAssertEqual(cp.record.slots, [])
+        XCTAssertEqual(cp.record.changeCount, 2, "the edited op and the added task, against the encoded set")
+        XCTAssertEqual(cp.record.annotations, [], "notes are for the Revise round's agent, not consumed here")
+    }
+
+    func testYourReviewWithoutItsFilesPauses() async throws {
+        var tape = try polishTape()
+        TapePlanner.apply(.revise(sentBack), to: &tape)
+        let (d, _) = try paused(try await executor(ScriptedHarnessRunner { _ in failed("x") })
+            .run(PlannedRound(stage: .yourReview, round: 1, major: false), inputs(config(), tape: tape)))
+        XCTAssertEqual(d.category, .harnessError)
+    }
+
+    func testReviseUsesEncoderWithoutPolisher() async throws {
+        let split = ChangeOp.createBead(NewBead(tempId: "t2", title: "Second half", description: "d"))
+        let runner = ScriptedHarnessRunner { [unowned self] call in
+            ok(call, "rev-1", self.patchReply(ChangeSetPatch(
+                replace: [.init(index: 1, op: .createBead(NewBead(tempId: "t1", title: "First half", description: "d")))],
+                add: [split])))
+        }
+        var cfg = config()
+        cfg.polisher = nil
+        let (cp, files) = try checkpoint(try await executor(runner).run(PlannedRound(stage: .revise, round: 1, major: true),
+                                                                        inputs(cfg, tape: try reviewedTape())))
+        let seat = try XCTUnwrap(runner.calls("polisher").first)
+        XCTAssertEqual(seat.executable, "codex")
+        XCTAssertEqual(seat.model, codexA.model)
+        XCTAssertEqual(cp.record.slots.map(\.role), ["encoder"])
+        XCTAssertTrue(runner.calls("correction").isEmpty)
+        let cs = try ChangeSet.decode(try XCTUnwrap(files["changeset.json"]))
+        XCTAssertEqual(cs.ops.first, amended.ops[0], "the reviewer's edit is kept exactly")
+        XCTAssertEqual(cs.ops.count, 3)
+        XCTAssertEqual(cs.graphObservedAt, encodeObservedAt)
+        XCTAssertEqual(cp.record.changeCount, 2)
+        XCTAssertNotNil(files["plan.md"])
+        XCTAssertNotNil(files["graph.json"])
+
+        // The prompt is the Revise prompt: the note, the chosen task with its fields, and the lock.
+        XCTAssertTrue(seat.prompt.contains("Reviewer requests"), seat.prompt)
+        XCTAssertTrue(seat.prompt.contains(sentBack.note), seat.prompt)
+        XCTAssertTrue(seat.prompt.contains("`new:t1`") && seat.prompt.contains("New"), seat.prompt)
+        XCTAssertTrue(seat.prompt.contains(work.appendingPathComponent("changeset.json").path), seat.prompt)
+        XCTAssertTrue(seat.prompt.contains("locked"), seat.prompt)
+    }
+
+    func testReviseUsesThePolisherWhenThereIsOne() async throws {
+        let runner = ScriptedHarnessRunner { [unowned self] call in
+            ok(call, "rev-1", self.patchReply(ChangeSetPatch(remove: [1])))
+        }
+        let (cp, _) = try checkpoint(try await executor(runner).run(PlannedRound(stage: .revise, round: 1, major: true),
+                                                                    inputs(config(), tape: try reviewedTape())))
+        XCTAssertEqual(runner.calls("polisher").first?.model, claudeB.model)
+        XCTAssertEqual(cp.record.slots.map(\.role), ["polisher"])
+    }
+
+    func testReviseLockedPatchGetsOneCorrectionThenFails() async throws {
+        let touchLocked = ChangeSetPatch(replace: [.init(index: 0, op: .editBead(
+            id: "fd-1", set: FieldSet(title: "Mine now"), pre: existingPre, delivery: nil))])
+        let runner = ScriptedHarnessRunner { [unowned self] call in ok(call, "rev-1", self.patchReply(touchLocked)) }
+        let tape = try reviewedTape()
+        let review = store.checkpointDirectory(try XCTUnwrap(tape.head?.id))
+        let before = try Data(contentsOf: review.appendingPathComponent("changeset.json"))
+        let (d, rec) = try paused(try await executor(runner).run(PlannedRound(stage: .revise, round: 1, major: true),
+                                                                 inputs(config(), tape: tape)))
+        XCTAssertEqual(d.category, .invalidOutput)
+        XCTAssertTrue(d.detail.contains("reviewer"), d.detail)
+        XCTAssertEqual(runner.calls("polisher").count, 1)
+        let correction = try XCTUnwrap(runner.calls("correction").first)
+        XCTAssertEqual(runner.calls("correction").count, 1, "one correction turn, then the round fails")
+        XCTAssertTrue(correction.arguments.contains("rev-1"), "resumed, not a new session")
+        XCTAssertEqual(correction.prompt, RoundPrompts.patchCorrection(
+            problems: ReviseScope(revision: sentBack, base: amended).problems(touchLocked),
+            changeSetFile: work.appendingPathComponent("changeset.json").path))
+        XCTAssertEqual(rec.slots.last?.status, .failed)
+        XCTAssertEqual(try Data(contentsOf: review.appendingPathComponent("changeset.json")), before, "the review checkpoint is intact")
+    }
+
+    /// Re-adding what the reviewer dropped is refused, and a corrected patch lands.
+    func testReviseReaddingADroppedOpIsCorrected() async throws {
+        let runner = ScriptedHarnessRunner { [unowned self] call in
+            call.role == "correction" ? ok(call, "rev-1", self.patchReply(ChangeSetPatch()))
+                : ok(call, "rev-1", self.patchReply(ChangeSetPatch(add: [self.sentBack.droppedSignatures[0]])))
+        }
+        let (cp, files) = try checkpoint(try await executor(runner).run(PlannedRound(stage: .revise, round: 1, major: true),
+                                                                        inputs(config(), tape: try reviewedTape())))
+        XCTAssertEqual(runner.calls("correction").count, 1)
+        XCTAssertEqual(try ChangeSet.decode(try XCTUnwrap(files["changeset.json"])), amended)
+        XCTAssertEqual(cp.record.changeCount, 0)
+    }
+
     // MARK: - Shadow graph + bv analytics (Task 7b wiring)
 
     /// A shadow builds successfully (`project/.beads` exists): FD itself runs the three `bv`

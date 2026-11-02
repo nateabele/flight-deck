@@ -95,6 +95,7 @@ public struct ThreadWorkspace: Equatable, Sendable {
         case .polish: "Polish \(cp.round)"
         case .freshEyes: "Fresh eyes"
         case .dedup: "Dedup"
+        case .yourReview, .revise: cp.stage.versionName(round: cp.round)
         }
     }
 

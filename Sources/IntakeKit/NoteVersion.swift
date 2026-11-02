@@ -12,6 +12,9 @@ extension Stage {
         case .polish: "Polish \(round)"
         case .freshEyes: "Fresh eyes"
         case .dedup: "Dedup"
+        // The first send-back is the only one most tapes have; a later one carries its number.
+        case .yourReview: round > 1 ? "Your review \(round)" : "Your review"
+        case .revise: round > 1 ? "Revise \(round)" : "Revise"
         }
     }
 }

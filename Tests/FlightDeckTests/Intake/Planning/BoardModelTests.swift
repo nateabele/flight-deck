@@ -312,6 +312,43 @@ final class BoardModelTests: XCTestCase {
         XCTAssertEqual(past.groups.first { $0.name == "POLISH" }?.extendable, .polish)
     }
 
+    /// A send-back (spec §7.5) appends the review checkpoint and one Revise round after the
+    /// planned route; they show on the strip as they land, and neither bracket offers + or −.
+    func testSendBackAppendsYourReviewAndReviseWithNoExtendOrTrim() throws {
+        let sketch: [Checkpoint] = [cp(1, .draft, major: true, at: 0), cp(2, .refine, 1, major: false, at: 100),
+                                    cp(3, .refine, 2, major: true, at: 200), cp(4, .encode, major: true, at: 300)]
+        let revision = Revision(number: 1, note: "split it", chosen: ["new:t1"], locked: [], droppedSignatures: [])
+        let sent = Tape(checkpoints: sketch, status: .idle, revisions: [revision])
+        let pending = try board(try intake(.sketch), sent)
+        XCTAssertEqual(pending.slots.map(\.code), ["CLR1", "DRFT", "RF1", "RF2", "ENC", "YOUR", "REV", "REV"])
+        XCTAssertEqual(pending.slots.suffix(3).map(\.name), ["Your review", "Revise", "Review"])
+        XCTAssertEqual(pending.slots.suffix(3).map(\.state), [.future, .future, .future])
+        XCTAssertEqual(pending.slots.map(\.id).suffix(3), ["yourReview-1", "revise-1", "review"])
+
+        let landed = Tape(checkpoints: sketch + [cp(5, .yourReview, 1, major: false, at: 310), cp(6, .revise, 1, major: true, at: 400)],
+                          status: .reachedReview, revisions: [revision])
+        let revised = try board(try intake(.sketch), landed)
+        XCTAssertEqual(revised.slots.suffix(3).map(\.checkpointID), [5, 6, nil])
+        XCTAssertEqual(revised.slots.suffix(3).map(\.state), [.done, .done, .done])
+        XCTAssertEqual(BoardModel.extendableStages(tape: landed, config: try XCTUnwrap(try intake(.sketch).roundConfig)), [])
+        XCTAssertEqual(revised.groups.map(\.extendable), [nil, nil])
+        XCTAssertEqual(revised.groups.map(\.trimmable), [nil, nil])
+
+        // Full plan: past polish, a send-back offers neither + nor − on the POLISH bracket.
+        let full = try intake(.fullPlan)
+        var tape = Tape(revisions: [revision])
+        var id = 0
+        while let next = TapePlanner.next(after: tape, config: try XCTUnwrap(full.roundConfig)), next.stage != .revise {
+            id += 1
+            tape.checkpoints.append(cp(id, next.stage, next.round, major: next.major, at: TimeInterval(id * 10)))
+        }
+        XCTAssertEqual(tape.head?.stage, .yourReview)
+        let model = try board(full, tape)
+        XCTAssertEqual(model.groups.map(\.extendable), [nil, nil, nil])
+        XCTAssertEqual(model.groups.map(\.trimmable), [nil, nil, nil])
+        XCTAssertEqual(model.slots.suffix(3).map(\.code), ["YOUR", "REV", "REV"])
+    }
+
     /// − removes a round only the runner hasn't started: offered while the cycle has a scheduled
     /// slot, withheld once the only rounds left are landed, in the air, or the failed one.
     func testTrimIsOfferedOnlyWhileTheCycleHasAScheduledRound() throws {

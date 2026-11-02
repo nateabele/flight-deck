@@ -302,8 +302,9 @@ private actor TapeKeeper {
             case .stop:
                 stop = true
                 tape.target = .none
-            case .step, .nextMajor, .toReview:
-                // ⏹ then a fresh ▶ in the same batch: the later command wins.
+            case .step, .nextMajor, .toReview, .revise:
+                // ⏹ then a fresh ▶ (or a send-back, which plays to review) in the same batch:
+                // the later command wins.
                 stop = false
                 TapePlanner.apply(envelope.command, to: &tape)
             case .pause, .note, .removeNote, .setNoteKind, .extend, .trim:

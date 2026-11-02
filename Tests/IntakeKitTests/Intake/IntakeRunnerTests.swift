@@ -177,6 +177,64 @@ final class IntakeRunnerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.checkpointDirectory(4).appendingPathComponent("changeset.json").path))
     }
 
+    // MARK: - Send back (spec §7.5)
+
+    /// Sketch run to review, then sent back: the encoded set as the reviewer left it in
+    /// `revisions/1/`, and the `.revise` command the app sends.
+    func sendBack(locked: Set<Int>) async throws -> Revision {
+        _ = try store.appendCommand(.toReview)
+        _ = await runner(scripted()).run()
+        let encoded = store.checkpointDirectory(4)
+        let dir = store.revisionDirectory(1)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for name in ["changeset.json", "graph.json"] {
+            try FileManager.default.copyItem(at: encoded.appendingPathComponent(name), to: dir.appendingPathComponent(name))
+        }
+        let revision = Revision(number: 1, note: "Add the follow-on task", chosen: ["fd-1"], locked: locked, droppedSignatures: [])
+        _ = try store.appendCommand(.revise(revision))
+        return revision
+    }
+
+    /// The Revise seat in Sketch is the encoder; its prompt is the Revise prompt.
+    fileprivate func reviser(_ patch: ChangeSetPatch) -> AsyncScriptedRunner {
+        AsyncScriptedRunner { call in
+            ["polisher", "correction"].contains(call.role) ? ok(call, "rvs", json(ChangeSetPatchOutput(patch: patch, summary: "revised")))
+                : failed("unexpected seat \(call.role)")
+        }
+    }
+
+    func testSendBackRunsOneReviseRoundBackToReview() async throws {
+        _ = try await sendBack(locked: [])
+        let commands = reviser(ChangeSetPatch(add: [.createBead(NewBead(tempId: "t1", title: "Follow-on", description: "d"))]))
+        let status = await runner(commands).run()
+        XCTAssertEqual(status, .reachedReview)
+        let tape = store.loadTape()
+        XCTAssertEqual(tape.checkpoints.map(\.stage), [.draft, .refine, .refine, .encode, .yourReview, .revise])
+        XCTAssertEqual(tape.checkpoints.suffix(2).map(\.major), [false, true])
+        XCTAssertEqual(tape.checkpoints[4].record.note, "Add the follow-on task")
+        XCTAssertEqual(commands.calls.filter { $0.executable != "br" }.count, 1, "the review checkpoint runs no agent")
+        let revised = try ChangeSet.decode(Data(contentsOf: store.checkpointDirectory(6).appendingPathComponent("changeset.json")))
+        XCTAssertEqual(revised.ops.count, 2)
+    }
+
+    func testReviseRefusedTwiceFailsTheTapeAndKeepsTheReviewCheckpoint() async throws {
+        _ = try await sendBack(locked: [0])
+        let touchLocked = ChangeSetPatch(replace: [.init(index: 0, op: .editBead(
+            id: "fd-1", set: FieldSet(title: "Mine"), pre: Precondition(status: "open", assignee: nil), delivery: nil))])
+        let commands = reviser(touchLocked)
+        let status = await runner(commands).run()
+        XCTAssertEqual(status, .failed)
+        let tape = store.loadTape()
+        XCTAssertEqual(tape.status, .failed)
+        XCTAssertEqual(tape.pauseDiagnosis?.category, .invalidOutput)
+        XCTAssertEqual(commands.calls("correction").count, 1)
+        XCTAssertEqual(tape.head?.stage, .yourReview, "the review checkpoint stays the head")
+        let review = try XCTUnwrap(tape.head)
+        XCTAssertEqual(try Data(contentsOf: store.checkpointDirectory(review.id).appendingPathComponent("changeset.json")),
+                       try Data(contentsOf: store.revisionDirectory(1).appendingPathComponent("changeset.json")),
+                       "the amended set is intact")
+    }
+
     // MARK: - Visuals (P2a V4)
 
     /// Each checkpoint records the block states it saw (`checkpoints/<n>/visuals.json`), so an
