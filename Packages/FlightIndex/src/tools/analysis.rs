@@ -2,14 +2,14 @@
 //! `refs`, `calls`.
 
 use super::caps::{by_proximity, counts, symbol_id, Fit, LIST_LIMIT};
-use super::{impact, is_test_path, range, Ctx, Format, ToolError, ToolResult};
+use super::{impact, impact_index, is_test_path, range, Ctx, Format, ToolError, ToolResult};
 use crate::facts::{RefKind, SymbolKind};
 use crate::graph::{Confidence, SymId};
 use crate::query::{CallEntry, Direction, SymbolHit};
 use crate::links::Views;
 use crate::near::Near;
 use crate::resolve::Resolved;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
@@ -312,6 +312,17 @@ pub fn stats(c: &Ctx) -> ToolResult {
     for fi in top.into_iter().take(5).filter(|i| !g.importers[*i as usize].is_empty()) {
         let _ = writeln!(out, "  {} ×{}", g.abs(fi).display(), g.importers[fi as usize].len());
     }
+    // How much of this view's code crosses each link: a link whose imports do not resolve shows
+    // 0 here, which is the difference between "linked" and "followed".
+    let views = c.views();
+    if views.len() > 1 {
+        out.push_str("links (file imports, references that cross):\n");
+        for v in 1..views.len() {
+            let (imports, refs) = views.crossing(v);
+            let dir = if c.members[v - 1].role == crate::links::Role::Linked { "into it" } else { "from it" };
+            let _ = writeln!(out, "  {} via {}: {imports} import(s), {refs} reference(s) {dir}", views.tag(v).unwrap_or_default(), c.members[v - 1].via.join(", "));
+        }
+    }
     Ok(out)
 }
 
@@ -367,9 +378,11 @@ pub fn impact(c: &Ctx) -> ToolResult {
         }
     }
     // List B: co-change partners by confidence, among the files this view has.
+    // Each seed's partners among the view's files are read once per graph and HEAD (`impact_index`).
     let co = (c.cochange)();
+    let index = g.impact_index();
     let partners: Vec<impact::Partner> = match &co {
-        Ok(co) => impact::ranked_partners(co, &seeds, impact::MIN_SUPPORT).into_iter().filter(|p| g.file_idx(Path::new(&p.path)).is_some()).collect(),
+        Ok(co) => impact_index::ranked_partners(index, co, &seeds, |p| impact_index::has_file(g, p)),
         Err(_) => Vec::new(),
     };
     let mut partner_keys: Vec<(usize, PathBuf)> = Vec::new();
@@ -380,11 +393,11 @@ pub fn impact(c: &Ctx) -> ToolResult {
             partner_keys.push(k);
         }
     }
-    let mut ranked = impact::interleave(&importers, &partner_keys);
-    // The interleave is the measured default order (see impact.rs); an explicit `near` still wins.
-    if let Some(n) = near.as_ref().filter(|_| c.args.has(&["near"])) {
-        n.sort_by_file(&mut ranked, |r| local(r.0, &r.1));
-    }
+    // The interleave is the measured order (see impact.rs), and `near` never re-sorts it, even
+    // when passed explicitly: that cost File@10 in every seeding measured on both repositories
+    // (tessera -1.7 / -2.5, flight-deck -4.8 / -2.3; contract doc, "near"). Nearness pulls the
+    // importers up and the co-change half down, undoing the 50:50 split.
+    let ranked = impact::interleave(&importers, &partner_keys);
 
     let mut out = format!("Impact analysis: {}\n", path.display());
     if let Some(n) = &near {
@@ -410,33 +423,8 @@ pub fn impact(c: &Ctx) -> ToolResult {
     }
 
     // Tests: every one linked to a seed, uncapped and whatever `include_tests` says.
-    let seed_keys: HashSet<(String, &str)> = seeds.iter().filter_map(|s| g.file_idx(Path::new(s)).map(|i| (impact::source_key(s), g.file(i).language))).collect();
-    let mut name_matches: Vec<(usize, PathBuf)> = Vec::new();
-    if !seed_keys.is_empty() {
-        // A stem such as `index` or `types` names many sources; a test can only be matched to one
-        // of them by name when its stem is unique among the sources of that language.
-        let mut sources: HashMap<(String, &str), usize> = HashMap::new();
-        let live: Vec<u32> = (0..g.files.len() as u32).filter(|i| g.file(*i).alive).collect();
-        for i in &live {
-            let f = g.file(*i);
-            if !is_test_path(&f.path) {
-                *sources.entry((impact::source_key(&f.path), f.language)).or_default() += 1;
-            }
-        }
-        for i in &live {
-            let f = g.file(*i);
-            // Only the file asked about is left out: a test the diff already edits is one to run.
-            if !is_test_path(&f.path) || *i == fi {
-                continue;
-            }
-            if let Some(subject) = impact::test_subject(&f.path) {
-                let k = (subject, f.language);
-                if seed_keys.contains(&k) && sources.get(&k) == Some(&1) {
-                    name_matches.push((0, g.abs(*i)));
-                }
-            }
-        }
-    }
+    let seed_keys: Vec<(String, &'static str)> = seeds.iter().filter_map(|s| g.file_idx(Path::new(s)).map(|i| (impact::source_key(s), g.file(i).language))).collect();
+    let name_matches: Vec<(usize, PathBuf)> = index.name_matches(&seed_keys, fi).into_iter().map(|i| (0, g.abs(i))).collect();
     let test_importers: Vec<((usize, PathBuf), u32)> =
         by_depth.iter().filter(|(v, e)| e.depth == 1 && is_test(*v, &e.path)).map(|(v, e)| ((*v, e.path.clone()), e.depth)).collect();
     let test_partners: Vec<((usize, PathBuf), impact::Why)> =
@@ -575,6 +563,7 @@ fn ref_kind(k: RefKind) -> &'static str {
         RefKind::Call => "call",
         RefKind::Type => "type",
         RefKind::Use => "use",
+        RefKind::Macro => "macro",
     }
 }
 

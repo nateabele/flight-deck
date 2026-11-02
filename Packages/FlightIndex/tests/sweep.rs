@@ -103,7 +103,7 @@ fn an_in_place_edit_of_a_clean_tracked_file_is_found_with_nothing_flagged_before
 fn replace_by_rename_deletion_creation_and_directory_moves_agree_with_git_status() {
     let mut r = rig();
     r.edit("printf 'module A exposing (a)\\n\\na = 1\\n' > $R/src/A.elm.tmp && mv $R/src/A.elm.tmp $R/src/A.elm");
-    r.edit("sed -i '' 's/a = 1/a = 2/' $R/src/A.elm");
+    r.edit("perl -pi -e 's/a = 1/a = 2/' $R/src/A.elm");
     r.edit("rm $R/src/B.elm");
     r.edit("printf 'module C exposing (c)\\n\\nc = 1\\n' > $R/src/C.elm");
     r.edit("printf 'export const n = 1;\\n' > $R/brand/new.ts 2>/dev/null || (mkdir -p $R/brand/deeper && printf 'export const n = 1;\\n' > $R/brand/deeper/new.ts)");
@@ -165,7 +165,7 @@ fn a_hundred_mixed_external_edits_are_each_found_by_the_next_sweep() {
         let script = match i % 5 {
             0 => format!("printf 'pub fn m{i}() {{}}\\n' >> $R/{rel}"),
             1 => format!("printf 'pub fn m{i}() {{}}\\n' > $R/{rel}.tmp && mv $R/{rel}.tmp $R/{rel}"),
-            2 => format!("printf 'pub fn m{i}() {{}}\\n' >> $R/{rel}; sed -i '' 's/pub fn/pub  fn/' $R/{rel}"),
+            2 => format!("printf 'pub fn m{i}() {{}}\\n' >> $R/{rel}; perl -pi -e 's/pub fn/pub  fn/' $R/{rel}"),
             3 => format!("printf 'pub fn m{i}() {{}}\\n' >> $R/{rel}"),
             _ => format!("rm -f $R/{rel}"),
         };
@@ -206,11 +206,30 @@ fn a_sweep_takes_about_a_millisecond_per_thousand_files() {
     let view = git::view_for_path(&r.root).unwrap();
     let mut snap = Snapshot::take_with_window(&view, &r.root.join(".git"), 0.0);
     let _ = snap.check();
-    let t = std::time::Instant::now();
+    // Timed in CPU time, and the fastest of 20 sweeps: wall time on a loaded machine (load above
+    // 80) measures the scheduler, not the sweep, and failed here while the sweep was as cheap as
+    // ever. A sweep that really got slower is slower in CPU time on every run. The sweep fans out
+    // over rayon, so it runs in a one-thread pool whose thread does all of its work, and that
+    // thread's clock is the sweep's whole cost (other tests in this process do not count).
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+    let mut best = std::time::Duration::MAX;
     for _ in 0..20 {
-        assert!(snap.check().is_empty());
+        let cpu = pool.install(|| {
+            let t = thread_cpu_time();
+            assert!(snap.check().is_empty());
+            thread_cpu_time().saturating_sub(t)
+        });
+        best = best.min(cpu);
     }
-    let per = t.elapsed() / 20;
-    assert!(per < std::time::Duration::from_millis(40), "2000 files swept in {per:?}");
+    assert!(best < std::time::Duration::from_millis(40), "2000 files swept in {best:?} of CPU");
     let _ = Path::new("");
+}
+
+/// CPU time this thread has used, user and system (the sweep is mostly `lstat` calls).
+fn thread_cpu_time() -> std::time::Duration {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `ts` is a valid out-pointer; CLOCK_THREAD_CPUTIME_ID exists on macOS and Linux.
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+    assert_eq!(rc, 0, "clock_gettime(CLOCK_THREAD_CPUTIME_ID)");
+    std::time::Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
 }

@@ -94,6 +94,22 @@ fn grep_orders_rows_by_file_importance_then_name() {
 }
 
 #[test]
+fn grep_puts_rows_from_a_file_named_after_the_query_first() {
+    let (_d, svc) = service();
+    let r = init_repo();
+    // `hub.ts` is the most imported file; `SessionStore.ts` is named after the word searched.
+    write(&r.root, "hub.ts", "export function session_hub() {}\n");
+    write(&r.root, "SessionStore.ts", "export function session_load() {}\n");
+    for i in 0..5 {
+        write(&r.root, &format!("u{i}.ts"), &format!("import {{ session_hub }} from './hub';\nexport function u{i}() {{ session_hub(); }}\n"));
+    }
+    commit_all(&r.root, "init");
+    let t = ok(&svc, &r.root, "grep", json!({"query": "session"}));
+    let pos = |n: &str| t.lines().position(|l| l.starts_with(&format!("{n} "))).unwrap_or(usize::MAX);
+    assert!(pos("session_hub") != usize::MAX && pos("session_load") < pos("session_hub"), "{t}");
+}
+
+#[test]
 fn calls_header_counts_what_it_shows_of_the_total() {
     let (_d, svc) = service();
     let r = init_repo();
@@ -243,4 +259,25 @@ fn ids_work_with_callers_the_call_tree_and_a_near_seed() {
     assert!(at(&t, "go") < at(&t, "later"), "{t}");
     let t = ok(&svc, &r.root, "calls", json!({"name": id, "kind": "function", "direction": "callers", "near": [r.root.join("far/zzz.ts").display().to_string()]}));
     assert!(at(&t, "later") < at(&t, "go"), "{t}");
+}
+
+#[test]
+fn find_narrows_to_a_file_or_directory_with_file_path() {
+    let (_d, svc) = service();
+    let r = init_repo();
+    for dir in ["web", "web/admin", "api"] {
+        for i in 0..3 {
+            write(&r.root, &format!("{dir}/v{i}.ts"), "export function view() { return 1; }\n");
+        }
+    }
+    commit_all(&r.root, "init");
+    let t = ok(&svc, &r.root, "find", json!({"name": "view", "limit": 2}));
+    assert!(t.contains("narrow with kind= or file_path= (a file or directory)"), "{t}");
+    let t = ok(&svc, &r.root, "find", json!({"name": "view", "file_path": "web/admin"}));
+    assert!(t.starts_with("Found 3 match(es)") || t.contains("Found 3 match(es)"), "{t}");
+    assert!(!t.contains("/api/") && !t.contains("web/v0.ts"), "{t}");
+    let t = ok(&svc, &r.root, "find", json!({"name": "view", "file_path": "web"}));
+    assert!(t.contains("Found 6 match(es)"), "a directory takes in its subdirectories: {t}");
+    let t = ok(&svc, &r.root, "find", json!({"name": "view", "file_path": "api/v1.ts"}));
+    assert!(t.contains("Found 1 match(es)") && t.contains("api/v1.ts"), "{t}");
 }
