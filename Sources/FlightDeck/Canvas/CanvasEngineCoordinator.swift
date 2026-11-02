@@ -16,6 +16,8 @@ enum CanvasStreamLimits { static let maxEnvelope = 40 * 1024 }
     func boot() async throws
     func submit(_ command: String) async throws -> String
     func stream(_ envelope: String) async throws -> String
+    /// Native has marked this runtime ready, so it takes writes now: the shell may begin work that needs them (a post-replay snapshot). Best effort.
+    func afterReady() async
     func show()
     func closeView()
     func stop()
@@ -24,6 +26,7 @@ enum CanvasStreamLimits { static let maxEnvelope = 40 * 1024 }
 extension CanvasEngineRuntime {
     var information: String? { nil }; var isVisible: Bool { false }
     func stream(_ envelope: String) async throws -> String { throw CanvasControlError.notReady }
+    func afterReady() async {}
 }
 
 // Owns native lifetime only. The runtime's boot returns only after TS has validated replay.
@@ -65,6 +68,7 @@ extension CanvasEngineRuntime {
                 guard let self else { return }; try self.check(issued)
                 guard self.state == .replaying else { throw CanvasControlError.notReady }
                 self.state = .ready
+                await engine.afterReady()
             } catch {
                 guard let self, self.lease == issued else { return }
                 self.revoke(); self.state = .failed; self.failure = String(describing: error)

@@ -235,7 +235,8 @@ test('a canvas opened after a long full replay and never edited gets a sealed sn
   const host = await longJournal(); host.sealSnapshots = true;
   const slow = await reopen(host);
   assert.equal(slow.recoveryStatus!.mode, 'full');
-  await (slow as any).queue;                                    // the snapshot write is queued behind recovery, not part of it
+  assert.equal(host.snapshotRecords, 0, 'nothing is written while the host is still replaying');
+  await slow.sealAfterReady();                                  // native has acknowledged readiness
   assert.equal(host.snapshotRecords, 1); assert.equal(host.bundle.snapshot!.throughSeq, 140); assert.equal(host.bundle.snapshot!.sealed, true);
   assert.equal(host.bundle.lastSeq, 140, 'no event was appended to carry it');
   resetPerfStats(); const fast = await reopen(host);
@@ -243,11 +244,26 @@ test('a canvas opened after a long full replay and never edited gets a sealed sn
   assert.equal(JSON.stringify(fast.state), JSON.stringify(slow.state));
   await edit(slow, 'after', 5); await (slow as any).queue; assert.equal(host.snapshotRecords, 1, 'and it is not written twice');
 });
+test('the post-replay snapshot waits for native readiness: a host that refuses every write while replaying is not asked, and is asked once ready', async () => {
+  // The production host's predicate (CanvasControl `canMutate`): writes are refused until the coordinator says ready, which is after the whole boot returns.
+  const host = await longJournal(); host.sealSnapshots = true;
+  let ready = false; const attempts: string[] = [];
+  const gate = <T extends (...args: any[]) => Promise<any>>(name: string, call: T) => (async (...args: any[]) => { attempts.push(`${name}:${ready}`); if (!ready) throw Object.assign(new Error('engine_not_ready'), { code: 'engine_not_ready' }); return call(...args); }) as unknown as T;
+  host.putBlob = gate('putBlob', host.putBlob.bind(host)); host.recordSnapshot = gate('recordSnapshot', host.recordSnapshot!.bind(host)); host.append = gate('append', host.append.bind(host));
+  const slow = await CanvasEngine.open(host, 'canvas-a', options(host)); await slow.verified();
+  assert.equal(slow.recoveryStatus!.mode, 'full');
+  await (slow as any).queue;
+  assert.deepEqual(attempts, [], 'opening and recovering made no write while the host was replaying');
+  ready = true; await slow.sealAfterReady();
+  assert.deepEqual(attempts, ['putBlob:true', 'recordSnapshot:true']);
+  assert.equal(host.bundle.snapshot!.throughSeq, 140); assert.equal(host.bundle.snapshot!.sealed, true); assert.equal(host.bundle.lastSeq, 140);
+  await slow.sealAfterReady(); assert.equal(attempts.length, 2, 'and once the head is sealed it is not written again');
+});
 test('the head snapshot is refused if the head moved or the lease is stale, and then the next commit carries it instead', async () => {
   const host = await longJournal(); host.sealSnapshots = true;
   let refusals = 0;
   host.recordSnapshot = async () => { refusals++; throw new Error('lease'); };
-  const slow = await reopen(host); await (slow as any).queue;
+  const slow = await reopen(host); await slow.sealAfterReady();
   assert.equal(refusals, 1); assert.equal(host.bundle.snapshot!.throughSeq, 0); assert.match(slow.snapshotStatus!.reason, /lease/);
   const appends: unknown[] = []; const append = host.append.bind(host); host.append = async r => { appends.push(r.snapshot); return append(r); };
   await edit(slow, 'next', 5);
@@ -256,7 +272,7 @@ test('the head snapshot is refused if the head moved or the lease is stale, and 
 });
 test('a host without the snapshot-only call leaves the snapshot to the next commit', async () => {
   const host = await longJournal(); host.sealSnapshots = true; (host as any).recordSnapshot = undefined;
-  const slow = await reopen(host); await (slow as any).queue;
+  const slow = await reopen(host); await slow.sealAfterReady();
   assert.equal(host.bundle.snapshot!.throughSeq, 0);
   await edit(slow, 'next', 5); assert.equal(host.bundle.snapshot!.throughSeq, 141); assert.equal(host.bundle.snapshot!.sealed, true);
 });

@@ -62,6 +62,10 @@ import WebKit
         information = reply
         return reply
     }
+    func afterReady() async {
+        // Returns at once; the shell queues the snapshot behind its own commands. A refusal or a busy view just leaves it to the next commit.
+        _ = try? await evaluate("return window.flightdeckCanvas.ready();", input: "")
+    }
     func stream(_ envelope: String) async throws -> String {
         let reply = try await evaluate("return await window.flightdeckCanvas.stream(input);", input: envelope)
         let value = try CanvasJSON.parse(Data(reply.utf8))

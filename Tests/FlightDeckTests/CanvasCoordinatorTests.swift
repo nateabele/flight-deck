@@ -6,8 +6,10 @@ final class CanvasCoordinatorTests: XCTestCase {
     final class Runtime: CanvasEngineRuntime {
         var onBoot: (() throws -> Void)?
         var submitWork: (() async throws -> String)?
-        var boots = 0, shown = 0, closed = 0, stopped = 0, submissions = 0
+        var onReady: (() -> Void)?
+        var boots = 0, shown = 0, closed = 0, stopped = 0, submissions = 0, readied = 0
         func boot() async throws { boots += 1; try onBoot?() }
+        func afterReady() async { readied += 1; onReady?() }
         func submit(_ command: String) async throws -> String { submissions += 1; return try await submitWork?() ?? "committed" }
         func show() { shown += 1 }; func closeView() { closed += 1 }; func stop() { stopped += 1 }
     }
@@ -30,6 +32,30 @@ final class CanvasCoordinatorTests: XCTestCase {
         XCTAssertEqual(made, 1); XCTAssertEqual(runtime.closed, 1); XCTAssertEqual(runtime.shown, 2)
         let reply = try await c.apply("{}")
         XCTAssertEqual(reply, "committed")
+    }
+    /// The post-replay snapshot is a write. The production runtime's write predicate is the coordinator's own `.ready`, which is only set after boot returns,
+    /// so the runtime is told when that has happened: a write attempted during boot is refused, the same write after `afterReady` is allowed.
+    func testPostReplayWritesWaitForTheCoordinatorToBeReady() async throws {
+        let (storage, root) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = Runtime(); var c: CanvasEngineCoordinator!
+        var duringBoot: Bool?, afterReady: Bool?
+        let canMutate = { c.state == .ready }   // CanvasControl's `canMutate: { owner?.state == .ready }`
+        c = CanvasEngineCoordinator(storage: storage, enabled: { true }) { lease in
+            runtime.onBoot = { try c.replaying(lease); duringBoot = canMutate() }
+            runtime.onReady = { afterReady = canMutate() }
+            return runtime
+        }
+        c.start(); await c.waitForBoot()
+        XCTAssertEqual(duringBoot, false, "the host refuses writes while it is replaying")
+        XCTAssertEqual(afterReady, true, "readiness is acknowledged to the runtime after the coordinator is ready")
+        XCTAssertEqual(runtime.readied, 1); XCTAssertEqual(c.state, .ready)
+    }
+    func testAFailedBootIsNeverToldItIsReady() async throws {
+        let (storage, root) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = Runtime()
+        let c = CanvasEngineCoordinator(storage: storage, enabled: { true }) { _ in runtime }
+        c.start(); await c.waitForBoot()
+        XCTAssertEqual(c.state, .failed); XCTAssertEqual(runtime.readied, 0)
     }
     func testNoReadyFromUnvalidatedBootAndNoRecoveringQueue() async throws {
         let (storage, root) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }

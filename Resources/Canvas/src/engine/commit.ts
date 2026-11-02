@@ -59,7 +59,7 @@ export class CanvasEngine {
   private constructor(host: CanvasHost, canvasId: string, options: EngineOptions) { this.host = host; this.canvasId = canvasId; this.options = options; }
   static async open(host: CanvasHost, canvasId: string, options: EngineOptions) {
     const engine = new CanvasEngine(host, canvasId, { ...options, lease: structuredClone(options.lease), initial: structuredClone(options.initial) });
-    await engine.recover(); return engine;
+    await engine.serialize(() => engine.reload(undefined, true)); return engine;
   }
   private threads() { return this.replayer.annotations; }
   /** Why the last periodic snapshot was skipped, if it was. A snapshot is an optimization: its failure never refuses a command. */
@@ -109,7 +109,7 @@ export class CanvasEngine {
     return this.retained.refs;
   }
   private serialize<T>(work: () => Promise<T>): Promise<T> { const next = this.queue.then(work); this.queue = next.catch(() => {}); return next; }
-  private async reload(bundle?: RecoveryBundle) {
+  private async reload(bundle?: RecoveryBundle, opening = false) {
     const { replayer, checkpoints, captures, stateHash: _, recovery, timings, hydrator, needsSnapshot, ...next } = await recoverCanvas(this.host, this.canvasId, this.options.lease, this.options.initial, this.options.sessionId, bundle);
     const pinned = [...next.events].reverse().find(e => e.kind === 'checkpoint.created' || e.kind === 'restore.applied' || e.kind === 'history.applied');
     // The one retained checkpoint recovery itself reads (to decide whether this build can still draw the newest pinned kit) is verified first.
@@ -120,7 +120,8 @@ export class CanvasEngine {
     this.hydrator = hydrator; if (hydrator.pending) void hydrator.all().catch(() => { });
     this.recoveryNote = recovery; this.recoveryTime = timings; this.sealPending = needsSnapshot; this.current = next; this.replayer = replayer; this.checkpointIndex = checkpoints; this.readOnlyReasons = readOnlyReasons; this.recoveredCaptures = captures;
     this.requestIndex = new Map(next.requests.map(r => [r.requestId, r])); this.eventIndex = new Map(next.events.map(e => [e.eventId, e])); this.previews.clear(); this.historyPreviews.clear();
-    if (needsSnapshot) void this.serialize(() => this.sealHead());
+    // While the host is still replaying it refuses every write, so an opening engine waits for `sealAfterReady`; a later reload runs with the host ready.
+    if (needsSnapshot && !opening) void this.serialize(() => this.sealHead());
   }
   /**
    * After a long full replay, writes a snapshot of the head now instead of waiting for the next commit, so a canvas that is opened and never edited is
@@ -128,6 +129,8 @@ export class CanvasEngine {
    * to a stored blob, through the leased snapshot-only call, which refuses unless this engine's lease is current and the head has not moved, and seals it
    * as an append would. A host without the call, or a refusal, leaves the snapshot to the next commit (`sealPending`).
    */
+  /** Called once native has acknowledged readiness (the host then takes writes): tries the head snapshot an opening engine could not write while the host was replaying. */
+  sealAfterReady(): Promise<void> { return this.serialize(() => this.sealHead()); }
   private async sealHead() {
     if (!this.sealPending || !this.host.recordSnapshot || this.uncertainAppend || this.current.throughSeq < 1) return;
     const seq = this.current.throughSeq;

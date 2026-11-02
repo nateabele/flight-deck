@@ -145,6 +145,8 @@ const api = {
     const result = await captureKitResources(manifest, readKit);
     return JSON.stringify({ manifest: result.manifest, dependencyHash: result.dependencyHash, count: result.blobs.length });
   },
+  /** Native calls this after it has marked the engine ready: only then does the host take the writes of a post-replay snapshot. */
+  ready() { if (engine && !busy) void engine.sealAfterReady().catch(() => { }); return 'ready'; },
   inspect() { if (!engine) throw new Error("engine_not_ready"); return JSON.stringify({ state: engine.state, lastSeq: engine.lastSeq, checkpoints: engine.checkpointsPending ? engine.checkpoints : checkpointSummaries(), checkpointsPending: engine.checkpointsPending, history: engine.history, annotations: engine.annotations, feedback: engine.feedback, renderStatus: engine.renderStatus, recovery: engine.recoveryStatus, recoveryTimings: engine.recoveryTimings }); },
   async boot(input: { canvasId: string; documentId: string; sessionId: string; lease: EngineLease; }) {
     if (engine || busy) throw new Error('engine already booted');
