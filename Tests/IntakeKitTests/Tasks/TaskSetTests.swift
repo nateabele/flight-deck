@@ -1,0 +1,218 @@
+import Foundation
+import XCTest
+@testable import IntakeKit
+
+final class TaskSetTests: XCTestCase {
+    private let at = Date(timeIntervalSince1970: 1_790_000_000)
+    private let open = Precondition(status: "open", assignee: nil)
+    private let closed = Precondition(status: "closed", assignee: nil)
+    private let graph = GraphSnapshot(beads: [
+        "fd-9": BeadSnapshot(id: "fd-9", title: "Font at surface init", status: "open"),
+        "fd-4": BeadSnapshot(id: "fd-4", title: "Prefs v1", status: "closed"),
+        "fd-12": BeadSnapshot(id: "fd-12", title: "Settings window", status: "in_progress", assignee: "ana"),
+    ])
+
+    private func task(_ t: String, _ title: String, description: String = "d", acceptance: String? = "a", priority: Int = 2) -> ChangeOp {
+        .createBead(NewBead(tempId: t, title: title, priority: priority, description: description, acceptance: acceptance,
+                            labels: ["prefs"], taskKind: "storage"))
+    }
+
+    private func set(_ ops: [ChangeOp]) -> ChangeSet { ChangeSet(graphObservedAt: at, ops: ops) }
+
+    /// store <- apply <- menu, all blocks; store also waits on the existing fd-12.
+    private var chain: [ChangeOp] {
+        [task("store", "Store"), task("apply", "Apply"), task("menu", "Menu"),
+         .addEdge(from: .new("apply"), to: .new("store"), kind: .blocks),
+         .addEdge(from: .new("menu"), to: .new("apply"), kind: .blocks),
+         .addEdge(from: .new("store"), to: .existing("fd-12"), kind: .blocks)]
+    }
+
+    // MARK: - Ported from TaskGraphModelTests
+
+    func testReadsEveryTaskInFullWithItsDependenciesBothWays() throws {
+        let tasks = TaskSet(changeSet: set([
+            task("t1", "Store font size", description: "Per project.", acceptance: "Unit: round-trips."),
+            task("t2", "Apply font size"),
+            .addEdge(from: .new("t2"), to: .new("t1"), kind: .blocks),
+            .addEdge(from: .new("t1"), to: .existing("fd-12"), kind: .blocks),
+            .editBead(id: "fd-9", set: FieldSet(title: "Resolve font at surface init"), pre: open, delivery: nil),
+            .followUp(tempId: "t3", of: "fd-4", title: "Migrate prefs", description: "Move v1 keys.", pre: closed),
+        ]), graph: graph)
+        let t1 = try XCTUnwrap(tasks.node("new:t1"))
+        XCTAssertEqual(t1.description, "Per project.")
+        XCTAssertEqual(t1.acceptance, "Unit: round-trips.")
+        XCTAssertEqual(t1.labels, ["prefs"])
+        XCTAssertEqual(t1.taskKind, "storage")
+        XCTAssertEqual(tasks.dependsOn("new:t1").map(\.id), ["fd-12"])
+        XCTAssertEqual(tasks.dependsOn("new:t1").map(\.title), ["Settings window"])
+        XCTAssertEqual(tasks.neededBy("new:t1").map(\.id), ["new:t2"])
+        XCTAssertEqual(tasks.node("fd-12")?.origin, .existing)
+        XCTAssertEqual(tasks.node("fd-12")?.rawStatus, "in_progress")
+        XCTAssertEqual(tasks.node("fd-9")?.origin, .edit)
+        XCTAssertEqual(tasks.node("fd-9")?.title, "Font at surface init", "the task as it is; the edit is listed with it")
+        XCTAssertEqual(tasks.node("fd-9")?.edits?.title, "Resolve font at surface init")
+        XCTAssertEqual(tasks.node("new:t3")?.origin, .followUp(of: "fd-4"))
+        XCTAssertEqual(tasks.related("new:t3").map(\.title), ["Prefs v1"])
+        XCTAssertEqual(tasks.related("fd-4").map(\.id), ["new:t3"], "related reads both directions")
+        XCTAssertEqual(tasks.edges.count, 3)
+    }
+
+    func testEachTaskComesAfterWhatItDependsOn() {
+        let tasks = TaskSet(changeSet: set([
+            task("c", "C"), task("a", "A"), task("b", "B"),
+            .addEdge(from: .new("c"), to: .new("b"), kind: .blocks),
+            .addEdge(from: .new("b"), to: .new("a"), kind: .blocks),
+        ]), graph: nil)
+        XCTAssertEqual(tasks.nodes.map(\.id), ["new:a", "new:b", "new:c"])
+    }
+
+    func testACycleKeepsEveryTaskInChangeSetOrder() {
+        let tasks = TaskSet(changeSet: set([
+            task("a", "A"), task("b", "B"),
+            .addEdge(from: .new("a"), to: .new("b"), kind: .blocks),
+            .addEdge(from: .new("b"), to: .new("a"), kind: .blocks),
+        ]), graph: nil)
+        XCTAssertEqual(tasks.nodes.map(\.id), ["new:a", "new:b"])
+        XCTAssertGreaterThanOrEqual(tasks.waveCount, 1, "a cycle terminates")
+    }
+
+    func testLoadsFromACheckpointAndFollowsTheNewestWithTasks() throws {
+        let data = try set([task("t1", "One")]).encoded()
+        let tape = Tape(checkpoints: [
+            Checkpoint(id: 1, parent: nil, stage: .refine, round: 1, major: true, createdAt: at),
+            Checkpoint(id: 2, parent: 1, stage: .encode, round: 0, major: true, createdAt: at),
+            Checkpoint(id: 3, parent: 2, stage: .polish, round: 1, major: false, createdAt: at),
+        ])
+        let load: (Int, String) -> Data? = { id, name in name == "changeset.json" && id >= 2 ? data : nil }
+        XCTAssertNil(TaskSet.load(checkpoint: 1, loadFile: load), "before Encode there are no tasks")
+        XCTAssertEqual(try TaskSet.load(checkpoint: 3, loadFile: load)?.get().nodes.map(\.title), ["One"])
+        XCTAssertEqual(TaskSet.latestWithChangeSet(upTo: 3, tape: tape, loadFile: load), 3)
+        XCTAssertEqual(TaskSet.previousWithChangeSet(before: 3, tape: tape, loadFile: load), 2)
+        XCTAssertNil(TaskSet.previousWithChangeSet(before: 2, tape: tape, loadFile: load))
+        XCTAssertEqual(TaskSet.load(checkpoint: 2, loadFile: { _, _ in Data("x".utf8) }), .failure(.unreadable))
+    }
+
+    // MARK: - Waves, status, paths
+
+    func testWavesFollowBlocksOnly() {
+        let tasks = TaskSet(changeSet: set([
+            task("store", "Store"), task("apply", "Apply"), task("menu", "Menu"),
+            .addEdge(from: .new("apply"), to: .new("store"), kind: .blocks),
+            .addEdge(from: .new("menu"), to: .new("apply"), kind: .blocks),
+            .addEdge(from: .new("menu"), to: .new("store"), kind: .parentChild),
+        ]), graph: nil)
+        XCTAssertEqual(tasks.node("new:store")?.wave, 0)
+        XCTAssertEqual(tasks.node("new:apply")?.wave, 1)
+        XCTAssertEqual(tasks.node("new:menu")?.wave, 2)
+        XCTAssertEqual(tasks.waveCount, 3)
+        XCTAssertEqual(tasks.parents("new:menu").map(\.id), ["new:store"])
+        XCTAssertEqual(tasks.children("new:store").map(\.id), ["new:menu"])
+    }
+
+    func testExistingNamedOnlyByEdgeIsExistingNode() throws {
+        let tasks = TaskSet(changeSet: set(chain), graph: graph)
+        let existing = try XCTUnwrap(tasks.node("fd-12"))
+        XCTAssertEqual(existing.origin, .existing)
+        XCTAssertEqual(existing.title, "Settings window")
+        XCTAssertNil(existing.opIndex)
+        XCTAssertEqual(existing.status, .inProgress)
+        XCTAssertEqual(existing.holder, "ana")
+        XCTAssertEqual(tasks.node("new:store")?.opIndex, 0)
+    }
+
+    func testPlannedStatus() {
+        let tasks = TaskSet(changeSet: set([
+            task("a", "A"), task("b", "B"),
+            .addEdge(from: .new("a"), to: .existing("fd-4"), kind: .blocks),
+            .addEdge(from: .new("b"), to: .new("a"), kind: .blocks),
+        ]), graph: graph)
+        XCTAssertEqual(tasks.node("new:a")?.status, .ready, "its only blocker is closed")
+        XCTAssertEqual(tasks.node("new:b")?.status, .blocked)
+        XCTAssertEqual(tasks.node("fd-4")?.status, .done)
+    }
+
+    func testCriticalPath() {
+        let tasks = TaskSet(changeSet: set(chain + [task("side", "Side")]), graph: graph)
+        XCTAssertEqual(tasks.criticalPath, ["new:store", "new:apply", "new:menu"])
+    }
+
+    func testUpstreamDownstream() {
+        let tasks = TaskSet(changeSet: set(chain), graph: graph)
+        XCTAssertEqual(tasks.upstream(of: "new:menu"), ["new:apply", "new:store", "fd-12"])
+        XCTAssertEqual(tasks.downstream(of: "new:store"), ["new:apply", "new:menu"])
+        XCTAssertEqual(tasks.upstream(of: "fd-12"), [])
+    }
+
+    func testLiveStatusViaIdMap() {
+        let tasks = TaskSet(changeSet: set(chain), graph: graph,
+                            live: ["fd-40": BeadSnapshot(id: "fd-40", title: "Store", status: "closed", assignee: "bo"),
+                                   "fd-12": BeadSnapshot(id: "fd-12", title: "Settings window", status: "closed")],
+                            idMap: ["store": "fd-40", "apply": "fd-41", "menu": "fd-42"])
+        XCTAssertEqual(tasks.node("new:store")?.status, .done)
+        XCTAssertEqual(tasks.node("new:store")?.holder, "bo")
+        XCTAssertEqual(tasks.node("new:apply")?.status, .ready, "its blocker is done")
+        XCTAssertEqual(tasks.node("new:menu")?.status, .blocked)
+        let working = TaskSet(changeSet: set(chain), graph: graph,
+                              live: ["fd-41": BeadSnapshot(id: "fd-41", title: "Apply", status: "in_progress")],
+                              idMap: ["apply": "fd-41"])
+        XCTAssertEqual(working.node("new:apply")?.status, .inProgress)
+        XCTAssertEqual(working.node("new:apply")?.rawStatus, "in_progress")
+    }
+
+    func testPartialReleaseMarksNotReleased() {
+        let tasks = TaskSet(changeSet: set(chain), graph: graph, applied: [0])
+        XCTAssertEqual(tasks.node("new:store")?.status, .blocked, "applied, but waits on fd-12")
+        XCTAssertEqual(tasks.node("new:apply")?.status, .notReleased)
+        XCTAssertEqual(tasks.node("new:menu")?.status, .notReleased)
+    }
+
+    // MARK: - Review state
+
+    func testDroppedOpsAreGhosts() throws {
+        let gone = ChangeOp.createBead(NewBead(tempId: "gone", title: "Gone", description: "d"))
+        let tasks = TaskSet(changeSet: set([task("keep", "Keep")]), graph: nil,
+                            dropped: .init(ops: [5: gone, 6: .addEdge(from: .new("gone"), to: .new("keep"), kind: .blocks)]))
+        let ghost = try XCTUnwrap(tasks.node("new:gone"))
+        XCTAssertTrue(ghost.isDropped)
+        XCTAssertEqual(ghost.opIndex, 5)
+        XCTAssertEqual(ghost.tone, .removed)
+        XCTAssertEqual(tasks.edges.first?.isDropped, true)
+        XCTAssertEqual(tasks.edges.first?.opIndex, 6)
+        XCTAssertEqual(tasks.node("new:keep")?.wave, 0, "a dropped edge does not push a wave")
+        XCTAssertEqual(tasks.node("new:keep")?.isDropped, false)
+    }
+
+    func testStableIndicesDriftHeldAndReviewEdits() throws {
+        let tasks = TaskSet(changeSet: set(chain), graph: graph,
+                            drift: [7: .drifted(reason: "moved", suggested: nil)],
+                            heldOps: [9], reviewEdited: [7: [.title, .priority]],
+                            stableIndices: [7, 8, 9, 10, 11, 12])
+        let store = try XCTUnwrap(tasks.node("new:store"))
+        XCTAssertEqual(store.opIndex, 7)
+        XCTAssertEqual(store.drift, .drifted(reason: "moved", suggested: nil))
+        XCTAssertEqual(store.reviewEdited, [.title, .priority])
+        XCTAssertEqual(store.tone, .revised)
+        XCTAssertEqual(tasks.node("new:menu")?.opIndex, 9)
+        XCTAssertEqual(tasks.edges.map(\.opIndex), [10, 11, 12])
+        XCTAssertEqual(tasks.edges.map(\.isHeld), [false, false, false])
+        let held = TaskSet(changeSet: set(chain), graph: graph, heldOps: [11], stableIndices: [7, 8, 9, 10, 11, 12])
+        XCTAssertEqual(held.edges.map(\.isHeld), [false, true, false])
+    }
+
+    // MARK: - Sample
+
+    func testSampleIsDeterministicAndAcyclic() {
+        let a = TaskSet.sample(nodes: 60, edges: 120, seed: 7)
+        let b = TaskSet.sample(nodes: 60, edges: 120, seed: 7)
+        XCTAssertEqual(a.changeSet, b.changeSet)
+        XCTAssertNotEqual(a.changeSet, TaskSet.sample(nodes: 60, edges: 120, seed: 8).changeSet)
+        let tasks = TaskSet(changeSet: a.changeSet, graph: a.graph)
+        XCTAssertEqual(tasks.nodes.count, 60)
+        let blocks = tasks.edges.filter { $0.kind == .blocks }
+        XCTAssertEqual(blocks.count, 120)
+        for edge in blocks {
+            XCTAssertGreaterThan(tasks.node(edge.from)!.wave, tasks.node(edge.to)!.wave, "acyclic: a task is later than what it needs")
+        }
+        XCTAssertTrue(tasks.edges.contains { $0.kind == .parentChild })
+    }
+}
