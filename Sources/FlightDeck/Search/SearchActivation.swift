@@ -37,20 +37,33 @@ enum SearchActivation {
         /// Already open. Select it.
         case select(UUID)
         /// Resume into a new tab under a project that is already in the sidebar.
+        ///
+        /// `accountID` and `cloudSessionID` are set only for the local copy of a cloud session:
+        /// it resumes under the account that teleported it (an `AgentAccount.id.uuidString`, or
+        /// `SessionStore.builtInClaudeAccountID`), whose home holds the transcript, not the
+        /// project's, and the tab remembers the cloud session it came from.
         case resume(
             conversationID: String, projectPath: String, title: String, agent: AgentID,
-            workingDirectory: String, transcriptPath: String
+            workingDirectory: String, transcriptPath: String,
+            accountID: String? = nil, cloudSessionID: CloudSessionID? = nil
         )
         /// The project has left the sidebar since this conversation ran; put it back first.
         case addProjectThenResume(
             projectPath: String, conversationID: String, title: String, agent: AgentID,
-            workingDirectory: String, transcriptPath: String
+            workingDirectory: String, transcriptPath: String,
+            accountID: String? = nil, cloudSessionID: CloudSessionID? = nil
         )
         /// A cloud session with no current local copy: bring it to this Mac.
         case teleport(TeleportPlan)
         /// Nothing can be opened; the message says why.
         case refuse(String)
     }
+
+    /// The `.refuse` messages. Named so a caller with no screen to show one on (a phone's or
+    /// the CLI's `search.open`) maps each to its wire code by value, not by wording.
+    static let noRepository = "This cloud session has no repository to teleport into"
+    static let accountNotSignedIn = "This cloud session's account is not signed in on this Mac"
+    static let cloudSessionGone = "This cloud session can no longer be found"
 
     /// `result.agent` degrades to `.claude` when it names an agent this build does not
     /// recognise — the same fallback `TranscriptHit.agent`'s own doc comment specifies for
@@ -112,7 +125,11 @@ enum SearchActivation {
         projects: [String],
         cloud: CloudActivationFacts?
     ) -> Activation {
-        let cloudID = CloudSessionID(rawValue: result.conversationID ?? result.id)
+        // A cloud row always carries its session id; a result without one names nothing that
+        // could be selected, resumed or teleported. `result.id` is no stand-in: it is a row id
+        // ("conversation:cse_…", "cse_…#12"), never a session id.
+        guard let conversation = result.conversationID else { return .refuse(Self.cloudSessionGone) }
+        let cloudID = CloudSessionID(rawValue: conversation)
         if let open = openSessions.first(where: { $0.cloudSessionID == cloudID }) {
             return .select(open.id)
         }
@@ -126,21 +143,17 @@ enum SearchActivation {
                 ? .resume(
                     conversationID: conversation, projectPath: link.checkoutPath,
                     title: result.title, agent: .claude, workingDirectory: link.worktreePath,
-                    transcriptPath: ""
+                    transcriptPath: "", accountID: link.accountID, cloudSessionID: cloudID
                 )
                 : .addProjectThenResume(
                     projectPath: link.checkoutPath, conversationID: conversation,
                     title: result.title, agent: .claude, workingDirectory: link.worktreePath,
-                    transcriptPath: ""
+                    transcriptPath: "", accountID: link.accountID, cloudSessionID: cloudID
                 )
         }
 
-        guard let repo = result.repo else {
-            return .refuse("This cloud session has no repository to teleport into")
-        }
-        guard let accountID = result.accountID else {
-            return .refuse("This cloud session's account is not signed in on this Mac")
-        }
+        guard let repo = result.repo else { return .refuse(Self.noRepository) }
+        guard let accountID = result.accountID else { return .refuse(Self.accountNotSignedIn) }
         return .teleport(TeleportPlan(
             cloudID: cloudID, accountID: accountID, title: result.title, repo: repo,
             branch: result.branch, checkout: result.projectPath.isEmpty ? nil : result.projectPath

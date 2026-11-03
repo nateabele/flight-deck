@@ -119,6 +119,13 @@ final class CLIArgumentsTests: XCTestCase {
         XCTAssertNotNil(usageMessage("open", "3F2504E0-4F89-41D3-9A0C-0305E82C3301"))
     }
 
+    /// Only a `cse_` id is a cloud session. Any other id that is not a UUID is still a local
+    /// conversation, and still needs --project.
+    func testOpenNonUUIDNonCloudIDStillRequiresProject() {
+        XCTAssertNotNil(usageMessage("open", "conv-1"), "--project is required")
+        XCTAssertNotNil(usageMessage("open", "session_01abc"), "not cse_, so not a cloud id")
+    }
+
     /// Every verb refuses what it did not consume, rather than silently dropping it.
     func testATrailingOperandIsAUsageErrorNamingIt() {
         XCTAssertEqual(usageMessage("close", "a", "b"), #"unexpected argument "b""#)

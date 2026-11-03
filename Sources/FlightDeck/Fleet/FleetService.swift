@@ -210,6 +210,13 @@ final class FleetService: ObservableObject {
         // the same call an answer is judged against, which means one object over one transcript.
         self.promptLifecycle = PromptLifecycleObserver(store: store, prompts: prompts)
         self.serviceName = Self.derivedServiceName(preferences: preferences)
+        // Selecting: the folder is chosen at the desk, by the person who then sees the tab.
+        self.chooseTeleportCheckout = { [weak store] plan in
+            Task { @MainActor in
+                guard let store else { return }
+                TeleportCheckoutPicker.choose(for: plan, store: store, selecting: true)
+            }
+        }
         store.replicator = replicator
         // The single live instance every `FleetProjection` call site reads — see the
         // `planGates` doc comment above.
@@ -369,15 +376,55 @@ final class FleetService: ObservableObject {
 
     /// Why `FleetService.openConversation` below could not open one.
     private enum OpenConversationFailure: Error {
-        /// `conversationID` is not a UUID at all — nothing `SearchActivation.plan`'s
-        /// conversation branch, or `SessionStore.openConversation`'s pinning, could ever act
-        /// on. Wire code: `unknown_conversation`.
+        /// `conversationID` is neither a UUID nor a cloud session the index holds — nothing
+        /// `SearchActivation.plan`, or `SessionStore.openConversation`'s pinning, could ever
+        /// act on. Wire code: `unknown_conversation`.
         case unknownConversation
         /// A well-formed conversation id whose launch `SessionStore.openConversation` itself
         /// refused — a dangling or relocated account, the two `AgentLaunchError` cases
-        /// `launchAccount` documents. Wire code: `launch_failed`.
-        case launchFailed
+        /// `launchAccount` documents — or a teleport that failed, with its reason. Wire code:
+        /// `launch_failed`.
+        case launchFailed(String? = nil)
+        /// A cloud session with no repository to teleport into. Wire code: `no_repository`.
+        case noRepository
+        /// The account owning a cloud session is not signed in here. `account_unavailable`.
+        case accountUnavailable
+        /// No checkout matched; the Mac's user has been asked to choose one. `needs_mac`.
+        case needsMac
+        /// No checkout matched and the request may not ask the Mac's user. `needs_checkout`.
+        case needsCheckout
+
+        var code: String {
+            switch self {
+            case .unknownConversation: "unknown_conversation"
+            case .launchFailed: "launch_failed"
+            case .noRepository: "no_repository"
+            case .accountUnavailable: "account_unavailable"
+            case .needsMac: "needs_mac"
+            case .needsCheckout: "needs_checkout"
+            }
+        }
+
+        var message: String? {
+            if case .launchFailed(let message) = self { return message }
+            return nil
+        }
+
+        /// A `SearchActivation` refusal, as the code a client can act on.
+        init(refusal message: String) {
+            switch message {
+            case SearchActivation.noRepository: self = .noRepository
+            case SearchActivation.accountNotSignedIn: self = .accountUnavailable
+            case SearchActivation.cloudSessionGone: self = .unknownConversation
+            default: self = .launchFailed(message)
+            }
+        }
     }
+
+    /// Asks the Mac's user to choose a checkout for a teleport no checkout matched. A seam so a
+    /// test never puts an `NSOpenPanel` on screen; production runs `TeleportCheckoutPicker` on
+    /// the next main-actor turn, after the `needs_mac` reply has gone out.
+    var chooseTeleportCheckout: (TeleportPlan) -> Void = { _ in }
 
     /// Resumes — or selects — conversation `conversationID` from project `projectPath`, over
     /// the same seam the desktop's ⌘K Return and the search panel's `onSelect` already use:
@@ -427,21 +474,39 @@ final class FleetService: ObservableObject {
             workingDirectory: location?.workingDirectory ?? "",
             transcriptPath: location?.transcriptPath ?? ""
         )
-        let open = store.repos.flatMap(\.sessions).map {
-            SearchActivation.ActiveSession(
-                id: $0.id, conversationID: $0.pinnedConversationID, cloudSessionID: $0.cloudSessionID
-            )
-        }
-        let plan = SearchActivation.plan(
-            for: result, openSessions: open, projects: openProjectPaths()
-        )
         // `selecting: false`: this is a client request, and under the client-selection rule
         // (see `SessionStore.select(_:selecting:)`) a phone's `search.open` must not move the
         // desk's selection off whatever is on screen.
-        guard let id = store.openConversation(plan, selecting: false) else {
-            return .failure(.launchFailed)
+        guard let id = store.openConversation(store.searchActivation(for: result), selecting: false) else {
+            return .failure(.launchFailed())
         }
         return .success(id)
+    }
+
+    /// Opens cloud session `cloudID` the way ⌘K Return does on the desk — select its teleport
+    /// tab, resume its current local copy, or teleport it — planned by the same
+    /// `SessionStore.searchActivation`, from the same row `SearchCandidates` builds.
+    ///
+    /// The checkout: a non-empty `projectPath` from the request, else the one the index
+    /// matched; with neither, the Mac's user chooses one when `allowPicker` (`needs_mac`),
+    /// and otherwise the request is refused with `needs_checkout`.
+    private func openCloudConversation(
+        cloudID: String, projectPath: String, allowPicker: Bool
+    ) async -> Result<UUID, OpenConversationFailure> {
+        guard let stored = store.storedCloudSession(cloudID) else { return .failure(.unknownConversation) }
+        let activation = store.searchActivation(for: .cloud(stored))
+        let checkout = projectPath.isEmpty ? nil : projectPath
+        switch await store.activate(activation, checkout: checkout, selecting: false) {
+        case .opened(let id): return .success(id)
+        case .notOpened: return .failure(.launchFailed())
+        case .refused(let message): return .failure(OpenConversationFailure(refusal: message))
+        case .needsCheckout(let plan):
+            guard allowPicker else { return .failure(.needsCheckout) }
+            chooseTeleportCheckout(plan)
+            return .failure(.needsMac)
+        case .teleportFailed(.accountUnavailable): return .failure(.accountUnavailable)
+        case .teleportFailed(let failure): return .failure(.launchFailed(SessionStore.message(for: failure)))
+        }
     }
 
     private static func derivedServiceName(preferences: PreferencesStore) -> String {
@@ -913,20 +978,26 @@ final class FleetService: ObservableObject {
                 WireIndexingProgress(done: $0.indexed, total: $0.total)
             }
             reply(.searchHits(cid: cid, WireSearchHits(hits: hits, indexing: indexing)))
-        case .openConversation(let conversationID, let projectPath):
-            switch self.openConversation(conversationID: conversationID, projectPath: projectPath) {
-            case .success(let id):
-                reply(.session(cid: cid, id))
-            case .failure(.unknownConversation):
-                reply(.err(cid: cid, code: "unknown_conversation"))
-            case .failure(.launchFailed):
-                // The conversation is real; launching it is what failed — a dangling or
-                // relocated account, the same refusal `SessionStore.openConversation`
-                // reports to `launchFailureReporter` on the desktop. A distinct code, not
-                // `unknown_conversation`, so the phone can tell "no such conversation"
-                // from "found it, could not open it" rather than folding both into one
-                // dead end.
-                reply(.err(cid: cid, code: "launch_failed"))
+        case .openConversation(let conversationID, let projectPath, let allowPicker):
+            // `launch_failed` is distinct from `unknown_conversation` so the phone can tell
+            // "no such conversation" from "found it, could not open it" rather than folding
+            // both into one dead end.
+            func answer(_ result: Result<UUID, OpenConversationFailure>) {
+                switch result {
+                case .success(let id): reply(.session(cid: cid, id))
+                case .failure(let failure):
+                    reply(.err(cid: cid, code: failure.code, message: failure.message))
+                }
+            }
+            // A local conversation answers at once. A cloud one may teleport, which prepares a
+            // worktree off the main actor first: answered when `openTeleport` finishes.
+            guard UUID(uuidString: conversationID) == nil else {
+                return answer(self.openConversation(conversationID: conversationID, projectPath: projectPath))
+            }
+            Task { @MainActor in
+                answer(await self.openCloudConversation(
+                    cloudID: conversationID, projectPath: projectPath, allowPicker: allowPicker
+                ))
             }
         case .hostList:
             // Synchronous: the registry and the link states are both in memory on this

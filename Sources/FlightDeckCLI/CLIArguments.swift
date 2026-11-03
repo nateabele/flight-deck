@@ -105,6 +105,10 @@ public enum CLIArguments {
     /// else can never hold, so a typo like `idel` would wait silently until its timeout.
     private static let waitConditions: Set<String> = ["idle", "busy", "waiting", "gone"]
 
+    /// A Claude Code Web session id, which `open` accepts without `--project`. By prefix, not
+    /// "not a UUID": any other id still names a local conversation, and that needs a project.
+    static func isCloudSessionID(_ id: String) -> Bool { id.hasPrefix("cse_") }
+
     /// - Parameter args: argv with argv[0] already stripped.
     public static func parse(_ args: [String]) throws -> CLIInvocation {
         if args.isEmpty { return CLIInvocation(command: .help()) }
@@ -345,9 +349,9 @@ public enum CLIArguments {
                 default: throw Cursor.unknownFlag(flag, in: "open")
                 }
             }
-            // A local conversation id is a UUID and resumes inside a project; a cloud session's
-            // id (`cse_...`) is not, and the Mac finds or asks for the checkout itself.
-            if projectPath == nil, UUID(uuidString: conversation) != nil {
+            // A local conversation resumes inside a project. A cloud session's id (`cse_...`)
+            // may leave the checkout to the Mac to find.
+            if projectPath == nil, !CLIArguments.isCloudSessionID(conversation) {
                 throw CLIUsageError("open: --project PATH is required")
             }
             return .open(conversation: conversation, projectPath: projectPath)

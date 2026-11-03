@@ -29,6 +29,9 @@ enum AgentLaunchError: LocalizedError, Equatable {
     /// OpenCode failure would send the user to the wrong tool.
     case agentTooOld(agent: String, found: String, minimum: String)
     case agentFailed(agent: String, why: String)
+    /// A cloud (Claude Code Web) session could not be brought to this Mac — refused by
+    /// activation planning, or a teleport that failed. The text is the whole explanation.
+    case cloudSession(String)
 
     var errorDescription: String? {
         switch self {
@@ -51,6 +54,8 @@ enum AgentLaunchError: LocalizedError, Equatable {
             "\(agent) \(found) is too old; Flight Deck needs \(minimum) or newer."
         case .agentFailed(let agent, let why):
             "Could not start the \(agent) session: \(why)"
+        case .cloudSession(let why):
+            why
         case .terminalUnavailable(let displayAsleep):
             displayAsleep
                 ? "Flight Deck could not open a terminal because this Mac's display is asleep. "

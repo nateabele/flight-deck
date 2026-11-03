@@ -6644,7 +6644,7 @@ final class SessionStore: ObservableObject {
     /// The `TeleportPlan.accountID` that names the agent's built-in home rather than a
     /// configured account. Becomes a nil `Session.accountID`, which is how a tab says
     /// "built-in home" everywhere else.
-    static let builtInClaudeAccountID = "builtin:claude"
+    nonisolated static let builtInClaudeAccountID = "builtin:claude"
 
     /// How long a teleport tab's `/rename` waits for claude to reach its prompt. Longer than
     /// `resumePromptWindow`: a teleport fetches the whole cloud history before it gets there.
@@ -6670,6 +6670,21 @@ final class SessionStore: ObservableObject {
     /// Test seam: whether claude has written a transcript yet. See `teleportRelaunchCommand`.
     var transcriptFileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
 
+    /// The teleport each cloud session has under way, so a second open while the first is
+    /// still preparing its worktree joins it instead of making a second copy. See `teleport`.
+    var teleportsInFlight: [CloudSessionID: Task<Result<UUID, TeleportFailure>, Never>] = [:]
+
+    /// The tab account for a cloud session's owner: nil for `builtInClaudeAccountID` (the
+    /// built-in home), else the live claude account with that id. Never `AccountResolver`'s
+    /// pick: the session, and any local copy of it, belongs to one login.
+    func teleportAccount(_ raw: String) -> Result<UUID?, TeleportFailure> {
+        if raw == Self.builtInClaudeAccountID { return .success(nil) }
+        guard let wanted = UUID(uuidString: raw),
+              let account = preferences?.preferences.accounts(for: .claude).first(where: { $0.id == wanted })
+        else { return .failure(.accountUnavailable) }
+        return .success(account.id)
+    }
+
     /// Opens a Claude Code Web session as a new tab: a fresh worktree of `checkout`, under the
     /// account that owns the session, running `claude --teleport <id> --session-id <localID>`.
     ///
@@ -6687,13 +6702,9 @@ final class SessionStore: ObservableObject {
         _ plan: TeleportPlan, checkout: String, selecting: Bool
     ) async -> Result<UUID, TeleportFailure> {
         let accountID: UUID?
-        if plan.accountID == Self.builtInClaudeAccountID {
-            accountID = nil
-        } else if let wanted = UUID(uuidString: plan.accountID),
-                  let account = preferences?.preferences.accounts(for: .claude).first(where: { $0.id == wanted }) {
-            accountID = account.id
-        } else {
-            return .failure(.accountUnavailable)
+        switch teleportAccount(plan.accountID) {
+        case .success(let id): accountID = id
+        case .failure(let failure): return .failure(failure)
         }
 
         let prepare = prepareTeleportWorktree
@@ -6953,6 +6964,9 @@ final class SessionStore: ObservableObject {
         let agent: AgentID
         let workingDirectory: String
         let transcriptPath: String
+        // Set only for a cloud session's local copy; see `SearchActivation.Activation.resume`.
+        let ownerAccount: String?
+        let cloudSessionID: CloudSessionID?
 
         switch activation {
         case .select(let id):
@@ -6966,20 +6980,28 @@ final class SessionStore: ObservableObject {
             return id
         case .resume(
             let conversation, let project, let resultTitle, let resultAgent,
-            let resultWorkingDirectory, let resultTranscriptPath
+            let resultWorkingDirectory, let resultTranscriptPath, let owner, let cloud
         ):
             projectPath = project; conversationID = conversation; title = resultTitle
             agent = resultAgent; workingDirectory = resultWorkingDirectory
-            transcriptPath = resultTranscriptPath
+            transcriptPath = resultTranscriptPath; ownerAccount = owner; cloudSessionID = cloud
         case .addProjectThenResume(
             let project, let conversation, let resultTitle, let resultAgent,
-            let resultWorkingDirectory, let resultTranscriptPath
+            let resultWorkingDirectory, let resultTranscriptPath, let owner, let cloud
         ):
             projectPath = project; conversationID = conversation; title = resultTitle
             agent = resultAgent; workingDirectory = resultWorkingDirectory
-            transcriptPath = resultTranscriptPath
-        case .teleport, .refuse:
-            // wired in Task 10b/11
+            transcriptPath = resultTranscriptPath; ownerAccount = owner; cloudSessionID = cloud
+        case .refuse(let message):
+            // Nothing can be opened; say why rather than doing nothing on Return.
+            launchFailureReporter.report(.cloudSession(message))
+            return nil
+        case .teleport:
+            // A teleport prepares a worktree off the main actor, so it cannot answer here:
+            // `activate(_:checkout:selecting:)` is the entry point that runs one. Every caller
+            // goes through it; reaching this is a bug, and still says so rather than nothing.
+            assertionFailure("teleport goes through activate")
+            launchFailureReporter.report(.cloudSession(SessionStore.message(for: .launch)))
             return nil
         }
 
@@ -7023,11 +7045,24 @@ final class SessionStore: ObservableObject {
         // built-in home" forever, which is correct only until this project's login is set or
         // changes — the silent wrong-login substitution `newSession`'s own comment refuses.
         let resolution: AccountResolution
-        switch launchAccount(for: agent, project: projectPath) {
-        case .success(let resolved): resolution = resolved
-        case .failure(let error):
-            launchFailureReporter.report(error)
-            return nil
+        if let ownerAccount {
+            // A cloud session's local copy lives in its owner's home, whatever this project's
+            // login is. Named outright, so there is no pool and no lease: `fileLease` below
+            // holds nothing for it, the same as `openTeleport`, which files none.
+            guard case .success(let owner) = teleportAccount(ownerAccount) else {
+                launchFailureReporter.report(.cloudSession(SearchActivation.accountNotSignedIn))
+                return nil
+            }
+            resolution = AccountResolution(
+                agent: agent, account: owner.flatMap { preferences?.account(id: $0) }, source: .assigned
+            )
+        } else {
+            switch launchAccount(for: agent, project: projectPath) {
+            case .success(let resolved): resolution = resolved
+            case .failure(let error):
+                launchFailureReporter.report(error)
+                return nil
+            }
         }
         let account = resolution.account
 
@@ -7048,7 +7083,8 @@ final class SessionStore: ObservableObject {
             pinnedConversationID: pinned,
             agent: agent,
             accountID: account?.id,
-            transcriptPath: transcriptPath.isEmpty ? nil : transcriptPath
+            transcriptPath: transcriptPath.isEmpty ? nil : transcriptPath,
+            cloudSessionID: cloudSessionID
         )
         let deferred = resumeExisting(
             session, inProjectAt: projectPath, at: nil, directoryExists: directoryExists

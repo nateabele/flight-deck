@@ -229,7 +229,8 @@ public enum CLIHelp {
                     Searches the transcripts of every agent's past conversations and prints the
                     matches, best first, along with the cloud (Claude Code Web) sessions the Mac has mirrored;
                     a cloud hit is marked with a cloud and shows its repository and branch.
-                    Open one with flightdeck open.
+                    Open one with flightdeck open. Plain lines on a terminal; JSON when piped or
+                    with --json.
                     """,
                     arguments: [("QUERY", "the words to look for; quote a phrase")],
                     options: [("--limit N", "at most N matches (default 20)")],

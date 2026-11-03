@@ -562,6 +562,22 @@ final class FleetListScreenTests: XCTestCase {
         XCTAssertTrue(launchFailed.contains("Dana's Mac"))
     }
 
+    /// A cloud session no checkout matched: the Mac is showing its folder picker, so the
+    /// phone points the user there instead of reporting a failure it cannot act on.
+    func testNeedsMacShowsChooseFolderMessage() {
+        let message = FleetListScreen.searchOpenFailureMessage(
+            for: .server(code: "needs_mac"), macName: "Dana's Mac"
+        )
+        XCTAssertEqual(message, "Choose a folder on Dana's Mac to open this cloud session in.")
+    }
+
+    func testNoRepositoryShowsItsOwnMessage() {
+        XCTAssertEqual(
+            FleetListScreen.searchOpenFailureMessage(for: .server(code: "no_repository"), macName: "Dana's Mac"),
+            "This cloud session has no repository to teleport into."
+        )
+    }
+
     /// An old Mac's code this build has never heard of — or a future one's — falls to a
     /// generic message rather than staying silent. `FleetRequestError.server`'s own doc
     /// comment requires exactly this of every client on the channel.

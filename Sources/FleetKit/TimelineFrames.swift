@@ -213,7 +213,14 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// conversation may be one the phone learned about from `WireConversationCatalogue` and
     /// the Mac may since have removed that project, and a path handed back is what lets the
     /// Mac decide whether to open it under an existing project or refuse.
-    case openConversation(conversationID: String, projectPath: String)
+    ///
+    /// A cloud session's id (`cse_…`) is not a UUID. For one, `projectPath` names the checkout
+    /// to teleport into and may be empty, leaving the Mac to find one. `allowPicker` says
+    /// whether the Mac may then ask its user to choose a folder (`needs_mac`) rather than
+    /// refusing (`needs_checkout`): true for the phone, false for the CLI, which cannot see the
+    /// Mac's screen. Absent on the wire means true and only false is encoded, so a frame from
+    /// an older phone, or to an older Mac, is the one it has always been.
+    case openConversation(conversationID: String, projectPath: String, allowPicker: Bool = true)
     /// An intake's screen content (spec §6.2). `ifNot`: the etag the phone holds — the Mac
     /// answers `nil` when it still matches, so an idle poll costs a few dozen bytes.
     case intakeDetail(id: UUID, ifNot: String?)
@@ -267,7 +274,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case op, session, anchor, cursor, limit, project, peer, canvas
-        case query, conversationID, projectPath
+        case query, conversationID, projectPath, allowPicker
         case intake, ifNot, checkpoint, changes, name, agent, target
         case path, offset, maxPixel
         case threadID, since
@@ -329,10 +336,11 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             try c.encode(Op.search, forKey: .op)
             try c.encode(query, forKey: .query)
             try c.encode(limit, forKey: .limit)
-        case .openConversation(let conversationID, let projectPath):
+        case .openConversation(let conversationID, let projectPath, let allowPicker):
             try c.encode(Op.openConversation, forKey: .op)
             try c.encode(conversationID, forKey: .conversationID)
             try c.encode(projectPath, forKey: .projectPath)
+            if !allowPicker { try c.encode(false, forKey: .allowPicker) }
         case .intakeDetail(let id, let ifNot):
             try c.encode(Op.intakeDetail, forKey: .op)
             try c.encode(id, forKey: .intake)
@@ -437,7 +445,8 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case .openConversation:
             self = .openConversation(
                 conversationID: try c.decode(String.self, forKey: .conversationID),
-                projectPath: try c.decode(String.self, forKey: .projectPath)
+                projectPath: try c.decode(String.self, forKey: .projectPath),
+                allowPicker: try c.decodeIfPresent(Bool.self, forKey: .allowPicker) ?? true
             )
         case .intakeDetail:
             self = .intakeDetail(id: try c.decode(UUID.self, forKey: .intake),
@@ -517,6 +526,12 @@ public enum FleetRequestError: Error, Equatable, Sendable {
     /// `launchAccount`'s doc comment documents. Kept distinct from `unknown_conversation` on
     /// purpose, so a phone can tell "no such conversation" from "found it, could not open it"
     /// rather than folding both into one dead end.
+    ///
+    /// Opening a cloud session adds four: `needs_mac` (no checkout of its repository was
+    /// found, and the Mac is now asking its user to choose a folder), `needs_checkout` (the
+    /// same, from a request that said `allowPicker: false` — pass a `projectPath`),
+    /// `no_repository` (the session has no repository to teleport into) and
+    /// `account_unavailable` (the account that owns it is not signed in on the Mac).
     ///
     /// Also `index_unavailable`, from `.search` and `.conversations`: `store.searchIndex` was
     /// nil — `AppDelegate`'s `try? SQLiteSearchIndex(at:)` can leave it that way for the life

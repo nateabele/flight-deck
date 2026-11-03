@@ -221,7 +221,8 @@ final class SearchActivationTests: XCTestCase {
         )
         XCTAssertEqual(plan, .resume(
             conversationID: conversation.uuidString.lowercased(), projectPath: "/w/app",
-            title: "fix login", agent: .claude, workingDirectory: "/w/app-wt", transcriptPath: ""
+            title: "fix login", agent: .claude, workingDirectory: "/w/app-wt", transcriptPath: "",
+            accountID: "acct", cloudSessionID: cloudID
         ))
     }
 
@@ -236,7 +237,8 @@ final class SearchActivationTests: XCTestCase {
         )
         XCTAssertEqual(plan, .addProjectThenResume(
             projectPath: "/w/app", conversationID: conversation.uuidString.lowercased(),
-            title: "fix login", agent: .claude, workingDirectory: "/w/app-wt", transcriptPath: ""
+            title: "fix login", agent: .claude, workingDirectory: "/w/app-wt", transcriptPath: "",
+            accountID: "acct", cloudSessionID: cloudID
         ))
     }
 
@@ -263,6 +265,21 @@ final class SearchActivationTests: XCTestCase {
     func testCloudWithoutRepoRefuses() {
         let plan = SearchActivation.plan(for: cloudResult(repo: nil), openSessions: [], projects: [])
         XCTAssertEqual(plan, .refuse("This cloud session has no repository to teleport into"))
+    }
+
+    /// A cloud row always carries its session id. One that does not names nothing: it is
+    /// refused rather than teleported under its row id (`conversation:cse_…`).
+    func testCloudWithoutConversationIDRefuses() {
+        let row = SearchResult(
+            id: "conversation:\(cloudID.rawValue)", kind: .conversation(cloudID.rawValue),
+            title: "fix login", projectName: "", projectPath: "", tier: .exact, recency: t0,
+            highlightedRanges: [], snippet: nil, conversationID: nil, origin: .cloud,
+            repo: "acme/app", branch: "main", cloudState: "idle", accountID: "acct"
+        )
+        XCTAssertEqual(
+            SearchActivation.plan(for: row, openSessions: [], projects: []),
+            .refuse(SearchActivation.cloudSessionGone)
+        )
     }
 
     func testCloudWithoutAccountRefuses() {

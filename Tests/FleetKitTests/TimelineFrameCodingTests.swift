@@ -217,6 +217,24 @@ final class TimelineFrameCodingTests: XCTestCase {
         XCTAssertEqual(json["op"] as? String, "search.open")
         XCTAssertEqual(json["conversationID"] as? String, "abc")
         XCTAssertEqual(json["projectPath"] as? String, "/proj")
+        XCTAssertNil(json["allowPicker"], "the default is never encoded, so an older Mac sees the frame it knows")
+    }
+
+    /// A phone or CLI built before `allowPicker` existed sends no such key: the Mac reads that
+    /// as "may ask", the behaviour a phone always wanted.
+    func testSearchOpenFrameDecodesWithoutAllowPicker() throws {
+        let json = #"{"op":"search.open","conversationID":"cse_abc","projectPath":""}"#
+        XCTAssertEqual(
+            try JSONDecoder().decode(FleetRequest.self, from: Data(json.utf8)),
+            .openConversation(conversationID: "cse_abc", projectPath: "", allowPicker: true)
+        )
+    }
+
+    func testAllowPickerFalseIsEncodedAndRoundTrips() throws {
+        let request = FleetRequest.openConversation(conversationID: "cse_abc", projectPath: "", allowPicker: false)
+        XCTAssertEqual(try fields(of: request)["allowPicker"] as? Bool, false)
+        let data = try JSONEncoder().encode(request)
+        XCTAssertEqual(try JSONDecoder().decode(FleetRequest.self, from: data), request)
     }
 
     func testTheRecentlyClosedRequestRoundTrips() throws {

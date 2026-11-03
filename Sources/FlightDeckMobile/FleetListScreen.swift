@@ -354,6 +354,14 @@ struct FleetListScreen: View {
             case "launch_failed":
                 return "\(macName) found that conversation but couldn't open it — the account "
                     + "it needs may be missing or signed out."
+            // A cloud session whose repository has no checkout the Mac could find: the Mac is
+            // now showing its folder picker, so the next step is there, not here.
+            case "needs_mac":
+                return "Choose a folder on \(macName) to open this cloud session in."
+            case "no_repository":
+                return "This cloud session has no repository to teleport into."
+            case "account_unavailable":
+                return "\(macName) isn't signed in to the account that owns this cloud session."
             default:
                 return "\(macName) couldn't open that conversation."
             }
