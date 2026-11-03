@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// **Claude Code Web sessions over `api.anthropic.com/v1/code/sessions`.** Authenticated with the
 /// account's OAuth access token, read (never refreshed) from the keychain.
@@ -8,6 +9,7 @@ import Foundation
 /// stops at the first event it has already seen.
 struct ClaudeCloudCatalog: AgentCloudCatalog {
     private static let base = "https://api.anthropic.com/v1/code/sessions"
+    private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "cloud-catalog")
 
     private let http: CloudHTTP
     private let credentials: ClaudeCredentialReading
@@ -25,8 +27,21 @@ struct ClaudeCloudCatalog: AgentCloudCatalog {
 
     // MARK: - AgentCloudCatalog
 
-    func sessions(for account: AgentAccount, page: CloudPageToken?) async throws -> CloudSessionPage {
-        let root = try await fetch(Self.url(Self.base, limit: 100, cursor: page), account: account)
+    func accessToken(for account: AgentAccount) throws -> CloudAccessToken {
+        let stored: CloudAccessToken?
+        do {
+            stored = try credentials.token(forConfigHome: account.home, isBuiltIn: account.isBuiltIn)
+        } catch let error as KeychainClaudeCredentialReader.KeychainError {
+            Self.logger.error("keychain refused the token read: security exited \(error.status, privacy: .public)")
+            throw CloudCatalogError.keychainDenied
+        }
+        guard let token = stored else { throw CloudCatalogError.tokenMissing }
+        if let expiry = token.expiresAt, expiry < now() { throw CloudCatalogError.tokenExpired }
+        return token
+    }
+
+    func sessions(page: CloudPageToken?, token: CloudAccessToken) async throws -> CloudSessionPage {
+        let root = try await fetch(Self.url(Self.base, limit: 100, cursor: page), token: token)
         let rows = root["data"] as? [[String: Any]] ?? []
         return CloudSessionPage(
             sessions: rows.compactMap(Self.summary(from:)),
@@ -34,14 +49,14 @@ struct ClaudeCloudCatalog: AgentCloudCatalog {
     }
 
     func messages(
-        of session: CloudSessionID, for account: AgentAccount, afterSequence: Int?
+        of session: CloudSessionID, token: CloudAccessToken, afterSequence: Int?
     ) async throws -> [CloudIndexedMessage] {
         var kept: [CloudIndexedMessage] = []
         var cursor: CloudPageToken?
         var pages = 0
         repeat {
             let url = Self.url("\(Self.base)/\(session.rawValue)/events", limit: 500, cursor: cursor)
-            let root = try await fetch(url, account: account)
+            let root = try await fetch(url, token: token)
             pages += 1
             for event in root["data"] as? [[String: Any]] ?? [] {
                 guard let sequence = Self.sequence(event["sequence_num"]) else { continue }
@@ -68,10 +83,7 @@ struct ClaudeCloudCatalog: AgentCloudCatalog {
         return components.url!
     }
 
-    private func fetch(_ url: URL, account: AgentAccount) async throws -> [String: Any] {
-        guard let token = try credentials.token(forConfigHome: account.home, isBuiltIn: account.isBuiltIn)
-        else { throw CloudCatalogError.tokenMissing }
-        if let expiry = token.expiresAt, expiry < now() { throw CloudCatalogError.tokenExpired }
+    private func fetch(_ url: URL, token: CloudAccessToken) async throws -> [String: Any] {
         let (data, status) = try await http.get(url, headers: [
             "Authorization": "Bearer \(token.value)",
             "anthropic-version": "2023-06-01",

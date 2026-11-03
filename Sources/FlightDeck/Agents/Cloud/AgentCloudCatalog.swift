@@ -60,9 +60,23 @@ struct CloudIndexedMessage: Equatable, Sendable {
     let timestamp: Date?
 }
 
+/// An account's access token for its cloud. `description` withholds the value so a log line
+/// or a failed assertion cannot leak it.
+struct CloudAccessToken: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    let value: String
+    let expiresAt: Date?
+
+    var description: String {
+        "CloudAccessToken(value: <redacted>, expiresAt: \(expiresAt.map { "\($0)" } ?? "nil"))"
+    }
+    var debugDescription: String { description }
+}
+
 enum CloudCatalogError: Error, Equatable {
     case tokenMissing
     case tokenExpired
+    /// The keychain would not hand the token over.
+    case keychainDenied
     case unauthorized
     case http(Int)
     case decoding(String)
@@ -70,13 +84,33 @@ enum CloudCatalogError: Error, Equatable {
 
 /// **What an agent with a cloud offers ⌘K: its sessions, their messages, and the command that
 /// brings one local.** Reached through `AgentID.cloudCatalog`; see `AgentAdapter.cloudCatalog`.
+///
+/// The token is read once (`accessToken(for:)`) and handed to every call that needs it: a read
+/// can cost a subprocess, so a sync pass reads each account's token once, not once per request.
 protocol AgentCloudCatalog: Sendable {
-    func sessions(for account: AgentAccount, page: CloudPageToken?) async throws -> CloudSessionPage
+    /// The account's stored token, never refreshed. Throws `.tokenMissing` (no login),
+    /// `.tokenExpired`, or `.keychainDenied`.
+    func accessToken(for account: AgentAccount) throws -> CloudAccessToken
+
+    func sessions(page: CloudPageToken?, token: CloudAccessToken) async throws -> CloudSessionPage
 
     /// Oldest first; `afterSequence` limits the answer to messages past that sequence.
     func messages(
-        of session: CloudSessionID, for account: AgentAccount, afterSequence: Int?
+        of session: CloudSessionID, token: CloudAccessToken, afterSequence: Int?
     ) async throws -> [CloudIndexedMessage]
 
     func teleportCommand(_ session: CloudSessionID, localID: UUID, flags: [String]) -> String
+}
+
+extension AgentCloudCatalog {
+    /// One call with a token read for it alone.
+    func sessions(for account: AgentAccount, page: CloudPageToken?) async throws -> CloudSessionPage {
+        try await sessions(page: page, token: accessToken(for: account))
+    }
+
+    func messages(
+        of session: CloudSessionID, for account: AgentAccount, afterSequence: Int?
+    ) async throws -> [CloudIndexedMessage] {
+        try await messages(of: session, token: accessToken(for: account), afterSequence: afterSequence)
+    }
 }

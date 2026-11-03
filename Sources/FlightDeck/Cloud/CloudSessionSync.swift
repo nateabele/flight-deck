@@ -54,6 +54,8 @@ enum CloudAccountState: Equatable, Sendable {
     case needsSignIn
     /// A token exists but is expired or refused; the CLI refreshes it on its next run.
     case tokenStale
+    /// The keychain would not hand the token over.
+    case keychainDenied
     case failed(String)
 }
 
@@ -64,6 +66,8 @@ enum CloudSyncStatus: Equatable, Sendable {
     case needsSignIn(displayName: String)
     /// A token that is expired or refused: running claude as that account refreshes it.
     case loginExpired(displayName: String)
+    /// The keychain refused to read the account's token.
+    case keychainDenied(displayName: String)
 
     private static let relative: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
@@ -81,6 +85,8 @@ enum CloudSyncStatus: Equatable, Sendable {
             "Cloud: \(name) needs sign-in"
         case .loginExpired(let name):
             "Cloud: \(name) login expired — open a \(name) tab to refresh"
+        case .keychainDenied(let name):
+            "Cloud: \(name) — keychain access denied"
         }
     }
 }
@@ -142,6 +148,7 @@ actor CloudSessionSync {
             switch states[account.id] {
             case .needsSignIn?: return .needsSignIn(displayName: account.displayName)
             case .tokenStale?: return .loginExpired(displayName: account.displayName)
+            case .keychainDenied?: return .keychainDenied(displayName: account.displayName)
             default: continue
             }
         }
@@ -207,12 +214,15 @@ actor CloudSessionSync {
 
         // 1. Listings. Titles become searchable here, before any text is fetched.
         var listed: [String: [CloudSessionSummary]] = [:]
+        // Each account's token, read once for the whole pass: a read runs `/usr/bin/security`.
+        var tokens: [String: CloudAccessToken] = [:]
         var anyComplete = false
         var allComplete = true
         for account in accounts {
             if Task.isCancelled { return }
-            let (sessions, complete) = await list(account)
+            let (sessions, token, complete) = await list(account)
             listed[account.id] = sessions
+            tokens[account.id] = token
             if complete { anyComplete = true } else { allComplete = false }
         }
         // Every account listed in full, so an owner that is none of them — removed, or
@@ -246,6 +256,7 @@ actor CloudSessionSync {
         var claimed = Set<CloudSessionID>()
         for account in accounts {
             if Task.isCancelled { return }
+            guard let token = tokens[account.id] else { continue }
             let due = (listed[account.id] ?? [])
                 .filter { summary in
                     guard !claimed.contains(summary.id), let session = stored[summary.id] else { return false }
@@ -253,35 +264,41 @@ actor CloudSessionSync {
                 }
                 .sorted { $0.updatedAt > $1.updatedAt }
             claimed.formUnion(due.map(\.id))
-            await fetchText(due, for: account, stored: stored)
+            await fetchText(due, token: token, stored: stored)
         }
 
         if anyComplete { lastSync = now() }
         await onUpdate(status)
     }
 
-    /// Every page of one account's listing, upserted as it arrives, and whether that was all
-    /// of it. Ownership is only reconciled (and orphans deleted) when every page succeeded.
-    private func list(_ account: CloudSyncAccount) async -> (sessions: [CloudSessionSummary], complete: Bool) {
+    /// Every page of one account's listing, upserted as it arrives, the token it was read
+    /// with (nil when none could be read), and whether that was all of it. Ownership is only
+    /// reconciled (and orphans deleted) when every page succeeded.
+    private func list(
+        _ account: CloudSyncAccount
+    ) async -> (sessions: [CloudSessionSummary], token: CloudAccessToken?, complete: Bool) {
         var sessions: [CloudSessionSummary] = []
+        var token: CloudAccessToken?
         var page: CloudPageToken?
         var pages = 0
         do {
+            let read = try catalog.accessToken(for: account.account)
+            token = read
             repeat {
-                let answer = try await catalog.sessions(for: account.account, page: page)
+                let answer = try await catalog.sessions(page: page, token: read)
                 try index.upsertCloudSessions(answer.sessions, account: account.id, listedAt: now())
                 sessions += answer.sessions
                 pages += 1
                 page = try CloudPageToken.advance(from: page, to: answer.next, pages: pages)
             } while page != nil && !Task.isCancelled
-            guard !Task.isCancelled else { return (sessions, false) }
+            guard !Task.isCancelled else { return (sessions, token, false) }
             try index.finishCloudListing(account: account.id, listed: Set(sessions.map(\.id)))
             states[account.id] = .ok(now())
-            return (sessions, true)
+            return (sessions, token, true)
         } catch {
             states[account.id] = Self.state(for: error)
             Self.logger.notice("cloud listing for \(account.displayName, privacy: .private) stopped: \(String(describing: error), privacy: .public)")
-            return (sessions, false)
+            return (sessions, token, false)
         }
     }
 
@@ -289,17 +306,16 @@ actor CloudSessionSync {
     /// `fetchWindow` at a time. A fetch that finds nothing new still records `textAsOf`, so the
     /// session is not asked again until it changes.
     private func fetchText(
-        _ due: [CloudSessionSummary], for account: CloudSyncAccount,
+        _ due: [CloudSessionSummary], token: CloudAccessToken,
         stored: [CloudSessionID: StoredCloudSession]
     ) async {
         let catalog = self.catalog
-        let owner = account.account
         await withTaskGroup(of: (CloudSessionSummary, [CloudIndexedMessage]?).self) { group in
             var pending = due[...]
             func fetch(_ summary: CloudSessionSummary) {
                 let after = stored[summary.id]?.lastSequence
                 group.addTask {
-                    (summary, try? await catalog.messages(of: summary.id, for: owner, afterSequence: after))
+                    (summary, try? await catalog.messages(of: summary.id, token: token, afterSequence: after))
                 }
             }
             for _ in 0..<Self.fetchWindow {
@@ -325,6 +341,7 @@ actor CloudSessionSync {
         switch error as? CloudCatalogError {
         case .tokenMissing: .needsSignIn
         case .tokenExpired, .unauthorized: .tokenStale
+        case .keychainDenied: .keychainDenied
         default: .failed(String(describing: error))
         }
     }

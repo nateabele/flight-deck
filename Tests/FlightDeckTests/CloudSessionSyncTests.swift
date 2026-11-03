@@ -15,6 +15,8 @@ private final class FakeCloudCatalog: AgentCloudCatalog, @unchecked Sendable {
     private var inFlight = 0
     private var _maxInFlight = 0
     private var _started = 0
+    private var _tokenReads: [String: Int] = [:]
+    private var tokenErrors: [String: CloudCatalogError] = [:]
     private var gate: [CheckedContinuation<Void, Never>] = []
     private var gated = false
     var fetchDelay: Duration = .zero
@@ -23,6 +25,12 @@ private final class FakeCloudCatalog: AgentCloudCatalog, @unchecked Sendable {
     var messageCalls: [(CloudSessionID, Int?)] { lock.withLock { _messageCalls } }
     var maxInFlight: Int { lock.withLock { _maxInFlight } }
     var started: Int { lock.withLock { _started } }
+    /// Account id (uuidString) -> how many times its token was read.
+    var tokenReads: [String: Int] { lock.withLock { _tokenReads } }
+
+    func setTokenError(_ error: CloudCatalogError, for account: AgentAccount) {
+        lock.withLock { tokenErrors[account.id.uuidString] = error }
+    }
 
     func setPages(_ pages: [Result<[CloudSessionSummary], CloudCatalogError>], for account: AgentAccount) {
         lock.withLock { self.pages[account.id.uuidString] = pages }
@@ -43,10 +51,19 @@ private final class FakeCloudCatalog: AgentCloudCatalog, @unchecked Sendable {
         waiting.forEach { $0.resume() }
     }
 
-    func sessions(for account: AgentAccount, page: CloudPageToken?) async throws -> CloudSessionPage {
+    /// The token's value is the account's id, so the calls below know whose it is.
+    func accessToken(for account: AgentAccount) throws -> CloudAccessToken {
+        try lock.withLock {
+            _tokenReads[account.id.uuidString, default: 0] += 1
+            if let error = tokenErrors[account.id.uuidString] { throw error }
+            return CloudAccessToken(value: account.id.uuidString, expiresAt: nil)
+        }
+    }
+
+    func sessions(page: CloudPageToken?, token: CloudAccessToken) async throws -> CloudSessionPage {
         let (result, hasNext) = lock.withLock { () -> (Result<[CloudSessionSummary], CloudCatalogError>, Bool) in
             _sessionCalls += 1
-            let list = pages[account.id.uuidString] ?? [.success([])]
+            let list = pages[token.value] ?? [.success([])]
             let position = page.flatMap { Int($0.rawValue) } ?? 0
             return (list[position], position + 1 < list.count)
         }
@@ -57,7 +74,7 @@ private final class FakeCloudCatalog: AgentCloudCatalog, @unchecked Sendable {
     }
 
     func messages(
-        of session: CloudSessionID, for account: AgentAccount, afterSequence: Int?
+        of session: CloudSessionID, token: CloudAccessToken, afterSequence: Int?
     ) async throws -> [CloudIndexedMessage] {
         let mustWait = lock.withLock { () -> Bool in
             _messageCalls.append((session, afterSequence))
@@ -91,13 +108,17 @@ private final class StuckCatalog: AgentCloudCatalog, @unchecked Sendable {
     private var _calls = 0
     var calls: Int { lock.withLock { _calls } }
 
-    func sessions(for account: AgentAccount, page: CloudPageToken?) async throws -> CloudSessionPage {
+    func accessToken(for account: AgentAccount) throws -> CloudAccessToken {
+        CloudAccessToken(value: "tok", expiresAt: nil)
+    }
+
+    func sessions(page: CloudPageToken?, token: CloudAccessToken) async throws -> CloudSessionPage {
         lock.withLock { _calls += 1 }
         return CloudSessionPage(sessions: [], next: CloudPageToken(rawValue: "stuck"))
     }
 
     func messages(
-        of session: CloudSessionID, for account: AgentAccount, afterSequence: Int?
+        of session: CloudSessionID, token: CloudAccessToken, afterSequence: Int?
     ) async throws -> [CloudIndexedMessage] { [] }
 
     func teleportCommand(_ session: CloudSessionID, localID: UUID, flags: [String]) -> String { "" }
@@ -444,6 +465,43 @@ final class CloudSessionSyncTests: XCTestCase {
         await sync.syncOnce()
         let status = await sync.status
         XCTAssertEqual(status, .loginExpired(displayName: "work@example.com"))
+    }
+
+    /// C1. Each read of a token runs `/usr/bin/security`, so one pass reads each account's token
+    /// once — however many listing pages and message fetches it makes with it.
+    func testReadsEachAccountsTokenOncePerPass() async throws {
+        let home = AgentAccount(
+            agent: .claude, displayName: "home@example.com",
+            home: URL(fileURLWithPath: "/tmp/fd-cloud-sync-tests/home", isDirectory: true))
+        catalog.setPages([.success([summary("cse_a")]), .success([summary("cse_b")])], for: work)
+        catalog.setPages([.success([summary("cse_c")])], for: home)
+        for id in ["cse_a", "cse_b", "cse_c"] { catalog.setMessages([message(1, "text")], for: id) }
+        let sync = makeSync(accounts: [work, home])
+
+        await sync.syncOnce()
+        XCTAssertEqual(catalog.sessionCalls, 3)
+        XCTAssertEqual(catalog.messageCalls.count, 3)
+        XCTAssertEqual(catalog.tokenReads, [work.id.uuidString: 1, home.id.uuidString: 1])
+
+        await sync.syncOnce()
+        XCTAssertEqual(catalog.tokenReads, [work.id.uuidString: 2, home.id.uuidString: 2])
+    }
+
+    /// C1. A keychain that refuses the read is its own account state, named in the footer; the
+    /// listing is never asked for without a token.
+    func testKeychainRefusalIsShownInTheFooter() async {
+        XCTAssertEqual(
+            CloudSyncStatus.keychainDenied(displayName: "work@example.com").footerText(),
+            "Cloud: work@example.com — keychain access denied")
+
+        catalog.setTokenError(.keychainDenied, for: work)
+        let sync = makeSync()
+        await sync.syncOnce()
+        let states = await sync.states
+        XCTAssertEqual(states[work.id.uuidString], .keychainDenied)
+        let status = await sync.status
+        XCTAssertEqual(status, .keychainDenied(displayName: "work@example.com"))
+        XCTAssertEqual(catalog.sessionCalls, 0)
     }
 
     /// Written off the main thread by the probe below.

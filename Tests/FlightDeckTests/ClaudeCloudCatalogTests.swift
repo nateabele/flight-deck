@@ -30,14 +30,18 @@ final class ClaudeCloudCatalogTests: XCTestCase {
     }
 
     private struct FakeCredentials: ClaudeCredentialReading {
-        var token: ClaudeAccessToken?
-        func token(forConfigHome home: URL, isBuiltIn: Bool) throws -> ClaudeAccessToken? { token }
+        var token: CloudAccessToken?
+        var error: Error?
+        func token(forConfigHome home: URL, isBuiltIn: Bool) throws -> CloudAccessToken? {
+            if let error { throw error }
+            return token
+        }
     }
 
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private let account = AgentAccount(agent: .claude, displayName: "Test", home: AgentID.claude.builtInHome)
 
-    private func catalog(_ http: FakeHTTP, token: ClaudeAccessToken? = ClaudeAccessToken(value: "tok", expiresAt: nil))
+    private func catalog(_ http: FakeHTTP, token: CloudAccessToken? = CloudAccessToken(value: "tok", expiresAt: nil))
         -> ClaudeCloudCatalog
     {
         let moment = now
@@ -87,7 +91,7 @@ final class ClaudeCloudCatalogTests: XCTestCase {
 
     func testExpiredTokenThrowsWithoutRequest() async {
         let http = FakeHTTP([])
-        let expired = ClaudeAccessToken(value: "tok", expiresAt: now.addingTimeInterval(-1))
+        let expired = CloudAccessToken(value: "tok", expiresAt: now.addingTimeInterval(-1))
         do {
             _ = try await catalog(http, token: expired).sessions(for: account, page: nil)
             XCTFail("expected tokenExpired")
@@ -106,6 +110,24 @@ final class ClaudeCloudCatalogTests: XCTestCase {
             XCTAssertEqual(error as? CloudCatalogError, .tokenMissing)
         }
         XCTAssertTrue(http.urls.isEmpty)
+    }
+
+    /// C1. A keychain that will not hand the token over is `.keychainDenied`, and nothing is sent.
+    func testKeychainRefusalThrowsKeychainDenied() async {
+        let http = FakeHTTP([])
+        let catalog = ClaudeCloudCatalog(
+            http: http, credentials: FakeCredentials(error: KeychainClaudeCredentialReader.KeychainError(status: 51)))
+        XCTAssertThrowsError(try catalog.accessToken(for: account)) {
+            XCTAssertEqual($0 as? CloudCatalogError, .keychainDenied)
+        }
+        XCTAssertTrue(http.urls.isEmpty)
+    }
+
+    /// C1. The token read once is what every request carries; the catalog does not read again.
+    func testRequestsCarryTheTokenTheyAreGiven() async throws {
+        let http = FakeHTTP([(try fixture("sessions-page1"), 200)])
+        _ = try await catalog(http, token: nil).sessions(page: nil, token: CloudAccessToken(value: "given", expiresAt: nil))
+        XCTAssertEqual(http.headers.first?["Authorization"], "Bearer given")
     }
 
     func test401MapsToUnauthorized() async {
