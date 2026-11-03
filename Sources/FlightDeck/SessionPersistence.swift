@@ -65,6 +65,10 @@ struct SessionSnapshot: Codable, Equatable {
         /// load-bearing reason as the fields above: synthesized `Codable` decodes an optional with
         /// `decodeIfPresent`, so every existing `sessions.json` still decodes.
         var flywheelAgentName: String?
+        /// The cloud session a teleported tab came from, mirroring `Session.cloudSessionID`'s raw
+        /// value. Absent for every other tab. Optional for the same load-bearing reason as the
+        /// fields above: every existing `sessions.json` still decodes.
+        var cloudSessionID: String?
 
         init(
             id: UUID,
@@ -79,7 +83,8 @@ struct SessionSnapshot: Codable, Equatable {
             agent: AgentID? = nil,
             accountID: UUID? = nil,
             transcriptPath: String? = nil,
-            flywheelAgentName: String? = nil
+            flywheelAgentName: String? = nil,
+            cloudSessionID: String? = nil
         ) {
             self.id = id
             self.title = title
@@ -94,6 +99,7 @@ struct SessionSnapshot: Codable, Equatable {
             self.accountID = accountID
             self.transcriptPath = transcriptPath
             self.flywheelAgentName = flywheelAgentName
+            self.cloudSessionID = cloudSessionID
         }
     }
 
