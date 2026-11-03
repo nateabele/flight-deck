@@ -285,6 +285,11 @@ final class CloudSessionSyncTests: XCTestCase {
     }
 
     /// Searching — the index directly and the overlay's model — never reaches the catalog.
+    ///
+    /// The model is given its name candidates the way `AppDelegate.presentSearch` gives them,
+    /// from the index alone: `SearchRanker` shows a cloud session's text only when the session
+    /// is itself a candidate, so a model with none would find nothing and prove nothing. The
+    /// query is a word only the message text holds, so the hit has to come through the text path.
     @MainActor
     func testSearchNeverCallsCatalog() async throws {
         catalog.setPages([.success([summary("cse_a", title: "Commas")])], for: work)
@@ -293,12 +298,17 @@ final class CloudSessionSyncTests: XCTestCase {
         await sync.syncOnce()
         let before = (catalog.sessionCalls, catalog.messageCalls.count)
 
-        XCTAssertEqual(try index.search("commas", projects: [], limit: 10).count, 1)
+        XCTAssertEqual(try index.search("parser", projects: [], limit: 10).count, 1)
         let model = SearchModel(index: index, projects: { [] })
+        model.candidatesChanged(SearchCandidates.build(
+            repos: [], conversations: try index.conversationNames(), cloud: try index.cloudSessions(),
+            modified: { _ in .distantPast }))
         model.open()
-        model.query = "commas"
+        model.query = "parser"
         try await Task.sleep(for: SearchModel.transcriptDebounce * 4)
-        XCTAssertFalse(model.results.isEmpty)
+        XCTAssertTrue(
+            model.results.contains { $0.conversationID == "cse_a" && $0.snippet != nil },
+            "the cloud session's text hit: \(model.results.map(\.title))")
 
         XCTAssertEqual(catalog.sessionCalls, before.0)
         XCTAssertEqual(catalog.messageCalls.count, before.1)
