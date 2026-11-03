@@ -1273,6 +1273,21 @@ extension FleetServiceTests {
         XCTAssertEqual(store.repos.flatMap(\.sessions).first { $0.id == id }?.workingDirectory, "/w/other-clone")
     }
 
+    /// M9, the phone's half: the first owner is signed out here, the second is listing — the
+    /// teleport runs as the second rather than refusing.
+    func testOpenCloudPrefersAnOwnerThatIsListing() async throws {
+        let shared = StoredCloudSession(
+            summary: stored().summary, owners: [UUID().uuidString, SessionStore.builtInClaudeAccountID],
+            lastSequence: nil, projectPath: "/w/app", textAsOf: nil, links: []
+        )
+        let (reply, store) = try await openCloud([shared]) { store in
+            store.cloudOwnersListed = [SessionStore.builtInClaudeAccountID]
+        }
+
+        guard case .session(_, let id) = reply else { return XCTFail("expected a tab, got \(reply)") }
+        XCTAssertEqual(store.repos.flatMap(\.sessions).first { $0.id == id }?.cloudSessionID?.rawValue, Self.cloudID)
+    }
+
     func testOpenUnknownCloudIDIsUnknownConversation() async throws {
         let (reply, store) = try await openCloud([stored()], id: "cse_nobody")
 

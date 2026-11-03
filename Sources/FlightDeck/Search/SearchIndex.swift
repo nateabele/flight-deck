@@ -29,6 +29,12 @@ struct StoredCloudSession: Equatable, Sendable {
     let textAsOf: Date?
     /// Every teleport of this session to this Mac, oldest first.
     let links: [CloudLink]
+
+    /// The owner a teleport runs as: the first whose last listing succeeded (`listed`, from
+    /// `CloudSessionSync`) — the first owner may be signed out — else the first.
+    func preferredOwner(listed: Set<String>) -> String? {
+        owners.first(where: listed.contains) ?? owners.first
+    }
 }
 
 /// One teleport of a cloud session into a local conversation. One-to-many: a session can be

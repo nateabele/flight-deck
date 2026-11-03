@@ -507,7 +507,7 @@ final class FleetService: ObservableObject {
         cloudID: String, projectPath: String, allowPicker: Bool
     ) async -> Result<UUID, OpenConversationFailure> {
         guard let stored = store.storedCloudSession(cloudID) else { return .failure(.unknownConversation) }
-        let activation = store.searchActivation(for: .cloud(stored))
+        let activation = store.searchActivation(for: .cloud(stored, listedOwners: store.cloudOwnersListed))
         let checkout = projectPath.isEmpty ? nil : await mainCheckout(projectPath)
         switch await store.activate(activation, checkout: checkout, selecting: false) {
         case .opened(let id): return .success(id)

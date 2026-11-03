@@ -110,6 +110,7 @@ actor CloudSessionSync {
     private let sidebar: @Sendable () async -> [String]
     private let now: @Sendable () -> Date
     private let onUpdate: @Sendable (CloudSyncStatus?) async -> Void
+    private let onOwners: @Sendable (Set<String>) async -> Void
 
     private(set) var states: [String: CloudAccountState] = [:]
     /// When a sync last completed with at least one account listed in full.
@@ -129,7 +130,8 @@ actor CloudSessionSync {
         accounts: @escaping @Sendable () async -> [CloudSyncAccount],
         sidebar: @escaping @Sendable () async -> [String],
         now: @escaping @Sendable () -> Date = { Date() },
-        onUpdate: @escaping @Sendable (CloudSyncStatus?) async -> Void = { _ in }
+        onUpdate: @escaping @Sendable (CloudSyncStatus?) async -> Void = { _ in },
+        onOwners: @escaping @Sendable (Set<String>) async -> Void = { _ in }
     ) {
         self.catalog = catalog
         self.index = index
@@ -138,6 +140,7 @@ actor CloudSessionSync {
         self.sidebar = sidebar
         self.now = now
         self.onUpdate = onUpdate
+        self.onOwners = onOwners
     }
 
     /// The footer line: the first account whose login needs attention, else the last good
@@ -153,6 +156,11 @@ actor CloudSessionSync {
             }
         }
         return lastSync.map(CloudSyncStatus.synced)
+    }
+
+    /// The accounts whose last listing completed: the owners a teleport can run as.
+    var listedOwners: Set<String> {
+        Set(states.compactMap { key, state in if case .ok = state { key } else { nil } })
     }
 
     // MARK: - Scheduling
@@ -269,6 +277,7 @@ actor CloudSessionSync {
 
         if anyComplete { lastSync = now() }
         await onUpdate(status)
+        await onOwners(listedOwners)
     }
 
     /// Every page of one account's listing, upserted as it arrives, the token it was read

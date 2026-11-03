@@ -235,6 +235,20 @@ final class SearchCandidatesTests: XCTestCase {
         XCTAssertEqual(candidates.first?.accountID, "acct-a")
     }
 
+    /// M9. Of several owners, one whose last listing succeeded runs the teleport: the first
+    /// may be signed out. With none known to be listing, the first.
+    func testACloudCandidatePrefersAnOwnerThatIsListing() {
+        let shared = cloud("cse_1", owners: ["acct-a", "acct-b"])
+        let candidates = SearchCandidates.build(
+            repos: [], conversations: [:], cloud: [shared], listedOwners: ["acct-b"],
+            modified: { _ in self.now }
+        )
+        XCTAssertEqual(candidates.first?.accountID, "acct-b")
+        XCTAssertEqual(SearchResult.cloud(shared, listedOwners: ["acct-b"]).accountID, "acct-b")
+        XCTAssertEqual(SearchResult.cloud(shared, listedOwners: []).accountID, "acct-a")
+        XCTAssertEqual(SearchResult.cloud(shared, listedOwners: ["acct-z"]).accountID, "acct-a")
+    }
+
     /// Once the newest teleport has a local conversation and the cloud has not moved since,
     /// the local row is the same conversation — the cloud row would be a duplicate.
     func testLinkedLocalHidesCloudRow() {

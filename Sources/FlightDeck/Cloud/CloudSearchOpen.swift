@@ -150,8 +150,9 @@ extension SessionStore {
 
 extension SearchResult {
     /// A cloud session as the row `SearchCandidates.build` makes of it, for a caller that
-    /// holds only its id — a phone's or the CLI's `search.open`.
-    static func cloud(_ stored: StoredCloudSession) -> SearchResult {
+    /// holds only its id — a phone's or the CLI's `search.open`. `listedOwners` picks the
+    /// owner, as for the candidates; see `StoredCloudSession.preferredOwner(listed:)`.
+    static func cloud(_ stored: StoredCloudSession, listedOwners: Set<String> = []) -> SearchResult {
         let summary = stored.summary
         let path = stored.projectPath ?? ""
         return SearchResult(
@@ -162,7 +163,7 @@ extension SearchResult {
             highlightedRanges: [], snippet: nil, conversationID: summary.id.rawValue,
             agent: AgentID.claude.rawValue, origin: .cloud, repo: summary.repo,
             branch: summary.branch, cloudState: summary.state.rawValue,
-            accountID: stored.owners.first
+            accountID: stored.preferredOwner(listed: listedOwners)
         )
     }
 }

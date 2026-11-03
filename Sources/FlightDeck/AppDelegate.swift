@@ -412,7 +412,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // neither holds the sync.
                 accounts: CloudSyncAccount.source(live: { store.preferences?.preferences.liveAccounts ?? [] }),
                 sidebar: { await MainActor.run { store.repos.map(\.url.path) } },
-                onUpdate: { status in await MainActor.run { model.cloudStatusChanged(status) } })
+                onUpdate: { status in await MainActor.run { model.cloudStatusChanged(status) } },
+                onOwners: { owners in await MainActor.run { store.cloudOwnersListed = owners } })
         }
         cloudSync = sync
 
@@ -462,6 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             repos: store.repos,
             conversations: (try? searchIndex?.conversationNames()) ?? [:],
             cloud: (try? searchIndex?.cloudSessions()) ?? [],
+            listedOwners: store.cloudOwnersListed,
             modified: { url in
                 (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
                     .contentModificationDate ?? .distantPast

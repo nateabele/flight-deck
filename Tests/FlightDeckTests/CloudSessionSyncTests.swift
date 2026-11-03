@@ -467,6 +467,28 @@ final class CloudSessionSyncTests: XCTestCase {
         XCTAssertEqual(status, .loginExpired(displayName: "work@example.com"))
     }
 
+    /// M9. After each pass the accounts whose listing completed are reported, so a teleport
+    /// can run as an owner that is actually signed in.
+    func testReportsTheOwnersWhoseListingSucceeded() async {
+        let home = AgentAccount(
+            agent: .claude, displayName: "home@example.com",
+            home: URL(fileURLWithPath: "/tmp/fd-cloud-sync-tests/home", isDirectory: true))
+        catalog.setPages([.success([summary("cse_a")])], for: work)
+        catalog.setTokenError(.tokenExpired, for: home)
+        final class Box: @unchecked Sendable { var owners: [Set<String>] = [] }
+        let box = Box()
+        let registry = CheckoutRegistry(
+            known: KnownProjects(directory: directory), git: FakeRemotes(remotes: [:]), transcriptCWDs: { [] })
+        let accounts = [work, home].map { CloudSyncAccount(id: $0.id.uuidString, displayName: $0.displayName, account: $0) }
+        let sync = CloudSessionSync(
+            catalog: catalog, index: index, registry: registry, accounts: { accounts }, sidebar: { [] },
+            onOwners: { box.owners.append($0) })
+
+        await sync.syncOnce()
+
+        XCTAssertEqual(box.owners, [[work.id.uuidString]])
+    }
+
     /// C1. Each read of a token runs `/usr/bin/security`, so one pass reads each account's token
     /// once — however many listing pages and message fetches it makes with it.
     func testReadsEachAccountsTokenOncePerPass() async throws {

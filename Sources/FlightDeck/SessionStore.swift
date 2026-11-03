@@ -6682,6 +6682,10 @@ final class SessionStore: ObservableObject {
     /// Test seam: whether claude has written a transcript yet. See `teleportRelaunchCommand`.
     var transcriptFileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
 
+    /// The cloud owner keys (`CloudSyncAccount.id`) whose last listing succeeded, as the sync
+    /// last reported them: which of a shared session's owners a teleport should run as.
+    var cloudOwnersListed: Set<String> = []
+
     /// The teleport each cloud session has under way, so a second open while the first is
     /// still preparing its worktree joins it instead of making a second copy. See `teleport`.
     var teleportsInFlight: [CloudSessionID: Task<Result<UUID, TeleportFailure>, Never>] = [:]

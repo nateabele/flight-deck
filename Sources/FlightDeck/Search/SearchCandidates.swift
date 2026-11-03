@@ -25,6 +25,7 @@ enum SearchCandidates {
         repos: [Repo],
         conversations: [String: IndexedConversation],
         cloud: [StoredCloudSession] = [],
+        listedOwners: Set<String> = [],
         modified: (URL) -> Date
     ) -> [NameCandidate] {
         var candidates: [NameCandidate] = []
@@ -123,7 +124,7 @@ enum SearchCandidates {
                 repo: summary.repo,
                 branch: summary.branch,
                 cloudState: summary.state.rawValue,
-                accountID: stored.owners.first,
+                accountID: stored.preferredOwner(listed: listedOwners),
                 newerInCloud: newerInCloud
             ))
         }
