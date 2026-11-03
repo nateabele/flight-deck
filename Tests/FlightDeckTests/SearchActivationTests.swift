@@ -176,4 +176,113 @@ final class SearchActivationTests: XCTestCase {
 
         XCTAssertEqual(plan, .select(tab))
     }
+
+    // MARK: Cloud results
+
+    private let cloudID = CloudSessionID(rawValue: "session_abc12345")
+    private let t0 = Date(timeIntervalSince1970: 1_000)
+
+    private func cloudResult(
+        repo: String? = "acme/app", account: String? = "acct", project: String = ""
+    ) -> SearchResult {
+        SearchResult(
+            id: "conversation:\(cloudID.rawValue)", kind: .conversation(cloudID.rawValue),
+            title: "fix login", projectName: "", projectPath: project, tier: .exact,
+            recency: t0, highlightedRanges: [], snippet: nil, conversationID: cloudID.rawValue,
+            origin: .cloud, repo: repo, branch: "main", cloudState: "idle", accountID: account
+        )
+    }
+
+    private func link(at date: Date, conversation: UUID = UUID()) -> CloudLink {
+        CloudLink(
+            cloudID: cloudID, localConversationID: conversation, accountID: "acct",
+            checkoutPath: "/w/app", worktreePath: "/w/app-wt", teleportedAt: date
+        )
+    }
+
+    func testCloudOpenTabSelects() {
+        let tab = UUID()
+        let plan = SearchActivation.plan(
+            for: cloudResult(),
+            openSessions: [.init(id: tab, conversationID: UUID(), cloudSessionID: cloudID)],
+            projects: []
+        )
+        XCTAssertEqual(plan, .select(tab))
+    }
+
+    func testCloudLinkedAndCurrentResumesLocal() {
+        let conversation = UUID()
+        let facts = SearchActivation.CloudActivationFacts(
+            links: [link(at: t0, conversation: conversation), link(at: t0 - 50)],
+            updatedAt: t0, transcriptExists: { _ in true }
+        )
+        let plan = SearchActivation.plan(
+            for: cloudResult(), openSessions: [], projects: ["/w/app"], cloud: facts
+        )
+        XCTAssertEqual(plan, .resume(
+            conversationID: conversation.uuidString.lowercased(), projectPath: "/w/app",
+            title: "fix login", agent: .claude, workingDirectory: "/w/app-wt", transcriptPath: ""
+        ))
+    }
+
+    func testCloudLinkedCheckoutOutsideSidebarAddsProject() {
+        let conversation = UUID()
+        let facts = SearchActivation.CloudActivationFacts(
+            links: [link(at: t0, conversation: conversation)], updatedAt: t0,
+            transcriptExists: { _ in true }
+        )
+        let plan = SearchActivation.plan(
+            for: cloudResult(), openSessions: [], projects: [], cloud: facts
+        )
+        XCTAssertEqual(plan, .addProjectThenResume(
+            projectPath: "/w/app", conversationID: conversation.uuidString.lowercased(),
+            title: "fix login", agent: .claude, workingDirectory: "/w/app-wt", transcriptPath: ""
+        ))
+    }
+
+    func testCloudNewerThanLinkTeleportsAgain() {
+        let facts = SearchActivation.CloudActivationFacts(
+            links: [link(at: t0)], updatedAt: t0 + 1, transcriptExists: { _ in true }
+        )
+        let plan = SearchActivation.plan(
+            for: cloudResult(), openSessions: [], projects: ["/w/app"], cloud: facts
+        )
+        guard case .teleport = plan else { return XCTFail("expected teleport, got \(plan)") }
+    }
+
+    func testCloudLinkWithoutTranscriptTeleports() {
+        let facts = SearchActivation.CloudActivationFacts(
+            links: [link(at: t0)], updatedAt: t0, transcriptExists: { _ in false }
+        )
+        let plan = SearchActivation.plan(
+            for: cloudResult(), openSessions: [], projects: ["/w/app"], cloud: facts
+        )
+        guard case .teleport = plan else { return XCTFail("expected teleport, got \(plan)") }
+    }
+
+    func testCloudWithoutRepoRefuses() {
+        let plan = SearchActivation.plan(for: cloudResult(repo: nil), openSessions: [], projects: [])
+        XCTAssertEqual(plan, .refuse("This cloud session has no repository to teleport into"))
+    }
+
+    func testCloudWithoutAccountRefuses() {
+        let plan = SearchActivation.plan(for: cloudResult(account: nil), openSessions: [], projects: [])
+        XCTAssertEqual(plan, .refuse("This cloud session's account is not signed in on this Mac"))
+    }
+
+    func testCloudUnmatchedPlansPicker() {
+        let plan = SearchActivation.plan(for: cloudResult(), openSessions: [], projects: [])
+        XCTAssertEqual(plan, .teleport(TeleportPlan(
+            cloudID: cloudID, accountID: "acct", title: "fix login", repo: "acme/app",
+            branch: "main", checkout: nil
+        )))
+    }
+
+    func testCloudMatchedCheckoutIsCarried() {
+        let plan = SearchActivation.plan(
+            for: cloudResult(project: "/w/app"), openSessions: [], projects: ["/w/app"]
+        )
+        guard case .teleport(let teleport) = plan else { return XCTFail("expected teleport") }
+        XCTAssertEqual(teleport.checkout, "/w/app")
+    }
 }

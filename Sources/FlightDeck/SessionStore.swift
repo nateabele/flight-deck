@@ -6839,6 +6839,9 @@ final class SessionStore: ObservableObject {
             projectPath = project; conversationID = conversation; title = resultTitle
             agent = resultAgent; workingDirectory = resultWorkingDirectory
             transcriptPath = resultTranscriptPath
+        case .teleport, .refuse:
+            // wired in Task 10b/11
+            return nil
         }
 
         let url = URL(fileURLWithPath: projectPath, isDirectory: true)

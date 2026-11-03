@@ -422,7 +422,9 @@ final class FleetService: ObservableObject {
             transcriptPath: location?.transcriptPath ?? ""
         )
         let open = store.repos.flatMap(\.sessions).map {
-            SearchActivation.ActiveSession(id: $0.id, conversationID: $0.pinnedConversationID)
+            SearchActivation.ActiveSession(
+                id: $0.id, conversationID: $0.pinnedConversationID, cloudSessionID: $0.cloudSessionID
+            )
         }
         let plan = SearchActivation.plan(
             for: result, openSessions: open, projects: openProjectPaths()

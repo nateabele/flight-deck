@@ -18,6 +18,19 @@ enum SearchActivation {
     struct ActiveSession: Equatable {
         let id: UUID
         let conversationID: UUID
+        /// Set for a tab teleported from a cloud session; a cloud result for that session
+        /// selects it.
+        var cloudSessionID: CloudSessionID?
+    }
+
+    /// What the index knows about one cloud result, beyond what the result itself carries.
+    struct CloudActivationFacts {
+        /// Every teleport of the session to this Mac.
+        let links: [CloudLink]
+        /// When the cloud session last changed.
+        let updatedAt: Date
+        /// Whether a local transcript exists for a linked conversation.
+        let transcriptExists: (UUID) -> Bool
     }
 
     enum Activation: Equatable {
@@ -33,6 +46,10 @@ enum SearchActivation {
             projectPath: String, conversationID: String, title: String, agent: AgentID,
             workingDirectory: String, transcriptPath: String
         )
+        /// A cloud session with no current local copy: bring it to this Mac.
+        case teleport(TeleportPlan)
+        /// Nothing can be opened; the message says why.
+        case refuse(String)
     }
 
     /// `result.agent` degrades to `.claude` when it names an agent this build does not
@@ -46,9 +63,13 @@ enum SearchActivation {
     static func plan(
         for result: SearchResult,
         openSessions: [ActiveSession],
-        projects: [String]
+        projects: [String],
+        cloud: CloudActivationFacts? = nil
     ) -> Activation {
         if case .session(let id) = result.kind { return .select(id) }
+        if result.origin == .cloud {
+            return planCloud(for: result, openSessions: openSessions, projects: projects, cloud: cloud)
+        }
 
         let agent = AgentID(rawValue: result.agent) ?? .claude
 
@@ -81,5 +102,48 @@ enum SearchActivation {
                 agent: agent, workingDirectory: result.workingDirectory,
                 transcriptPath: result.transcriptPath
             )
+    }
+
+    /// A cloud result: select its open tab, else resume the newest current local copy, else
+    /// teleport it (or refuse when there is nowhere to teleport from).
+    private static func planCloud(
+        for result: SearchResult,
+        openSessions: [ActiveSession],
+        projects: [String],
+        cloud: CloudActivationFacts?
+    ) -> Activation {
+        let cloudID = CloudSessionID(rawValue: result.conversationID ?? result.id)
+        if let open = openSessions.first(where: { $0.cloudSessionID == cloudID }) {
+            return .select(open.id)
+        }
+
+        if let cloud,
+           let link = cloud.links.filter({ cloud.transcriptExists($0.localConversationID) })
+               .max(by: { $0.teleportedAt < $1.teleportedAt }),
+           cloud.updatedAt <= link.teleportedAt {
+            let conversation = link.localConversationID.uuidString.lowercased()
+            return projects.contains(link.checkoutPath)
+                ? .resume(
+                    conversationID: conversation, projectPath: link.checkoutPath,
+                    title: result.title, agent: .claude, workingDirectory: link.worktreePath,
+                    transcriptPath: ""
+                )
+                : .addProjectThenResume(
+                    projectPath: link.checkoutPath, conversationID: conversation,
+                    title: result.title, agent: .claude, workingDirectory: link.worktreePath,
+                    transcriptPath: ""
+                )
+        }
+
+        guard let repo = result.repo else {
+            return .refuse("This cloud session has no repository to teleport into")
+        }
+        guard let accountID = result.accountID else {
+            return .refuse("This cloud session's account is not signed in on this Mac")
+        }
+        return .teleport(TeleportPlan(
+            cloudID: cloudID, accountID: accountID, title: result.title, repo: repo,
+            branch: result.branch, checkout: result.projectPath.isEmpty ? nil : result.projectPath
+        ))
     }
 }
