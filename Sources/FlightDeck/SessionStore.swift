@@ -4981,7 +4981,8 @@ final class SessionStore: ObservableObject {
                 flywheelIdentity: entry.flywheelAgentName.map {
                     FlywheelIdentity(agentName: $0,
                         project: URL(fileURLWithPath: entry.workingDirectory, isDirectory: true).standardizedFileURL.path)
-                }
+                },
+                cloudSessionID: entry.cloudSessionID.map(CloudSessionID.init(rawValue:))
             )
             // Seeded from every restored codex pin, orphaned tabs included — see
             // `codexThreadsEverPinned`. An orphan is exactly the case that matters: it never
@@ -5021,9 +5022,16 @@ final class SessionStore: ObservableObject {
             // `--plugin-dir` is claude's alone; codex picks its skill up from `CODEX_HOME`,
             // which `CodexDelegateSkill` keeps current without a command.
             if isLive, !orphaned, session.agent == .claude { adoptedClaudeTabs.insert(entry.id) }
+            // A teleported tab whose transcript was never written: see `teleportRelaunchCommand`.
+            // Live, it is still running that teleport and only its `/rename` is owed again —
+            // the one queued last run died with that run.
+            let unmaterialised = orphaned || deferred ? nil : teleportRelaunchCommand(for: session)
+            let reteleport = isLive ? nil : unmaterialised
             let initialInput: String
             if orphaned || deferred || isLive {
                 initialInput = ""
+            } else if let reteleport {
+                initialInput = reteleport
             } else {
                 // Built here rather than above the branch so an orphaned tab does not
                 // memoize an adapter — and a status watcher behind it — for the built-in
@@ -5044,6 +5052,7 @@ final class SessionStore: ObservableObject {
                 )
             }
             insertSession(session, in: url, initialInput: initialInput)
+            if unmaterialised != nil { queueTeleportRename(session.id) }
             // Seeded here rather than after the loop so it covers exactly the sessions that
             // were actually rebuilt — a session whose directory has gone has no row to draw a
             // mark on. Before the `selectedSessionID` assignment below on purpose: its
@@ -5109,7 +5118,10 @@ final class SessionStore: ObservableObject {
             // One still attached inside `fd-abduco` never stopped — it has been sitting there,
             // possibly finishing the very work `activity` describes, since before this launch
             // began — and pasting a nudge at it answers a question nobody asked.
-            if autoResume, !orphaned, !isLive, session.agent.textChannel != nil,
+            //
+            // `unmaterialised == nil`: a teleport tab is owed exactly one line, its `/rename`,
+            // and "Keep going" would start a model turn in a session nobody asked.
+            if autoResume, !orphaned, !isLive, unmaterialised == nil, session.agent.textChannel != nil,
                let activity = restored.activity,
                Self.isResumable(activity: activity, hasBackgroundWork: hasBackgroundWork) {
                 pendingPrompts[entry.id] = DeferredPrompt(
@@ -5682,7 +5694,8 @@ final class SessionStore: ObservableObject {
                     agent: $0.agent,
                     accountID: $0.accountID,
                     transcriptPath: $0.transcriptPath,
-                    flywheelAgentName: $0.flywheelIdentity?.agentName
+                    flywheelAgentName: $0.flywheelIdentity?.agentName,
+                    cloudSessionID: $0.cloudSessionID?.rawValue
                 )
             },
             projects: repos.map { .init(path: $0.url.path, isCollapsed: $0.isCollapsed) },
@@ -6529,9 +6542,13 @@ final class SessionStore: ObservableObject {
 
         let orphaned = accountIsMissing(for: session)
         let deferred = session.agent.negotiatesIdentity
+        // A teleported tab whose transcript was never written: see `teleportRelaunchCommand`.
+        let reteleport = orphaned || deferred ? nil : teleportRelaunchCommand(for: session)
         let initialInput: String
         if orphaned || deferred {
             initialInput = ""
+        } else if let reteleport {
+            initialInput = reteleport
         } else {
             // Built inside the else, as in `restore`, so an orphaned tab does not memoize an
             // adapter — and a status watcher behind it — for the built-in account its
@@ -6575,7 +6592,157 @@ final class SessionStore: ObservableObject {
             initialInput: initialInput,
             at: index
         )
+        if reteleport != nil { queueTeleportRename(session.id) }
         return deferred && !orphaned
+    }
+
+    // MARK: - Teleport tabs (cloud sessions brought to this Mac)
+
+    /// The `TeleportPlan.accountID` that names the agent's built-in home rather than a
+    /// configured account. Becomes a nil `Session.accountID`, which is how a tab says
+    /// "built-in home" everywhere else.
+    static let builtInClaudeAccountID = "builtin:claude"
+
+    /// How long a teleport tab's `/rename` waits for claude to reach its prompt. Longer than
+    /// `resumePromptWindow`: a teleport fetches the whole cloud history before it gets there.
+    static let teleportRenameWindow: TimeInterval = 900
+
+    static let teleportLogger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "dev.flightdeck.FlightDeck",
+        category: "teleport"
+    )
+
+    /// Test seam: makes the teleport worktree. Production runs real `git` through
+    /// `TeleportWorktree.prepare`, always off the main actor — `fetch` and `ls-remote` have no
+    /// timeout, and a hung network must not freeze the app.
+    var prepareTeleportWorktree: @Sendable (_ checkout: String, _ plan: TeleportPlan) throws -> String = {
+        checkout, plan in
+        try TeleportWorktree.prepare(
+            checkout: checkout, repo: plan.repo, branch: plan.branch, shortID: plan.cloudID.shortID
+        )
+    }
+
+    /// Test seam: whether claude has written a transcript yet. See `teleportRelaunchCommand`.
+    var transcriptFileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
+
+    /// Opens a Claude Code Web session as a new tab: a fresh worktree of `checkout`, under the
+    /// account that owns the session, running `claude --teleport <id> --session-id <localID>`.
+    ///
+    /// In order: the owning account (never `AccountResolver`'s pick — the session belongs to
+    /// one login and only that login can fetch it); the worktree, off the main actor; a minted
+    /// local conversation id; the cloud link, recorded before anything launches so the index
+    /// can pair the local transcript with its cloud row the moment one appears; then the tab,
+    /// filed under `checkout`'s project (added to the sidebar if absent, without the extra
+    /// plain tab `addProject` would start). Last, `/rename <title>` is queued for when claude
+    /// reaches its prompt: that writes the local transcript and its title with no model turn.
+    ///
+    /// Every failure opens nothing. A worktree failure also records no link.
+    func openTeleport(
+        _ plan: TeleportPlan, checkout: String, selecting: Bool
+    ) async -> Result<UUID, TeleportFailure> {
+        let accountID: UUID?
+        if plan.accountID == Self.builtInClaudeAccountID {
+            accountID = nil
+        } else if let wanted = UUID(uuidString: plan.accountID),
+                  let account = preferences?.preferences.accounts(for: .claude).first(where: { $0.id == wanted }) {
+            accountID = account.id
+        } else {
+            return .failure(.accountUnavailable)
+        }
+
+        let prepare = prepareTeleportWorktree
+        let prepared = await Task.detached { Result { try prepare(checkout, plan) } }.value
+        let worktree: String
+        switch prepared {
+        case .success(let path): worktree = path
+        case .failure(let error): return .failure(.worktree(Self.teleportWorktreeMessage(error)))
+        }
+
+        let localID = UUID()
+        do {
+            try searchIndex?.recordCloudLink(CloudLink(
+                cloudID: plan.cloudID, localConversationID: localID, accountID: plan.accountID,
+                checkoutPath: checkout, worktreePath: worktree, teleportedAt: now()
+            ))
+        } catch {
+            // The tab still opens: losing the link costs a duplicate search row, not the session.
+            Self.teleportLogger.error("recordCloudLink failed: \(String(describing: error), privacy: .public)")
+        }
+
+        let session = Session(
+            title: AgentID.claude.sanitizedTitle(plan.title) ?? plan.title,
+            // Filed under the checkout's project; claude runs in the worktree, exactly as a tab
+            // that followed `EnterWorktree` does. See `Session.workingDirectory`.
+            workingDirectory: checkout,
+            transcriptDirectory: worktree,
+            pinnedConversationID: localID,
+            agent: .claude,
+            accountID: accountID,
+            cloudSessionID: plan.cloudID
+        )
+        guard let command = teleportCommand(for: session) else { return .failure(.launch) }
+
+        let url = URL(fileURLWithPath: checkout, isDirectory: true)
+        knownProjects?.record(checkout)
+        insertSession(session, in: url, initialInput: command)
+        guard locate(session.id) != nil else { return .failure(.launch) }
+        if let target = indexOfRepo(for: url), repos[target].isCollapsed {
+            repos[target].isCollapsed = false
+            emit(.projectCollapsed(id: repos[target].id, isCollapsed: false))
+        }
+        select(session.id, selecting: selecting)
+        persist()
+        queueTeleportRename(session.id)
+        return .success(session.id)
+    }
+
+    /// The command a restored or reopened teleport tab runs instead of `claude --resume`, or nil
+    /// when the normal resume applies.
+    ///
+    /// claude writes a teleported session's transcript only when the first input arrives, so
+    /// a tab closed or relaunched before its `/rename` landed has nothing to resume: `--resume`
+    /// would fail and its `--session-id` fallback would start an empty conversation. Teleporting
+    /// again with the same local id, in the same worktree, picks up where the first one left
+    /// off. A worktree that has gone (its tab falls back to the project directory) never
+    /// teleports again: that would run in the user's main checkout.
+    private func teleportRelaunchCommand(for session: Session) -> String? {
+        guard session.cloudSessionID != nil,
+              session.transcriptDirectory != session.workingDirectory,
+              !transcriptFileExists(expectedTranscriptURL(for: session, cwd: session.transcriptDirectory))
+        else { return nil }
+        return teleportCommand(for: session)
+    }
+
+    /// `claude --teleport <cloud id> --session-id <pinned id> <flags>`, with the flags a resume
+    /// in the tab's project would get.
+    private func teleportCommand(for session: Session) -> String? {
+        guard let cloudID = session.cloudSessionID, let catalog = AgentID.claude.cloudCatalog
+        else { return nil }
+        var flags = FlagSet()
+        if case .claude(let set) = options(for: .claude, project: session.workingDirectory) { flags = set }
+        return catalog.teleportCommand(
+            cloudID, localID: session.pinnedConversationID, flags: ClaudeSession.launchArguments(flags)
+        )
+    }
+
+    /// Queues `/rename <title>` for when the teleported claude reaches its prompt — and nothing
+    /// else: any other input (a bash-mode `!` line included) starts a model turn in the cloud
+    /// session's history. Not `rename`, which stops early when the title is already the tab's,
+    /// and not `submitCommand`, which refuses a tab whose agent has not booted yet; the deferred
+    /// queue retries every registry tick until the composer is there, as for a login tab.
+    private func queueTeleportRename(_ id: UUID) {
+        guard let title = session(for: id).flatMap({ agent(of: id)?.sanitizedTitle($0.title) }) else { return }
+        pendingPrompts[id] = DeferredPrompt(
+            text: "/rename \(title)", deadline: now().addingTimeInterval(Self.teleportRenameWindow)
+        )
+    }
+
+    private static func teleportWorktreeMessage(_ error: Error) -> String {
+        switch error as? TeleportWorktreeError {
+        case .noMatchingRemote(let repo)?: "No remote of this checkout points at \(repo)."
+        case .gitFailed(let message)?: message
+        case nil: error.localizedDescription
+        }
     }
 
     /// Rebuilds one recorded tab. Returns true when it is a codex tab whose resume text still

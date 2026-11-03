@@ -49,6 +49,10 @@ struct Session: Identifiable, Equatable {
     /// session. In-memory; persisted via `SessionSnapshot.Entry.flywheelAgentName` (name only —
     /// `project` re-derives from `workingDirectory` on restore).
     var flywheelIdentity: FlywheelIdentity?
+    /// The Claude Code Web session this tab was teleported from, or nil for every other tab.
+    /// Set by `SessionStore.openTeleport` and persisted via `SessionSnapshot.Entry.cloudSessionID`
+    /// so a restore that finds no local transcript yet can teleport again instead of resuming.
+    var cloudSessionID: CloudSessionID?
 
     init(
         id: UUID = UUID(),
@@ -59,7 +63,8 @@ struct Session: Identifiable, Equatable {
         agent: AgentID = .claude,
         accountID: UUID? = nil,
         transcriptPath: String? = nil,
-        flywheelIdentity: FlywheelIdentity? = nil
+        flywheelIdentity: FlywheelIdentity? = nil,
+        cloudSessionID: CloudSessionID? = nil
     ) {
         self.id = id
         self.title = title
@@ -70,6 +75,7 @@ struct Session: Identifiable, Equatable {
         self.accountID = accountID
         self.transcriptPath = transcriptPath
         self.flywheelIdentity = flywheelIdentity
+        self.cloudSessionID = cloudSessionID
     }
 }
 
