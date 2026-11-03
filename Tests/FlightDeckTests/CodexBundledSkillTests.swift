@@ -110,10 +110,25 @@ final class CodexBundledSkillTests: XCTestCase {
             atPath: home.appendingPathComponent("skills/flightdeck-visual-provider/templates/provider.toml").path))
     }
 
+    /// Every skill folder the plugin ships reaches every agent: claude reads the plugin, and the
+    /// others get `launchSet` (or, for peer-messaging, its own per-tab install). A skill added to
+    /// the folder and forgotten here would reach claude alone.
+    func testEveryShippedSkillIsInTheLaunchSetAndNamedAfterItsFolder() throws {
+        let skills = try XCTUnwrap(ClaudePluginLocation.directory(bundle: Bundle(for: Self.self)))
+            .appendingPathComponent("skills", isDirectory: true)
+        let folders = Set(try FileManager.default.contentsOfDirectory(atPath: skills.path).filter { !$0.hasPrefix(".") })
+        XCTAssertEqual(folders, Set(CodexBundledSkill.launchSet.map(\.name) + [CodexBundledSkill.peerMessaging.name]))
+        for folder in folders {
+            let text = try String(contentsOf: skills.appendingPathComponent("\(folder)/SKILL.md"), encoding: .utf8)
+            XCTAssertTrue(text.hasPrefix("---\nname: \(folder)\ndescription: "), "\(folder): frontmatter name must equal the folder")
+            XCTAssertFalse(text.lowercased().contains("qartez"), "\(folder): name the code index by its own commands")
+        }
+    }
+
     func testTheProductionEntryPointInstallsEverySkillItIsGiven() async {
         await CodexBundledSkill.installOffMainActor(
-            skills: [.delegate, .visualProvider], codexHome: home, bundle: Bundle(for: Self.self), debugBuild: false)
-        for name in ["delegate", "visual-provider"] {
+            skills: CodexBundledSkill.launchSet, codexHome: home, bundle: Bundle(for: Self.self), debugBuild: false)
+        for name in CodexBundledSkill.launchSet.map(\.name) {
             XCTAssertTrue(FileManager.default.fileExists(
                 atPath: home.appendingPathComponent("skills/flightdeck-\(name)/SKILL.md").path), name)
         }

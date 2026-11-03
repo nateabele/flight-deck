@@ -191,6 +191,11 @@ struct CodexAdapter: AgentAdapter {
     /// `CodexVersionProbe.controlAccessMinimumVersion`.
     var controlAccessSupported = false
 
+    /// Flight Deck's session-start orientation (`AgentOrientation`), given to every thread this
+    /// adapter starts. Set by `SessionStore` with `historyMode`; `nil` (tests, a missing plugin)
+    /// sends nothing. See `orient` in `prepare` for how it reaches the model.
+    var orientation: String?
+
     /// Start, then name, then archive/unarchive. NOT optional and NOT reorderable.
     ///
     /// `thread/start` does not persist anything: no `threads` row, no rollout file, even
@@ -204,6 +209,28 @@ struct CodexAdapter: AgentAdapter {
     /// the writer lock
     /// `thread/start` took out — see the comment at that call below for why it exists and
     /// must come after naming, not before.
+    /// Adds the orientation to a new thread as one developer message. A developer message is
+    /// additive: `developerInstructions` would REPLACE the user's own `developer_instructions`,
+    /// and a SessionStart hook passed with `-c` is never trusted (codex 0.166 reads hook trust
+    /// only from the stored config). Probed on codex-cli 0.166.0 in Flight Deck's own order:
+    /// start, name, inject, archive, unarchive, then `thread/resume` from a second app-server;
+    /// the model read the text, and the user's AGENTS.md still loaded. Here, after naming, so the
+    /// item lands in the rollout `thread/archive` then moves; a resumed thread already holds it,
+    /// so `rebind` sends nothing. Best effort: a tab without the orientation still works, so a
+    /// failure is logged and never fails the launch.
+    private func orient(_ threadID: String) async {
+        guard let orientation, !orientation.isEmpty else { return }
+        do {
+            _ = try await rpc.request("thread/inject_items", [
+                "threadId": threadID,
+                "items": [["type": "message", "role": "developer",
+                           "content": [["type": "input_text", "text": orientation]]]],
+            ], timeoutSeconds: 10)
+        } catch {
+            NSLog("[CodexAdapter] could not give thread \(threadID) the session-start orientation: \(error)")
+        }
+    }
+
     func prepare(for session: Session, options: AgentOptions) async throws -> AgentBinding {
         let params = sessionParams(options, cwd: session.transcriptDirectory)
         let result = try await rpc.request("thread/start", params)
@@ -309,6 +336,8 @@ struct CodexAdapter: AgentAdapter {
         // error. So this throws rather than catches, exactly like the naming commit: a
         // caller that sees `prepare` fail here knows to retry or fall back, rather than
         // discovering the break only when the terminal reports it.
+        await orient(raw)
+
         if sharedSocketPath == nil {
             _ = try await rpc.request("thread/archive", ["threadId": raw])
             _ = try await rpc.request("thread/unarchive", ["threadId": raw])

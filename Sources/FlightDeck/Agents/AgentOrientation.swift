@@ -1,0 +1,106 @@
+import Foundation
+
+/// What every agent tab learns about Flight Deck when it starts, whichever agent runs in it: the
+/// bundled skills (`skills/<name>/SKILL.md`) and the session-start orientation
+/// (`context/session-start.md`). Both live in the Claude plugin folder, so there is one copy of
+/// each text and the agents cannot drift apart.
+///
+/// How each agent receives them:
+/// - claude: the plugin itself, through `--plugin-dir`; `hooks.json` runs
+///   `scripts/session-start.sh` on SessionStart, which prints the orientation.
+/// - codex: `CodexBundledSkill.launchSet` copies the skills into the account's codex home; the
+///   orientation is injected into the thread as a developer message (`thread/inject_items`,
+///   `CodexAdapter.prepare`), which adds to the user's own instructions rather than replacing them.
+/// - OpenCode: `openCodeConfigContent` adds the skills folder and the orientation file to the
+///   server's config, additively (`OpenCodeServer.spawn`).
+/// - Gemini (agy): skills and an env-gated SessionStart plugin in `~/.gemini/config`
+///   (`AgyOrientation`).
+/// - grok: skills in `$GROK_HOME/skills`; the orientation as `--rules` on the launch command
+///   (`GrokAdapter.rulesFlag`).
+///
+/// The paths are the materialized plugin copy, not the app bundle: that copy keeps one path across
+/// app updates and swaps (`ClaudePluginLocation.materializedDirectory`), which matters to a server
+/// that outlives the app. When the copy has no orientation yet (a first launch with a reset
+/// state), the bundle's own folder is used.
+enum AgentOrientation {
+    static let contextPath = "context/session-start.md"
+    static let skillsPath = "skills"
+
+    /// The plugin folder whose `skills/` and `context/` the agents are pointed at.
+    static func root(bundle: Bundle = .main,
+                     materialized: URL = ClaudePluginLocation.materializedDirectory) -> URL? {
+        if FileManager.default.fileExists(atPath: materialized.appendingPathComponent(contextPath).path) {
+            return materialized
+        }
+        return ClaudePluginLocation.directory(bundle: bundle)
+    }
+
+    /// The orientation text, or nil when no plugin folder carries it.
+    static func text(root: URL?) -> String? {
+        guard let root else { return nil }
+        guard let text = try? String(contentsOf: root.appendingPathComponent(contextPath), encoding: .utf8) else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    // MARK: - Bounded disk work
+
+    /// Runs `work` on a detached thread and returns when it finishes or after `seconds`,
+    /// whichever comes first. For copies into an agent's home, which can sit on a stalled
+    /// network volume: blocking file I/O cannot be cancelled, so a copy that loses the race
+    /// finishes on its own, and a late copy is harmless.
+    static func bounded(seconds: Double, _ work: @escaping @Sendable () -> Void) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let once = Once(continuation)
+            Thread.detachNewThread { work(); once.resume() }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { once.resume() }
+        }
+    }
+
+    /// Resumes its continuation exactly once; a second resume would crash.
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Never>?
+        init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
+        func resume() {
+            let pending: CheckedContinuation<Void, Never>? = lock.withLock {
+                defer { continuation = nil }
+                return continuation
+            }
+            pending?.resume()
+        }
+    }
+
+    // MARK: - OpenCode
+
+    /// `OPENCODE_CONFIG_CONTENT` for the server: `existing` (a value the user's environment already
+    /// set) with Flight Deck's skills folder appended to `skills.paths` and the orientation file to
+    /// `instructions`. opencode merges this layer over the user's own config files and joins
+    /// `instructions` across layers (probed on 1.18.34), so nothing the user configured is
+    /// replaced. An `existing` value that is not a JSON object is returned unchanged: a config we
+    /// cannot read is not ours to rewrite.
+    static func openCodeConfigContent(existing: String?, root: URL) -> String? {
+        var object: [String: Any] = [:]
+        if let existing, !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard let parsed = try? JSONSerialization.jsonObject(with: Data(existing.utf8)) as? [String: Any] else {
+                return existing
+            }
+            object = parsed
+        }
+        let skills = root.appendingPathComponent(skillsPath, isDirectory: true).path
+        let context = root.appendingPathComponent(contextPath).path
+        var skillsTable = object["skills"] as? [String: Any] ?? [:]
+        skillsTable["paths"] = appending(skills, to: skillsTable["paths"])
+        object["skills"] = skillsTable
+        object["instructions"] = appending(context, to: object["instructions"])
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]) else {
+            return existing
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private static func appending(_ path: String, to value: Any?) -> [String] {
+        let list = value as? [String] ?? []
+        return list.contains(path) ? list : list + [path]
+    }
+}

@@ -39,6 +39,13 @@ struct CodexBundledSkill: Sendable, Equatable {
     static let delegate = CodexBundledSkill(name: "delegate")
     static let peerMessaging = CodexBundledSkill(name: "peer-messaging")
     static let visualProvider = CodexBundledSkill(name: "visual-provider")
+    static let orchestrate = CodexBundledSkill(name: "orchestrate")
+    static let sessionHistory = CodexBundledSkill(name: "session-history")
+    static let codeIndex = CodexBundledSkill(name: "code-index")
+
+    /// Every skill an agent tab gets at launch. `peer-messaging` is not here: it is installed
+    /// per tab by `PeerMessagingService`, once the tab can actually be reached.
+    static let launchSet: [CodexBundledSkill] = [.delegate, .visualProvider, .orchestrate, .sessionHistory, .codeIndex]
 
     /// What one `install` did. Each case names a branch a test pins, because the wrong branch
     /// either clobbers a user's edit or resurrects a file they deleted.
@@ -57,6 +64,12 @@ struct CodexBundledSkill: Sendable, Equatable {
     }
 
     let name: String
+    /// The folder of the agent's home the managed folder sits in: `skills` for a skill, or
+    /// `plugins` for agy's orientation plugin (`AgyOrientationPlugin`).
+    var container = "skills"
+    /// The file whose presence makes the folder a skill (or plugin) rather than an empty or
+    /// foreign folder. What `install` and `uninstall` key their ownership rules on.
+    var marker = CodexBundledSkill.skillFile
 
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "codex")
 
@@ -64,7 +77,7 @@ struct CodexBundledSkill: Sendable, Equatable {
 
     func directory(codexHome: URL) -> URL {
         codexHome
-            .appendingPathComponent("skills", isDirectory: true)
+            .appendingPathComponent(container, isDirectory: true)
             .appendingPathComponent(directoryName, isDirectory: true)
     }
 
@@ -171,7 +184,7 @@ struct CodexBundledSkill: Sendable, Equatable {
         }
         removeStaging(codexHome: codexHome)
         let existing = Self.kind(of: folder) == .directory ? try Self.entries(in: folder) : []
-        let onDisk: [Entry]? = existing.contains { $0.path == Self.skillFile && !$0.isLink } ? existing : nil
+        let onDisk: [Entry]? = existing.contains { $0.path == marker && !$0.isLink } ? existing : nil
         let recorded = (try? String(contentsOf: sidecar(codexHome: codexHome), encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -207,19 +220,19 @@ struct CodexBundledSkill: Sendable, Equatable {
     @discardableResult
     func uninstall(home codexHome: URL) throws -> Bool {
         let folder = directory(codexHome: codexHome)
-        let marker = sidecar(codexHome: codexHome)
+        let sidecarFile = sidecar(codexHome: codexHome)
         guard Self.kind(of: folder) == .directory,
-              let hash = (try? String(contentsOf: marker, encoding: .utf8))?
+              let hash = (try? String(contentsOf: sidecarFile, encoding: .utf8))?
                   .trimmingCharacters(in: .whitespacesAndNewlines)
         else { return false }
         let fm = FileManager.default
         let existing = try Self.entries(in: folder)
-        if existing.contains(where: { $0.path == Self.skillFile && !$0.isLink }) {
+        if existing.contains(where: { $0.path == marker && !$0.isLink }) {
             guard Self.digest(existing) == hash else { return false }
             try fm.removeItem(at: folder)
             return true
         }
-        try fm.removeItem(at: marker)
+        try fm.removeItem(at: sidecarFile)
         if (try? fm.contentsOfDirectory(atPath: folder.path))?.isEmpty == true { try fm.removeItem(at: folder) }
         return true
     }

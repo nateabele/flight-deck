@@ -179,10 +179,22 @@ final class ClaudePluginPayloadTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(commands.count, 7, "the premise: seven wired events, seven commands")
+        let orientation = commands.filter { $0.contains("session-start.sh") }
+        let recorders = commands.filter { $0.contains("record.sh") }
+        XCTAssertEqual(recorders.count, 7, "the premise: seven wired events, seven recorder commands")
+        XCTAssertEqual(orientation, [#""${CLAUDE_PLUGIN_ROOT}/scripts/session-start.sh""#],
+                       "one orientation hook, on SessionStart")
+        XCTAssertEqual(recorders.count + orientation.count, commands.count, "no other hook command")
+
+        for command in orientation {
+            let printed = try output(
+                ofShell: command.replacingOccurrences(of: "${CLAUDE_PLUGIN_ROOT}", with: spaced.path))
+            let text = try String(contentsOf: spaced.appendingPathComponent("context/session-start.md"), encoding: .utf8)
+            XCTAssertEqual(printed, text, "`\(command)` must print the orientation, whole, from a spaced path")
+        }
 
         let session = UUID()
-        for command in commands {
+        for command in recorders {
             let directory = try run(
                 shell: command.replacingOccurrences(of: "${CLAUDE_PLUGIN_ROOT}", with: spaced.path),
                 payload: #"{"session_id":"\#(session.uuidString)","hook_event_name":"Stop"}"#,
@@ -251,6 +263,23 @@ final class ClaudePluginPayloadTests: XCTestCase {
     }
 
     private var staged: [URL] = []
+
+    /// Runs `command` through `bash -c` with an empty stdin and a bare PATH, as a hook runs, and
+    /// returns what it printed. A hook that exits non-zero fails the test.
+    private func output(ofShell command: String) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = ["-c", command]
+        process.environment = ["PATH": "/usr/bin:/bin"]
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardInput = FileHandle.nullDevice
+        try process.run()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, "a hook that exits non-zero blocks the agent: `\(command)`")
+        return String(decoding: data, as: UTF8.self)
+    }
 
     /// The usage mod is gone: the status line replaced it (`ClaudeStatusLine`). The one module the
     /// manifest names is `/switch-account`'s, and it must be a file that ships: a stale `modules`

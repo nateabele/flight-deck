@@ -1958,7 +1958,7 @@ final class SessionStore: ObservableObject {
             // root or a relocated account is picked up rather than frozen here.
             adapter = GrokAdapter(home: { [weak self] in
                 self?.home(ofAccount: instance.account, agent: .grok) ?? AgentID.grok.builtInHome
-            })
+            }, orientation: AgentOrientation.text(root: AgentOrientation.root()))
         case .gemini:
             adapter = GeminiAdapter(paths: geminiPaths)
         case .opencode:
@@ -4444,13 +4444,14 @@ final class SessionStore: ObservableObject {
             // `controlSocket` reaches the adapter separately (its `didSet` and the stack
             // builder); the flags need both, and neither write depends on the other's order.
             stack.adapter.controlAccessSupported = CodexVersionProbe.supportsControlAccess(version)
+            stack.adapter.orientation = AgentOrientation.text(root: AgentOrientation.root())
             // Here rather than at app launch, so a user who never opens a codex tab never gets
             // a file written into their codex home. It also runs before any of this account's
             // tabs spawns its TUI, so even the first tab starts with the skill on disk. It is
             // off-main and bounded; see `installBundledOffMainActor`.
             await canvasSkills?.prepare(skillsRoot: CodexDelegateSkill.resolvedHome(stack.transport.home).appendingPathComponent("skills"))
             await CodexBundledSkill.installOffMainActor(
-                skills: [.delegate, .visualProvider], codexHome: stack.transport.home)
+                skills: CodexBundledSkill.launchSet, codexHome: stack.transport.home)
             if CodexVersionProbe.isAtLeast(version, minimum: "0.163.0") {
                 try await stack.transport.startShared()
                 stack.adapter.sharedSocketPath = stack.transport.sharedSocketPath

@@ -189,6 +189,11 @@ final class OpenCodeServer: OpenCodeServing {
         var environment = LoginShellPath.repairing()
         environment["XDG_DATA_HOME"] = home.path
         environment["OPENCODE_SERVER_PASSWORD"] = state.password
+        // Flight Deck's skills and session-start orientation, layered over the user's own config.
+        if let root = AgentOrientation.root(),
+           let content = AgentOrientation.openCodeConfigContent(existing: environment["OPENCODE_CONFIG_CONTENT"], root: root) {
+            environment["OPENCODE_CONFIG_CONTENT"] = content
+        }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = ["serve", "--port", String(port), "--hostname", "127.0.0.1"]

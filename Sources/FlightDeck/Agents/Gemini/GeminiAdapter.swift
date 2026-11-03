@@ -109,9 +109,12 @@ struct GeminiAdapter: AgentAdapter {
 
     init(paths: GeminiPaths = .default) { self.paths = paths }
 
-    /// Nothing to negotiate (see the type's comment): the binding is the tab's own pin.
+    /// Nothing to negotiate (see the type's comment): the binding is the tab's own pin. Before the
+    /// tab's agy starts, Flight Deck's skills and orientation plugin are brought up to date in the
+    /// gemini home (`AgyOrientation`); that never fails the launch.
     func prepare(for session: Session, options: AgentOptions) async throws -> AgentBinding {
-        binding(for: session)
+        await AgyOrientation.installOffMainActor(home: AgentID.gemini.builtInHome)
+        return binding(for: session)
     }
 
     func binding(for session: Session) -> AgentBinding {

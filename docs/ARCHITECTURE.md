@@ -542,6 +542,33 @@ an in-process `DarwinHostServer`, real processes in temp repos, including `logs`
 relaunch and a real service downed by a shortened orphan timeout) and, against the Linux hostd in a
 container, by `test-hostd-linux-interop.sh run`. Neither has crossed to a real second machine.
 
+## Agent skills and the session-start orientation
+
+Every agent tab, whichever agent runs in it, gets the same bundled skills and the same short
+orientation. Both texts live once, in the Claude plugin folder:
+
+- `Resources/ClaudePlugin/skills/<name>/SKILL.md`: `delegate`, `peer-messaging`, `visual-provider`,
+  `orchestrate` (open, drive, unblock and close other tabs), `session-history` (search past and
+  parallel sessions) and `code-index` (the machine-wide index through `flightdeck index`).
+- `Resources/ClaudePlugin/context/session-start.md`: five lines saying the tab is Flight Deck's,
+  which skills exist, and to wait with `flightdeck wait`.
+
+`CodexBundledSkillTests` fails when a skill folder is added and not given to the other agents.
+`AgentOrientation` names the folders, preferring the materialized plugin copy, whose path survives
+app updates. How each agent receives them, each probed against the installed CLI:
+
+| Agent | Skills | Orientation |
+|---|---|---|
+| claude | the plugin (`--plugin-dir`) | `hooks.json` SessionStart runs `scripts/session-start.sh`, which prints the file |
+| codex | `CodexBundledSkill.launchSet` copied into the account's codex home | one developer message through `thread/inject_items` after `thread/start` (`CodexAdapter.orient`); `developerInstructions` would replace the user's own, and a `-c` hook is never trusted |
+| OpenCode | `skills.paths` in `OPENCODE_CONFIG_CONTENT` on the server | `instructions` in the same value; both merge over the user's config (`OpenCodeServer.spawn`) |
+| Gemini (agy) | `launchSet` copied into `~/.gemini/config/skills/` | a managed plugin, `~/.gemini/config/plugins/flightdeck-orientation/`, whose SessionStart hook prints agy's `injectSteps` JSON, only when `FLIGHT_DECK_SESSION_ID` is set (`AgyOrientation`); agy has no per-session way to load either |
+| grok | `launchSet` copied into `$GROK_HOME/skills/` in `GrokAdapter.prepare` | `--rules '<the file, on one line>'` on launch and resume (`GrokAdapter.rulesFlag`); grok appends it to the system prompt for that process. A grok SessionStart hook runs, but its output never reaches the model |
+
+Files written into an agent's home follow the managed-folder contract of `CodexBundledSkill`: a
+`flightdeck-` prefix, a digest sidecar, a folder the user edited or deleted left alone, and nothing
+written by a Debug build.
+
 ## Cloud infra hosts (sub-project E)
 
 `flightdeck infra up <name>` creates a machine in the user's own AWS or GCP account with OpenTofu,

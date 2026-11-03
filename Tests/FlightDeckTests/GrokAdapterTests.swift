@@ -224,6 +224,26 @@ final class GrokAdapterTests: XCTestCase {
                        + " || grok -s 0199c6a0-1111-7aaa-8bbb-000000000001 -m 'grok-4.7-build-fast' --effort 'low'\n")
     }
 
+    func testTheOrientationRidesOnEveryLaunchAsOneQuotedRulesLine() {
+        let adapter = GrokAdapter(home: { self.home }, orientation: "You are in `FD`.\n- it's here\n\n- and here  ")
+        let s = session()
+        let binding = adapter.binding(for: s)
+        let rules = #" --rules 'You are in `FD`. - it'\''s here - and here'"#
+        XCTAssertEqual(adapter.launchCommand(binding, s, .grok(GrokOptions())),
+                       "grok -s 0199c6a0-1111-7aaa-8bbb-000000000001\(rules)\n")
+        XCTAssertEqual(adapter.resumeCommand(binding, s, .grok(GrokOptions(effort: "low"))),
+                       "grok -r 0199c6a0-1111-7aaa-8bbb-000000000001 --effort 'low'\(rules)"
+                       + " || grok -s 0199c6a0-1111-7aaa-8bbb-000000000001 --effort 'low'\(rules)\n")
+    }
+
+    func testTheBundledOrientationBecomesASingleLineRulesFlag() throws {
+        let root = try XCTUnwrap(ClaudePluginLocation.directory(bundle: Bundle(for: Self.self)))
+        let adapter = GrokAdapter(home: { self.home }, orientation: AgentOrientation.text(root: root))
+        XCTAssertTrue(adapter.rulesFlag.hasPrefix(" --rules 'You are running in a Flight Deck tab."))
+        XCTAssertFalse(adapter.rulesFlag.contains("\n"))
+        XCTAssertEqual(GrokAdapter(home: { self.home }).rulesFlag, "")
+    }
+
     func testTheTranscriptIsUpdatesJsonlUnderThePercentEncodedCwd() {
         let adapter = GrokAdapter(home: { self.home })
         XCTAssertEqual(adapter.binding(for: session()).transcriptURL?.path,

@@ -33,13 +33,20 @@ final class CodexResumeTests: XCTestCase {
         /// ask" is not "asked, and there are none": a reconcile pass that cannot reach the
         /// app-server must leave every pin in the group exactly where it is.
         var listFails = false
+        /// Answers `thread/inject_items` with an error.
+        var injectFails = false
+        /// The params of the last request of each method.
+        private(set) var lastParams: [String: [String: Any]] = [:]
 
         func send(_ line: String) {
             guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                   let method = obj["method"] as? String, let id = obj["id"] as? Int else { return }
             methods.append(method)
             let params = obj["params"] as? [String: Any]
+            lastParams[method] = params ?? [:]
             switch method {
+            case "thread/inject_items" where injectFails:
+                onLine?(#"{"id":\#(id),"error":{"code":-32600,"message":"no such method"}}"#)
             case "thread/read" where threadMissing:
                 // codex's ACTUAL answer for a thread with no rollout, probed against
                 // codex-cli 0.147.0. This stub used to say `-32602 "no such thread"`, which
@@ -170,6 +177,36 @@ final class CodexResumeTests: XCTestCase {
 
         XCTAssertEqual(binding.conversationID, fresh)
         XCTAssertEqual(t.methods, ["thread/start", "thread/name/set", "thread/archive", "thread/unarchive"])
+    }
+
+    /// The session-start orientation goes in as one developer message after naming (so it is
+    /// in the rollout) and before the archive round trip.
+    func testPrepareInjectsTheOrientationAfterNamingAndBeforeArchiving() async throws {
+        let t = ScriptedTransport()
+        var adapter = CodexAdapter(rpc: CodexRPC(transport: t), rolloutExists: { _ in true })
+        adapter.orientation = "You are running in a Flight Deck tab."
+        let session = Session(title: "t", workingDirectory: "/w/a", pinnedConversationID: existing)
+
+        _ = try await adapter.prepare(for: session, options: .codex(CodexThreadOptions()))
+
+        XCTAssertEqual(t.methods, ["thread/start", "thread/name/set", "thread/inject_items", "thread/archive", "thread/unarchive"])
+        let item = try XCTUnwrap((t.lastParams["thread/inject_items"]?["items"] as? [[String: Any]])?.first)
+        XCTAssertEqual(item["role"] as? String, "developer")
+        XCTAssertEqual((item["content"] as? [[String: Any]])?.first?["text"] as? String, "You are running in a Flight Deck tab.")
+    }
+
+    /// A tab without the orientation still works, so a refused injection never fails the launch.
+    func testARefusedOrientationDoesNotFailTheLaunch() async throws {
+        let t = ScriptedTransport()
+        t.injectFails = true
+        var adapter = CodexAdapter(rpc: CodexRPC(transport: t), rolloutExists: { _ in true })
+        adapter.orientation = "orientation"
+        let session = Session(title: "t", workingDirectory: "/w/a", pinnedConversationID: existing)
+
+        let binding = try await adapter.prepare(for: session, options: .codex(CodexThreadOptions()))
+
+        XCTAssertEqual(binding.conversationID, fresh)
+        XCTAssertEqual(t.methods, ["thread/start", "thread/name/set", "thread/inject_items", "thread/archive", "thread/unarchive"])
     }
 
     /// The ordering hazard the fix has to get right: if `thread/archive` succeeds and

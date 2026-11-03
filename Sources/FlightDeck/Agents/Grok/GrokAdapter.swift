@@ -92,8 +92,21 @@ struct GrokAdapter: AgentAdapter {
     /// assigned after construction.
     var home: () -> URL = { AgentID.grok.builtInHome }
 
+    /// Flight Deck's session-start orientation (`AgentOrientation`), or nil for none. Passed
+    /// on every launch and resume as `--rules` (alias `--append-system-prompt`), which grok
+    /// appends to the system prompt for that process only (probed on 1.0.70: a codeword passed
+    /// this way was quoted back). It is the only per-session channel grok's TUI has: a
+    /// SessionStart hook runs but its output never reaches the model, and `--plugin-dir` exists
+    /// only on `grok agent … stdio`.
+    var orientation: String?
+
+    /// Before the tab's grok starts, Flight Deck's skills are brought up to date in the
+    /// account's home (`$GROK_HOME/skills/flightdeck-<name>/`, a user-skill location grok
+    /// discovers with every compat switch off), under `CodexBundledSkill`'s managed-folder
+    /// contract. Bounded, never throwing, skipped in Debug builds; it never fails the launch.
     func prepare(for session: Session, options: AgentOptions) async throws -> AgentBinding {
-        binding(for: session)
+        await CodexBundledSkill.installOffMainActor(skills: CodexBundledSkill.launchSet, codexHome: home())
+        return binding(for: session)
     }
 
     func binding(for session: Session) -> AgentBinding {
@@ -113,7 +126,19 @@ struct GrokAdapter: AgentAdapter {
     }
 
     func launchCommand(_ binding: AgentBinding, _ session: Session, _ options: AgentOptions) -> String {
-        "grok -s \(binding.conversationID.uuidString.lowercased())\(flags(options))\n"
+        "grok -s \(binding.conversationID.uuidString.lowercased())\(flags(options))\(rulesFlag)\n"
+    }
+
+    /// ` --rules '<orientation>'`, or nothing. Folded onto one line: the command is typed into
+    /// the tab's interactive shell, where a quoted newline would draw continuation prompts.
+    /// Single-quoted by `ShellQuote`, which zsh, bash and fish all read the same way.
+    var rulesFlag: String {
+        guard let orientation else { return "" }
+        let line = orientation.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return line.isEmpty ? "" : " --rules \(ClaudeSession.shellQuoted(line))"
     }
 
     /// **The fallback is in the command, because grok has none of its own.** An unknown id
@@ -122,7 +147,7 @@ struct GrokAdapter: AgentAdapter {
     /// because the failed resume never created a directory for that id.
     func resumeCommand(_ binding: AgentBinding, _ session: Session, _ options: AgentOptions) -> String {
         let id = binding.conversationID.uuidString.lowercased()
-        let tail = flags(options)
+        let tail = flags(options) + rulesFlag
         return "grok -r \(id)\(tail) || grok -s \(id)\(tail)\n"
     }
 
