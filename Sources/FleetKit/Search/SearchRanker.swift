@@ -85,6 +85,10 @@ public enum SearchRanker {
                 let aAutomated = a.provenance == TranscriptHit.automatedProvenance
                 let bAutomated = b.provenance == TranscriptHit.automatedProvenance
                 if aAutomated != bAutomated { return !aAutomated }
+                // Archived cloud sessions last within the partition — the same rule
+                // `byTierThenRecency` applies to name matches, at group granularity for the
+                // same reason the automated split is.
+                if isArchivedCloud(a) != isArchivedCloud(b) { return !isArchivedCloud(a) }
                 if lhs.match != rhs.match { return lhs.match < rhs.match }
                 let aOpen = open.contains(a.conversationID)
                 let bOpen = open.contains(b.conversationID)
@@ -108,7 +112,7 @@ public enum SearchRanker {
                     id: "\(hit.conversationID)#\(hit.rowID)",
                     kind: .conversation(hit.conversationID),
                     title: hit.conversationName,
-                    projectName: URL(fileURLWithPath: hit.projectPath).lastPathComponent,
+                    projectName: projectName(of: hit.projectPath),
                     projectPath: hit.projectPath,
                     // The row's own label must be honest about what it is, even though the
                     // comparator above is not what placed it — see the group-sort comment.
@@ -120,7 +124,9 @@ public enum SearchRanker {
                     isContinuation: position > 0,
                     offset: hit.offset,
                     agent: hit.agent, workingDirectory: hit.workingDirectory,
-                    transcriptPath: hit.transcriptPath
+                    transcriptPath: hit.transcriptPath,
+                    origin: hit.origin, repo: hit.repo, branch: hit.branch,
+                    cloudState: hit.cloudState
                 ))
             }
         }
@@ -139,8 +145,22 @@ public enum SearchRanker {
     /// start pushing other conversations out of the visible rows.
     public static let maxMatchesPerConversation = 3
 
+    /// The folder name, or "" for a cloud session no checkout matched — `URL(fileURLWithPath:)`
+    /// resolves "" against the process's working directory, which would name a folder that
+    /// has nothing to do with the conversation.
+    private static func projectName(of path: String) -> String {
+        path.isEmpty ? "" : URL(fileURLWithPath: path).lastPathComponent
+    }
+
+    private static func isArchivedCloud(_ hit: TranscriptHit) -> Bool {
+        hit.origin == .cloud && hit.cloudState == TranscriptHit.archivedCloudState
+    }
+
     private static func byTierThenRecency(_ lhs: SearchResult, _ rhs: SearchResult) -> Bool {
         if lhs.tier != rhs.tier { return lhs.tier < rhs.tier }
+        // Archived cloud sessions after everything else at equal tier: finished work, kept
+        // findable, but never ahead of something that can still be picked up.
+        if lhs.isArchivedCloud != rhs.isArchivedCloud { return !lhs.isArchivedCloud }
         // Sessions before projects at equal tier: the deck is session-centric, and activating a
         // result opens a session either way, so a session is the likelier intent when both names
         // match equally well.
@@ -177,7 +197,10 @@ private extension SearchResult {
             projectName: candidate.projectName, projectPath: candidate.projectPath,
             tier: tier, recency: candidate.lastActivity, highlightedRanges: ranges,
             snippet: nil, conversationID: candidate.conversationID,
-            agent: candidate.agent, transcriptPath: candidate.transcriptPath
+            agent: candidate.agent, transcriptPath: candidate.transcriptPath,
+            origin: candidate.origin, repo: candidate.repo, branch: candidate.branch,
+            cloudState: candidate.cloudState, accountID: candidate.accountID,
+            newerInCloud: candidate.newerInCloud
         )
     }
 

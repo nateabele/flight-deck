@@ -122,11 +122,21 @@ private struct SearchResultRow: View {
                 if !result.isContinuation {
                     HStack(spacing: 7) {
                         Text(highlightedTitle).font(.system(size: 13, weight: .semibold))
-                        Text(result.projectName).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(result.locationLabel).font(.system(size: 11)).foregroundStyle(.secondary)
                         if let agentSymbolName {
                             Image(systemName: agentSymbolName)
                                 .font(.system(size: 10))
                                 .foregroundStyle(.secondary)
+                        }
+                        // Adjacent to the agent glyph, in its style: where a conversation
+                        // lives is a fact of the same weight as which agent wrote it.
+                        if result.isCloud {
+                            Image(systemName: "cloud")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                        }
+                        if let cloudStateLabel {
+                            Text(cloudStateLabel).font(.system(size: 11)).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -164,11 +174,27 @@ private struct SearchResultRow: View {
         return AgentGlyph.symbolName(for: result.agent)
     }
 
+    /// Only the two states that ask for attention. Every other state — idle, completed,
+    /// archived — is the resting case for a cloud session, and labelling it would put a word
+    /// on nearly every cloud row that says nothing.
+    private var cloudStateLabel: String? {
+        guard result.isCloud, let raw = result.cloudState else { return nil }
+        switch CloudSessionState(rawValue: raw) {
+        case .running: return "Running"
+        case .needsInput: return "Needs input"
+        default: return nil
+        }
+    }
+
     /// The two lines. A transcript hit shows its snippet; a name match shows where it lives,
     /// which is what distinguishes two sessions with the same name in different worktrees.
+    /// A cloud session that also has a local copy says it has moved on since, so the two
+    /// rows read as different conversations rather than one listed twice.
     private var detail: AttributedString {
         if let snippet = result.snippet { return SearchSnippet.attributed(snippet) }
-        return AttributedString(result.projectPath)
+        let newer = result.newerInCloud ? ["newer in cloud"] : []
+        return AttributedString(([result.projectPath].filter { !$0.isEmpty } + newer)
+            .joined(separator: " · "))
     }
 
     private var highlightedTitle: AttributedString {

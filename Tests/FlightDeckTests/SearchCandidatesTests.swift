@@ -1,3 +1,4 @@
+import FleetKit
 import XCTest
 @testable import FlightDeck
 
@@ -141,5 +142,159 @@ final class SearchCandidatesTests: XCTestCase {
         )
 
         XCTAssertEqual(candidates.first { $0.kind == .project }?.lastActivity, now)
+    }
+
+    // MARK: Cloud sessions
+
+    private func cloud(
+        _ id: String, title: String = "cloud work", projectPath: String? = nil,
+        state: CloudSessionState = .idle, updatedAt: TimeInterval = 0,
+        owners: [String] = ["acct-a"], links: [CloudLink] = []
+    ) -> StoredCloudSession {
+        StoredCloudSession(
+            summary: CloudSessionSummary(
+                id: CloudSessionID(rawValue: id), title: title, repo: "owner/repo",
+                branch: "feature", baseRevision: nil, state: state,
+                createdAt: now.addingTimeInterval(-10_000),
+                updatedAt: now.addingTimeInterval(updatedAt), origin: nil
+            ),
+            owners: owners, lastSequence: nil, projectPath: projectPath, textAsOf: nil,
+            links: links
+        )
+    }
+
+    private func link(_ id: String, local: UUID, at: TimeInterval) -> CloudLink {
+        CloudLink(
+            cloudID: CloudSessionID(rawValue: id), localConversationID: local,
+            accountID: "acct-a", checkoutPath: "/w/fd", worktreePath: "/w/fd/.claude/worktrees/t",
+            teleportedAt: now.addingTimeInterval(at)
+        )
+    }
+
+    /// A cloud session opens by teleporting into a checkout, not by resuming inside a sidebar
+    /// project — so neither a project outside the sidebar nor no project at all hides it.
+    func testCloudCandidateNotFilteredBySidebar() {
+        let candidates = SearchCandidates.build(
+            repos: [repo("/w/fd")],
+            conversations: [:],
+            cloud: [cloud("cse_unmatched"), cloud("cse_elsewhere", projectPath: "/w/other")],
+            modified: { _ in self.now }
+        )
+
+        let unmatched = candidates.first { $0.kind == .conversation("cse_unmatched") }
+        XCTAssertEqual(unmatched?.origin, .cloud)
+        XCTAssertEqual(unmatched?.projectPath, "")
+        XCTAssertEqual(unmatched?.projectName, "")
+        XCTAssertEqual(unmatched?.repo, "owner/repo")
+        XCTAssertEqual(unmatched?.branch, "feature")
+        XCTAssertEqual(unmatched?.cloudState, "idle")
+        XCTAssertEqual(unmatched?.accountID, "acct-a")
+        XCTAssertEqual(unmatched?.lastActivity, now, "recency is the session's updatedAt")
+        XCTAssertEqual(
+            candidates.first { $0.kind == .conversation("cse_elsewhere") }?.projectName, "other"
+        )
+    }
+
+    /// `conversationNames()` lists every cloud session too, under the same id. Built from
+    /// both, a matched session in an open project would otherwise appear twice — once flagged
+    /// and once as an ordinary local conversation with no way to teleport.
+    func testACloudSessionIsNotAlsoALocalCandidate() {
+        let candidates = SearchCandidates.build(
+            repos: [repo("/w/fd")],
+            conversations: [
+                "cse_1": IndexedConversation(name: "cloud work", projectPath: "/w/fd", agent: "claude"),
+            ],
+            cloud: [cloud("cse_1", projectPath: "/w/fd")],
+            modified: { _ in self.now }
+        )
+
+        let rows = candidates.filter { $0.kind == .conversation("cse_1") }
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.origin, .cloud)
+    }
+
+    /// The first owner, in the order the index stores them, is the account a teleport runs
+    /// under.
+    func testACloudCandidatesAccountIsItsFirstOwner() {
+        let candidates = SearchCandidates.build(
+            repos: [], conversations: [:],
+            cloud: [cloud("cse_1", owners: ["acct-a", "acct-b"])],
+            modified: { _ in self.now }
+        )
+        XCTAssertEqual(candidates.first?.accountID, "acct-a")
+    }
+
+    /// Once the newest teleport has a local conversation and the cloud has not moved since,
+    /// the local row is the same conversation — the cloud row would be a duplicate.
+    func testLinkedLocalHidesCloudRow() {
+        let local = UUID()
+        let candidates = SearchCandidates.build(
+            repos: [repo("/w/fd")],
+            conversations: [
+                local.uuidString.lowercased():
+                    IndexedConversation(name: "cloud work", projectPath: "/w/fd", agent: "claude"),
+            ],
+            cloud: [cloud("cse_1", updatedAt: -100, links: [link("cse_1", local: local, at: -50)])],
+            transcriptExists: { $0 == local },
+            modified: { _ in self.now }
+        )
+
+        XCTAssertTrue(candidates.filter { $0.kind == .conversation("cse_1") }.isEmpty)
+        XCTAssertEqual(candidates.filter { $0.name == "cloud work" }.count, 1)
+    }
+
+    /// The cloud moved on after the teleport: the local conversation is still real, and the
+    /// cloud one now holds more — so both show, the cloud one saying why it is there.
+    func testCloudNewerShowsBoth() {
+        let local = UUID()
+        let candidates = SearchCandidates.build(
+            repos: [repo("/w/fd")],
+            conversations: [
+                local.uuidString.lowercased():
+                    IndexedConversation(name: "cloud work", projectPath: "/w/fd", agent: "claude"),
+            ],
+            cloud: [cloud("cse_1", updatedAt: 0, links: [link("cse_1", local: local, at: -50)])],
+            transcriptExists: { $0 == local },
+            modified: { _ in self.now }
+        )
+
+        let rows = candidates.filter { $0.name == "cloud work" }
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows.first { $0.origin == .cloud }?.newerInCloud, true)
+        XCTAssertEqual(rows.first { $0.origin == nil }?.newerInCloud, false)
+    }
+
+    /// Judged against the NEWEST teleport: an older link whose transcript exists does not
+    /// hide the row while the latest teleport has not produced one yet.
+    func testOnlyTheNewestLinkDecides() {
+        let old = UUID()
+        let new = UUID()
+        let stored = cloud("cse_1", updatedAt: -100, links: [
+            link("cse_1", local: new, at: -20), link("cse_1", local: old, at: -60),
+        ])
+
+        XCTAssertEqual(
+            SearchCandidates.cloudRow(stored, transcriptExists: { $0 == old }),
+            .shown(newerInCloud: false)
+        )
+        XCTAssertEqual(
+            SearchCandidates.cloudRow(stored, transcriptExists: { $0 == new }), .hidden
+        )
+    }
+
+    /// `indexedLocally` keys by the lowercased UUID, the way the index names a transcript.
+    func testIndexedLocallyMatchesTheLowercasedID() {
+        let id = UUID()
+        let exists = SearchCandidates.indexedLocally([
+            id.uuidString.lowercased(): IndexedConversation(name: "n", projectPath: "/w", agent: "claude"),
+        ])
+        XCTAssertTrue(exists(id))
+        XCTAssertFalse(exists(UUID()))
+    }
+
+    /// `SearchRanker` (in FleetKit, which cannot see `CloudSessionState`) spells archived as
+    /// `TranscriptHit.archivedCloudState`. The two must agree, or nothing sorts last.
+    func testTheRankersArchivedSpellingMatchesTheState() {
+        XCTAssertEqual(CloudSessionState.archived.rawValue, TranscriptHit.archivedCloudState)
     }
 }

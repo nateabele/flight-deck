@@ -289,7 +289,8 @@ final class FleetService: ObservableObject {
     private func openProjectPaths() -> [String] { store.repos.map(\.url.path) }
 
     /// The whole catalogue of conversations the Mac's index has a name for, filtered to
-    /// `openProjectPaths()`, plus every open tab's transcript recency — see
+    /// `openProjectPaths()`, plus every cloud session `SearchCandidates.cloudRow` shows —
+    /// unfiltered, as on the desk — plus every open tab's transcript recency — see
     /// `WireConversationCatalogue`'s doc comment for why recency travels here rather than on
     /// `WireSession`.
     ///
@@ -308,14 +309,28 @@ final class FleetService: ObservableObject {
     private func conversationCatalogue() -> WireConversationCatalogue? {
         guard let index = store.searchIndex else { return nil }
         guard let known = try? index.conversationNames() else { return nil }
+        // A failed cloud read costs the cloud rows, not the whole catalogue.
+        let cloud = (try? index.cloudSessions()) ?? []
         let open = Set(openProjectPaths())
-        let conversations = known
-            .filter { open.contains($0.value.projectPath) }
+        // `conversationNames()` lists cloud sessions too; they come from `cloud` instead, with
+        // their flags, so they are dropped from the local half here exactly as on the desk.
+        let cloudIDs = Set(cloud.map(\.summary.id.rawValue))
+        let local = known
+            .filter { !cloudIDs.contains($0.key) && open.contains($0.value.projectPath) }
             .map { WireConversation(
                 id: $0.key, name: $0.value.name, projectPath: $0.value.projectPath,
                 agent: $0.value.agent
             ) }
-            .sorted { $0.id < $1.id }
+        let exists = SearchCandidates.indexedLocally(known)
+        let remote = cloud
+            .filter { SearchCandidates.cloudRow($0, transcriptExists: exists) != .hidden }
+            .map { stored in WireConversation(
+                id: stored.summary.id.rawValue, name: stored.summary.title,
+                projectPath: stored.projectPath ?? "", agent: AgentID.claude.rawValue,
+                origin: .cloud, repo: stored.summary.repo, branch: stored.summary.branch,
+                cloudState: stored.summary.state.rawValue, updatedAt: stored.summary.updatedAt
+            ) }
+        let conversations = (local + remote).sorted { $0.id < $1.id }
         let sessionActivity = Dictionary(
             store.repos.flatMap(\.sessions).map { ($0.id.uuidString, transcriptModified($0)) },
             uniquingKeysWith: { first, _ in first }

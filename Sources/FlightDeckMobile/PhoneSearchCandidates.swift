@@ -54,20 +54,30 @@ enum PhoneSearchCandidates {
         let open = Set(projects.map(\.path))
         // Sorted by id so the list is deterministic: `SearchRanker`'s final tiebreak is the
         // result id, and a candidate list that reshuffled between calls would defeat it.
+        // A cloud entry is exempt from the fleet filter, as on the desk: it opens by
+        // teleporting into a checkout, so there is no removed project for it to re-add. The
+        // Mac has already dropped the ones a local conversation stands in for.
         for conversation in catalogue.conversations.sorted(by: { $0.id < $1.id })
-        where !claimed.contains(conversation.id) && open.contains(conversation.projectPath) {
+        where !claimed.contains(conversation.id)
+            && (conversation.origin == .cloud || open.contains(conversation.projectPath)) {
             candidates.append(NameCandidate(
                 id: "conversation:\(conversation.id)",
                 kind: .conversation(conversation.id),
                 name: conversation.name,
                 projectPath: conversation.projectPath,
-                projectName: URL(fileURLWithPath: conversation.projectPath).lastPathComponent,
-                // Unknown without stat-ing every historical transcript on the Mac, which the
-                // desktop declines to do for the same reason. Sorting last within a tier is
-                // the right default: anything with a live tab is likelier to be wanted.
-                lastActivity: .distantPast,
+                projectName: conversation.projectPath.isEmpty
+                    ? "" : URL(fileURLWithPath: conversation.projectPath).lastPathComponent,
+                // Unknown for a local conversation without stat-ing every historical
+                // transcript on the Mac, which the desktop declines to do for the same reason.
+                // Sorting last within a tier is the right default: anything with a live tab
+                // is likelier to be wanted. A cloud session carries its own.
+                lastActivity: conversation.updatedAt ?? .distantPast,
                 conversationID: conversation.id,
-                agent: conversation.agent
+                agent: conversation.agent,
+                origin: conversation.origin,
+                repo: conversation.repo,
+                branch: conversation.branch,
+                cloudState: conversation.cloudState
             ))
         }
         return candidates

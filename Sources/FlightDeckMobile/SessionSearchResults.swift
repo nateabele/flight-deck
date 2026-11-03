@@ -132,7 +132,8 @@ struct SessionSearchResults: View {
     }
 
     /// A transcript hit: name, then `project · relative time`, then the two-sentinel snippet —
-    /// the three lines the brief asks for, in that order.
+    /// the three lines the brief asks for, in that order. A cloud session no checkout matched
+    /// shows `repo · branch` for the project — see `SearchResult.locationLabel`.
     private func conversationRow(_ result: SearchResult) -> some View {
         Button {
             onTap(result)
@@ -153,8 +154,15 @@ struct SessionSearchResults: View {
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
+                        // Beside the agent glyph, in its style: where the conversation lives
+                        // is a fact about it of the same weight as who wrote it.
+                        if result.isCloud {
+                            Image(systemName: "cloud")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    Text("\(result.projectName) · \(Self.relative(result.recency))")
+                    Text("\(result.locationLabel) · \(Self.relative(result.recency))")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     if let snippet = result.snippet {

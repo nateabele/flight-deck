@@ -399,6 +399,68 @@ final class SearchRankerTests: XCTestCase {
 
         XCTAssertEqual(results.map(\.conversationID), ["old", "ci-runner"])
     }
+
+    // MARK: Cloud
+
+    private func cloudName(
+        _ name: String, state: String, activity: TimeInterval
+    ) -> NameCandidate {
+        NameCandidate(
+            id: "conversation:\(name)", kind: .conversation(name), name: name,
+            projectPath: "", projectName: "", lastActivity: ago(activity), conversationID: name,
+            origin: .cloud, repo: "owner/repo", branch: "main", cloudState: state
+        )
+    }
+
+    private func cloudHit(
+        _ conversation: String, snippet: String, activity: TimeInterval, state: String
+    ) -> TranscriptHit {
+        TranscriptHit(
+            rowID: 1, conversationID: conversation, projectPath: "",
+            conversationName: conversation, snippet: snippet, timestamp: ago(activity), offset: 0,
+            origin: .cloud, repo: "owner/repo", branch: "main", cloudState: state
+        )
+    }
+
+    /// Archived cloud sessions are finished work: still findable, never ahead of anything at
+    /// the same match quality — however recent, and whether matched by name or by text. A
+    /// better tier still wins, which is what keeps this a tiebreak and not a demotion.
+    func testArchivedCloudSortsLastWithinTier() {
+        let results = SearchRanker.rank(
+            names: [
+                cloudName("rename archived", state: "archived", activity: 1),
+                closed("rename closed"),
+                cloudName("rename live", state: "idle", activity: 60),
+                cloudName("rename", state: "archived", activity: 1),  // exact: a better tier
+            ],
+            query: "rename",
+            transcripts: [
+                cloudHit("archived-text", snippet: marked("rename"), activity: 1, state: "archived"),
+                hit("local-text", snippet: marked("rename"), activity: 600),
+            ]
+        )
+
+        XCTAssertEqual(results.map(\.title), [
+            "rename", "rename live", "rename closed", "rename archived",
+            "local-text", "archived-text",
+        ])
+        XCTAssertTrue(results.last?.isArchivedCloud ?? false)
+    }
+
+    /// The cloud fields reach the row from both halves, and a cloud session no checkout
+    /// matched is placed by `repo · branch`, never by a folder name made up from "".
+    func testCloudFieldsCarryThroughRank() {
+        let results = SearchRanker.rank(
+            names: [cloudName("rename live", state: "running", activity: 1)],
+            query: "rename",
+            transcripts: [cloudHit("text", snippet: marked("rename"), activity: 1, state: "needsInput")]
+        )
+
+        XCTAssertEqual(results.map(\.origin), [.cloud, .cloud])
+        XCTAssertEqual(results.map(\.cloudState), ["running", "needsInput"])
+        XCTAssertEqual(results.map(\.projectName), ["", ""])
+        XCTAssertEqual(results.map(\.locationLabel), ["owner/repo · main", "owner/repo · main"])
+    }
 }
 
 private extension SearchResult {
