@@ -46,6 +46,12 @@ enum AgentOrientation {
 
     // MARK: - Files in an agent's home
 
+    /// The skills copied into a grok or gemini home: the launch set plus `peer-messaging`, which
+    /// works through the `flightdeck peer` CLI in any tab. (codex gets `peer-messaging` from
+    /// `PeerMessagingService` instead, once its tab can be reached.) Without it, the orientation
+    /// names a skill those agents do not have, which the in-app smoke test showed.
+    static let homeSkills = CodexBundledSkill.launchSet + [.peerMessaging]
+
     /// Brings Flight Deck's files up to date in `home` for an agent that mints its own
     /// conversation id. `SessionStore.createSession` calls this before such a tab launches,
     /// because that path never reaches `AgentAdapter.prepare`. codex installs from its stack
@@ -56,7 +62,7 @@ enum AgentOrientation {
         switch agent {
         case .grok:
             await CodexBundledSkill.installOffMainActor(
-                skills: CodexBundledSkill.launchSet, codexHome: home, bundle: bundle, debugBuild: debugBuild)
+                skills: homeSkills, codexHome: home, bundle: bundle, debugBuild: debugBuild)
         case .gemini:
             await AgyOrientation.installOffMainActor(home: home, bundle: bundle, debugBuild: debugBuild)
         default:

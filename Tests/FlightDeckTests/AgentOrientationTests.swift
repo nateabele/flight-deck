@@ -74,7 +74,8 @@ final class AgentOrientationTests: XCTestCase {
         let bundle = Bundle(for: Self.self)
         let grok = root.appendingPathComponent("grok", isDirectory: true)
         await AgentOrientation.installForLaunch(agent: .grok, home: grok, bundle: bundle, debugBuild: false)
-        for skill in CodexBundledSkill.launchSet {
+        XCTAssertTrue(AgentOrientation.homeSkills.contains(.peerMessaging), "the orientation names it")
+        for skill in AgentOrientation.homeSkills {
             XCTAssertTrue(FileManager.default.fileExists(
                 atPath: grok.appendingPathComponent("skills/\(skill.directoryName)/SKILL.md").path), skill.directoryName)
         }
@@ -83,6 +84,8 @@ final class AgentOrientationTests: XCTestCase {
         await AgentOrientation.installForLaunch(agent: .gemini, home: gemini, bundle: bundle, debugBuild: false)
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: gemini.appendingPathComponent("config/skills/flightdeck-orchestrate/SKILL.md").path))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: gemini.appendingPathComponent("config/skills/flightdeck-peer-messaging/SKILL.md").path))
         XCTAssertTrue(FileManager.default.fileExists(
             atPath: gemini.appendingPathComponent("config/plugins/flightdeck-orientation/hooks.json").path))
 

@@ -11,7 +11,7 @@ import os
 /// under the same managed-folder contract (`CodexBundledSkill`): a `flightdeck-` prefix, a digest
 /// sidecar, and a folder the user edited or deleted is left as they left it.
 ///
-/// - Skills: `CodexBundledSkill.launchSet` into `~/.gemini/config/skills/flightdeck-<name>/`.
+/// - Skills: `AgentOrientation.homeSkills` into `~/.gemini/config/skills/flightdeck-<name>/`.
 /// - Orientation: a plugin, `~/.gemini/config/plugins/flightdeck-orientation/`, whose
 ///   `hooks.json` runs `session-start.sh` on SessionStart. agy reads context only from JSON on
 ///   the hook's stdout (`{"injectSteps":[{"systemMessage":{"systemMessage":…}}]}`; plain text is
@@ -78,7 +78,7 @@ enum AgyOrientation {
         guard !debugBuild else { return }
         let root = configRoot(home: home)
         await CodexBundledSkill.installOffMainActor(
-            skills: CodexBundledSkill.launchSet, codexHome: root, bundle: bundle, debugBuild: debugBuild)
+            skills: AgentOrientation.homeSkills, codexHome: root, bundle: bundle, debugBuild: debugBuild)
         guard let text = AgentOrientation.text(root: AgentOrientation.root(bundle: bundle)) else { return }
         await AgentOrientation.bounded(seconds: 2) {
             do {

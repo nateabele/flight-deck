@@ -31,7 +31,8 @@ Open only as many tabs as the work needs. Each tab uses its account's usage.
 ## Give work
 
 - `flightdeck send <S> --wait --timeout 1800 -- "<the whole task>"` types the task and blocks until
-  that turn ends. Write the task so it stands alone: the new tab knows nothing of this conversation.
+  that turn ends. A tab you just opened can answer `not_running` (exit 1) while its agent starts:
+  run `flightdeck wait <S> --for idle --timeout 120`, then send again. Write the task so it stands alone: the new tab knows nothing of this conversation.
   Give it the goal, the files, what is done already, and where to write the result.
 - Use `send --wait`. Do not use `send` and then `wait`: the tab is still idle when `send` returns, so
   `wait --for idle` returns at once.

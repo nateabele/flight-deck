@@ -562,8 +562,12 @@ app updates. How each agent receives them, each probed against the installed CLI
 | claude | the plugin (`--plugin-dir`) | `hooks.json` SessionStart runs `scripts/session-start.sh`, which prints the file |
 | codex | `CodexBundledSkill.launchSet` copied into the account's codex home | one developer message through `thread/inject_items` after `thread/start` (`CodexAdapter.orient`); `developerInstructions` would replace the user's own, and a `-c` hook is never trusted |
 | OpenCode | `skills.paths` in `OPENCODE_CONFIG_CONTENT` on the server | `instructions` in the same value; both merge over the user's config (`OpenCodeServer.spawn`) |
-| Gemini (agy) | `launchSet` copied into `~/.gemini/config/skills/` | a managed plugin, `~/.gemini/config/plugins/flightdeck-orientation/`, whose SessionStart hook prints agy's `injectSteps` JSON, only when `FLIGHT_DECK_SESSION_ID` is set (`AgyOrientation`); agy has no per-session way to load either |
-| grok | `launchSet` copied into `$GROK_HOME/skills/` in `GrokAdapter.prepare` | `--rules '<the file, on one line>'` on launch and resume (`GrokAdapter.rulesFlag`); grok appends it to the system prompt for that process. A grok SessionStart hook runs, but its output never reaches the model |
+| Gemini (agy) | `AgentOrientation.homeSkills` (the launch set plus `peer-messaging`) copied into `~/.gemini/config/skills/` | a managed plugin, `~/.gemini/config/plugins/flightdeck-orientation/`, whose SessionStart hook prints agy's `injectSteps` JSON, only when `FLIGHT_DECK_SESSION_ID` is set (`AgyOrientation`); agy has no per-session way to load either |
+| grok | `AgentOrientation.homeSkills` copied into `$GROK_HOME/skills/` | `--rules '<the file, on one line>'` on launch and resume (`GrokAdapter.rulesFlag`); grok appends it to the system prompt for that process. A grok SessionStart hook runs, but its output never reaches the model |
+
+grok and gemini tabs mint their own conversation id, so `createSession` never calls their
+`prepare`; it runs `AgentOrientation.installForLaunch` before their tab launches instead. An
+in-app smoke test found both homes empty while the install lived in `prepare`.
 
 Files written into an agent's home follow the managed-folder contract of `CodexBundledSkill`: a
 `flightdeck-` prefix, a digest sidecar, a folder the user edited or deleted left alone, and nothing
