@@ -1221,7 +1221,7 @@ extension FleetServiceTests {
         let index = StubSearchIndex()
         index.cloud = cloud
         store.searchIndex = index
-        store.prepareTeleportWorktree = { checkout, _ in "\(checkout)/.claude/worktrees/teleport-fleetope" }
+        store.prepareTeleportWorktree = { checkout, _, _ in "\(checkout)/.claude/worktrees/teleport-fleetope" }
         prepare(store)
 
         let answered = expectation(description: "reply")
@@ -1339,7 +1339,7 @@ extension FleetServiceTests {
                 projectsRoot: store.transcriptsRoot(forAccount: nil)
             )
             store.transcriptFileExists = { $0 == transcript }
-            store.prepareTeleportWorktree = { _, _ in prepared.value += 1; return "/unused" }
+            store.prepareTeleportWorktree = { _, _, _ in prepared.value += 1; return "/unused" }
         }
 
         guard case .session(_, let id) = reply else { return XCTFail("expected a tab, got \(reply)") }
