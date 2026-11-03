@@ -29,6 +29,10 @@ struct SearchOverlayView: View {
                 Divider()
                 footer(progress)
             }
+            if let cloud = model.cloudStatus {
+                Divider()
+                cloudFooter(cloud)
+            }
         }
         .frame(width: 680)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -90,6 +94,21 @@ struct SearchOverlayView: View {
             Text("Indexing \(progress.indexed) of \(progress.total) conversations")
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+    }
+
+    /// When cloud sessions were last pulled in, or which account needs signing in first. The
+    /// timeline keeps "synced 3 minutes ago" honest while the panel stays open.
+    private func cloudFooter(_ status: CloudSyncStatus) -> some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            HStack(spacing: 8) {
+                Image(systemName: "cloud")
+                Text(status.footerText(relativeTo: context.date))
+                Spacer()
+            }
+            .font(.caption).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 7)

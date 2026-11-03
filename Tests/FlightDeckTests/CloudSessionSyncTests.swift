@@ -1,0 +1,325 @@
+import XCTest
+import FleetKit
+import IntakeKit
+@testable import FlightDeck
+
+/// A catalog that answers from tables, counts every call, and can hold message fetches open
+/// until the test lets them go.
+private final class FakeCloudCatalog: AgentCloudCatalog, @unchecked Sendable {
+    private let lock = NSLock()
+    /// Account id (uuidString) -> pages, in order. A page that is an Error throws.
+    private var pages: [String: [Result<[CloudSessionSummary], CloudCatalogError>]] = [:]
+    private var messagesBySession: [CloudSessionID: [CloudIndexedMessage]] = [:]
+    private var _sessionCalls = 0
+    private var _messageCalls: [(CloudSessionID, Int?)] = []
+    private var inFlight = 0
+    private var _maxInFlight = 0
+    private var _started = 0
+    private var gate: [CheckedContinuation<Void, Never>] = []
+    private var gated = false
+    var fetchDelay: Duration = .zero
+
+    var sessionCalls: Int { lock.withLock { _sessionCalls } }
+    var messageCalls: [(CloudSessionID, Int?)] { lock.withLock { _messageCalls } }
+    var maxInFlight: Int { lock.withLock { _maxInFlight } }
+    var started: Int { lock.withLock { _started } }
+
+    func setPages(_ pages: [Result<[CloudSessionSummary], CloudCatalogError>], for account: AgentAccount) {
+        lock.withLock { self.pages[account.id.uuidString] = pages }
+    }
+
+    func setMessages(_ messages: [CloudIndexedMessage], for id: String) {
+        lock.withLock { messagesBySession[CloudSessionID(rawValue: id)] = messages }
+    }
+
+    func hold() { lock.withLock { gated = true } }
+
+    func release() {
+        let waiting = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            gated = false
+            defer { gate = [] }
+            return gate
+        }
+        waiting.forEach { $0.resume() }
+    }
+
+    func sessions(for account: AgentAccount, page: CloudPageToken?) async throws -> CloudSessionPage {
+        let (result, hasNext) = lock.withLock { () -> (Result<[CloudSessionSummary], CloudCatalogError>, Bool) in
+            _sessionCalls += 1
+            let list = pages[account.id.uuidString] ?? [.success([])]
+            let position = page.flatMap { Int($0.rawValue) } ?? 0
+            return (list[position], position + 1 < list.count)
+        }
+        let position = page.flatMap { Int($0.rawValue) } ?? 0
+        return CloudSessionPage(
+            sessions: try result.get(),
+            next: hasNext ? CloudPageToken(rawValue: String(position + 1)) : nil)
+    }
+
+    func messages(
+        of session: CloudSessionID, for account: AgentAccount, afterSequence: Int?
+    ) async throws -> [CloudIndexedMessage] {
+        let mustWait = lock.withLock { () -> Bool in
+            _messageCalls.append((session, afterSequence))
+            _started += 1
+            inFlight += 1
+            _maxInFlight = max(_maxInFlight, inFlight)
+            return gated
+        }
+        if mustWait {
+            await withCheckedContinuation { continuation in
+                let stillGated = lock.withLock { () -> Bool in
+                    if gated { gate.append(continuation) }
+                    return gated
+                }
+                if !stillGated { continuation.resume() }
+            }
+        }
+        if fetchDelay > .zero { try? await Task.sleep(for: fetchDelay) }
+        return lock.withLock {
+            inFlight -= 1
+            return (messagesBySession[session] ?? []).filter { $0.sequence > (afterSequence ?? Int.min) }
+        }
+    }
+
+    func teleportCommand(_ session: CloudSessionID, localID: UUID, flags: [String]) -> String { "" }
+}
+
+private struct FakeRemotes: GitRemoteReading {
+    let remotes: [String: [String]]
+    func remoteURLs(at path: String) -> [String] { remotes[path] ?? [] }
+}
+
+final class CloudSessionSyncTests: XCTestCase {
+    private var directory: URL!
+    private var index: SQLiteSearchIndex!
+    private var catalog: FakeCloudCatalog!
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    private let work = AgentAccount(
+        agent: .claude, displayName: "work@example.com",
+        home: URL(fileURLWithPath: "/tmp/fd-cloud-sync-tests/work", isDirectory: true))
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cloud-session-sync-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        index = try SQLiteSearchIndex(at: directory.appendingPathComponent("index.sqlite"))
+        catalog = FakeCloudCatalog()
+    }
+
+    override func tearDownWithError() throws {
+        index = nil
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func summary(
+        _ id: String, title: String = "Fix the parser", repo: String? = "orchard/beacon",
+        updated: TimeInterval = 0
+    ) -> CloudSessionSummary {
+        CloudSessionSummary(
+            id: CloudSessionID(rawValue: id), title: title, repo: repo, branch: "main",
+            baseRevision: nil, state: .idle, createdAt: t0,
+            updatedAt: t0.addingTimeInterval(updated), origin: nil)
+    }
+
+    private func message(_ sequence: Int, _ text: String) -> CloudIndexedMessage {
+        CloudIndexedMessage(sequence: sequence, role: .user, text: text, timestamp: t0)
+    }
+
+    private func makeSync(
+        accounts: [AgentAccount]? = nil,
+        known: [String] = [], remotes: [String: [String]] = [:], sidebar: [String] = []
+    ) -> CloudSessionSync {
+        let projects = KnownProjects(directory: directory)
+        for path in known { projects.record(path, at: t0) }
+        let registry = CheckoutRegistry(
+            known: projects, git: FakeRemotes(remotes: remotes), transcriptCWDs: { [] })
+        let syncAccounts = (accounts ?? [work]).map {
+            CloudSyncAccount(id: $0.id.uuidString, displayName: $0.displayName, account: $0)
+        }
+        let now = t0.addingTimeInterval(1_000)
+        return CloudSessionSync(
+            catalog: catalog, index: index, registry: registry,
+            accounts: { syncAccounts }, sidebar: { sidebar }, now: { now })
+    }
+
+    /// Titles are searchable by name as soon as the listing lands, before any message text
+    /// has been fetched.
+    func testTitlesLandBeforeText() async throws {
+        catalog.setPages([.success([summary("cse_a", title: "Teach the parser commas")])], for: work)
+        catalog.setMessages([message(1, "commas please")], for: "cse_a")
+        catalog.hold()
+        let sync = makeSync()
+
+        let running = Task { await sync.syncOnce() }
+        let deadline = Date().addingTimeInterval(5)
+        while catalog.started == 0, Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(catalog.started, 1, "the message fetch never started")
+
+        let names = try index.conversationNames()
+        XCTAssertEqual(names["cse_a"]?.name, "Teach the parser commas")
+        XCTAssertEqual(try index.cloudSessions().first?.lastSequence, nil, "no text may land before the gate opens")
+
+        catalog.release()
+        await running.value
+        XCTAssertEqual(try index.cloudSessions().first?.lastSequence, 1)
+        XCTAssertEqual(try index.search("commas", projects: [], limit: 10).count, 1)
+    }
+
+    /// A listing cut short by an error proves nothing about what is gone, so nothing is
+    /// deleted; the account is marked stale.
+    func testPartialListingDeletesNothing() async throws {
+        catalog.setPages([.success([summary("cse_old")])], for: work)
+        let sync = makeSync()
+        await sync.syncOnce()
+        XCTAssertEqual(try index.cloudSessions().map(\.summary.id.rawValue), ["cse_old"])
+
+        catalog.setPages([.success([summary("cse_new", updated: 10)]), .failure(.unauthorized)], for: work)
+        await sync.syncOnce()
+
+        XCTAssertEqual(
+            Set(try index.cloudSessions().map(\.summary.id.rawValue)), ["cse_old", "cse_new"])
+        let states = await sync.states
+        XCTAssertEqual(states[work.id.uuidString], .tokenStale)
+
+        // A complete listing does delete what it no longer names.
+        catalog.setPages([.success([summary("cse_new", updated: 10)])], for: work)
+        await sync.syncOnce()
+        XCTAssertEqual(try index.cloudSessions().map(\.summary.id.rawValue), ["cse_new"])
+        let after = await sync.states
+        XCTAssertEqual(after[work.id.uuidString], .ok(t0.addingTimeInterval(1_000)))
+    }
+
+    func testErrorsMapToStates() async throws {
+        let other = AgentAccount(
+            agent: .claude, displayName: "home@example.com",
+            home: URL(fileURLWithPath: "/tmp/fd-cloud-sync-tests/home", isDirectory: true))
+        let third = AgentAccount(
+            agent: .claude, displayName: "third@example.com",
+            home: URL(fileURLWithPath: "/tmp/fd-cloud-sync-tests/third", isDirectory: true))
+        catalog.setPages([.failure(.tokenMissing)], for: work)
+        catalog.setPages([.failure(.tokenExpired)], for: other)
+        catalog.setPages([.failure(.http(500))], for: third)
+        let sync = makeSync(accounts: [work, other, third])
+        await sync.syncOnce()
+
+        let states = await sync.states
+        XCTAssertEqual(states[work.id.uuidString], .needsSignIn)
+        XCTAssertEqual(states[other.id.uuidString], .tokenStale)
+        XCTAssertEqual(states[third.id.uuidString], .failed(String(describing: CloudCatalogError.http(500))))
+        let status = await sync.status
+        XCTAssertEqual(status, .needsSignIn(displayName: "work@example.com"))
+    }
+
+    /// A session whose `updatedAt` has not moved is not asked for its messages again, even
+    /// when its last fetch returned nothing.
+    func testUnchangedSessionsAreNotRefetched() async throws {
+        catalog.setPages([.success([summary("cse_a"), summary("cse_empty", updated: -5)])], for: work)
+        catalog.setMessages([message(1, "hello"), message(2, "again")], for: "cse_a")
+        let sync = makeSync()
+        await sync.syncOnce()
+        XCTAssertEqual(catalog.messageCalls.count, 2)
+
+        await sync.syncOnce()
+        XCTAssertEqual(catalog.messageCalls.count, 2, "nothing changed, so nothing is refetched")
+
+        // A newer updatedAt fetches again, past the stored sequence.
+        catalog.setPages([.success([summary("cse_a", updated: 60), summary("cse_empty", updated: -5)])], for: work)
+        catalog.setMessages([message(1, "hello"), message(2, "again"), message(3, "more")], for: "cse_a")
+        await sync.syncOnce()
+        let calls = catalog.messageCalls
+        XCTAssertEqual(calls.count, 3)
+        XCTAssertEqual(calls.last?.0.rawValue, "cse_a")
+        XCTAssertEqual(calls.last?.1, 2)
+        XCTAssertEqual(try index.cloudSessions().first { $0.summary.id.rawValue == "cse_a" }?.lastSequence, 3)
+        let status = await sync.status
+        XCTAssertEqual(status, .synced(t0.addingTimeInterval(1_000)))
+    }
+
+    func testAtMostTwoEventFetchesInFlight() async throws {
+        let sessions = (0..<8).map { summary("cse_\($0)", updated: TimeInterval($0)) }
+        catalog.setPages([.success(sessions)], for: work)
+        catalog.fetchDelay = .milliseconds(20)
+        let sync = makeSync()
+        await sync.syncOnce()
+
+        XCTAssertEqual(catalog.messageCalls.count, 8)
+        XCTAssertEqual(catalog.maxInFlight, 2)
+        XCTAssertEqual(
+            catalog.messageCalls.prefix(2).map(\.0.rawValue).sorted(), ["cse_6", "cse_7"],
+            "newest first")
+    }
+
+    /// Searching — the index directly and the overlay's model — never reaches the catalog.
+    @MainActor
+    func testSearchNeverCallsCatalog() async throws {
+        catalog.setPages([.success([summary("cse_a", title: "Commas")])], for: work)
+        catalog.setMessages([message(1, "the parser drops commas")], for: "cse_a")
+        let sync = makeSync()
+        await sync.syncOnce()
+        let before = (catalog.sessionCalls, catalog.messageCalls.count)
+
+        XCTAssertEqual(try index.search("commas", projects: [], limit: 10).count, 1)
+        let model = SearchModel(index: index, projects: { [] })
+        model.open()
+        model.query = "commas"
+        try await Task.sleep(for: SearchModel.transcriptDebounce * 4)
+        XCTAssertFalse(model.results.isEmpty)
+
+        XCTAssertEqual(catalog.sessionCalls, before.0)
+        XCTAssertEqual(catalog.messageCalls.count, before.1)
+    }
+
+    func testProjectPathAssignedFromRegistry() async throws {
+        let checkout = directory.appendingPathComponent("beacon", isDirectory: true)
+        try FileManager.default.createDirectory(at: checkout, withIntermediateDirectories: true)
+        catalog.setPages([.success([summary("cse_a"), summary("cse_b", repo: "someone/else")])], for: work)
+        let sync = makeSync(
+            known: [checkout.path],
+            remotes: [checkout.path: ["git@github.com:Orchard/beacon.git"]])
+        await sync.syncOnce()
+
+        let stored = Dictionary(uniqueKeysWithValues: try index.cloudSessions().map { ($0.summary.id.rawValue, $0) })
+        XCTAssertEqual(stored["cse_a"]?.projectPath, checkout.path)
+        XCTAssertNil(stored["cse_b"]?.projectPath)
+    }
+
+    /// Nudging does nothing until the loop has started, and nothing when the last sync is
+    /// recent.
+    func testNudgeRespectsStartAndAge() async throws {
+        catalog.setPages([.success([summary("cse_a")])], for: work)
+        let sync = makeSync()
+        await sync.nudge(ifOlderThan: .seconds(60))
+        await sync.waitForIdle()
+        XCTAssertEqual(catalog.sessionCalls, 0, "a nudge before start must not sync")
+
+        await sync.syncOnce()
+        XCTAssertEqual(catalog.sessionCalls, 1)
+        await sync.start(interval: .seconds(3_600))
+        await sync.waitForIdle()
+        XCTAssertEqual(catalog.sessionCalls, 2, "start syncs at once")
+        await sync.nudge(ifOlderThan: .seconds(60))
+        await sync.waitForIdle()
+        XCTAssertEqual(catalog.sessionCalls, 2, "the clock has not moved, so the nudge is skipped")
+        await sync.stop()
+    }
+
+    func testAccountsAreLiveClaudeAccountsPlusTheBuiltInHome() {
+        let codex = AgentAccount(agent: .codex, displayName: "c", home: URL(fileURLWithPath: "/tmp/c"))
+        let removed = AgentAccount(
+            agent: .claude, displayName: "gone", home: URL(fileURLWithPath: "/tmp/gone"), removedAt: t0)
+        let builtIn = AgentID.claude.builtInHome
+
+        let listed = CloudSyncAccount.claude(live: [work, codex, removed], builtInExists: { $0 == builtIn })
+        XCTAssertEqual(listed.map(\.id), [work.id.uuidString, "builtin:claude"])
+        XCTAssertEqual(listed.last?.account.home, builtIn)
+
+        let none = CloudSyncAccount.claude(live: [], builtInExists: { _ in false })
+        XCTAssertTrue(none.isEmpty)
+
+        let named = AgentAccount(agent: .claude, displayName: "me", home: builtIn)
+        XCTAssertEqual(
+            CloudSyncAccount.claude(live: [named], builtInExists: { _ in true }).map(\.id),
+            [named.id.uuidString], "an account record for the built-in home is not listed twice")
+    }
+}
