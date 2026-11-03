@@ -6668,7 +6668,8 @@ final class SessionStore: ObservableObject {
 
     /// Test seam: makes the teleport worktree, at `preferredPath` when that is free. Production
     /// runs real `git` through `TeleportWorktree.prepare`, always off the main actor — `fetch`
-    /// and `ls-remote` have no timeout, and a hung network must not freeze the app.
+    /// and `ls-remote` may take up to `ShellGit.networkTimeout`, and the app must not freeze
+    /// meanwhile.
     var prepareTeleportWorktree: @Sendable (
         _ checkout: String, _ plan: TeleportPlan, _ preferredPath: String?
     ) throws -> String = { checkout, plan, preferredPath in

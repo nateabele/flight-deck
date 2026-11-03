@@ -703,6 +703,29 @@ final class TeleportLaunchTests: XCTestCase {
         XCTAssertEqual(store.pendingPrompts[id]?.text, "/rename acme/widget · encrypt1")
     }
 
+    /// I4. A fetch that never answers fails the teleport after the deadline, and the session's
+    /// in-flight entry goes with it, so the next Return can try again.
+    func testAHungFetchFailsTheTeleportAndClearsTheInFlightEntry() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TeleportLaunchTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fake = try TeleportWorktreeTests.hangingGit(in: directory)
+        let store = makeStore()
+        store.prepareTeleportWorktree = { checkout, plan, preferred in
+            try TeleportWorktree.prepare(
+                checkout: checkout, repo: plan.repo, branch: plan.branch, shortID: plan.cloudID.shortID,
+                preferredPath: preferred, git: ShellGit(networkTimeout: 0.3, command: [fake])
+            )
+        }
+
+        let result = await store.teleport(plan(), checkout: directory.path, selecting: true)
+
+        XCTAssertEqual(result, .failure(.worktree("git fetch timed out after 0.3 s")))
+        XCTAssertTrue(store.teleportsInFlight.isEmpty)
+        XCTAssertTrue(store.repos.isEmpty)
+    }
+
     // MARK: - Snapshot
 
     func testSnapshotDecodesWithoutCloudField() throws {

@@ -106,13 +106,25 @@ extension SessionStore {
     /// once) would otherwise make a second worktree and a second tab for the same session:
     /// the open-tab check cannot see a tab that does not exist yet. The second open waits for
     /// the first and gets its answer.
+    ///
+    /// The entry is cleared by the teleport itself when it finishes, whatever its result, so
+    /// no caller has to stay around for it; git's network deadline (`ShellGit.networkTimeout`)
+    /// is what guarantees it finishes.
     func teleport(
         _ plan: TeleportPlan, checkout: String, selecting: Bool
     ) async -> Result<UUID, TeleportFailure> {
         if let running = teleportsInFlight[plan.cloudID] { return await running.value }
-        let running = Task { await openTeleport(plan, checkout: checkout, selecting: selecting) }
+        // The ⌘K panel has closed by now and the tab appears only once git is done, so the
+        // wait is at least on record.
+        Self.teleportLogger.notice(
+            "Teleporting \(CloudSessionSummary.displayTitle(plan.title, id: plan.cloudID, repo: plan.repo), privacy: .private)…"
+        )
+        let running = Task {
+            let result = await openTeleport(plan, checkout: checkout, selecting: selecting)
+            teleportsInFlight[plan.cloudID] = nil
+            return result
+        }
         teleportsInFlight[plan.cloudID] = running
-        defer { teleportsInFlight[plan.cloudID] = nil }
         return await running.value
     }
 

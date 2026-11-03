@@ -27,19 +27,47 @@ enum TeleportWorktreeError: Error, Equatable {
 }
 
 struct ShellGit: GitRunning {
+    /// How long a command that reaches the network (`fetch`, `ls-remote`) may run. A hung one
+    /// would otherwise hold its teleport in flight forever.
+    var networkTimeout: TimeInterval = 120
+    /// What runs as `git`; a test points it at a stand-in.
+    var command: [String] = ["git"]
+
+    private static let networkCommands: Set<String> = ["fetch", "ls-remote"]
+
     func output(_ args: [String], in dir: String) throws -> GitProcess.Output {
+        let network = args.first.map(Self.networkCommands.contains) ?? false
         do {
-            return try GitProcess.run(args, in: dir)
+            return try GitProcess.run(
+                args, in: dir, timeout: network ? networkTimeout : nil,
+                environment: network ? sshEnvironment(in: dir) : [:], command: command
+            )
+        } catch let timedOut as GitProcess.TimedOut {
+            throw TeleportWorktreeError.gitFailed(timedOut.message(for: args))
         } catch {
             throw TeleportWorktreeError.gitFailed("git \(args.joined(separator: " ")): \(error.localizedDescription)")
         }
+    }
+
+    /// `GIT_SSH_COMMAND` with `-o BatchMode=yes` added, so ssh fails instead of asking for a
+    /// passphrase or a host-key answer nobody can type. Built on the checkout's own
+    /// `core.sshCommand` when it sets one, which the variable would otherwise override; left
+    /// alone when the environment already names an ssh command.
+    private func sshEnvironment(in dir: String) -> [String: String] {
+        let inherited = ProcessInfo.processInfo.environment
+        guard inherited["GIT_SSH_COMMAND"] == nil, inherited["GIT_SSH"] == nil else { return [:] }
+        let configured = (try? GitProcess.run(["config", "--get", "core.sshCommand"], in: dir, command: command))
+            .flatMap { $0.status == 0 ? $0.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil }
+        let ssh = configured.flatMap { $0.isEmpty ? nil : $0 } ?? "ssh"
+        return ["GIT_SSH_COMMAND": "\(ssh) -o BatchMode=yes"]
     }
 }
 
 /// Makes a fresh git worktree for `claude --teleport`, so the session never lands on (or
 /// disturbs) the user's main checkout. The only commands run against `checkout` are `fetch`,
 /// `config`, `worktree list`/`add`, `rev-parse`, `symbolic-ref` and `ls-remote`; never
-/// `checkout`, `reset`, `stash`, `switch`, `pull` or `clean`.
+/// `checkout`, `reset`, `stash`, `switch`, `pull` or `clean`. `fetch` and `ls-remote` are killed
+/// after `ShellGit.networkTimeout`.
 struct TeleportWorktree {
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "teleport")
 

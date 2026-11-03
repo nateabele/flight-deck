@@ -203,6 +203,47 @@ final class TeleportWorktreeTests: XCTestCase {
         XCTAssertEqual(elsewhere, main + "/.claude/worktrees/teleport-abc-3")
     }
 
+    // MARK: - I4: the network commands have a deadline
+
+    /// A git that answers `config` like a checkout of acme/widget and hangs on `fetch` and
+    /// `ls-remote` — through a child, so the hung process is not the one git itself started.
+    static func hangingGit(in directory: URL) throws -> String {
+        let path = directory.appendingPathComponent("hanging-git").path
+        try """
+        #!/bin/sh
+        printf '%s\\n' "$*" >> "$0.log"
+        env | grep -E '^GIT_(TERMINAL_PROMPT|SSH_COMMAND)=' >> "$0.log"
+        case "$1" in
+          config) [ "$2" = "--get-regexp" ] && echo "remote.gh.url https://github.com/acme/widget.git"; exit 0 ;;
+          fetch|ls-remote) sleep 20 ;;
+        esac
+        exit 1
+        """.write(toFile: path, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        return path
+    }
+
+    func testAHungFetchTimesOut() throws {
+        let fake = try Self.hangingGit(in: temp)
+        let git = ShellGit(networkTimeout: 0.5, command: [fake])
+        let started = Date()
+
+        XCTAssertThrowsError(try TeleportWorktree.prepare(
+            checkout: main, repo: "acme/widget", branch: nil, shortID: "abc", git: git
+        )) { error in
+            XCTAssertEqual(error as? TeleportWorktreeError, .gitFailed("git fetch timed out after 0.5 s"))
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5, "the hung child must not hold the call open")
+        let log = try String(contentsOfFile: fake + ".log", encoding: .utf8)
+        XCTAssertTrue(log.contains("GIT_TERMINAL_PROMPT=0"), log)
+        XCTAssertTrue(log.contains("GIT_SSH_COMMAND=ssh -o BatchMode=yes"), log)
+    }
+
+    /// The production deadline reads as whole seconds.
+    func testTimeoutMessageNamesTheWholeSecondsWhenWhole() {
+        XCTAssertEqual(GitProcess.TimedOut(seconds: 120).message(for: ["fetch", "gh"]), "git fetch timed out after 120 s")
+    }
+
     func testNoMatchingRemoteThrows() {
         XCTAssertThrowsError(
             try TeleportWorktree.prepare(checkout: main, repo: "nobody/nothing", branch: nil, shortID: "abc")
