@@ -46,7 +46,7 @@ public enum CLICommand: Equatable {
     case planAnnotate(session: String, text: String, block: Int?)
     case timeline(session: String, anchor: TimelineAnchor, limit: Int)
     case search(query: String, limit: Int)
-    case open(conversation: String, projectPath: String)
+    case open(conversation: String, projectPath: String?)
     case closed
     case options(project: String)
     case raw(String)
@@ -345,7 +345,11 @@ public enum CLIArguments {
                 default: throw Cursor.unknownFlag(flag, in: "open")
                 }
             }
-            guard let projectPath else { throw CLIUsageError("open: --project PATH is required") }
+            // A local conversation id is a UUID and resumes inside a project; a cloud session's
+            // id (`cse_...`) is not, and the Mac finds or asks for the checkout itself.
+            if projectPath == nil, UUID(uuidString: conversation) != nil {
+                throw CLIUsageError("open: --project PATH is required")
+            }
             return .open(conversation: conversation, projectPath: projectPath)
 
         case "closed":

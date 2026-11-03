@@ -96,6 +96,31 @@ enum CLIOutput {
         return lines.isEmpty ? "No accounts." : lines.joined(separator: "\n")
     }
 
+    /// `search` for a human: one line per hit. A cloud hit leads with a cloud marker and shows
+    /// its repository and branch; a local hit shows its project.
+    static func searchHits(_ hits: [TranscriptHit]) -> String {
+        if hits.isEmpty { return "No matches." }
+        return hits.map { hit in
+            if hit.origin == .cloud {
+                let where_ = [hit.repo, hit.branch].compactMap { $0 }.joined(separator: " · ")
+                return "☁ \(hit.conversationName)  \(where_)  \(hit.conversationID)"
+            }
+            return "\(hit.conversationName)  \(hit.projectPath)  \(hit.conversationID)"
+        }.joined(separator: "\n")
+    }
+
+    /// The message for an `open` refusal the user can act on; nil for any other error code.
+    /// `repo` ("owner/name") is named when the caller knows it.
+    static func openFailure(code: String, repo: String? = nil) -> String? {
+        switch code {
+        case "needs_checkout":
+            return "no checkout\(repo.map { " of \($0)" } ?? "") found; pass --project PATH"
+        case "no_repository": return "this cloud session has no repository to teleport into"
+        case "needs_mac": return "choose a folder on the Mac"
+        default: return nil
+        }
+    }
+
     /// "4m ago". POSIX locale so the output a script or test reads does not change with the
     /// user's language settings.
     static func relative(_ date: Date, now: Date) -> String {

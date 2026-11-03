@@ -227,7 +227,9 @@ public enum CLIHelp {
                     usage: ["flightdeck search QUERY [--limit N]"],
                     about: """
                     Searches the transcripts of every agent's past conversations and prints the
-                    matches, best first. Open one with flightdeck open.
+                    matches, best first, along with the cloud (Claude Code Web) sessions the Mac has mirrored;
+                    a cloud hit is marked with a cloud and shows its repository and branch.
+                    Open one with flightdeck open.
                     """,
                     arguments: [("QUERY", "the words to look for; quote a phrase")],
                     options: [("--limit N", "at most N matches (default 20)")],
@@ -235,10 +237,10 @@ public enum CLIHelp {
                 ),
                 Page(
                     name: "open", summary: "open a past conversation in a new tab",
-                    usage: ["flightdeck open CONVO --project PATH"],
-                    about: "Resumes past conversation CONVO, as found by flightdeck search, in a new tab of the project at PATH.",
+                    usage: ["flightdeck open CONVO [--project PATH]"],
+                    about: "Resumes past conversation CONVO, as found by flightdeck search, in a new tab of the project at PATH. A cloud session (cse_...) is teleported into a checkout of its repository; --project names the checkout when the Mac cannot find one.",
                     arguments: [("CONVO", "the conversation id from flightdeck search")],
-                    options: [("--project PATH", "required: the project directory to open it in")]
+                    options: [("--project PATH", "the project directory to open it in; required for a local conversation, optional for a cloud session")]
                 ),
                 Page(
                     name: "timeline", summary: "print a page of a session's transcript",
