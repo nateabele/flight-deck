@@ -9778,10 +9778,13 @@ final class SessionStore: ObservableObject {
     /// screen, and that is where a Return used to go missing. Idle, not just showing a
     /// composer, which is all `inject`'s own gate asks: claude queues a slash command typed
     /// mid-turn as a message. A tab with a user's rename or prompt still queued gets those first.
+    /// Never a teleport tab claude has not written a transcript for: until its `/rename` lands
+    /// (and if that expired unsent), nothing else may be typed into the cloud session.
     func pluginReloadsDue() -> [UUID] {
         guard appIsActive(), let id = selectedSessionID, pluginReload.needsReload(id),
               statuses[id]?.activity == .idle, pendingRenames[id] == nil, pendingPrompts[id] == nil,
-              promptQueue[id]?.isEmpty ?? true
+              promptQueue[id]?.isEmpty ?? true,
+              let session = session(for: id), teleportTranscriptExists(session)
         else { return [] }
         return [id]
     }

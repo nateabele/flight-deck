@@ -332,6 +332,33 @@ final class TeleportLaunchTests: XCTestCase {
         XCTAssertEqual(store.pendingPrompts[tab]?.text, "/rename Field-level encryption options")
     }
 
+    /// M4. An adopted teleport tab that has not materialised is never sent `/reload-plugins`:
+    /// only `/rename` is ever typed into a teleported session — not while the rename is queued,
+    /// and not after it expired unsent either.
+    func testAnUnmaterialisedAdoptedTeleportTabIsNeverSentReloadPlugins() throws {
+        let tab = UUID(), local = UUID()
+        let persistence = FakePersistence()
+        persistence.stored = teleportSnapshot(tab: tab, local: local)
+        let store = SessionStore(provider: CapturingProvider(), persistence: persistence, daemonControl: LiveDaemons())
+        store.titleResolver = { _, _, done in done(nil) }
+        store.transcriptFileExists = { _ in false }
+        store.appIsActive = { true }
+        XCTAssertTrue(store.restore(directoryExists: { _ in true }))
+        store.armPluginReload(pluginChanged: true)
+        store.selectedSessionID = tab
+        store.applyRegistryForTesting([tab: SessionStatus(activity: .idle)])
+        XCTAssertEqual(store.pluginReloadsDue(), [], "the rename is still queued")
+
+        let later = Date().addingTimeInterval(SessionStore.teleportRenameWindow + 60)
+        store.now = { later }
+        store.flushPendingResumePromptsForTesting()
+        XCTAssertNil(store.pendingPrompts[tab], "the rename expired unsent")
+        XCTAssertEqual(store.pluginReloadsDue(), [], "still no transcript, so still nothing but /rename")
+
+        store.transcriptFileExists = { _ in true }
+        XCTAssertEqual(store.pluginReloadsDue(), [tab], "once materialised it is an ordinary tab")
+    }
+
     /// What the index holds for the fixture's cloud session.
     private func storedSession() -> StoredCloudSession {
         StoredCloudSession(
