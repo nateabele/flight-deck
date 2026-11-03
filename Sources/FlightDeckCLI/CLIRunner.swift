@@ -309,7 +309,7 @@ final class CLIRunner {
             guard let id = project(token) else { return }
             request(.newSessionOptions(project: id))
         case .open(let conversation, let path):
-            request(.openConversation(conversationID: conversation, projectPath: path))
+            request(openRequest(conversation: conversation, projectPath: path))
         case .hostList:
             request(.hostList)
         case .hostInfo(let name):
@@ -669,7 +669,9 @@ final class CLIRunner {
             switch frame {
             case .canvas(_, let json): self.out(json)
             case .peer(_, let json): self.out(json)
-            case .err(_, let code, let message): return self.fail(code, message)
+            case .err(_, let code, let message):
+                if let friendly = CLIOutput.openFailure(code: code) { return self.fail(code, friendly) }
+                return self.fail(code, message)
             case .page(_, let page): self.out(CLIOutput.json(page))
             case .newSessionOptions(_, let options): self.out(CLIOutput.json(options))
             case .intakeDetail(_, let detail): self.out(CLIOutput.json(detail))
@@ -680,7 +682,8 @@ final class CLIRunner {
             case .macEndpoints(_, let endpoints): self.out(CLIOutput.json(endpoints))
             case .recentlyClosed(_, let closed): self.out(CLIOutput.json(closed))
             case .conversations(_, let catalogue): self.out(CLIOutput.json(catalogue))
-            case .searchHits(_, let hits): self.out(CLIOutput.json(hits))
+            case .searchHits(_, let hits):
+                self.out(self.wantsJSON ? CLIOutput.json(hits) : CLIOutput.searchHits(hits.hits))
             case .session(_, let id): self.out(id.uuidString)
             case .hostList(_, let hosts):
                 self.out(self.wantsJSON ? CLIOutput.json(hosts) : CLIOutput.table(hosts, now: Date()))
@@ -760,6 +763,13 @@ final class CLIRunner {
     /// Mac only sends one when the code alone would leave the user guessing (`unknown_host`
     /// without the names that ARE paired). Still exit 1, not `usage`'s 2 — the Mac refused,
     /// the command line was fine.
+    /// The `search.open` request for `flightdeck open`. A cloud id may have no `--project`, in
+    /// which case the path is empty and the Mac looks for a checkout itself.
+    private func openRequest(conversation: String, projectPath: String?) -> FleetRequest {
+        // allowPicker: false — wired when Task 11 lands
+        .openConversation(conversationID: conversation, projectPath: projectPath ?? "")
+    }
+
     private func fail(_ code: String, _ message: String? = nil) {
         // A timeout firing after the answer must not print a stray code.
         guard !finished else { return }

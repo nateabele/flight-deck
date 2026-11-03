@@ -108,7 +108,15 @@ final class CLIArgumentsTests: XCTestCase {
     func testOpenTakesTheDocumentedProjectFlag() throws {
         XCTAssertEqual(try parse("open", "conv-1", "--project", "/w/a").command,
                        .open(conversation: "conv-1", projectPath: "/w/a"))
-        XCTAssertNotNil(usageMessage("open", "conv-1"), "--project is required")
+        XCTAssertNotNil(usageMessage("open", UUID().uuidString), "--project is required")
+    }
+
+    func testOpenAcceptsCloudIDWithoutProject() throws {
+        XCTAssertEqual(try parse("open", "cse_X").command, .open(conversation: "cse_X", projectPath: nil))
+    }
+
+    func testOpenLocalUUIDStillRequiresProject() {
+        XCTAssertNotNil(usageMessage("open", "3F2504E0-4F89-41D3-9A0C-0305E82C3301"))
     }
 
     /// Every verb refuses what it did not consume, rather than silently dropping it.
