@@ -373,18 +373,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let model = SearchModel(index: index, projects: { store.repos.map(\.url.path) })
         let panel = SearchPanel(model: model) { [weak store] result in
             guard let store else { return }
-            let open = store.repos.flatMap(\.sessions).map {
-                SearchActivation.ActiveSession(
-                    id: $0.id, conversationID: $0.pinnedConversationID,
-                    cloudSessionID: $0.cloudSessionID
-                )
-            }
             let activated = Self.enrichedForActivation(result) {
                 try? index.transcriptLocation(forConversation: $0)
             }
-            store.openConversation(SearchActivation.plan(
-                for: activated, openSessions: open, projects: store.repos.map(\.url.path)
-            ))
+            // A Task, not a wait: the panel has already closed, and a teleport prepares its
+            // worktree off the main actor before the tab appears.
+            Task { @MainActor in
+                await store.openSearchResult(activated) { plan in
+                    TeleportCheckoutPicker.choose(for: plan, store: store, selecting: true)
+                }
+            }
         }
 
         searchIndex = index

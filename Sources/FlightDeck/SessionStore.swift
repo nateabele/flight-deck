@@ -6616,7 +6616,7 @@ final class SessionStore: ObservableObject {
     /// The `TeleportPlan.accountID` that names the agent's built-in home rather than a
     /// configured account. Becomes a nil `Session.accountID`, which is how a tab says
     /// "built-in home" everywhere else.
-    static let builtInClaudeAccountID = "builtin:claude"
+    nonisolated static let builtInClaudeAccountID = "builtin:claude"
 
     /// How long a teleport tab's `/rename` waits for claude to reach its prompt. Longer than
     /// `resumePromptWindow`: a teleport fetches the whole cloud history before it gets there.
@@ -6864,8 +6864,13 @@ final class SessionStore: ObservableObject {
             projectPath = project; conversationID = conversation; title = resultTitle
             agent = resultAgent; workingDirectory = resultWorkingDirectory
             transcriptPath = resultTranscriptPath
-        case .teleport, .refuse:
-            // wired in Task 10b/11
+        case .refuse(let message):
+            // Nothing can be opened; say why rather than doing nothing on Return.
+            launchFailureReporter.report(.cloudSession(message))
+            return nil
+        case .teleport:
+            // A teleport prepares a worktree off the main actor, so it cannot answer here:
+            // `activate(_:checkout:selecting:)` is the entry point that runs one.
             return nil
         }
 
