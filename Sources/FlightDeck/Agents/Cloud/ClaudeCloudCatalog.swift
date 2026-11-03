@@ -32,7 +32,8 @@ struct ClaudeCloudCatalog: AgentCloudCatalog {
         do {
             stored = try credentials.token(forConfigHome: account.home, isBuiltIn: account.isBuiltIn)
         } catch let error as KeychainClaudeCredentialReader.KeychainError {
-            Self.logger.error("keychain refused the token read: security exited \(error.status, privacy: .public)")
+            let why = error.status.map { "security exited \($0)" } ?? "security timed out"
+            Self.logger.error("keychain refused the token read: \(why, privacy: .public)")
             throw CloudCatalogError.keychainDenied
         }
         guard let token = stored else { throw CloudCatalogError.tokenMissing }

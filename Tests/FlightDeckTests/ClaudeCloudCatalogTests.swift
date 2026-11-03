@@ -112,15 +112,18 @@ final class ClaudeCloudCatalogTests: XCTestCase {
         XCTAssertTrue(http.urls.isEmpty)
     }
 
-    /// C1. A keychain that will not hand the token over is `.keychainDenied`, and nothing is sent.
+    /// C1/R3. A keychain that will not hand the token over — refused, or `security` killed at
+    /// its deadline (`status` nil) — is `.keychainDenied`, and nothing is sent.
     func testKeychainRefusalThrowsKeychainDenied() async {
-        let http = FakeHTTP([])
-        let catalog = ClaudeCloudCatalog(
-            http: http, credentials: FakeCredentials(error: KeychainClaudeCredentialReader.KeychainError(status: 51)))
-        XCTAssertThrowsError(try catalog.accessToken(for: account)) {
-            XCTAssertEqual($0 as? CloudCatalogError, .keychainDenied)
+        for status: Int32? in [51, nil] {
+            let http = FakeHTTP([])
+            let catalog = ClaudeCloudCatalog(
+                http: http, credentials: FakeCredentials(error: KeychainClaudeCredentialReader.KeychainError(status: status)))
+            XCTAssertThrowsError(try catalog.accessToken(for: account)) {
+                XCTAssertEqual($0 as? CloudCatalogError, .keychainDenied, "\(String(describing: status))")
+            }
+            XCTAssertTrue(http.urls.isEmpty)
         }
-        XCTAssertTrue(http.urls.isEmpty)
     }
 
     /// C1. The token read once is what every request carries; the catalog does not read again.

@@ -34,12 +34,14 @@ final class ClaudeCredentialReaderTests: XCTestCase {
         let status: Int32
         let output: Data
         private(set) var calls: [(URL, [String])] = []
+        private(set) var timeouts: [TimeInterval] = []
         init(status: Int32, output: String = "") {
             self.status = status
             self.output = Data(output.utf8)
         }
-        func run(_ tool: URL, _ arguments: [String]) throws -> (status: Int32, output: Data) {
+        func run(_ tool: URL, _ arguments: [String], _ timeout: TimeInterval) throws -> (status: Int32, output: Data) {
             calls.append((tool, arguments))
+            timeouts.append(timeout)
             return (status, output)
         }
     }
@@ -47,7 +49,7 @@ final class ClaudeCredentialReaderTests: XCTestCase {
     private let fieldHome = URL(fileURLWithPath: "/Users/me/.claude-field-team")
 
     private func reader(_ fake: FakeSecurity) -> KeychainClaudeCredentialReader {
-        KeychainClaudeCredentialReader(run: { try fake.run($0, $1) })
+        KeychainClaudeCredentialReader(run: { try fake.run($0, $1, $2) })
     }
 
     /// The items' ACL lets only /usr/bin/security decrypt them without a prompt, so that is what
@@ -59,6 +61,7 @@ final class ClaudeCredentialReaderTests: XCTestCase {
         XCTAssertEqual(fake.calls.count, 1)
         XCTAssertEqual(fake.calls.first?.0.path, "/usr/bin/security")
         XCTAssertEqual(fake.calls.first?.1, ["find-generic-password", "-s", "Claude Code-credentials-05ba3f0c", "-w"])
+        XCTAssertEqual(fake.timeouts, [15])
     }
 
     /// `security` prints a password with non-printable bytes as bare hex.
@@ -78,6 +81,21 @@ final class ClaudeCredentialReaderTests: XCTestCase {
         XCTAssertThrowsError(try reader(FakeSecurity(status: 51)).token(forConfigHome: fieldHome, isBuiltIn: false)) {
             XCTAssertEqual($0 as? KeychainClaudeCredentialReader.KeychainError, .init(status: 51))
         }
+    }
+
+    /// R3. A `security` that never answers (a locked keychain, a prompt nobody sees) is killed
+    /// at the deadline and read as a refusal, rather than holding the sync actor.
+    func testASecurityThatNeverAnswersIsKilledAndReadAsARefusal() {
+        let reader = KeychainClaudeCredentialReader(
+            run: { _, _, timeout in
+                try KeychainClaudeCredentialReader.runProcess(URL(fileURLWithPath: "/bin/sleep"), ["10"], timeout: timeout)
+            },
+            timeout: 0.3)
+        let started = Date()
+        XCTAssertThrowsError(try reader.token(forConfigHome: fieldHome, isBuiltIn: false)) {
+            XCTAssertEqual($0 as? KeychainClaudeCredentialReader.KeychainError, .init(status: nil))
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3)
     }
 
     func testTokenDescriptionHidesValue() {

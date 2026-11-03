@@ -37,22 +37,36 @@ enum ClaudeCredentialReader {
 /// `find-generic-password … -w`. The password comes back on stdout, which is parsed and never
 /// logged.
 struct KeychainClaudeCredentialReader: ClaudeCredentialReading {
-    /// `security` exited non-zero for a reason other than "no such item": a locked keychain,
-    /// a refused ACL, a cancelled prompt.
-    struct KeychainError: Error, Equatable { let status: Int32 }
+    /// `security` exited non-zero for a reason other than "no such item" (a locked keychain,
+    /// a refused ACL, a cancelled prompt), or did not answer within `timeout` (`status` nil).
+    struct KeychainError: Error, Equatable { let status: Int32? }
 
-    /// Runs a tool with an argv array and returns its exit status and stdout.
-    typealias Run = @Sendable (_ tool: URL, _ arguments: [String]) throws -> (status: Int32, output: Data)
+    /// `runProcess` killed the tool at its deadline.
+    struct TimedOut: Error {}
+
+    /// Runs a tool with an argv array, killing it after `timeout`, and returns its exit status
+    /// and stdout; throws `TimedOut` when it had to kill it.
+    typealias Run = @Sendable (
+        _ tool: URL, _ arguments: [String], _ timeout: TimeInterval
+    ) throws -> (status: Int32, output: Data)
 
     static let security = URL(fileURLWithPath: "/usr/bin/security")
     /// `errSecItemNotFound` as `security` reports it.
     static let itemNotFound: Int32 = 44
 
     var run: Run = KeychainClaudeCredentialReader.runProcess
+    /// How long `security` may take. A locked keychain or a prompt nobody answers would
+    /// otherwise hold the sync actor for good.
+    var timeout: TimeInterval = 15
 
     func token(forConfigHome home: URL, isBuiltIn: Bool) throws -> CloudAccessToken? {
         let service = ClaudeCredentialReader.serviceName(forConfigHome: home, isBuiltIn: isBuiltIn)
-        let (status, output) = try run(Self.security, ["find-generic-password", "-s", service, "-w"])
+        let status: Int32, output: Data
+        do {
+            (status, output) = try run(Self.security, ["find-generic-password", "-s", service, "-w"], timeout)
+        } catch is TimedOut {
+            throw KeychainError(status: nil)
+        }
         if status == Self.itemNotFound { return nil }
         guard status == 0 else { throw KeychainError(status: status) }
         return try ClaudeCredentialReader.parse(Self.password(from: output))
@@ -77,7 +91,9 @@ struct KeychainClaudeCredentialReader: ClaudeCredentialReading {
         return bytes
     }
 
-    static func runProcess(_ tool: URL, _ arguments: [String]) throws -> (status: Int32, output: Data) {
+    static func runProcess(
+        _ tool: URL, _ arguments: [String], timeout: TimeInterval
+    ) throws -> (status: Int32, output: Data) {
         let process = Process()
         process.executableURL = tool
         process.arguments = arguments
@@ -85,10 +101,26 @@ struct KeychainClaudeCredentialReader: ClaudeCredentialReading {
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         try process.run()
-        // Read before waiting: a full pipe would otherwise block the child forever.
-        let output = stdout.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus, output)
+        // Drained beside the wait: a full pipe would otherwise block the child forever.
+        let output = Buffer()
+        let drained = DispatchGroup()
+        DispatchQueue.global(qos: .utility).async(group: drained) {
+            output.data = stdout.fileHandleForReading.readDataToEndOfFile()
+        }
+        guard exited.wait(timeout: .now() + timeout) == .success else {
+            process.terminate()
+            if exited.wait(timeout: .now() + 2) == .timedOut { kill(process.processIdentifier, SIGKILL) }
+            throw TimedOut()
+        }
+        guard drained.wait(timeout: .now() + timeout) == .success else { throw TimedOut() }
+        return (process.terminationStatus, output.data)
+    }
+
+    /// Written by the stdout reader before `drained` is left, and read only after.
+    private final class Buffer: @unchecked Sendable {
+        var data = Data()
     }
 }
