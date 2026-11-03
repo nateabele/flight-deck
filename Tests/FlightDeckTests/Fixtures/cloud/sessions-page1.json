@@ -1,0 +1,42 @@
+{
+  "data": [
+    {
+      "id": "cse_01SyntheticAAAAAAAAAAAAAAA",
+      "title": "Sketch the field encryption spike",
+      "created_at": "2026-10-30T09:00:00.000Z",
+      "updated_at": "2026-10-30T11:30:00.500Z",
+      "last_event_at": "2026-10-30T11:30:00.500Z",
+      "status": "active",
+      "status_bucket": "completed",
+      "worker_status": "idle",
+      "connection_status": "disconnected",
+      "config": {
+        "origin": "ios",
+        "model": "claude-example",
+        "sources": [
+          {"type": "git_repository", "url": "https://github.com/Orchard/beacon", "revision": "abc123"}
+        ],
+        "outcomes": [
+          {"git_info": {"repo": "Orchard/beacon", "branches": ["scratch/field-encryption-spike"]}}
+        ]
+      }
+    },
+    {
+      "id": "cse_01SyntheticBBBBBBBBBBBBBBB",
+      "title": "Old archived chat",
+      "created_at": "2026-10-01T09:00:00Z",
+      "updated_at": "2026-10-02T09:00:00Z",
+      "status": "archived",
+      "status_bucket": "completed",
+      "worker_status": "idle",
+      "config": {
+        "sources": [
+          {"type": "git_repository", "url": "git@github.com:Orchard/beacon.git", "revision": "def456"}
+        ],
+        "outcomes": []
+      }
+    }
+  ],
+  "next_cursor": "cursor-page-2",
+  "resume_token": "ignored-resume-token"
+}
