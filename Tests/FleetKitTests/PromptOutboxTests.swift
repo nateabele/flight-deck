@@ -61,6 +61,31 @@ final class PromptOutboxTests: XCTestCase {
         XCTAssertTrue(outbox.entries.isEmpty)
     }
 
+    /// **The 2026-11-03 lost-message report.** The phone sent "…as well. " with a trailing
+    /// space; Claude Code trims what it submits, so the transcript's turn read "…as well." and
+    /// the entry sat in the outbox until the detector called it `neverApplied`. Whitespace at
+    /// either end is the agent's to drop and must not stop the turn confirming the send.
+    func testATurnTheAgentTrimmedStillRetiresTheEntry() {
+        var outbox = PromptOutbox()
+        let token = UUID()
+        outbox.add(id: token, text: "  from there as well. \n\t", alreadyShowing: [])
+        outbox.deliver(token)
+
+        outbox.reconcile(with: [turn("10#0", "from there as well.")])
+        XCTAssertTrue(outbox.entries.isEmpty)
+    }
+
+    /// Trimming the ends must not loosen the match inside: different words still differ.
+    func testTrimmingDoesNotLetDifferentInnerWhitespaceMatch() {
+        var outbox = PromptOutbox()
+        let token = UUID()
+        outbox.add(id: token, text: "ship  it ", alreadyShowing: [])
+        outbox.deliver(token)
+
+        outbox.reconcile(with: [turn("10#0", "ship it")])
+        XCTAssertEqual(outbox.entries.map(\.id), [token])
+    }
+
     /// The agent quoting the message back is not the message landing.
     func testAssistantTextWithTheSameWordsConfirmsNothing() {
         var outbox = PromptOutbox()
