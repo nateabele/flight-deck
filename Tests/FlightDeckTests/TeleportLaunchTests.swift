@@ -24,9 +24,15 @@ final class TeleportLaunchTests: XCTestCase {
         func save(_ snapshot: SessionSnapshot) { stored = snapshot }
     }
 
-    /// Records links; everything else is inert.
+    final class SpyReporter: AgentLaunchFailureReporting {
+        var errors: [AgentLaunchError] = []
+        func report(_ error: AgentLaunchError) { errors.append(error) }
+    }
+
+    /// Records links and answers `cloudSessions` from `sessions`; everything else is inert.
     private final class LinkRecordingIndex: SearchIndex {
         var links: [CloudLink] = []
+        var sessions: [StoredCloudSession] = []
         var onRecord: () -> Void = {}
 
         func recordCloudLink(_ link: CloudLink) throws {
@@ -49,7 +55,7 @@ final class TeleportLaunchTests: XCTestCase {
         func ingestCloudMessages(
             _: [CloudIndexedMessage], for: CloudSessionID, lastSequence: Int, textAsOf: Date
         ) throws {}
-        func cloudSessions() throws -> [StoredCloudSession] { [] }
+        func cloudSessions() throws -> [StoredCloudSession] { sessions }
         func setCloudProjectPath(_: String?, for: CloudSessionID) throws {}
     }
 
@@ -68,6 +74,17 @@ final class TeleportLaunchTests: XCTestCase {
 
     /// Written from the worktree seam, which runs off the main actor.
     private final class Flag: @unchecked Sendable { var value: Bool? }
+
+    /// Every call the worktree seam received. Written off the main actor.
+    private final class PrepareLog: @unchecked Sendable {
+        struct Call { let checkout: String; let plan: TeleportPlan; let preferred: String? }
+        private let lock = NSLock()
+        private var _calls: [Call] = []
+        var calls: [Call] { lock.withLock { _calls } }
+        func record(_ checkout: String, _ plan: TeleportPlan, _ preferred: String?) {
+            lock.withLock { _calls.append(Call(checkout: checkout, plan: plan, preferred: preferred)) }
+        }
+    }
 
     private let checkout = "/w/widget"
     private let worktree = "/w/widget/.claude/worktrees/teleport-encrypt1"
@@ -90,13 +107,17 @@ final class TeleportLaunchTests: XCTestCase {
 
     private func makeStore(
         preferences: PreferencesStore? = nil, persistence: SessionPersisting? = nil,
-        provider: CapturingProvider = CapturingProvider(), index: LinkRecordingIndex = LinkRecordingIndex()
+        provider: CapturingProvider = CapturingProvider(), index: LinkRecordingIndex = LinkRecordingIndex(),
+        reporter: SpyReporter? = nil
     ) -> SessionStore {
         let store = SessionStore(provider: provider, persistence: persistence, preferences: preferences)
         store.titleResolver = { _, _, done in done(nil) }
         store.searchIndex = index
+        store.launchFailureReporter = reporter ?? SpyReporter()
         let worktree = worktree
-        store.prepareTeleportWorktree = { _, _ in worktree }
+        store.prepareTeleportWorktree = { _, _, _ in worktree }
+        // The fixture's paths are not on disk; a test about a lost worktree says so itself.
+        store.teleportWorktreeExists = { _ in true }
         return store
     }
 
@@ -144,7 +165,7 @@ final class TeleportLaunchTests: XCTestCase {
         let provider = CapturingProvider()
         let store = makeStore(provider: provider, index: index)
         let prepared = Flag()
-        store.prepareTeleportWorktree = { _, _ in prepared.value = true; return "/nowhere" }
+        store.prepareTeleportWorktree = { _, _, _ in prepared.value = true; return "/nowhere" }
 
         let result = await store.openTeleport(plan(account: UUID().uuidString), checkout: checkout, selecting: true)
 
@@ -216,7 +237,7 @@ final class TeleportLaunchTests: XCTestCase {
         let index = LinkRecordingIndex()
         let provider = CapturingProvider()
         let store = makeStore(provider: provider, index: index)
-        store.prepareTeleportWorktree = { _, _ in throw TeleportWorktreeError.noMatchingRemote("acme/widget") }
+        store.prepareTeleportWorktree = { _, _, _ in throw TeleportWorktreeError.noMatchingRemote("acme/widget") }
 
         let result = await store.openTeleport(plan(), checkout: checkout, selecting: true)
 
@@ -234,7 +255,7 @@ final class TeleportLaunchTests: XCTestCase {
         let store = makeStore()
         let worktree = worktree
         let onMain = Flag()
-        store.prepareTeleportWorktree = { _, _ in onMain.value = Thread.isMainThread; return worktree }
+        store.prepareTeleportWorktree = { _, _, _ in onMain.value = Thread.isMainThread; return worktree }
 
         _ = try await store.openTeleport(plan(), checkout: checkout, selecting: true).get()
 
@@ -308,22 +329,143 @@ final class TeleportLaunchTests: XCTestCase {
         XCTAssertEqual(store.pendingPrompts[tab]?.text, "/rename Field-level encryption options")
     }
 
-    /// A deleted worktree sends the tab back to the project directory, which is the user's main
-    /// checkout: teleporting there is exactly what the worktree exists to avoid.
-    func testRestoreWithDeletedWorktreeNeverTeleportsIntoTheCheckout() throws {
+    /// What the index holds for the fixture's cloud session.
+    private func storedSession() -> StoredCloudSession {
+        StoredCloudSession(
+            summary: CloudSessionSummary(
+                id: cloudID, title: title, repo: "acme/widget", branch: "claude/encryption",
+                baseRevision: nil, state: .idle, createdAt: Date(timeIntervalSince1970: 0),
+                updatedAt: Date(timeIntervalSince1970: 0), origin: nil),
+            owners: [SessionStore.builtInClaudeAccountID], lastSequence: nil, projectPath: checkout,
+            textAsOf: nil, links: [])
+    }
+
+    /// H7. The worktree was deleted before the transcript was written. Falling back to the
+    /// project directory would resume an empty session in the user's main checkout; instead the
+    /// worktree is made again from the tab's checkout and the tab teleports there.
+    func testRestoreWithDeletedWorktreeRecreatesItAndTeleportsThere() async throws {
         let tab = UUID(), local = UUID()
         let persistence = FakePersistence()
         persistence.stored = teleportSnapshot(tab: tab, local: local)
         let provider = CapturingProvider()
-        let store = makeStore(persistence: persistence, provider: provider)
+        let index = LinkRecordingIndex()
+        index.sessions = [storedSession()]
+        let reporter = SpyReporter()
+        let store = makeStore(persistence: persistence, provider: provider, index: index, reporter: reporter)
         store.transcriptFileExists = { _ in false }
+        let log = PrepareLog()
+        let rebuilt = worktree + "-2"
+        store.prepareTeleportWorktree = { checkout, plan, preferred in
+            log.record(checkout, plan, preferred)
+            return rebuilt
+        }
         let worktree = worktree
 
         XCTAssertTrue(store.restore(directoryExists: { $0 != worktree }))
+        XCTAssertTrue(provider.configs.isEmpty, "no terminal at all until the worktree is back")
+        await store.settleTeardownsForTesting()
 
-        let input = try XCTUnwrap(provider.configs.last?.initialInput)
-        XCTAssertFalse(input.contains("--teleport"), input)
+        XCTAssertEqual(log.calls.count, 1)
+        let call = try XCTUnwrap(log.calls.first)
+        XCTAssertEqual(call.checkout, checkout, "made from the tab's own checkout")
+        XCTAssertEqual(call.preferred, worktree, "at the lost path when it is free")
+        XCTAssertEqual(call.plan.repo, "acme/widget")
+        XCTAssertEqual(call.plan.branch, "claude/encryption")
+        XCTAssertEqual(call.plan.cloudID, cloudID)
+
+        XCTAssertEqual(provider.configs.count, 1)
+        let config = try XCTUnwrap(provider.configs.first)
+        XCTAssertEqual(config.workingDirectory, rebuilt)
+        let input = try XCTUnwrap(config.initialInput)
+        XCTAssertTrue(input.hasPrefix(teleportPrefix(local)), input)
+        XCTAssertEqual(store.pendingPrompts[tab]?.text, "/rename Field-level encryption options")
+
+        let session = try XCTUnwrap(store.repos.flatMap(\.sessions).first { $0.id == tab })
+        XCTAssertEqual(session.transcriptDirectory, rebuilt)
+        XCTAssertEqual(session.workingDirectory, checkout)
+        XCTAssertEqual(persistence.stored?.sessions.first?.transcriptDirectory, rebuilt)
+        let link = try XCTUnwrap(index.links.last)
+        XCTAssertEqual(link.worktreePath, rebuilt)
+        XCTAssertEqual(link.localConversationID, local)
+        XCTAssertEqual(link.checkoutPath, checkout)
+        XCTAssertTrue(reporter.errors.isEmpty)
+    }
+
+    /// H7. git cannot make the worktree: the tab stays, inert, and says why. Nothing is typed
+    /// anywhere, and the lost path is kept so the next launch tries again.
+    func testRestoreWhoseWorktreeCannotBeRecreatedTypesNothing() async throws {
+        let tab = UUID(), local = UUID()
+        let persistence = FakePersistence()
+        persistence.stored = teleportSnapshot(tab: tab, local: local)
+        let provider = CapturingProvider()
+        let index = LinkRecordingIndex()
+        index.sessions = [storedSession()]
+        let reporter = SpyReporter()
+        let store = makeStore(persistence: persistence, provider: provider, index: index, reporter: reporter)
+        store.transcriptFileExists = { _ in false }
+        store.prepareTeleportWorktree = { _, _, _ in throw TeleportWorktreeError.gitFailed("git fetch gh exited 128: no network") }
+        let worktree = worktree
+
+        XCTAssertTrue(store.restore(directoryExists: { $0 != worktree }))
+        await store.settleTeardownsForTesting()
+
+        XCTAssertTrue(provider.configs.isEmpty, "no shell, so nothing typed into one")
         XCTAssertNil(store.pendingPrompts[tab])
+        XCTAssertTrue(index.links.isEmpty)
+        XCTAssertEqual(reporter.errors.count, 1)
+        guard case .agentFailed(_, let why)? = reporter.errors.first else {
+            return XCTFail("expected agentFailed, got \(reporter.errors)")
+        }
+        XCTAssertTrue(why.contains("no network"), why)
+        XCTAssertEqual(store.repos.flatMap(\.sessions).first { $0.id == tab }?.transcriptDirectory, worktree)
+        XCTAssertEqual(persistence.stored?.sessions.first?.transcriptDirectory, worktree)
+    }
+
+    /// H7. A session the index no longer holds has no repo to make a worktree of.
+    func testRestoreOfAnUnknownCloudSessionReportsInsteadOfPreparing() async {
+        let tab = UUID(), local = UUID()
+        let persistence = FakePersistence()
+        persistence.stored = teleportSnapshot(tab: tab, local: local)
+        let provider = CapturingProvider()
+        let reporter = SpyReporter()
+        let store = makeStore(persistence: persistence, provider: provider, reporter: reporter)
+        store.transcriptFileExists = { _ in false }
+        let prepared = Flag()
+        store.prepareTeleportWorktree = { _, _, _ in prepared.value = true; return "/nowhere" }
+        let worktree = worktree
+
+        XCTAssertTrue(store.restore(directoryExists: { $0 != worktree }))
+        await store.settleTeardownsForTesting()
+
+        XCTAssertNil(prepared.value)
+        XCTAssertTrue(provider.configs.isEmpty)
+        XCTAssertEqual(reporter.errors.count, 1)
+    }
+
+    /// H7. Restart Terminal on a tab whose rebuild failed tries the rebuild again.
+    func testRestartTerminalRetriesALostWorktree() async throws {
+        let tab = UUID(), local = UUID()
+        let persistence = FakePersistence()
+        persistence.stored = teleportSnapshot(tab: tab, local: local)
+        let provider = CapturingProvider()
+        let index = LinkRecordingIndex()
+        index.sessions = [storedSession()]
+        let store = makeStore(persistence: persistence, provider: provider, index: index)
+        store.transcriptFileExists = { _ in false }
+        store.prepareTeleportWorktree = { _, _, _ in throw TeleportWorktreeError.gitFailed("offline") }
+        let worktree = worktree
+        XCTAssertTrue(store.restore(directoryExists: { $0 != worktree }))
+        await store.settleTeardownsForTesting()
+        XCTAssertTrue(provider.configs.isEmpty)
+
+        store.prepareTeleportWorktree = { _, _, _ in worktree }
+        store.teleportWorktreeExists = { $0 != worktree }
+        _ = store.respawnSurface(for: tab)
+        await store.settleTeardownsForTesting()
+
+        let config = try XCTUnwrap(provider.configs.last)
+        XCTAssertEqual(config.workingDirectory, worktree)
+        XCTAssertTrue((config.initialInput ?? "").hasPrefix(teleportPrefix(local)))
     }
 
     /// ⌘⇧T goes through `resumeExisting`, which applies the same rule.
