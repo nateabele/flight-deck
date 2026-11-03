@@ -130,6 +130,26 @@ final class ClaudeCloudCatalogTests: XCTestCase {
         XCTAssertEqual(http.headers.first?["Authorization"], "Bearer given")
     }
 
+    /// M1. A cursor is opaque: a `+` left raw reads as a space on the server, and `&`/`=` would
+    /// split the query.
+    func testCursorIsPercentEncoded() async throws {
+        let http = FakeHTTP([(Data(#"{"data":[]}"#.utf8), 200), (Data(#"{"data":[]}"#.utf8), 200)])
+        _ = try await catalog(http).sessions(for: account, page: CloudPageToken(rawValue: "a+b/c=&d"))
+        XCTAssertEqual(http.urls.first?.absoluteString,
+                       "https://api.anthropic.com/v1/code/sessions?limit=100&cursor=a%2Bb/c%3D%26d")
+        _ = try await catalog(http).messages(of: CloudSessionID(rawValue: "cse_X"), for: account, afterSequence: nil)
+        XCTAssertEqual(http.urls.last?.absoluteString, "https://api.anthropic.com/v1/code/sessions/cse_X/events?limit=500")
+    }
+
+    /// M2. An id that is not `[A-Za-z0-9_]+` is not one the API mints; it would go into a URL
+    /// path and a `claude --teleport` argument, so the row is dropped.
+    func testRowsWithMalformedIDsAreDropped() async throws {
+        let body = #"{"data":[{"id":"cse_Good_01"},{"id":"../x"},{"id":"cse a"},{"id":""},{"id":"cse;rm"}]}"#
+        let http = FakeHTTP([(Data(body.utf8), 200)])
+        let page = try await catalog(http).sessions(for: account, page: nil)
+        XCTAssertEqual(page.sessions.map(\.id.rawValue), ["cse_Good_01"])
+    }
+
     func test401MapsToUnauthorized() async {
         let http = FakeHTTP([(Data("{}".utf8), 401)])
         do {

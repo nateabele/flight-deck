@@ -55,7 +55,7 @@ struct ClaudeCloudCatalog: AgentCloudCatalog {
         var cursor: CloudPageToken?
         var pages = 0
         repeat {
-            let url = Self.url("\(Self.base)/\(session.rawValue)/events", limit: 500, cursor: cursor)
+            let url = Self.url("\(Self.base)/\(Self.pathComponent(session.rawValue))/events", limit: 500, cursor: cursor)
             let root = try await fetch(url, token: token)
             pages += 1
             for event in root["data"] as? [[String: Any]] ?? [] {
@@ -76,11 +76,28 @@ struct ClaudeCloudCatalog: AgentCloudCatalog {
 
     // MARK: - Request
 
+    /// A query value's allowed characters: `urlQueryAllowed` less the ones that mean something
+    /// inside a query. `URLQueryItem` leaves `+` raw, which a server reads as a space.
+    private static let queryValueAllowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "+&="))
+
     private static func url(_ base: String, limit: Int, cursor: CloudPageToken?) -> URL {
         var components = URLComponents(string: base)!
-        components.queryItems = [URLQueryItem(name: "limit", value: String(limit))]
-            + (cursor.map { [URLQueryItem(name: "cursor", value: $0.rawValue)] } ?? [])
+        components.percentEncodedQueryItems = [URLQueryItem(name: "limit", value: String(limit))]
+            + (cursor.map {
+                [URLQueryItem(name: "cursor", value: $0.rawValue.addingPercentEncoding(withAllowedCharacters: queryValueAllowed))]
+            } ?? [])
         return components.url!
+    }
+
+    private static func pathComponent(_ text: String) -> String {
+        text.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/")))
+            ?? text
+    }
+
+    /// What a session id the API mints looks like (`cse_…`). Anything else is dropped at
+    /// decode: the id goes into a URL path and onto a `claude --teleport` command line.
+    static func isWellFormedID(_ id: String) -> Bool {
+        !id.isEmpty && id.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_") }
     }
 
     private func fetch(_ url: URL, token: CloudAccessToken) async throws -> [String: Any] {
@@ -106,7 +123,7 @@ struct ClaudeCloudCatalog: AgentCloudCatalog {
     // MARK: - Decoding
 
     private static func summary(from row: [String: Any]) -> CloudSessionSummary? {
-        guard let id = row["id"] as? String else { return nil }
+        guard let id = row["id"] as? String, isWellFormedID(id) else { return nil }
         let config = row["config"] as? [String: Any] ?? [:]
         let sources = config["sources"] as? [[String: Any]] ?? []
         let gitInfos = (config["outcomes"] as? [[String: Any]] ?? []).compactMap { $0["git_info"] as? [String: Any] }
