@@ -52,6 +52,10 @@ enum CloudAccountState: Equatable, Sendable {
     case ok(Date)
     /// No token in the keychain for this account.
     case needsSignIn
+    /// The built-in `~/.claude` home has no login while other Claude accounts exist: plenty of
+    /// people never sign in there. Quiet — not in the footer, never an owner to teleport as —
+    /// and counted as a complete listing of nothing.
+    case notSignedIn
     /// A token exists but is expired or refused; the CLI refreshes it on its next run.
     case tokenStale
     /// The keychain would not hand the token over.
@@ -59,9 +63,8 @@ enum CloudAccountState: Equatable, Sendable {
     case failed(String)
 }
 
-/// What the ⌘K footer says about the cloud. nil (from `CloudSessionSync.status`) hides it.
-enum CloudSyncStatus: Equatable, Sendable {
-    case synced(Date)
+/// One account the ⌘K footer has to name.
+enum CloudAccountProblem: Equatable, Sendable {
     /// No token at all: the user has to log in.
     case needsSignIn(displayName: String)
     /// A token that is expired or refused: running claude as that account refreshes it.
@@ -69,25 +72,35 @@ enum CloudSyncStatus: Equatable, Sendable {
     /// The keychain refused to read the account's token.
     case keychainDenied(displayName: String)
 
+    var text: String {
+        switch self {
+        case .needsSignIn(let name): "\(name) needs sign-in"
+        case .loginExpired(let name): "\(name) login expired — open a \(name) tab to refresh"
+        case .keychainDenied(let name): "\(name) — keychain access denied"
+        }
+    }
+}
+
+/// What the ⌘K footer says about the cloud: when the accounts that are fine last synced, and
+/// each account that needs attention. nil (from `CloudSessionSync.status`) hides it.
+struct CloudSyncStatus: Equatable, Sendable {
+    /// When a sync last completed with at least one account listed in full.
+    var synced: Date?
+    /// The accounts in an error state, in account order.
+    var problems: [CloudAccountProblem] = []
+
     private static let relative: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.dateTimeStyle = .named
         return formatter
     }()
 
-    /// "Cloud: synced 3 minutes ago", "Cloud: work@example.com needs sign-in", or
-    /// "Cloud: work@example.com login expired — open a work@example.com tab to refresh".
+    /// "Cloud: synced 3 minutes ago", "Cloud: work@example.com needs sign-in", or both at once:
+    /// "Cloud: synced 3 minutes ago · work@example.com login expired — open a work@example.com
+    /// tab to refresh". One account's trouble never hides that the others are syncing.
     func footerText(relativeTo now: Date = Date()) -> String {
-        switch self {
-        case .synced(let date):
-            "Cloud: synced \(Self.relative.localizedString(for: date, relativeTo: now))"
-        case .needsSignIn(let name):
-            "Cloud: \(name) needs sign-in"
-        case .loginExpired(let name):
-            "Cloud: \(name) login expired — open a \(name) tab to refresh"
-        case .keychainDenied(let name):
-            "Cloud: \(name) — keychain access denied"
-        }
+        let synced = synced.map { "synced \(Self.relative.localizedString(for: $0, relativeTo: now))" }
+        return "Cloud: " + ([synced].compactMap { $0 } + problems.map(\.text)).joined(separator: " · ")
     }
 }
 
@@ -143,19 +156,19 @@ actor CloudSessionSync {
         self.onOwners = onOwners
     }
 
-    /// The footer line: the first account whose login needs attention, else the last good
-    /// sync, else nil (no Claude accounts, or nothing synced yet).
+    /// The footer: the last good sync, beside every account whose login needs attention; nil
+    /// when there is neither (no Claude accounts, or nothing synced yet).
     var status: CloudSyncStatus? {
-        guard !lastAccounts.isEmpty else { return nil }
-        for account in lastAccounts {
+        let problems = lastAccounts.compactMap { account -> CloudAccountProblem? in
             switch states[account.id] {
-            case .needsSignIn?: return .needsSignIn(displayName: account.displayName)
-            case .tokenStale?: return .loginExpired(displayName: account.displayName)
-            case .keychainDenied?: return .keychainDenied(displayName: account.displayName)
-            default: continue
+            case .needsSignIn?: .needsSignIn(displayName: account.displayName)
+            case .tokenStale?: .loginExpired(displayName: account.displayName)
+            case .keychainDenied?: .keychainDenied(displayName: account.displayName)
+            default: nil
             }
         }
-        return lastSync.map(CloudSyncStatus.synced)
+        guard !lastAccounts.isEmpty, lastSync != nil || !problems.isEmpty else { return nil }
+        return CloudSyncStatus(synced: lastSync, problems: problems)
     }
 
     /// The accounts whose last listing completed: the owners a teleport can run as.
@@ -224,15 +237,17 @@ actor CloudSessionSync {
         var listed: [String: [CloudSessionSummary]] = [:]
         // Each account's token, read once for the whole pass: a read runs `/usr/bin/security`.
         var tokens: [String: CloudAccessToken] = [:]
-        var anyComplete = false
         var allComplete = true
         for account in accounts {
             if Task.isCancelled { return }
-            let (sessions, token, complete) = await list(account)
+            let (sessions, token, complete) = await list(account, among: accounts)
             listed[account.id] = sessions
             tokens[account.id] = token
-            if complete { anyComplete = true } else { allComplete = false }
+            if !complete { allComplete = false }
         }
+        // A quiet built-in home is complete but synced nothing: it does not make the footer
+        // say "synced".
+        let anyComplete = accounts.contains { if case .ok? = states[$0.id] { true } else { false } }
         // Every account listed in full, so an owner that is none of them — removed, or
         // re-keyed between its uuid and `builtin:claude` — owns nothing any more. Not with no
         // accounts at all: that is as likely preferences not loaded yet as every login gone.
@@ -284,7 +299,7 @@ actor CloudSessionSync {
     /// with (nil when none could be read), and whether that was all of it. Ownership is only
     /// reconciled (and orphans deleted) when every page succeeded.
     private func list(
-        _ account: CloudSyncAccount
+        _ account: CloudSyncAccount, among accounts: [CloudSyncAccount]
     ) async -> (sessions: [CloudSessionSummary], token: CloudAccessToken?, complete: Bool) {
         var sessions: [CloudSessionSummary] = []
         var token: CloudAccessToken?
@@ -304,6 +319,15 @@ actor CloudSessionSync {
             try index.finishCloudListing(account: account.id, listed: Set(sessions.map(\.id)))
             states[account.id] = .ok(now())
             return (sessions, token, true)
+        } catch CloudCatalogError.tokenMissing where account.id == CloudSyncAccount.builtInID && accounts.count > 1 {
+            // Logged out of `~/.claude` while signed in elsewhere: nothing to list, nothing to nag.
+            states[account.id] = .notSignedIn
+            do {
+                try index.finishCloudListing(account: account.id, listed: [])
+                return (sessions, nil, true)
+            } catch {
+                return (sessions, nil, false)
+            }
         } catch {
             states[account.id] = Self.state(for: error)
             Self.logger.notice("cloud listing for \(account.displayName, privacy: .private) stopped: \(String(describing: error), privacy: .public)")

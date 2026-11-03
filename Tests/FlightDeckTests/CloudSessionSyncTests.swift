@@ -263,7 +263,9 @@ final class CloudSessionSyncTests: XCTestCase {
         XCTAssertEqual(states[other.id.uuidString], .tokenStale)
         XCTAssertEqual(states[third.id.uuidString], .failed(String(describing: CloudCatalogError.http(500))))
         let status = await sync.status
-        XCTAssertEqual(status, .needsSignIn(displayName: "work@example.com"))
+        XCTAssertEqual(status, CloudSyncStatus(synced: nil, problems: [
+            .needsSignIn(displayName: "work@example.com"), .loginExpired(displayName: "home@example.com"),
+        ]), "every account in an error state is named; a plain failure is not")
     }
 
     /// A session whose `updatedAt` has not moved is not asked for its messages again, even
@@ -288,7 +290,7 @@ final class CloudSessionSyncTests: XCTestCase {
         XCTAssertEqual(calls.last?.1, 2)
         XCTAssertEqual(try index.cloudSessions().first { $0.summary.id.rawValue == "cse_a" }?.lastSequence, 3)
         let status = await sync.status
-        XCTAssertEqual(status, .synced(t0.addingTimeInterval(1_000)))
+        XCTAssertEqual(status, CloudSyncStatus(synced: t0.addingTimeInterval(1_000)))
     }
 
     func testAtMostTwoEventFetchesInFlight() async throws {
@@ -454,17 +456,17 @@ final class CloudSessionSyncTests: XCTestCase {
     /// H5. An expired login and a missing one say different things.
     func testFooterDistinguishesStaleLoginFromMissingOne() async {
         XCTAssertEqual(
-            CloudSyncStatus.needsSignIn(displayName: "work@example.com").footerText(),
+            CloudSyncStatus(problems: [.needsSignIn(displayName: "work@example.com")]).footerText(),
             "Cloud: work@example.com needs sign-in")
         XCTAssertEqual(
-            CloudSyncStatus.loginExpired(displayName: "work@example.com").footerText(),
+            CloudSyncStatus(problems: [.loginExpired(displayName: "work@example.com")]).footerText(),
             "Cloud: work@example.com login expired — open a work@example.com tab to refresh")
 
         catalog.setPages([.failure(.tokenExpired)], for: work)
         let sync = makeSync()
         await sync.syncOnce()
         let status = await sync.status
-        XCTAssertEqual(status, .loginExpired(displayName: "work@example.com"))
+        XCTAssertEqual(status, CloudSyncStatus(problems: [.loginExpired(displayName: "work@example.com")]))
     }
 
     /// M9. After each pass the accounts whose listing completed are reported, so a teleport
@@ -513,7 +515,7 @@ final class CloudSessionSyncTests: XCTestCase {
     /// listing is never asked for without a token.
     func testKeychainRefusalIsShownInTheFooter() async {
         XCTAssertEqual(
-            CloudSyncStatus.keychainDenied(displayName: "work@example.com").footerText(),
+            CloudSyncStatus(problems: [.keychainDenied(displayName: "work@example.com")]).footerText(),
             "Cloud: work@example.com — keychain access denied")
 
         catalog.setTokenError(.keychainDenied, for: work)
@@ -522,8 +524,86 @@ final class CloudSessionSyncTests: XCTestCase {
         let states = await sync.states
         XCTAssertEqual(states[work.id.uuidString], .keychainDenied)
         let status = await sync.status
-        XCTAssertEqual(status, .keychainDenied(displayName: "work@example.com"))
+        XCTAssertEqual(status, CloudSyncStatus(problems: [.keychainDenied(displayName: "work@example.com")]))
         XCTAssertEqual(catalog.sessionCalls, 0)
+    }
+
+    // MARK: - R2: the built-in home without a login, and a footer that names only the trouble
+
+    private let builtIn = AgentAccount(
+        agent: .claude, displayName: "Default",
+        home: URL(fileURLWithPath: "/tmp/fd-cloud-sync-tests/builtin", isDirectory: true))
+
+    /// `work` under its uuid, the built-in home under `builtin:claude`, as `CloudSyncAccount.claude`
+    /// keys them.
+    private func makeSync(withBuiltIn others: [AgentAccount]) -> CloudSessionSync {
+        let accounts = others.map { CloudSyncAccount(id: $0.id.uuidString, displayName: $0.displayName, account: $0) }
+            + [CloudSyncAccount(id: CloudSyncAccount.builtInID, displayName: "Default", account: builtIn)]
+        let registry = CheckoutRegistry(
+            known: KnownProjects(directory: directory), git: FakeRemotes(remotes: [:]), transcriptCWDs: { [] })
+        let now = t0.addingTimeInterval(1_000)
+        return CloudSessionSync(
+            catalog: catalog, index: index, registry: registry, accounts: { accounts }, sidebar: { [] }, now: { now })
+    }
+
+    /// Logged out of `~/.claude` while `work` is signed in: quiet. Not in the footer, not an
+    /// owner, and a complete listing of nothing — so a departed owner is still retired.
+    func testABuiltInHomeWithoutALoginBesideAnotherAccountIsQuiet() async throws {
+        try index.upsertCloudSessions([summary("cse_departed")], account: "gone", listedAt: t0)
+        catalog.setPages([.success([summary("cse_a")])], for: work)
+        catalog.setTokenError(.tokenMissing, for: builtIn)
+        let sync = makeSync(withBuiltIn: [work])
+
+        await sync.syncOnce()
+
+        let states = await sync.states
+        XCTAssertEqual(states[CloudSyncAccount.builtInID], .notSignedIn)
+        let status = await sync.status
+        XCTAssertEqual(status, CloudSyncStatus(synced: t0.addingTimeInterval(1_000)), "no sign-in nag")
+        let owners = await sync.listedOwners
+        XCTAssertEqual(owners, [work.id.uuidString])
+        XCTAssertEqual(try index.cloudSessions().map(\.summary.id.rawValue), ["cse_a"],
+                       "complete: the departed owner's session is retired")
+    }
+
+    /// The built-in home is the only Claude account: no login there is worth saying.
+    func testABuiltInHomeWithoutALoginThatIsTheOnlyAccountNeedsSignIn() async {
+        catalog.setTokenError(.tokenMissing, for: builtIn)
+        let sync = makeSync(withBuiltIn: [])
+
+        await sync.syncOnce()
+
+        let states = await sync.states
+        XCTAssertEqual(states[CloudSyncAccount.builtInID], .needsSignIn)
+        let status = await sync.status
+        XCTAssertEqual(status, CloudSyncStatus(problems: [.needsSignIn(displayName: "Default")]))
+    }
+
+    /// Only a MISSING login is quiet. A stale or unreadable one on the built-in home is a login
+    /// the user has, and still shows — beside `work`'s sync, not instead of it.
+    func testABuiltInHomesStaleOrRefusedLoginStillShows() async {
+        for (error, problem) in [
+            (CloudCatalogError.tokenExpired, CloudAccountProblem.loginExpired(displayName: "Default")),
+            (.unauthorized, .loginExpired(displayName: "Default")),
+            (.keychainDenied, .keychainDenied(displayName: "Default")),
+        ] {
+            catalog = FakeCloudCatalog()
+            catalog.setPages([.success([summary("cse_a")])], for: work)
+            if error == .unauthorized {
+                catalog.setPages([.failure(.unauthorized)], for: builtIn)
+            } else {
+                catalog.setTokenError(error, for: builtIn)
+            }
+            let sync = makeSync(withBuiltIn: [work])
+
+            await sync.syncOnce()
+
+            let status = await sync.status
+            XCTAssertEqual(status, CloudSyncStatus(synced: t0.addingTimeInterval(1_000), problems: [problem]), "\(error)")
+            XCTAssertEqual(
+                status?.footerText(relativeTo: t0.addingTimeInterval(1_000)),
+                "Cloud: synced now · \(problem.text)", "\(error)")
+        }
     }
 
     /// Written off the main thread by the probe below.
