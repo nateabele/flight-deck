@@ -1291,6 +1291,19 @@ extension FleetServiceTests {
         XCTAssertTrue(store.repos.isEmpty, "nothing opens until a folder is chosen")
     }
 
+    /// M5, the Mac's half: a `--project` naming a worktree or subfolder of the checkout teleports
+    /// from the main checkout.
+    func testOpenCloudWithASubfolderProjectTeleportsFromTheMainCheckout() async throws {
+        var mapped: [String] = []
+        let (reply, store) = try await openCloud([stored()], projectPath: "/w/app/src", allowPicker: false) { _ in
+            self.service?.mainCheckout = { mapped.append($0); return "/w/app" }
+        }
+
+        guard case .session(_, let id) = reply else { return XCTFail("expected a tab, got \(reply)") }
+        XCTAssertEqual(mapped, ["/w/app/src"])
+        XCTAssertEqual(store.repos.flatMap(\.sessions).first { $0.id == id }?.workingDirectory, "/w/app")
+    }
+
     func testAllowPickerFalseRepliesNeedsCheckout() async throws {
         var asked = 0
         let (reply, store) = try await openCloud([stored()], allowPicker: false) { _ in
@@ -1298,6 +1311,8 @@ extension FleetServiceTests {
         }
 
         XCTAssertEqual(code(reply), "needs_checkout")
+        guard case .err(_, _, let message) = reply else { return XCTFail("\(reply)") }
+        XCTAssertEqual(message, "acme/app", "M7: the repo, so the CLI can name it")
         XCTAssertEqual(asked, 0, "a CLI cannot see the Mac's screen, so no picker opens")
         XCTAssertTrue(store.repos.isEmpty)
     }

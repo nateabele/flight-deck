@@ -671,11 +671,12 @@ final class CLIRunner {
             case .peer(_, let json): self.out(json)
             case .err(_, let code, let message):
                 // Prose for a person at a terminal; a script or `--json` gets the bare code,
-                // as for every other refusal.
-                if !self.wantsJSON, let friendly = CLIOutput.openFailure(code: code) {
+                // as for every other refusal. `needs_checkout`'s message is the repo, not prose.
+                let repo = code == "needs_checkout" ? message : nil
+                if !self.wantsJSON, let friendly = CLIOutput.openFailure(code: code, repo: repo) {
                     return self.fail(code, friendly)
                 }
-                return self.fail(code, message)
+                return self.fail(code, repo == nil ? message : nil)
             case .page(_, let page): self.out(CLIOutput.json(page))
             case .newSessionOptions(_, let options): self.out(CLIOutput.json(options))
             case .intakeDetail(_, let detail): self.out(CLIOutput.json(detail))
@@ -766,7 +767,16 @@ final class CLIRunner {
     /// so a cloud session no checkout matched is refused with `needs_checkout` instead. A local
     /// conversation never consults it.
     private func openRequest(conversation: String, projectPath: String?) -> FleetRequest {
-        .openConversation(conversationID: conversation, projectPath: projectPath ?? "", allowPicker: false)
+        .openConversation(
+            conversationID: conversation,
+            projectPath: projectPath.map { Self.absolutePath($0, cwd: context.cwd) } ?? "", allowPicker: false
+        )
+    }
+
+    /// `path` as the Mac must see it: absolute against the caller's directory (the app's is not
+    /// the caller's), standardized, no trailing slash.
+    static func absolutePath(_ path: String, cwd: String) -> String {
+        URL(fileURLWithPath: path, relativeTo: URL(fileURLWithPath: cwd, isDirectory: true)).standardizedFileURL.path
     }
 
     /// A machine-readable code, bare, on stderr — the wire's own `err` code or one of the CLI's

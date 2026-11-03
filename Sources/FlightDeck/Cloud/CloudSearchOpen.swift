@@ -190,6 +190,8 @@ enum TeleportCheckoutPicker {
         var pickFolder: @MainActor (TeleportPlan) -> String?
         var remotes: (String) async -> [String]
         var onMismatch: @MainActor (_ path: String, _ repo: String) -> MismatchChoice
+        /// The main checkout a picked folder belongs to; see `CheckoutRegistry.mainCheckout(for:git:)`.
+        var mainCheckout: (String) async -> String = { $0 }
 
         static let live = Seams(
             pickFolder: { plan in
@@ -200,7 +202,10 @@ enum TeleportCheckoutPicker {
             },
             // `git config` per remote read: off the main actor, as for the registry.
             remotes: { path in await Task.detached { ShellGitRemoteReader().remoteURLs(at: path) }.value },
-            onMismatch: { path, repo in confirmMismatch(path: path, repo: repo) }
+            onMismatch: { path, repo in confirmMismatch(path: path, repo: repo) },
+            mainCheckout: { path in
+                await Task.detached { CheckoutRegistry.mainCheckout(for: path, git: ShellGitRemoteReader()) }.value
+            }
         )
     }
 
@@ -218,7 +223,8 @@ enum TeleportCheckoutPicker {
         }
     }
 
-    /// Picks until a folder is usable or the user cancels, then teleports into it.
+    /// Picks until a folder is usable or the user cancels, then teleports from its main
+    /// checkout — unless the session got a tab while the picker was up, which is selected.
     static func run(_ plan: TeleportPlan, store: SessionStore, selecting: Bool, seams: Seams) async {
         while true {
             let picked = seams.pickFolder(plan)
@@ -226,7 +232,14 @@ enum TeleportCheckoutPicker {
             switch step(picked: picked, remotes: remotes, repo: plan.repo, onMismatch: { seams.onMismatch($0, plan.repo) }) {
             case .cancel: return
             case .pickAgain: continue
-            case .teleport(let path):
+            case .teleport(let picked):
+                // The modal ran for as long as the user took: the phone, or a second Return,
+                // may have opened this session meanwhile. Planned again, exactly as ⌘K would.
+                if let open = store.activeSessionsForSearch.first(where: { $0.cloudSessionID == plan.cloudID }) {
+                    _ = store.openConversation(.select(open.id), selecting: selecting)
+                    return
+                }
+                let path = await seams.mainCheckout(picked)
                 switch await store.teleport(plan, checkout: path, selecting: selecting) {
                 case .success: store.knownProjects?.remember(path)
                 case .failure(let failure):

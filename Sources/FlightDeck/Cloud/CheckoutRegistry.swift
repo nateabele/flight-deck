@@ -187,6 +187,16 @@ actor CheckoutRegistry {
         return teleport ? nil : path
     }
 
+    /// The main checkout a folder someone named — a picked folder, a CLI `--project` — belongs
+    /// to: itself when it is one, else the checkout git says its repository lives in, so a
+    /// linked (or teleport) worktree or a subfolder never becomes the place a teleport worktree
+    /// is added from. A folder git cannot place stands for itself. Runs git; off the main actor.
+    nonisolated static func mainCheckout(for path: String, git: GitRemoteReading) -> String {
+        if isMainCheckout(path), !isInsideTeleportWorktrees(path) { return path }
+        guard let main = git.mainCheckout(of: path), exists(main), !isInsideTeleportWorktrees(main) else { return path }
+        return main
+    }
+
     private func repos(at path: String) -> Set<String> {
         Set(git.remoteURLs(at: path).compactMap { Self.normalizedRepo(fromRemoteURL: $0) })
     }

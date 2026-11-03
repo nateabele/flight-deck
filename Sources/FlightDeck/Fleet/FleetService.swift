@@ -391,8 +391,9 @@ final class FleetService: ObservableObject {
         case accountUnavailable
         /// No checkout matched; the Mac's user has been asked to choose one. `needs_mac`.
         case needsMac
-        /// No checkout matched and the request may not ask the Mac's user. `needs_checkout`.
-        case needsCheckout
+        /// No checkout matched and the request may not ask the Mac's user. `needs_checkout`;
+        /// the message is the session's repo (`owner/name`), so the client can name it.
+        case needsCheckout(repo: String)
 
         var code: String {
             switch self {
@@ -406,8 +407,11 @@ final class FleetService: ObservableObject {
         }
 
         var message: String? {
-            if case .launchFailed(let message) = self { return message }
-            return nil
+            switch self {
+            case .launchFailed(let message): message
+            case .needsCheckout(let repo): repo
+            default: nil
+            }
         }
 
         /// A `SearchActivation` refusal, as the code a client can act on.
@@ -425,6 +429,13 @@ final class FleetService: ObservableObject {
     /// test never puts an `NSOpenPanel` on screen; production runs `TeleportCheckoutPicker` on
     /// the next main-actor turn, after the `needs_mac` reply has gone out.
     var chooseTeleportCheckout: (TeleportPlan) -> Void = { _ in }
+
+    /// The main checkout a request's `projectPath` belongs to (see
+    /// `CheckoutRegistry.mainCheckout(for:git:)`), so a worktree or subfolder is never where a
+    /// teleport worktree is added from. A seam so a test runs no git.
+    var mainCheckout: (String) async -> String = { path in
+        await Task.detached { CheckoutRegistry.mainCheckout(for: path, git: ShellGitRemoteReader()) }.value
+    }
 
     /// Resumes — or selects — conversation `conversationID` from project `projectPath`, over
     /// the same seam the desktop's ⌘K Return and the search panel's `onSelect` already use:
@@ -497,13 +508,13 @@ final class FleetService: ObservableObject {
     ) async -> Result<UUID, OpenConversationFailure> {
         guard let stored = store.storedCloudSession(cloudID) else { return .failure(.unknownConversation) }
         let activation = store.searchActivation(for: .cloud(stored))
-        let checkout = projectPath.isEmpty ? nil : projectPath
+        let checkout = projectPath.isEmpty ? nil : await mainCheckout(projectPath)
         switch await store.activate(activation, checkout: checkout, selecting: false) {
         case .opened(let id): return .success(id)
         case .notOpened: return .failure(.launchFailed())
         case .refused(let message): return .failure(OpenConversationFailure(refusal: message))
         case .needsCheckout(let plan):
-            guard allowPicker else { return .failure(.needsCheckout) }
+            guard allowPicker else { return .failure(.needsCheckout(repo: plan.repo)) }
             chooseTeleportCheckout(plan)
             return .failure(.needsMac)
         case .teleportFailed(.accountUnavailable): return .failure(.accountUnavailable)

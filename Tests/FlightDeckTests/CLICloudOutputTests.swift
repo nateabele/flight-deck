@@ -33,22 +33,45 @@ final class CLICloudOutputTests: XCTestCase {
     private var err: [String] = []
     private var code: Int32?
 
-    private func refuseOpen(_ wire: String, json: Bool, isTTY: Bool) throws -> FakeTransport {
+    private func refuseOpen(
+        _ wire: String, message: String? = nil, json: Bool, isTTY: Bool, args: [String] = ["open", "cse_X"],
+        cwd: String = "/w/a", sentPath: String = ""
+    ) throws -> FakeTransport {
         out = []; err = []; code = nil
         let t = FakeTransport()
-        let invocation = try CLIArguments.parse(["open", "cse_X"])
+        let invocation = try CLIArguments.parse(args)
         let runner = CLIRunner(invocation: invocation, transport: t,
-                               context: CLIContext(selfID: nil, cwd: "/w/a", json: json, isTTY: isTTY),
+                               context: CLIContext(selfID: nil, cwd: cwd, json: json, isTTY: isTTY),
                                out: { self.out.append($0) }, err: { self.err.append($0) },
                                finish: { self.code = $0 }, schedule: { _, _ in })
         runner.run()
         t.push(.snapshot(seq: 1, fleet: FleetSnapshot(projects: []), reason: .initial))
-        guard case .req(let cid, .openConversation("cse_X", "", false)) = t.sent.last else {
+        guard case .req(let cid, .openConversation("cse_X", sentPath, false)) = t.sent.last else {
             XCTFail("a cloud open says the Mac may not show its picker: \(t.sent)")
             return t
         }
-        t.push(.err(cid: cid, code: wire))
+        t.push(.err(cid: cid, code: wire, message: message))
         return t
+    }
+
+    /// M7. The Mac names the repo in `needs_checkout`'s message; a person is told which
+    /// checkout is missing, a script still gets the bare code.
+    func testNeedsCheckoutNamesTheRepo() throws {
+        _ = try refuseOpen("needs_checkout", message: "acme/web", json: false, isTTY: true)
+        XCTAssertEqual(err, ["flightdeck: no checkout of acme/web found; pass --project PATH"])
+        _ = try refuseOpen("needs_checkout", message: "acme/web", json: false, isTTY: false)
+        XCTAssertEqual(err, ["needs_checkout"])
+    }
+
+    /// M5. `--project` reaches the Mac absolute and standardized: the app's working directory
+    /// is not the caller's.
+    func testProjectIsResolvedAgainstTheCallersDirectory() throws {
+        _ = try refuseOpen("needs_mac", json: true, isTTY: false, args: ["open", "cse_X", "--project", "../app/"],
+                           cwd: "/w/a/sub", sentPath: "/w/a/app")
+        XCTAssertEqual(code, 1)
+        _ = try refuseOpen("needs_mac", json: true, isTTY: false, args: ["open", "cse_X", "--project", "/w/b/./c/"],
+                           sentPath: "/w/b/c")
+        XCTAssertEqual(code, 1)
     }
 
     func testOpenRefusalIsProseOnATerminal() throws {

@@ -170,6 +170,27 @@ final class CheckoutRegistryTests: XCTestCase {
         XCTAssertEqual(reader.mainCheckout(of: main).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }, resolved)
     }
 
+    /// M5. Real git: a linked worktree, a subfolder of one, and a subfolder of the main
+    /// checkout all stand for the main checkout; a folder outside any repository for itself.
+    func testMainCheckoutForAWorktreeOrSubfolder() throws {
+        let main = try makeDir("picked")
+        let git = ShellGit()
+        _ = try git.run(["init", "-q", "-b", "main"], in: main)
+        _ = try git.run(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"], in: main)
+        let linked = main + "/.claude/worktrees/teleport-abc"
+        _ = try git.run(["worktree", "add", "-q", "--detach", linked, "HEAD"], in: main)
+        let sub = try makeDir("picked/src/deep")
+        try FileManager.default.createDirectory(atPath: linked + "/lib", withIntermediateDirectories: true)
+        let plain = try makeDir("plain")
+
+        let reader = ShellGitRemoteReader()
+        func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+        for path in [main, linked, sub, linked + "/lib"] {
+            XCTAssertEqual(resolved(CheckoutRegistry.mainCheckout(for: path, git: reader)), resolved(main), path)
+        }
+        XCTAssertEqual(CheckoutRegistry.mainCheckout(for: plain, git: reader), plain)
+    }
+
     func testRecencyTieBreaksByPath() async throws {
         let b = try makeCheckout("b")
         let a = try makeCheckout("a")
