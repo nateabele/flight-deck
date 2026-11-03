@@ -131,26 +131,32 @@ public enum CLIHelp {
                 Page(
                     name: "peer", summary: "message another agent tab natively",
                     usage: [
-                        "flightdeck peer list",
+                        "flightdeck peer ask TARGET TEXT [--timeout SECONDS]",
                         "flightdeck peer send TARGET TEXT [--notify-when-idle] [--from TAB]",
+                        "flightdeck peer list",
                         "flightdeck peer receive [--after CURSOR] [--from TAB]",
                         "flightdeck peer mcp",
                     ],
                     about: """
-                    Native cross-agent messaging between Claude and Codex tabs. list shows the
-                    tabs that can be reached; send delivers TEXT as a peer message rather than
-                    typing it; receive reads this tab's inbox; mcp serves the same verbs over
-                    MCP. A send acknowledges the socket write, not that the model read it.
-                    Inside a tab the sender is authenticated automatically.
+                    Native cross-agent messaging between agent tabs. ask sends a question and
+                    blocks until the target answers, then prints the answer: one call, nothing
+                    to poll. send delivers TEXT as a peer message and returns at once; a reply
+                    wakes this tab by itself. TARGET is the tab's title, so no list is needed
+                    first. list shows the reachable tabs; receive reads this tab's relay inbox;
+                    mcp serves the verbs over MCP. A send acknowledges the socket write, not
+                    that the model read it. Inside a tab the sender is authenticated
+                    automatically.
                     """,
-                    arguments: [("TARGET", "an exact tab name, tab id, native conversation id, or uds: address"),
+                    arguments: [("TARGET", "the tab's exact title, its id, a native conversation id, or a uds: address"),
                                 ("TEXT", "the message; quote it")],
                     options: [
+                        ("--timeout SECONDS", "ask: how long to wait for the answer (default 110, at most 3600); exit 1 on no answer"),
                         ("--notify-when-idle", "send: also report back when the target goes idle"),
                         ("--after CURSOR", "receive: only messages after this inbox cursor"),
                         ("--from TAB", "the sending tab, for a human shell outside any tab"),
                     ],
-                    examples: ["flightdeck peer send \"The Plan\" \"U14 done; report in reports/u14.md\""]
+                    examples: ["flightdeck peer ask \"Standard Library\" \"Which gap-report sections does your spec cover?\"",
+                               "flightdeck peer send \"The Plan\" \"U14 done; report in reports/u14.md\""]
                 ),
                 Page(
                     name: "new", summary: "open a new session in a project",

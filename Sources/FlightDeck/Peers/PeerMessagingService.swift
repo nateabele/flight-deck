@@ -184,6 +184,11 @@ final class PeerMessagingService {
         switch event["type"] as? String {
         case "message":
             guard let frame = event["frame"] as? [String: Any], let id = frame["msg_id"] as? String else { return }
+            // The answer to a `peer ask` this tab is blocked on goes back through that call, not into the tab a second time.
+            if answer(event: event, tab: tab) {
+                Task { _ = try? await helpers[tab]?.call("host-accepted", ["message_id": id]) }
+                return
+            }
             pendingDelivery[tab, default: [:]][id] = event
             flush(tab)
         case "held":
@@ -357,7 +362,7 @@ final class PeerMessagingService {
         }
     }
     func request(_ request: WirePeerRequest, caller: ControlCaller) async throws -> String {
-        guard ["list", "send", "receive", "whoami"].contains(request.operation), request.after >= 0 else {
+        guard ["list", "send", "ask", "receive", "whoami"].contains(request.operation), request.after >= 0 else {
             throw PeerFailure.invalid("invalid peer operation or cursor")
         }
         // The tab the caller runs in, as the app resolved it. A codex command cannot know this
@@ -379,8 +384,12 @@ final class PeerMessagingService {
         }
         synchronize()
         let result: Any
-        if request.operation == "list" { result = try await listing() }
-        else {
+        // `id` is the same handle `flightdeck ls --json` prints, so a lookup written for one works on the other.
+        if request.operation == "list" {
+            result = try await listing().map { peer in
+                var peer = peer; peer["id"] = peer["tabId"] ?? peer["sessionId"]; return peer
+            }
+        } else {
             guard let sourceID, let tab = tabs.first(where: { $0.id == sourceID }) else {
                 throw PeerFailure.invalid("run inside a Flight Deck tab, or use --from TAB_UUID from a human shell")
             }
@@ -388,7 +397,9 @@ final class PeerMessagingService {
             if request.operation == "receive" { result = try await source.call("receive", ["after": request.after]) }
             else {
                 guard let target = request.target, let message = request.message,
-                      !message.isEmpty || request.notifyWhenIdle else { throw PeerFailure.invalid("provide a target and message") }
+                      !message.isEmpty || (request.operation == "send" && request.notifyWhenIdle) else {
+                    throw PeerFailure.invalid("provide a target and message")
+                }
                 let peers = try await listing()
                 let matches = peers.filter {
                     ($0["tabId"] as? String)?.lowercased() == target.lowercased()
@@ -404,12 +415,100 @@ final class PeerMessagingService {
                 guard peer["tabId"] as? String != sourceID.uuidString.lowercased(), let address = peer["address"] as? String else {
                     throw PeerFailure.invalid("cannot message this same tab")
                 }
-                var params: [String: Any] = ["to": address, "message": message, "notify_when_idle": request.notifyWhenIdle]
-                if let session = peer["sessionId"] { params["session_id"] = session }
-                result = try await source.call("send", params)
+                if request.operation == "send", let answered = answer(from: tab, to: peer, text: message) {
+                    result = ["status": "sent", "to": address, "answered": answered]
+                } else {
+                    var params: [String: Any] = ["to": address, "notify_when_idle": request.operation == "send" && request.notifyWhenIdle]
+                    if let session = peer["sessionId"] { params["session_id"] = session }
+                    if request.operation == "ask" {
+                        result = try await ask(from: tab, source: source, peer: peer, params: params, message: message,
+                                               timeout: max(1, min(request.timeout ?? 110, 3600)))
+                    } else {
+                        params["message"] = message
+                        result = try await source.call("send", params)
+                    }
+                }
             }
         }
         return String(decoding: try PeerJSON.data(result), as: UTF8.self)
+    }
+
+    // MARK: - ask: one call that sends a question and returns its answer
+
+    /// A question from `tab` that is still waiting for `peerTab` (or the raw `peerAddress`) to answer.
+    private struct PendingAsk {
+        let tab: UUID, peerTab: String?, peerAddress: String, peerName: String, startedAt: Date
+        let continuation: CheckedContinuation<[String: Any]?, Error>
+    }
+    private var asks: [UUID: PendingAsk] = [:]
+
+    /// Sends `message` and holds the caller until the peer answers or `timeout` seconds pass.
+    ///
+    /// The answer is caught on either route a peer replies by: `flightdeck peer send` naming the
+    /// asking tab (`answer(from:to:text:)`), or a native `SendMessage` to the message's `from`
+    /// address, the asking tab's relay (`event(_:tab:)`). A caught answer is returned here and is
+    /// not delivered to the tab again. After a timeout nothing is held back: a late answer reaches
+    /// the tab as an ordinary peer message.
+    private func ask(from tab: Session, source: PeerHelperProcess, peer: [String: Any], params: [String: Any],
+                     message: String, timeout: Int) async throws -> [String: Any] {
+        let id = UUID(), started = Date()
+        let peerName = peer["name"] as? String ?? peer["address"] as? String ?? "the peer"
+        var params = params
+        params["message"] = message + """
+
+
+            [Flight Deck: "\(tab.title)" is waiting for your answer. Send it as ONE message: \
+            flightdeck peer send \(tab.id.uuidString.lowercased()) '<answer>'. It is returned to the asker directly.]
+            """
+        let reply: [String: Any]? = try await withCheckedThrowingContinuation { continuation in
+            asks[id] = PendingAsk(tab: tab.id, peerTab: peer["tabId"] as? String, peerAddress: peer["address"] as? String ?? "",
+                                  peerName: peerName, startedAt: started, continuation: continuation)
+            Task { @MainActor [weak self] in
+                do { _ = try await source.call("send", params) }
+                catch { self?.finishAsk(id, .failure(error)); return }
+                try? await Task.sleep(for: .seconds(timeout))
+                self?.finishAsk(id, .success(nil))
+            }
+        }
+        guard let reply else {
+            return ["status": "no_reply", "to": peerName, "waited": timeout,
+                    "note": "No answer yet. It will reach this tab as an ordinary peer message; do not poll for it."]
+        }
+        return reply.merging(["status": "replied", "seconds": Int(Date().timeIntervalSince(started).rounded())]) { $1 }
+    }
+
+    private func finishAsk(_ id: UUID, _ result: Result<[String: Any]?, Error>) {
+        asks.removeValue(forKey: id)?.continuation.resume(with: result)
+    }
+
+    /// A `flightdeck peer send` from `tab` to `peer` that answers a question `peer` is waiting on.
+    /// Returns what the send reports in place of a delivery, or nil if no question matches.
+    private func answer(from tab: Session, to peer: [String: Any], text: String) -> String? {
+        guard let asker = (peer["tabId"] as? String).flatMap(UUID.init(uuidString:)),
+              let match = asks.filter({ $0.value.tab == asker && $0.value.peerTab == tab.id.uuidString.lowercased() })
+                .min(by: { $0.value.startedAt < $1.value.startedAt }) else { return nil }
+        finishAsk(match.key, .success(["from": tab.title, "reply": text]))
+        return "returned to \(peer["name"] as? String ?? "the asker")'s waiting flightdeck peer ask"
+    }
+
+    /// The question a message that reached `tab`'s relay answers, if `tab` is waiting on its sender.
+    private func answer(event: [String: Any], tab: UUID) -> Bool {
+        guard let from = event["from"] as? String,
+              let content = ((event["frame"] as? [String: Any])?["message"] as? [String: Any])?["content"] as? String,
+              let match = asks.filter({ entry in
+                  entry.value.tab == tab && (entry.value.peerAddress == from
+                      || entry.value.peerTab.flatMap(UUID.init(uuidString:)).flatMap { helpers[$0]?.address } == from)
+              }).min(by: { $0.value.startedAt < $1.value.startedAt }) else { return false }
+        finishAsk(match.key, .success(["from": match.value.peerName, "reply": Self.body(of: content)]))
+        return true
+    }
+
+    /// The text inside a `<cross-session-message …>` envelope.
+    nonisolated static func body(of content: String) -> String {
+        guard content.hasPrefix("<cross-session-message"), let open = content.range(of: ">\n"),
+              let close = content.range(of: "\n</cross-session-message>", options: .backwards),
+              open.upperBound <= close.lowerBound else { return content }
+        return String(content[open.upperBound..<close.lowerBound])
     }
     private func listing() async throws -> [[String: Any]] {
         // Registry reads include UTC PID fingerprints and potentially many ps calls. Never

@@ -9,7 +9,10 @@ enum PeerToolEntry {
             guard let request = try PeerCLI.parse(arguments) else { print(PeerCLI.help); exit(0) }
             invoke(request, environment: environment) { result in
                 switch result {
-                case .success(let json): print(json); exit(0)
+                case .success(let json):
+                    print(json)
+                    // An ask that got no answer is a failure the caller should see without parsing JSON.
+                    exit(request.operation == "ask" && json.contains("\"status\":\"no_reply\"") ? 1 : 0)
                 case .failure(let error):
                     FileHandle.standardError.write(Data("flightdeck: \(error)\n".utf8)); exit(1)
                 }
@@ -59,7 +62,8 @@ enum PeerToolEntry {
             }
         }
         client.onDisconnect = { error in finish(.failure(error ?? CLIUsageError("cannot reach Flight Deck at \(path)"))) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { finish(.failure(CLIUsageError("peer request timed out"))) }
+        // An ask is held open by the app for its own timeout; the transport waits that long plus the usual margin.
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(15 + (request.timeout ?? 0))) { finish(.failure(CLIUsageError("peer request timed out"))) }
         client.connect(toLocal: path, lastSeq: 0)
     }
 

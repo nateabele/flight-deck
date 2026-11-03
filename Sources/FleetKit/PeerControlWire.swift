@@ -9,9 +9,11 @@ public struct WirePeerRequest: Codable, Equatable, Sendable {
     public var notifyWhenIdle: Bool
     public var after: Int
     public var source: UUID?
+    /// `ask` only: seconds to hold the call open for the answer. Absent from older clients.
+    public var timeout: Int?
     public init(operation: String, target: String? = nil, message: String? = nil,
-                notifyWhenIdle: Bool = false, after: Int = 0, source: UUID? = nil) {
+                notifyWhenIdle: Bool = false, after: Int = 0, source: UUID? = nil, timeout: Int? = nil) {
         self.operation = operation; self.target = target; self.message = message
-        self.notifyWhenIdle = notifyWhenIdle; self.after = after; self.source = source
+        self.notifyWhenIdle = notifyWhenIdle; self.after = after; self.source = source; self.timeout = timeout
     }
 }

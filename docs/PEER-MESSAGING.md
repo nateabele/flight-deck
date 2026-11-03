@@ -11,13 +11,31 @@ uses Flight Deck's CLI/MCP instead of native SendMessage.
 Inside an agent tab:
 
 ```sh
+flightdeck peer ask "Standard Library" 'Which gap-report sections does your spec cover?'
+flightdeck peer send "The Plan" 'U14 done; report in reports/u14.md.'
 flightdeck peer list
-flightdeck peer send TAB_UUID 'Review this change and reply with findings.' --notify-when-idle
 flightdeck peer receive --after 0
 ```
 
-Exact names and native conversation UUIDs also work. Prefer the tab UUID when names
-collide. A native `uds:` reply address works as a target. The sender comes from the
+A target is the tab's exact title; tab ids, native conversation UUIDs and `uds:` addresses
+also work. Prefer the tab id only when titles collide. `peer list` prints `id` (the tab id,
+the same handle `flightdeck ls --json` prints) beside `tabId` and `sessionId`.
+
+`ask` is the one-call question. The app sends the question with a note naming the asker's
+tab id, holds the CLI's request open (110 s by default, `--timeout` up to 3600), and
+returns `{"status":"replied","from":…,"reply":…}` when the answer comes. It catches the
+answer on both routes a peer replies by: a `flightdeck peer send` that names the asking tab
+is returned to the waiting call instead of being delivered, and a native `SendMessage` to
+the asker's relay address is taken off the relay before it would be forwarded into the tab.
+A caught answer is not delivered a second time. On timeout the call prints
+`{"status":"no_reply"}` and exits 1, and nothing is held back: a late answer reaches the tab
+as an ordinary peer message. If the CLI process is killed before its own timeout (a Bash
+tool limit shorter than `--timeout`), an answer caught in that window is returned to a
+closed socket; the relay journal still holds an answer that came by the native route.
+
+A reply to a plain `send` wakes the sending tab by itself (Claude's native inbox, or the
+relay's forwarding). `receive` reads only the Flight Deck relay's journal, which a Claude
+tab's native inbox never passes through, so polling it for a reply does not work. A native `uds:` reply address works as a target. The sender comes from the
 tab's existing authenticated control token, not text supplied by the model.
 From a human shell, use `--from TAB_UUID` to select a sending tab.
 
