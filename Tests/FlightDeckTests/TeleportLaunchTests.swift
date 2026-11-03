@@ -343,6 +343,79 @@ final class TeleportLaunchTests: XCTestCase {
         XCTAssertEqual(store.pendingPrompts[id]?.text, "/rename Field-level encryption options")
     }
 
+    // MARK: - Fix round 1
+
+    private struct Display: DisplayInspecting { var isDrawable: Bool }
+
+    /// I1. A tab restored while the display could not draw comes up inert; Restart Terminal
+    /// rebuilds it through `makeAttachSurface`, which must teleport again rather than type
+    /// `claude --session-id` and start an empty conversation under the pinned id.
+    func testRespawnOfAnUnmaterialisedTabTeleportsAgain() throws {
+        let tab = UUID(), local = UUID()
+        let persistence = FakePersistence()
+        persistence.stored = teleportSnapshot(tab: tab, local: local)
+        let provider = CapturingProvider()
+        let store = makeStore(persistence: persistence, provider: provider)
+        store.display = Display(isDrawable: false)
+        XCTAssertFalse(store.ensureTerminalCreatable(.never))
+        // Restored as materialised, so restore queues nothing: the rename below is respawn's.
+        store.transcriptFileExists = { _ in true }
+        XCTAssertTrue(store.restore(directoryExists: { _ in true }))
+        XCTAssertNil(store.pendingPrompts[tab])
+        store.transcriptFileExists = { _ in false }
+        store.display = Display(isDrawable: true)
+        provider.configs.removeAll()
+
+        _ = store.respawnSurface(for: tab)
+
+        let input = try XCTUnwrap(provider.configs.last?.initialInput)
+        XCTAssertTrue(input.hasPrefix(teleportPrefix(local)), input)
+        XCTAssertEqual(store.pendingPrompts[tab]?.text, "/rename Field-level encryption options")
+    }
+
+    /// M1. The worktree is gone, so the tab resumes in the main checkout; "Keep going" there would
+    /// be a model turn in the checkout the worktree exists to protect.
+    func testKeepGoingIsNeverQueuedForAnUnmaterialisedTabWhoseWorktreeIsGone() {
+        let tab = UUID(), local = UUID()
+        let persistence = FakePersistence()
+        persistence.stored = teleportSnapshot(tab: tab, local: local)
+        let preferences = PreferencesStore(persistence: PreferencesStoreTests.MemoryPersistence())
+        preferences.autoResumesRunningSessions = true
+        let store = makeStore(preferences: preferences, persistence: persistence)
+        store.transcriptFileExists = { _ in false }
+        let worktree = worktree
+
+        XCTAssertTrue(store.restore(directoryExists: { $0 != worktree }))
+
+        XCTAssertNil(store.pendingPrompts[tab])
+    }
+
+    /// M2. The teleport reports busy while it loads; that must not cancel the rename that
+    /// materialises it.
+    func testBusyTransitionKeepsTheTeleportRename() async throws {
+        let store = makeStore()
+        let id = try await store.openTeleport(plan(), checkout: checkout, selecting: true).get()
+
+        store.cancelSupersededPromptsForTesting([
+            StatusTransition(id: id, old: nil, new: SessionStatus(activity: .busy)),
+            StatusTransition(id: id, old: nil, new: SessionStatus(activity: .waiting)),
+        ])
+
+        XCTAssertEqual(store.pendingPrompts[id]?.text, "/rename Field-level encryption options")
+    }
+
+    /// M3. A rename before materialisation is the user's name, and their `/rename` materialises
+    /// the transcript just as well; the original title must not be typed over it afterwards.
+    func testUserRenameReplacesTheTeleportRename() async throws {
+        let store = makeStore()
+        let id = try await store.openTeleport(plan(), checkout: checkout, selecting: true).get()
+
+        XCTAssertTrue(store.rename(id, to: "Mine"))
+
+        XCTAssertNil(store.pendingPrompts[id], "the stale /rename is gone")
+        XCTAssertEqual(store.pendingRenamesForTesting[id], "Mine")
+    }
+
     // MARK: - Snapshot
 
     func testSnapshotDecodesWithoutCloudField() throws {

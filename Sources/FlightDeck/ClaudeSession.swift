@@ -121,10 +121,11 @@ enum ClaudeSession {
     /// The user's flags as separate, unquoted words — what `AgentCloudCatalog.teleportCommand`
     /// takes, since it quotes each word itself. The same words `launchCommand` and
     /// `resumeCommand` append, read back through the shell tokenizer rather than rebuilt here,
-    /// so a teleport tab runs with exactly the flags a resumed one does.
-    static func launchArguments(_ flags: FlagSet) -> [String] {
+    /// so a teleport tab runs with exactly the flags a resumed one does. nil when the serialized
+    /// line does not tokenize, which the caller reports — this type does no I/O.
+    static func launchArguments(_ flags: FlagSet) -> [String]? {
         let line = ClaudeFlagSerializer.serialize(launchable(flags))
-        return ((try? ClaudeFlagQuoting.tokenize(line)) ?? []).map(\.text)
+        return (try? ClaudeFlagQuoting.tokenize(line))?.map(\.text)
     }
 
     /// The command the shell runs at session start, binding `claude` to our UUID and title.

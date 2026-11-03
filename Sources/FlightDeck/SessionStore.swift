@@ -3020,10 +3020,15 @@ final class SessionStore: ObservableObject {
         let adapter = adapter(for: instance(for: session))
         let options = options(for: session.agent, project: session.workingDirectory)
         let shell = preferences?.resolvedShell() ?? ShellResolver.resolve()
-        let typedText = override ?? adapter.launchCommand(adapter.binding(for: session), session, options)
+        let live = daemonControl.isLive(session.id)
+        // A teleport tab with no transcript yet must teleport again: the launch command would
+        // start an empty conversation under its pinned id, and the queued `/rename` would then
+        // materialise that instead of the cloud session. See `teleportRelaunchCommand`.
+        let teleport = override == nil && !live ? teleportRelaunchCommand(for: session) : nil
+        let typedText = override ?? teleport
+            ?? adapter.launchCommand(adapter.binding(for: session), session, options)
         do {
             try daemon.ensureDirectory()
-            let live = daemonControl.isLive(session.id)
             attachedToLiveDaemon[session.id] = live
             let plan = try LaunchPlan.decide(
                 sessionID: session.id, isLive: live, shell: shell,
@@ -3042,6 +3047,9 @@ final class SessionStore: ObservableObject {
             for: session, adapter: adapter, orphaned: orphaned
         )
 
+        // Queued whether or not the surface comes up: it only ever types into a live composer,
+        // and otherwise expires unsent.
+        if teleport != nil { queueTeleportRename(id) }
         guard let surface = processRegistry.record(for: id, around: { provider?.makeSurface(config) })
         else { return nil }
         surfaces[id] = surface
@@ -3253,6 +3261,11 @@ final class SessionStore: ObservableObject {
     struct DeferredPrompt: Equatable {
         let text: String
         let deadline: Date
+        /// The `/rename` that writes a teleported session's local transcript. Survives the
+        /// busy/waiting transitions that cancel every other entry (`cancelSupersededPrompts`):
+        /// the teleport itself reports busy while it loads, and dropping this would leave the
+        /// tab with no transcript at all.
+        var materialisesTeleport = false
     }
 
     /// Internal rather than private so tests can observe the queue without scripting a whole
@@ -5119,9 +5132,11 @@ final class SessionStore: ObservableObject {
             // possibly finishing the very work `activity` describes, since before this launch
             // began — and pasting a nudge at it answers a question nobody asked.
             //
-            // `unmaterialised == nil`: a teleport tab is owed exactly one line, its `/rename`,
-            // and "Keep going" would start a model turn in a session nobody asked.
-            if autoResume, !orphaned, !isLive, unmaterialised == nil, session.agent.textChannel != nil,
+            // `teleportTranscriptExists`: a teleport tab with no transcript is owed exactly one
+            // line, its `/rename`, and "Keep going" would start a model turn nobody asked for —
+            // in the main checkout, when its worktree has gone.
+            if autoResume, !orphaned, !isLive, teleportTranscriptExists(session),
+               session.agent.textChannel != nil,
                let activity = restored.activity,
                Self.isResumable(activity: activity, hasBackgroundWork: hasBackgroundWork) {
                 pendingPrompts[entry.id] = DeferredPrompt(
@@ -6636,7 +6651,8 @@ final class SessionStore: ObservableObject {
     /// plain tab `addProject` would start). Last, `/rename <title>` is queued for when claude
     /// reaches its prompt: that writes the local transcript and its title with no model turn.
     ///
-    /// Every failure opens nothing. A worktree failure also records no link.
+    /// `.accountUnavailable` and `.worktree` open nothing and record no link. `.launch` comes
+    /// after both steps, so it leaves the new worktree and the recorded link behind.
     func openTeleport(
         _ plan: TeleportPlan, checkout: String, selecting: Bool
     ) async -> Result<UUID, TeleportFailure> {
@@ -6706,11 +6722,16 @@ final class SessionStore: ObservableObject {
     /// off. A worktree that has gone (its tab falls back to the project directory) never
     /// teleports again: that would run in the user's main checkout.
     private func teleportRelaunchCommand(for session: Session) -> String? {
-        guard session.cloudSessionID != nil,
-              session.transcriptDirectory != session.workingDirectory,
-              !transcriptFileExists(expectedTranscriptURL(for: session, cwd: session.transcriptDirectory))
+        guard session.transcriptDirectory != session.workingDirectory, !teleportTranscriptExists(session)
         else { return nil }
         return teleportCommand(for: session)
+    }
+
+    /// True for every tab that is not a teleport, and for a teleport tab whose local transcript
+    /// claude has written.
+    private func teleportTranscriptExists(_ session: Session) -> Bool {
+        session.cloudSessionID == nil
+            || transcriptFileExists(expectedTranscriptURL(for: session, cwd: session.transcriptDirectory))
     }
 
     /// `claude --teleport <cloud id> --session-id <pinned id> <flags>`, with the flags a resume
@@ -6720,9 +6741,12 @@ final class SessionStore: ObservableObject {
         else { return nil }
         var flags = FlagSet()
         if case .claude(let set) = options(for: .claude, project: session.workingDirectory) { flags = set }
-        return catalog.teleportCommand(
-            cloudID, localID: session.pinnedConversationID, flags: ClaudeSession.launchArguments(flags)
-        )
+        let arguments = ClaudeSession.launchArguments(flags)
+        if arguments == nil {
+            // Launch anyway: a teleport without the user's flags beats no teleport.
+            Self.teleportLogger.error("claude flags did not tokenize; teleporting without them")
+        }
+        return catalog.teleportCommand(cloudID, localID: session.pinnedConversationID, flags: arguments ?? [])
     }
 
     /// Queues `/rename <title>` for when the teleported claude reaches its prompt — and nothing
@@ -6733,7 +6757,8 @@ final class SessionStore: ObservableObject {
     private func queueTeleportRename(_ id: UUID) {
         guard let title = session(for: id).flatMap({ agent(of: id)?.sanitizedTitle($0.title) }) else { return }
         pendingPrompts[id] = DeferredPrompt(
-            text: "/rename \(title)", deadline: now().addingTimeInterval(Self.teleportRenameWindow)
+            text: "/rename \(title)", deadline: now().addingTimeInterval(Self.teleportRenameWindow),
+            materialisesTeleport: true
         )
     }
 
@@ -7428,6 +7453,9 @@ final class SessionStore: ObservableObject {
         let session = repos[at.repo].sessions[at.session]
         switch session.agent {
         case .claude:
+            // The user's own `/rename` materialises a teleported transcript just as well, and
+            // the queued one would type the original title over theirs afterwards.
+            if pendingPrompts[id]?.materialisesTeleport == true { pendingPrompts[id] = nil }
             // Inline, not through `adapter.rename` — see this method's doc comment above for
             // why claude's leg stays synchronous.
             injectPendingRename(id, name)
@@ -9634,6 +9662,7 @@ final class SessionStore: ObservableObject {
         for transition in transitions {
             switch transition.new?.activity {
             case .busy, .waiting:
+                guard pendingPrompts[transition.id]?.materialisesTeleport != true else { continue }
                 pendingPrompts.removeValue(forKey: transition.id)
             case .idle, nil:
                 continue
