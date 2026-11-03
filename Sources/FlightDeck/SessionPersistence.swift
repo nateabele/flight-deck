@@ -246,6 +246,8 @@ final class FileSessionPersistence: SessionPersisting {
     static let legacyKey = "sessions.snapshot.v1"
 
     private let fileURL: URL
+    /// The directory holding `sessions.json`, for files that live beside it.
+    var directory: URL { fileURL.deletingLastPathComponent() }
     private let legacyDefaults: UserDefaults?
 
     /// - Parameters:
