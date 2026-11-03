@@ -996,13 +996,20 @@ final class FleetServiceTests: XCTestCase {
     }
 
     /// Cloud sessions reach the phone's catalogue whatever the sidebar holds — they open by
-    /// teleport, not by resuming in a project — flagged, once each, and not at all when a
-    /// local conversation already stands in for them (`SearchCandidates.cloudRow`).
+    /// teleport, not by resuming in a project — flagged, once each, and hidden only when the
+    /// linked local conversation is itself in the catalogue (`SearchCandidates.cloudRow`).
+    ///
+    /// Three sessions: one never teleported (shows); one whose local copy is indexed in an
+    /// OPEN project (hidden — the local entry stands in for it); one whose local copy is in a
+    /// project no longer in the sidebar (shows — hiding it would list the conversation zero
+    /// times, since the local half drops a closed project's entries).
     func testTheCatalogueCarriesCloudSessionsRegardlessOfOpenProjects() async throws {
-        let (store, key, port) = try await standUp()
-        let local = UUID()
+        let (store, _, key, port) = try await standUpWithALogin()
+        _ = store.newSession(in: URL(fileURLWithPath: "/w/open"))
+        let localOpen = UUID()
+        let localClosed = UUID()
         let updated = Date(timeIntervalSince1970: 1_800_000_000)
-        func stored(_ id: String, links: [CloudLink] = []) -> StoredCloudSession {
+        func stored(_ id: String, linkedTo local: UUID? = nil) -> StoredCloudSession {
             StoredCloudSession(
                 summary: CloudSessionSummary(
                     id: CloudSessionID(rawValue: id), title: id, repo: "owner/repo",
@@ -1010,7 +1017,17 @@ final class FleetServiceTests: XCTestCase {
                     createdAt: updated, updatedAt: updated, origin: nil
                 ),
                 owners: ["acct"], lastSequence: nil, projectPath: nil, textAsOf: nil,
-                links: links
+                links: local.map { [CloudLink(
+                    cloudID: CloudSessionID(rawValue: id), localConversationID: $0,
+                    accountID: "acct", checkoutPath: "/c", worktreePath: "/c/w",
+                    teleportedAt: updated
+                )] } ?? []
+            )
+        }
+        func wire(_ id: String) -> WireConversation {
+            WireConversation(
+                id: id, name: id, projectPath: "", origin: .cloud,
+                repo: "owner/repo", branch: "main", cloudState: "running", updatedAt: updated
             )
         }
         let index = StubSearchIndex()
@@ -1018,16 +1035,15 @@ final class FleetServiceTests: XCTestCase {
             // `conversationNames()` lists cloud sessions too; the catalogue must not list
             // this one a second time as a local conversation.
             "cse_shown": IndexedConversation(name: "cse_shown", projectPath: "", agent: "claude"),
-            local.uuidString.lowercased():
-                IndexedConversation(name: "teleported", projectPath: "/elsewhere", agent: "claude"),
+            localOpen.uuidString.lowercased():
+                IndexedConversation(name: "teleported", projectPath: "/w/open", agent: "claude"),
+            localClosed.uuidString.lowercased():
+                IndexedConversation(name: "teleported", projectPath: "/w/closed", agent: "claude"),
         ]
         index.cloud = [
             stored("cse_shown"),
-            stored("cse_hidden", links: [CloudLink(
-                cloudID: CloudSessionID(rawValue: "cse_hidden"), localConversationID: local,
-                accountID: "acct", checkoutPath: "/c", worktreePath: "/c/w",
-                teleportedAt: updated
-            )]),
+            stored("cse_hidden", linkedTo: localOpen),
+            stored("cse_closed", linkedTo: localClosed),
         ]
         store.searchIndex = index
 
@@ -1043,10 +1059,13 @@ final class FleetServiceTests: XCTestCase {
         client.connect(to: .hostPort(host: "127.0.0.1", port: port), lastSeq: 0)
         await fulfillment(of: [arrived], timeout: 10)
 
-        XCTAssertEqual(catalogue?.conversations, [WireConversation(
-            id: "cse_shown", name: "cse_shown", projectPath: "", origin: .cloud,
-            repo: "owner/repo", branch: "main", cloudState: "running", updatedAt: updated
-        )])
+        let conversations = try XCTUnwrap(catalogue?.conversations)
+        XCTAssertEqual(
+            conversations.filter { $0.origin == .cloud }, [wire("cse_closed"), wire("cse_shown")]
+        )
+        XCTAssertEqual(
+            conversations.filter { $0.origin == nil }.map(\.id), [localOpen.uuidString.lowercased()]
+        )
     }
 
     /// The catalogue names each tab's PINNED conversation, not its tab id. A codex tab, or a

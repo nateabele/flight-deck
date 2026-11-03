@@ -403,12 +403,14 @@ final class SearchRankerTests: XCTestCase {
     // MARK: Cloud
 
     private func cloudName(
-        _ name: String, state: String, activity: TimeInterval
+        _ name: String, state: String = "idle", activity: TimeInterval = 1,
+        accountID: String? = nil, newerInCloud: Bool = false
     ) -> NameCandidate {
         NameCandidate(
             id: "conversation:\(name)", kind: .conversation(name), name: name,
             projectPath: "", projectName: "", lastActivity: ago(activity), conversationID: name,
-            origin: .cloud, repo: "owner/repo", branch: "main", cloudState: state
+            origin: .cloud, repo: "owner/repo", branch: "main", cloudState: state,
+            accountID: accountID, newerInCloud: newerInCloud
         )
     }
 
@@ -432,6 +434,8 @@ final class SearchRankerTests: XCTestCase {
                 closed("rename closed"),
                 cloudName("rename live", state: "idle", activity: 60),
                 cloudName("rename", state: "archived", activity: 1),  // exact: a better tier
+                // The text hit's own session: a candidate, or its text would be dropped.
+                cloudName("archived-text", state: "archived"),
             ],
             query: "rename",
             transcripts: [
@@ -451,7 +455,7 @@ final class SearchRankerTests: XCTestCase {
     /// matched is placed by `repo · branch`, never by a folder name made up from "".
     func testCloudFieldsCarryThroughRank() {
         let results = SearchRanker.rank(
-            names: [cloudName("rename live", state: "running", activity: 1)],
+            names: [cloudName("rename live", state: "running", activity: 1), cloudName("text")],
             query: "rename",
             transcripts: [cloudHit("text", snippet: marked("rename"), activity: 1, state: "needsInput")]
         )
@@ -460,6 +464,51 @@ final class SearchRankerTests: XCTestCase {
         XCTAssertEqual(results.map(\.cloudState), ["running", "needsInput"])
         XCTAssertEqual(results.map(\.projectName), ["", ""])
         XCTAssertEqual(results.map(\.locationLabel), ["owner/repo · main", "owner/repo · main"])
+    }
+
+    /// A cloud session hidden behind its local copy is in no candidate list, so its mirrored
+    /// text must not list the conversation a second time beside the local one's hits.
+    func testAHiddenCloudSessionsTextDoesNotFormAGroup() {
+        let results = SearchRanker.rank(
+            names: [closed("x")],
+            query: "rename",
+            transcripts: [
+                hit("x", snippet: marked("rename"), activity: 60),
+                cloudHit("cse_hidden", snippet: marked("rename"), activity: 1, state: "idle"),
+            ]
+        )
+
+        XCTAssertEqual(results.map(\.conversationID), ["x"])
+    }
+
+    /// When the desk could not read its cloud sessions, a matched one still arrives through
+    /// `conversationNames()` as an ordinary candidate. Its id is known, so its text stays —
+    /// degraded to a local-looking name row, but not lost.
+    func testACloudHitWhoseIDIsOnlyALocalCandidateStillShows() {
+        let results = SearchRanker.rank(
+            names: [closed("cse_1")],
+            query: "rename",
+            transcripts: [cloudHit("cse_1", snippet: marked("rename"), activity: 1, state: "idle")]
+        )
+
+        XCTAssertEqual(results.map(\.conversationID), ["cse_1"])
+        XCTAssertEqual(results.first?.origin, .cloud)
+    }
+
+    /// A visible cloud session's text rows take the owner and the "newer in cloud" label from
+    /// its candidate — a hit carries neither, and opening it needs the account.
+    func testAVisibleCloudSessionsTextCarriesItsAccountAndLabel() {
+        let results = SearchRanker.rank(
+            names: [cloudName("cse_1", accountID: "acct-a", newerInCloud: true)],
+            query: "rename",
+            transcripts: [
+                cloudHit("cse_1", snippet: marked("rename"), activity: 1, state: "idle"),
+            ]
+        )
+
+        let row = results.first { $0.snippet != nil }
+        XCTAssertEqual(row?.accountID, "acct-a")
+        XCTAssertEqual(row?.newerInCloud, true)
     }
 }
 
