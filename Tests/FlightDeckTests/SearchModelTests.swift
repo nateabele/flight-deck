@@ -17,6 +17,14 @@ private final class StubSearchIndex: SearchIndex {
     func transcriptLocation(
         forConversation: String
     ) throws -> (workingDirectory: String, transcriptPath: String, agent: String)? { nil }
+    func upsertCloudSessions(_: [CloudSessionSummary], account: String, listedAt: Date) throws {}
+    func finishCloudListing(account: String, listed: Set<CloudSessionID>) throws {}
+    func ingestCloudMessages(
+        _: [CloudIndexedMessage], for: CloudSessionID, lastSequence: Int, textAsOf: Date
+    ) throws {}
+    func cloudSessions() throws -> [StoredCloudSession] { [] }
+    func setCloudProjectPath(_: String?, for: CloudSessionID) throws {}
+    func recordCloudLink(_: CloudLink) throws {}
 
     func search(_ query: String, projects: [String], limit: Int) throws -> [TranscriptHit] {
         queries.append(query)

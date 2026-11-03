@@ -1129,6 +1129,14 @@ private final class StubSearchIndex: SearchIndex {
     func setConversationName(_: String, projectPath: String, agent: String, for: String) throws {}
     func prune(keepingSources: Set<URL>, projects: Set<String>) throws {}
     func messageCount(forConversation: String) throws -> Int { 0 }
+    func upsertCloudSessions(_: [CloudSessionSummary], account: String, listedAt: Date) throws {}
+    func finishCloudListing(account: String, listed: Set<CloudSessionID>) throws {}
+    func ingestCloudMessages(
+        _: [CloudIndexedMessage], for: CloudSessionID, lastSequence: Int, textAsOf: Date
+    ) throws {}
+    func cloudSessions() throws -> [StoredCloudSession] { [] }
+    func setCloudProjectPath(_: String?, for: CloudSessionID) throws {}
+    func recordCloudLink(_: CloudLink) throws {}
 
     func search(_ query: String, projects: [String], limit: Int) throws -> [TranscriptHit] {
         if shouldThrow { throw StubSearchIndexError.boom }

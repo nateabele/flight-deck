@@ -23,8 +23,9 @@ final class SQLiteSearchIndex: SearchIndex {
     /// Also bump when `TranscriptExtractor` starts reading records it used to skip: the
     /// builder resumes each transcript from its stored offset, so lines already indexed are
     /// never read again and the new rule would reach only text written after the upgrade.
-    /// 4 is that case — mid-turn messages (`queued_command` attachments).
-    static let schemaVersion = 4
+    /// 4 is that case — mid-turn messages (`queued_command` attachments). 5 adds the cloud
+    /// session tables.
+    static let schemaVersion = 5
 
     /// SQLite's own "copy this string, I may free it" sentinel. It is a `#define` casting
     /// -1 to a function pointer, which does not survive into Swift, so it is respelled here.
@@ -35,8 +36,8 @@ final class SQLiteSearchIndex: SearchIndex {
 
     private var db: OpaquePointer?
 
-    /// Serialises exactly the `BEGIN IMMEDIATE ... COMMIT` spans: the body of `ingest` and
-    /// the delete loop in `prune`. Nothing else takes it — `setConversationName` writes
+    /// Serialises exactly the `BEGIN IMMEDIATE ... COMMIT` spans: the body of `ingest`, the
+    /// delete loop in `prune`, and every multi-statement cloud write (through `transaction`). Nothing else takes it — `setConversationName` writes
     /// outside it, and `prune`'s two `SELECT`s that build `doomed` run outside it too, so a
     /// concurrent `ingest` can change what they're computed against. Neither is a lock gap
     /// to close: `setConversationName` is a single autocommit statement SQLite already
@@ -90,7 +91,7 @@ final class SQLiteSearchIndex: SearchIndex {
             // than appended to — otherwise every message in the replacement is doubled. A
             // nil offset (live ingest) must NOT trigger this: it carries no read position at
             // all, so treating it as "0" would wipe out everything the backfill has indexed.
-            if offset == .some(0) { try deleteRows(forSource: ref.url) }
+            if offset == .some(0) { try deleteRows(forSource: ref.url.path) }
 
             // OR IGNORE: backfill and live ingest can both cover the same appended bytes, and
             // `message_identity` (source, timestamp, text) is what makes that overlap a no-op
@@ -225,16 +226,19 @@ final class SQLiteSearchIndex: SearchIndex {
     // MARK: - Query
 
     func search(_ query: String, projects: [String], limit: Int) throws -> [TranscriptHit] {
-        guard !projects.isEmpty else { return [] }
-
         // The project filter is in SQL rather than applied to the results afterwards. Doing
         // it after LIMIT would let a project that has left the sidebar consume slots in the
         // 200 and silently shrink what the user sees.
+        //
+        // Cloud rows bypass it: a cloud session belongs to an account, not to a sidebar
+        // project, and may match no local checkout at all. The exemption is here, in the one
+        // query, so the Mac panel, the phone and `flightdeck search` all see cloud hits alike.
         let placeholders = Array(repeating: "?", count: projects.count).joined(separator: ", ")
         let statement = try prepare("""
             SELECT m.id, m.conversation_id, m.project_path, m.timestamp, m.offset, m.source,
                    snippet(message_fts, 0, char(2), char(3), '…', 24),
-                   s.agent, s.provenance, s.working_directory
+                   s.agent, s.provenance, s.working_directory,
+                   c.repo, c.branch, c.state
             FROM message_fts
             JOIN message m ON m.id = message_fts.rowid
             -- LEFT JOIN, not JOIN: `ingest` now writes a source row's metadata in the same
@@ -244,7 +248,9 @@ final class SQLiteSearchIndex: SearchIndex {
             -- would make such an old row's hits vanish outright instead of falling back to
             -- the NULL defaults below.
             LEFT JOIN source s ON s.path = m.source
-            WHERE message_fts MATCH ? AND m.project_path IN (\(placeholders))
+            LEFT JOIN cloud_session c ON m.source = 'cloud:' || c.id
+            WHERE message_fts MATCH ?
+              AND (m.source LIKE 'cloud:%' OR m.project_path IN (\(placeholders)))
             ORDER BY bm25(message_fts)
             LIMIT ?
             """)
@@ -260,6 +266,8 @@ final class SQLiteSearchIndex: SearchIndex {
         var hits: [TranscriptHit] = []
         while sqlite3_step(statement) == SQLITE_ROW {
             let conversation = text(statement, 1)
+            let source = text(statement, 5)
+            let cloud = source.hasPrefix("cloud:")
             hits.append(TranscriptHit(
                 rowID: sqlite3_column_int64(statement, 0),
                 conversationID: conversation,
@@ -282,7 +290,14 @@ final class SQLiteSearchIndex: SearchIndex {
                 // which would make `CodexAdapter.resumeCommand` treat the hit as having no
                 // transcript and start a fresh, empty thread instead of resuming the one that
                 // was searched for. `m.source` is on the inner-joined row and is never NULL.
-                transcriptPath: text(statement, 5)
+                //
+                // `""` for a cloud hit: `cloud:<id>` is not a file, and `""` is the documented
+                // "unknown, do not pin" value.
+                transcriptPath: cloud ? "" : source,
+                origin: cloud ? .cloud : nil,
+                repo: optionalText(statement, 10),
+                branch: optionalText(statement, 11),
+                cloudState: optionalText(statement, 12)
             ))
         }
         return hits
@@ -356,6 +371,287 @@ final class SQLiteSearchIndex: SearchIndex {
         )
     }
 
+    // MARK: - Cloud sessions
+
+    /// What a cloud session's messages are filed under in `message.source`. The prefix is
+    /// what `search` exempts from the project filter and `prune` leaves alone.
+    static func cloudSource(_ id: CloudSessionID) -> String { "cloud:\(id.rawValue)" }
+
+    func upsertCloudSessions(
+        _ sessions: [CloudSessionSummary], account: String, listedAt: Date
+    ) throws {
+        try transaction {
+            // `ON CONFLICT DO UPDATE` naming only the listing's own columns: `last_sequence`,
+            // `project_path` and `text_as_of` are what the sync learned locally, and a
+            // re-listing must not reset them — that would refetch every session's text on
+            // every pass.
+            let session = try prepare("""
+                INSERT INTO cloud_session(id, agent, title, repo, branch, base_revision, state,
+                                          created_at, updated_at, origin, synced_at)
+                VALUES (?, 'claude', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                  title = excluded.title, repo = excluded.repo, branch = excluded.branch,
+                  base_revision = excluded.base_revision, state = excluded.state,
+                  created_at = excluded.created_at, updated_at = excluded.updated_at,
+                  origin = excluded.origin, synced_at = excluded.synced_at
+                """)
+            defer { sqlite3_finalize(session) }
+            let owner = try prepare("""
+                INSERT INTO cloud_session_account(cloud_id, account_id, last_listed_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(cloud_id, account_id) DO UPDATE SET last_listed_at = excluded.last_listed_at
+                """)
+            defer { sqlite3_finalize(owner) }
+            // The conversation row is what names a cloud hit and what `conversationNames()`
+            // matches against, so it is written with the summary rather than at first ingest.
+            let conversation = try prepare("""
+                INSERT INTO conversation(conversation_id, name, project_path, agent)
+                VALUES (?, ?, COALESCE((SELECT project_path FROM cloud_session WHERE id = ?), ''), 'claude')
+                ON CONFLICT(conversation_id) DO UPDATE SET name = excluded.name
+                """)
+            defer { sqlite3_finalize(conversation) }
+
+            for summary in sessions {
+                bind(session, 1, summary.id.rawValue)
+                bind(session, 2, summary.title)
+                bind(session, 3, summary.repo)
+                bind(session, 4, summary.branch)
+                bind(session, 5, summary.baseRevision)
+                bind(session, 6, summary.state.rawValue)
+                sqlite3_bind_double(session, 7, summary.createdAt.timeIntervalSince1970)
+                sqlite3_bind_double(session, 8, summary.updatedAt.timeIntervalSince1970)
+                bind(session, 9, summary.origin)
+                sqlite3_bind_double(session, 10, listedAt.timeIntervalSince1970)
+                try step(session)
+
+                bind(owner, 1, summary.id.rawValue)
+                bind(owner, 2, account)
+                sqlite3_bind_double(owner, 3, listedAt.timeIntervalSince1970)
+                try step(owner)
+
+                bind(conversation, 1, summary.id.rawValue)
+                bind(conversation, 2, summary.title)
+                bind(conversation, 3, summary.id.rawValue)
+                try step(conversation)
+            }
+        }
+    }
+
+    func finishCloudListing(account: String, listed: Set<CloudSessionID>) throws {
+        try transaction {
+            // Read-then-delete rather than `NOT IN (?, ?, …)`: a listing can run to thousands
+            // of sessions, past SQLite's bound-parameter limit.
+            let owned = try prepare(
+                "SELECT cloud_id FROM cloud_session_account WHERE account_id = ?"
+            )
+            bind(owned, 1, account)
+            var dropped: [String] = []
+            while sqlite3_step(owned) == SQLITE_ROW {
+                let id = text(owned, 0)
+                if !listed.contains(CloudSessionID(rawValue: id)) { dropped.append(id) }
+            }
+            sqlite3_finalize(owned)
+
+            let disown = try prepare(
+                "DELETE FROM cloud_session_account WHERE cloud_id = ? AND account_id = ?"
+            )
+            defer { sqlite3_finalize(disown) }
+            for id in dropped {
+                bind(disown, 1, id)
+                bind(disown, 2, account)
+                try step(disown)
+            }
+
+            // Every session, not just `dropped`: a row with no owner at all (an interrupted
+            // earlier pass) is as dead as one this listing just orphaned.
+            let orphans = try prepare("""
+                SELECT id FROM cloud_session
+                WHERE id NOT IN (SELECT cloud_id FROM cloud_session_account)
+                """)
+            var doomed: [String] = []
+            while sqlite3_step(orphans) == SQLITE_ROW { doomed.append(text(orphans, 0)) }
+            sqlite3_finalize(orphans)
+
+            // `cloud_link` is deliberately absent: a link records a local conversation, which
+            // still exists after the cloud session it came from is gone.
+            for id in doomed {
+                try deleteRows(forSource: Self.cloudSource(CloudSessionID(rawValue: id)))
+                for sql in [
+                    "DELETE FROM conversation WHERE conversation_id = ?",
+                    "DELETE FROM cloud_session WHERE id = ?",
+                ] {
+                    let statement = try prepare(sql)
+                    defer { sqlite3_finalize(statement) }
+                    bind(statement, 1, id)
+                    try step(statement)
+                }
+            }
+        }
+    }
+
+    func ingestCloudMessages(
+        _ messages: [CloudIndexedMessage], for id: CloudSessionID, lastSequence: Int,
+        textAsOf: Date
+    ) throws {
+        let source = Self.cloudSource(id)
+        try transaction {
+            // Replace-by-sequence first: `message_identity` is (source, timestamp, text), so a
+            // message whose text was revised under the same sequence would otherwise land
+            // beside its old self rather than replacing it. FTS before `message`, for the
+            // reason `deleteRows` gives.
+            let unFTS = try prepare("""
+                DELETE FROM message_fts
+                WHERE rowid IN (SELECT id FROM message WHERE source = ? AND offset = ?)
+                """)
+            defer { sqlite3_finalize(unFTS) }
+            let unMessage = try prepare("DELETE FROM message WHERE source = ? AND offset = ?")
+            defer { sqlite3_finalize(unMessage) }
+            let insert = try prepare("""
+                INSERT OR IGNORE INTO message(conversation_id, project_path, role, kind, timestamp, text, source, offset)
+                VALUES (?, COALESCE((SELECT project_path FROM cloud_session WHERE id = ?), ''), ?, 'text', ?, ?, ?, ?)
+                """)
+            defer { sqlite3_finalize(insert) }
+            let intoFTS = try prepare("INSERT INTO message_fts(rowid, text) VALUES (?, ?)")
+            defer { sqlite3_finalize(intoFTS) }
+
+            for message in messages {
+                for statement in [unFTS, unMessage] {
+                    bind(statement, 1, source)
+                    sqlite3_bind_int64(statement, 2, Int64(message.sequence))
+                    try step(statement)
+                }
+
+                bind(insert, 1, id.rawValue)
+                bind(insert, 2, id.rawValue)
+                bind(insert, 3, message.role.rawValue)
+                // A message with no stamp of its own takes the session time its text is as
+                // of — the cloud analogue of the builder's file-mtime fallback.
+                sqlite3_bind_double(
+                    insert, 4, (message.timestamp ?? textAsOf).timeIntervalSince1970
+                )
+                bind(insert, 5, message.text)
+                bind(insert, 6, source)
+                sqlite3_bind_int64(insert, 7, Int64(message.sequence))
+                try step(insert)
+                // Mirror only a real insert — see `ingest` for why an ignored one must not be.
+                if sqlite3_changes(db) > 0 {
+                    sqlite3_bind_int64(intoFTS, 1, sqlite3_last_insert_rowid(db))
+                    bind(intoFTS, 2, message.text)
+                    try step(intoFTS)
+                }
+            }
+
+            let progress = try prepare(
+                "UPDATE cloud_session SET last_sequence = ?, text_as_of = ? WHERE id = ?"
+            )
+            defer { sqlite3_finalize(progress) }
+            sqlite3_bind_int64(progress, 1, Int64(lastSequence))
+            sqlite3_bind_double(progress, 2, textAsOf.timeIntervalSince1970)
+            bind(progress, 3, id.rawValue)
+            try step(progress)
+        }
+    }
+
+    func cloudSessions() throws -> [StoredCloudSession] {
+        var owners: [String: [String]] = [:]
+        let ownerRows = try prepare(
+            "SELECT cloud_id, account_id FROM cloud_session_account ORDER BY account_id"
+        )
+        while sqlite3_step(ownerRows) == SQLITE_ROW {
+            owners[text(ownerRows, 0), default: []].append(text(ownerRows, 1))
+        }
+        sqlite3_finalize(ownerRows)
+
+        var links: [String: [CloudLink]] = [:]
+        let linkRows = try prepare("""
+            SELECT cloud_id, local_conversation_id, account_id, checkout_path, worktree_path, teleported_at
+            FROM cloud_link ORDER BY teleported_at
+            """)
+        while sqlite3_step(linkRows) == SQLITE_ROW {
+            // A row whose id is not a UUID was not written by `recordCloudLink`; skipping it
+            // beats failing the whole read.
+            guard let local = UUID(uuidString: text(linkRows, 1)) else { continue }
+            let cloudID = text(linkRows, 0)
+            links[cloudID, default: []].append(CloudLink(
+                cloudID: CloudSessionID(rawValue: cloudID), localConversationID: local,
+                accountID: text(linkRows, 2), checkoutPath: text(linkRows, 3),
+                worktreePath: text(linkRows, 4),
+                teleportedAt: Date(timeIntervalSince1970: sqlite3_column_double(linkRows, 5))
+            ))
+        }
+        sqlite3_finalize(linkRows)
+
+        let statement = try prepare("""
+            SELECT id, title, repo, branch, base_revision, state, created_at, updated_at, origin,
+                   last_sequence, project_path, text_as_of
+            FROM cloud_session ORDER BY updated_at DESC, id
+            """)
+        defer { sqlite3_finalize(statement) }
+        var sessions: [StoredCloudSession] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let id = text(statement, 0)
+            sessions.append(StoredCloudSession(
+                summary: CloudSessionSummary(
+                    id: CloudSessionID(rawValue: id), title: text(statement, 1),
+                    repo: optionalText(statement, 2), branch: optionalText(statement, 3),
+                    baseRevision: optionalText(statement, 4),
+                    state: CloudSessionState(rawValue: text(statement, 5)) ?? .unknown,
+                    createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 6)),
+                    updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 7)),
+                    origin: optionalText(statement, 8)
+                ),
+                owners: owners[id] ?? [],
+                lastSequence: sqlite3_column_type(statement, 9) == SQLITE_NULL
+                    ? nil : Int(sqlite3_column_int64(statement, 9)),
+                projectPath: optionalText(statement, 10),
+                textAsOf: sqlite3_column_type(statement, 11) == SQLITE_NULL
+                    ? nil : Date(timeIntervalSince1970: sqlite3_column_double(statement, 11)),
+                links: links[id] ?? []
+            ))
+        }
+        return sessions
+    }
+
+    func setCloudProjectPath(_ path: String?, for id: CloudSessionID) throws {
+        try transaction {
+            let session = try prepare("UPDATE cloud_session SET project_path = ? WHERE id = ?")
+            defer { sqlite3_finalize(session) }
+            bind(session, 1, path)
+            bind(session, 2, id.rawValue)
+            try step(session)
+
+            // `""` rather than NULL on the rows that are not cloud-only: `message` and
+            // `conversation` declare `project_path NOT NULL`, and `""` is what every reader
+            // already takes as "no project".
+            for (sql, key) in [
+                ("UPDATE message SET project_path = ? WHERE source = ?", Self.cloudSource(id)),
+                ("UPDATE conversation SET project_path = ? WHERE conversation_id = ?", id.rawValue),
+            ] {
+                let statement = try prepare(sql)
+                defer { sqlite3_finalize(statement) }
+                bind(statement, 1, path ?? "")
+                bind(statement, 2, key)
+                try step(statement)
+            }
+        }
+    }
+
+    func recordCloudLink(_ link: CloudLink) throws {
+        let statement = try prepare("""
+            INSERT OR REPLACE INTO cloud_link(cloud_id, local_conversation_id, account_id,
+                                              checkout_path, worktree_path, teleported_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """)
+        defer { sqlite3_finalize(statement) }
+        bind(statement, 1, link.cloudID.rawValue)
+        bind(statement, 2, link.localConversationID.uuidString)
+        bind(statement, 3, link.accountID)
+        bind(statement, 4, link.checkoutPath)
+        bind(statement, 5, link.worktreePath)
+        sqlite3_bind_double(statement, 6, link.teleportedAt.timeIntervalSince1970)
+        try step(statement)
+    }
+
     // MARK: - Prune
 
     func prune(keepingSources: Set<URL>, projects: Set<String>) throws {
@@ -364,6 +660,9 @@ final class SQLiteSearchIndex: SearchIndex {
         while sqlite3_step(statement) == SQLITE_ROW {
             let path = text(statement, 0)
             let project = text(statement, 1)
+            // A cloud session's rows are scoped by its account's listing, not by the
+            // sidebar or the transcript walk, so only `finishCloudListing` removes them.
+            if path.hasPrefix("cloud:") { continue }
             if !keepingSources.contains(URL(fileURLWithPath: path)) || !projects.contains(project) {
                 doomed.insert(path)
             }
@@ -385,7 +684,7 @@ final class SQLiteSearchIndex: SearchIndex {
         defer { transactionLock.unlock() }
         try exec("BEGIN IMMEDIATE")
         do {
-            for path in doomed { try deleteRows(forSource: URL(fileURLWithPath: path)) }
+            for path in doomed { try deleteRows(forSource: path) }
             try exec("COMMIT")
         } catch {
             try? exec("ROLLBACK")
@@ -398,18 +697,20 @@ final class SQLiteSearchIndex: SearchIndex {
     /// The FTS rows go first and by rowid: `message_fts` is external-content, so deleting
     /// from `message` alone leaves the index pointing at rows that no longer exist and
     /// `snippet()` starts returning empty strings for surviving matches.
-    private func deleteRows(forSource source: URL) throws {
+    ///
+    /// `source` is the raw `message.source` value: a transcript's path, or `cloud:<id>`.
+    private func deleteRows(forSource source: String) throws {
         let statement = try prepare("""
             DELETE FROM message_fts
             WHERE rowid IN (SELECT id FROM message WHERE source = ?)
             """)
-        bind(statement, 1, source.path)
+        bind(statement, 1, source)
         guard sqlite3_step(statement) == SQLITE_DONE else { sqlite3_finalize(statement); throw failure() }
         sqlite3_finalize(statement)
 
         for sql in ["DELETE FROM message WHERE source = ?", "DELETE FROM source WHERE path = ?"] {
             let statement = try prepare(sql)
-            bind(statement, 1, source.path)
+            bind(statement, 1, source)
             guard sqlite3_step(statement) == SQLITE_DONE else {
                 sqlite3_finalize(statement); throw failure()
             }
@@ -483,6 +784,45 @@ final class SQLiteSearchIndex: SearchIndex {
               conversation_id TEXT PRIMARY KEY, name TEXT NOT NULL,
               project_path TEXT NOT NULL, agent TEXT NOT NULL
             );
+            -- Claude Code Web sessions. Their text goes into `message` under source
+            -- `cloud:<id>`; these tables hold what a transcript file would otherwise imply.
+            -- `last_sequence`, `project_path` and `text_as_of` are learned locally by the
+            -- sync and survive a re-listing.
+            CREATE TABLE cloud_session(
+              id TEXT PRIMARY KEY,
+              agent TEXT NOT NULL,
+              title TEXT NOT NULL,
+              repo TEXT,
+              branch TEXT,
+              base_revision TEXT,
+              state TEXT NOT NULL,
+              created_at REAL NOT NULL,
+              updated_at REAL NOT NULL,
+              origin TEXT,
+              last_sequence INTEGER,
+              project_path TEXT,
+              text_as_of REAL,
+              synced_at REAL NOT NULL
+            );
+            -- Which accounts list a session. Two logins can see the same one, so a session
+            -- row is deleted only when no account lists it any more.
+            CREATE TABLE cloud_session_account(
+              cloud_id TEXT NOT NULL,
+              account_id TEXT NOT NULL,
+              last_listed_at REAL NOT NULL,
+              PRIMARY KEY(cloud_id, account_id)
+            );
+            -- One row per teleport. Not a foreign key to `cloud_session`: a link records a
+            -- local conversation, and outlives the cloud session it came from.
+            CREATE TABLE cloud_link(
+              cloud_id TEXT NOT NULL,
+              local_conversation_id TEXT NOT NULL,
+              account_id TEXT NOT NULL,
+              checkout_path TEXT NOT NULL,
+              worktree_path TEXT NOT NULL,
+              teleported_at REAL NOT NULL,
+              PRIMARY KEY(cloud_id, local_conversation_id)
+            );
             CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             INSERT INTO meta(key, value) VALUES ('schema_version', '\(Self.schemaVersion)');
             """)
@@ -500,6 +840,31 @@ final class SQLiteSearchIndex: SearchIndex {
 
     private func bind(_ statement: OpaquePointer?, _ column: Int32, _ value: String) {
         sqlite3_bind_text(statement, column, value, -1, Self.transient)
+    }
+
+    /// Binds NULL for nil, unlike `bind(_:_:_:)`'s callers that must never pass one.
+    private func bind(_ statement: OpaquePointer?, _ column: Int32, _ value: String?) {
+        if let value { bind(statement, column, value) } else { sqlite3_bind_null(statement, column) }
+    }
+
+    /// Runs a write statement to completion and resets it for its next bindings.
+    private func step(_ statement: OpaquePointer?) throws {
+        defer { sqlite3_reset(statement) }
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw failure() }
+    }
+
+    /// `body` inside `BEGIN IMMEDIATE … COMMIT`, under `transactionLock`, rolled back on throw.
+    private func transaction(_ body: () throws -> Void) throws {
+        transactionLock.lock()
+        defer { transactionLock.unlock() }
+        try exec("BEGIN IMMEDIATE")
+        do {
+            try body()
+            try exec("COMMIT")
+        } catch {
+            try? exec("ROLLBACK")
+            throw error
+        }
     }
 
     private func text(_ statement: OpaquePointer?, _ column: Int32) -> String {

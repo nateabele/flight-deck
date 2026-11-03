@@ -65,8 +65,10 @@ actor SearchIndexBuilder {
         // anything `keepingSources` was not already going to doom: every source kept by
         // `keepingSources` came from one of `files`, whose `projectPath` is by construction
         // already in this set. The newly-doomed set from this change is therefore provably
-        // empty — but it also means `build([])` prunes with both sets empty, which wipes the
-        // entire index. `AppDelegate`'s `refs ?? []` on a failed walk is one step from that.
+        // empty — but it also means `build([])` prunes with both sets empty, which wipes every
+        // transcript from the index. `AppDelegate`'s `refs ?? []` on a failed walk is one step
+        // from that. Cloud sessions survive it: `prune` passes `cloud:` sources through, since
+        // they come from an account's listing rather than this walk.
         try? index.prune(
             keepingSources: Set(files.map(\.url)),
             projects: Set(files.map(\.projectPath))

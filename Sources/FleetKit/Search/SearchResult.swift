@@ -30,6 +30,13 @@ public enum AgentGlyph {
     }
 }
 
+/// Where a conversation lives: on this Mac (a transcript file), or in an agent's cloud (a
+/// Claude Code Web session, mirrored into the index by the cloud sync). Encoded as its raw
+/// string, so the wire carries `"cloud"`.
+public enum ConversationOrigin: String, Codable, Sendable {
+    case local, cloud
+}
+
 /// One match found inside a conversation, straight out of the index.
 ///
 /// `snippet` arrives with the sentinel markers FTS5 was asked for; the view turns those into
@@ -84,12 +91,23 @@ public struct TranscriptHit: Codable, Equatable, Sendable {
     /// codex search result opens a blank conversation instead of the one that was searched for.
     /// A consumer must treat `""` as "unknown, do not pin" rather than as a real path.
     public let transcriptPath: String
+    /// `.cloud` for a hit in a cloud session's mirrored text; nil means local, which is what
+    /// every hit was before cloud sessions existed and what an older Mac still sends.
+    public let origin: ConversationOrigin?
+    /// A cloud session's repository, "owner/name". nil for a local hit.
+    public let repo: String?
+    /// A cloud session's branch. nil for a local hit.
+    public let branch: String?
+    /// A cloud session's state, as the desk's `CloudSessionState.rawValue` — a string for the
+    /// same reason `agent` is one: the enum is not in FleetKit. nil for a local hit.
+    public let cloudState: String?
 
     public init(
         rowID: Int64, conversationID: String, projectPath: String,
         conversationName: String, snippet: String, timestamp: Date, offset: Int,
         agent: String = "claude", provenance: String? = nil, workingDirectory: String = "",
-        transcriptPath: String = ""
+        transcriptPath: String = "", origin: ConversationOrigin? = nil, repo: String? = nil,
+        branch: String? = nil, cloudState: String? = nil
     ) {
         self.rowID = rowID
         self.conversationID = conversationID
@@ -102,9 +120,13 @@ public struct TranscriptHit: Codable, Equatable, Sendable {
         self.provenance = provenance
         self.workingDirectory = workingDirectory
         self.transcriptPath = transcriptPath
+        self.origin = origin
+        self.repo = repo
+        self.branch = branch
+        self.cloudState = cloudState
     }
 
-    /// Hand-written solely so the four fields added after the phone shipped decode as
+    /// Hand-written solely so the fields added after the phone shipped decode as
     /// absent rather than as a thrown error. A synthesised decoder treats a missing
     /// non-optional key as a failure, and `WireSearchHits` decodes its whole array at once —
     /// so one old payload would lose every hit in the frame, not just its new fields.
@@ -121,6 +143,13 @@ public struct TranscriptHit: Codable, Equatable, Sendable {
         provenance = try c.decodeIfPresent(String.self, forKey: .provenance)
         workingDirectory = try c.decodeIfPresent(String.self, forKey: .workingDirectory) ?? ""
         transcriptPath = try c.decodeIfPresent(String.self, forKey: .transcriptPath) ?? ""
+        // Through a string, not `ConversationOrigin.self`: an origin a later Mac adds would
+        // otherwise throw here and, for the reason above, lose every hit in the frame.
+        origin = try c.decodeIfPresent(String.self, forKey: .origin)
+            .flatMap(ConversationOrigin.init(rawValue:))
+        repo = try c.decodeIfPresent(String.self, forKey: .repo)
+        branch = try c.decodeIfPresent(String.self, forKey: .branch)
+        cloudState = try c.decodeIfPresent(String.self, forKey: .cloudState)
     }
 }
 

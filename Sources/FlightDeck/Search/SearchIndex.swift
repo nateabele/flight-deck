@@ -13,6 +13,37 @@ struct IndexedConversation: Equatable, Sendable {
     let agent: String
 }
 
+/// A cloud session as the index holds it: the last listing's summary plus everything the
+/// sync has learned about it locally.
+struct StoredCloudSession: Equatable, Sendable {
+    let summary: CloudSessionSummary
+    /// Account ids that listed this session on their last complete listing, sorted. The
+    /// session row lives exactly as long as this is non-empty — see `finishCloudListing`.
+    let owners: [String]
+    /// The highest message sequence whose text is stored. nil before the first ingest.
+    let lastSequence: Int?
+    /// The local checkout this session's repo matched, or nil when none did.
+    let projectPath: String?
+    /// The session `updatedAt` the stored text reflects. The sync refetches messages when
+    /// `summary.updatedAt` is newer than this. nil before the first ingest.
+    let textAsOf: Date?
+    /// Every teleport of this session to this Mac, oldest first.
+    let links: [CloudLink]
+}
+
+/// One teleport of a cloud session into a local conversation. One-to-many: a session can be
+/// teleported more than once, into different worktrees or from different accounts, and
+/// every one of those local conversations stays linked back to it.
+struct CloudLink: Equatable, Sendable {
+    let cloudID: CloudSessionID
+    let localConversationID: UUID
+    let accountID: String
+    /// The main checkout the teleport worktree was created from.
+    let checkoutPath: String
+    let worktreePath: String
+    let teleportedAt: Date
+}
+
 /// Storage for the searchable half of transcripts.
 ///
 /// A protocol so `SearchModel` can be tested against an in-memory stub while the real thing
@@ -43,6 +74,8 @@ protocol SearchIndex: AnyObject {
     func readOffset(for source: URL) -> UInt64
 
     /// `query` is an FTS5 MATCH expression from `FTS5Query.match`, never raw user text.
+    /// Local hits are limited to `projects`; cloud hits ignore it and come back with
+    /// `origin == .cloud` and their session's repo, branch and state.
     func search(_ query: String, projects: [String], limit: Int) throws -> [TranscriptHit]
 
     /// Conversation id → its name and project, for rows and for name matching over
@@ -56,7 +89,9 @@ protocol SearchIndex: AnyObject {
         _ name: String, projectPath: String, agent: String, for id: String
     ) throws
 
-    /// Drops everything outside the current scope.
+    /// Drops everything outside the current scope. Cloud sources (`cloud:<id>`) are never
+    /// pruned here: their scope is an account's listing, not the sidebar, and only
+    /// `finishCloudListing` removes them.
     func prune(keepingSources: Set<URL>, projects: Set<String>) throws
 
     /// Shown in a name-match row when known. Cheap enough to call per visible row.
@@ -75,4 +110,39 @@ protocol SearchIndex: AnyObject {
     func transcriptLocation(
         forConversation id: String
     ) throws -> (workingDirectory: String, transcriptPath: String, agent: String)?
+
+    // MARK: Cloud sessions
+
+    /// Records `sessions` as listed by `account` at `listedAt`: refreshes each session's
+    /// summary and conversation name, and marks `account` as one of its owners. Keeps what
+    /// the sync learned locally (last sequence, project path, text-as-of).
+    func upsertCloudSessions(
+        _ sessions: [CloudSessionSummary], account: String, listedAt: Date
+    ) throws
+
+    /// Ends a COMPLETE listing of `account`: drops its ownership of every session not in
+    /// `listed`, then deletes every session no account owns any more, with its messages, FTS
+    /// rows and conversation row. Links outlive the session — they record local conversations.
+    func finishCloudListing(account: String, listed: Set<CloudSessionID>) throws
+
+    /// Stores a cloud session's compact message text, in one transaction: `source` is
+    /// `cloud:<id>` and `offset` is the message's sequence, and re-ingesting a sequence
+    /// replaces it rather than doubling it. Records `lastSequence`, and `textAsOf` — the
+    /// session `updatedAt` this text reflects.
+    func ingestCloudMessages(
+        _ messages: [CloudIndexedMessage], for id: CloudSessionID, lastSequence: Int,
+        textAsOf: Date
+    ) throws
+
+    /// Every stored cloud session, newest `updatedAt` first.
+    func cloudSessions() throws -> [StoredCloudSession]
+
+    /// Files a session (its messages and conversation row too) under a local checkout, or
+    /// under `""` when `path` is nil. Cloud hits ignore the project filter either way; this
+    /// is what a hit reports as its project.
+    func setCloudProjectPath(_ path: String?, for id: CloudSessionID) throws
+
+    /// Records one teleport. Recording the same (session, local conversation) pair again
+    /// replaces it.
+    func recordCloudLink(_ link: CloudLink) throws
 }

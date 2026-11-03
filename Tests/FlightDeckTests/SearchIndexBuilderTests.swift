@@ -177,6 +177,33 @@ final class SearchIndexBuilderTests: XCTestCase {
         ) throws -> (workingDirectory: String, transcriptPath: String, agent: String)? {
             try wrapped.transcriptLocation(forConversation: id)
         }
+
+        func upsertCloudSessions(
+            _ sessions: [CloudSessionSummary], account: String, listedAt: Date
+        ) throws {
+            try wrapped.upsertCloudSessions(sessions, account: account, listedAt: listedAt)
+        }
+
+        func finishCloudListing(account: String, listed: Set<CloudSessionID>) throws {
+            try wrapped.finishCloudListing(account: account, listed: listed)
+        }
+
+        func ingestCloudMessages(
+            _ messages: [CloudIndexedMessage], for id: CloudSessionID, lastSequence: Int,
+            textAsOf: Date
+        ) throws {
+            try wrapped.ingestCloudMessages(
+                messages, for: id, lastSequence: lastSequence, textAsOf: textAsOf
+            )
+        }
+
+        func cloudSessions() throws -> [StoredCloudSession] { try wrapped.cloudSessions() }
+
+        func setCloudProjectPath(_ path: String?, for id: CloudSessionID) throws {
+            try wrapped.setCloudProjectPath(path, for: id)
+        }
+
+        func recordCloudLink(_ link: CloudLink) throws { try wrapped.recordCloudLink(link) }
     }
 
     /// Pins the intra-loop batch-commit bug directly: a first backfill of a transcript large
