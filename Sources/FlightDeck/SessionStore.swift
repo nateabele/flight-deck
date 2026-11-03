@@ -7120,10 +7120,19 @@ final class SessionStore: ObservableObject {
         var pendingMove: ResumeTarget.Move?
         var resumeNotice: ThawNotice?
         var adoptsOwnerLease = false
-        if ownerAccount == nil, let target = resumeTarget(
+        let target = ownerAccount == nil ? resumeTarget(
             agent: agent, conversationID: conversationID, projectPath: projectPath,
             transcriptPath: transcriptPath, workingDirectory: workingDirectory
-        ) {
+        ) : nil
+        Self.resumeLogger.notice("""
+            resume \(conversationID, privacy: .public): result path=\(transcriptPath, privacy: .public) \
+            cloudOwner=\(ownerAccount ?? "-", privacy: .public) \
+            target=\(target.map { t in
+                let account = (try? t.resolution.get())?.account?.displayName ?? "error"
+                return "\(account) path=\(t.transcriptPath) move=\(t.move?.target.displayName ?? "-")"
+            } ?? "nil (project login)", privacy: .public)
+            """)
+        if let target {
             switch target.resolution {
             case .success(let resolved): resolution = resolved
             case .failure(let error):
@@ -7216,6 +7225,11 @@ final class SessionStore: ObservableObject {
             accountResolver?.reacquire(agent: agent, project: projectPath, account: account, for: session.id)
         }
         if let resumeNotice { notify(resumeNotice, session: session) }
+        Self.resumeLogger.notice("""
+            resume \(conversationID, privacy: .public): filed tab \(session.id.uuidString, privacy: .public) \
+            as \(account?.displayName ?? "built-in", privacy: .public), \
+            filed account \(self.session(for: session.id)?.accountID?.uuidString ?? "nil", privacy: .public)
+            """)
 
         if deferred {
             codexRestoreTask = Task { [weak self] in
@@ -7231,6 +7245,11 @@ final class SessionStore: ObservableObject {
         }
         return session.id
     }
+
+    /// One line per search-result resume: which copy, whose home, which login, and why. A
+    /// wrong-account resume is otherwise invisible until the tab opens empty.
+    static let resumeLogger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "dev.flightdeck.FlightDeck",
+                                     category: "resume")
 
     /// Where a search result's local conversation is now, and which login resumes it.
     struct ResumeTarget {
