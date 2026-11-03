@@ -6737,8 +6737,10 @@ final class SessionStore: ObservableObject {
             Self.teleportLogger.error("recordCloudLink failed: \(String(describing: error), privacy: .public)")
         }
 
+        // An untitled session is named by its repo and short id: `/rename` needs a title.
+        let title = CloudSessionSummary.displayTitle(plan.title, id: plan.cloudID, repo: plan.repo)
         let session = Session(
-            title: AgentID.claude.sanitizedTitle(plan.title) ?? plan.title,
+            title: AgentID.claude.sanitizedTitle(title) ?? title,
             // Filed under the checkout's project; claude runs in the worktree, exactly as a tab
             // that followed `EnterWorktree` does. See `Session.workingDirectory`.
             workingDirectory: checkout,
@@ -6907,7 +6909,11 @@ final class SessionStore: ObservableObject {
     /// and not `submitCommand`, which refuses a tab whose agent has not booted yet; the deferred
     /// queue retries every registry tick until the composer is there, as for a login tab.
     private func queueTeleportRename(_ id: UUID) {
-        guard let title = session(for: id).flatMap({ agent(of: id)?.sanitizedTitle($0.title) }) else { return }
+        guard let session = session(for: id) else { return }
+        // A tab from before untitled sessions had a fallback still needs one: without the
+        // `/rename` the teleport never materialises.
+        let fallback = session.cloudSessionID.map { CloudSessionSummary.displayTitle(session.title, id: $0, repo: nil) }
+        guard let title = agent(of: id)?.sanitizedTitle(fallback ?? session.title) else { return }
         pendingPrompts[id] = DeferredPrompt(
             text: "/rename \(title)", deadline: now().addingTimeInterval(Self.teleportRenameWindow),
             materialisesTeleport: true

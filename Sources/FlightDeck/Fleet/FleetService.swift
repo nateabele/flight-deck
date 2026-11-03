@@ -338,7 +338,7 @@ final class FleetService: ObservableObject {
         let remote = cloud
             .filter { SearchCandidates.cloudRow($0, hasVisibleLocalRow: visibleLocally) != .hidden }
             .map { stored in WireConversation(
-                id: stored.summary.id.rawValue, name: stored.summary.title,
+                id: stored.summary.id.rawValue, name: stored.summary.displayTitle,
                 projectPath: stored.projectPath ?? "", agent: AgentID.claude.rawValue,
                 origin: .cloud, repo: stored.summary.repo, branch: stored.summary.branch,
                 cloudState: stored.summary.state.rawValue, updatedAt: stored.summary.updatedAt

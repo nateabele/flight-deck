@@ -440,7 +440,8 @@ final class SQLiteSearchIndex: SearchIndex {
                 try step(owner)
 
                 bind(conversation, 1, summary.id.rawValue)
-                bind(conversation, 2, summary.title)
+                // The name a hit is shown under: an untitled session's fallback, not "".
+                bind(conversation, 2, summary.displayTitle)
                 bind(conversation, 3, summary.id.rawValue)
                 try step(conversation)
             }

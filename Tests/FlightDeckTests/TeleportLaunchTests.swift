@@ -688,6 +688,21 @@ final class TeleportLaunchTests: XCTestCase {
         XCTAssertEqual(store.repos.flatMap(\.sessions).first { $0.id == id }?.transcriptDirectory, worktree)
     }
 
+    /// I3. An untitled cloud session still materialises: the tab and its `/rename` use the
+    /// fallback title, since `/rename` with nothing after it is never typed.
+    func testUntitledSessionTeleportsUnderAFallbackTitleAndIsRenamed() async throws {
+        let store = makeStore()
+        let untitled = TeleportPlan(
+            cloudID: cloudID, accountID: SessionStore.builtInClaudeAccountID, title: "",
+            repo: "acme/widget", branch: nil, checkout: checkout
+        )
+        let id = try await store.openTeleport(untitled, checkout: checkout, selecting: true).get()
+
+        let tab = try XCTUnwrap(store.repos.flatMap(\.sessions).first { $0.id == id })
+        XCTAssertEqual(tab.title, "acme/widget · encrypt1")
+        XCTAssertEqual(store.pendingPrompts[id]?.text, "/rename acme/widget · encrypt1")
+    }
+
     // MARK: - Snapshot
 
     func testSnapshotDecodesWithoutCloudField() throws {

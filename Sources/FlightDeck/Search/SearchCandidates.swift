@@ -111,7 +111,7 @@ enum SearchCandidates {
             candidates.append(NameCandidate(
                 id: "conversation:\(summary.id.rawValue)",
                 kind: .conversation(summary.id.rawValue),
-                name: summary.title,
+                name: summary.displayTitle,
                 projectPath: path,
                 projectName: path.isEmpty ? "" : URL(fileURLWithPath: path).lastPathComponent,
                 // Unlike a local conversation, a cloud one has a real time to sort by, and

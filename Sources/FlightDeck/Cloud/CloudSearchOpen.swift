@@ -144,7 +144,7 @@ extension SearchResult {
         let path = stored.projectPath ?? ""
         return SearchResult(
             id: "conversation:\(summary.id.rawValue)", kind: .conversation(summary.id.rawValue),
-            title: summary.title,
+            title: summary.displayTitle,
             projectName: path.isEmpty ? "" : URL(fileURLWithPath: path).lastPathComponent,
             projectPath: path, tier: .transcript, recency: summary.updatedAt,
             highlightedRanges: [], snippet: nil, conversationID: summary.id.rawValue,
@@ -183,7 +183,7 @@ enum TeleportCheckoutPicker {
             pickFolder: { plan in
                 FolderPicker.choose(
                     prompt: "Teleport",
-                    message: "Choose a checkout of \(plan.repo) to open “\(plan.title)” in."
+                    message: "Choose a checkout of \(plan.repo) to open “\(CloudSessionSummary.displayTitle(plan.title, id: plan.cloudID, repo: plan.repo))” in."
                 )?.path
             },
             // `git config` per remote read: off the main actor, as for the registry.

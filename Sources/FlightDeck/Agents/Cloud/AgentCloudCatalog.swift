@@ -26,6 +26,15 @@ struct CloudSessionSummary: Equatable, Sendable {
     let createdAt: Date
     let updatedAt: Date
     let origin: String?
+
+    /// `title`, or for an untitled session `<repo> · <short id>` (`Cloud session <short id>`
+    /// without a repo): what a row shows and what a teleport tab is named and `/rename`d to.
+    var displayTitle: String { Self.displayTitle(title, id: id, repo: repo) }
+
+    static func displayTitle(_ title: String, id: CloudSessionID, repo: String?) -> String {
+        guard title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return title }
+        return repo.map { "\($0) · \(id.shortID)" } ?? "Cloud session \(id.shortID)"
+    }
 }
 
 /// The opaque cursor the API returns as `next_cursor`.

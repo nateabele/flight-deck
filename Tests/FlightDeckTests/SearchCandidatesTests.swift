@@ -213,6 +213,17 @@ final class SearchCandidatesTests: XCTestCase {
         XCTAssertEqual(rows.first?.origin, .cloud)
     }
 
+    /// I3. An untitled session is listed under its repo and short id, on the desk and in the
+    /// row a phone's `search.open` builds.
+    func testAnUntitledCloudSessionIsNamedByRepoAndShortID() {
+        let untitled = cloud("cse_01UntitledAAAA", title: "")
+        let candidates = SearchCandidates.build(
+            repos: [], conversations: [:], cloud: [untitled], modified: { _ in self.now }
+        )
+        XCTAssertEqual(candidates.first?.name, "owner/repo · tledaaaa")
+        XCTAssertEqual(SearchResult.cloud(untitled).title, "owner/repo · \(untitled.summary.id.shortID)")
+    }
+
     /// The first owner, in the order the index stores them, is the account a teleport runs
     /// under.
     func testACloudCandidatesAccountIsItsFirstOwner() {
