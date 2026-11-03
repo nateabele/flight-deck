@@ -239,6 +239,44 @@ final class SQLiteSearchIndexCloudTests: XCTestCase {
         XCTAssertEqual(try index.search(#""survivor"*"#, projects: [], limit: 10).map(\.conversationID), ["cse_one"])
     }
 
+    /// The cloud join must be a key lookup: as a SCAN it runs over every session for every
+    /// FTS match before LIMIT applies (1.6 s against 20 ms at 50k matches × 1,000 sessions).
+    func testSearchLooksUpCloudSessionsByKey() throws {
+        index = nil
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        let sql = "EXPLAIN QUERY PLAN " + SQLiteSearchIndex.searchSQL(projectCount: 2)
+        XCTAssertEqual(sqlite3_prepare_v2(db, sql, -1, &statement, nil), SQLITE_OK)
+        defer { sqlite3_finalize(statement) }
+        var steps: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            steps.append(String(cString: sqlite3_column_text(statement, 3)))
+        }
+        // A plan step reads "SCAN c …" / "SEARCH c USING …": the second word is the table alias.
+        let cloud = steps.filter { ["c", "cloud_session"].contains($0.split(separator: " ").dropFirst().first) }
+        XCTAssertFalse(cloud.isEmpty, "no cloud_session step in \(steps)")
+        for step in cloud {
+            XCTAssertTrue(step.hasPrefix("SEARCH"), "cloud_session is scanned: \(steps)")
+        }
+    }
+
+    /// A message fetch still in flight when its session is deleted must not leave text that
+    /// nothing can delete: prune skips `cloud:` sources and `finishCloudListing` only reaches
+    /// ids that have a `cloud_session` row.
+    func testIngestAfterDeleteStoresNothing() throws {
+        let id = CloudSessionID(rawValue: "cse_gone")
+        try index.upsertCloudSessions([summary("cse_gone")], account: "A", listedAt: t0)
+        try index.finishCloudListing(account: "A", listed: [])
+
+        try index.ingestCloudMessages([cloudMessage(1, "orphaned")], for: id, lastSequence: 1, textAsOf: t0)
+
+        XCTAssertEqual(try index.messageCount(forConversation: "cse_gone"), 0)
+        XCTAssertEqual(try index.search(#""orphaned"*"#, projects: [], limit: 10).count, 0)
+        XCTAssertEqual(try index.cloudSessions(), [])
+    }
+
     func testLinksAreOneToMany() throws {
         let id = CloudSessionID(rawValue: "cse_one")
         try index.upsertCloudSessions([summary("cse_one")], account: "A", listedAt: t0)

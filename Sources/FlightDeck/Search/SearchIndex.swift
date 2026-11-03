@@ -128,7 +128,8 @@ protocol SearchIndex: AnyObject {
     /// Stores a cloud session's compact message text, in one transaction: `source` is
     /// `cloud:<id>` and `offset` is the message's sequence, and re-ingesting a sequence
     /// replaces it rather than doubling it. Records `lastSequence`, and `textAsOf` — the
-    /// session `updatedAt` this text reflects.
+    /// session `updatedAt` this text reflects. A session with no stored row (deleted by
+    /// `finishCloudListing` while its fetch was in flight) stores nothing and does not throw.
     func ingestCloudMessages(
         _ messages: [CloudIndexedMessage], for id: CloudSessionID, lastSequence: Int,
         textAsOf: Date

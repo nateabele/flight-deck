@@ -225,6 +225,36 @@ final class SQLiteSearchIndex: SearchIndex {
 
     // MARK: - Query
 
+    /// The query `search` runs, for `projectCount` project placeholders. Its own member so a
+    /// test can `EXPLAIN QUERY PLAN` exactly this text.
+    static func searchSQL(projectCount: Int) -> String {
+        let placeholders = Array(repeating: "?", count: projectCount).joined(separator: ", ")
+        return """
+        SELECT m.id, m.conversation_id, m.project_path, m.timestamp, m.offset, m.source,
+               snippet(message_fts, 0, char(2), char(3), '…', 24),
+               s.agent, s.provenance, s.working_directory,
+               c.repo, c.branch, c.state
+        FROM message_fts
+        JOIN message m ON m.id = message_fts.rowid
+        -- LEFT JOIN, not JOIN: `ingest` now writes a source row's metadata in the same
+        -- commit as every message row it inserts, offset-bearing or not (see its
+        -- offset-less branch), so this protects only an index written before that was
+        -- true — a message row that really did outlive its source row. An inner join
+        -- would make such an old row's hits vanish outright instead of falling back to
+        -- the NULL defaults below.
+        LEFT JOIN source s ON s.path = m.source
+        -- `c.id = substr(…)`, not `m.source = 'cloud:' || c.id`: only an equality on `c.id`
+        -- itself is a primary-key lookup. The other spelling scans every session for every
+        -- FTS match before LIMIT applies. The prefix guard keeps local rows from probing.
+        LEFT JOIN cloud_session c
+          ON substr(m.source, 1, 6) = 'cloud:' AND c.id = substr(m.source, 7)
+        WHERE message_fts MATCH ?
+          AND (substr(m.source, 1, 6) = 'cloud:' OR m.project_path IN (\(placeholders)))
+        ORDER BY bm25(message_fts)
+        LIMIT ?
+        """
+    }
+
     func search(_ query: String, projects: [String], limit: Int) throws -> [TranscriptHit] {
         // The project filter is in SQL rather than applied to the results afterwards. Doing
         // it after LIMIT would let a project that has left the sidebar consume slots in the
@@ -233,27 +263,7 @@ final class SQLiteSearchIndex: SearchIndex {
         // Cloud rows bypass it: a cloud session belongs to an account, not to a sidebar
         // project, and may match no local checkout at all. The exemption is here, in the one
         // query, so the Mac panel, the phone and `flightdeck search` all see cloud hits alike.
-        let placeholders = Array(repeating: "?", count: projects.count).joined(separator: ", ")
-        let statement = try prepare("""
-            SELECT m.id, m.conversation_id, m.project_path, m.timestamp, m.offset, m.source,
-                   snippet(message_fts, 0, char(2), char(3), '…', 24),
-                   s.agent, s.provenance, s.working_directory,
-                   c.repo, c.branch, c.state
-            FROM message_fts
-            JOIN message m ON m.id = message_fts.rowid
-            -- LEFT JOIN, not JOIN: `ingest` now writes a source row's metadata in the same
-            -- commit as every message row it inserts, offset-bearing or not (see its
-            -- offset-less branch), so this protects only an index written before that was
-            -- true — a message row that really did outlive its source row. An inner join
-            -- would make such an old row's hits vanish outright instead of falling back to
-            -- the NULL defaults below.
-            LEFT JOIN source s ON s.path = m.source
-            LEFT JOIN cloud_session c ON m.source = 'cloud:' || c.id
-            WHERE message_fts MATCH ?
-              AND (m.source LIKE 'cloud:%' OR m.project_path IN (\(placeholders)))
-            ORDER BY bm25(message_fts)
-            LIMIT ?
-            """)
+        let statement = try prepare(Self.searchSQL(projectCount: projects.count))
         defer { sqlite3_finalize(statement) }
 
         bind(statement, 1, query)
@@ -495,6 +505,15 @@ final class SQLiteSearchIndex: SearchIndex {
     ) throws {
         let source = Self.cloudSource(id)
         try transaction {
+            // No session row means `finishCloudListing` deleted it while this fetch was in
+            // flight. Text stored now would be unreachable by every delete path — `prune`
+            // skips `cloud:` sources and `finishCloudListing` walks `cloud_session` — and
+            // would answer every search forever, so it is dropped, not stored.
+            let known = try prepare("SELECT 1 FROM cloud_session WHERE id = ?")
+            defer { sqlite3_finalize(known) }
+            bind(known, 1, id.rawValue)
+            guard sqlite3_step(known) == SQLITE_ROW else { return }
+
             // Replace-by-sequence first: `message_identity` is (source, timestamp, text), so a
             // message whose text was revised under the same sequence would otherwise land
             // beside its old self rather than replacing it. FTS before `message`, for the
@@ -759,7 +778,11 @@ final class SQLiteSearchIndex: SearchIndex {
               source TEXT NOT NULL,
               offset INTEGER NOT NULL
             );
-            CREATE INDEX message_by_source ON message(source);
+            -- (source, offset) rather than (source) alone: a cloud session re-ingests by
+            -- (source, sequence-as-offset), and without the second column each replace scans
+            -- the session's rows, quadratic over one ingest. Its leading column still serves
+            -- every by-source lookup.
+            CREATE INDEX message_by_source ON message(source, offset);
             CREATE INDEX message_by_conversation ON message(conversation_id);
             -- Makes double-ingest a no-op rather than a duplicate row: backfill and live
             -- ingest can both cover the same appended bytes (see the `ingest` doc comment),
