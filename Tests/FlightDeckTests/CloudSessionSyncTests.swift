@@ -106,6 +106,7 @@ private final class StuckCatalog: AgentCloudCatalog, @unchecked Sendable {
 private struct FakeRemotes: GitRemoteReading {
     let remotes: [String: [String]]
     func remoteURLs(at path: String) -> [String] { remotes[path] ?? [] }
+    func mainCheckout(of path: String) -> String? { nil }
 }
 
 final class CloudSessionSyncTests: XCTestCase {

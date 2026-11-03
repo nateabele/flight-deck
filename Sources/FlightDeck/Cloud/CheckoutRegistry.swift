@@ -1,9 +1,13 @@
 // Sources/FlightDeck/Cloud/CheckoutRegistry.swift
 import Foundation
 
-/// Reads the remote URLs configured at a checkout.
+/// Reads the remote URLs configured at a checkout, and which main checkout a linked worktree
+/// belongs to.
 protocol GitRemoteReading: Sendable {
     func remoteURLs(at path: String) -> [String]
+    /// The main checkout of the repository `path` is in — for a linked worktree, the checkout
+    /// it was added from — or nil when git cannot say.
+    func mainCheckout(of path: String) -> String?
 }
 
 /// `git -C <path> config --get-regexp ^remote\..*\.url$`, cached by path and the mtime of the
@@ -17,6 +21,22 @@ final class ShellGitRemoteReader: GitRemoteReading, @unchecked Sendable {
 
     private let lock = NSLock()
     private var cache: [String: Cached] = [:]
+    /// A linked worktree never moves to another repository, so this needs no invalidation.
+    private var mains: [String: String] = [:]
+
+    /// The parent of `git rev-parse --git-common-dir`, which is the main checkout's `.git` for
+    /// every worktree of a non-bare repository.
+    func mainCheckout(of path: String) -> String? {
+        if let hit = lock.withLock({ mains[path] }) { return hit }
+        guard let result = try? GitProcess.run(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: path),
+              result.status == 0
+        else { return nil }
+        let common = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (common as NSString).lastPathComponent == ".git" else { return nil }
+        let main = (common as NSString).deletingLastPathComponent
+        lock.withLock { mains[path] = main }
+        return main
+    }
 
     func remoteURLs(at path: String) -> [String] {
         let modified = Self.configModificationDate(at: path)
@@ -109,13 +129,18 @@ actor CheckoutRegistry {
     }
 
     /// Rebuilds the repo index from every known project and transcript working directory
-    /// that still exists on disk.
+    /// that still exists on disk, each standing for the checkout `candidate(for:)` names.
     func refresh() async {
         var recency: [String: Date] = [:]
         for project in known.all { recency[project.path] = project.lastUsed }
         for cwd in transcriptCWDs() where recency[cwd] == nil { recency[cwd] = .distantPast }
+        var latest: [String: Date] = [:]
+        for (path, lastUsed) in recency {
+            guard let checkout = candidate(for: path) else { continue }
+            latest[checkout] = max(latest[checkout] ?? .distantPast, lastUsed)
+        }
         var next: [String: [(path: String, lastUsed: Date)]] = [:]
-        for (path, lastUsed) in recency where Self.exists(path) {
+        for (path, lastUsed) in latest {
             for repo in repos(at: path) {
                 next[repo, default: []].append((path, lastUsed))
             }
@@ -123,16 +148,43 @@ actor CheckoutRegistry {
         index = next
     }
 
-    /// A sidebar path that matches wins; otherwise the most recently used match.
+    /// A sidebar path that matches wins; otherwise a main checkout over anything else, then
+    /// the most recently used, then the first by path, so equal candidates always give the
+    /// same answer. Never a linked worktree whose main checkout is known, and never a path
+    /// inside `.claude/worktrees/`: the answer is what a teleport worktree is added from.
     func checkout(forRepo repo: String, sidebar: [String]) -> String? {
         let wanted = repo.lowercased()
-        for path in sidebar where Self.exists(path) && repos(at: path).contains(wanted) {
-            return path
+        let fromSidebar = sidebar.compactMap(candidate(for:)).filter { repos(at: $0).contains(wanted) }
+        if let match = fromSidebar.first(where: Self.isMainCheckout) ?? fromSidebar.first {
+            return match
         }
         return index[wanted]?
             .filter { Self.exists($0.path) }
-            .max { $0.lastUsed < $1.lastUsed }?
+            .map { (path: $0.path, lastUsed: $0.lastUsed, main: Self.isMainCheckout($0.path)) }
+            .min { a, b in
+                if a.main != b.main { return a.main }
+                if a.lastUsed != b.lastUsed { return a.lastUsed > b.lastUsed }
+                return a.path < b.path
+            }?
             .path
+    }
+
+    /// The checkout `path` stands for, or nil when it stands for none. A main checkout stands
+    /// for itself. A linked worktree — a teleport's under `.claude/worktrees/` included — stands
+    /// for the main checkout it was added from, when that still exists. A teleport path whose
+    /// main checkout cannot be found stands for nothing: adding a worktree inside it would nest
+    /// one teleport in another. Anything else (a plain directory, a linked worktree git cannot
+    /// place) stands for itself, behind every main checkout.
+    private func candidate(for path: String) -> String? {
+        guard Self.exists(path) else { return nil }
+        if Self.isMainCheckout(path) { return path }
+        let teleport = Self.isInsideTeleportWorktrees(path)
+        guard teleport || Self.isLinkedWorktree(path) else { return path }
+        if let main = git.mainCheckout(of: path), main != path, Self.exists(main),
+           !Self.isInsideTeleportWorktrees(main) {
+            return main
+        }
+        return teleport ? nil : path
     }
 
     private func repos(at path: String) -> Set<String> {
@@ -142,5 +194,22 @@ actor CheckoutRegistry {
     private static func exists(_ path: String) -> Bool {
         var isDirectory: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
+    /// `.git` is a directory: the checkout that owns the repository.
+    private static func isMainCheckout(_ path: String) -> Bool {
+        exists((path as NSString).appendingPathComponent(".git"))
+    }
+
+    /// `.git` is a file pointing at a private git dir: `git worktree add`'s doing.
+    private static func isLinkedWorktree(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(
+            atPath: (path as NSString).appendingPathComponent(".git"), isDirectory: &isDirectory
+        ) && !isDirectory.boolValue
+    }
+
+    private static func isInsideTeleportWorktrees(_ path: String) -> Bool {
+        (path + "/").contains("/.claude/worktrees/")
     }
 }
