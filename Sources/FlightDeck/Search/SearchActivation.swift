@@ -31,6 +31,9 @@ enum SearchActivation {
         let updatedAt: Date
         /// Whether a local transcript exists for a linked conversation.
         let transcriptExists: (UUID) -> Bool
+        /// Whether a link's worktree directory is still on disk. A transcript without its
+        /// worktree is not resumable: claude would run in the main checkout.
+        let worktreeExists: (String) -> Bool
     }
 
     enum Activation: Equatable {
@@ -117,8 +120,9 @@ enum SearchActivation {
             )
     }
 
-    /// A cloud result: select its open tab, else resume the newest current local copy, else
-    /// teleport it (or refuse when there is nowhere to teleport from).
+    /// A cloud result: select its open tab, else resume the newest current local copy whose
+    /// worktree is still there, else teleport it (or refuse when there is nowhere to teleport
+    /// from).
     private static func planCloud(
         for result: SearchResult,
         openSessions: [ActiveSession],
@@ -135,7 +139,8 @@ enum SearchActivation {
         }
 
         if let cloud,
-           let link = cloud.links.filter({ cloud.transcriptExists($0.localConversationID) })
+           let link = cloud.links
+               .filter({ cloud.transcriptExists($0.localConversationID) && cloud.worktreeExists($0.worktreePath) })
                .max(by: { $0.teleportedAt < $1.teleportedAt }),
            cloud.updatedAt <= link.teleportedAt {
             let conversation = link.localConversationID.uuidString.lowercased()

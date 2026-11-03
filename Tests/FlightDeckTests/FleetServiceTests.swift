@@ -1340,6 +1340,7 @@ extension FleetServiceTests {
             )
             store.transcriptFileExists = { $0 == transcript }
             store.prepareTeleportWorktree = { _, _, _ in prepared.value += 1; return "/unused" }
+            store.teleportWorktreeExists = { _ in true }
         }
 
         guard case .session(_, let id) = reply else { return XCTFail("expected a tab, got \(reply)") }

@@ -56,7 +56,8 @@ extension SessionStore {
                 guard let self, let link = links.first(where: { $0.localConversationID == local })
                 else { return false }
                 return self.cloudLinkTranscriptExists(link)
-            }
+            },
+            worktreeExists: { [weak self] path in self?.teleportWorktreeExists(path) ?? false }
         )
     }
 
@@ -88,7 +89,10 @@ extension SessionStore {
             case .failure(let failure): return .teleportFailed(failure)
             }
         case .select, .resume, .addProjectThenResume:
-            return openConversation(activation, selecting: selecting).map(SearchOpenOutcome.opened) ?? .notOpened
+            // Through the store's directory seam, so a linked resume and the plan above agree on
+            // whether its worktree is there.
+            return openConversation(activation, directoryExists: teleportWorktreeExists, selecting: selecting)
+                .map(SearchOpenOutcome.opened) ?? .notOpened
         }
     }
 

@@ -214,7 +214,7 @@ final class SearchActivationTests: XCTestCase {
         let conversation = UUID()
         let facts = SearchActivation.CloudActivationFacts(
             links: [link(at: t0, conversation: conversation), link(at: t0 - 50)],
-            updatedAt: t0, transcriptExists: { _ in true }
+            updatedAt: t0, transcriptExists: { _ in true }, worktreeExists: { _ in true }
         )
         let plan = SearchActivation.plan(
             for: cloudResult(), openSessions: [], projects: ["/w/app"], cloud: facts
@@ -230,7 +230,7 @@ final class SearchActivationTests: XCTestCase {
         let conversation = UUID()
         let facts = SearchActivation.CloudActivationFacts(
             links: [link(at: t0, conversation: conversation)], updatedAt: t0,
-            transcriptExists: { _ in true }
+            transcriptExists: { _ in true }, worktreeExists: { _ in true }
         )
         let plan = SearchActivation.plan(
             for: cloudResult(), openSessions: [], projects: [], cloud: facts
@@ -244,7 +244,7 @@ final class SearchActivationTests: XCTestCase {
 
     func testCloudNewerThanLinkTeleportsAgain() {
         let facts = SearchActivation.CloudActivationFacts(
-            links: [link(at: t0)], updatedAt: t0 + 1, transcriptExists: { _ in true }
+            links: [link(at: t0)], updatedAt: t0 + 1, transcriptExists: { _ in true }, worktreeExists: { _ in true }
         )
         let plan = SearchActivation.plan(
             for: cloudResult(), openSessions: [], projects: ["/w/app"], cloud: facts
@@ -254,7 +254,20 @@ final class SearchActivationTests: XCTestCase {
 
     func testCloudLinkWithoutTranscriptTeleports() {
         let facts = SearchActivation.CloudActivationFacts(
-            links: [link(at: t0)], updatedAt: t0, transcriptExists: { _ in false }
+            links: [link(at: t0)], updatedAt: t0, transcriptExists: { _ in false }, worktreeExists: { _ in true }
+        )
+        let plan = SearchActivation.plan(
+            for: cloudResult(), openSessions: [], projects: ["/w/app"], cloud: facts
+        )
+        guard case .teleport = plan else { return XCTFail("expected teleport, got \(plan)") }
+    }
+
+    /// I1. The transcript is there but its worktree is not: resuming would run claude in the
+    /// main checkout, so the session is teleported afresh instead.
+    func testCloudLinkWhoseWorktreeIsGoneTeleports() {
+        let facts = SearchActivation.CloudActivationFacts(
+            links: [link(at: t0)], updatedAt: t0, transcriptExists: { _ in true },
+            worktreeExists: { $0 != "/w/app-wt" }
         )
         let plan = SearchActivation.plan(
             for: cloudResult(), openSessions: [], projects: ["/w/app"], cloud: facts

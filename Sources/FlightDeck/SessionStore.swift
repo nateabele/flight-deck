@@ -5048,12 +5048,12 @@ final class SessionStore: ObservableObject {
             // `--plugin-dir` is claude's alone; codex picks its skill up from `CODEX_HOME`,
             // which `CodexDelegateSkill` keeps current without a command.
             if isLive, !orphaned, session.agent == .claude { adoptedClaudeTabs.insert(entry.id) }
-            // A teleported tab that lost its worktree before its transcript was written is the
-            // exception to the project-directory fallback above: it keeps the path it lost, gets
-            // no terminal yet, and `rebuildLostTeleportWorktree` brings the worktree back and
-            // teleports there. Falling back would resume an empty session in the main checkout.
+            // A teleported tab that lost its worktree is the exception to the project-directory
+            // fallback above: it keeps the path it lost, gets no terminal yet, and
+            // `rebuildLostTeleportWorktree` brings the worktree back and resumes or teleports
+            // there. Falling back would run claude in the main checkout.
             var rebuildsWorktree = false
-            if !orphaned, !deferred, !isLive, transcriptDirectory != recorded {
+            if !orphaned, !deferred, !isLive {
                 var lost = session
                 lost.transcriptDirectory = recorded
                 if teleportWorktreeIsLost(lost, directoryExists: directoryExists) {
@@ -6579,11 +6579,22 @@ final class SessionStore: ObservableObject {
         directoryExists: (String) -> Bool
     ) -> Bool {
         var session = session
+        let orphaned = accountIsMissing(for: session)
+        // A teleport tab whose worktree has gone: as in `restore`, no terminal until
+        // `rebuildLostTeleportWorktree` has brought the worktree back. Never the fallback below,
+        // which would run claude in the main checkout.
+        if !orphaned, teleportWorktreeIsLost(session, directoryExists: directoryExists) {
+            insertSession(
+                session, in: URL(fileURLWithPath: projectPath, isDirectory: true), initialInput: "",
+                at: index, deferSurface: true
+            )
+            rebuildLostTeleportWorktree(session.id)
+            return false
+        }
         if !directoryExists(session.transcriptDirectory) {
             session.transcriptDirectory = session.workingDirectory
         }
 
-        let orphaned = accountIsMissing(for: session)
         let deferred = session.agent.negotiatesIdentity
         // A teleported tab whose transcript was never written: see `teleportRelaunchCommand`.
         let reteleport = orphaned || deferred ? nil : teleportRelaunchCommand(for: session)
@@ -6768,12 +6779,13 @@ final class SessionStore: ObservableObject {
         return teleportCommand(for: session)
     }
 
-    /// A teleport tab whose worktree has gone before claude wrote its transcript. Resuming it
-    /// anywhere else would start an empty session (in the main checkout, for the project
-    /// fallback); see `rebuildLostTeleportWorktree`.
+    /// A teleport tab whose worktree has gone, whether or not claude wrote its transcript, or
+    /// one filed in its own checkout (an older build's directory fallback). Either way the only
+    /// directory left to run claude in is the main checkout, which a teleport never touches; see
+    /// `rebuildLostTeleportWorktree`.
     private func teleportWorktreeIsLost(_ session: Session, directoryExists: (String) -> Bool) -> Bool {
-        session.cloudSessionID != nil && session.transcriptDirectory != session.workingDirectory
-            && !directoryExists(session.transcriptDirectory) && !teleportTranscriptExists(session)
+        session.cloudSessionID != nil
+            && (session.transcriptDirectory == session.workingDirectory || !directoryExists(session.transcriptDirectory))
     }
 
     /// Test seam: whether a teleport tab's worktree is still on disk, for Restart Terminal,
@@ -6791,8 +6803,9 @@ final class SessionStore: ObservableObject {
     /// The worktree comes from the tab's own checkout (its `workingDirectory`), for the repo and
     /// branch the index holds for its cloud session, at the lost path when that is free and a
     /// suffixed one otherwise — off the main actor, like `openTeleport`'s. The tab and its cloud
-    /// link then move to the new path, and `makeAttachSurface` teleports again with the same
-    /// local id and queues the `/rename` (`teleportRelaunchCommand`). On failure the tab stays
+    /// link then move to the new path. A transcript claude wrote there before is resumed (the
+    /// same path is what lets `--resume` find it); otherwise `makeAttachSurface` teleports again
+    /// with the same local id and queues the `/rename` (`teleportRelaunchCommand`). On failure the tab stays
     /// as it is — no terminal, nothing typed, the lost path kept so the next launch or Restart
     /// Terminal tries again — and the reason goes to the launch-failure reporter. Never claude
     /// in the main checkout.
@@ -6806,7 +6819,11 @@ final class SessionStore: ObservableObject {
         let accountID = session.accountID?.uuidString ?? Self.builtInClaudeAccountID
         let title = session.title
         let prepare = prepareTeleportWorktree
+        let teardown = pendingTeardowns[id]?.task
         deferredSurfaceBuilds[id] = Task { [weak self] in
+            // A reopen whose close is still tearing down: the teardown would kill the new
+            // terminal, as `insertSession` explains.
+            await teardown?.value
             let index = self?.searchIndex
             let prepared = await Task.detached { () -> Result<String, Error> in
                 Result {
@@ -6836,7 +6853,17 @@ final class SessionStore: ObservableObject {
                     Self.teleportLogger.error("recordCloudLink failed: \(String(describing: error), privacy: .public)")
                 }
                 self.retarget(id, to: worktree)
-                guard self.makeAttachSurface(id: id) != nil else { return }
+                // Back at its own path, a written transcript is resumed; anywhere else (or
+                // never written) `makeAttachSurface` teleports again with the same local id.
+                guard let rebuilt = self.session(for: id) else { return }
+                var resume: String?
+                if self.teleportRelaunchCommand(for: rebuilt) == nil {
+                    let adapter = self.adapter(for: self.instance(for: rebuilt))
+                    resume = adapter.resumeCommand(
+                        adapter.binding(for: rebuilt), rebuilt,
+                        self.options(for: rebuilt.agent, project: rebuilt.workingDirectory))
+                }
+                guard self.makeAttachSurface(id: id, typed: resume) != nil else { return }
                 self.report(self.terminalSize, to: id)
                 self.provider?.tick()
             case .failure(let error):

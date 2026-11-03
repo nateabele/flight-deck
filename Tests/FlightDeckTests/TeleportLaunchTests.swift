@@ -559,6 +559,132 @@ final class TeleportLaunchTests: XCTestCase {
         XCTAssertEqual(store.pendingRenamesForTesting[id], "Mine")
     }
 
+    // MARK: - Final fix wave: a teleport never runs in the main checkout (I1)
+
+    /// Restore, transcript written, worktree gone: the worktree comes back at its own path, where
+    /// `--resume` finds the transcript — never `claude --resume` in the checkout.
+    func testRestoreWithTranscriptAndDeletedWorktreeRecreatesItAndResumesThere() async throws {
+        let tab = UUID(), local = UUID()
+        let persistence = FakePersistence()
+        persistence.stored = teleportSnapshot(tab: tab, local: local)
+        let provider = CapturingProvider()
+        let index = LinkRecordingIndex()
+        index.sessions = [storedSession()]
+        let reporter = SpyReporter()
+        let store = makeStore(persistence: persistence, provider: provider, index: index, reporter: reporter)
+        store.transcriptFileExists = { _ in true }
+        let log = PrepareLog()
+        let worktree = worktree
+        store.prepareTeleportWorktree = { checkout, plan, preferred in
+            log.record(checkout, plan, preferred)
+            return preferred ?? "/unexpected"
+        }
+
+        XCTAssertTrue(store.restore(directoryExists: { $0 != worktree }))
+        XCTAssertTrue(provider.configs.isEmpty, "no terminal until the worktree is back")
+        await store.settleTeardownsForTesting()
+
+        XCTAssertEqual(log.calls.map(\.preferred), [worktree])
+        XCTAssertFalse(provider.configs.contains { $0.workingDirectory == checkout }, "never in the checkout")
+        let config = try XCTUnwrap(provider.configs.last)
+        XCTAssertEqual(config.workingDirectory, worktree)
+        let input = try XCTUnwrap(config.initialInput)
+        XCTAssertTrue(input.hasPrefix("claude --resume \(local.uuidString.lowercased())"), input)
+        XCTAssertNil(store.pendingPrompts[tab], "nothing is typed into a resumed teleport tab")
+        XCTAssertTrue(reporter.errors.isEmpty)
+    }
+
+    /// A teleport tab filed in its own checkout (an older build's fallback) has lost its worktree
+    /// as surely as one whose directory is gone: it gets a fresh one, never a shell in the checkout.
+    func testRestoreOfATeleportTabFiledInItsCheckoutMakesAWorktree() async throws {
+        let tab = UUID(), local = UUID()
+        let persistence = FakePersistence()
+        persistence.stored = SessionSnapshot(
+            sessions: [.init(
+                id: tab, title: title, workingDirectory: checkout, transcriptDirectory: checkout,
+                pinnedConversationID: local, activity: "busy", agent: .claude,
+                cloudSessionID: cloudID.rawValue
+            )],
+            selectedSessionID: tab, sessionCounter: 1
+        )
+        let provider = CapturingProvider()
+        let index = LinkRecordingIndex()
+        index.sessions = [storedSession()]
+        let store = makeStore(persistence: persistence, provider: provider, index: index)
+        store.transcriptFileExists = { _ in true }
+        let worktree = worktree
+        store.prepareTeleportWorktree = { _, _, _ in worktree }
+
+        XCTAssertTrue(store.restore(directoryExists: { _ in true }))
+        await store.settleTeardownsForTesting()
+
+        XCTAssertFalse(provider.configs.contains { $0.workingDirectory == checkout }, "never in the checkout")
+        XCTAssertEqual(provider.configs.last?.workingDirectory, worktree)
+    }
+
+    /// ⌘⇧T (and the phone's reopen) go through `resumeExisting`: a reopened teleport tab whose
+    /// worktree is gone gets it back, transcript or not.
+    func testReopenOfATeleportTabWhoseWorktreeIsGoneRebuildsIt() async throws {
+        for transcript in [true, false] {
+            let provider = CapturingProvider()
+            let index = LinkRecordingIndex()
+            index.sessions = [storedSession()]
+            let store = makeStore(provider: provider, index: index)
+            store.transcriptFileExists = { _ in transcript }
+            let id = try await store.openTeleport(plan(), checkout: checkout, selecting: true).get()
+            let local = try XCTUnwrap(store.repos.flatMap(\.sessions).first { $0.id == id }).pinnedConversationID
+            store.closeSession(id)
+            provider.configs.removeAll()
+            let log = PrepareLog()
+            store.prepareTeleportWorktree = { checkout, plan, preferred in
+                log.record(checkout, plan, preferred)
+                return preferred ?? "/unexpected"
+            }
+            let worktree = worktree
+
+            store.reopenLastClosed(directoryExists: { $0 != worktree })
+            await store.settleTeardownsForTesting()
+
+            XCTAssertEqual(log.calls.map(\.preferred), [worktree], "transcript: \(transcript)")
+            XCTAssertFalse(provider.configs.contains { $0.workingDirectory == checkout }, "transcript: \(transcript)")
+            let config = try XCTUnwrap(provider.configs.last, "transcript: \(transcript)")
+            XCTAssertEqual(config.workingDirectory, worktree)
+            let input = config.initialInput ?? ""
+            XCTAssertTrue(
+                input.hasPrefix(transcript ? "claude --resume \(local.uuidString.lowercased())" : teleportPrefix(local)),
+                "transcript: \(transcript): \(input)")
+        }
+    }
+
+    /// ⌘K's linked `.resume` of a teleported conversation whose worktree is gone, when the
+    /// worktree cannot be made again: reported, and nothing runs anywhere.
+    func testLinkedResumeWhoseWorktreeCannotBeRecreatedRunsNothing() async throws {
+        let provider = CapturingProvider()
+        let index = LinkRecordingIndex()
+        index.sessions = [storedSession()]
+        let reporter = SpyReporter()
+        let store = makeStore(provider: provider, index: index, reporter: reporter)
+        store.transcriptFileExists = { _ in true }
+        store.prepareTeleportWorktree = { _, _, _ in throw TeleportWorktreeError.gitFailed("offline") }
+        let local = UUID()
+        let worktree = worktree
+
+        let id = store.openConversation(
+            .resume(
+                conversationID: local.uuidString.lowercased(), projectPath: checkout, title: title,
+                agent: .claude, workingDirectory: worktree, transcriptPath: "",
+                accountID: SessionStore.builtInClaudeAccountID, cloudSessionID: cloudID
+            ),
+            directoryExists: { $0 != worktree }
+        )
+        await store.settleTeardownsForTesting()
+
+        XCTAssertNotNil(id)
+        XCTAssertTrue(provider.configs.isEmpty, "no shell, in the checkout or anywhere")
+        XCTAssertEqual(reporter.errors.count, 1)
+        XCTAssertEqual(store.repos.flatMap(\.sessions).first { $0.id == id }?.transcriptDirectory, worktree)
+    }
+
     // MARK: - Snapshot
 
     func testSnapshotDecodesWithoutCloudField() throws {
