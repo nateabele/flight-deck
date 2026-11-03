@@ -145,6 +145,7 @@ struct CodexAdapter: AgentAdapter {
     static let openPromptReader: AgentOpenPromptReader? = nil
 
     static let searchCorpus: AgentSearchCorpus? = CodexSearchCorpus()
+    static let cloudCatalog: AgentCloudCatalog? = nil
 
     /// Shared-daemon dialogs are answered by request id; legacy and local TUI dialogs
     /// keep the screen driver. SessionStore chooses using the offer's identity.

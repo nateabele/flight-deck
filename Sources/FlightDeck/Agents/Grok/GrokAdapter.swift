@@ -23,6 +23,7 @@ struct GrokAdapter: AgentAdapter {
     static let dialogDriver: AgentDialogDriver? = GrokDialogDriver()
     static let openPromptReader: AgentOpenPromptReader? = GrokOpenPromptReader()
     static let searchCorpus: AgentSearchCorpus? = GrokSearchCorpus()
+    static let cloudCatalog: AgentCloudCatalog? = nil
 
     /// **`nil`.** grok's permission requests carry no id in `events.jsonl` (`GrokStatusFold`
     /// counts them for that reason) and grok exposes no endpoint that answers one, so its

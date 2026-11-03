@@ -53,6 +53,7 @@ final class CodexOptionsRoutingTests: XCTestCase {
         }
         static let openPromptReader: AgentOpenPromptReader? = CodexAdapter.openPromptReader
         static let searchCorpus: AgentSearchCorpus? = CodexAdapter.searchCorpus
+        static let cloudCatalog: AgentCloudCatalog? = nil
         static let promptResponder: AgentPromptResponder? = CodexAdapter.promptResponder
         private(set) var prepared: [AgentOptions] = []
 

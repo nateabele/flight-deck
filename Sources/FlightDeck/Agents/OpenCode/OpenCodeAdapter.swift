@@ -40,6 +40,7 @@ struct OpenCodeAdapter: AgentAdapter {
     static let turnRecovery: AgentTurnRecovery? = OpenCodeTurnRecovery()
     static let openPromptReader: AgentOpenPromptReader? = OpenCodeOpenPromptReader()
     static let searchCorpus: AgentSearchCorpus? = OpenCodeSearchCorpus()
+    static let cloudCatalog: AgentCloudCatalog? = nil
     static let promptResponder: AgentPromptResponder? = OpenCodePromptResponder()
 
     /// OpenCode mints the id; it can also say the conversation is gone (`GET /session/{id}`

@@ -80,6 +80,7 @@ struct ClaudeAdapter: AgentAdapter {
     static let openPromptReader: AgentOpenPromptReader? = ClaudeOpenPromptReader()
 
     static let searchCorpus: AgentSearchCorpus? = ClaudeSearchCorpus()
+    static let cloudCatalog: AgentCloudCatalog? = nil
 
     /// **`nil`.** Claude's dialogs exist only on its screen — no API names a pending request —
     /// so they are answered by `dialogDriver`'s keystrokes or not at all.

@@ -374,6 +374,7 @@ final class AgentRoutingTests: XCTestCase {
         }
         static let openPromptReader: AgentOpenPromptReader? = ClaudeAdapter.openPromptReader
         static let searchCorpus: AgentSearchCorpus? = ClaudeAdapter.searchCorpus
+        static let cloudCatalog: AgentCloudCatalog? = nil
         static let promptResponder: AgentPromptResponder? = ClaudeAdapter.promptResponder
 
         func prepare(for session: Session, options: AgentOptions) async throws -> AgentBinding {
@@ -427,6 +428,7 @@ final class AgentRoutingTests: XCTestCase {
         static var openPromptReader: (any AgentOpenPromptReader)? { ClaudeAdapter.openPromptReader }
         static let promptResponder: AgentPromptResponder? = ClaudeAdapter.promptResponder
         static var searchCorpus: (any AgentSearchCorpus)? { ClaudeAdapter.searchCorpus }
+        static var cloudCatalog: (any AgentCloudCatalog)? { nil }
         nonisolated static var homeMarkerFile: String { ClaudeAdapter.homeMarkerFile }
 
         nonisolated static func sanitizedTitle(_ raw: String) -> String? {

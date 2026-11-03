@@ -299,6 +299,14 @@ protocol AgentAdapter {
     /// silent default is how a third agent would ship looking searchable and finding nothing.
     static var searchCorpus: AgentSearchCorpus? { get }
 
+    /// **How this agent's cloud-hosted sessions are listed and read — or `nil`, the refusal for
+    /// an agent with no cloud.** Consulted by the ⌘K cloud-session index, reached through
+    /// `AgentID.cloudCatalog`.
+    ///
+    /// No default, for `searchCorpus`'s reason: `nil` is a real answer most agents give, and an
+    /// agent added later should have to say which side of it it is on.
+    static var cloudCatalog: AgentCloudCatalog? { get }
+
     /// **The key that stops this agent's running turn** — or cancels the dialog it is blocked on.
     /// Escape for claude and codex; grok ignores Escape for both and takes Ctrl+C.
     static var interruptKey: AgentInterruptKey { get }
@@ -868,6 +876,18 @@ extension AgentID {
         case .grok: GrokAdapter.searchCorpus
         case .gemini: GeminiAdapter.searchCorpus
         case .opencode: OpenCodeAdapter.searchCorpus
+        }
+    }
+
+    /// See `AgentAdapter.cloudCatalog`. `nonisolated` for `searchCorpus`'s reason: the index
+    /// sync runs off the main actor and the object it returns is `Sendable`.
+    nonisolated var cloudCatalog: AgentCloudCatalog? {
+        switch self {
+        case .claude: ClaudeAdapter.cloudCatalog
+        case .codex: CodexAdapter.cloudCatalog
+        case .grok: GrokAdapter.cloudCatalog
+        case .gemini: GeminiAdapter.cloudCatalog
+        case .opencode: OpenCodeAdapter.cloudCatalog
         }
     }
 

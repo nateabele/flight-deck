@@ -31,6 +31,7 @@ struct GeminiAdapter: AgentAdapter {
     static let dialogDriver: AgentDialogDriver? = GeminiDialogDriver()
     static let openPromptReader: AgentOpenPromptReader? = GeminiOpenPromptReader()
     static let searchCorpus: AgentSearchCorpus? = GeminiSearchCorpus()
+    static let cloudCatalog: AgentCloudCatalog? = nil
 
     /// **`nil`.** agy offers no API a running TUI's pending request can be answered through;
     /// its dialogs are on its screen only.
