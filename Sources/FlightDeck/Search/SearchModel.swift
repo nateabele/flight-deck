@@ -26,6 +26,8 @@ final class SearchModel: ObservableObject {
     @Published private(set) var results: [SearchResult] = []
     @Published var selectedID: SearchResult.ID?
     @Published private(set) var indexingProgress: SearchIndexBuilder.Progress?
+    /// The cloud footer line, pushed in by `CloudSessionSync` after each sync. nil hides it.
+    @Published private(set) var cloudStatus: CloudSyncStatus?
 
     private let index: SearchIndex
     private let projects: () -> [String]
@@ -50,6 +52,10 @@ final class SearchModel: ObservableObject {
 
     func indexingProgressChanged(_ progress: SearchIndexBuilder.Progress?) {
         indexingProgress = progress
+    }
+
+    func cloudStatusChanged(_ status: CloudSyncStatus?) {
+        cloudStatus = status
     }
 
     func open() {

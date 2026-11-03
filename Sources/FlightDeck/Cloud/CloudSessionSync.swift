@@ -1,0 +1,299 @@
+import Foundation
+import IntakeKit
+import OSLog
+
+/// One Claude account whose cloud sessions are synced.
+struct CloudSyncAccount: Sendable {
+    /// The owner key the index records: `AgentAccount.id.uuidString`, or `"builtin:claude"`
+    /// for the built-in home when no account record names it.
+    let id: String
+    let displayName: String
+    let account: AgentAccount
+
+    static let builtInID = "builtin:claude"
+
+    /// Every live Claude account, plus the built-in `~/.claude` home — the same enumeration
+    /// `ModelListTargets` makes. The built-in home is left out when an account record already
+    /// names it (it would be listed twice under two owner keys) and when it does not exist
+    /// (no Claude login on this Mac, so nothing to sync and no sign-in to nag about).
+    static func claude(
+        live: [AgentAccount],
+        builtInExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
+    ) -> [CloudSyncAccount] {
+        let mine = live.filter { $0.agent == .claude && !$0.isRemoved }
+        var accounts = mine.map { CloudSyncAccount(id: $0.id.uuidString, displayName: $0.displayName, account: $0) }
+        let home = AgentID.claude.builtInHome
+        if !mine.contains(where: \.isBuiltIn), builtInExists(home) {
+            let name = AccountDirectory.identity(atHome: home, agent: .claude)?.email ?? "Default"
+            accounts.append(CloudSyncAccount(
+                id: builtInID, displayName: name,
+                account: AgentAccount(agent: .claude, displayName: name, home: home)))
+        }
+        return accounts
+    }
+}
+
+enum CloudAccountState: Equatable, Sendable {
+    /// The last listing completed at this time.
+    case ok(Date)
+    /// No token in the keychain for this account.
+    case needsSignIn
+    /// A token exists but is expired or refused; the CLI refreshes it on its next run.
+    case tokenStale
+    case failed(String)
+}
+
+/// What the ⌘K footer says about the cloud. nil (from `CloudSessionSync.status`) hides it.
+enum CloudSyncStatus: Equatable, Sendable {
+    case synced(Date)
+    case needsSignIn(displayName: String)
+
+    private static let relative: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.dateTimeStyle = .named
+        return formatter
+    }()
+
+    /// "Cloud: synced 3 minutes ago" or "Cloud: work@example.com needs sign-in".
+    func footerText(relativeTo now: Date = Date()) -> String {
+        switch self {
+        case .synced(let date):
+            "Cloud: synced \(Self.relative.localizedString(for: date, relativeTo: now))"
+        case .needsSignIn(let name):
+            "Cloud: \(name) needs sign-in"
+        }
+    }
+}
+
+/// **The only network path into search.** Pulls every Claude account's Claude Code Web
+/// sessions into the index on a timer: listing first, so titles are searchable at once, then
+/// the text of sessions that changed since their last fetch. Search reads only the index.
+///
+/// One sync runs at a time; `syncOnce`, the loop and `nudge` all join the one in flight.
+actor CloudSessionSync {
+    /// Message fetches in flight per account. The events endpoint pages 500 at a time, so
+    /// two is enough to keep the first sync of a long history moving without a burst.
+    static let fetchWindow = 2
+
+    private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "cloud-sync")
+
+    private let catalog: AgentCloudCatalog
+    private let index: SearchIndex
+    private let registry: CheckoutRegistry
+    private let accounts: @Sendable () async -> [CloudSyncAccount]
+    private let sidebar: @Sendable () async -> [String]
+    private let now: @Sendable () -> Date
+    private let onUpdate: @Sendable (CloudSyncStatus?) async -> Void
+
+    private(set) var states: [String: CloudAccountState] = [:]
+    /// When a sync last completed with at least one account listed in full.
+    private(set) var lastSync: Date?
+    /// When a sync last started, whatever its outcome — what `nudge` ages against, so a
+    /// failing account is not retried on every ⌘K.
+    private var lastAttempt: Date?
+    /// The accounts the last sync saw, in order: what `status` names.
+    private var lastAccounts: [CloudSyncAccount] = []
+    private var inFlight: Task<Void, Never>?
+    private var loop: Task<Void, Never>?
+
+    init(
+        catalog: AgentCloudCatalog,
+        index: SearchIndex,
+        registry: CheckoutRegistry,
+        accounts: @escaping @Sendable () async -> [CloudSyncAccount],
+        sidebar: @escaping @Sendable () async -> [String],
+        now: @escaping @Sendable () -> Date = { Date() },
+        onUpdate: @escaping @Sendable (CloudSyncStatus?) async -> Void = { _ in }
+    ) {
+        self.catalog = catalog
+        self.index = index
+        self.registry = registry
+        self.accounts = accounts
+        self.sidebar = sidebar
+        self.now = now
+        self.onUpdate = onUpdate
+    }
+
+    /// The footer line: the first account that needs signing in, else the last good sync,
+    /// else nil (no Claude accounts, or nothing synced yet).
+    var status: CloudSyncStatus? {
+        guard !lastAccounts.isEmpty else { return nil }
+        if let account = lastAccounts.first(where: { [.needsSignIn, .tokenStale].contains(states[$0.id]) }) {
+            return .needsSignIn(displayName: account.displayName)
+        }
+        return lastSync.map(CloudSyncStatus.synced)
+    }
+
+    // MARK: - Scheduling
+
+    /// Runs a sync now, or waits for the one already running.
+    func syncOnce() async {
+        await begin().value
+    }
+
+    /// Syncs at once, then every `interval` until `stop`. A second call is a no-op.
+    func start(interval: Duration = .seconds(300)) {
+        guard loop == nil else { return }
+        let first = begin()
+        loop = Task { [weak self] in
+            await first.value
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                guard !Task.isCancelled, let self else { return }
+                await self.syncOnce()
+            }
+        }
+    }
+
+    /// Starts a sync if the last one began more than `age` ago. Returns at once. Does nothing
+    /// before `start`: the launch backfill owns the first seconds of the index.
+    func nudge(ifOlderThan age: Duration = .seconds(60)) {
+        guard loop != nil, inFlight == nil else { return }
+        if let lastAttempt, now().timeIntervalSince(lastAttempt) < age.seconds { return }
+        _ = begin()
+    }
+
+    /// Cancels the loop and any sync in flight. For app quit.
+    func stop() {
+        loop?.cancel()
+        loop = nil
+        inFlight?.cancel()
+    }
+
+    /// Returns once no sync is running. For tests.
+    func waitForIdle() async {
+        while let task = inFlight { await task.value }
+    }
+
+    private func begin() -> Task<Void, Never> {
+        if let inFlight { return inFlight }
+        let task = Task { await self.perform() }
+        inFlight = task
+        return task
+    }
+
+    // MARK: - The sync
+
+    private func perform() async {
+        defer { inFlight = nil }
+        lastAttempt = now()
+        let accounts = await accounts()
+        lastAccounts = accounts
+        states = states.filter { key, _ in accounts.contains { $0.id == key } }
+
+        // 1. Listings. Titles become searchable here, before any text is fetched.
+        var listed: [String: [CloudSessionSummary]] = [:]
+        var anyComplete = false
+        for account in accounts {
+            if Task.isCancelled { return }
+            listed[account.id] = await list(account)
+            if case .ok = states[account.id] { anyComplete = true }
+        }
+
+        // 2. Which local checkout each session's repo lives in.
+        await registry.refresh()
+        let sidebar = await sidebar()
+        var stored = Dictionary(
+            ((try? index.cloudSessions()) ?? []).map { ($0.summary.id, $0) },
+            uniquingKeysWith: { first, _ in first })
+        for session in stored.values {
+            var path: String?
+            if let repo = session.summary.repo { path = await registry.checkout(forRepo: repo, sidebar: sidebar) }
+            if path != session.projectPath { try? index.setCloudProjectPath(path, for: session.summary.id) }
+        }
+        stored = Dictionary(
+            ((try? index.cloudSessions()) ?? []).map { ($0.summary.id, $0) },
+            uniquingKeysWith: { first, _ in first })
+
+        // 3. Text, for sessions changed since their last fetch. A session two accounts share
+        //    is fetched once, by the first account that listed it.
+        var claimed = Set<CloudSessionID>()
+        for account in accounts {
+            if Task.isCancelled { return }
+            let due = (listed[account.id] ?? [])
+                .filter { summary in
+                    guard !claimed.contains(summary.id), let session = stored[summary.id] else { return false }
+                    return session.textAsOf.map { summary.updatedAt > $0 } ?? true
+                }
+                .sorted { $0.updatedAt > $1.updatedAt }
+            claimed.formUnion(due.map(\.id))
+            await fetchText(due, for: account, stored: stored)
+        }
+
+        if anyComplete { lastSync = now() }
+        await onUpdate(status)
+    }
+
+    /// Every page of one account's listing, upserted as it arrives. Ownership is only
+    /// reconciled (and orphans deleted) when every page succeeded.
+    private func list(_ account: CloudSyncAccount) async -> [CloudSessionSummary] {
+        var sessions: [CloudSessionSummary] = []
+        var page: CloudPageToken?
+        do {
+            repeat {
+                let answer = try await catalog.sessions(for: account.account, page: page)
+                try index.upsertCloudSessions(answer.sessions, account: account.id, listedAt: now())
+                sessions += answer.sessions
+                page = answer.next
+            } while page != nil && !Task.isCancelled
+            guard !Task.isCancelled else { return sessions }
+            try index.finishCloudListing(account: account.id, listed: Set(sessions.map(\.id)))
+            states[account.id] = .ok(now())
+        } catch {
+            states[account.id] = Self.state(for: error)
+            Self.logger.notice("cloud listing for \(account.displayName, privacy: .private) stopped: \(String(describing: error), privacy: .public)")
+        }
+        return sessions
+    }
+
+    /// Messages past each session's stored sequence, newest session first, at most
+    /// `fetchWindow` at a time. A fetch that finds nothing new still records `textAsOf`, so the
+    /// session is not asked again until it changes.
+    private func fetchText(
+        _ due: [CloudSessionSummary], for account: CloudSyncAccount,
+        stored: [CloudSessionID: StoredCloudSession]
+    ) async {
+        let catalog = self.catalog
+        let owner = account.account
+        await withTaskGroup(of: (CloudSessionSummary, [CloudIndexedMessage]?).self) { group in
+            var pending = due[...]
+            func fetch(_ summary: CloudSessionSummary) {
+                let after = stored[summary.id]?.lastSequence
+                group.addTask {
+                    (summary, try? await catalog.messages(of: summary.id, for: owner, afterSequence: after))
+                }
+            }
+            for _ in 0..<Self.fetchWindow {
+                guard let next = pending.popFirst() else { break }
+                fetch(next)
+            }
+            while let (summary, messages) = await group.next() {
+                if let messages {
+                    let previous = stored[summary.id]?.lastSequence
+                    // No sequence yet and nothing fetched: -1 sorts before any real sequence,
+                    // so the next fetch (`afterSequence: -1`) still asks for everything.
+                    let last = messages.map(\.sequence).max().map { max($0, previous ?? $0) } ?? previous ?? -1
+                    try? index.ingestCloudMessages(
+                        messages, for: summary.id, lastSequence: last, textAsOf: summary.updatedAt)
+                }
+                if Task.isCancelled { group.cancelAll(); continue }
+                if let next = pending.popFirst() { fetch(next) }
+            }
+        }
+    }
+
+    static func state(for error: Error) -> CloudAccountState {
+        switch error as? CloudCatalogError {
+        case .tokenMissing: .needsSignIn
+        case .tokenExpired, .unauthorized: .tokenStale
+        default: .failed(String(describing: error))
+        }
+    }
+}
+
+private extension Duration {
+    var seconds: TimeInterval {
+        let (whole, fraction) = components
+        return TimeInterval(whole) + TimeInterval(fraction) / 1e18
+    }
+}

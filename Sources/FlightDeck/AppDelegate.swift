@@ -58,6 +58,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var searchModel: SearchModel?
     private var searchPanel: SearchPanel?
     private var searchBuildTask: Task<Void, Never>?
+    /// Pulls Claude Code Web sessions into `searchIndex` every five minutes, starting once the
+    /// launch backfill is done. The only part of search that touches the network.
+    private var cloudSync: CloudSessionSync?
 
     /// The shell's way into the answer drive, and the socket it listens on. Both nil unless
     /// `AnswerTrigger.isEnabled` — see that type for why this is off by default. Owned here
@@ -396,6 +399,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // attached after this line, is worth not leaving to that safety net.
         store.searchIndex = index
 
+        // The working directories of the Claude transcripts the backfill discovered, kept from
+        // its last walk so the checkout registry never rescans the disk for them.
+        let transcriptCWDs = TranscriptCWDCache()
+        let sync = AgentID.claude.cloudCatalog.map { catalog in
+            CloudSessionSync(
+                catalog: catalog, index: index,
+                registry: CheckoutRegistry(
+                    known: store.knownProjects ?? KnownProjects(
+                        directory: FlightDeckApp.stateDirectory() ?? FileSessionPersistence.defaultDirectory()),
+                    transcriptCWDs: { transcriptCWDs.paths }),
+                // Strong captures are safe: the store and model live as long as the app, and
+                // neither holds the sync.
+                accounts: {
+                    await MainActor.run {
+                        CloudSyncAccount.claude(live: store.preferences?.preferences.liveAccounts ?? [])
+                    }
+                },
+                sidebar: { await MainActor.run { store.repos.map(\.url.path) } },
+                onUpdate: { status in await MainActor.run { model.cloudStatusChanged(status) } })
+        }
+        cloudSync = sync
+
         NotificationCenter.default.addObserver(
             forName: .flightDeckOpenSearch, object: nil, queue: .main
         ) { [weak self] _ in
@@ -411,6 +436,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let projects = store.repos.map(\.url.path)
             let accounts = Self.resolvedAccounts(store.preferences?.preferences.liveAccounts ?? [])
             let refs = Self.corpusRefs(projects: projects, accounts: accounts)
+            transcriptCWDs.paths = Array(Set(refs.filter { $0.agent == .claude }.map(\.workingDirectory)))
+            // The cloud sync starts once the backfill is done (or skipped), never alongside it.
+            defer { Task { await sync?.start() } }
             guard case .build(let refs) = Self.backfillPlan(projects: projects, refs: refs) else {
                 return
             }
@@ -447,12 +475,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         ))
         panel.present(over: host)
+        // Fire and forget: the panel never waits on the network.
+        if let cloudSync { Task { await cloudSync.nudge(ifOlderThan: .seconds(60)) } }
     }
 
     /// Quitting used to kill nothing: the app just exited and left the kernel to SIGHUP each
     /// pty's foreground group, which anything ignoring SIGHUP survives. Now every session's
     /// tree is reaped first, under one total budget so quit cannot hang.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // No new network requests once quitting has begun.
+        if let cloudSync { Task { await cloudSync.stop() } }
         // `SessionStore.current` is the second, order-independent way to find the store. The
         // notification above only arrives because `FlightDeckApp` builds the store lazily, for
         // a reason that has nothing to do with this file; a future change constructing it
@@ -467,6 +499,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+}
+
+/// The latest list of Claude transcript working directories, written by the backfill and read
+/// by `CheckoutRegistry.refresh` off the main actor.
+private final class TranscriptCWDCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [String] = []
+
+    var paths: [String] {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
     }
 }
 
