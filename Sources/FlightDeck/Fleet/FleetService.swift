@@ -321,9 +321,15 @@ final class FleetService: ObservableObject {
                 id: $0.key, name: $0.value.name, projectPath: $0.value.projectPath,
                 agent: $0.value.agent
             ) }
-        let exists = SearchCandidates.indexedLocally(known)
+        let sessionConversations = Self.sessionConversations(store.repos.flatMap(\.sessions))
+        // The same visibility the desk judges by: a tab pinned to the linked conversation, or
+        // an indexed one in an open project — the local half's own filter, just above.
+        let visibleLocally = SearchCandidates.hasVisibleLocalRow(
+            conversations: known, openProjects: open,
+            openConversations: Set(sessionConversations.values)
+        )
         let remote = cloud
-            .filter { SearchCandidates.cloudRow($0, transcriptExists: exists) != .hidden }
+            .filter { SearchCandidates.cloudRow($0, hasVisibleLocalRow: visibleLocally) != .hidden }
             .map { stored in WireConversation(
                 id: stored.summary.id.rawValue, name: stored.summary.title,
                 projectPath: stored.projectPath ?? "", agent: AgentID.claude.rawValue,
@@ -337,7 +343,7 @@ final class FleetService: ObservableObject {
         )
         return WireConversationCatalogue(
             conversations: conversations, sessionActivity: sessionActivity,
-            sessionConversations: Self.sessionConversations(store.repos.flatMap(\.sessions))
+            sessionConversations: sessionConversations
         )
     }
 

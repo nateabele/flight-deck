@@ -73,8 +73,27 @@ public enum SearchRanker {
         // that holds the exact phrase.
         let open = openConversations(in: names)
         let typed = TranscriptMatch.normalized(query)
+
+        // A cloud session's mirrored text only shows when the session itself is a name
+        // candidate. The candidate builders on both ends leave a cloud session out exactly
+        // when a visible local row stands in for it (`SearchCandidates.cloudRow` on the desk;
+        // the Mac's catalogue for the phone), so without this its text would list the same
+        // conversation a second time beside the local one's hits. Any candidate counts, not
+        // only a cloud one: if the desk could not read its cloud sessions, a matched one still
+        // comes through `conversationNames()` as an ordinary candidate, and its text stays.
+        let candidateIDs = Set(names.compactMap(\.conversationID))
+        let cloudNames = Dictionary(
+            names.filter { $0.origin == .cloud }.compactMap { candidate in
+                candidate.conversationID.map { ($0, candidate) }
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
         let groups: [[TranscriptHit]] = order
             .compactMap { byConversation[$0] }
+            .filter { hits in
+                guard let first = hits.first, first.origin == .cloud else { return true }
+                return candidateIDs.contains(first.conversationID)
+            }
             .map { hits in
                 // Judged over the rows that will be SHOWN, so the evidence for a group's place
                 // is on screen rather than in a match the cap dropped.
@@ -104,6 +123,9 @@ public enum SearchRanker {
             // `hit.offset` two lines below is a byte offset into the transcript. Both are
             // legitimately named `offset` on their own, so this file is the one place they
             // would sit beside each other under the same name if either kept it.
+            // A cloud group takes the owner and the "newer in cloud" label from its candidate:
+            // a hit carries neither, and opening one needs the account it teleports under.
+            let cloudName = group.first.flatMap { cloudNames[$0.conversationID] }
             for (position, hit) in group.prefix(maxMatchesPerConversation).enumerated() {
                 grouped.append(SearchResult(
                     // `hit.rowID` is `message.id`, unique per row unlike `(conversationID,
@@ -126,7 +148,8 @@ public enum SearchRanker {
                     agent: hit.agent, workingDirectory: hit.workingDirectory,
                     transcriptPath: hit.transcriptPath,
                     origin: hit.origin, repo: hit.repo, branch: hit.branch,
-                    cloudState: hit.cloudState
+                    cloudState: hit.cloudState, accountID: cloudName?.accountID,
+                    newerInCloud: cloudName?.newerInCloud ?? false
                 ))
             }
         }

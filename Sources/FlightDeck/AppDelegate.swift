@@ -435,12 +435,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let panel = searchPanel, let model = searchModel, let store = SessionStore.current,
               let host = SessionWindow.main
         else { return }
-        let conversations = (try? searchIndex?.conversationNames()) ?? [:]
         model.candidatesChanged(SearchCandidates.build(
             repos: store.repos,
-            conversations: conversations,
+            conversations: (try? searchIndex?.conversationNames()) ?? [:],
             cloud: (try? searchIndex?.cloudSessions()) ?? [],
-            transcriptExists: SearchCandidates.indexedLocally(conversations),
             modified: { url in
                 (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
                     .contentModificationDate ?? .distantPast

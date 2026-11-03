@@ -235,7 +235,6 @@ final class SearchCandidatesTests: XCTestCase {
                     IndexedConversation(name: "cloud work", projectPath: "/w/fd", agent: "claude"),
             ],
             cloud: [cloud("cse_1", updatedAt: -100, links: [link("cse_1", local: local, at: -50)])],
-            transcriptExists: { $0 == local },
             modified: { _ in self.now }
         )
 
@@ -254,7 +253,6 @@ final class SearchCandidatesTests: XCTestCase {
                     IndexedConversation(name: "cloud work", projectPath: "/w/fd", agent: "claude"),
             ],
             cloud: [cloud("cse_1", updatedAt: 0, links: [link("cse_1", local: local, at: -50)])],
-            transcriptExists: { $0 == local },
             modified: { _ in self.now }
         )
 
@@ -264,8 +262,8 @@ final class SearchCandidatesTests: XCTestCase {
         XCTAssertEqual(rows.first { $0.origin == nil }?.newerInCloud, false)
     }
 
-    /// Judged against the NEWEST teleport: an older link whose transcript exists does not
-    /// hide the row while the latest teleport has not produced one yet.
+    /// Judged against the NEWEST teleport: an older link with a visible local row does not
+    /// hide the row while the latest teleport has no row yet.
     func testOnlyTheNewestLinkDecides() {
         let old = UUID()
         let new = UUID()
@@ -274,22 +272,70 @@ final class SearchCandidatesTests: XCTestCase {
         ])
 
         XCTAssertEqual(
-            SearchCandidates.cloudRow(stored, transcriptExists: { $0 == old }),
+            SearchCandidates.cloudRow(stored, hasVisibleLocalRow: { $0 == old }),
             .shown(newerInCloud: false)
         )
         XCTAssertEqual(
-            SearchCandidates.cloudRow(stored, transcriptExists: { $0 == new }), .hidden
+            SearchCandidates.cloudRow(stored, hasVisibleLocalRow: { $0 == new }), .hidden
         )
     }
 
-    /// `indexedLocally` keys by the lowercased UUID, the way the index names a transcript.
-    func testIndexedLocallyMatchesTheLowercasedID() {
-        let id = UUID()
-        let exists = SearchCandidates.indexedLocally([
-            id.uuidString.lowercased(): IndexedConversation(name: "n", projectPath: "/w", agent: "claude"),
-        ])
-        XCTAssertTrue(exists(id))
-        XCTAssertFalse(exists(UUID()))
+    /// Visible means what the local half will actually list: a tab pinned to it, or an
+    /// indexed conversation in an open project — keyed by the lowercased UUID either way.
+    func testHasVisibleLocalRowMatchesTheLocalFilter() {
+        let open = UUID()
+        let closed = UUID()
+        let tab = UUID()
+        let visible = SearchCandidates.hasVisibleLocalRow(
+            conversations: [
+                open.uuidString.lowercased():
+                    IndexedConversation(name: "n", projectPath: "/w/fd", agent: "claude"),
+                closed.uuidString.lowercased():
+                    IndexedConversation(name: "n", projectPath: "/w/other", agent: "claude"),
+            ],
+            openProjects: ["/w/fd"],
+            openConversations: [tab.uuidString.lowercased()]
+        )
+        XCTAssertTrue(visible(open))
+        XCTAssertFalse(visible(closed))
+        XCTAssertTrue(visible(tab))
+        XCTAssertFalse(visible(UUID()))
+    }
+
+    /// The teleported conversation is indexed, but its project has left the sidebar, so the
+    /// local half will not list it. Hiding the cloud row too would list it zero times.
+    func testALinkedLocalInAClosedProjectDoesNotHideTheCloudRow() {
+        let local = UUID()
+        let candidates = SearchCandidates.build(
+            repos: [repo("/w/fd")],
+            conversations: [
+                local.uuidString.lowercased():
+                    IndexedConversation(name: "cloud work", projectPath: "/w/other", agent: "claude"),
+            ],
+            cloud: [cloud("cse_1", updatedAt: -100, links: [link("cse_1", local: local, at: -50)])],
+            modified: { _ in self.now }
+        )
+
+        let rows = candidates.filter { $0.name == "cloud work" }
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.origin, .cloud)
+        XCTAssertEqual(rows.first?.newerInCloud, false)
+    }
+
+    /// A fresh teleport: the tab is open, pinned to the linked conversation, before its
+    /// transcript has been indexed. The tab already stands in for the cloud row.
+    func testAFreshlyTeleportedOpenTabHidesTheCloudRow() {
+        let local = UUID()
+        let tab = Session(title: "cloud work", workingDirectory: "/w/fd", pinnedConversationID: local)
+        let candidates = SearchCandidates.build(
+            repos: [repo("/w/fd", sessions: [tab])],
+            conversations: [:],
+            cloud: [cloud("cse_1", updatedAt: -100, links: [link("cse_1", local: local, at: -50)])],
+            modified: { _ in self.now }
+        )
+
+        XCTAssertTrue(candidates.filter { $0.kind == .conversation("cse_1") }.isEmpty)
+        XCTAssertEqual(candidates.filter { $0.name == "cloud work" }.map(\.kind), [.session(tab.id)])
     }
 
     /// `SearchRanker` (in FleetKit, which cannot see `CloudSessionState`) spells archived as

@@ -18,13 +18,13 @@ import IntakeKit
 /// **Cloud sessions are a fourth source**, read from `cloud` rather than `conversations`
 /// (which lists them too, under the same ids — they are skipped there). They are not
 /// filtered to the sidebar, their recency is the session's own `updatedAt`, and one that has
-/// been teleported here is hidden once its local conversation exists — see `cloudRow`.
+/// been teleported here is hidden once its local conversation has a row of its own in this
+/// same list — see `cloudRow` and `hasVisibleLocalRow`.
 enum SearchCandidates {
     static func build(
         repos: [Repo],
         conversations: [String: IndexedConversation],
         cloud: [StoredCloudSession] = [],
-        transcriptExists: (UUID) -> Bool = { _ in false },
         modified: (URL) -> Date
     ) -> [NameCandidate] {
         var candidates: [NameCandidate] = []
@@ -99,9 +99,13 @@ enum SearchCandidates {
         // Not filtered to `openProjects`: a cloud session is opened by teleporting it into a
         // checkout, not by resuming inside a sidebar project, so there is no removed project
         // for it to silently re-add. Sorted by id for the same determinism as above.
+        let visibleLocally = hasVisibleLocalRow(
+            conversations: conversations, openProjects: openProjects, openConversations: claimed
+        )
         for stored in cloud.sorted(by: { $0.summary.id.rawValue < $1.summary.id.rawValue }) {
-            guard case .shown(let newerInCloud) = cloudRow(stored, transcriptExists: transcriptExists)
-            else { continue }
+            guard case .shown(let newerInCloud) = cloudRow(
+                stored, hasVisibleLocalRow: visibleLocally
+            ) else { continue }
             let summary = stored.summary
             let path = stored.projectPath ?? ""
             candidates.append(NameCandidate(
@@ -126,15 +130,26 @@ enum SearchCandidates {
         return candidates
     }
 
-    /// The `transcriptExists` both callers pass: does the index know this conversation by
-    /// name? Only `SearchIndexBuilder` writes names, and only from a transcript it read, so
-    /// this answers "a local transcript exists" — and, more to the point, "the local row the
-    /// hidden cloud row defers to is actually in this list". A file check would also need the
-    /// owning account's projects root, and could say yes before the index had a row to show.
-    static func indexedLocally(
-        _ conversations: [String: IndexedConversation]
+    /// Does this local conversation have a row of its own in the list being built? Either an
+    /// open tab is pinned to it (`openConversations`, lowercased — the ids `build` claims), or
+    /// the index names it AND its project is in the sidebar, which is exactly the filter the
+    /// local half applies. Hiding a cloud row behind anything weaker — a conversation the
+    /// index knows but whose project is closed — would list the conversation zero times.
+    ///
+    /// The tab case is what covers a fresh teleport: the tab is open before its transcript
+    /// has been indexed, and it already stands in for the cloud row.
+    ///
+    /// Shared with `FleetService.conversationCatalogue`, which passes the same three inputs.
+    static func hasVisibleLocalRow(
+        conversations: [String: IndexedConversation], openProjects: Set<String>,
+        openConversations: Set<String>
     ) -> (UUID) -> Bool {
-        { conversations[$0.uuidString.lowercased()] != nil }
+        { id in
+            let key = id.uuidString.lowercased()
+            if openConversations.contains(key) { return true }
+            guard let known = conversations[key] else { return false }
+            return openProjects.contains(known.projectPath)
+        }
     }
 
     enum CloudRow: Equatable {
@@ -148,17 +163,17 @@ enum SearchCandidates {
     /// and the cloud has not moved since, the local row is the same conversation and the
     /// cloud row would be a duplicate. If the cloud has moved on, both show — the local row
     /// is still a real conversation, and the cloud one now holds more — and the cloud row
-    /// says so. A link whose transcript does not exist yet hides nothing: the teleport has
-    /// not landed, so there is no local row to stand in for this one.
+    /// says so. A link with no visible local row hides nothing — not teleported yet, or its
+    /// project is closed — because nothing else in the list would stand in for this one.
     ///
     /// Shared with `FleetService.conversationCatalogue`, so the phone gets the same rows.
     static func cloudRow(
-        _ stored: StoredCloudSession, transcriptExists: (UUID) -> Bool
+        _ stored: StoredCloudSession, hasVisibleLocalRow: (UUID) -> Bool
     ) -> CloudRow {
         guard let newest = stored.links.max(by: { $0.teleportedAt < $1.teleportedAt })
         else { return .shown(newerInCloud: false) }
         let newer = stored.summary.updatedAt > newest.teleportedAt
-        if !newer && transcriptExists(newest.localConversationID) { return .hidden }
+        if !newer && hasVisibleLocalRow(newest.localConversationID) { return .hidden }
         return .shown(newerInCloud: newer)
     }
 }

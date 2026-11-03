@@ -140,11 +140,15 @@ private struct SearchResultRow: View {
                         }
                     }
                 }
-                Text(detail)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+                // Absent rather than blank: a cloud name match with no project and nothing
+                // newer to say has no detail — its `repo · branch` is already in the heading.
+                if !detail.characters.isEmpty {
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
             }
             Spacer(minLength: 8)
             Text(result.recency, format: .relative(presentation: .numeric, unitsStyle: .narrow))
