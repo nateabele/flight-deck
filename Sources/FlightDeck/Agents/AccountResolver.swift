@@ -296,6 +296,36 @@ final class AccountResolver {
         return .rollOver(to: next, resolution: resolution)
     }
 
+    /// Decides which login a search result's conversation resumes as
+    /// (`SessionStore.openConversation`). The conversation lives in `owner`'s home, so it resumes
+    /// there (`.inPlace(nil)`), whatever the project would pick for a new tab, because the
+    /// project's choice would open an empty tab. Two exceptions:
+    /// - the project gives the agent a hosted pool and `owner` is spent (over hard in any hosted
+    ///   pool that lists it, the strictest pool deciding, as `UsageService.isOverHard` does),
+    ///   and the pool leases another member or has one merely over soft → `.rollOver` to it. The
+    ///   caller moves the conversation there first;
+    /// - spent, and no other member has headroom → `.inPlace(.noHeadroom)`: resume on `owner`
+    ///   anyway and say so.
+    /// `owner` need not be a member of the project's pool. A spent owner outside the pool still
+    /// moves into it, because the pool is what the project bills.
+    func resumePlan(agent: AgentID, project: String, owner: AgentAccount) -> ThawPlan {
+        guard case .pool(let id)? = preferences.effectiveAssignment(for: agent, project: project),
+              let pool = preferences.effectivePools.first(where: { $0.id == id && $0.agent == agent }),
+              pool.kind == .hosted
+        else { return .inPlace(nil) }
+        let spent = ledger.allPools.filter { $0.kind == .hosted && $0.accounts.contains(owner.id) }.contains { held in
+            ledger.headroom(pool: held.id).contains { $0.account.id == owner.id && $0.state == .overHard }
+        }
+        guard spent else { return .inPlace(nil) }
+        let noHeadroom = ThawPlan.inPlace(.noHeadroom(pool: pool.label, account: owner.displayName))
+        guard case .success(let resolution) = resolvePool(id, agent: agent, leasing: true) else { return noHeadroom }
+        guard let next = resolution.account, next.id != owner.id, resolution.fallback != .allOverHard else {
+            release(resolution)
+            return noHeadroom
+        }
+        return .rollOver(to: next, resolution: resolution)
+    }
+
     /// Re-takes the lease for work that is ALREADY running as `account` — a tab restored after
     /// a relaunch, or one whose agent came back after it exited — and holds it for `holder`.
     /// True when a lease is now held.

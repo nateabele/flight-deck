@@ -158,6 +158,110 @@ final class ConversationTransferTests: XCTestCase {
         }
     }
 
+    // MARK: finishing a move: one copy remains
+
+    /// The staged copy is replaced by the source, which carries what the old agent wrote after
+    /// the copy, and the old home keeps nothing.
+    func testClaudeRetireMovesTheSourceOverTheStagedCopyAndLeavesNothingBehind() async throws {
+        let id = UUID()
+        let session = Session(title: "t", workingDirectory: "/work/app", pinnedConversationID: id)
+        let a = home("a"), b = home("b")
+        let source = ClaudeSession.transcriptURL(sessionID: id, workingDirectory: "/work/app",
+                                                 projectsRoot: a.appendingPathComponent("projects"))
+        try write("{\"turn\":1}\n", to: source)
+        let sidecar = source.deletingLastPathComponent().appendingPathComponent(id.uuidString.lowercased())
+        try write("sub", to: sidecar.appendingPathComponent("subagents/agent-1.jsonl"))
+        _ = try await ClaudeConversationTransfer().transfer(session, from: a, to: b)
+        try write("{\"turn\":1}\n{\"turn\":2}\n", to: source)   // written after the copy
+
+        let moved = try await ClaudeConversationTransfer().retireSource(session, from: a, to: b)
+
+        let target = ClaudeSession.transcriptURL(sessionID: id, workingDirectory: "/work/app",
+                                                 projectsRoot: b.appendingPathComponent("projects"))
+        XCTAssertEqual(read(target), "{\"turn\":1}\n{\"turn\":2}\n", "the late turn travels")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path), "moved, not copied")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sidecar.path), "the sidecar moved too")
+        XCTAssertEqual(read(target.deletingLastPathComponent()
+            .appendingPathComponent("\(id.uuidString.lowercased())/subagents/agent-1.jsonl")), "sub")
+        XCTAssertEqual(moved, [MovedTranscript(from: source.path, to: target.path)])
+    }
+
+    func testClaudeMoveNowLeavesExactlyOneCopy() throws {
+        let id = UUID()
+        let session = Session(title: "t", workingDirectory: "/work/app", pinnedConversationID: id)
+        let a = home("a"), b = home("b")
+        let source = a.appendingPathComponent("projects/-elsewhere/\(id.uuidString.lowercased()).jsonl")
+        try write("x", to: source)
+
+        let result = try XCTUnwrap(ClaudeConversationTransfer().moveNow(session, from: a, to: b))
+
+        let target = b.appendingPathComponent("projects/-elsewhere/\(id.uuidString.lowercased()).jsonl")
+        XCTAssertEqual(read(target), "x")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertEqual(result.moved, [MovedTranscript(from: source.path, to: target.path)])
+    }
+
+    func testCodexRetireMovesTheRolloutAndItsNameOutOfTheOldHome() async throws {
+        let id = UUID()
+        let lower = id.uuidString.lowercased()
+        let a = home("a"), b = home("b")
+        let rollout = a.appendingPathComponent("sessions/2026/10/09/rollout-2026-10-09T11-09-14-\(lower).jsonl")
+        try write("{\"type\":\"session_meta\"}\n", to: rollout)
+        try write("{\"id\":\"other\",\"thread_name\":\"x\"}\n{\"id\":\"\(lower)\",\"thread_name\":\"fix it\"}\n",
+                  to: a.appendingPathComponent("session_index.jsonl"))
+        var session = Session(title: "t", workingDirectory: "/w", pinnedConversationID: id, agent: .codex)
+        session.transcriptPath = rollout.path
+
+        let result = try XCTUnwrap(CodexConversationTransfer().moveNow(session, from: a, to: b))
+
+        let target = b.appendingPathComponent("sessions/2026/10/09/rollout-2026-10-09T11-09-14-\(lower).jsonl")
+        XCTAssertEqual(read(target), "{\"type\":\"session_meta\"}\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rollout.path))
+        XCTAssertEqual(result.session.transcriptPath, target.path)
+        XCTAssertEqual(read(b.appendingPathComponent("session_index.jsonl")),
+                       "{\"id\":\"\(lower)\",\"thread_name\":\"fix it\"}\n")
+        XCTAssertEqual(read(a.appendingPathComponent("session_index.jsonl")),
+                       "{\"id\":\"other\",\"thread_name\":\"x\"}\n", "the old home no longer names the thread")
+    }
+
+    func testGrokRetireMovesTheSessionDirectoryAndDropsItsLocks() async throws {
+        let id = UUID()
+        let lower = id.uuidString.lowercased()
+        let a = home("a"), b = home("b")
+        let dir = a.appendingPathComponent("sessions/%2Fwork%2Fapp/\(lower)")
+        try write("ctx", to: dir.appendingPathComponent("chat_history.jsonl"))
+        try write("u", to: dir.appendingPathComponent("updates.jsonl"))
+        try write("", to: dir.appendingPathComponent("updates.jsonl.lock"))
+        let session = Session(title: "t", workingDirectory: "/work/app", pinnedConversationID: id, agent: .grok)
+
+        let moved = try await GrokConversationTransfer().retireSource(session, from: a, to: b)
+
+        let target = b.appendingPathComponent("sessions/%2Fwork%2Fapp/\(lower)")
+        XCTAssertEqual(read(target.appendingPathComponent("chat_history.jsonl")), "ctx")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.appendingPathComponent("updates.jsonl.lock").path))
+        XCTAssertEqual(moved.map(\.to), [target.appendingPathComponent("updates.jsonl").path])
+    }
+
+    func testOpenCodeRetireDeletesTheSessionFromTheOldRootAndCannotMoveSynchronously() async throws {
+        let a = home("a"), b = home("b"), mirror = home("mirror")
+        let oldDatabase = a.appendingPathComponent("opencode/opencode.db")
+        try write("", to: oldDatabase)
+        try write("", to: b.appendingPathComponent("opencode/opencode.db"))
+        var session = Session(title: "t", workingDirectory: "/work/app", agent: .opencode)
+        session.transcriptPath = OpenCodeMirror.url(forSession: "ses_abc123", database: oldDatabase, root: mirror).path
+        var calls: [(args: [String], home: URL)] = []
+        let transfer = OpenCodeConversationTransfer(run: { args, dataHome, _ in
+            calls.append((args, dataHome)); return Data()
+        }, mirrorRoot: mirror)
+
+        _ = try await transfer.retireSource(session, from: a, to: b)
+
+        XCTAssertEqual(calls.map(\.args), [["session", "delete", "ses_abc123"]])
+        XCTAssertEqual(calls.first?.home, a)
+        XCTAssertNil(try transfer.moveNow(session, from: a, to: b), "export and import are processes to await")
+    }
+
     // MARK: the capability
 
     /// gemini is single-account (agy signs in through the keyring), so it has nowhere to carry a

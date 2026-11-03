@@ -3552,8 +3552,14 @@ an assignment into a login".
   proven end to end across two real signed-in homes (the copy answered a codeword from the first
   home's turn). OpenCode 1.18.34 export/import was proven against a running server on the second
   data root, but not resumed with a model.
-- **The old home keeps a stale copy.** The transfer copies, never moves, so a failed relaunch still
-  finds the conversation where it was. ⌘K search may list the conversation under both accounts.
+- **Fixed 2026-11-02: the old home kept a stale copy.** Moves now finish with `retireSource`, so
+  one copy remains. Duplicates that older builds left are not deleted. Search hides the older
+  twin, and resume uses the newer one (`SearchIndex.currentTranscript`). Two ways a duplicate can
+  still appear: a tab closed while its rollover copy ran leaves the staged copy, and a
+  `retireSource` that fails (with a notice) leaves the source. codex's state database in the old
+  home keeps a row for a moved thread, because Flight Deck does not edit that database. An
+  OpenCode rollover loses rows written between its export and the old agent's exit; the agent is
+  idle by then, so there are normally none.
 - **The codex and OpenCode rollover path is not unit-tested through the store.** It needs a real
   app-server or `opencode serve`; the transfer itself is tested, and the store path reuses
   `preparedAdapter`/`rebind` as a reopen does.

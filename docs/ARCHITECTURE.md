@@ -1606,11 +1606,16 @@ that is not spent (not over its pool's hard threshold, not refused) wakes in pla
 THE SAME account through `reacquire`, even past soft or the pool's cap. A spent one, when the
 agent froze idle at a readable composer, the agent has an `AgentID.conversationTransfer` and
 hand-offs need no confirmation, rolls over (`SessionStore.rollOver`): the pool leases another
-member, the conversation is copied into that account's home (claude `projects/<cwd>/<id>.jsonl`
+member, the conversation is moved into that account's home (claude `projects/<cwd>/<id>.jsonl`
 plus its `<id>/` sidecar; codex the dated rollout plus its `session_index.jsonl` line, with the
 tab's `transcriptPath` repointed; grok the `sessions/<cwd>/<id>/` directory; OpenCode `opencode
-export` from the old data root and `import` into the new, run in the tab's directory), the frozen
-process is killed, the tab is restamped and the same conversation id is resumed under the new home,
+export` from the old data root and `import` into the new, run in the tab's directory). The move
+has two halves (`AgentConversationTransfer`): a copy is staged while the old agent still runs, the
+frozen process is killed, and `retireSource` then moves the source over the staged copy (carrying
+anything written after the copy; OpenCode runs `opencode session delete` in the old root), so one
+copy remains. The move is logged in the search index (`SearchIndex.recordMove`, reason
+`rollover` or `switch-account`). Then the tab is restamped and the same conversation id is resumed
+under the new home,
 and the draft is pasted (never submitted) once the new composer is up. Any blocker — frozen in a
 dialog, unreadable composer, gemini (single account), confirm on — or no other member with
 headroom thaws in place on the spent account with a notice; a swarm agent's account is left to the
@@ -2517,9 +2522,22 @@ boundary.
 
 **Activation resumes the result's own agent, into the directory the walk recorded.**
 `SearchActivation.plan` carries `agent` and `workingDirectory` through to
-`SessionStore.openConversation`, which resolves `launchAccount(for: result.agent, …)` instead
-of assuming claude, and sets `Session.transcriptDirectory` from the stored value rather than
-probing for it. A codex result whose rollout no longer exists still resumes, through the same
+`SessionStore.openConversation`, and sets `Session.transcriptDirectory` from the stored value
+rather than probing for it.
+
+**A local result resumes from its current copy, as the account whose home holds it**
+(`SessionStore.resumeTarget`, 2026-11-02). The current copy is the newest indexed file for the
+conversation (`SearchIndex.currentTranscript`); a stale twin that an older build copied to a second
+account answers no search and is never resumed. The owner is the account whose home the walk found
+that file under (`source.account_home`), or else the live account whose home contains its path.
+The project's login is NOT used: `claude --resume` looks only in its own home and silently starts
+fresh, which opened "Bend Ideas" empty. Exceptions: when the project has a hosted pool and the
+owner is over its hard limit, `AccountResolver.resumePlan` picks the pool's next member with
+headroom and the conversation moves into its home first (`moveNow`, logged with reason `resume`);
+when no live account owns the home (a removed login), the project's login (`launchAccount`) takes
+it, moved the same way. An agent that cannot move synchronously (OpenCode) or a failed move
+resumes on the owner with a notice. The `transcript_move` table is the move log; `init` carries it
+across a schema rebuild. A codex result whose rollout no longer exists still resumes, through the same
 `rolloutExists` check a restored tab takes, onto a fresh thread rather than failing.
 
 A transcript hit already carries `workingDirectory` and `transcriptPath` from the corpus walk

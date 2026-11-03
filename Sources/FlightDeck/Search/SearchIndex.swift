@@ -50,6 +50,38 @@ struct CloudLink: Equatable, Sendable {
     let teleportedAt: Date
 }
 
+/// One transcript file as the index last saw it: the answer to "which copy of this
+/// conversation is current, and whose home is it in".
+struct IndexedTranscript: Equatable, Sendable {
+    let path: String
+    let workingDirectory: String
+    /// `AgentID.rawValue`.
+    let agent: String
+    /// The account home the corpus walk found this file under (`CLAUDE_CONFIG_DIR`,
+    /// `CODEX_HOME`, …). nil when only a live tab has reported the file so far: a live watcher
+    /// does not know which home it tails, so the caller infers the home from `path`.
+    let accountHome: String?
+    /// The file's modification time when it was last indexed or appended to.
+    let modified: Date
+}
+
+/// One move of a conversation between account homes, as `SearchIndex.recordMove` logs it.
+struct TranscriptMove: Equatable, Sendable {
+    let conversationID: String
+    /// `AgentID.rawValue`.
+    let agent: String
+    let fromHome: String
+    let toHome: String
+    /// The main transcript file before and after. Empty when the agent stores none (OpenCode,
+    /// whose session lives in a database).
+    let fromPath: String
+    let toPath: String
+    let movedAt: Date
+    /// Why it moved: `rollover` (smart-sleep thaw), `switch-account` (the user asked), or
+    /// `resume` (a search result resumed under another account).
+    let reason: String
+}
+
 /// Storage for the searchable half of transcripts.
 ///
 /// A protocol so `SearchModel` can be tested against an in-memory stub while the real thing
@@ -117,6 +149,21 @@ protocol SearchIndex: AnyObject {
         forConversation id: String
     ) throws -> (workingDirectory: String, transcriptPath: String, agent: String)?
 
+    /// The current copy of a conversation's transcript: of every indexed file for it, the
+    /// newest. Moves leave one copy. Older builds copied instead, so the same conversation can
+    /// still be on disk in two homes, and the stale twin must never be the one resumed. nil
+    /// for a conversation the index has no file for.
+    func currentTranscript(forConversation id: String) throws -> IndexedTranscript?
+
+    /// Logs `move` and re-points every indexed row of each file in `files` at its new path
+    /// and home, in one transaction, so a moved conversation stays searchable without being
+    /// re-read. Rows the index already held for a destination path (a stale twin from an
+    /// older build) are dropped first: the moved file replaced that file on disk.
+    func recordMove(_ move: TranscriptMove, files: [MovedTranscript]) throws
+
+    /// Every logged move of a conversation, oldest first.
+    func moves(forConversation id: String) throws -> [TranscriptMove]
+
     // MARK: Cloud sessions
 
     /// Records `sessions` as listed by `account` at `listedAt`: refreshes each session's
@@ -163,4 +210,13 @@ protocol SearchIndex: AnyObject {
     /// did, or nil for a conversation that never came from the cloud. Answers after its cloud
     /// session has gone too: links outlive sessions.
     func cloudLink(forLocalConversation id: UUID) throws -> CloudLink?
+}
+
+/// Defaults for the transcript-move members, so an in-memory test stub that predates them
+/// still conforms. A stub that answers nil here makes `SessionStore.openConversation` fall
+/// back to the result's own transcript path, which is what it did before moves were tracked.
+extension SearchIndex {
+    func currentTranscript(forConversation id: String) throws -> IndexedTranscript? { nil }
+    func recordMove(_ move: TranscriptMove, files: [MovedTranscript]) throws {}
+    func moves(forConversation id: String) throws -> [TranscriptMove] { [] }
 }

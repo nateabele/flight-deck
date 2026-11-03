@@ -1514,9 +1514,13 @@ final class SessionStore: ObservableObject {
     /// agent with a prompt pointing at the old transcript, a fresh conversation, and a manual
     /// tab has no task and must keep its conversation whole.
     ///
-    /// Ordered so nothing is lost on any failure: the copy is made while the old agent still
+    /// Ordered so nothing is lost on any failure: a copy is staged while the old agent still
     /// exists (a failed copy leaves it where it is, on its own account, with a notice); only
-    /// then is the old agent killed, the tab restamped and the agent resumed under the new home.
+    /// then is the old agent killed. Once it is gone, the move is finished
+    /// (`AgentConversationTransfer.retireSource`): the source replaces the staged copy, carrying
+    /// anything written after the copy, and leaves the old home, so one copy remains. The move
+    /// is logged in the search index. Then the tab is restamped and the agent resumed under the
+    /// new home.
     /// The draft read before the old agent goes is pasted back once the new composer is up
     /// (`pendingDrafts`). `continuing` queues `accountSwitchContinuePrompt` for the resumed agent:
     /// the move cut work short, and the user asked for it to carry on, not to start over.
@@ -1564,8 +1568,11 @@ final class SessionStore: ObservableObject {
             if let read = wound.draft { draft = read }
         }
         guard let moved = copied else { accountResolver?.release(resolution); return }
-        // Closed while the copy ran: nothing to resume, and the lease is nobody's.
-        guard let at = locate(id) else {
+        // Closed while the copy ran: nothing to resume, and the lease is nobody's. The staged
+        // copy stays in the new home beside the source: the one way a rollover still leaves two
+        // copies. Search shows one of them (`SearchIndex.currentTranscript`), and resuming it
+        // moves it.
+        guard locate(id) != nil else {
             accountResolver?.release(resolution)
             if origin == .thaw { sleepController.forget(id) }
             return
@@ -1580,6 +1587,25 @@ final class SessionStore: ObservableObject {
         tearDownSurface(for: id)
         daemonControl.terminate(id)
         stopWatching(id)
+
+        // `terminate` waited for the daemon to exit, so nothing writes the source now.
+        do {
+            let files = try await transfer.retireSource(old, from: from.home, to: account.home)
+            recordTranscriptMove(conversationID: old.pinnedConversationID.uuidString, agent: old.agent,
+                                 from: from.home, to: account.home, files: files,
+                                 reason: origin == .thaw ? "rollover" : "switch-account")
+        } catch {
+            // The staged copy is complete up to the copy, and it is what resumes. The source
+            // could not be removed, so a duplicate stays in the old home; search shows only the
+            // newer copy (`SearchIndex.currentTranscript`).
+            notifier?.notify(sessionID: id, title: "A copy stayed on “\(from.displayName)”", subtitle: old.title,
+                             body: "This conversation resumed on “\(account.displayName)”, but its old copy could not be removed (\(error)).")
+        }
+        // Re-found: the tab may have moved or closed while the move finished.
+        guard let at = locate(id) else {
+            accountResolver?.release(resolution)
+            return
+        }
 
         var updated = repos[at.repo].sessions[at.session]
         updated.accountID = account.id
@@ -7005,8 +7031,8 @@ final class SessionStore: ObservableObject {
         let conversationID: String
         let title: String
         let agent: AgentID
-        let workingDirectory: String
-        let transcriptPath: String
+        var workingDirectory: String
+        var transcriptPath: String
         // Set only for a cloud session's local copy; see `SearchActivation.Activation.resume`.
         let ownerAccount: String?
         let cloudSessionID: CloudSessionID?
@@ -7087,8 +7113,29 @@ final class SessionStore: ObservableObject {
         // Resolved before anything is filed, the same as `newSession`: nil would mean "the
         // built-in home" forever, which is correct only until this project's login is set or
         // changes — the silent wrong-login substitution `newSession`'s own comment refuses.
-        let resolution: AccountResolution
-        if let ownerAccount {
+        var resolution: AccountResolution
+        // A local conversation resumes from its CURRENT copy, under the account whose home
+        // holds it (`resumeTarget`). The result's own path can name a stale twin, and the
+        // project's login can be a different account, whose home holds nothing to resume.
+        var pendingMove: ResumeTarget.Move?
+        var resumeNotice: ThawNotice?
+        var adoptsOwnerLease = false
+        if ownerAccount == nil, let target = resumeTarget(
+            agent: agent, conversationID: conversationID, projectPath: projectPath,
+            transcriptPath: transcriptPath, workingDirectory: workingDirectory
+        ) {
+            switch target.resolution {
+            case .success(let resolved): resolution = resolved
+            case .failure(let error):
+                launchFailureReporter.report(error)
+                return nil
+            }
+            transcriptPath = target.transcriptPath
+            workingDirectory = target.workingDirectory
+            pendingMove = target.move
+            resumeNotice = target.notice
+            adoptsOwnerLease = target.move == nil && target.ownerIsResolved
+        } else if let ownerAccount {
             // A cloud session's local copy lives in its owner's home, whatever this project's
             // login is. Named outright, so there is no pool and no lease: `fileLease` below
             // holds nothing for it, the same as `openTeleport`, which files none.
@@ -7107,9 +7154,9 @@ final class SessionStore: ObservableObject {
                 return nil
             }
         }
-        let account = resolution.account
+        var account = resolution.account
 
-        let session = Session(
+        var session = Session(
             // Falls back to the id only when the title sanitizes to nothing usable — not
             // when it merely differs from the id — so a tab found *by name* comes back
             // called that name rather than a raw UUID nobody could self-heal: `TailReader`
@@ -7129,6 +7176,28 @@ final class SessionStore: ObservableObject {
             transcriptPath: transcriptPath.isEmpty ? nil : transcriptPath,
             cloudSessionID: cloudSessionID
         )
+        if let move = pendingMove {
+            switch performResumeMove(move, of: session, conversationID: conversationID) {
+            case .moved(let moved):
+                session = moved
+            case .stayed(let reason):
+                // The conversation is still in the owner's home, whole: resume it there.
+                accountResolver?.release(resolution)
+                guard let owner = move.owner else {
+                    // Nobody to resume it as: the owner's account is gone and the move failed.
+                    launchFailureReporter.report(.accountMissing(agent.displayName))
+                    return nil
+                }
+                resolution = AccountResolution(agent: agent, account: owner, source: .assigned)
+                account = owner
+                session.accountID = owner.id
+                adoptsOwnerLease = true
+                resumeNotice = nil
+                notifier?.notify(
+                    sessionID: session.id, title: "“\(owner.displayName)” is over its limit", subtitle: session.title,
+                    body: "Moving this conversation to “\(move.target.displayName)” failed (\(reason)), so it resumed on “\(owner.displayName)”.")
+            }
+        }
         let deferred = resumeExisting(
             session, inProjectAt: projectPath, at: nil, directoryExists: directoryExists
         )
@@ -7141,6 +7210,12 @@ final class SessionStore: ObservableObject {
         // `resumeExisting` has filed the tab, so its lease is held from here and follows the
         // agent process like any other tab's (`reconcileTabLeases`, `closeSession`).
         fileLease(resolution, for: session)
+        // Resumed on the owner's own login: lease THAT account, as a thaw does, whatever the
+        // pool would pick for a new tab. The conversation lives in its home.
+        if adoptsOwnerLease, resolution.lease == nil, let account {
+            accountResolver?.reacquire(agent: agent, project: projectPath, account: account, for: session.id)
+        }
+        if let resumeNotice { notify(resumeNotice, session: session) }
 
         if deferred {
             codexRestoreTask = Task { [weak self] in
@@ -7155,6 +7230,158 @@ final class SessionStore: ObservableObject {
             }
         }
         return session.id
+    }
+
+    /// Where a search result's local conversation is now, and which login resumes it.
+    struct ResumeTarget {
+        /// A move the resume must make first: the conversation is in `from`, and resumes in
+        /// `target`'s home.
+        struct Move {
+            let from: URL
+            /// The account whose home holds the conversation, or nil when no live account does
+            /// (it was removed). With nil, a failed move has nobody to fall back to.
+            let owner: AgentAccount?
+            let target: AgentAccount
+            let reason: String
+        }
+
+        var resolution: Result<AccountResolution, AgentLaunchError>
+        /// The current copy's path.
+        var transcriptPath: String
+        var workingDirectory: String
+        var move: Move?
+        var notice: ThawNotice?
+        /// The resolution is the owner itself, not the project's pick.
+        var ownerIsResolved: Bool
+    }
+
+    /// The A + C rule for resuming a conversation that has no tab:
+    /// - **C — the current copy.** Of every indexed file for the conversation, the newest
+    ///   (`SearchIndex.currentTranscript`). Moves leave one copy, but builds before 2026-11-02
+    ///   copied, and the stale twin must never be resumed.
+    /// - **A — the owner.** The account whose home holds that copy: the index's record of
+    ///   where the walk found it, or else the live account whose home contains the path.
+    ///   Resuming under the project's login instead is what opened "Bend Ideas" empty on
+    ///   2026-11-02. `claude --resume` looks only in its own home and silently starts fresh.
+    /// - **Spent owner.** When the project has a hosted pool and the owner is over its hard
+    ///   limit, the pool's next member with headroom takes the conversation, which moves into
+    ///   its home first (`AccountResolver.resumePlan`).
+    /// - **No owner.** A home no live account owns (a removed login): the project's login runs,
+    ///   and the conversation moves into its home.
+    ///
+    /// nil when there is no transcript on disk to go by (a name match from an index with no
+    /// file for it, a conversation never written): the caller resolves the project's login,
+    /// as it always did.
+    func resumeTarget(agent: AgentID, conversationID: String, projectPath: String,
+                      transcriptPath: String, workingDirectory: String) -> ResumeTarget? {
+        let fm = FileManager.default
+        let current = (try? searchIndex?.currentTranscript(forConversation: conversationID))
+            ?? (try? searchIndex?.currentTranscript(forConversation: conversationID.lowercased()))
+        let path: String
+        if let current, fm.fileExists(atPath: current.path) {
+            path = current.path
+        } else if !transcriptPath.isEmpty, fm.fileExists(atPath: transcriptPath) {
+            path = transcriptPath
+        } else {
+            return nil
+        }
+        let directory = (current?.path == path ? current?.workingDirectory : nil).flatMap { $0.isEmpty ? nil : $0 }
+            ?? workingDirectory
+        let indexedHome = current?.path == path ? current?.accountHome.map { URL(fileURLWithPath: $0) } : nil
+        guard let home = indexedHome ?? ownerHome(ofTranscript: path, agent: agent) else { return nil }
+
+        let liveAccounts = (preferences?.preferences.accounts ?? []).filter { $0.agent == agent && !$0.isRemoved }
+        let owner = liveAccounts.first { AgentAccount.key($0.home) == AgentAccount.key(home) }
+
+        if let owner {
+            let plan = accountResolver?.resumePlan(agent: agent, project: projectPath, owner: owner) ?? .inPlace(nil)
+            switch plan {
+            case .inPlace(let notice):
+                return ResumeTarget(
+                    resolution: .success(AccountResolution(agent: agent, account: owner, source: .assigned)),
+                    transcriptPath: path, workingDirectory: directory, move: nil, notice: notice, ownerIsResolved: true)
+            case .rollOver(let next, let resolution):
+                return ResumeTarget(
+                    resolution: .success(resolution), transcriptPath: path, workingDirectory: directory,
+                    move: .init(from: owner.home, owner: owner, target: next, reason: "resume"),
+                    notice: nil, ownerIsResolved: false)
+            }
+        }
+        // The built-in home with no account record: what every install had before accounts.
+        // Nothing to switch between, so it resumes there.
+        if AgentAccount.key(home) == AgentAccount.key(agent.builtInHome), liveAccounts.isEmpty {
+            return ResumeTarget(
+                resolution: .success(AccountResolution(agent: agent, account: nil, source: .unassigned)),
+                transcriptPath: path, workingDirectory: directory, move: nil, notice: nil, ownerIsResolved: false)
+        }
+        // No live account owns the home: the project's login takes it, moved into its home.
+        let resolved = launchAccount(for: agent, project: projectPath)
+        guard case .success(let resolution) = resolved, let target = resolution.account,
+              AgentAccount.key(target.home) != AgentAccount.key(home)
+        else {
+            return ResumeTarget(resolution: resolved, transcriptPath: path, workingDirectory: directory,
+                                move: nil, notice: nil, ownerIsResolved: false)
+        }
+        return ResumeTarget(
+            resolution: resolved, transcriptPath: path, workingDirectory: directory,
+            move: .init(from: home, owner: nil, target: target, reason: "resume"),
+            notice: nil, ownerIsResolved: false)
+    }
+
+    /// The account home a transcript file is under, judged from its path alone: the longest
+    /// home of `agent` (every account, removed ones too, and the built-in home) that contains
+    /// it. For a file only a live tab has reported, whose index row names no home.
+    func ownerHome(ofTranscript path: String, agent: AgentID) -> URL? {
+        let homes = (preferences?.preferences.accounts ?? []).filter { $0.agent == agent }.map(\.home)
+            + [agent.builtInHome]
+        let file = AgentAccount.key(URL(fileURLWithPath: path))
+        return homes
+            .filter { file.hasPrefix(AgentAccount.key($0) + "/") }
+            .max { AgentAccount.key($0).count < AgentAccount.key($1).count }
+    }
+
+    enum ResumeMoveOutcome {
+        case moved(Session)
+        /// Nothing moved; the reason is for the notice.
+        case stayed(String)
+    }
+
+    /// Moves a conversation that nothing is writing into `move.target`'s home, logs the move in
+    /// the search index, and returns the session repointed at the moved files. A move the agent
+    /// cannot make synchronously (OpenCode) or that fails leaves every file where it was.
+    func performResumeMove(_ move: ResumeTarget.Move, of session: Session,
+                           conversationID: String) -> ResumeMoveOutcome {
+        guard let transfer = session.agent.conversationTransfer else {
+            return .stayed("\(session.agent.displayName) cannot carry a conversation to another account")
+        }
+        let result: (session: Session, moved: [MovedTranscript])?
+        do {
+            result = try transfer.moveNow(session, from: move.from, to: move.target.home)
+        } catch {
+            return .stayed("\(error)")
+        }
+        guard let result else {
+            return .stayed("\(session.agent.displayName) cannot move a conversation while opening it")
+        }
+        var moved = result.session
+        if let path = moved.transcriptPath, let file = result.moved.first(where: { $0.from == path }) {
+            moved.transcriptPath = file.to
+        }
+        recordTranscriptMove(conversationID: conversationID, agent: session.agent, from: move.from,
+                             to: move.target.home, files: result.moved, reason: move.reason)
+        return .moved(moved)
+    }
+
+    /// Logs a move in the search index and re-points its rows. Best effort: the index is a
+    /// cache, and the next walk finds the file at its new path regardless.
+    func recordTranscriptMove(conversationID: String, agent: AgentID, from: URL, to: URL,
+                              files: [MovedTranscript], reason: String) {
+        try? searchIndex?.recordMove(TranscriptMove(
+            conversationID: conversationID.lowercased(), agent: agent.rawValue,
+            fromHome: from.standardizedFileURL.path, toHome: to.standardizedFileURL.path,
+            fromPath: files.first?.from ?? "", toPath: files.first?.to ?? "",
+            movedAt: now(), reason: reason
+        ), files: files)
     }
     func closeProject(_ id: Repo.ID) {
         guard let index = repos.firstIndex(where: { $0.id == id }) else { return }

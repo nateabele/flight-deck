@@ -275,6 +275,8 @@ final class SleepLeaseRolloverTests: XCTestCase {
             projectsRoot: rig.second.home.appendingPathComponent("projects"))
         XCTAssertEqual(try String(contentsOf: moved, encoding: .utf8), "{\"turn\":1}\n",
                        "the transcript is where claude --resume looks under second's home")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: transcript.path),
+                       "moved, not copied: no stale twin stays in first's home")
         XCTAssertEqual(rig.daemons.terminated, [rig.tab.id], "the frozen agent on first is retired")
         XCTAssertEqual(rig.daemons.conted, [], "never woken on the spent account")
         XCTAssertFalse(rig.store.sleepController.asleep.contains(rig.tab.id))

@@ -14,7 +14,9 @@ import SQLite3
 /// **Why the file is disposable.** It is a cache of data that lives in `~/.claude/projects`,
 /// never a source of truth. So the entire migration and corruption story is "delete it and
 /// rebuild", which is what `schemaVersion` and the open path below implement. Anything that
-/// made this file precious would be a design error.
+/// made this file precious would be a design error. The one table a rebuild cannot derive,
+/// `transcript_move`, is a log rather than state anything depends on, and `init` copies it
+/// into the rebuilt file.
 ///
 /// This is the only file in the app that sees a `sqlite3*`.
 final class SQLiteSearchIndex: SearchIndex {
@@ -24,8 +26,10 @@ final class SQLiteSearchIndex: SearchIndex {
     /// builder resumes each transcript from its stored offset, so lines already indexed are
     /// never read again and the new rule would reach only text written after the upgrade.
     /// 4 is that case — mid-turn messages (`queued_command` attachments). 5 adds the cloud
-    /// session tables.
-    static let schemaVersion = 5
+    /// session tables. 6 adds each source's account home, conversation and mtime (which
+    /// copy of a conversation is current, and whose home it is in) and the `transcript_move`
+    /// log.
+    static let schemaVersion = 6
 
     /// SQLite's own "copy this string, I may free it" sentinel. It is a `#define` casting
     /// -1 to a function pointer, which does not survive into Swift, so it is respelled here.
@@ -69,11 +73,17 @@ final class SQLiteSearchIndex: SearchIndex {
         // older schema is discarded and rebuilt rather than reported: the index holds
         // nothing that is not derivable from transcripts on disk, so losing it costs one
         // backfill and never costs data.
+        //
+        // The one exception is `transcript_move`: the move log is a record of what Flight Deck
+        // did, not something a re-walk can derive, so its rows are read out of the old file
+        // first (when it opens at all) and written back into the new one.
         if try (try? open(url)) == nil || !isCurrentSchema() {
+            let carried = (try? readMoves(where: nil, binding: nil)) ?? []
             close()
             try? FileManager.default.removeItem(at: url)
             try open(url)
             try createSchema()
+            for move in carried { try? insertMove(move) }
         }
     }
 
@@ -143,9 +153,12 @@ final class SQLiteSearchIndex: SearchIndex {
             // whose agent binding otherwise moved) must overwrite the stale value rather than
             // leave it stuck at whatever the first ingest happened to see.
             if let offset {
+                //
+                // `account_home` comes only from here: the backfill's walk is the one caller
+                // that knows which home it found the file under.
                 let source_ = try prepare(
-                    "INSERT OR REPLACE INTO source(path, offset, agent, provenance, working_directory) "
-                    + "VALUES (?, ?, ?, ?, ?)"
+                    "INSERT OR REPLACE INTO source(path, offset, agent, provenance, working_directory, "
+                    + "conversation_id, account_home, modified) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
                 )
                 defer { sqlite3_finalize(source_) }
                 bind(source_, 1, ref.url.path)
@@ -157,6 +170,9 @@ final class SQLiteSearchIndex: SearchIndex {
                     sqlite3_bind_null(source_, 4)
                 }
                 bind(source_, 5, ref.workingDirectory)
+                bind(source_, 6, ref.conversationID)
+                bind(source_, 7, ref.accountHome.standardizedFileURL.path)
+                sqlite3_bind_double(source_, 8, ref.modified.timeIntervalSince1970)
                 guard sqlite3_step(source_) == SQLITE_DONE else { throw failure() }
             } else {
                 // A nil offset means "no read position to report", not "no metadata to
@@ -187,12 +203,19 @@ final class SQLiteSearchIndex: SearchIndex {
                 // once it is a live `codex resume` TUI, `exec` is no longer true, and this
                 // runtime's own `ingest` call (see `CodexRuntime.attach`) never claims
                 // otherwise.
+                //
+                // `account_home` is left NULL on a new row and untouched on an existing one: a
+                // live runtime's ref carries its agent's BUILT-IN home whatever account the tab
+                // runs as, so writing it would file a second account's transcript under the
+                // first. `modified` is written: the file is being appended to right now, which
+                // is what makes this copy the current one.
                 let source_ = try prepare("""
-                    INSERT INTO source(path, offset, agent, provenance, working_directory)
-                    VALUES (?, 0, ?, ?, ?)
+                    INSERT INTO source(path, offset, agent, provenance, working_directory, conversation_id, modified)
+                    VALUES (?, 0, ?, ?, ?, ?, ?)
                     ON CONFLICT(path) DO UPDATE SET
                       agent = excluded.agent, provenance = excluded.provenance,
-                      working_directory = excluded.working_directory
+                      working_directory = excluded.working_directory,
+                      conversation_id = excluded.conversation_id, modified = excluded.modified
                     """)
                 defer { sqlite3_finalize(source_) }
                 bind(source_, 1, ref.url.path)
@@ -203,6 +226,8 @@ final class SQLiteSearchIndex: SearchIndex {
                     sqlite3_bind_null(source_, 3)
                 }
                 bind(source_, 4, ref.workingDirectory)
+                bind(source_, 5, ref.conversationID)
+                sqlite3_bind_double(source_, 6, ref.modified.timeIntervalSince1970)
                 guard sqlite3_step(source_) == SQLITE_DONE else { throw failure() }
             }
 
@@ -250,6 +275,12 @@ final class SQLiteSearchIndex: SearchIndex {
           ON substr(m.source, 1, 6) = 'cloud:' AND c.id = substr(m.source, 7)
         WHERE message_fts MATCH ?
           AND (substr(m.source, 1, 6) = 'cloud:' OR m.project_path IN (\(placeholders)))
+          -- A stale twin answers nothing: when an older build COPIED a conversation to another
+          -- account, both files are indexed, and only the newer is the conversation. Resuming
+          -- the older one opened a tab on a transcript the agent no longer writes.
+          AND (s.path IS NULL OR NOT EXISTS (
+            SELECT 1 FROM source d
+            WHERE d.conversation_id = m.conversation_id AND d.path <> m.source AND d.modified > s.modified))
         ORDER BY bm25(message_fts)
         LIMIT ?
         """
@@ -359,8 +390,13 @@ final class SQLiteSearchIndex: SearchIndex {
         // own LEFT JOIN above), and an absent one means "unknown" here rather than "no such
         // conversation" — `m.source` alone is enough to answer that. `LIMIT 1` rests on how
         // the corpus walk writes rows, not on a schema constraint: every message a given
-        // ingest pass files carries the source path it was read from, so one conversation
-        // never straddles two sources in practice, and the first row is the whole answer.
+        // ingest pass files carries the source path it was read from. A conversation CAN
+        // straddle two sources (a stale twin an older build copied to a second account), so
+        // the current copy is asked for first, and this query answers only a conversation
+        // whose source rows predate `conversation_id`.
+        if let current = try currentTranscript(forConversation: id) {
+            return (workingDirectory: current.workingDirectory, transcriptPath: current.path, agent: current.agent)
+        }
         let statement = try prepare("""
             SELECT m.source, s.working_directory, s.agent
             FROM message m
@@ -379,6 +415,97 @@ final class SQLiteSearchIndex: SearchIndex {
             // predating this column really was claude.
             agent: optionalText(statement, 2) ?? "claude"
         )
+    }
+
+    // MARK: - Transcript moves
+
+    func currentTranscript(forConversation id: String) throws -> IndexedTranscript? {
+        let statement = try prepare("""
+            SELECT path, working_directory, agent, account_home, modified FROM source
+            WHERE conversation_id = ? ORDER BY modified DESC LIMIT 1
+            """)
+        defer { sqlite3_finalize(statement) }
+        bind(statement, 1, id)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        return IndexedTranscript(
+            path: text(statement, 0), workingDirectory: text(statement, 1), agent: text(statement, 2),
+            accountHome: optionalText(statement, 3),
+            modified: Date(timeIntervalSince1970: sqlite3_column_double(statement, 4))
+        )
+    }
+
+    func recordMove(_ move: TranscriptMove, files: [MovedTranscript]) throws {
+        try transaction {
+            try insertMove(move)
+            for file in files where file.from != file.to {
+                // The destination's old rows describe a file the move just replaced.
+                try deleteRows(forSource: file.to)
+                for sql in [
+                    "UPDATE message SET source = ? WHERE source = ?",
+                    "UPDATE source SET path = ?, account_home = ?, modified = ? WHERE path = ?",
+                ] {
+                    let statement = try prepare(sql)
+                    defer { sqlite3_finalize(statement) }
+                    bind(statement, 1, file.to)
+                    if sql.hasPrefix("UPDATE source") {
+                        bind(statement, 2, move.toHome)
+                        sqlite3_bind_double(statement, 3, move.movedAt.timeIntervalSince1970)
+                        bind(statement, 4, file.from)
+                    } else {
+                        bind(statement, 2, file.from)
+                    }
+                    try step(statement)
+                }
+            }
+            // A move with no file to re-point (OpenCode's database) still changes whose home
+            // the conversation is in.
+            if files.isEmpty {
+                let statement = try prepare("UPDATE source SET account_home = ? WHERE conversation_id = ?")
+                defer { sqlite3_finalize(statement) }
+                bind(statement, 1, move.toHome)
+                bind(statement, 2, move.conversationID)
+                try step(statement)
+            }
+        }
+    }
+
+    func moves(forConversation id: String) throws -> [TranscriptMove] {
+        try readMoves(where: "conversation_id = ?", binding: id)
+    }
+
+    private func insertMove(_ move: TranscriptMove) throws {
+        let statement = try prepare("""
+            INSERT INTO transcript_move(conversation_id, agent, from_home, to_home, from_path, to_path, moved_at, reason)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """)
+        defer { sqlite3_finalize(statement) }
+        for (column, value) in [move.conversationID, move.agent, move.fromHome, move.toHome,
+                                move.fromPath, move.toPath].enumerated() {
+            bind(statement, Int32(column + 1), value)
+        }
+        sqlite3_bind_double(statement, 7, move.movedAt.timeIntervalSince1970)
+        bind(statement, 8, move.reason)
+        try step(statement)
+    }
+
+    private func readMoves(where clause: String?, binding value: String?) throws -> [TranscriptMove] {
+        let statement = try prepare("""
+            SELECT conversation_id, agent, from_home, to_home, from_path, to_path, moved_at, reason
+            FROM transcript_move \(clause.map { "WHERE \($0)" } ?? "") ORDER BY id
+            """)
+        defer { sqlite3_finalize(statement) }
+        if let value { bind(statement, 1, value) }
+        var moves: [TranscriptMove] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            moves.append(TranscriptMove(
+                conversationID: text(statement, 0), agent: text(statement, 1),
+                fromHome: text(statement, 2), toHome: text(statement, 3),
+                fromPath: text(statement, 4), toPath: text(statement, 5),
+                movedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 6)),
+                reason: text(statement, 7)
+            ))
+        }
+        return moves
     }
 
     // MARK: - Cloud sessions
@@ -839,13 +966,35 @@ final class SQLiteSearchIndex: SearchIndex {
             -- transcript file has exactly one of each, so this is where they normalise.
             -- Repeating them per message would cost three columns across hundreds of
             -- thousands of rows to answer a question that is per-file.
+            --
+            -- `conversation_id` and `modified` pick the current copy of a conversation that is
+            -- on disk twice; `account_home` says whose home a file is in (NULL until the
+            -- backfill's walk has seen it — see `ingest`).
             CREATE TABLE source(
               path TEXT PRIMARY KEY,
               offset INTEGER NOT NULL,
               agent TEXT NOT NULL,
               provenance TEXT,
-              working_directory TEXT NOT NULL
+              working_directory TEXT NOT NULL,
+              conversation_id TEXT,
+              account_home TEXT,
+              modified REAL NOT NULL DEFAULT 0
             );
+            CREATE INDEX source_by_conversation ON source(conversation_id, modified);
+            -- Every move of a conversation between account homes. Not derivable from disk, so
+            -- `init` carries these rows across a schema rebuild.
+            CREATE TABLE transcript_move(
+              id INTEGER PRIMARY KEY,
+              conversation_id TEXT NOT NULL,
+              agent TEXT NOT NULL,
+              from_home TEXT NOT NULL,
+              to_home TEXT NOT NULL,
+              from_path TEXT NOT NULL,
+              to_path TEXT NOT NULL,
+              moved_at REAL NOT NULL,
+              reason TEXT NOT NULL
+            );
+            CREATE INDEX transcript_move_by_conversation ON transcript_move(conversation_id);
             CREATE TABLE conversation(
               conversation_id TEXT PRIMARY KEY, name TEXT NOT NULL,
               project_path TEXT NOT NULL, agent TEXT NOT NULL
