@@ -447,6 +447,11 @@ final class SessionStore: ObservableObject {
     /// screen. `convenience init(ghostty:...)` assigns the real one.
     var displayWaker: DisplayWaking = NeverWakingDisplay()
 
+    /// Every project directory ever added, for cloud-session teleporting. Nil by default so
+    /// tests never write the real app-support directory; the production convenience init
+    /// points it beside the session snapshot, and only when that snapshot is a file.
+    var knownProjects: KnownProjects?
+
     /// When the last wake attempt failed, so a display that cannot wake is not re-attempted on
     /// every tap. **Only ever consulted when `canCreateTerminal` is already false**, so a
     /// display that comes back is never suppressed by it — it short-circuits first.
@@ -3519,6 +3524,9 @@ final class SessionStore: ObservableObject {
         // while the display is asleep, reintroducing the original bug. Removing this line
         // silently disables the guard for every session this store ever creates.
         display = DisplayState()
+        if let file = persistence as? FileSessionPersistence {
+            knownProjects = KnownProjects(directory: file.directory)
+        }
         // Before anything below can launch a tab, for the same reason as `display`: every
         // restored tab whose terminal is gone is relaunched inside this initializer, and a tab
         // launched before these are set carries no `FLIGHT_DECK_CALLER`. Assigned afterwards (as
@@ -4608,7 +4616,8 @@ final class SessionStore: ObservableObject {
     ///   own default. See `select(_:selecting:)`.
     @discardableResult
     func addProject(at url: URL, selecting: Bool = true) -> Session {
-        newClaudeTab(in: url, selecting: selecting)
+        knownProjects?.record(url.path)
+        return newClaudeTab(in: url, selecting: selecting)
     }
 
     /// The ⌘N / sidebar-button action. Routes to Add Project when nothing is open, which is
