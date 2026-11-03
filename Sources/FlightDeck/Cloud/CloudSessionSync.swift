@@ -12,6 +12,20 @@ struct CloudSyncAccount: Sendable {
 
     static let builtInID = "builtin:claude"
 
+    /// The sync's `accounts` source. Only `live` runs on the main actor, and it should be a
+    /// copy (`preferences.liveAccounts`); the enumeration — which stats the built-in home and
+    /// parses `~/.claude.json` for its email — runs after, off it, so a ⌘K nudge never waits
+    /// on the disk.
+    static func source(
+        live: @escaping @MainActor @Sendable () -> [AgentAccount],
+        builtInExists: @escaping @Sendable (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
+    ) -> @Sendable () async -> [CloudSyncAccount] {
+        {
+            let snapshot = await MainActor.run { live() }
+            return claude(live: snapshot, builtInExists: builtInExists)
+        }
+    }
+
     /// Every live Claude account, plus the built-in `~/.claude` home — the same enumeration
     /// `ModelListTargets` makes. The built-in home is left out when an account record already
     /// names it (it would be listed twice under two owner keys) and when it does not exist
@@ -46,7 +60,10 @@ enum CloudAccountState: Equatable, Sendable {
 /// What the ⌘K footer says about the cloud. nil (from `CloudSessionSync.status`) hides it.
 enum CloudSyncStatus: Equatable, Sendable {
     case synced(Date)
+    /// No token at all: the user has to log in.
     case needsSignIn(displayName: String)
+    /// A token that is expired or refused: running claude as that account refreshes it.
+    case loginExpired(displayName: String)
 
     private static let relative: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
@@ -54,13 +71,16 @@ enum CloudSyncStatus: Equatable, Sendable {
         return formatter
     }()
 
-    /// "Cloud: synced 3 minutes ago" or "Cloud: work@example.com needs sign-in".
+    /// "Cloud: synced 3 minutes ago", "Cloud: work@example.com needs sign-in", or
+    /// "Cloud: work@example.com login expired — open a work@example.com tab to refresh".
     func footerText(relativeTo now: Date = Date()) -> String {
         switch self {
         case .synced(let date):
             "Cloud: synced \(Self.relative.localizedString(for: date, relativeTo: now))"
         case .needsSignIn(let name):
             "Cloud: \(name) needs sign-in"
+        case .loginExpired(let name):
+            "Cloud: \(name) login expired — open a \(name) tab to refresh"
         }
     }
 }
@@ -114,12 +134,16 @@ actor CloudSessionSync {
         self.onUpdate = onUpdate
     }
 
-    /// The footer line: the first account that needs signing in, else the last good sync,
-    /// else nil (no Claude accounts, or nothing synced yet).
+    /// The footer line: the first account whose login needs attention, else the last good
+    /// sync, else nil (no Claude accounts, or nothing synced yet).
     var status: CloudSyncStatus? {
         guard !lastAccounts.isEmpty else { return nil }
-        if let account = lastAccounts.first(where: { [.needsSignIn, .tokenStale].contains(states[$0.id]) }) {
-            return .needsSignIn(displayName: account.displayName)
+        for account in lastAccounts {
+            switch states[account.id] {
+            case .needsSignIn?: return .needsSignIn(displayName: account.displayName)
+            case .tokenStale?: return .loginExpired(displayName: account.displayName)
+            default: continue
+            }
         }
         return lastSync.map(CloudSyncStatus.synced)
     }
@@ -184,10 +208,22 @@ actor CloudSessionSync {
         // 1. Listings. Titles become searchable here, before any text is fetched.
         var listed: [String: [CloudSessionSummary]] = [:]
         var anyComplete = false
+        var allComplete = true
         for account in accounts {
             if Task.isCancelled { return }
-            listed[account.id] = await list(account)
-            if case .ok = states[account.id] { anyComplete = true }
+            let (sessions, complete) = await list(account)
+            listed[account.id] = sessions
+            if complete { anyComplete = true } else { allComplete = false }
+        }
+        // Every account listed in full, so an owner that is none of them — removed, or
+        // re-keyed between its uuid and `builtin:claude` — owns nothing any more. Not with no
+        // accounts at all: that is as likely preferences not loaded yet as every login gone.
+        if allComplete, !accounts.isEmpty, !Task.isCancelled {
+            do {
+                try index.retainCloudOwners(Set(accounts.map(\.id)))
+            } catch {
+                Self.logger.error("retiring departed cloud owners failed: \(String(describing: error), privacy: .public)")
+            }
         }
 
         // 2. Which local checkout each session's repo lives in.
@@ -224,9 +260,9 @@ actor CloudSessionSync {
         await onUpdate(status)
     }
 
-    /// Every page of one account's listing, upserted as it arrives. Ownership is only
-    /// reconciled (and orphans deleted) when every page succeeded.
-    private func list(_ account: CloudSyncAccount) async -> [CloudSessionSummary] {
+    /// Every page of one account's listing, upserted as it arrives, and whether that was all
+    /// of it. Ownership is only reconciled (and orphans deleted) when every page succeeded.
+    private func list(_ account: CloudSyncAccount) async -> (sessions: [CloudSessionSummary], complete: Bool) {
         var sessions: [CloudSessionSummary] = []
         var page: CloudPageToken?
         var pages = 0
@@ -238,14 +274,15 @@ actor CloudSessionSync {
                 pages += 1
                 page = try CloudPageToken.advance(from: page, to: answer.next, pages: pages)
             } while page != nil && !Task.isCancelled
-            guard !Task.isCancelled else { return sessions }
+            guard !Task.isCancelled else { return (sessions, false) }
             try index.finishCloudListing(account: account.id, listed: Set(sessions.map(\.id)))
             states[account.id] = .ok(now())
+            return (sessions, true)
         } catch {
             states[account.id] = Self.state(for: error)
             Self.logger.notice("cloud listing for \(account.displayName, privacy: .private) stopped: \(String(describing: error), privacy: .public)")
+            return (sessions, false)
         }
-        return sessions
     }
 
     /// Messages past each session's stored sequence, newest session first, at most

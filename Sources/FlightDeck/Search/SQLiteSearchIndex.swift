@@ -472,29 +472,55 @@ final class SQLiteSearchIndex: SearchIndex {
                 try step(disown)
             }
 
-            // Every session, not just `dropped`: a row with no owner at all (an interrupted
-            // earlier pass) is as dead as one this listing just orphaned.
-            let orphans = try prepare("""
-                SELECT id FROM cloud_session
-                WHERE id NOT IN (SELECT cloud_id FROM cloud_session_account)
-                """)
-            var doomed: [String] = []
-            while sqlite3_step(orphans) == SQLITE_ROW { doomed.append(text(orphans, 0)) }
-            sqlite3_finalize(orphans)
+            try deleteOwnerlessCloudSessions()
+        }
+    }
 
-            // `cloud_link` is deliberately absent: a link records a local conversation, which
-            // still exists after the cloud session it came from is gone.
-            for id in doomed {
-                try deleteRows(forSource: Self.cloudSource(CloudSessionID(rawValue: id)))
-                for sql in [
-                    "DELETE FROM conversation WHERE conversation_id = ?",
-                    "DELETE FROM cloud_session WHERE id = ?",
-                ] {
-                    let statement = try prepare(sql)
-                    defer { sqlite3_finalize(statement) }
-                    bind(statement, 1, id)
-                    try step(statement)
-                }
+    func retainCloudOwners(_ accounts: Set<String>) throws {
+        try transaction {
+            let owners = try prepare("SELECT DISTINCT account_id FROM cloud_session_account")
+            var gone: [String] = []
+            while sqlite3_step(owners) == SQLITE_ROW {
+                let owner = text(owners, 0)
+                if !accounts.contains(owner) { gone.append(owner) }
+            }
+            sqlite3_finalize(owners)
+
+            let disown = try prepare("DELETE FROM cloud_session_account WHERE account_id = ?")
+            defer { sqlite3_finalize(disown) }
+            for owner in gone {
+                bind(disown, 1, owner)
+                try step(disown)
+            }
+
+            try deleteOwnerlessCloudSessions()
+        }
+    }
+
+    /// Deletes every session no account owns, with its messages, FTS rows and conversation
+    /// row. Every session, not just the ones the caller disowned: a row with no owner at all
+    /// (an interrupted earlier pass) is as dead as one just orphaned. Inside a transaction.
+    private func deleteOwnerlessCloudSessions() throws {
+        let orphans = try prepare("""
+            SELECT id FROM cloud_session
+            WHERE id NOT IN (SELECT cloud_id FROM cloud_session_account)
+            """)
+        var doomed: [String] = []
+        while sqlite3_step(orphans) == SQLITE_ROW { doomed.append(text(orphans, 0)) }
+        sqlite3_finalize(orphans)
+
+        // `cloud_link` is deliberately absent: a link records a local conversation, which
+        // still exists after the cloud session it came from is gone.
+        for id in doomed {
+            try deleteRows(forSource: Self.cloudSource(CloudSessionID(rawValue: id)))
+            for sql in [
+                "DELETE FROM conversation WHERE conversation_id = ?",
+                "DELETE FROM cloud_session WHERE id = ?",
+            ] {
+                let statement = try prepare(sql)
+                defer { sqlite3_finalize(statement) }
+                bind(statement, 1, id)
+                try step(statement)
             }
         }
     }

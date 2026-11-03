@@ -412,11 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     transcriptCWDs: { transcriptCWDs.paths }),
                 // Strong captures are safe: the store and model live as long as the app, and
                 // neither holds the sync.
-                accounts: {
-                    await MainActor.run {
-                        CloudSyncAccount.claude(live: store.preferences?.preferences.liveAccounts ?? [])
-                    }
-                },
+                accounts: CloudSyncAccount.source(live: { store.preferences?.preferences.liveAccounts ?? [] }),
                 sidebar: { await MainActor.run { store.repos.map(\.url.path) } },
                 onUpdate: { status in await MainActor.run { model.cloudStatusChanged(status) } })
         }

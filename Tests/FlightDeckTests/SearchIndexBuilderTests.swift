@@ -187,6 +187,9 @@ final class SearchIndexBuilderTests: XCTestCase {
         func finishCloudListing(account: String, listed: Set<CloudSessionID>) throws {
             try wrapped.finishCloudListing(account: account, listed: listed)
         }
+        func retainCloudOwners(_ accounts: Set<String>) throws {
+            try wrapped.retainCloudOwners(accounts)
+        }
 
         func ingestCloudMessages(
             _ messages: [CloudIndexedMessage], for id: CloudSessionID, lastSequence: Int,

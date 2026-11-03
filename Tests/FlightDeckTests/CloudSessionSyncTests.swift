@@ -338,6 +338,128 @@ final class CloudSessionSyncTests: XCTestCase {
         await sync.stop()
     }
 
+    // MARK: - Hardening
+
+    /// Mutable from the test, read by the sync's `accounts` closure.
+    private final class AccountList: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _value: [CloudSyncAccount]
+        init(_ value: [CloudSyncAccount]) { _value = value }
+        var value: [CloudSyncAccount] {
+            get { lock.withLock { _value } }
+            set { lock.withLock { _value = newValue } }
+        }
+    }
+
+    private func makeSync(accounts: AccountList) -> CloudSessionSync {
+        let registry = CheckoutRegistry(
+            known: KnownProjects(directory: directory), git: FakeRemotes(remotes: [:]), transcriptCWDs: { [] })
+        let now = t0.addingTimeInterval(1_000)
+        return CloudSessionSync(
+            catalog: catalog, index: index, registry: registry,
+            accounts: { accounts.value }, sidebar: { [] }, now: { now })
+    }
+
+    private func syncAccount(_ account: AgentAccount, id: String? = nil) -> CloudSyncAccount {
+        CloudSyncAccount(id: id ?? account.id.uuidString, displayName: account.displayName, account: account)
+    }
+
+    private var home: AgentAccount {
+        AgentAccount(
+            agent: .claude, displayName: "home@example.com",
+            home: URL(fileURLWithPath: "/tmp/fd-cloud-sync-tests/home", isDirectory: true))
+    }
+
+    /// H6. An account removed from Preferences: once every remaining account has listed in
+    /// full, the sessions only it owned are gone; one it shared stays.
+    func testRemovedAccountsSessionsAreDeletedAfterACompleteSync() async throws {
+        let home = home
+        catalog.setPages([.success([summary("cse_w"), summary("cse_shared")])], for: work)
+        catalog.setPages([.success([summary("cse_h"), summary("cse_shared")])], for: home)
+        let accounts = AccountList([syncAccount(work), syncAccount(home)])
+        let sync = makeSync(accounts: accounts)
+        await sync.syncOnce()
+        XCTAssertEqual(Set(try index.cloudSessions().map(\.summary.id.rawValue)), ["cse_w", "cse_h", "cse_shared"])
+
+        accounts.value = [syncAccount(work)]
+        await sync.syncOnce()
+
+        let stored = try index.cloudSessions()
+        XCTAssertEqual(Set(stored.map(\.summary.id.rawValue)), ["cse_w", "cse_shared"])
+        XCTAssertEqual(stored.first { $0.summary.id.rawValue == "cse_shared" }?.owners, [work.id.uuidString])
+    }
+
+    /// H6. A sync that did not list every account proves nothing about the departed one.
+    func testPartialSyncDeletesNothingOfARemovedAccount() async throws {
+        let home = home
+        catalog.setPages([.success([summary("cse_w")])], for: work)
+        catalog.setPages([.success([summary("cse_h")])], for: home)
+        let accounts = AccountList([syncAccount(work), syncAccount(home)])
+        let sync = makeSync(accounts: accounts)
+        await sync.syncOnce()
+
+        accounts.value = [syncAccount(work)]
+        catalog.setPages([.success([summary("cse_w")]), .failure(.http(500))], for: work)
+        await sync.syncOnce()
+
+        XCTAssertEqual(Set(try index.cloudSessions().map(\.summary.id.rawValue)), ["cse_w", "cse_h"])
+    }
+
+    /// H6. The built-in home gained an account record: its owner key moved from
+    /// `builtin:claude` to the record's uuid, and the old key is retired.
+    func testReKeyedOwnerIsRetired() async throws {
+        catalog.setPages([.success([summary("cse_w")])], for: work)
+        let accounts = AccountList([syncAccount(work, id: CloudSyncAccount.builtInID)])
+        let sync = makeSync(accounts: accounts)
+        await sync.syncOnce()
+        XCTAssertEqual(try index.cloudSessions().first?.owners, [CloudSyncAccount.builtInID])
+
+        accounts.value = [syncAccount(work)]
+        await sync.syncOnce()
+
+        XCTAssertEqual(try index.cloudSessions().first?.owners, [work.id.uuidString])
+    }
+
+    /// H5. An expired login and a missing one say different things.
+    func testFooterDistinguishesStaleLoginFromMissingOne() async {
+        XCTAssertEqual(
+            CloudSyncStatus.needsSignIn(displayName: "work@example.com").footerText(),
+            "Cloud: work@example.com needs sign-in")
+        XCTAssertEqual(
+            CloudSyncStatus.loginExpired(displayName: "work@example.com").footerText(),
+            "Cloud: work@example.com login expired — open a work@example.com tab to refresh")
+
+        catalog.setPages([.failure(.tokenExpired)], for: work)
+        let sync = makeSync()
+        await sync.syncOnce()
+        let status = await sync.status
+        XCTAssertEqual(status, .loginExpired(displayName: "work@example.com"))
+    }
+
+    /// Written off the main thread by the probe below.
+    private final class ThreadLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _onMain: [Bool] = []
+        var onMain: [Bool] { lock.withLock { _onMain } }
+        func record() { lock.withLock { _onMain.append(Thread.isMainThread) } }
+    }
+
+    /// H4. Only the snapshot of `liveAccounts` is taken on the main actor; the file reads
+    /// behind the built-in home happen off it, even when the caller is on the main actor.
+    @MainActor
+    func testAccountEnumerationReadsFilesOffTheMainActor() async {
+        let log = ThreadLog()
+        let live = [work]
+        let source = CloudSyncAccount.source(
+            live: { MainActor.assertIsolated(); return live },
+            builtInExists: { _ in log.record(); return false })
+
+        let accounts = await source()
+
+        XCTAssertEqual(accounts.map(\.id), [work.id.uuidString])
+        XCTAssertEqual(log.onMain, [false])
+    }
+
     func testAccountsAreLiveClaudeAccountsPlusTheBuiltInHome() {
         let codex = AgentAccount(agent: .codex, displayName: "c", home: URL(fileURLWithPath: "/tmp/c"))
         let removed = AgentAccount(

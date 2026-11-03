@@ -1205,6 +1205,7 @@ private final class StubSearchIndex: SearchIndex {
     func messageCount(forConversation: String) throws -> Int { 0 }
     func upsertCloudSessions(_: [CloudSessionSummary], account: String, listedAt: Date) throws {}
     func finishCloudListing(account: String, listed: Set<CloudSessionID>) throws {}
+    func retainCloudOwners(_ accounts: Set<String>) throws {}
     func ingestCloudMessages(
         _: [CloudIndexedMessage], for: CloudSessionID, lastSequence: Int, textAsOf: Date
     ) throws {}

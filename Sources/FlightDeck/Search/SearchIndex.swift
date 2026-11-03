@@ -125,6 +125,12 @@ protocol SearchIndex: AnyObject {
     /// rows and conversation row. Links outlive the session — they record local conversations.
     func finishCloudListing(account: String, listed: Set<CloudSessionID>) throws
 
+    /// Drops every ownership by an account not in `accounts` — one removed since, or one whose
+    /// owner key changed (a uuid becoming `builtin:claude`, or back) — then deletes every
+    /// session no account owns any more, as `finishCloudListing` does. Only after a sync in
+    /// which every account in `accounts` listed in full: anything less proves nothing gone.
+    func retainCloudOwners(_ accounts: Set<String>) throws
+
     /// Stores a cloud session's compact message text, in one transaction: `source` is
     /// `cloud:<id>` and `offset` is the message's sequence, and re-ingesting a sequence
     /// replaces it rather than doubling it. Records `lastSequence`, and `textAsOf` — the

@@ -153,6 +153,23 @@ final class SQLiteSearchIndexCloudTests: XCTestCase {
         XCTAssertEqual(try index.search(#""shared"*"#, projects: [], limit: 10).count, 0)
     }
 
+    /// H6. An owner key no current account has: its sole-owned sessions go, shared ones stay.
+    func testRetainCloudOwnersDropsOwnersNoLongerPresent() throws {
+        try index.upsertCloudSessions([summary("cse_a"), summary("cse_shared")], account: "A", listedAt: t0)
+        try index.upsertCloudSessions([summary("cse_gone"), summary("cse_shared")], account: "gone", listedAt: t0)
+        try index.ingestCloudMessages(
+            [cloudMessage(1, "orphaned words")], for: CloudSessionID(rawValue: "cse_gone"), lastSequence: 1, textAsOf: t0)
+
+        try index.retainCloudOwners(["A"])
+
+        let stored = try index.cloudSessions()
+        XCTAssertEqual(Set(stored.map(\.summary.id.rawValue)), ["cse_a", "cse_shared"])
+        XCTAssertEqual(stored.first { $0.summary.id.rawValue == "cse_shared" }?.owners, ["A"])
+        XCTAssertEqual(try index.messageCount(forConversation: "cse_gone"), 0)
+        XCTAssertNil(try index.conversationNames()["cse_gone"])
+        XCTAssertEqual(try index.search(#""orphaned"*"#, projects: [], limit: 10).count, 0)
+    }
+
     func testAListedSessionKeepsItsOwner() throws {
         try index.upsertCloudSessions([summary("cse_x"), summary("cse_y")], account: "A", listedAt: t0)
         try index.finishCloudListing(account: "A", listed: [CloudSessionID(rawValue: "cse_x")])

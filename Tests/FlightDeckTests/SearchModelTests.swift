@@ -19,6 +19,7 @@ private final class StubSearchIndex: SearchIndex {
     ) throws -> (workingDirectory: String, transcriptPath: String, agent: String)? { nil }
     func upsertCloudSessions(_: [CloudSessionSummary], account: String, listedAt: Date) throws {}
     func finishCloudListing(account: String, listed: Set<CloudSessionID>) throws {}
+    func retainCloudOwners(_ accounts: Set<String>) throws {}
     func ingestCloudMessages(
         _: [CloudIndexedMessage], for: CloudSessionID, lastSequence: Int, textAsOf: Date
     ) throws {}
