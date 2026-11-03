@@ -178,14 +178,62 @@ final class TeleportWorktreeTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: main + "/.claude/worktrees/teleport-abc"))
     }
 
-    /// A worktree whose directory was deleted stays registered, and `worktree add` refuses its path.
-    func testDeletedButRegisteredPathIsSkipped() throws {
+    /// A worktree whose directory was deleted (rm, Finder) stays registered, and `worktree add`
+    /// refuses its path. A fresh teleport skips it; a rebuild of that very path (`preferredPath`)
+    /// prunes the stale registration and gets it back — the path is what lets `--resume` find
+    /// the transcript claude wrote there.
+    func testDeletedButRegisteredPathIsSkippedUnlessPreferred() throws {
         let first = try TeleportWorktree.prepare(checkout: main, repo: "acme/widget", branch: nil, shortID: "abc")
         try FileManager.default.removeItem(atPath: first)
 
         let second = try TeleportWorktree.prepare(checkout: main, repo: "acme/widget", branch: nil, shortID: "abc")
-
         XCTAssertEqual(second, main + "/.claude/worktrees/teleport-abc-2")
+
+        let rebuilt = try TeleportWorktree.prepare(
+            checkout: main, repo: "acme/widget", branch: nil, shortID: "abc", preferredPath: first)
+        XCTAssertEqual(rebuilt, first)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first + "/.git"))
+    }
+
+    /// R1, end to end through the store: a teleport tab whose worktree was deleted by hand is
+    /// restored into the same path and resumes the transcript written there — no `-2`, no second
+    /// teleport under the same session id.
+    @MainActor
+    func testRestoreAfterAHandDeletedWorktreeResumesInTheSamePath() async throws {
+        let cloudID = CloudSessionID(rawValue: "session_01FieldLevelEncrypt1")
+        let worktree = try TeleportWorktree.prepare(
+            checkout: main, repo: "acme/widget", branch: nil, shortID: cloudID.shortID)
+        try FileManager.default.removeItem(atPath: worktree)
+
+        let index = try SQLiteSearchIndex(at: temp.appendingPathComponent("index.sqlite"))
+        try index.upsertCloudSessions([CloudSessionSummary(
+            id: cloudID, title: "Encrypt", repo: "acme/widget", branch: nil, baseRevision: nil,
+            state: .idle, createdAt: Date(timeIntervalSince1970: 0), updatedAt: Date(timeIntervalSince1970: 0),
+            origin: nil)], account: SessionStore.builtInClaudeAccountID, listedAt: Date())
+        let tab = UUID(), local = UUID()
+        let persistence = TeleportLaunchTests.FakePersistence()
+        persistence.stored = SessionSnapshot(
+            sessions: [.init(
+                id: tab, title: "Encrypt", workingDirectory: main, transcriptDirectory: worktree,
+                pinnedConversationID: local, activity: "busy", agent: .claude, cloudSessionID: cloudID.rawValue
+            )],
+            selectedSessionID: tab, sessionCounter: 1
+        )
+        let provider = TeleportLaunchTests.CapturingProvider()
+        let store = SessionStore(provider: provider, persistence: persistence)
+        store.titleResolver = { _, _, done in done(nil) }
+        store.searchIndex = index
+        let written = ClaudeSession.encodedProjectDirName(for: worktree)
+        store.transcriptFileExists = { $0.deletingLastPathComponent().lastPathComponent == written }
+
+        XCTAssertTrue(store.restore())
+        await store.settleTeardownsForTesting()
+
+        let config = try XCTUnwrap(provider.configs.last)
+        XCTAssertEqual(config.workingDirectory, worktree, "the same path, not teleport-…-2")
+        let input = try XCTUnwrap(config.initialInput)
+        XCTAssertTrue(input.hasPrefix("claude --resume \(local.uuidString.lowercased())"), input)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: worktree + "-2"))
     }
 
     func testPreferredPathIsUsedWhenFree() throws {

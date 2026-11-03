@@ -65,9 +65,9 @@ struct ShellGit: GitRunning {
 
 /// Makes a fresh git worktree for `claude --teleport`, so the session never lands on (or
 /// disturbs) the user's main checkout. The only commands run against `checkout` are `fetch`,
-/// `config`, `worktree list`/`add`, `rev-parse`, `symbolic-ref` and `ls-remote`; never
-/// `checkout`, `reset`, `stash`, `switch`, `pull` or `clean`. `fetch` and `ls-remote` are killed
-/// after `ShellGit.networkTimeout`.
+/// `config`, `worktree list`/`add`/`prune`, `rev-parse`, `symbolic-ref` and `ls-remote` (`prune`
+/// only to reclaim the path of a worktree being rebuilt); never `checkout`, `reset`, `stash`,
+/// `switch`, `pull` or `clean`. `fetch` and `ls-remote` are killed after `ShellGit.networkTimeout`.
 struct TeleportWorktree {
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "teleport")
 
@@ -93,7 +93,17 @@ struct TeleportWorktree {
 
         _ = try git.run(["fetch", remote], in: checkout)
 
-        let worktrees = try git.run(["worktree", "list", "--porcelain"], in: checkout)
+        var worktrees = try git.run(["worktree", "list", "--porcelain"], in: checkout)
+        // The worktree being rebuilt was deleted by hand (rm, Finder): git still lists it, so its
+        // path would look taken and the rebuild land in `-2`, where `--resume` finds no
+        // transcript. `prune` forgets worktrees whose directories are gone — it touches only the
+        // admin data under `.git/worktrees`, never a checkout — and the path is free again.
+        if let preferredPath, isTeleportPath(preferredPath, under: checkout),
+           !FileManager.default.fileExists(atPath: preferredPath),
+           isRegistered(preferredPath, in: registeredPaths(worktrees), checkout: checkout) {
+            _ = try git.run(["worktree", "prune"], in: checkout)
+            worktrees = try git.run(["worktree", "list", "--porcelain"], in: checkout)
+        }
         let path = freePath(
             under: checkout, shortID: shortID, preferred: preferredPath, registered: registeredPaths(worktrees))
         try FileManager.default.createDirectory(
@@ -143,16 +153,11 @@ struct TeleportWorktree {
         under checkout: String, shortID: String, preferred: String?, registered: Set<String>
     ) -> String {
         let parent = (checkout as NSString).appendingPathComponent(".claude/worktrees")
-        // git lists worktrees by real path (`/private/var/...` for `/var/...`).
-        let realParent = (realPath(checkout) as NSString).appendingPathComponent(".claude/worktrees")
         func isFree(_ candidate: String) -> Bool {
-            let name = (candidate as NSString).lastPathComponent
-            return !FileManager.default.fileExists(atPath: candidate)
-                && !registered.contains(candidate)
-                && !registered.contains((realParent as NSString).appendingPathComponent(name))
+            !FileManager.default.fileExists(atPath: candidate)
+                && !isRegistered(candidate, in: registered, checkout: checkout)
         }
-        if let preferred, (preferred as NSString).deletingLastPathComponent == parent,
-           (preferred as NSString).lastPathComponent.hasPrefix("teleport-"), isFree(preferred) {
+        if let preferred, isTeleportPath(preferred, under: checkout), isFree(preferred) {
             return preferred
         }
         let base = (parent as NSString).appendingPathComponent("teleport-\(shortID)")
@@ -163,6 +168,20 @@ struct TeleportWorktree {
             n += 1
         }
         return candidate
+    }
+
+    /// A `teleport-*` directory directly under `<checkout>/.claude/worktrees/`: the only kind of
+    /// path a rebuild may ask for.
+    private static func isTeleportPath(_ path: String, under checkout: String) -> Bool {
+        (path as NSString).deletingLastPathComponent == (checkout as NSString).appendingPathComponent(".claude/worktrees")
+            && (path as NSString).lastPathComponent.hasPrefix("teleport-")
+    }
+
+    /// Whether git lists `path` — which it does by real path (`/private/var/...` for `/var/...`).
+    private static func isRegistered(_ path: String, in registered: Set<String>, checkout: String) -> Bool {
+        let realParent = (realPath(checkout) as NSString).appendingPathComponent(".claude/worktrees")
+        return registered.contains(path)
+            || registered.contains((realParent as NSString).appendingPathComponent((path as NSString).lastPathComponent))
     }
 
     private static func realPath(_ path: String) -> String {
