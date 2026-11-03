@@ -36,7 +36,20 @@ final class TeleportWorktreeTests: XCTestCase {
     }
 
     override func tearDown() {
+        // A test may have made `info/` read-only; removal needs it writable again.
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: main + "/.git/info")
         try? FileManager.default.removeItem(at: temp)
+    }
+
+    /// Real git, except that `rev-parse --verify` fails the way a corrupt `packed-refs` makes it.
+    private struct BrokenRefLookup: GitRunning {
+        func output(_ args: [String], in dir: String) throws -> GitProcess.Output {
+            if args.starts(with: ["rev-parse", "--verify"]) {
+                return GitProcess.Output(
+                    status: 128, output: "", error: "fatal: unexpected line in .git/packed-refs: garbage")
+            }
+            return try ShellGit().output(args, in: dir)
+        }
     }
 
     @discardableResult
@@ -111,6 +124,83 @@ final class TeleportWorktreeTests: XCTestCase {
     func testPicksMatchingRemoteNotOrigin() throws {
         let path = try TeleportWorktree.prepare(checkout: main, repo: "Acme/Widget", branch: "feature", shortID: "abc")
         XCTAssertEqual(try current(path), "feature")
+    }
+
+    // MARK: - Hardening (H3)
+
+    /// The exclude entry is housekeeping: an unwritable `info/` must not cost the teleport.
+    func testReadOnlyInfoDirectoryStillCreatesTheWorktree() throws {
+        let info = main + "/.git/info"
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: info)
+
+        let path = try TeleportWorktree.prepare(checkout: main, repo: "acme/widget", branch: "feature", shortID: "abc")
+
+        XCTAssertEqual(try current(path), "feature")
+        let exclude = (try? String(contentsOfFile: info + "/exclude", encoding: .utf8)) ?? ""
+        XCTAssertFalse(exclude.contains(".claude/worktrees/"), "the write was refused, so the test proves nothing")
+    }
+
+    func testExcludeEntryIsWrittenOnce() throws {
+        _ = try TeleportWorktree.prepare(checkout: main, repo: "acme/widget", branch: nil, shortID: "abc")
+        _ = try TeleportWorktree.prepare(checkout: main, repo: "acme/widget", branch: nil, shortID: "abc")
+        let exclude = try String(contentsOfFile: main + "/.git/info/exclude", encoding: .utf8)
+        XCTAssertEqual(exclude.components(separatedBy: ".claude/worktrees/").count - 1, 1)
+    }
+
+    func testGitFailureCarriesStderr() {
+        XCTAssertThrowsError(try ShellGit().run(["rev-parse", "--verify", "refs/heads/nope"], in: main)) { error in
+            guard case .gitFailed(let message)? = error as? TeleportWorktreeError else {
+                return XCTFail("expected gitFailed, got \(error)")
+            }
+            XCTAssertTrue(message.contains("exited 128"), message)
+            XCTAssertTrue(message.contains("Needed a single revision"), message)
+        }
+    }
+
+    func testStderrIsBoundedToItsTail() {
+        let long = Data((String(repeating: "x", count: 5_000) + "the reason").utf8)
+        let tail = GitProcess.tail(long)
+        XCTAssertEqual(tail.utf8.count, GitProcess.errorLimit)
+        XCTAssertTrue(tail.hasSuffix("the reason"))
+    }
+
+    /// A ref lookup git could not answer is an error, not "no such branch": reading it as
+    /// absent would quietly teleport onto a detached default branch.
+    func testBrokenRefLookupThrowsRatherThanDetaching() {
+        XCTAssertThrowsError(try TeleportWorktree.prepare(
+            checkout: main, repo: "acme/widget", branch: "feature", shortID: "abc", git: BrokenRefLookup()
+        )) { error in
+            guard case .gitFailed(let message)? = error as? TeleportWorktreeError else {
+                return XCTFail("expected gitFailed, got \(error)")
+            }
+            XCTAssertTrue(message.contains("packed-refs"), message)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: main + "/.claude/worktrees/teleport-abc"))
+    }
+
+    /// A worktree whose directory was deleted stays registered, and `worktree add` refuses its path.
+    func testDeletedButRegisteredPathIsSkipped() throws {
+        let first = try TeleportWorktree.prepare(checkout: main, repo: "acme/widget", branch: nil, shortID: "abc")
+        try FileManager.default.removeItem(atPath: first)
+
+        let second = try TeleportWorktree.prepare(checkout: main, repo: "acme/widget", branch: nil, shortID: "abc")
+
+        XCTAssertEqual(second, main + "/.claude/worktrees/teleport-abc-2")
+    }
+
+    func testPreferredPathIsUsedWhenFree() throws {
+        _ = try TeleportWorktree.prepare(checkout: main, repo: "acme/widget", branch: nil, shortID: "abc")
+        let lost = try TeleportWorktree.prepare(checkout: main, repo: "acme/widget", branch: nil, shortID: "abc")
+        try git(["worktree", "remove", "--force", lost], in: main)
+
+        let again = try TeleportWorktree.prepare(
+            checkout: main, repo: "acme/widget", branch: nil, shortID: "abc", preferredPath: lost)
+        XCTAssertEqual(again, lost)
+
+        // Never a path outside `.claude/worktrees/`, whatever a persisted tab says.
+        let elsewhere = try TeleportWorktree.prepare(
+            checkout: main, repo: "acme/widget", branch: nil, shortID: "abc", preferredPath: temp.path + "/teleport-x")
+        XCTAssertEqual(elsewhere, main + "/.claude/worktrees/teleport-abc-3")
     }
 
     func testNoMatchingRemoteThrows() {

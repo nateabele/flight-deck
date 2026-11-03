@@ -1,10 +1,24 @@
 // Sources/FlightDeck/Cloud/TeleportWorktree.swift
 import Foundation
+import OSLog
 
 protocol GitRunning {
-    /// Runs `git <args>` in `dir` and returns stdout; throws `TeleportWorktreeError.gitFailed`
-    /// on a non-zero exit.
-    func run(_ args: [String], in dir: String) throws -> String
+    /// Runs `git <args>` in `dir` and returns what it did, whatever its exit status. Throws
+    /// `TeleportWorktreeError.gitFailed` only when git could not be started.
+    func output(_ args: [String], in dir: String) throws -> GitProcess.Output
+}
+
+extension GitRunning {
+    /// Runs `git <args>` in `dir` and returns stdout; throws `TeleportWorktreeError.gitFailed`,
+    /// carrying git's own complaint from stderr, on a non-zero exit.
+    func run(_ args: [String], in dir: String) throws -> String {
+        let result = try output(args, in: dir)
+        guard result.status == 0 else {
+            let reason = result.error.isEmpty ? "" : ": \(result.error)"
+            throw TeleportWorktreeError.gitFailed("git \(args.joined(separator: " ")) exited \(result.status)\(reason)")
+        }
+        return result.output
+    }
 }
 
 enum TeleportWorktreeError: Error, Equatable {
@@ -13,17 +27,12 @@ enum TeleportWorktreeError: Error, Equatable {
 }
 
 struct ShellGit: GitRunning {
-    func run(_ args: [String], in dir: String) throws -> String {
-        let result: GitProcess.Result
+    func output(_ args: [String], in dir: String) throws -> GitProcess.Output {
         do {
-            result = try GitProcess.run(args, in: dir)
+            return try GitProcess.run(args, in: dir)
         } catch {
             throw TeleportWorktreeError.gitFailed("git \(args.joined(separator: " ")): \(error.localizedDescription)")
         }
-        guard result.status == 0 else {
-            throw TeleportWorktreeError.gitFailed("git \(args.joined(separator: " ")) exited \(result.status)")
-        }
-        return result.output
     }
 }
 
@@ -32,10 +41,16 @@ struct ShellGit: GitRunning {
 /// `config`, `worktree list`/`add`, `rev-parse`, `symbolic-ref` and `ls-remote`; never
 /// `checkout`, `reset`, `stash`, `switch`, `pull` or `clean`.
 struct TeleportWorktree {
+    private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "teleport")
+
+    /// - Parameter preferredPath: where to put the worktree when that path is free — a restored
+    ///   tab recreating the one it lost. Honoured only for a `teleport-*` directory directly
+    ///   under `<checkout>/.claude/worktrees/`; otherwise, or when taken, the usual path is used.
     /// - Returns: the new worktree's path, `<checkout>/.claude/worktrees/teleport-<shortID>` (with a
     ///   `-2`, `-3`... suffix when taken).
     static func prepare(
-        checkout: String, repo: String, branch: String?, shortID: String, git: GitRunning = ShellGit()
+        checkout: String, repo: String, branch: String?, shortID: String, preferredPath: String? = nil,
+        git: GitRunning = ShellGit()
     ) throws -> String {
         let wanted = repo.lowercased()
         let remotes = try git.run(["config", "--get-regexp", #"^remote\..*\.url$"#], in: checkout)
@@ -50,63 +65,107 @@ struct TeleportWorktree {
 
         _ = try git.run(["fetch", remote], in: checkout)
 
-        let path = try freePath(under: checkout, shortID: shortID)
-        try excludeWorktreesDirectory(of: checkout, git: git)
+        let worktrees = try git.run(["worktree", "list", "--porcelain"], in: checkout)
+        let path = freePath(
+            under: checkout, shortID: shortID, preferred: preferredPath, registered: registeredPaths(worktrees))
         try FileManager.default.createDirectory(
             atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true
         )
 
-        if let branch, !branch.isEmpty, try remoteHas(branch, remote: remote, in: checkout, git: git) {
+        if let branch, !branch.isEmpty, try refExists("refs/remotes/\(remote)/\(branch)", in: checkout, git: git) {
             // A branch already checked out (or merely existing locally) can't be `-b`'d again.
-            let taken = try checkedOutBranches(in: checkout, git: git).contains(branch)
-                || localBranchExists(branch, in: checkout, git: git)
+            let taken = try checkedOutBranches(worktrees).contains(branch)
+                || refExists("refs/heads/\(branch)", in: checkout, git: git)
             let local = taken ? try freeBranch("teleport/\(shortID)", in: checkout, git: git) : branch
             _ = try git.run(["worktree", "add", "-b", local, path, "\(remote)/\(branch)"], in: checkout)
         } else {
             let head = try defaultRef(of: remote, in: checkout, git: git)
             _ = try git.run(["worktree", "add", "--detach", path, head], in: checkout)
         }
+        excludeWorktreesDirectory(of: checkout, git: git)
         return path
     }
 
     /// Keeps `.claude/worktrees/` out of the main checkout's `git status`, through the
-    /// repository-local `info/exclude` rather than a tracked `.gitignore`.
-    private static func excludeWorktreesDirectory(of checkout: String, git: GitRunning) throws {
-        let relative = try git.run(["rev-parse", "--git-path", "info/exclude"], in: checkout)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let file = URL(fileURLWithPath: relative, relativeTo: URL(fileURLWithPath: checkout, isDirectory: true)).path
-        let entry = ".claude/worktrees/"
-        let existing = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
-        guard !existing.split(separator: "\n").contains(Substring(entry)) else { return }
-        try FileManager.default.createDirectory(
-            atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true
-        )
-        let separator = existing.isEmpty || existing.hasSuffix("\n") ? "" : "\n"
-        try (existing + separator + entry + "\n").write(toFile: file, atomically: true, encoding: .utf8)
+    /// repository-local `info/exclude` rather than a tracked `.gitignore`. Best effort, and
+    /// only once the worktree exists: an unwritable `info/` costs some `git status` noise,
+    /// never the teleport.
+    private static func excludeWorktreesDirectory(of checkout: String, git: GitRunning) {
+        do {
+            let relative = try git.run(["rev-parse", "--git-path", "info/exclude"], in: checkout)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let file = URL(fileURLWithPath: relative, relativeTo: URL(fileURLWithPath: checkout, isDirectory: true)).path
+            let entry = ".claude/worktrees/"
+            let existing = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
+            guard !existing.split(separator: "\n").contains(Substring(entry)) else { return }
+            try FileManager.default.createDirectory(
+                atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true
+            )
+            let separator = existing.isEmpty || existing.hasSuffix("\n") ? "" : "\n"
+            try (existing + separator + entry + "\n").write(toFile: file, atomically: true, encoding: .utf8)
+        } catch {
+            logger.error("could not add .claude/worktrees/ to info/exclude: \(String(describing: error), privacy: .public)")
+        }
     }
 
-    private static func freePath(under checkout: String, shortID: String) throws -> String {
-        let base = (checkout as NSString).appendingPathComponent(".claude/worktrees/teleport-\(shortID)")
+    /// The first of `preferred` (when eligible), `teleport-<shortID>`, `teleport-<shortID>-2`...
+    /// that is neither on disk nor a registered worktree. A worktree whose directory was deleted
+    /// stays registered, and `worktree add` refuses its path.
+    private static func freePath(
+        under checkout: String, shortID: String, preferred: String?, registered: Set<String>
+    ) -> String {
+        let parent = (checkout as NSString).appendingPathComponent(".claude/worktrees")
+        // git lists worktrees by real path (`/private/var/...` for `/var/...`).
+        let realParent = (realPath(checkout) as NSString).appendingPathComponent(".claude/worktrees")
+        func isFree(_ candidate: String) -> Bool {
+            let name = (candidate as NSString).lastPathComponent
+            return !FileManager.default.fileExists(atPath: candidate)
+                && !registered.contains(candidate)
+                && !registered.contains((realParent as NSString).appendingPathComponent(name))
+        }
+        if let preferred, (preferred as NSString).deletingLastPathComponent == parent,
+           (preferred as NSString).lastPathComponent.hasPrefix("teleport-"), isFree(preferred) {
+            return preferred
+        }
+        let base = (parent as NSString).appendingPathComponent("teleport-\(shortID)")
         var candidate = base
         var n = 2
-        while FileManager.default.fileExists(atPath: candidate) {
+        while !isFree(candidate) {
             candidate = "\(base)-\(n)"
             n += 1
         }
         return candidate
     }
 
-    private static func remoteHas(_ branch: String, remote: String, in dir: String, git: GitRunning) throws -> Bool {
-        (try? git.run(["rev-parse", "--verify", "--quiet", "refs/remotes/\(remote)/\(branch)"], in: dir)) != nil
+    private static func realPath(_ path: String) -> String {
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
-    private static func localBranchExists(_ branch: String, in dir: String, git: GitRunning) throws -> Bool {
-        (try? git.run(["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"], in: dir)) != nil
+    /// `rev-parse --verify --quiet` answers 1 for a ref that is not there; anything else
+    /// non-zero is git failing to look (a corrupt `packed-refs`, say), which must not be read
+    /// as "absent" and quietly turn a branch teleport into a detached one.
+    private static func refExists(_ ref: String, in dir: String, git: GitRunning) throws -> Bool {
+        let args = ["rev-parse", "--verify", "--quiet", ref]
+        let result = try git.output(args, in: dir)
+        switch result.status {
+        case 0: return true
+        case 1: return false
+        default:
+            let reason = result.error.isEmpty ? "" : ": \(result.error)"
+            throw TeleportWorktreeError.gitFailed("git \(args.joined(separator: " ")) exited \(result.status)\(reason)")
+        }
     }
 
-    private static func checkedOutBranches(in dir: String, git: GitRunning) throws -> Set<String> {
-        let listing = try git.run(["worktree", "list", "--porcelain"], in: dir)
-        return Set(listing.split(separator: "\n").compactMap { line in
+    private static func registeredPaths(_ listing: String) -> Set<String> {
+        Set(listing.split(separator: "\n").compactMap { line in
+            line.hasPrefix("worktree ") ? String(line.dropFirst("worktree ".count)) : nil
+        })
+    }
+
+    private static func checkedOutBranches(_ listing: String) -> Set<String> {
+        Set(listing.split(separator: "\n").compactMap { line in
             line.hasPrefix("branch refs/heads/") ? String(line.dropFirst("branch refs/heads/".count)) : nil
         })
     }
@@ -114,7 +173,7 @@ struct TeleportWorktree {
     private static func freeBranch(_ base: String, in dir: String, git: GitRunning) throws -> String {
         var candidate = base
         var n = 2
-        while try localBranchExists(candidate, in: dir, git: git) {
+        while try refExists("refs/heads/\(candidate)", in: dir, git: git) {
             candidate = "\(base)-\(n)"
             n += 1
         }
