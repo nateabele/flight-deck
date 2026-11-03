@@ -221,7 +221,8 @@ final class SearchActivationTests: XCTestCase {
         )
         XCTAssertEqual(plan, .resume(
             conversationID: conversation.uuidString.lowercased(), projectPath: "/w/app",
-            title: "fix login", agent: .claude, workingDirectory: "/w/app-wt", transcriptPath: ""
+            title: "fix login", agent: .claude, workingDirectory: "/w/app-wt", transcriptPath: "",
+            accountID: "acct", cloudSessionID: cloudID
         ))
     }
 
@@ -236,7 +237,8 @@ final class SearchActivationTests: XCTestCase {
         )
         XCTAssertEqual(plan, .addProjectThenResume(
             projectPath: "/w/app", conversationID: conversation.uuidString.lowercased(),
-            title: "fix login", agent: .claude, workingDirectory: "/w/app-wt", transcriptPath: ""
+            title: "fix login", agent: .claude, workingDirectory: "/w/app-wt", transcriptPath: "",
+            accountID: "acct", cloudSessionID: cloudID
         ))
     }
 

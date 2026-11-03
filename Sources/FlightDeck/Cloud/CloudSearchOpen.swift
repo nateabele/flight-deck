@@ -83,13 +83,28 @@ extension SessionStore {
             return .refused(message)
         case .teleport(let plan):
             guard let folder = checkout ?? plan.checkout else { return .needsCheckout(plan) }
-            switch await openTeleport(plan, checkout: folder, selecting: selecting) {
+            switch await teleport(plan, checkout: folder, selecting: selecting) {
             case .success(let id): return .opened(id)
             case .failure(let failure): return .teleportFailed(failure)
             }
         case .select, .resume, .addProjectThenResume:
             return openConversation(activation, selecting: selecting).map(SearchOpenOutcome.opened) ?? .notOpened
         }
+    }
+
+    /// `openTeleport`, once per cloud session at a time. Preparing the worktree takes a
+    /// network fetch, and a second open meanwhile (Return twice, the phone and the desk at
+    /// once) would otherwise make a second worktree and a second tab for the same session:
+    /// the open-tab check cannot see a tab that does not exist yet. The second open waits for
+    /// the first and gets its answer.
+    func teleport(
+        _ plan: TeleportPlan, checkout: String, selecting: Bool
+    ) async -> Result<UUID, TeleportFailure> {
+        if let running = teleportsInFlight[plan.cloudID] { return await running.value }
+        let running = Task { await openTeleport(plan, checkout: checkout, selecting: selecting) }
+        teleportsInFlight[plan.cloudID] = running
+        defer { teleportsInFlight[plan.cloudID] = nil }
+        return await running.value
     }
 
     /// ⌘K Return on `result`. Every failure reaches the user through `launchFailureReporter`;
@@ -131,28 +146,84 @@ extension SearchResult {
     }
 }
 
-/// The desk's answer to a teleport with no matched checkout: the user picks a folder. One that
-/// is not a checkout of the session's repository is used only after a warning; the choice is
-/// remembered, so the checkout registry finds it next time.
+/// The desk's answer to a teleport with no matched checkout: the user picks a folder. A teleport
+/// needs a clone whose remote is the session's repository (`TeleportWorktree.prepare` fetches
+/// from it), so any other folder, a non-git one included, sends the user back to the picker
+/// or out. The folder is remembered once a teleport into it has opened, so the checkout
+/// registry finds it next time.
 @MainActor
 enum TeleportCheckoutPicker {
-    static func choose(for plan: TeleportPlan, store: SessionStore, selecting: Bool) {
-        NSApp?.activate(ignoringOtherApps: true)
-        guard let folder = FolderPicker.choose(
-            prompt: "Teleport",
-            message: "Choose a checkout of \(plan.repo) to open “\(plan.title)” in."
-        ) else { return }
-        let path = folder.path
-        Task { @MainActor in
+    /// The answer to the alert a folder that is not a checkout of the repository raises.
+    enum MismatchChoice { case chooseAnother, cancel }
+
+    /// What a picked folder leads to.
+    enum Step: Equatable {
+        case teleport(String)
+        case pickAgain
+        case cancel
+    }
+
+    /// The parts that put something on screen or run `git`, replaceable so the loop is
+    /// testable without either.
+    struct Seams {
+        var pickFolder: @MainActor (TeleportPlan) -> String?
+        var remotes: (String) async -> [String]
+        var onMismatch: @MainActor (_ path: String, _ repo: String) -> MismatchChoice
+
+        static let live = Seams(
+            pickFolder: { plan in
+                FolderPicker.choose(
+                    prompt: "Teleport",
+                    message: "Choose a checkout of \(plan.repo) to open “\(plan.title)” in."
+                )?.path
+            },
             // `git config` per remote read: off the main actor, as for the registry.
-            let remotes = await Task.detached { ShellGitRemoteReader().remoteURLs(at: path) }.value
-            guard isCheckout(remotes: remotes, of: plan.repo) || confirmMismatch(path: path, repo: plan.repo)
-            else { return }
-            store.knownProjects?.remember(path)
-            if case .failure(let failure) = await store.openTeleport(plan, checkout: path, selecting: selecting) {
-                store.launchFailureReporter.report(.cloudSession(SessionStore.message(for: failure)))
+            remotes: { path in await Task.detached { ShellGitRemoteReader().remoteURLs(at: path) }.value },
+            onMismatch: { path, repo in confirmMismatch(path: path, repo: repo) }
+        )
+    }
+
+    /// One picker at a time: a second request (a phone tapping twice, or Return while one is
+    /// up) is dropped rather than stacking another modal panel behind the first.
+    private static var isShowing = false
+
+    static func choose(for plan: TeleportPlan, store: SessionStore, selecting: Bool) {
+        guard !isShowing else { return }
+        isShowing = true
+        NSApp?.activate(ignoringOtherApps: true)
+        Task { @MainActor in
+            defer { isShowing = false }
+            await run(plan, store: store, selecting: selecting, seams: .live)
+        }
+    }
+
+    /// Picks until a folder is usable or the user cancels, then teleports into it.
+    static func run(_ plan: TeleportPlan, store: SessionStore, selecting: Bool, seams: Seams) async {
+        while true {
+            let picked = seams.pickFolder(plan)
+            let remotes = if let picked { await seams.remotes(picked) } else { [String]() }
+            switch step(picked: picked, remotes: remotes, repo: plan.repo, onMismatch: { seams.onMismatch($0, plan.repo) }) {
+            case .cancel: return
+            case .pickAgain: continue
+            case .teleport(let path):
+                switch await store.teleport(plan, checkout: path, selecting: selecting) {
+                case .success: store.knownProjects?.remember(path)
+                case .failure(let failure):
+                    store.launchFailureReporter.report(.cloudSession(SessionStore.message(for: failure)))
+                }
+                return
             }
         }
+    }
+
+    /// The decision for one picked folder: a checkout of `repo` is used; anything else asks
+    /// whether to choose another folder or stop. It is never used as it is.
+    static func step(
+        picked: String?, remotes: [String], repo: String, onMismatch: (String) -> MismatchChoice
+    ) -> Step {
+        guard let picked else { return .cancel }
+        if isCheckout(remotes: remotes, of: repo) { return .teleport(picked) }
+        return onMismatch(picked) == .chooseAnother ? .pickAgain : .cancel
     }
 
     /// Whether any of a folder's remotes points at `repo` (`owner/name`).
@@ -160,13 +231,14 @@ enum TeleportCheckoutPicker {
         remotes.contains { CheckoutRegistry.normalizedRepo(fromRemoteURL: $0) == repo.lowercased() }
     }
 
-    private static func confirmMismatch(path: String, repo: String) -> Bool {
+    private static func confirmMismatch(path: String, repo: String) -> MismatchChoice {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "This folder is not a checkout of \(repo)."
-        alert.informativeText = "None of the remotes of \(path) points at \(repo)."
-        alert.addButton(withTitle: "Use anyway")
+        alert.informativeText = "A teleport needs a clone whose remote is \(repo). "
+            + "No remote of \(path) is."
+        alert.addButton(withTitle: "Choose Another Folder…")
         alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn
+        return alert.runModal() == .alertFirstButtonReturn ? .chooseAnother : .cancel
     }
 }

@@ -1250,9 +1250,15 @@ extension FleetServiceTests {
     }
 
     func testOpenCloudIDTeleports() async throws {
-        let (reply, store) = try await openCloud([stored(projectPath: "/w/app")])
+        var desk: UUID?
+        let (reply, store) = try await openCloud([stored(projectPath: "/w/app")]) { store in
+            let elsewhere = store.newSession(in: URL(fileURLWithPath: "/w/elsewhere"))
+            store.selectSession(elsewhere.id)
+            desk = elsewhere.id
+        }
 
         guard case .session(_, let id) = reply else { return XCTFail("expected a tab, got \(reply)") }
+        XCTAssertEqual(store.selectedSessionID, desk, "a phone's open never moves the desk's selection")
         let tab = try XCTUnwrap(store.repos.flatMap(\.sessions).first { $0.id == id })
         XCTAssertEqual(tab.cloudSessionID, CloudSessionID(rawValue: Self.cloudID))
         XCTAssertEqual(tab.workingDirectory, "/w/app", "teleported into the checkout the index matched")
@@ -1306,10 +1312,13 @@ extension FleetServiceTests {
     func testOpenCloudWithoutAccountRepliesAccountUnavailable() async throws {
         let (reply, _) = try await openCloud([stored(owner: nil, projectPath: "/w/app")])
         XCTAssertEqual(code(reply), "account_unavailable")
+    }
 
-        // Listed by an account this Mac no longer has: planning passes, the teleport refuses.
-        let (gone, _) = try await openCloud([stored(owner: UUID().uuidString, projectPath: "/w/app")])
-        XCTAssertEqual(code(gone), "account_unavailable")
+    /// Listed by an account this Mac no longer has: planning passes, the teleport refuses.
+    func testOpenCloudOwnedByAGoneAccountRepliesAccountUnavailable() async throws {
+        let (reply, store) = try await openCloud([stored(owner: UUID().uuidString, projectPath: "/w/app")])
+        XCTAssertEqual(code(reply), "account_unavailable")
+        XCTAssertTrue(store.repos.isEmpty)
     }
 
     /// Ruling 1, the phone's half: a session already teleported here, whose local transcript
@@ -1336,7 +1345,7 @@ extension FleetServiceTests {
         guard case .session(_, let id) = reply else { return XCTFail("expected a tab, got \(reply)") }
         let tab = try XCTUnwrap(store.repos.flatMap(\.sessions).first { $0.id == id })
         XCTAssertEqual(tab.pinnedConversationID, local, "the local copy resumed")
-        XCTAssertNil(tab.cloudSessionID, "a resume, not a teleport tab")
+        XCTAssertEqual(tab.cloudSessionID, CloudSessionID(rawValue: Self.cloudID), "a resume that remembers its session")
         XCTAssertEqual(prepared.value, 0, "no worktree for a second teleport")
     }
 

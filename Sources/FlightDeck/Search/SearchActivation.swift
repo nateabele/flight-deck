@@ -37,14 +37,21 @@ enum SearchActivation {
         /// Already open. Select it.
         case select(UUID)
         /// Resume into a new tab under a project that is already in the sidebar.
+        ///
+        /// `accountID` and `cloudSessionID` are set only for the local copy of a cloud session:
+        /// it resumes under the account that teleported it (an `AgentAccount.id.uuidString`, or
+        /// `SessionStore.builtInClaudeAccountID`), whose home holds the transcript, not the
+        /// project's, and the tab remembers the cloud session it came from.
         case resume(
             conversationID: String, projectPath: String, title: String, agent: AgentID,
-            workingDirectory: String, transcriptPath: String
+            workingDirectory: String, transcriptPath: String,
+            accountID: String? = nil, cloudSessionID: CloudSessionID? = nil
         )
         /// The project has left the sidebar since this conversation ran; put it back first.
         case addProjectThenResume(
             projectPath: String, conversationID: String, title: String, agent: AgentID,
-            workingDirectory: String, transcriptPath: String
+            workingDirectory: String, transcriptPath: String,
+            accountID: String? = nil, cloudSessionID: CloudSessionID? = nil
         )
         /// A cloud session with no current local copy: bring it to this Mac.
         case teleport(TeleportPlan)
@@ -136,12 +143,12 @@ enum SearchActivation {
                 ? .resume(
                     conversationID: conversation, projectPath: link.checkoutPath,
                     title: result.title, agent: .claude, workingDirectory: link.worktreePath,
-                    transcriptPath: ""
+                    transcriptPath: "", accountID: link.accountID, cloudSessionID: cloudID
                 )
                 : .addProjectThenResume(
                     projectPath: link.checkoutPath, conversationID: conversation,
                     title: result.title, agent: .claude, workingDirectory: link.worktreePath,
-                    transcriptPath: ""
+                    transcriptPath: "", accountID: link.accountID, cloudSessionID: cloudID
                 )
         }
 
