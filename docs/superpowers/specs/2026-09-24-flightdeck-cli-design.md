@@ -141,8 +141,9 @@ SessionStore
   also accepted by exact title or UUID prefix, in that order (a tab titled `cafe` never
   resolves to another tab whose id starts `CAFE`); an ambiguous match fails and lists the
   candidates.
-- **Output:** a table on a TTY, JSON when stdout is not a TTY or with `--json` (`ls`, `prompt`
-  and `new` alike). `tail` always writes NDJSON.
+- **Output:** a table on a TTY, JSON when stdout is not a TTY or with `--json` (`ls`, `prompt`,
+  `new` and `search` alike; `search` prints one plain line per hit rather than a table).
+  `tail` always writes NDJSON.
 - **Arguments:** a verb's flags may come before or after its operands, anywhere before `--`.
   `--` ends flag parsing: after it, nothing is read as a flag, a flag's value or a global.
   Before it, a dash-led token is a flag, so an unknown one is a usage error rather than text

@@ -429,7 +429,7 @@ final class CLIRunnerTests: XCTestCase {
         let t = FakeTransport()
         _ = runner("open", "conv-1", "--project", "/w/a", transport: t)
         t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
-        guard case .req(let cid, .openConversation("conv-1", "/w/a")) = t.sent.last else { return XCTFail("\(t.sent)") }
+        guard case .req(let cid, .openConversation("conv-1", "/w/a", false)) = t.sent.last else { return XCTFail("\(t.sent)") }
         let opened = UUID()
         t.push(.session(cid: cid, opened))
         XCTAssertEqual(code, 0)

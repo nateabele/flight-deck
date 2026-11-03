@@ -1186,6 +1186,187 @@ final class FleetServiceTests: XCTestCase {
     }
 }
 
+// MARK: - search.open for a cloud session
+
+/// A phone's or the CLI's `search.open` naming a Claude Code Web session (`cse_…`): planned by
+/// the same `SessionStore.searchActivation` ⌘K uses, then teleported, resumed, selected or
+/// refused with a code the client can act on. No `git`, no `claude`: the worktree seam returns
+/// a path and the store has no surface provider.
+extension FleetServiceTests {
+    nonisolated private static let cloudID = "cse_01FleetOpen"
+    private static let updated = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func stored(
+        repo: String? = "acme/app", owner: String? = SessionStore.builtInClaudeAccountID,
+        projectPath: String? = nil, links: [CloudLink] = []
+    ) -> StoredCloudSession {
+        StoredCloudSession(
+            summary: CloudSessionSummary(
+                id: CloudSessionID(rawValue: Self.cloudID), title: "Fix the login", repo: repo,
+                branch: "main", baseRevision: nil, state: .idle,
+                createdAt: Self.updated, updatedAt: Self.updated, origin: nil
+            ),
+            owners: owner.map { [$0] } ?? [], lastSequence: nil, projectPath: projectPath,
+            textAsOf: nil, links: links
+        )
+    }
+
+    /// Stands up the fleet with `cloud` in the index, sends one `search.open`, and returns the
+    /// reply with the store it landed in.
+    private func openCloud(
+        _ cloud: [StoredCloudSession], id: String = cloudID, projectPath: String = "",
+        allowPicker: Bool = true, prepare: (SessionStore) -> Void = { _ in }
+    ) async throws -> (ServerFrame, SessionStore) {
+        let (store, key, port) = try await standUp()
+        let index = StubSearchIndex()
+        index.cloud = cloud
+        store.searchIndex = index
+        store.prepareTeleportWorktree = { checkout, _ in "\(checkout)/.claude/worktrees/teleport-fleetope" }
+        prepare(store)
+
+        let answered = expectation(description: "reply")
+        var reply: ServerFrame?
+        let client = FleetClient(key: key)
+        self.client = client
+        client.onFrame = { frame in
+            if case .snapshot = frame {
+                _ = client.send(.openConversation(
+                    conversationID: id, projectPath: projectPath, allowPicker: allowPicker
+                ))
+            }
+            switch frame {
+            case .session, .err: reply = frame; answered.fulfill()
+            default: break
+            }
+        }
+        client.connect(to: .hostPort(host: "127.0.0.1", port: port), lastSeq: 0)
+        await fulfillment(of: [answered], timeout: 10)
+        return (try XCTUnwrap(reply), store)
+    }
+
+    private func code(_ frame: ServerFrame) -> String? {
+        if case .err(_, let code, _) = frame { return code }
+        return nil
+    }
+
+    func testOpenCloudIDTeleports() async throws {
+        let (reply, store) = try await openCloud([stored(projectPath: "/w/app")])
+
+        guard case .session(_, let id) = reply else { return XCTFail("expected a tab, got \(reply)") }
+        let tab = try XCTUnwrap(store.repos.flatMap(\.sessions).first { $0.id == id })
+        XCTAssertEqual(tab.cloudSessionID, CloudSessionID(rawValue: Self.cloudID))
+        XCTAssertEqual(tab.workingDirectory, "/w/app", "teleported into the checkout the index matched")
+    }
+
+    func testOpenCloudWithProjectPathUsesIt() async throws {
+        let (reply, store) = try await openCloud(
+            [stored(projectPath: "/w/app")], projectPath: "/w/other-clone", allowPicker: false
+        )
+
+        guard case .session(_, let id) = reply else { return XCTFail("expected a tab, got \(reply)") }
+        XCTAssertEqual(store.repos.flatMap(\.sessions).first { $0.id == id }?.workingDirectory, "/w/other-clone")
+    }
+
+    func testOpenUnknownCloudIDIsUnknownConversation() async throws {
+        let (reply, store) = try await openCloud([stored()], id: "cse_nobody")
+
+        XCTAssertEqual(code(reply), "unknown_conversation")
+        XCTAssertTrue(store.repos.isEmpty)
+    }
+
+    func testOpenCloudUnmatchedRepliesNeedsMac() async throws {
+        var asked: [TeleportPlan] = []
+        let (reply, store) = try await openCloud([stored()]) { _ in
+            self.service?.chooseTeleportCheckout = { asked.append($0) }
+        }
+
+        XCTAssertEqual(code(reply), "needs_mac")
+        XCTAssertEqual(asked.map(\.cloudID.rawValue), [Self.cloudID], "the Mac's own picker was asked")
+        XCTAssertTrue(store.repos.isEmpty, "nothing opens until a folder is chosen")
+    }
+
+    func testAllowPickerFalseRepliesNeedsCheckout() async throws {
+        var asked = 0
+        let (reply, store) = try await openCloud([stored()], allowPicker: false) { _ in
+            self.service?.chooseTeleportCheckout = { _ in asked += 1 }
+        }
+
+        XCTAssertEqual(code(reply), "needs_checkout")
+        XCTAssertEqual(asked, 0, "a CLI cannot see the Mac's screen, so no picker opens")
+        XCTAssertTrue(store.repos.isEmpty)
+    }
+
+    func testOpenCloudWithoutRepoRepliesNoRepository() async throws {
+        let (reply, store) = try await openCloud([stored(repo: nil, projectPath: "/w/app")])
+
+        XCTAssertEqual(code(reply), "no_repository")
+        XCTAssertTrue(store.repos.isEmpty)
+    }
+
+    func testOpenCloudWithoutAccountRepliesAccountUnavailable() async throws {
+        let (reply, _) = try await openCloud([stored(owner: nil, projectPath: "/w/app")])
+        XCTAssertEqual(code(reply), "account_unavailable")
+
+        // Listed by an account this Mac no longer has: planning passes, the teleport refuses.
+        let (gone, _) = try await openCloud([stored(owner: UUID().uuidString, projectPath: "/w/app")])
+        XCTAssertEqual(code(gone), "account_unavailable")
+    }
+
+    /// Ruling 1, the phone's half: a session already teleported here, whose local transcript
+    /// exists and is as new as the cloud, resumes that conversation rather than teleporting a
+    /// second copy.
+    func testOpenLinkedCurrentCloudSessionResumesInsteadOfTeleporting() async throws {
+        let local = UUID()
+        let worktree = "/w/app/.claude/worktrees/teleport-earlier1"
+        let link = CloudLink(
+            cloudID: CloudSessionID(rawValue: Self.cloudID), localConversationID: local,
+            accountID: SessionStore.builtInClaudeAccountID, checkoutPath: "/w/app",
+            worktreePath: worktree, teleportedAt: Self.updated.addingTimeInterval(60)
+        )
+        let prepared = Counter()
+        let (reply, store) = try await openCloud([stored(projectPath: "/w/app", links: [link])]) { store in
+            let transcript = ClaudeSession.transcriptURL(
+                sessionID: local, workingDirectory: worktree,
+                projectsRoot: store.transcriptsRoot(forAccount: nil)
+            )
+            store.transcriptFileExists = { $0 == transcript }
+            store.prepareTeleportWorktree = { _, _ in prepared.value += 1; return "/unused" }
+        }
+
+        guard case .session(_, let id) = reply else { return XCTFail("expected a tab, got \(reply)") }
+        let tab = try XCTUnwrap(store.repos.flatMap(\.sessions).first { $0.id == id })
+        XCTAssertEqual(tab.pinnedConversationID, local, "the local copy resumed")
+        XCTAssertNil(tab.cloudSessionID, "a resume, not a teleport tab")
+        XCTAssertEqual(prepared.value, 0, "no worktree for a second teleport")
+    }
+
+    /// Ruling 7, the phone's half: once a teleport tab is open, opening the session again
+    /// answers with that tab rather than a second one.
+    func testOpenCloudSessionWithAnOpenTeleportTabAnswersThatTab() async throws {
+        let (first, store) = try await openCloud([stored(projectPath: "/w/app")])
+        guard case .session(_, let opened) = first else { return XCTFail("expected a tab, got \(first)") }
+
+        let again = expectation(description: "second reply")
+        var second: ServerFrame?
+        let client = try XCTUnwrap(self.client)
+        client.onFrame = { frame in
+            switch frame {
+            case .session, .err: second = frame; again.fulfill()
+            default: break
+            }
+        }
+        _ = client.send(.openConversation(conversationID: Self.cloudID, projectPath: ""))
+        await fulfillment(of: [again], timeout: 10)
+
+        guard case .session(_, let id) = second else { return XCTFail("expected a tab, got \(String(describing: second))") }
+        XCTAssertEqual(id, opened)
+        XCTAssertEqual(store.repos.flatMap(\.sessions).count, 1)
+    }
+}
+
+/// Written from the teleport worktree seam, which runs off the main actor.
+private final class Counter: @unchecked Sendable { var value = 0 }
+
 /// A minimal `SearchIndex` for exercising `FleetService`'s wiring without a real SQLite file.
 /// `shouldThrow` flips `search`/`conversationNames` into throwing, the shape a corrupt or
 /// mid-migration index takes — the state `FleetService`'s `try? index.search(...)` must turn

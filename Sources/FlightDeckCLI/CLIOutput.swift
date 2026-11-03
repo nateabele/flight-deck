@@ -117,6 +117,7 @@ enum CLIOutput {
             return "no checkout\(repo.map { " of \($0)" } ?? "") found; pass --project PATH"
         case "no_repository": return "this cloud session has no repository to teleport into"
         case "needs_mac": return "choose a folder on the Mac"
+        case "account_unavailable": return "this cloud session's account is not signed in on the Mac"
         default: return nil
         }
     }

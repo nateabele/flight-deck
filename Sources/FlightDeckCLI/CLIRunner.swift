@@ -670,7 +670,11 @@ final class CLIRunner {
             case .canvas(_, let json): self.out(json)
             case .peer(_, let json): self.out(json)
             case .err(_, let code, let message):
-                if let friendly = CLIOutput.openFailure(code: code) { return self.fail(code, friendly) }
+                // Prose for a person at a terminal; a script or `--json` gets the bare code,
+                // as for every other refusal.
+                if !self.wantsJSON, let friendly = CLIOutput.openFailure(code: code) {
+                    return self.fail(code, friendly)
+                }
                 return self.fail(code, message)
             case .page(_, let page): self.out(CLIOutput.json(page))
             case .newSessionOptions(_, let options): self.out(CLIOutput.json(options))
@@ -756,6 +760,15 @@ final class CLIRunner {
         finish(2)
     }
 
+    /// The `search.open` request for `flightdeck open`. A cloud id may have no `--project`, in
+    /// which case the path is empty and the Mac looks for a checkout itself. `allowPicker:
+    /// false` always: nobody at this terminal can answer a folder picker on the Mac's screen,
+    /// so a cloud session no checkout matched is refused with `needs_checkout` instead. A local
+    /// conversation never consults it.
+    private func openRequest(conversation: String, projectPath: String?) -> FleetRequest {
+        .openConversation(conversationID: conversation, projectPath: projectPath ?? "", allowPicker: false)
+    }
+
     /// A machine-readable code, bare, on stderr — the wire's own `err` code or one of the CLI's
     /// (`no_prompt`, `timed_out`, …), so a script can match on it.
     ///
@@ -763,13 +776,6 @@ final class CLIRunner {
     /// Mac only sends one when the code alone would leave the user guessing (`unknown_host`
     /// without the names that ARE paired). Still exit 1, not `usage`'s 2 — the Mac refused,
     /// the command line was fine.
-    /// The `search.open` request for `flightdeck open`. A cloud id may have no `--project`, in
-    /// which case the path is empty and the Mac looks for a checkout itself.
-    private func openRequest(conversation: String, projectPath: String?) -> FleetRequest {
-        // allowPicker: false — wired when Task 11 lands
-        .openConversation(conversationID: conversation, projectPath: projectPath ?? "")
-    }
-
     private func fail(_ code: String, _ message: String? = nil) {
         // A timeout firing after the answer must not print a stray code.
         guard !finished else { return }
