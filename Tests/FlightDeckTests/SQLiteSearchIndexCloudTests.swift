@@ -317,4 +317,17 @@ final class SQLiteSearchIndexCloudTests: XCTestCase {
         try index.upsertCloudSessions([summary("cse_one")], account: "A", listedAt: t0)
         XCTAssertEqual(try index.cloudSessions().first?.links, [first, second])
     }
+
+    /// I2. A local row of a teleported conversation finds its link, after the session is gone too.
+    func testCloudLinkForLocalConversation() throws {
+        let local = UUID()
+        let link = CloudLink(
+            cloudID: CloudSessionID(rawValue: "cse_one"), localConversationID: local, accountID: "A",
+            checkoutPath: "/w/beacon", worktreePath: "/w/beacon-wt/one", teleportedAt: t0
+        )
+        try index.recordCloudLink(link)
+
+        XCTAssertEqual(try index.cloudLink(forLocalConversation: local), link)
+        XCTAssertNil(try index.cloudLink(forLocalConversation: UUID()))
+    }
 }

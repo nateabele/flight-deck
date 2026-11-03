@@ -62,14 +62,19 @@ extension SessionStore {
     }
 
     /// `SearchActivation.plan` with everything this store knows: live tabs with their cloud
-    /// sessions, the sidebar, and, for a cloud result, its links from the index.
+    /// sessions, the sidebar, for a cloud result its links from the index, and for a local one
+    /// the teleport that made it, if any — so it resumes under the owning account.
     func searchActivation(for result: SearchResult) -> SearchActivation.Activation {
         let cloud = result.origin == .cloud
             ? result.conversationID.flatMap(storedCloudSession).map(cloudActivationFacts)
             : nil
+        let localLink = result.origin == .cloud
+            ? nil
+            : result.conversationID.flatMap(UUID.init(uuidString:))
+                .flatMap { try? searchIndex?.cloudLink(forLocalConversation: $0) }
         return SearchActivation.plan(
             for: result, openSessions: activeSessionsForSearch, projects: repos.map(\.url.path),
-            cloud: cloud
+            cloud: cloud, localLink: localLink
         )
     }
 

@@ -26,6 +26,7 @@ private final class StubSearchIndex: SearchIndex {
     func cloudSessions() throws -> [StoredCloudSession] { [] }
     func setCloudProjectPath(_: String?, for: CloudSessionID) throws {}
     func recordCloudLink(_: CloudLink) throws {}
+    func cloudLink(forLocalConversation: UUID) throws -> CloudLink? { nil }
 
     func search(_ query: String, projects: [String], limit: Int) throws -> [TranscriptHit] {
         queries.append(query)

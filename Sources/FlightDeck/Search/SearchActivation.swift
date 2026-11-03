@@ -76,11 +76,14 @@ enum SearchActivation {
     /// `workingDirectory` and `transcriptPath` are passed through from the result exactly as
     /// carried — empty means unknown, and it is `SessionStore.openConversation`'s job to
     /// decide what an unknown one falls back to, not this pure planning step's.
+    ///
+    /// `localLink` is the teleport that made a local result's conversation, when one did.
     static func plan(
         for result: SearchResult,
         openSessions: [ActiveSession],
         projects: [String],
-        cloud: CloudActivationFacts? = nil
+        cloud: CloudActivationFacts? = nil,
+        localLink: CloudLink? = nil
     ) -> Activation {
         if case .session(let id) = result.kind { return .select(id) }
         if result.origin == .cloud {
@@ -107,16 +110,24 @@ enum SearchActivation {
             return .select(open.id)
         }
 
+        // A conversation teleported from the cloud (`localLink`) resumes under the account
+        // that teleported it, whose home holds its transcript, and remembers its session —
+        // whichever row it was found by. In its worktree when the hit did not say where.
+        let link = localLink.flatMap { UUID(uuidString: conversation) == $0.localConversationID ? $0 : nil }
+        let workingDirectory = result.workingDirectory.isEmpty
+            ? link?.worktreePath ?? "" : result.workingDirectory
         return projects.contains(result.projectPath)
             ? .resume(
                 conversationID: conversation, projectPath: result.projectPath, title: result.title,
-                agent: agent, workingDirectory: result.workingDirectory,
-                transcriptPath: result.transcriptPath
+                agent: agent, workingDirectory: workingDirectory,
+                transcriptPath: result.transcriptPath,
+                accountID: link?.accountID, cloudSessionID: link?.cloudID
             )
             : .addProjectThenResume(
                 projectPath: result.projectPath, conversationID: conversation, title: result.title,
-                agent: agent, workingDirectory: result.workingDirectory,
-                transcriptPath: result.transcriptPath
+                agent: agent, workingDirectory: workingDirectory,
+                transcriptPath: result.transcriptPath,
+                accountID: link?.accountID, cloudSessionID: link?.cloudID
             )
     }
 

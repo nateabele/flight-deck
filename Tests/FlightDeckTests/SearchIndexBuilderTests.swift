@@ -207,6 +207,9 @@ final class SearchIndexBuilderTests: XCTestCase {
         }
 
         func recordCloudLink(_ link: CloudLink) throws { try wrapped.recordCloudLink(link) }
+        func cloudLink(forLocalConversation id: UUID) throws -> CloudLink? {
+            try wrapped.cloudLink(forLocalConversation: id)
+        }
     }
 
     /// Pins the intra-loop batch-commit bug directly: a first backfill of a transcript large

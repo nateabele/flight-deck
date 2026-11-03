@@ -152,4 +152,9 @@ protocol SearchIndex: AnyObject {
     /// Records one teleport. Recording the same (session, local conversation) pair again
     /// replaces it.
     func recordCloudLink(_ link: CloudLink) throws
+
+    /// The teleport that made local conversation `id`, newest first when (oddly) more than one
+    /// did, or nil for a conversation that never came from the cloud. Answers after its cloud
+    /// session has gone too: links outlive sessions.
+    func cloudLink(forLocalConversation id: UUID) throws -> CloudLink?
 }

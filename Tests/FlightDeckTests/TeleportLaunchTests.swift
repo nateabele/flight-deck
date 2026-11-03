@@ -56,6 +56,9 @@ final class TeleportLaunchTests: XCTestCase {
             _: [CloudIndexedMessage], for: CloudSessionID, lastSequence: Int, textAsOf: Date
         ) throws {}
         func cloudSessions() throws -> [StoredCloudSession] { sessions }
+        func cloudLink(forLocalConversation id: UUID) throws -> CloudLink? {
+            links.last { $0.localConversationID == id }
+        }
         func setCloudProjectPath(_: String?, for: CloudSessionID) throws {}
     }
 

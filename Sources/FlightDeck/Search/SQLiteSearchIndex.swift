@@ -697,6 +697,22 @@ final class SQLiteSearchIndex: SearchIndex {
         try step(statement)
     }
 
+    func cloudLink(forLocalConversation id: UUID) throws -> CloudLink? {
+        let statement = try prepare("""
+            SELECT cloud_id, account_id, checkout_path, worktree_path, teleported_at
+            FROM cloud_link WHERE local_conversation_id = ? ORDER BY teleported_at DESC LIMIT 1
+            """)
+        defer { sqlite3_finalize(statement) }
+        bind(statement, 1, id.uuidString)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        return CloudLink(
+            cloudID: CloudSessionID(rawValue: text(statement, 0)), localConversationID: id,
+            accountID: text(statement, 1), checkoutPath: text(statement, 2),
+            worktreePath: text(statement, 3),
+            teleportedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 4))
+        )
+    }
+
     // MARK: - Prune
 
     func prune(keepingSources: Set<URL>, projects: Set<String>) throws {

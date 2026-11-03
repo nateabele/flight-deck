@@ -275,6 +275,25 @@ final class SearchActivationTests: XCTestCase {
         guard case .teleport = plan else { return XCTFail("expected teleport, got \(plan)") }
     }
 
+    /// I2. The local row of a teleported conversation resumes under the account that teleported
+    /// it, and remembers its cloud session, exactly as the cloud row's linked resume does.
+    func testLocalRowOfATeleportedConversationCarriesItsOwnerAndCloudSession() {
+        let conversation = UUID()
+        let row = result(
+            kind: .conversation(conversation.uuidString.lowercased()),
+            conversation: conversation.uuidString.lowercased(), project: "/w/app"
+        )
+        let plan = SearchActivation.plan(
+            for: row, openSessions: [], projects: ["/w/app"],
+            localLink: link(at: t0, conversation: conversation)
+        )
+        XCTAssertEqual(plan, .resume(
+            conversationID: conversation.uuidString.lowercased(), projectPath: "/w/app", title: "t",
+            agent: .claude, workingDirectory: "/w/app-wt", transcriptPath: "",
+            accountID: "acct", cloudSessionID: cloudID
+        ))
+    }
+
     func testCloudWithoutRepoRefuses() {
         let plan = SearchActivation.plan(for: cloudResult(repo: nil), openSessions: [], projects: [])
         XCTAssertEqual(plan, .refuse("This cloud session has no repository to teleport into"))

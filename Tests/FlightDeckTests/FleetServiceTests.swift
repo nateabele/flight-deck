@@ -1350,6 +1350,27 @@ extension FleetServiceTests {
         XCTAssertEqual(prepared.value, 0, "no worktree for a second teleport")
     }
 
+    /// I2, the phone's half: `search.open` with the LOCAL conversation id of a teleported
+    /// conversation resumes it as the teleport it is — owning account and cloud session carried.
+    func testOpenLocalIDOfATeleportedConversationKeepsItsCloudSession() async throws {
+        let local = UUID()
+        let link = CloudLink(
+            cloudID: CloudSessionID(rawValue: Self.cloudID), localConversationID: local,
+            accountID: SessionStore.builtInClaudeAccountID, checkoutPath: "/w/app",
+            worktreePath: "/w/app/.claude/worktrees/teleport-earlier1", teleportedAt: Self.updated
+        )
+        let (reply, store) = try await openCloud(
+            [stored(projectPath: "/w/app", links: [link])], id: local.uuidString.lowercased(),
+            projectPath: "/w/app"
+        ) { store in store.teleportWorktreeExists = { _ in true } }
+
+        guard case .session(_, let id) = reply else { return XCTFail("expected a tab, got \(reply)") }
+        let tab = try XCTUnwrap(store.repos.flatMap(\.sessions).first { $0.id == id })
+        XCTAssertEqual(tab.pinnedConversationID, local)
+        XCTAssertEqual(tab.cloudSessionID, CloudSessionID(rawValue: Self.cloudID))
+        XCTAssertNil(tab.accountID, "the built-in home that teleported it")
+    }
+
     /// Ruling 7, the phone's half: once a teleport tab is open, opening the session again
     /// answers with that tab rather than a second one.
     func testOpenCloudSessionWithAnOpenTeleportTabAnswersThatTab() async throws {
@@ -1403,6 +1424,9 @@ private final class StubSearchIndex: SearchIndex {
     func cloudSessions() throws -> [StoredCloudSession] { cloud }
     func setCloudProjectPath(_: String?, for: CloudSessionID) throws {}
     func recordCloudLink(_: CloudLink) throws {}
+    func cloudLink(forLocalConversation id: UUID) throws -> CloudLink? {
+        cloud.flatMap(\.links).filter { $0.localConversationID == id }.max { $0.teleportedAt < $1.teleportedAt }
+    }
 
     func search(_ query: String, projects: [String], limit: Int) throws -> [TranscriptHit] {
         if shouldThrow { throw StubSearchIndexError.boom }

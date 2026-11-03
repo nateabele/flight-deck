@@ -477,7 +477,9 @@ final class FleetService: ObservableObject {
         // `selecting: false`: this is a client request, and under the client-selection rule
         // (see `SessionStore.select(_:selecting:)`) a phone's `search.open` must not move the
         // desk's selection off whatever is on screen.
-        guard let id = store.openConversation(store.searchActivation(for: result), selecting: false) else {
+        guard let id = store.openConversation(
+            store.searchActivation(for: result), directoryExists: store.teleportWorktreeExists, selecting: false
+        ) else {
             return .failure(.launchFailed())
         }
         return .success(id)
