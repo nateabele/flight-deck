@@ -346,7 +346,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             highlightedRanges: result.highlightedRanges, snippet: result.snippet,
             conversationID: result.conversationID, isContinuation: result.isContinuation,
             offset: result.offset, agent: result.agent,
-            workingDirectory: found.workingDirectory, transcriptPath: found.transcriptPath
+            workingDirectory: found.workingDirectory, transcriptPath: found.transcriptPath,
+            origin: result.origin, repo: result.repo, branch: result.branch,
+            cloudState: result.cloudState, accountID: result.accountID,
+            newerInCloud: result.newerInCloud
         )
     }
 
@@ -432,9 +435,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let panel = searchPanel, let model = searchModel, let store = SessionStore.current,
               let host = SessionWindow.main
         else { return }
+        let conversations = (try? searchIndex?.conversationNames()) ?? [:]
         model.candidatesChanged(SearchCandidates.build(
             repos: store.repos,
-            conversations: (try? searchIndex?.conversationNames()) ?? [:],
+            conversations: conversations,
+            cloud: (try? searchIndex?.cloudSessions()) ?? [],
+            transcriptExists: SearchCandidates.indexedLocally(conversations),
             modified: { url in
                 (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
                     .contentModificationDate ?? .distantPast

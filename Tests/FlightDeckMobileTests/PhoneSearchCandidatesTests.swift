@@ -181,5 +181,32 @@ final class PhoneSearchCandidatesTests: XCTestCase {
             candidates.first { $0.name == "t" }?.conversationID, tab.uuidString.lowercased()
         )
     }
-}
 
+    /// A cloud session no Mac checkout matched has no project: it still lists — the fleet
+    /// filter exempts cloud entries — carries its own recency and flags, and the row places
+    /// it by `repo · branch` where a project name would go.
+    func testCloudConversationShowsRepoWhenNoProject() {
+        let updated = Date(timeIntervalSince1970: 1_800_000_000)
+        let candidates = PhoneSearchCandidates.build(
+            projects: [WireProject(id: UUID(), name: "a", path: "/a")],
+            catalogue: WireConversationCatalogue(
+                conversations: [WireConversation(
+                    id: "cse_1", name: "cloud work", projectPath: "", origin: .cloud,
+                    repo: "owner/repo", branch: "feature", cloudState: "running",
+                    updatedAt: updated
+                )],
+                sessionActivity: [:]
+            )
+        )
+
+        let candidate = candidates.first { $0.kind == .conversation("cse_1") }
+        XCTAssertEqual(candidate?.origin, .cloud)
+        XCTAssertEqual(candidate?.lastActivity, updated)
+        XCTAssertEqual(candidate?.projectName, "")
+
+        let row = SearchRanker.rank(names: candidates, query: "cloud", transcripts: [])
+            .first { $0.kind == .conversation("cse_1") }
+        XCTAssertEqual(row?.isCloud, true)
+        XCTAssertEqual(row?.locationLabel, "owner/repo · feature")
+    }
+}

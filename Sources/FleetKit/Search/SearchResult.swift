@@ -102,6 +102,11 @@ public struct TranscriptHit: Codable, Equatable, Sendable {
     /// same reason `agent` is one: the enum is not in FleetKit. nil for a local hit.
     public let cloudState: String?
 
+    /// The `cloudState` of an archived cloud session — `CloudSessionState.archived.rawValue`
+    /// on the desk. Named here, beside the field, for the reason `automatedProvenance` is:
+    /// `SearchRanker` compares against it on both ends, and two literals drift.
+    public static let archivedCloudState = "archived"
+
     public init(
         rowID: Int64, conversationID: String, projectPath: String,
         conversationName: String, snippet: String, timestamp: Date, offset: Int,
@@ -175,11 +180,27 @@ public struct NameCandidate: Equatable {
     /// found by name match carries no `TranscriptHit` at all, so without a real path here,
     /// resuming it opens a blank conversation instead of the one that was searched for.
     public let transcriptPath: String
+    /// `.cloud` for a cloud session; nil means local. See `TranscriptHit.origin`.
+    public let origin: ConversationOrigin?
+    /// See `TranscriptHit.repo`.
+    public let repo: String?
+    /// See `TranscriptHit.branch`.
+    public let branch: String?
+    /// See `TranscriptHit.cloudState`.
+    public let cloudState: String?
+    /// The account that owns a cloud session — the one a teleport must run under. nil for a
+    /// local candidate, and on the phone, which is never told.
+    public let accountID: String?
+    /// A cloud session already teleported to this Mac whose cloud side has moved on since:
+    /// both rows show, and this one is labelled so the two read as different, not repeated.
+    public let newerInCloud: Bool
 
     public init(
         id: String, kind: SearchResultKind, name: String, projectPath: String,
         projectName: String, lastActivity: Date, conversationID: String?,
-        agent: String = "claude", transcriptPath: String = ""
+        agent: String = "claude", transcriptPath: String = "",
+        origin: ConversationOrigin? = nil, repo: String? = nil, branch: String? = nil,
+        cloudState: String? = nil, accountID: String? = nil, newerInCloud: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -190,6 +211,12 @@ public struct NameCandidate: Equatable {
         self.conversationID = conversationID
         self.agent = agent
         self.transcriptPath = transcriptPath
+        self.origin = origin
+        self.repo = repo
+        self.branch = branch
+        self.cloudState = cloudState
+        self.accountID = accountID
+        self.newerInCloud = newerInCloud
     }
 }
 
@@ -230,13 +257,24 @@ public struct SearchResult: Identifiable, Equatable {
     public let workingDirectory: String
     /// See `TranscriptHit.transcriptPath`. Empty means unknown, for the same reason.
     public let transcriptPath: String
+    /// See `NameCandidate.origin`.
+    public let origin: ConversationOrigin?
+    public let repo: String?
+    public let branch: String?
+    public let cloudState: String?
+    /// nil for a transcript hit, which carries no owner — see `NameCandidate.accountID`.
+    public let accountID: String?
+    /// See `NameCandidate.newerInCloud`.
+    public let newerInCloud: Bool
 
     public init(
         id: String, kind: SearchResultKind, title: String, projectName: String,
         projectPath: String, tier: MatchTier, recency: Date,
         highlightedRanges: [Range<String.Index>], snippet: String?, conversationID: String?,
         isContinuation: Bool = false, offset: Int? = nil,
-        agent: String = "claude", workingDirectory: String = "", transcriptPath: String = ""
+        agent: String = "claude", workingDirectory: String = "", transcriptPath: String = "",
+        origin: ConversationOrigin? = nil, repo: String? = nil, branch: String? = nil,
+        cloudState: String? = nil, accountID: String? = nil, newerInCloud: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -253,5 +291,27 @@ public struct SearchResult: Identifiable, Equatable {
         self.agent = agent
         self.workingDirectory = workingDirectory
         self.transcriptPath = transcriptPath
+        self.origin = origin
+        self.repo = repo
+        self.branch = branch
+        self.cloudState = cloudState
+        self.accountID = accountID
+        self.newerInCloud = newerInCloud
+    }
+
+    public var isCloud: Bool { origin == .cloud }
+
+    /// Sorted after every other row in its tier by `SearchRanker`.
+    public var isArchivedCloud: Bool {
+        isCloud && cloudState == TranscriptHit.archivedCloudState
+    }
+
+    /// What the heading shows where the project name goes. A cloud session no local checkout
+    /// matched has no project, so it is placed by `repo · branch` instead. Here rather than in
+    /// each row view because the desk and the phone must say the same thing.
+    public var locationLabel: String {
+        guard isCloud, projectPath.isEmpty, let repo else { return projectName }
+        guard let branch, !branch.isEmpty else { return repo }
+        return "\(repo) · \(branch)"
     }
 }

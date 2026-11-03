@@ -22,12 +22,35 @@ public struct WireConversation: Codable, Equatable, Sendable, Identifiable {
     /// `AgentID.rawValue`. See `TranscriptHit.agent` for why this crosses as a raw string
     /// rather than an `AgentID` — `FleetKit` compiles for iOS and has no adapters to name.
     public let agent: String
+    /// `.cloud` for a cloud session, nil for local — see `TranscriptHit.origin`. A cloud
+    /// entry's `projectPath` is "" when no local checkout matched its repo.
+    public let origin: ConversationOrigin?
+    /// See `TranscriptHit.repo`.
+    public let repo: String?
+    /// See `TranscriptHit.branch`.
+    public let branch: String?
+    /// See `TranscriptHit.cloudState`.
+    public let cloudState: String?
+    /// A cloud session's last update — its recency on the phone, which has no other. nil for
+    /// a local conversation, whose recency the Mac does not know either (see
+    /// `SearchCandidates.build`). A bare `Date` under the same no-strategy caveat as
+    /// `WireConversationCatalogue.sessionActivity`.
+    public let updatedAt: Date?
 
-    public init(id: String, name: String, projectPath: String, agent: String = "claude") {
+    public init(
+        id: String, name: String, projectPath: String, agent: String = "claude",
+        origin: ConversationOrigin? = nil, repo: String? = nil, branch: String? = nil,
+        cloudState: String? = nil, updatedAt: Date? = nil
+    ) {
         self.id = id
         self.name = name
         self.projectPath = projectPath
         self.agent = agent
+        self.origin = origin
+        self.repo = repo
+        self.branch = branch
+        self.cloudState = cloudState
+        self.updatedAt = updatedAt
     }
 
     /// Hand-written so a payload from a build that predates this field decodes as "claude"
@@ -41,6 +64,14 @@ public struct WireConversation: Codable, Equatable, Sendable, Identifiable {
         name = try c.decode(String.self, forKey: .name)
         projectPath = try c.decode(String.self, forKey: .projectPath)
         agent = try c.decodeIfPresent(String.self, forKey: .agent) ?? "claude"
+        // Through a string, as `TranscriptHit` does: an origin a later Mac adds becomes nil
+        // here rather than throwing away the whole catalogue.
+        origin = try c.decodeIfPresent(String.self, forKey: .origin)
+            .flatMap(ConversationOrigin.init(rawValue:))
+        repo = try c.decodeIfPresent(String.self, forKey: .repo)
+        branch = try c.decodeIfPresent(String.self, forKey: .branch)
+        cloudState = try c.decodeIfPresent(String.self, forKey: .cloudState)
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt)
     }
 }
 
