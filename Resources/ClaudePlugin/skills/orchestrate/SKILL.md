@@ -21,8 +21,9 @@ If `flightdeck` is not on `PATH`, you are not inside Flight Deck. Do the work yo
 ## Open
 
 1. `flightdeck options .` shows each agent and account, with its index.
-2. `flightdeck new . [--agent A [--account N]]` opens the tab and prints its id. Keep the id: it is
-   the name to use in every later command.
+2. `flightdeck new . [--agent A [--account N]]` opens the tab and prints it as one line of JSON.
+   Its `id` field is the name to use in every later command, so capture it:
+   `id=$(flightdeck new . --agent codex | jq -r .id)`. Without `jq`, read `"id":"…"` from the line.
 3. `flightdeck rename <id> "<short title>"` names it, so you and the user can tell the tabs apart.
 
 Open only as many tabs as the work needs. Each tab uses its account's usage.

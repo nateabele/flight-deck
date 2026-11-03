@@ -3820,6 +3820,10 @@ final class SessionStore: ObservableObject {
         // nil immediately, so this branch's behaviour — and its await point — is unchanged from
         // before Task 7a for every project that has not opted in.
         guard agent.negotiatesIdentity else {
+            // `prepare` is never called on this path, so an agent whose skills and orientation
+            // are files in its home gets them here, before its tab launches. Bounded, never fails.
+            await AgentOrientation.installForLaunch(
+                agent: agent, home: resolution.account?.home ?? agent.builtInHome)
             let identity: FlywheelIdentity?
             do {
                 identity = try await bootFlywheelIdentityIfNeeded(agent: agent, project: directory)

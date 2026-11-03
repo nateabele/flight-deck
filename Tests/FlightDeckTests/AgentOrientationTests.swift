@@ -66,6 +66,35 @@ final class AgentOrientationTests: XCTestCase {
         XCTAssertEqual(AgentOrientation.openCodeConfigContent(existing: "not json", root: URL(fileURLWithPath: "/fd/plugin")), "not json")
     }
 
+    // MARK: - The launch install
+
+    /// grok and gemini tabs never reach `prepare`, so this is the only thing that puts their
+    /// files in place. A smoke test in the app found both homes empty when it lived in `prepare`.
+    func testTheLaunchInstallPutsEachAgentsFilesWhereThatAgentLooks() async throws {
+        let bundle = Bundle(for: Self.self)
+        let grok = root.appendingPathComponent("grok", isDirectory: true)
+        await AgentOrientation.installForLaunch(agent: .grok, home: grok, bundle: bundle, debugBuild: false)
+        for skill in CodexBundledSkill.launchSet {
+            XCTAssertTrue(FileManager.default.fileExists(
+                atPath: grok.appendingPathComponent("skills/\(skill.directoryName)/SKILL.md").path), skill.directoryName)
+        }
+
+        let gemini = root.appendingPathComponent("gemini", isDirectory: true)
+        await AgentOrientation.installForLaunch(agent: .gemini, home: gemini, bundle: bundle, debugBuild: false)
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: gemini.appendingPathComponent("config/skills/flightdeck-orchestrate/SKILL.md").path))
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: gemini.appendingPathComponent("config/plugins/flightdeck-orientation/hooks.json").path))
+
+        let claude = root.appendingPathComponent("claude", isDirectory: true)
+        await AgentOrientation.installForLaunch(agent: .claude, home: claude, bundle: bundle, debugBuild: false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: claude.path), "claude takes its plugin at launch")
+
+        let debug = root.appendingPathComponent("debug", isDirectory: true)
+        await AgentOrientation.installForLaunch(agent: .grok, home: debug, bundle: bundle, debugBuild: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: debug.path), "a Debug build writes nothing")
+    }
+
     // MARK: - agy
 
     func testTheAgyPluginInjectsTheTextOnlyInsideAFlightDeckTab() throws {

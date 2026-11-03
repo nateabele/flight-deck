@@ -1,4 +1,5 @@
 import Foundation
+import IntakeKit
 
 /// What every agent tab learns about Flight Deck when it starts, whichever agent runs in it: the
 /// bundled skills (`skills/<name>/SKILL.md`) and the session-start orientation
@@ -41,6 +42,26 @@ enum AgentOrientation {
         guard let text = try? String(contentsOf: root.appendingPathComponent(contextPath), encoding: .utf8) else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    // MARK: - Files in an agent's home
+
+    /// Brings Flight Deck's files up to date in `home` for an agent that mints its own
+    /// conversation id. `SessionStore.createSession` calls this before such a tab launches,
+    /// because that path never reaches `AgentAdapter.prepare`. codex installs from its stack
+    /// (`SessionStore.startCodex`), claude and OpenCode take everything at launch, so they
+    /// need nothing here. Bounded, never throwing, skipped in Debug builds.
+    static func installForLaunch(agent: AgentID, home: URL, bundle: Bundle = .main,
+                                 debugBuild: Bool = SessionDaemon.isDebugBuild) async {
+        switch agent {
+        case .grok:
+            await CodexBundledSkill.installOffMainActor(
+                skills: CodexBundledSkill.launchSet, codexHome: home, bundle: bundle, debugBuild: debugBuild)
+        case .gemini:
+            await AgyOrientation.installOffMainActor(home: home, bundle: bundle, debugBuild: debugBuild)
+        default:
+            break
+        }
     }
 
     // MARK: - Bounded disk work

@@ -100,13 +100,11 @@ struct GrokAdapter: AgentAdapter {
     /// only on `grok agent … stdio`.
     var orientation: String?
 
-    /// Before the tab's grok starts, Flight Deck's skills are brought up to date in the
-    /// account's home (`$GROK_HOME/skills/flightdeck-<name>/`, a user-skill location grok
-    /// discovers with every compat switch off), under `CodexBundledSkill`'s managed-folder
-    /// contract. Bounded, never throwing, skipped in Debug builds; it never fails the launch.
+    /// Never reached from a new tab (grok mints its own id, so `createSession` skips it). Flight
+    /// Deck's skills reach `$GROK_HOME/skills/flightdeck-<name>/` through
+    /// `AgentOrientation.installForLaunch` instead.
     func prepare(for session: Session, options: AgentOptions) async throws -> AgentBinding {
-        await CodexBundledSkill.installOffMainActor(skills: CodexBundledSkill.launchSet, codexHome: home())
-        return binding(for: session)
+        binding(for: session)
     }
 
     func binding(for session: Session) -> AgentBinding {
