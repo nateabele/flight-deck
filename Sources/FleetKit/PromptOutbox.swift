@@ -143,7 +143,7 @@ public struct PromptOutbox: Equatable, Sendable {
 
     /// Retires every entry the transcript now holds.
     ///
-    /// **Matched on kind, on text, AND on not-having-been-there.** Kind, because the agent
+    /// **Matched on kind, on text (ends trimmed, see `comparable`), AND on not-having-been-there.** Kind, because the agent
     /// quoting a message back is not the message landing. Text, because that is all the two
     /// sides share — the item's id is a byte offset the phone never predicted. And the
     /// witness set, because a conversation that already contains the same words would
@@ -167,8 +167,9 @@ public struct PromptOutbox: Equatable, Sendable {
         var retired: Set<UUID> = []
         for entry in entries {
             let seen = witnessed[entry.id] ?? []
+            let text = Self.comparable(entry.text)
             guard let index = unclaimed.firstIndex(where: {
-                $0.body.text == entry.text && !seen.contains($0.id)
+                Self.comparable($0.body.text) == text && !seen.contains($0.id)
             }) else { continue }
             unclaimed.remove(at: index)
             retired.insert(entry.id)
@@ -176,5 +177,18 @@ public struct PromptOutbox: Equatable, Sendable {
         guard !retired.isEmpty else { return }
         entries.removeAll { retired.contains($0.id) }
         for id in retired { witnessed.removeValue(forKey: id) }
+    }
+
+    /// The text as both ends agree on it: whitespace at either end dropped. Claude Code trims
+    /// what it submits, so a message typed with a trailing space ("…as well. ") comes back in
+    /// the transcript without it, and an exact match would leave the entry stranded until
+    /// `LostMessageDetector` reported it `neverApplied`. Only the ends: whitespace inside the
+    /// message is the reader's and still has to match.
+    private static func comparable(_ text: String) -> Substring {
+        let isSpace: (Character) -> Bool = { $0.isWhitespace }
+        guard let first = text.firstIndex(where: { !isSpace($0) }),
+              let last = text.lastIndex(where: { !isSpace($0) })
+        else { return "" }
+        return text[first...last]
     }
 }
