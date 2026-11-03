@@ -229,12 +229,14 @@ actor CloudSessionSync {
     private func list(_ account: CloudSyncAccount) async -> [CloudSessionSummary] {
         var sessions: [CloudSessionSummary] = []
         var page: CloudPageToken?
+        var pages = 0
         do {
             repeat {
                 let answer = try await catalog.sessions(for: account.account, page: page)
                 try index.upsertCloudSessions(answer.sessions, account: account.id, listedAt: now())
                 sessions += answer.sessions
-                page = answer.next
+                pages += 1
+                page = try CloudPageToken.advance(from: page, to: answer.next, pages: pages)
             } while page != nil && !Task.isCancelled
             guard !Task.isCancelled else { return sessions }
             try index.finishCloudListing(account: account.id, listed: Set(sessions.map(\.id)))

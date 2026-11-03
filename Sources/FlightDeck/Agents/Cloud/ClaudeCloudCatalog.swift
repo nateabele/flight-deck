@@ -38,15 +38,17 @@ struct ClaudeCloudCatalog: AgentCloudCatalog {
     ) async throws -> [CloudIndexedMessage] {
         var kept: [CloudIndexedMessage] = []
         var cursor: CloudPageToken?
+        var pages = 0
         repeat {
             let url = Self.url("\(Self.base)/\(session.rawValue)/events", limit: 500, cursor: cursor)
             let root = try await fetch(url, account: account)
+            pages += 1
             for event in root["data"] as? [[String: Any]] ?? [] {
                 guard let sequence = Self.sequence(event["sequence_num"]) else { continue }
                 if let afterSequence, sequence <= afterSequence { return kept.sorted { $0.sequence < $1.sequence } }
                 if let message = Self.message(from: event, sequence: sequence) { kept.append(message) }
             }
-            cursor = Self.nextCursor(root)
+            cursor = try CloudPageToken.advance(from: cursor, to: Self.nextCursor(root), pages: pages)
         } while cursor != nil
         return kept.sorted { $0.sequence < $1.sequence }
     }

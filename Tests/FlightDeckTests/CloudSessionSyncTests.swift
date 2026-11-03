@@ -85,6 +85,24 @@ private final class FakeCloudCatalog: AgentCloudCatalog, @unchecked Sendable {
     func teleportCommand(_ session: CloudSessionID, localID: UUID, flags: [String]) -> String { "" }
 }
 
+/// Lists one session per page and always names the same next cursor.
+private final class StuckCatalog: AgentCloudCatalog, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _calls = 0
+    var calls: Int { lock.withLock { _calls } }
+
+    func sessions(for account: AgentAccount, page: CloudPageToken?) async throws -> CloudSessionPage {
+        lock.withLock { _calls += 1 }
+        return CloudSessionPage(sessions: [], next: CloudPageToken(rawValue: "stuck"))
+    }
+
+    func messages(
+        of session: CloudSessionID, for account: AgentAccount, afterSequence: Int?
+    ) async throws -> [CloudIndexedMessage] { [] }
+
+    func teleportCommand(_ session: CloudSessionID, localID: UUID, flags: [String]) -> String { "" }
+}
+
 private struct FakeRemotes: GitRemoteReading {
     let remotes: [String: [String]]
     func remoteURLs(at path: String) -> [String] { remotes[path] ?? [] }
@@ -188,6 +206,21 @@ final class CloudSessionSyncTests: XCTestCase {
         XCTAssertEqual(try index.cloudSessions().map(\.summary.id.rawValue), ["cse_new"])
         let after = await sync.states
         XCTAssertEqual(after[work.id.uuidString], .ok(t0.addingTimeInterval(1_000)))
+    }
+
+    /// A listing whose server repeats its cursor stops, and counts as incomplete.
+    func testRepeatedListingCursorStopsPaging() async throws {
+        let stuck = StuckCatalog()
+        let sync = CloudSessionSync(
+            catalog: stuck, index: index,
+            registry: CheckoutRegistry(
+                known: KnownProjects(directory: directory), git: FakeRemotes(remotes: [:]), transcriptCWDs: { [] }),
+            accounts: { [CloudSyncAccount(id: "w", displayName: "w", account: self.work)] },
+            sidebar: { [] })
+        await sync.syncOnce()
+        XCTAssertEqual(stuck.calls, 2)
+        let states = await sync.states
+        XCTAssertEqual(states["w"], .failed(String(describing: CloudCatalogError.decoding("repeated cursor"))))
     }
 
     func testErrorsMapToStates() async throws {

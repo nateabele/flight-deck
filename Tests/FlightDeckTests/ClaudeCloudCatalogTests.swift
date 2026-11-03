@@ -147,6 +147,26 @@ final class ClaudeCloudCatalogTests: XCTestCase {
         XCTAssertEqual(http.urls.count, 1)
     }
 
+    /// A server that answers with the cursor it was just asked for would be paged forever.
+    func testRepeatedCursorThrowsInsteadOfLooping() async {
+        let page = Data(#"{"data":[],"next_cursor":"stuck"}"#.utf8)
+        let http = FakeHTTP([(page, 200), (page, 200), (page, 200)])
+        do {
+            _ = try await catalog(http).messages(of: CloudSessionID(rawValue: "cse_X"), for: account, afterSequence: nil)
+            XCTFail("expected a decoding error")
+        } catch {
+            XCTAssertEqual(error as? CloudCatalogError, .decoding("repeated cursor"))
+        }
+        XCTAssertEqual(http.urls.count, 2)
+    }
+
+    func testPagingStopsAtThePageCap() throws {
+        let next = CloudPageToken(rawValue: "b")
+        XCTAssertEqual(try CloudPageToken.advance(from: CloudPageToken(rawValue: "a"), to: next, pages: 1), next)
+        XCTAssertNil(try CloudPageToken.advance(from: next, to: nil, pages: 1))
+        XCTAssertThrowsError(try CloudPageToken.advance(from: nil, to: next, pages: CloudPageToken.maxPages))
+    }
+
     func testTeleportCommand() {
         let command = ClaudeCloudCatalog().teleportCommand(
             CloudSessionID(rawValue: "cse_X"), localID: UUID(uuidString: "0E79FC8C-1ABB-4136-8325-FF2504466546")!,

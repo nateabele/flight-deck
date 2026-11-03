@@ -31,6 +31,20 @@ struct CloudSessionSummary: Equatable, Sendable {
 /// The opaque cursor the API returns as `next_cursor`.
 struct CloudPageToken: Equatable, Sendable {
     let rawValue: String
+
+    /// Most pages one paging loop reads. A backstop for a server that keeps handing out fresh
+    /// cursors; one that repeats a cursor is caught sooner, by `advance`.
+    static let maxPages = 200
+
+    /// The cursor to ask for next, or nil when paging is done. Throws when paging has stalled:
+    /// a server answering with the cursor it was just asked for would otherwise be asked again
+    /// forever. `pages` is how many pages this loop has read, the one just read included.
+    static func advance(from current: CloudPageToken?, to next: CloudPageToken?, pages: Int) throws -> CloudPageToken? {
+        guard let next else { return nil }
+        if next == current { throw CloudCatalogError.decoding("repeated cursor") }
+        if pages >= maxPages { throw CloudCatalogError.decoding("more than \(maxPages) pages") }
+        return next
+    }
 }
 
 struct CloudSessionPage: Equatable, Sendable {
