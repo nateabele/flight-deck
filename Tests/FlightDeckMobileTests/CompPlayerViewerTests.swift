@@ -44,11 +44,19 @@ final class CompPlayerViewerTests: XCTestCase {
     /// The sample's files, as a comp revision lists them under `export/`, plus `extra` (path → bytes, replacing a sample file
     /// of the same path), stored in a fresh cache. `served` hears every URL the handler answers.
     private func handler(extra: [String: Data] = [:], served: ((URL) -> Void)? = nil) throws -> (VisualSchemeHandler, [WireVisualFile]) {
+        let (cache, files) = try revision(extra: extra)
+        let handler = VisualSchemeHandler(cache: cache, visualID: "comp", revision: 1, files: files)
+        handler.served = served
+        return (handler, files)
+    }
+
+    /// The revision's files in a fresh cache: the sample, minus `removing`, plus `extra`.
+    private func revision(extra: [String: Data] = [:], removing: Set<String> = []) throws -> (VisualCache, [WireVisualFile]) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("comp-player-\(UUID())", isDirectory: true)
         dirs.append(dir)
         let cache = VisualCache(directory: dir)
         var bytes: [String: Data] = [:]
-        for path in try sampleFiles() { bytes[path] = try Data(contentsOf: sample.appendingPathComponent(path)) }
+        for path in try sampleFiles() where !removing.contains(path) { bytes[path] = try Data(contentsOf: sample.appendingPathComponent(path)) }
         bytes["canvas.ref.json"] = Data("{}".utf8)
         bytes.merge(extra) { _, new in new }
         var files: [WireVisualFile] = []
@@ -57,9 +65,15 @@ final class CompPlayerViewerTests: XCTestCase {
             XCTAssertTrue(cache.store(data, for: VisualKey(visualID: "comp", revision: 1, path: path), sha256: sha), path)
             files.append(WireVisualFile(path: path, size: Int64(data.count), sha256: sha))
         }
-        let handler = VisualSchemeHandler(cache: cache, visualID: "comp", revision: 1, files: files)
-        handler.served = served
-        return (handler, files)
+        return (cache, files)
+    }
+
+    /// The sample's `checkpoint.json` with `player.entry` set to `entry` (nil drops the `player` record).
+    private func checkpoint(playerEntry entry: String?) throws -> Data {
+        var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: sample.appendingPathComponent("export/checkpoint.json"))) as? [String: Any])
+        if let entry { object["player"] = ["entry": entry, "script": "player.js", "document": "document.json", "format": "fd-canvas-player-1"] }
+        else { object["player"] = nil }
+        return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 
     private func sampleFiles() throws -> [String] {
@@ -164,6 +178,57 @@ final class CompPlayerViewerTests: XCTestCase {
                        "fdvisual://comp/r1/export/settings@desktop.html")
         // A page named player.html without its script is not a player.
         XCTAssertFalse(CompExportPage.hasPlayer(files.filter { $0.path != "export/player.js" }))
+    }
+
+    /// The three shapes a comp export can have (the canvas session's `--player` exports gained `index.html`, a byte-identical
+    /// copy of `player.html`): the entry is the player entry the revision's `checkpoint.json` records, else `player.html`, else
+    /// `index.html`, else the static page of the state and size.
+    func testThePlayerEntryIsTheRecordedOneElsePlayerHtmlElseIndexHtmlElseTheStaticPage() async throws {
+        func url(_ files: [WireVisualFile], _ cache: VisualCache?) -> String? {
+            let ref = WireVisualRef(id: "comp", revision: 1, kinds: ["comp.screen"], states: ["home", "settings", "about"], sizes: ["phone", "desktop"], files: files)
+            return VisualLiveEntry.url(for: ref, state: "settings", size: "phone", comps: true, cache: cache)?.absoluteString
+        }
+        let player = try Data(contentsOf: sample.appendingPathComponent("export/player.html"))
+
+        // player.html only (the sample as made at 1b08cc35): checkpoint.json records player.html.
+        let (onlyCache, only) = try revision()
+        XCTAssertEqual(url(only, onlyCache), "fdvisual://comp/r1/export/player.html?size=phone#settings")
+        XCTAssertEqual(url(only, nil), "fdvisual://comp/r1/export/player.html?size=phone#settings", "before checkpoint.json is read")
+
+        // Both files, checkpoint.json recording index.html: the recorded entry wins.
+        let (bothCache, both) = try revision(extra: ["export/index.html": player, "export/checkpoint.json": try checkpoint(playerEntry: "index.html")])
+        XCTAssertEqual(url(both, bothCache), "fdvisual://comp/r1/export/index.html?size=phone#settings")
+        XCTAssertEqual(url(both, nil), "fdvisual://comp/r1/export/player.html?size=phone#settings", "unread, player.html first")
+        // Both files, checkpoint.json recording player.html.
+        let (bothPlayerCache, bothPlayer) = try revision(extra: ["export/index.html": player])
+        XCTAssertEqual(url(bothPlayer, bothPlayerCache), "fdvisual://comp/r1/export/player.html?size=phone#settings")
+        // Both files, checkpoint.json recording no player at all: player.html.
+        let (bothNoneCache, bothNone) = try revision(extra: ["export/index.html": player, "export/checkpoint.json": try checkpoint(playerEntry: nil)])
+        XCTAssertEqual(url(bothNone, bothNoneCache), "fdvisual://comp/r1/export/player.html?size=phone#settings")
+        // A recorded entry the revision does not list is not followed.
+        let (ghostCache, ghost) = try revision(extra: ["export/checkpoint.json": try checkpoint(playerEntry: "gone.html")])
+        XCTAssertEqual(url(ghost, ghostCache), "fdvisual://comp/r1/export/player.html?size=phone#settings")
+
+        // index.html only.
+        let (indexCache, index) = try revision(extra: ["export/index.html": player, "export/checkpoint.json": try checkpoint(playerEntry: nil)],
+                                               removing: ["export/player.html"])
+        XCTAssertEqual(url(index, indexCache), "fdvisual://comp/r1/export/index.html?size=phone#settings")
+        XCTAssertTrue(CompExportPage.hasPlayer(index))
+
+        // Neither: the static page of the state and size, also when checkpoint.json still names a player.
+        let (neitherCache, neither) = try revision(removing: ["export/player.html"])
+        XCTAssertEqual(url(neither, neitherCache), "fdvisual://comp/r1/export/settings@phone.html")
+        XCTAssertFalse(CompExportPage.hasPlayer(neither))
+
+        // The recorded index.html runs: the viewer serves it and the player shows the state.
+        let (handler, _) = try handler(extra: ["export/index.html": player, "export/checkpoint.json": try checkpoint(playerEntry: "index.html")],
+                                       served: { _ in })
+        var served: [String] = []
+        handler.served = { served.append($0.path) }
+        let (web, viewer) = try await open(try XCTUnwrap(URL(string: try XCTUnwrap(url(both, bothCache)))), handler)
+        try await eventually(web, "return document.body.dataset.fdScreen", "settings")
+        XCTAssertTrue(served.contains("/r1/export/index.html"), "\(served)")
+        XCTAssertEqual(viewer.cancelled, [])
     }
 
     // MARK: - The player runs

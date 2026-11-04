@@ -3255,7 +3255,8 @@ where its parent was. A comment sent from the canvas reaches the comp's thread t
 `messageID`). Release copies the stored export, snapshots and `pins.json`; it never asks the canvas. When the CLI offers it
 (`canvas --help` lists `--player`), the export also holds the canvas player (`player.html`, `player.js`, `document.json`) and
 `canvas.ref.json` names it (`player`). When the detail says `comps`, the phone runs the player,
-`export/player.html?size=<size>#<state>`, so the comp is interactive (its controls work, a `navigate` control changes the
+`<page>?size=<size>#<state>` (`<page>` is `checkpoint.json`'s recorded `player.entry`, else `player.html`, else `index.html`),
+so the comp is interactive (its controls work, a `navigate` control changes the
 screen); a revision without the player opens `export/<state>@<size>.html` live. The viewer admits exactly the player's frame:
 an `about:srcdoc` subframe (`VisualSchemeHandler.allowsNavigation(to:targetIsMainFrame:)`), with `lockdownScript` removing
 every other frame shape as it appears; `frame-src` stays `'none'`, under which WebKit still draws srcdoc.

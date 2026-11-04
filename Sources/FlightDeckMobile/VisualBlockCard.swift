@@ -221,7 +221,7 @@ struct VisualBlockCard: View {
         case .unsupported:
             notice("macwindow", "This visual opens on the Mac.")
         case .live:
-            if let shown, let loader, let url = VisualLiveEntry.url(for: shown, state: state, size: size, comps: comps),
+            if let shown, let loader, let url = VisualLiveEntry.url(for: shown, state: state, size: size, comps: comps, cache: loader.cache),
                let files = VisualLoader.liveFiles(shown), box.width > 0 {
                 let diagram = if case .diagram = VisualLiveEntry.of(files) { true } else { false }
                 let width = VisualBlockStyle.pageWidth(size: size, card: box.width, diagram: diagram)

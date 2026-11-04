@@ -328,7 +328,7 @@ final class VisualViewerModel {
     var isComp: Bool { comps && CompExportPage.isComp(ref.files) }
 
     /// The page with the current state and size; a switch changes this and the web view loads it.
-    var entryURL: URL? { VisualLiveEntry.url(for: ref, state: state, size: size, comps: comps) }
+    var entryURL: URL? { VisualLiveEntry.url(for: ref, state: state, size: size, comps: comps, cache: loader?.cache) }
 
     /// How wide the page is held for `size`, or nil for the whole screen: a size name the Mac draws
     /// at 390 points (`phone`) is centred at 390 on a wider screen, and one as wide as the screen or

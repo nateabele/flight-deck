@@ -24,12 +24,15 @@ enum VisualLiveEntry: Equatable {
     /// with the state as the fragment (a comp's CSS may key off `:target`) and the size as the
     /// query. Neither changes which file is served.
     ///
-    /// `comps` is the plan's Mac saying it stores canvas comps. A comp with the canvas player opens the player, with the state
-    /// as the hash and the size as the query, so a switch is a hash change in the running comp. One without it opens the
-    /// export page of the state at the size, `export/<state>@<size>.html` (`CompExportPage`), since each is its own static page.
-    static func url(for ref: WireVisualRef, state: String?, size: String?, comps: Bool = false) -> URL? {
-        if comps, let files = ref.files, CompExportPage.isComp(files), CompExportPage.hasPlayer(files) {
-            return CompExportPage.playerURL(visualID: ref.id, revision: ref.revision, state: state, size: size, states: ref.states, sizes: ref.sizes ?? [])
+    /// `comps` is the plan's Mac saying it stores canvas comps. A comp with the canvas player opens the player
+    /// (`CompExportPage.playerPage`: the entry its `checkpoint.json` records, read from `cache` once it is there, else
+    /// `player.html`, else `index.html`), with the state as the hash and the size as the query, so a switch is a hash change in
+    /// the running comp. One without it opens the export page of the state at the size, `export/<state>@<size>.html`, since each
+    /// is its own static page.
+    static func url(for ref: WireVisualRef, state: String?, size: String?, comps: Bool = false, cache: VisualCache? = nil) -> URL? {
+        if comps, let files = ref.files, CompExportPage.isComp(files),
+           let page = CompExportPage.playerPage(files: files, checkpoint: CompExportPage.checkpoint(files: files, visualID: ref.id, revision: ref.revision, cache: cache)) {
+            return CompExportPage.playerURL(visualID: ref.id, revision: ref.revision, page: page, state: state, size: size, states: ref.states, sizes: ref.sizes ?? [])
         }
         if comps, let files = ref.files, CompExportPage.isComp(files),
            let page = CompExportPage.entryPath(files: files, state: state, size: size, states: ref.states, sizes: ref.sizes ?? []) {

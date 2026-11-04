@@ -818,9 +818,13 @@ not a static page, whenever its revision carries the player. These bind over §8
 - **Export.** `CanvasCompMaker` passes `export-checkpoint … --player` when `flightdeck canvas --help` lists the flag, so a build
   without the canvas player still makes static comps. `canvas.ref.json` gains an optional `player` (`export/player.html`),
   written only when the export's `checkpoint.json` declares `player:{entry,script,document,format}` and the entry and script are
-  files of the export. The manifest's `entry` stays the static `export/<screen>@<viewport>.html` that release and the Mac read.
-- **Phone entry.** With the `comps` flag, a comp revision whose files list `export/player.html` and `export/player.js` opens
-  `export/player.html?size=<size>#<state>` in the card and the viewer (the defaults when unset). The state and size switches change
+  files of the export. The manifest's `entry` is the export's own `entry`: the static `export/<screen>@<viewport>.html`, or
+  `export/index.html` from a player export that writes one.
+- **Phone entry.** With the `comps` flag, a comp revision that carries the player opens `<page>?size=<size>#<state>` in the card
+  and the viewer (the defaults when unset). `<page>` is the player entry the revision's `export/checkpoint.json` records
+  (`player.entry`, when it and `player.script` are listed files; read from the phone's cache once fetched), else
+  `export/player.html`, else `export/index.html` (a later `--player` export also writes `index.html`, byte-identical to
+  `player.html`, and makes it the export's `entry`), each only beside `export/player.js`; with none of these, the static page. The state and size switches change
   the hash and query; a state switch is a hash change in the running page, not a reload. A revision without the player opens its
   static page per state and size, still live. No new capability flag: the player is files of the revision the Mac already serves,
   and an older Mac never lists them.

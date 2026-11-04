@@ -9,20 +9,42 @@ import SwiftUI
 // through `fdvisual:`, never a snapshot.
 enum CompExportPage {
     static let refFile = "canvas.ref.json"
-    /// The player's entry page and script, as the export names them (`checkpoint.json` `player.entry` and `player.script`).
+    /// The player's page and script as the export names them by default, and the copy of the page a `--player` export may
+    /// also write as `index.html`. `checkpoint.json` records the export's own names (`player.entry`, `player.script`).
     static let playerEntry = "export/player.html"
     static let playerScript = "export/player.js"
+    static let playerIndex = "export/index.html"
+    static let checkpointFile = "export/checkpoint.json"
 
-    /// The revision carries the canvas player: its page and the script the page runs.
-    static func hasPlayer(_ files: [WireVisualFile]?) -> Bool {
-        let paths = Set(files?.map(\.path) ?? [])
-        return paths.contains(playerEntry) && paths.contains(playerScript)
+    /// The revision carries the canvas player: a player page and the script it runs.
+    static func hasPlayer(_ files: [WireVisualFile]?) -> Bool { playerPage(files: files ?? [], checkpoint: nil) != nil }
+
+    /// The player page to open: the entry the export's `checkpoint.json` records (`player.entry`, when that page and its
+    /// `player.script` are files of the revision), else `player.html`, else `index.html`, each only beside `player.js`; nil
+    /// when the revision has no player. `checkpoint` is that file's bytes, nil before they are on the phone.
+    static func playerPage(files: [WireVisualFile], checkpoint: Data?) -> String? {
+        let paths = Set(files.map(\.path))
+        let player = (checkpoint.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any])?["player"] as? [String: Any]
+        let safe = { (name: Any?) -> String? in
+            guard let name = name as? String, !name.isEmpty, !name.contains("/"), !name.hasPrefix(".") else { return nil }
+            return CompExportPage.exportFolder + name
+        }
+        if let entry = safe(player?["entry"]), let script = safe(player?["script"]), paths.contains(entry), paths.contains(script) { return entry }
+        guard paths.contains(playerScript) else { return nil }
+        return [playerEntry, playerIndex].first(where: paths.contains)
+    }
+    private static let exportFolder = "export/"
+
+    /// The bytes of the revision's `checkpoint.json` in `cache`, when they are there with the hash the revision lists.
+    static func checkpoint(files: [WireVisualFile], visualID: String, revision: Int, cache: VisualCache?) -> Data? {
+        guard let cache, let file = files.first(where: { $0.path == checkpointFile }) else { return nil }
+        return cache.data(for: VisualKey(visualID: visualID, revision: revision, path: file.path), sha256: file.sha256)
     }
 
-    /// The player at `state` and `size`: `player.html?size=<size>#<state>`, the defaults when either is unset. The player
+    /// The player `page` at `state` and `size`: `<page>?size=<size>#<state>`, the defaults when either is unset. The player
     /// shows its entry screen and default viewport for a name it does not know, so a stale state still opens the comp.
-    static func playerURL(visualID: String, revision: Int, state: String?, size: String?, states: [String], sizes: [String]) -> URL {
-        VisualSchemeHandler.url(visualID: visualID, revision: revision, path: playerEntry, fragment: state ?? states.first,
+    static func playerURL(visualID: String, revision: Int, page: String, state: String?, size: String?, states: [String], sizes: [String]) -> URL {
+        VisualSchemeHandler.url(visualID: visualID, revision: revision, path: page, fragment: state ?? states.first,
                                 query: (size ?? sizes.first).map { "size=\($0)" })
     }
 

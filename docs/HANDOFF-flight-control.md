@@ -915,8 +915,9 @@ job leaves `threads/comp-edits/<visual>-r<n>.failed`; the block does not show th
 **Comments.** "Send comments" on an intake comp is delivered by `IntakeCompInbox` into the comp's thread (the newest
 unresolved thread on the visual, else a fixed one the first comment opens on the integrator).
 
-**Phone.** With `comps` in the detail, a revision with the canvas player (its files list `export/player.html` and
-`export/player.js`) opens `export/player.html?size=<size>#<state>` in the card and the viewer: the comp is interactive, and the
+**Phone.** With `comps` in the detail, a revision with the canvas player opens it in the card and the viewer at
+`<page>?size=<size>#<state>`, where `<page>` is the player entry `export/checkpoint.json` records, else `export/player.html`,
+else `export/index.html` (`CompExportPage.playerPage`): the comp is interactive, and the
 state switch is a hash change in the running page. `CanvasCompMaker` exports the player when `flightdeck canvas --help` lists
 `--player`, and records it as `canvas.ref.json` `player`. A revision without the player opens `export/<state>@<size>.html`,
 live. The viewer's navigation rule admits `about:srcdoc` in a subframe only; `lockdownScript` removes every frame but

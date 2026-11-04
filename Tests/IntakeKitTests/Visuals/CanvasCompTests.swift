@@ -21,6 +21,8 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
     var offersPlayer = false
     /// The app behind the CLI ignores `--player` (an app older than the CLI): it writes the static export only.
     var appIgnoresPlayer = false
+    /// The player export also writes `index.html` (a copy of `player.html`) and names it the export's entry.
+    var playerIndex = false
     /// The checkpoint each `restore.apply` brought the head back to.
     var restoredTo: [String] = []
     var log: [[String]] { lock.withLock { _log } }
@@ -91,6 +93,10 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
                 if !appIgnoresPlayer {
                     written["player"] = ["entry": "player.html", "script": "player.js", "document": "document.json", "format": "fd-canvas-player-1"]
                     for name in ["player.html", "player.js", "document.json"] { try Data(name.utf8).write(to: out.appendingPathComponent(name)) }
+                    if playerIndex {
+                        try Data("player.html".utf8).write(to: out.appendingPathComponent("index.html"))
+                        written["entry"] = "index.html"
+                    }
                 }
             }
             try JSONSerialization.data(withJSONObject: written).write(to: out.appendingPathComponent("checkpoint.json"))
@@ -157,6 +163,17 @@ final class CanvasCompMakerTests: XCTestCase {
         for name in ["player.html", "player.js", "document.json"] {
             XCTAssertTrue(FileManager.default.fileExists(atPath: draft.appendingPathComponent("export/\(name)").path), name)
         }
+    }
+
+    /// The canvas session's later `--player` export also writes `index.html` and names it the export's entry. The manifest's
+    /// entry follows the export; the reference still names the player entry `checkpoint.json` records.
+    func testAPlayerExportWhoseEntryIsIndexHtmlIsRecordedAsTheExportSays() async throws {
+        let cli = FakeCanvasCLI(); cli.offersPlayer = true; cli.playerIndex = true
+        let result = try await maker(cli).makeComp(intake: intake, visualID: "settings-flow", revision: 1, draft: draft)
+        XCTAssertEqual(result.entry, "export/index.html")
+        let ref = try JSONDecoder().decode(CanvasCompRef.self, from: Data(contentsOf: draft.appendingPathComponent("canvas.ref.json")))
+        XCTAssertEqual(ref.player, "export/player.html")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: draft.appendingPathComponent("export/index.html").path))
     }
 
     /// A CLI that takes `--player` in front of an app that writes no player (its `checkpoint.json` names none) records none,

@@ -120,7 +120,7 @@ final class CanvasCompSpikeTests: XCTestCase {
     func testSpikeACompIsMadeHeadlesslyMountedReadOnlyAtItsCheckpointAndATextEditKeepsEveryElementID() async throws {
         // 1. Headless create and stream, with the intake's authority and no tab.
         let made = try await makeRevision("pairing", r: 1, ndjson: Self.ndjson)
-        XCTAssertEqual(made, CanvasCompResult(states: ["home", "settings"], sizes: ["phone", "desktop"], entry: "export/home@phone.html"))
+        XCTAssertEqual(made.states, ["home", "settings"]); XCTAssertEqual(made.sizes, ["phone", "desktop"])
         let r1 = try artifact("pairing", r: 1)
         XCTAssertEqual(r1.checkpointID, "pairing-r1"); XCTAssertEqual(r1.createdBy, "thread")
         let files = Set(try XCTUnwrap(store.revision(VisualID(rawValue: "pairing")!, r: 1)).manifest.files.map(\.path))
@@ -131,6 +131,8 @@ final class CanvasCompSpikeTests: XCTestCase {
         XCTAssertEqual(files.isSuperset(of: ["export/player.html", "export/player.js", "export/document.json"]), offersPlayer, "\(files.sorted())")
         let ref = try JSONDecoder().decode(CanvasCompRef.self, from: XCTUnwrap(store.read(VisualID(rawValue: "pairing")!, r: 1, name: "canvas.ref.json", offset: 0, limit: 65_536)).data)
         XCTAssertEqual(ref.player, offersPlayer ? "export/player.html" : nil)
+        // The entry is the export's own: the static default page, or `index.html` from a player export that writes one.
+        XCTAssertEqual(made.entry, files.contains("export/index.html") ? "export/index.html" : "export/home@phone.html")
         let png = try XCTUnwrap(store.read(VisualID(rawValue: "pairing")!, r: 1, name: "snapshot@home-phone.png", offset: 0, limit: 10_000_000)).data
         let shot = try XCTUnwrap(NSBitmapImageRep(data: png))
         XCTAssertGreaterThanOrEqual(shot.pixelsWide, 390, "a phone-wide picture")
