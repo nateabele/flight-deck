@@ -122,6 +122,21 @@ final class ReviewWaveMapTests: XCTestCase {
         XCTAssertEqual(model.shownPage(in: map), 1)
     }
 
+    func testANewReviewThatRenumbersThePagesKeepsTheOpenTaskInView() throws {
+        let model = IntakeReviewModel(id: UUID(), fetcher: nil)
+        model.load(F.review)
+        model.select(F.menu, in: try map())
+        XCTAssertEqual(model.shownPage(in: try map()), 1)
+        // Wave 1 empties (its tasks gone), so it is squeezed out and Menu's wave is page 0 now.
+        var next = F.review
+        next.tasks.removeAll { $0.id == F.migrate }
+        next.contextTasks = []
+        let renumbered = try map(next)
+        XCTAssertEqual(renumbered.pageCount, 2)
+        XCTAssertEqual(model.shownPage(in: renumbered), 0)
+        XCTAssertEqual(renumbered.selection(on: model.shownPage(in: renumbered), focus: model.mapFocus), F.menu)
+    }
+
     func testAChipSwipesToItsTaskAndOpensIt() throws {
         let map = try map()
         XCTAssertEqual(map.hop(to: F.settings), .init(page: 0, task: F.settings))

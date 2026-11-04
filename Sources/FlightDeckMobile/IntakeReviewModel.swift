@@ -126,7 +126,12 @@ final class IntakeReviewModel {
     // MARK: - Wave map
 
     /// The page the map shows, held inside the map as it is now.
-    func shownPage(in map: ReviewWaveMap) -> Int { min(max(mapPage ?? 0, 0), max(map.pageCount - 1, 0)) }
+    /// The open task's page while it is still in the map, so a new payload that renumbers the
+    /// pages keeps the task in view; else the page last turned to.
+    func shownPage(in map: ReviewWaveMap) -> Int {
+        if let focus = map.item(mapFocus) { return focus.wave }
+        return min(max(mapPage ?? 0, 0), max(map.pageCount - 1, 0))
+    }
 
     /// The page swiped (or scrolled) to. The open task follows the line from the one open on
     /// the page left — which may only have been shown, never tapped — so it is the shown one,

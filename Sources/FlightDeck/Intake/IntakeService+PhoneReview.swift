@@ -48,7 +48,7 @@ extension IntakeService {
             exportRefusal: review.exportRefusal, visualWarnings: review.visualWarnings,
             canSendBack: Self.canSendBack(i),
             tasks: tasks.nodes.compactMap { wireTask($0, in: tasks, intake: i, amendments: am) },
-            contextTasks: tasks.nodes.filter { $0.opIndex == nil && !$0.isDropped }.map { Self.contextTask($0, in: tasks) }))
+            contextTasks: tasks.nodes.filter { $0.opIndex == nil && !$0.isDropped && $0.droppedOp == nil }.map { Self.contextTask($0, in: tasks) }))
     }
 
     /// A task only a kept edge names, as the phone's wave map draws it: faded, an end for its lines

@@ -15,6 +15,11 @@ struct ReviewWaveMapView: View {
     let live: Bool
     let drop: @MainActor (WireReviewTask) -> Void
     let undo: @MainActor (WireReviewTask) -> Void
+    /// The page the scroll view last reported, and a jump the model asked for that is still
+    /// scrolling: its target, and when to stop waiting for it.
+    private struct Jump { var page: Int; var until: Date }
+    @State private var scrolledTo: Int?
+    @State private var jump: Jump?
 
     var body: some View {
         let page = model.shownPage(in: map)
@@ -31,8 +36,11 @@ struct ReviewWaveMapView: View {
         .buttonStyle(.borderless)
     }
 
+    /// Every page works from the task open on the shown page, as `turn(to:)` does, so the page
+    /// peeking in mid-swipe shows the task the swipe will open.
     private func pageView(_ p: Int) -> some View {
-        WaveMapPage(map: map, page: p, selected: map.selection(on: p, focus: model.mapFocus),
+        let from = map.selection(on: model.shownPage(in: map), focus: model.mapFocus)
+        return WaveMapPage(map: map, page: p, selected: map.selection(on: p, focus: from),
                     intake: intake, review: review, model: model, commands: commands, live: live,
                     drop: drop, undo: undo)
     }
@@ -52,13 +60,26 @@ struct ReviewWaveMapView: View {
             }
             .scrollTargetBehavior(.paging)
             .scrollIndicators(.hidden)
-            .scrollPosition(id: Binding(get: { page as Int? },
-                                        set: { p in withAnimation(.snappy) { model.turn(to: p, in: map) } }))
+            .scrollPosition(id: Binding(get: { page as Int? }, set: { p in scrolled(to: p) }))
             // A scroll view made after the model moved (back from a task, a render) starts at its
             // first page whatever its position says; put it where the header is.
-            .onAppear { scroller.scrollTo(page) }
-            .onChange(of: page) { withAnimation(.snappy) { scroller.scrollTo(page) } }
+            .onAppear { scrolledTo = page; scroller.scrollTo(page) }
+            .onChange(of: page) {
+                // A move the model made (a chip, a header tap): scroll there, and let the pages
+                // passed on the way not turn the model, or the tapped task would be lost.
+                guard scrolledTo != page else { return }
+                jump = Jump(page: page, until: Date().addingTimeInterval(0.8))
+                withAnimation(.snappy) { scroller.scrollTo(page) }
+            }
         }
+    }
+
+    private func scrolled(to p: Int?) {
+        guard let p else { return }
+        scrolledTo = p
+        if let jump, Date() < jump.until, p != jump.page { return }
+        jump = nil
+        withAnimation(.snappy) { model.turn(to: p, in: map) }
     }
 
     /// "‹ Wave 1    Wave 2 of 3 ●●●    Wave 3 ›", the sides one tap to the neighbour.
