@@ -141,24 +141,18 @@ final class AgentContainerIntegrationTests: XCTestCase {
                 $hits++ if $n && index($buf, $m) >= 0;
               }
             }
-            my $files = `grep -rlsF -- "$m" / --exclude-dir=proc --exclude-dir=sys 2>/dev/null | wc -l`; $hits += $files;
+            # Files: every writable mount (the root is read-only and was built before any login).
+            my @rw; open my $mounts, "<", "/proc/mounts" or die;
+            while (<$mounts>) { my (undef, $at, $type, $opts) = split; push @rw, $at if $opts =~ /^rw/ && $type !~ /^(proc|sysfs|cgroup2?|devpts|mqueue)$/ && $at !~ m{^/(proc|sys|dev)(/|$)} }
+            for my $at (@rw) { my $n = `grep -rlsF -D skip -- "$m" "$at" 2>/dev/null | wc -l`; $hits += $n }
             print "HITS=$hits\n";
             """#
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: docker)
-        p.arguments = ["exec", "--privileged", "-u", "0", name, "perl", "-e", perl, String(marker.reversed())]
-        p.standardInput = FileHandle.nullDevice
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        try? p.run()
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        let text = String(decoding: data, as: UTF8.self)
+        let text = exec(docker, ["exec", "--privileged", "-u", "0", name, "perl", "-e", perl, String(marker.reversed())], timeout: 180)
         return text.split(separator: "\n").first { $0.hasPrefix("HITS=") }.flatMap { Int($0.dropFirst(5)) }
     }
 
-    static func exec(_ docker: String, _ arguments: [String]) -> String {
+    /// `docker <arguments>`, stdin closed, killed after `timeout` seconds; its stdout.
+    static func exec(_ docker: String, _ arguments: [String], timeout: TimeInterval = 30) -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: docker)
         p.arguments = arguments
@@ -166,11 +160,17 @@ final class AgentContainerIntegrationTests: XCTestCase {
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
-        try? p.run()
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
+        let done = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in done.signal() }
+        guard (try? p.run()) != nil else { return "" }
+        let box = Box()
+        Thread.detachNewThread { box.data = out.fileHandleForReading.readDataToEndOfFile(); done.signal() }
+        if done.wait(timeout: .now() + timeout) == .timedOut { p.terminate(); return "" }
+        _ = done.wait(timeout: .now() + 5)
+        return String(decoding: box.data, as: UTF8.self)
     }
+
+    final class Box: @unchecked Sendable { var data = Data() }
 
     /// Review F-1: the decoy token is in the proxy and nowhere in the agent's container (files,
     /// environments, memory), the agent reaches the proxy and not the internet. F-2: what the
@@ -194,7 +194,12 @@ final class AgentContainerIntegrationTests: XCTestCase {
             echo READY; sleep 15
             """
         let running = Task { try await self.run(first, try self.swapped(first, runtime, script), cwd: repo) }
-        try await waitUntil { Self.exec(docker, ["exec", name, "true"]).isEmpty && Self.containerExists(name, runtime) }
+        for _ in 0..<60 where !Self.containerExists(name, runtime) { try await Task.sleep(nanoseconds: 500_000_000) }
+        guard Self.containerExists(name, runtime) else {
+            let out = try await running.value
+            first.cleanup()
+            return XCTFail("the agent container never started: \(out)")
+        }
         try await Task.sleep(nanoseconds: 4_000_000_000)
         let inAgent = Self.hits(decoy, in: name, docker: docker)
         let inProxy = Self.hits(decoy, in: name + "-proxy", docker: docker)

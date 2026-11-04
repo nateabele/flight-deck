@@ -3200,7 +3200,8 @@ and sends `intake.thread.*` and `intake.diff.decide` only while the detail's `th
 
 *Containers first (stream F, 2026-11-04).* Every caller below goes through
 `AgentSandbox.confine`, not `wrap`. When `docker` answers (OrbStack or Docker Desktop) and the
-agent image is built, the agent runs in a fresh Linux container (`AgentContainer`). Only on a Mac
+agent image is built, the agent runs in a fresh Linux container (`AgentContainer`) that never
+holds its login. Only on a Mac
 with no runtime installed (`Availability.absent`: no `docker` command and no runtime socket) does
 it run in the `sandbox-exec` profile described after this, with the reason on the launch
 (`AgentLaunch.confinementNote`). An installed runtime that can't run the turn (`.failing`) refuses
@@ -3211,55 +3212,72 @@ reads every other's environment through `KERN_PROCARGS2` (re-review C, N-3). A c
 none of the Mac's processes.
 
 - **Image.** `Sources/IntakeKit/AgentContainer/Dockerfile` is a resource of IntakeKit. It pins
-  Debian trixie-slim by digest, apt packages by version, and each CLI, `br`, `rg` and codex's
-  helpers by version and sha256. The tag is `flightdeck-agent:<first 16 hex of the file's
+  Debian trixie-slim by digest, installs Debian packages from snapshot.debian.org at one fixed
+  timestamp (review F-4: it builds the same on any later day), and pins each CLI, `br`, `rg` and
+  codex's helpers by version and sha256. The tag is `flightdeck-agent:<first 16 hex of the file's
   sha256>`, never `latest`. When the image is missing, `AgentContainerRuntime.availability`
   starts one background `docker build` (one at a time, `build.lock`, progress in
-  `~/Library/Application Support/Flight Deck/agent-image/build.log`). Until the build finishes,
-  agents are refused with "Flight Deck is building its agent container image (step N/M): try
-  again when it finishes". A failed build is retried after ten minutes. A good build removes older `flightdeck-agent` tags.
-- **Run.** `docker run --rm --init --pull never --network bridge --cap-drop ALL` (plus
-  `NET_ADMIN`, `SETUID`, `SETGID`, `SETPCAP` for the init alone), `no-new-privileges`, a
-  read-only root, tmpfs `/tmp` and `/run`, IPv6 off, and `--pids-limit 2048`. The labels are
-  `dev.flightdeck.agent=1` and `dev.flightdeck.agent.runner=<pid>:<start time>`. The CLI runs
-  under `timeout 10800`. `AgentLaunch.cleanup` runs `docker rm -f <name>` (a stopped turn's
-  container) and removes the login folder. Each launch first removes any Flight Deck container
-  whose runner pid and start time no longer match a live process (`reapOrphans`). Nothing
-  without the label is ever touched.
-- **`fd-agent-init`** runs as root. It drops all outbound traffic to private, link-local,
-  carrier-NAT, multicast and "this network" ranges, the default gateway, and the runtime's names
-  for the host (`host.docker.internal`, `host.orb.internal`). It keeps DNS to the configured
-  resolver and the internet. Then it becomes `agent` (uid 1000) with every capability, the
-  bounding set and new privileges gone. A rule that fails stops the run.
-- **Mounts** (`AgentContainer.mounts`): the policy's readable folders and a worktree's common
-  `.git`, read-only; the writable folders and the scratch (task copy, `BEADS_DIR`), read-write.
-  Each sits at its Mac path, so paths in prompts, citations, diffs and `ThreadActions` quotes
-  need no translation. A path given through a link (`/var/folders`) is mounted at that name too.
-  The agent's persistent home, `agent-containers/<agent>-<hash of agent, account home, project>`,
-  goes to `/home/agent`, so sessions survive for `--resume`. The login folder goes to
-  `/run/fd-login`. `/`, `/Users`, `/Volumes`, the home folder and any parent of it are refused.
+  `~/Library/Application Support/Flight Deck/agent-image/build.log` and `status.json`). Until it
+  finishes, agents are refused with the build step in the reason, and the thread header shows
+  "Preparing the agent image… N%" (`BuildStatus.label`). A failed build is retried after ten
+  minutes. A good build removes older `flightdeck-agent` tags.
+- **Two containers per turn on a network of their own** (security round 1, review F). `docker
+  network create --internal flightdeck-agent-<id>-net`, which has no route out.
+  - *The proxy* (`fd-proxy-init`, `flightdeck-agent-<id>-proxy`) starts on the default bridge,
+    joins the turn's network as `fd-proxy`, and closes its own way to the Mac and the LAN
+    (outbound private ranges dropped, replies allowed). It makes a per-turn CA and a certificate
+    for `fd-proxy` (keys stay in its memory, the CA certificate goes to `<scratch>-tls/` for the
+    agent). It reads the real token from `<scratch>-login/` and removes it from there, so from
+    the Mac. nginx then runs as `fd-proxy` (uid 1001): one fixed upstream host, the auth header
+    set, `access_log off`, `--log-driver none`.
+  - *The agent* (`fd-agent-init`, `flightdeck-agent-<id>`) is on the internal network alone. Its
+    firewall allows loopback (Docker's DNS) and the proxy, with a default of drop. It holds a
+    placeholder login and is pointed at the proxy: claude by `ANTHROPIC_BASE_URL`, codex by
+    `chatgpt_base_url` over HTTPS (it refuses plain HTTP) with the turn's CA in `SSL_CERT_FILE`,
+    grok by `GROK_CLI_CHAT_PROXY_BASE_URL`, and opencode by its provider `baseURL` (its own
+    models only). agy can't go through the proxy and is refused (`AgentLogin.stage`). A command
+    that is no agent CLI (a test's stand-in) runs with no network at all.
+- **Run flags** (both): `--rm --init --pull never --cap-drop ALL` plus `NET_ADMIN`, `SETUID`,
+  `SETGID`, `SETPCAP`, `KILL` (and `CHOWN` for the proxy) for the init alone; `no-new-privileges`,
+  a read-only root, tmpfs `/tmp` and `/run`, IPv6 off, `--pids-limit 2048`. The labels are
+  `dev.flightdeck.agent=1` and `dev.flightdeck.agent.runner=<pid>:<start time>`. The CLI runs under
+  `timeout 10800`.
+- **Lifecycle** (review F-5): a heartbeat file in `<scratch>-hb/`, touched every 5 s by the
+  process that made the launch (`AgentHeartbeat`), is mounted read-only into both containers.
+  Each runs `fd-watchdog`, which kills everything in its container once the file is 45 s old,
+  so a crashed or force-quit Flight Deck leaves nothing running (measured below). Cleanup runs
+  `docker rm -f` on both containers and removes the network. Each launch first removes Flight Deck
+  containers and networks whose runner is gone, and turn folders older than ten minutes
+  (`reapOrphans`). Nothing without the label is ever touched.
+- **Mounts:** the policy's readable folders and a worktree's common `.git`, read-only; the
+  writable folders and the scratch (task copy, `BEADS_DIR`), read-write. Each sits at its Mac
+  path, so paths in prompts, citations, diffs and `ThreadActions` quotes need no translation. A
+  path given through a link (`/var/folders`) is mounted at that name too. Then the turn's seed
+  (read-only), session output, CA and heartbeat folders. `/`, `/Users`, `/Volumes`, the home folder
+  and any parent of it are refused.
+- **Home** (review F-2): a fresh tmpfs every turn, seeded from `<scratch>-seed/` (the placeholder
+  login and the sessions to resume). After the CLI exits, the init kills every agent process and
+  copies the CLI's session folders to `<scratch>-out/`. Flight Deck imports from there into its
+  store (`agent-containers/<agent>-<hash of agent, account home, project>`). Only named folders
+  cross (claude `projects/<repo>/*.jsonl`, codex `sessions/**/rollout-*.jsonl`, grok
+  `sessions/**/*.json{,l}`, opencode `opencode.db*`), as regular files of 64 MB at most, written
+  0600 (`AgentSessions`). Config, plugins, hooks, `AGENTS*.md` and `bin/` never cross.
+- **No link is followed on the Mac** (review F-3): the seed, the import and the removal of every
+  turn folder are descriptor-relative (`openat` with `O_NOFOLLOW | O_DIRECTORY`, `unlinkat`,
+  `renameat`; `SafeFiles`).
 - **Environment:** the sandbox's allow-list, with `HOME`, `PATH`, `TMPDIR`, every CLI home
-  variable and `XDG_*` moved into the container. git gets `safe.directory=*` plus the sandbox's
-  command-disabling overrides.
-- **Login** (`AgentLogin`): only the turn's CLI's, refresh token removed (codex's emptied: with no
-  field it sends no bearer). A login that expires within 30 minutes is refused, and so is the
-  agent, until its CLI refreshes it on the Mac. claude's comes from its keychain item, the others from their
-  files, and opencode's is narrowed to the model's provider. It is written 0600 into a 0700
-  folder beside the scratch, with a `manifest`. The init moves each file into root-owned
-  `/run/fd-live`, which removes it from the Mac at once, and links it from the CLI's path. Every
-  shell, `rg` and `git` the CLI starts is a wrapper (`fd-landlock`) that applies a Landlock
-  ruleset: all of `/` but `/run/fd-live`, inherited by everything below. The CLIs are installed
-  execute-only (0711), which makes them non-dumpable, so their `/proc` entries are root's.
-  agy's in-process `view_file` would still reach the file, so agy is refused in containers too
-  (`AgentContainer.refusedAgents`).
+  variable and `XDG_*` moved into the container, plus the CLI's proxy settings. git gets
+  `safe.directory=*` plus the sandbox's command-disabling overrides.
+- **Logins** (`AgentLogin.stage`): only the turn's CLI's, read where the CLI keeps it (claude's
+  keychain item, the others' files). A login that expires within 30 minutes is refused: the proxy
+  can't refresh it.
 - **Records:** `RunRecord.confinement`/`confinementNote` in a seat's `run.json`, and
   `ThreadTurn.confinement`/`confinementNote`. The executor writes `confinement.json` into the
   turn's run folder, and ThreadRunner copies it onto the turn. The thread header shows
   "in a container" or "sandboxed", with the note as its help.
-- **Cost** (loaded Mac, load average 180–300): 1.5–2.0 s to start, against 1.5–2.7 s for alpine
-  in the same minute (0.5 s unloaded). First `rg` over this repo inside: 248 ms. First
-  `git log -200`: 176 ms. The research note is
-  `docs/superpowers/research/2026-11-04-agent-containers.md`.
+- **Cost** (loaded Mac, load average 115–300): about 2 s for the agent container to start. Add
+  1–3 s for the network and the proxy (the per-turn CA is a 2048-bit RSA key). The research note
+  is `docs/superpowers/research/2026-11-04-agent-containers.md`.
 
 The sandbox, unchanged, is the fallback on a Mac with no container runtime:
 

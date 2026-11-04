@@ -368,8 +368,8 @@ Spec §5, §6, §10, §11, with the plan's rulings R1–R9 and the ledger's ruli
   falls back to the sandbox. On a Mac with one installed, an agent that can't run in a container
   (daemon stopped, image building or failed) is refused with the reason, never sandboxed
   (re-review 3, N-2b). The container sees only the repo, the workspace, the writable folders and its own home,
-  and reaches the internet but nothing on the Mac. Its CLI's login has no refresh token and is
-  unreadable to its shells (Landlock). agy stays refused. Each turn records where it ran, and
+  and reaches nothing but its turn's login proxy, which holds the real token. Its home is fresh
+  each turn; only session transcripts carry over. agy stays refused. Each turn records where it ran, and
   the thread header says "in a container" or "sandboxed".
   At most 2 turns run at once per intake (R3). Actions are validated (R6) and retried twice.
 - **Accepting a diff** (`ThreadAccept.append`, used by the Mac's `decideDiff` and the phone's

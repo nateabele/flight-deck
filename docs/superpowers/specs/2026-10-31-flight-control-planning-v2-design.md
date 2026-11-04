@@ -894,3 +894,31 @@ confinement") are the truth. The spike's numbers are in
 - **N-3** is closed for every agent that runs in a container. It stays open for the sandbox
   fallback, which now runs only on a Mac with no container runtime installed. N-2b cannot arise
   there.
+
+### Security round 1 (review F, 2026-11-04)
+
+These supersede F-R3's persistent home and F-R5. Each finding was reproduced with decoys against
+the shipped image first (`scripts/agent-container-review-f.sh`: F-1, F-2, F-3, F-5 and F-6 all
+RED).
+
+- **F-R9, the login never enters the agent's container (F-1).** Each turn has two containers on
+  an `--internal` Docker network. The proxy holds the real token, passes to the CLI's one API host
+  with the auth header set, and logs no request, header or body. The agent holds a placeholder login, is
+  pointed at the proxy by the CLI's own setting, and reaches nothing else. claude, codex and grok
+  answer this way (spike: `scripts/agent-proxy-spike.sh`). codex needs HTTPS, so the proxy makes a
+  per-turn CA that only that turn's agent trusts. opencode reaches its API (its own models only).
+  agy can't and is refused. The Landlock wrapper is gone (F-6): nothing in the agent's container
+  is left for it to guard.
+- **F-R10, a fresh home every turn (F-2).** The home is a tmpfs, seeded with the placeholder and
+  the CLI's session files. After the turn, only the CLI's named session folders come back, file by
+  file: regular files of 64 MB at most, written 0600 into Flight Deck's store. Config, plugins,
+  hooks, `AGENTS*.md` and `bin/` never cross a turn.
+- **F-R11, no link is followed on the Mac (F-3).** The seed, the import and every turn folder's
+  removal are descriptor-relative and no-follow.
+- **F-R12, a reproducible image (F-4).** Debian packages come from snapshot.debian.org at
+  2026-11-01T00:00:00Z. The base image and every download stay pinned by digest.
+- **F-R13, nothing outlives Flight Deck (F-5).** Both containers stop themselves 45 s after
+  Flight Deck's heartbeat stops. Orphaned containers, networks and turn folders (a staged login
+  among them) are removed at the next launch.
+- **F-R14, build progress shows (F-7).** "Preparing the agent image… N%" appears in the thread
+  header while the image builds.

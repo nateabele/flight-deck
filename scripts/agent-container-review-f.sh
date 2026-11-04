@@ -5,7 +5,9 @@
 #
 #   scripts/agent-container-review-f.sh <image>
 #
-# Prints one line per finding: RED (the hole is there) or held. Only Flight Deck objects
+# Prints one line per finding: RED (the hole is there) or held. It reproduces the shipped shape
+# only (a login staged into the agent, a persistent bind-mounted home); the fixed launch is proved
+# by AgentContainerIntegrationTests and `probe container-confined`. Only Flight Deck objects
 # (`fd-review-*`, label dev.flightdeck.agent=1); every command has a timeout and reads no stdin;
 # every decoy lives in a temp folder removed on exit.
 set -uo pipefail
