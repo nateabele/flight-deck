@@ -57,6 +57,7 @@ public struct RoundExecutor: Sendable {
     private let graphReader: GraphReader
     private let userHome: URL
     private let bvPath: String
+    private let sandbox: AgentSandbox
 
     /// `userHome` is where `ClaudeUserEnv` looks for `.claude/settings.json` and
     /// `CodexUserConfig` for `.codex/config.toml` — injectable so a test never depends on (or
@@ -64,12 +65,16 @@ public struct RoundExecutor: Sendable {
     /// `brPath`: FD runs `bv` itself against a polish round's shadow (never the agent — see
     /// `ShadowAnalytics`'s doc comment), so the same injectability that already covers `br` and
     /// the harnesses covers it too.
+    /// `sandbox` confines every seat's CLI to the repo, the intake files it reads and (for the
+    /// integrator) its work dir (stream C); only a test with a scripted runner passes `.disabled`.
     public init(runner: CommandRunner, graphReader: GraphReader,
-                userHome: URL = FileManager.default.homeDirectoryForCurrentUser, bvPath: String = "bv") {
+                userHome: URL = FileManager.default.homeDirectoryForCurrentUser, bvPath: String = "bv",
+                sandbox: AgentSandbox = .system) {
         self.runner = runner
         self.graphReader = graphReader
         self.userHome = userHome
         self.bvPath = bvPath
+        self.sandbox = sandbox
     }
 
     /// Throws only `CancellationError` (⏹); every other failure — a harness that died, prose
@@ -805,6 +810,14 @@ public struct RoundExecutor: Sendable {
         if profile.headlessSignInPreflight, let signedOut = await signedOutDiagnosis(profile, cwd: cwd, environment: environment) {
             return .failed(signedOut, sessionID: nil)
         }
+        let launch: AgentLaunch
+        do { launch = try sandbox.wrap(command, environment: environment, cwd: cwd, policy: AgentSandboxPolicy(request)) }
+        catch {
+            return .failed(Diagnosis(category: .harnessError, detail: "\(choice.agent.displayName) can't run: \(error)",
+                                     action: "Check that \(command.executable) is installed and /usr/bin/sandbox-exec exists, then retry."),
+                           sessionID: nil)
+        }
+        defer { launch.cleanup() }
 
         // stdout is appended live, chunk by chunk as the child writes it, so the stream on disk
         // is never more than a pipe read behind the child — the runner's reader thread is the
@@ -826,8 +839,8 @@ public struct RoundExecutor: Sendable {
         try Self.write(RunRecord(started: started), to: runFile)
         let result: CommandResult
         do {
-            result = try await runner.run(executable: command.executable, arguments: command.arguments, cwd: cwd,
-                                          environment: environment, processGroup: true,
+            result = try await runner.run(executable: launch.executable, arguments: launch.arguments, cwd: cwd,
+                                          environment: launch.environment, processGroup: true,
                                           onSpawn: { spawned in
                                               pid.set(spawned)
                                               try? Self.write(RunRecord(pid: spawned, started: started), to: runFile)

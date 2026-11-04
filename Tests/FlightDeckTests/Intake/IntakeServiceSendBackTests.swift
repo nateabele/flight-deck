@@ -67,7 +67,7 @@ final class IntakeServiceSendBackTests: XCTestCase {
     private func run(_ id: UUID, _ script: @escaping @Sendable (ScriptedHarnessRunner.Call) -> CommandResult) async -> RunnerStatus {
         let commands = ScriptedHarnessRunner(script)
         return await IntakeRunner(root: intakes, intakeID: id,
-                                  executor: RoundExecutor(runner: commands, graphReader: GraphReader(runner: commands, environment: [:])),
+                                  executor: RoundExecutor(runner: commands, graphReader: GraphReader(runner: commands, environment: [:]), sandbox: .disabled),
                                   environment: ["PATH": "/usr/bin:/bin"], pollInterval: .milliseconds(20)).run()
     }
 

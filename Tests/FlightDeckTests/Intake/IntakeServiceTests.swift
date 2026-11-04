@@ -14,6 +14,14 @@ private final class FakeHeadlessRunner: HeadlessRunner, @unchecked Sendable {
         let out = outputs.count > 1 ? outputs.removeFirst() : (outputs.first ?? Data())
         return (out, "", 0)
     }
+    /// What each confined turn was allowed to touch (stream C).
+    private(set) var policies: [AgentSandboxPolicy] = []
+    func run(_ command: (executable: String, arguments: [String], unsetEnvironment: [String]), cwd: URL,
+             account: AgentAccountRef?, confinement: AgentSandboxPolicy,
+             onStdout: (@Sendable (Data) -> Void)?) async throws -> (stdout: Data, stderr: String, exitCode: Int32) {
+        policies.append(confinement)
+        return try await run(command, cwd: cwd, account: account, onStdout: onStdout)
+    }
 }
 
 private final class DetectionCount: @unchecked Sendable {
@@ -286,6 +294,19 @@ final class IntakeServiceTests: XCTestCase {
         }
         // Persisted, not just published.
         XCTAssertEqual(try IntakeStore(root: root).load(id: id).state, .needsAnswers)
+    }
+
+    /// Stream C: triage runs confined, readable only in the project and its own triage files,
+    /// writing nothing but its scratch.
+    func testTriageRunsConfinedToTheProjectAndItsFiles() async {
+        let headless = FakeHeadlessRunner([Self.codex(Self.questions)])
+        let svc = makeService(headless: headless, br: MutableRunner(Self.brReplies(Self.openGraph)))
+        let id = await capture(svc)
+        let dir = IntakeStore(root: root).directory(for: id).appendingPathComponent("triage")
+        XCTAssertEqual(headless.policies.count, headless.commands.count, "every turn is confined")
+        XCTAssertEqual(headless.policies.first?.readable.map(\.standardizedFileURL.path),
+                       ["/p", dir.standardizedFileURL.path])
+        XCTAssertEqual(headless.policies.first?.writable, [])
     }
 
     /// Triage publishes `triage/activity.json` through the same parser and cadence as a round's
@@ -1007,6 +1028,27 @@ final class IntakeServiceTests: XCTestCase {
 }
 
 final class SystemHeadlessRunnerTests: XCTestCase {
+    /// Stream C: a confined triage turn runs inside the agent sandbox — a stand-in shell reads
+    /// the project but not a file beside it — and carries the fail-closed caller thread agents
+    /// carry, never none (none reads as the unscoped human on the control socket).
+    func testAConfinedTurnRunsSandboxedAndCarriesTheFailClosedCaller() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("fd-triage-confine-\(UUID().uuidString)")
+        let project = base.appendingPathComponent("project"), outside = base.appendingPathComponent("outside")
+        for d in [project, outside] { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+        defer { try? FileManager.default.removeItem(at: base) }
+        try Data("PROJECT-OK".utf8).write(to: project.appendingPathComponent("f"))
+        try Data("SECRET".utf8).write(to: outside.appendingPathComponent("sentinel"))
+        let out = try await SystemHeadlessRunner().run(
+            (executable: "sh", arguments: ["-c", "cat f; cat ../outside/sentinel; printf \" caller=$FLIGHT_DECK_CALLER\""],
+             unsetEnvironment: []),
+            cwd: project, account: nil, confinement: AgentSandboxPolicy(readable: [project]), onStdout: nil)
+        let text = String(decoding: out.stdout, as: UTF8.self)
+        XCTAssertTrue(text.contains("PROJECT-OK"), text + out.stderr)
+        XCTAssertFalse(text.contains("SECRET"), text)
+        XCTAssertTrue(out.stderr.contains("Operation not permitted"), out.stderr)
+        XCTAssertTrue(text.contains("caller=\(ThreadTurnExecutor.agentCaller)"), text)
+    }
+
     /// A child killed by a signal nobody on our side sent is a failed turn, not a
     /// cancellation — the caller must get a code and text that name the signal.
     func testSignalDeathIsAFailureNotACancellation() async throws {

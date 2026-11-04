@@ -1,0 +1,518 @@
+import Darwin
+import Foundation
+
+/// What a headless planning agent may touch (planning v2 wave 2, stream C). `readable` folders
+/// are open to every process the agent starts; `writable` folders too, for reading and writing.
+/// `network` stays on for every agent, which must reach its API; `false` exists for the
+/// stand-in tests' control run.
+public struct AgentSandboxPolicy: Sendable, Equatable {
+    public var readable: [URL]
+    public var writable: [URL]
+    public var network: Bool
+
+    public init(readable: [URL], writable: [URL] = [], network: Bool = true) {
+        self.readable = readable; self.writable = writable; self.network = network
+    }
+
+    /// A headless request's policy: its working directory and `readableDirs` readable; the
+    /// integrator's work dir and the caller's `writable` folders writable.
+    public init(_ request: HeadlessRequest) {
+        var writable = request.writable
+        if case .writeInWork(let dir) = request.access { writable.append(dir) }
+        self.init(readable: [request.cwd] + request.readableDirs, writable: writable)
+    }
+}
+
+public enum AgentSandboxError: Error, Equatable, Sendable, CustomStringConvertible {
+    /// `sandbox-exec` is not at its path. The same rule as a provider generator (K-R3): the
+    /// agent is refused, never run unconfined.
+    case sandboxUnavailable(String)
+    /// The CLI is not on the PATH the agent would run with.
+    case executableNotFound(String)
+    /// The private scratch folder could not be made.
+    case scratchFailed(String)
+
+    public var description: String {
+        switch self {
+        case .sandboxUnavailable(let path): "\(path) is missing, and a planning agent never runs unconfined"
+        case .executableNotFound(let name): "\(name) is not on the PATH"
+        case .scratchFailed(let why): "could not make the agent's scratch folder: \(why)"
+        }
+    }
+}
+
+/// Every path a profile names, by role. Each is a `-D` define (`AgentSandbox.parameters`), never
+/// text in the profile.
+public struct AgentSandboxPlan: Sendable, Equatable {
+    public var homeDir: String
+    public var userVarDir: String
+    public var scratch: String
+    /// Open to every process in the sandbox: the repo, the workspace, the CLI's install, git's
+    /// config and the tools agents shell out to.
+    public var readFolders: [String]
+    public var readFiles: [String]
+    public var writeFolders: [String]
+    /// The folders above every granted path: `realpath` and `mkdir -p` stat each one. Metadata
+    /// only, so their listings stay closed.
+    public var ancestors: [String]
+    /// The CLI's own executable (and, for claude, `/usr/bin/security`, which it runs to read its
+    /// login): only these may use the `agent…` paths below.
+    public var agentBinaries: [String]
+    public var agentReadFolders: [String]
+    public var agentReadFiles: [String]
+    public var agentWriteFolders: [String]
+    /// Never writable, by anyone: files a later, unsandboxed run of the same CLI would execute
+    /// (config that starts MCP servers, hooks, skills, its own install).
+    public var protectedFolders: [String]
+    public var protectedFiles: [String]
+    public var network: Bool
+
+    public init(homeDir: String = "/home", userVarDir: String = "/var/folders/x", scratch: String = "/scratch",
+                readFolders: [String] = [], readFiles: [String] = [], writeFolders: [String] = [], ancestors: [String] = [],
+                agentBinaries: [String] = [], agentReadFolders: [String] = [], agentReadFiles: [String] = [],
+                agentWriteFolders: [String] = [], protectedFolders: [String] = [], protectedFiles: [String] = [],
+                network: Bool = true) {
+        self.homeDir = homeDir; self.userVarDir = userVarDir; self.scratch = scratch
+        self.readFolders = readFolders; self.readFiles = readFiles; self.writeFolders = writeFolders
+        self.ancestors = ancestors; self.agentBinaries = agentBinaries; self.agentReadFolders = agentReadFolders
+        self.agentReadFiles = agentReadFiles; self.agentWriteFolders = agentWriteFolders
+        self.protectedFolders = protectedFolders; self.protectedFiles = protectedFiles; self.network = network
+    }
+}
+
+/// A command ready to spawn inside the sandbox. `cleanup` removes the scratch folder; call it
+/// once the process has exited.
+public struct AgentLaunch: Sendable {
+    public let executable: String
+    public let arguments: [String]
+    public let environment: [String: String]
+    /// The private temp folder (`TMPDIR` and friends); nil for a disabled sandbox.
+    public let scratch: URL?
+
+    public func cleanup() {
+        guard let scratch else { return }
+        AgentSandbox.remove(scratch)
+    }
+}
+
+/// Runs every headless planning agent — round seats, thread turns and triage — inside a
+/// `sandbox-exec` profile (planning v2 wave 2, stream C). The threat: a turn that reads hostile
+/// repo content, run by an agent with network access, could otherwise read any file the user can
+/// and send it anywhere. The profile:
+/// - **reads:** denied in the home folder and shared scratch (`/private/tmp`, the per-user
+///   `/var/folders` area, `/private/var/tmp`, `/Users/Shared`), then allowed back in the repo,
+///   the workspace, the writable folders, the CLI's install, git's config and the reading tools
+///   agents run; the CLI's own config, credentials and sessions are readable by the CLI binary
+///   ALONE (`process-path`), so a shell it starts cannot `cat` its login;
+/// - **writes:** only the private scratch folder, the caller's writable folders, the pty and
+///   null devices, and the CLI's own session/state folders (again for the CLI binary alone),
+///   never the files that would run code in a later unsandboxed run (`protected…`);
+/// - **network:** allowed;
+/// - **refused besides:** `lsopen` and `appleevent-send` (both start work outside the sandbox),
+///   the pasteboard, and signals to processes outside it.
+/// Measured on this Mac on 2026-11-03 — see `AgentRuntime` for each adapter's paths.
+public struct AgentSandbox: Sendable {
+    enum Mode: Sendable { case confined, disabled }
+
+    public static let defaultExecPath = "/usr/bin/sandbox-exec"
+    /// What every production launch uses.
+    public static let system = AgentSandbox()
+    /// Tests only: passes the command through unchanged, for a scripted `CommandRunner` that
+    /// matches on the CLI's own argv. No production caller may use it.
+    public static let disabled = AgentSandbox(mode: .disabled)
+
+    let mode: Mode
+    public let sandboxExecPath: String
+    /// The account's home from the user database (`getpwuid`), never `$HOME`: grok's
+    /// environment points `HOME` at the grok home, which would leave the real one readable.
+    public let userHome: URL
+    /// Where each run's scratch folder is made (`$TMPDIR` by default).
+    public let tempRoot: URL
+
+    public init(sandboxExecPath: String = AgentSandbox.defaultExecPath, userHome: URL = AgentSandbox.accountHome,
+                tempRoot: URL = FileManager.default.temporaryDirectory) {
+        self.init(mode: .confined, sandboxExecPath: sandboxExecPath, userHome: userHome, tempRoot: tempRoot)
+    }
+
+    init(mode: Mode, sandboxExecPath: String = AgentSandbox.defaultExecPath, userHome: URL = AgentSandbox.accountHome,
+         tempRoot: URL = FileManager.default.temporaryDirectory) {
+        self.mode = mode; self.sandboxExecPath = sandboxExecPath; self.userHome = userHome; self.tempRoot = tempRoot
+    }
+
+    public static var accountHome: URL {
+        if let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir {
+            return URL(fileURLWithPath: String(cString: dir), isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+    }
+
+    /// `command` as `HeadlessCommand.build` made it, `environment` as `HeadlessCommand.environment`
+    /// made it (so `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the rest name the account's home).
+    public func wrap(_ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
+                     environment: [String: String], cwd: URL,
+                     policy: AgentSandboxPolicy) throws(AgentSandboxError) -> AgentLaunch {
+        guard mode == .confined else {
+            return AgentLaunch(executable: command.executable, arguments: command.arguments, environment: environment,
+                               scratch: nil)
+        }
+        guard FileManager.default.isExecutableFile(atPath: sandboxExecPath) else {
+            throw .sandboxUnavailable(sandboxExecPath)
+        }
+        guard let invoked = Self.which(command.executable, path: environment["PATH"] ?? "") else {
+            throw .executableNotFound(command.executable)
+        }
+        let agent = AgentID.allCases.first { AgentProfiles.profile(for: $0).binaryName == command.executable }
+        let scratch = try makeScratch()
+        let home = Self.real(userHome.path)
+        let runtime = AgentRuntime.paths(agent: agent, invoked: invoked, environment: environment, home: home,
+                                         pathDirectories: Self.pathDirectories(environment["PATH"] ?? ""))
+        for folder in runtime.prepare { try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true) }
+
+        var readFolders = policy.readable.map { Self.real($0.path) } + runtime.readFolders
+        readFolders += readFolders.compactMap(Self.commonGitFolder)
+        let writeFolders = policy.writable.map { Self.real($0.path) }
+        let readFiles = runtime.readFiles + Self.gitConfigFiles(home: home)
+        let granted = [scratch.path] + readFolders + readFiles + writeFolders + runtime.agentReadFolders
+            + runtime.agentReadFiles + runtime.agentWriteFolders
+        let plan = AgentSandboxPlan(homeDir: home, userVarDir: Self.userVarFolder(), scratch: scratch.path,
+                                    readFolders: Self.unique(readFolders + [home + "/.config/git"]), readFiles: Self.unique(readFiles),
+                                    writeFolders: Self.unique(writeFolders), ancestors: Self.ancestors(of: granted),
+                                    agentBinaries: runtime.binaries, agentReadFolders: runtime.agentReadFolders,
+                                    agentReadFiles: runtime.agentReadFiles, agentWriteFolders: runtime.agentWriteFolders,
+                                    protectedFolders: runtime.protectedFolders, protectedFiles: runtime.protectedFiles,
+                                    network: policy.network)
+
+        var env = environment
+        // Every temp variable a CLI or its tools honour: claude puts its own under
+        // `CLAUDE_CODE_TMPDIR` (else a hard-coded `/tmp/claude-<uid>`, which the profile denies),
+        // and xcrun's shims (`/usr/bin/git`) cache their lookups in `xcrun_db`, defaulting to the
+        // per-user temp folder rather than `$TMPDIR` — measured: every `git` call printed "couldn't
+        // create cache file" and took 1.1 s, against 0.01 s warm in the scratch.
+        for key in ["TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR"] { env[key] = scratch.path }
+        env["xcrun_db"] = scratch.appendingPathComponent("xcrun_db").path
+        let arguments = Self.parameters(plan).flatMap { ["-D", $0] } + ["-p", Self.profile(plan), invoked]
+            + Self.yieldingNestedSandboxes(agent, command.arguments)
+        return AgentLaunch(executable: sandboxExecPath, arguments: arguments, environment: env, scratch: scratch)
+    }
+
+    // MARK: - The profile
+
+    /// The SBPL text for `plan`. Paths are `-D` parameters, never spliced in. In SBPL the later
+    /// matching rule wins, so every deny is followed by the allows that narrow it, and the
+    /// protecting denies come last. `/dev/dtracehelper` is writable because every Bun and Node
+    /// CLI opens it at start; `/dev/ptmx` and the `ttys` devices because agy runs its shell
+    /// commands in a pty (measured: "failed to create PTY: operation not permitted").
+    public static func profile(_ plan: AgentSandboxPlan) -> String {
+        func params(_ name: String, _ count: Int, _ kind: String) -> String {
+            (0..<count).map { " (\(kind) (param \"\(name)_\($0)\"))" }.joined()
+        }
+        let binaries = "(require-any" + params("AGENT_BIN", plan.agentBinaries.count, "process-path") + ")"
+        var lines = ["(version 1)", "(allow default)"]
+        if !plan.network { lines.append("(deny network*)") }
+        lines += [
+            "(deny file-write*)",
+            "(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/ptmx\")"
+                + " (literal \"/dev/dtracehelper\") (regex #\"^/dev/ttys[0-9]+$\") (subpath (param \"SCRATCH\"))"
+                + params("WRITE", plan.writeFolders.count, "subpath") + ")",
+            "(deny file-read* (subpath (param \"HOME_DIR\")))",
+            "(deny file-read* (subpath (param \"USER_VAR_DIR\")) (subpath \"/private/tmp\") (subpath \"/private/var/tmp\")"
+                + " (subpath \"/Users/Shared\"))",
+            "(allow file-read* (subpath (param \"SCRATCH\"))" + params("READ", plan.readFolders.count, "subpath")
+                + params("FILE", plan.readFiles.count, "literal") + params("WRITE", plan.writeFolders.count, "subpath") + ")",
+        ]
+        if !plan.ancestors.isEmpty {
+            lines.append("(allow file-read-metadata" + params("ANCESTOR", plan.ancestors.count, "literal") + ")")
+        }
+        if !plan.agentBinaries.isEmpty {
+            let reads = params("AGENT_READ", plan.agentReadFolders.count, "subpath")
+                + params("AGENT_FILE", plan.agentReadFiles.count, "literal")
+                + params("AGENT_WRITE", plan.agentWriteFolders.count, "subpath")
+            if !reads.isEmpty { lines.append("(allow file-read* (require-all (require-any\(reads)) \(binaries)))") }
+            if !plan.agentWriteFolders.isEmpty {
+                lines.append("(allow file-write* (require-all (require-any"
+                             + params("AGENT_WRITE", plan.agentWriteFolders.count, "subpath") + ") \(binaries)))")
+            }
+        }
+        if !plan.protectedFolders.isEmpty || !plan.protectedFiles.isEmpty {
+            lines.append("(deny file-write*" + params("PROTECTED", plan.protectedFolders.count, "subpath")
+                         + params("PROTECTED_FILE", plan.protectedFiles.count, "literal") + ")")
+        }
+        lines += ["(deny lsopen)", "(deny appleevent-send)",
+                  "(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))",
+                  "(deny signal)", "(allow signal (target same-sandbox))"]
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// The `KEY=value` defines `profile(plan)` reads, in the order `sandbox-exec -D` takes them.
+    public static func parameters(_ plan: AgentSandboxPlan) -> [String] {
+        func numbered(_ name: String, _ values: [String]) -> [String] {
+            values.enumerated().map { "\(name)_\($0.offset)=\($0.element)" }
+        }
+        return ["HOME_DIR=\(plan.homeDir)", "USER_VAR_DIR=\(plan.userVarDir)", "SCRATCH=\(plan.scratch)"]
+            + numbered("READ", plan.readFolders) + numbered("FILE", plan.readFiles) + numbered("WRITE", plan.writeFolders)
+            + numbered("ANCESTOR", plan.ancestors) + numbered("AGENT_BIN", plan.agentBinaries)
+            + numbered("AGENT_READ", plan.agentReadFolders) + numbered("AGENT_FILE", plan.agentReadFiles)
+            + numbered("AGENT_WRITE", plan.agentWriteFolders) + numbered("PROTECTED", plan.protectedFolders)
+            + numbered("PROTECTED_FILE", plan.protectedFiles)
+    }
+
+    /// A seatbelt cannot be applied inside another (`forbidden-sandbox-reinit`, measured: every
+    /// shell command a `-s read-only` codex ran inside this profile failed with
+    /// `sandbox_apply: Operation not permitted`). So the CLI's own sandbox gives way to this one,
+    /// which already denies every write outside the writable folders: codex's sandbox mode
+    /// becomes `danger-full-access` (its read-only and work-dir-only write limits are this
+    /// profile's), and agy's write mode loses `--sandbox`.
+    static func yieldingNestedSandboxes(_ agent: AgentID?, _ arguments: [String]) -> [String] {
+        switch agent {
+        case .codex:
+            return arguments.enumerated().map { i, arg in
+                if i > 0, arguments[i - 1] == "-s", arg == "read-only" || arg == "workspace-write" { return "danger-full-access" }
+                if arg == "sandbox_mode=\"read-only\"" { return "sandbox_mode=\"danger-full-access\"" }
+                return arg
+            }
+        case .gemini:
+            return arguments.filter { $0 != "--sandbox" }
+        default:
+            return arguments
+        }
+    }
+
+    // MARK: - Paths
+
+    static func which(_ name: String, path: String) -> String? {
+        if name.contains("/") { return FileManager.default.isExecutableFile(atPath: name) ? name : nil }
+        for dir in path.split(separator: ":") where !dir.isEmpty {
+            let candidate = (String(dir) as NSString).appendingPathComponent(name)
+            if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
+        }
+        return nil
+    }
+
+    static func pathDirectories(_ path: String) -> Set<String> {
+        Set(path.split(separator: ":").filter { !$0.isEmpty }.map { real(String($0)) })
+    }
+
+    /// `realpath(3)`, not `resolvingSymlinksInPath`, which strips `/private` back off; the
+    /// sandbox matches resolved paths. A path that does not exist yet stays as given.
+    static func real(_ path: String) -> String {
+        guard let resolved = realpath(path, nil) else { return (path as NSString).standardizingPath }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    /// Every link met on the way from `path` to its target, in order, each as a path whose
+    /// parent is already resolved — `execvp` reads each one, so each must be readable. codex
+    /// installs as two (`~/.local/bin/codex` → `…/standalone/current/bin/codex`, `current` →
+    /// `releases/<v>`); with only the first allowed, `execvp` was refused (measured).
+    static func links(on path: String) -> [String] {
+        var found: [String] = []
+        var pending = lexical(path)
+        for _ in 0..<32 {
+            var current = ""
+            var hop: (link: String, rest: [String])?
+            let parts = pending.split(separator: "/").map(String.init)
+            for (i, part) in parts.enumerated() {
+                current += "/" + part
+                var info = stat()
+                guard lstat(current, &info) == 0 else { return found }
+                if (info.st_mode & S_IFMT) == S_IFLNK { hop = (current, Array(parts[(i + 1)...])); break }
+            }
+            guard let hop, let target = try? FileManager.default.destinationOfSymbolicLink(atPath: hop.link) else { return found }
+            // The link's own parent, resolved, so the path matches what the sandbox checks.
+            let parent = real((hop.link as NSString).deletingLastPathComponent)
+            found.append((parent as NSString).appendingPathComponent((hop.link as NSString).lastPathComponent))
+            let base = target.hasPrefix("/") ? target : (parent as NSString).appendingPathComponent(target)
+            pending = lexical(([base] + hop.rest).joined(separator: "/"))
+        }
+        return found
+    }
+
+    /// `.` and `..` folded away, nothing else: `standardizingPath` also strips `/private`,
+    /// which turns `/private/tmp` back into the `/tmp` link and loops.
+    static func lexical(_ path: String) -> String {
+        var parts: [Substring] = []
+        for part in path.split(separator: "/") where part != "." {
+            if part == ".." { _ = parts.popLast() } else { parts.append(part) }
+        }
+        return "/" + parts.joined(separator: "/")
+    }
+
+    /// git reads its global config and attributes at every start, and stops with "unable to
+    /// access '~/.gitconfig': Operation not permitted" when it can't (measured).
+    static func gitConfigFiles(home: String) -> [String] {
+        [home + "/.gitconfig", home + "/.gitattributes"]
+    }
+
+    /// A linked worktree's `.git` is a file naming its folder inside the main checkout's
+    /// `.git`; the objects live in that checkout's common folder, which must be readable for
+    /// `git log` in the worktree to work.
+    static func commonGitFolder(_ folder: String) -> String? {
+        let dotGit = (folder as NSString).appendingPathComponent(".git")
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: dotGit, isDirectory: &isDirectory), !isDirectory.boolValue,
+              let text = try? String(contentsOfFile: dotGit, encoding: .utf8),
+              let line = text.split(separator: "\n").first(where: { $0.hasPrefix("gitdir:") }) else { return nil }
+        var gitDir = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
+        if !gitDir.hasPrefix("/") { gitDir = (folder as NSString).appendingPathComponent(gitDir) }
+        let commondir = (gitDir as NSString).appendingPathComponent("commondir")
+        guard let relative = try? String(contentsOfFile: commondir, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines), !relative.isEmpty else { return real(gitDir) }
+        return real(relative.hasPrefix("/") ? relative : (gitDir as NSString).appendingPathComponent(relative))
+    }
+
+    /// The per-user `/private/var/folders/<xx>/<yy>`: other runs' temp files (`T/`) and the
+    /// user's caches (`C/`). From `confstr`, not `$TMPDIR`, which the caller's environment
+    /// could have moved.
+    static func userVarFolder() -> String {
+        var temp = FileManager.default.temporaryDirectory.path
+        let size = confstr(_CS_DARWIN_USER_TEMP_DIR, nil, 0)
+        if size > 0 {
+            var buffer = [CChar](repeating: 0, count: size)
+            if confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, size) > 0 { temp = String(cString: buffer) }
+        }
+        return (real(temp) as NSString).deletingLastPathComponent
+    }
+
+    /// Every proper ancestor of `paths`, "/" included, once, in a stable order.
+    static func ancestors(of paths: [String]) -> [String] {
+        var seen = Set<String>(), result: [String] = []
+        for path in paths {
+            var current = (path as NSString).deletingLastPathComponent
+            while true {
+                if seen.insert(current).inserted { result.append(current) }
+                if current == "/" || current.isEmpty { break }
+                current = (current as NSString).deletingLastPathComponent
+            }
+        }
+        return result
+    }
+
+    static func unique(_ paths: [String]) -> [String] {
+        var seen = Set<String>()
+        return paths.filter { seen.insert($0).inserted }
+    }
+
+    /// `mkdtemp`: an unpredictable name made 0700 in one step, inside the resolved temp root.
+    private func makeScratch() throws(AgentSandboxError) -> URL {
+        do { try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true) } catch {
+            throw .scratchFailed(error.localizedDescription)
+        }
+        var template = Array((Self.real(tempRoot.path) as NSString).appendingPathComponent("fd-agent-XXXXXXXX").utf8CString)
+        guard let made = template.withUnsafeMutableBufferPointer({ mkdtemp($0.baseAddress!) }) else {
+            throw .scratchFailed("mkdtemp failed: errno \(errno)")
+        }
+        return URL(fileURLWithPath: String(cString: made), isDirectory: true)
+    }
+
+    /// An agent may leave a read-only folder behind, which `removeItem` cannot empty, so every
+    /// folder is made writable first. The enumerator does not follow links.
+    static func remove(_ folder: URL) {
+        let fm = FileManager.default
+        if let walker = fm.enumerator(at: folder, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) {
+            for case let url as URL in walker {
+                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if values?.isDirectory == true, values?.isSymbolicLink != true { chmod(url.path, 0o700) }
+            }
+        }
+        try? fm.removeItem(at: folder)
+    }
+}
+
+/// Where each adapter's CLI keeps what it needs, measured on this Mac on 2026-11-03 with
+/// `sandbox-exec` probes and the kernel's sandbox log (`log stream --predicate
+/// 'sender=="Sandbox"'`) on claude 2.1.318, codex-cli 0.166.0, agy (gemini-3.8-flash-high),
+/// grok 1.0.30 and opencode 1.18.34. `ARCHITECTURE.md` ("Agent confinement") has the table.
+struct AgentRuntime: Equatable {
+    var readFolders: [String] = []
+    var readFiles: [String] = []
+    var binaries: [String] = []
+    var agentReadFolders: [String] = []
+    var agentReadFiles: [String] = []
+    var agentWriteFolders: [String] = []
+    var protectedFolders: [String] = []
+    var protectedFiles: [String] = []
+    /// Folders made before launch: the sandbox would refuse to create them.
+    var prepare: [String] = []
+
+    /// The reading tools agents shell out to (`HeadlessCommand.threadReadCommands`' programs)
+    /// plus `br`/`bv`, which triage and the graph read with: when one lives under the home
+    /// folder (`~/.local/bin/br`, a cargo `rg`) its file is readable, never its whole folder.
+    static let toolNames = ["rg", "git", "br", "bv"]
+
+    static func paths(agent: AgentID?, invoked: String, environment: [String: String], home: String,
+                      pathDirectories: Set<String>) -> AgentRuntime {
+        var r = AgentRuntime()
+        // The CLI as invoked (a link, `~/.local/bin/claude`) and as resolved, and the folder it
+        // resolves into when that is its own install (claude's `versions/`, codex's release
+        // `bin/`), never a shared PATH folder like `~/.local/bin`, which holds every other tool.
+        let resolved = AgentSandbox.real(invoked)
+        r.readFiles = AgentSandbox.unique([invoked] + AgentSandbox.links(on: invoked) + [resolved])
+        let installFolder = (resolved as NSString).deletingLastPathComponent
+        if installFolder.hasPrefix(home + "/"), !pathDirectories.contains(installFolder) { r.readFolders.append(installFolder) }
+        for tool in toolNames {
+            guard let found = AgentSandbox.which(tool, path: environment["PATH"] ?? ""), found.hasPrefix(home + "/")
+                    || AgentSandbox.real(found).hasPrefix(home + "/") else { continue }
+            r.readFiles += [found] + AgentSandbox.links(on: found) + [AgentSandbox.real(found)]
+        }
+        r.readFiles = AgentSandbox.unique(r.readFiles)
+        guard let agent else { return r }
+        r.binaries = [resolved]
+        func under(_ variable: String, else fallback: String) -> String {
+            AgentSandbox.real(environment[variable].flatMap { $0.isEmpty ? nil : $0 } ?? fallback)
+        }
+        switch agent {
+        case .claude:
+            // Login is in the keychain, fetched by running `/usr/bin/security` (measured: with
+            // the keychain unreadable, "Not logged in"). Claude's own Bash only runs the
+            // read-command allow-list, which has no `security`. Its transcripts must be writable
+            // or `--resume` has nothing to resume; nothing else it writes is needed (measured:
+            // with `.claude.json`, plugins and caches unwritable it still answered and resumed).
+            let config = under(ClaudeProfile.homeEnvironmentKey, else: home + "/.claude")
+            r.binaries.append("/usr/bin/security")
+            r.agentReadFolders = [config]
+            r.agentReadFiles = [home + "/Library/Keychains/login.keychain-db"]
+            if environment[ClaudeProfile.homeEnvironmentKey]?.isEmpty ?? true { r.agentReadFiles.append(home + "/.claude.json") }
+            r.agentWriteFolders = [config + "/projects"]
+            r.prepare = r.agentWriteFolders
+        case .codex:
+            // codex writes its sqlite state, logs and sessions all over `CODEX_HOME` (measured:
+            // "failed to initialize in-process app-server client" with only `sessions/`
+            // writable). What it must never write is what a later run would execute.
+            let codexHome = under(CodexProfile.homeEnvironmentKey, else: home + "/.codex")
+            r.agentReadFolders = [codexHome]
+            r.agentWriteFolders = [codexHome]
+            r.protectedFiles = ["config.toml", "hooks.json", "AGENTS.md"].map { codexHome + "/" + $0 }
+            r.protectedFolders = ["rules", "skills", "plugins", "packages"].map { codexHome + "/" + $0 }
+        case .gemini:
+            // agy has no home variable (`GeminiProfile.environment`). Its login is a file
+            // (`antigravity-cli/antigravity-oauth-token`), and it answered with the keychain
+            // unreadable (measured), so it gets none. It rewrites `antigravity-cli/bin/agentapi`
+            // on every run, so that folder stays writable; its rules, skills and settings do not.
+            let gemini = home + "/.gemini"
+            r.agentReadFolders = [gemini]
+            r.agentWriteFolders = [gemini]
+            r.protectedFiles = ["settings.json", "GEMINI.md", "antigravity-cli/settings.json"].map { gemini + "/" + $0 }
+            r.protectedFolders = ["commands", "policies", "config", "antigravity-cli/builtin"].map { gemini + "/" + $0 }
+        case .grok:
+            // `GrokProfile.environment` always sets `GROK_HOME` (and points `HOME` at it).
+            let grokHome = under(GrokProfile.homeEnvironmentKey, else: home + "/.grok")
+            r.agentReadFolders = [grokHome]
+            r.agentWriteFolders = [grokHome]
+            r.protectedFiles = [grokHome + "/config.toml"]
+            r.protectedFolders = ["skills", "installed-plugins", "bin", "downloads", "bundled", "vendor", "memory",
+                                  "memory-v2"].map { grokHome + "/" + $0 }
+        case .opencode:
+            // Data (sessions, `auth.json`) under `XDG_DATA_HOME` (the account); config read-only;
+            // state and cache its own. Its grep tool runs the ripgrep it keeps in its cache, as a
+            // child process, so that one folder is readable by anyone.
+            let data = under(OpenCodeProfile.homeEnvironmentKey, else: home + "/.local/share") + "/opencode"
+            let config = under("XDG_CONFIG_HOME", else: home + "/.config") + "/opencode"
+            let state = under("XDG_STATE_HOME", else: home + "/.local/state") + "/opencode"
+            let cache = under("XDG_CACHE_HOME", else: home + "/.cache") + "/opencode"
+            r.agentReadFolders = [config]
+            r.agentWriteFolders = [data, state, cache]
+            r.readFolders.append(cache + "/bin")
+        }
+        return r
+    }
+}

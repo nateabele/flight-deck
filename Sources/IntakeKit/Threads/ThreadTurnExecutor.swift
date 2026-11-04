@@ -20,14 +20,16 @@ public struct ThreadTurnRequest: Equatable, Sendable {
     /// The account the run bills; nil is the CLI's built-in home.
     public var account: AgentAccountRef?
     public var accountID: UUID?
+    /// Folders the turn's agent may write besides its scratch (a draft visual's folder).
+    public var writable: [URL]
 
     public init(thread: ThreadID, agent: AgentID, model: String, effort: String, project: URL, readable: [URL],
                 prompt: String, resumeSessionID: String?, runDirectory: URL, activityURL: URL,
-                account: AgentAccountRef? = nil, accountID: UUID? = nil) {
+                account: AgentAccountRef? = nil, accountID: UUID? = nil, writable: [URL] = []) {
         self.thread = thread; self.agent = agent; self.model = model; self.effort = effort
         self.project = project; self.readable = readable; self.prompt = prompt
         self.resumeSessionID = resumeSessionID; self.runDirectory = runDirectory; self.activityURL = activityURL
-        self.account = account; self.accountID = accountID
+        self.account = account; self.accountID = accountID; self.writable = writable
     }
 }
 
@@ -58,22 +60,25 @@ public struct ThreadTurnExecutor: ThreadTurnExecuting {
     /// invalid and the agent fails closed. The runner's own token never reaches an agent: the
     /// runner keeps it for its own calls.
     public static let agentCaller = "thread-agent:none"
-    static let callerVariable = "FLIGHT_DECK_CALLER"
+    public static let callerVariable = "FLIGHT_DECK_CALLER"
 
     private let runner: CommandRunner
     private let environment: [String: String]
     private let userHome: URL
     private let now: @Sendable () -> Date
+    private let sandbox: AgentSandbox
 
     /// `environment` is the runner's resolved base environment (PATH repaired by whoever spawned
-    /// it), as a round seat gets.
+    /// it), as a round seat gets. `sandbox` confines the CLI to the repo and the workspace
+    /// (stream C); only a test with a scripted runner passes `.disabled`.
     public init(runner: CommandRunner, environment: [String: String],
                 userHome: URL = FileManager.default.homeDirectoryForCurrentUser,
-                now: @escaping @Sendable () -> Date = Date.init) {
+                now: @escaping @Sendable () -> Date = Date.init, sandbox: AgentSandbox = .system) {
         self.runner = runner
         self.environment = environment
         self.userHome = userHome
         self.now = now
+        self.sandbox = sandbox
     }
 
     public func run(_ r: ThreadTurnRequest) async throws -> ThreadTurnOutcome {
@@ -89,7 +94,7 @@ public struct ThreadTurnExecutor: ThreadTurnExecuting {
         let request = HeadlessRequest(agent: r.agent, model: r.model, effort: r.effort, cwd: r.project,
                                       readableDirs: r.readable, prompt: r.prompt, schemaFile: schemaFile,
                                       schemaJSON: ThreadActions.schemaJSON, resumeSessionID: r.resumeSessionID,
-                                      access: .threadRead, account: r.account)
+                                      access: .threadRead, account: r.account, writable: r.writable)
         let command: (executable: String, arguments: [String], unsetEnvironment: [String])
         do { command = try HeadlessCommand.build(request, home: userHome) }
         catch {
@@ -100,6 +105,14 @@ public struct ThreadTurnExecutor: ThreadTurnExecuting {
         base[Self.callerVariable] = Self.agentCaller
         let env = HeadlessCommand.environment(for: command, base: base, home: userHome, account: r.account,
                                               readable: r.readable)
+        let launch: AgentLaunch
+        do { launch = try sandbox.wrap(command, environment: env, cwd: r.project, policy: AgentSandboxPolicy(request)) }
+        catch {
+            return .failed(Diagnosis(category: .harnessError, detail: "\(r.agent.displayName) can't run a thread turn: \(error)",
+                                     action: "Check that \(command.executable) is installed and /usr/bin/sandbox-exec exists."),
+                           sessionID: nil)
+        }
+        defer { launch.cleanup() }
 
         let stdoutFile = r.runDirectory.appendingPathComponent("stdout")
         guard fm.createFile(atPath: stdoutFile.path, contents: nil) else {
@@ -115,8 +128,8 @@ public struct ThreadTurnExecutor: ThreadTurnExecuting {
         do {
             // Its own process group, so cancelling the turn (the runner shutting down) reaches
             // every child the CLI forked, as a round seat's does.
-            result = try await runner.run(executable: command.executable, arguments: command.arguments, cwd: r.project,
-                                          environment: env, processGroup: true, onSpawn: nil,
+            result = try await runner.run(executable: launch.executable, arguments: launch.arguments, cwd: r.project,
+                                          environment: launch.environment, processGroup: true, onSpawn: nil,
                                           onStdout: { chunk in
                                               try? stream.write(contentsOf: chunk)
                                               activity.feed(chunk)

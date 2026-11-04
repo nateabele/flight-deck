@@ -165,27 +165,38 @@ final class HeadlessThreadReadTests: XCTestCase {
 
     // MARK: grok
 
-    /// Grok and OpenCode thread agents read files only (R1, fix round 2): grok's shell can't be
-    /// confined to reading commands, and OpenCode's bash checks path arguments for only a few
-    /// commands, so `head ~/.ssh/…` would read past the workspace. The thread header says so.
-    func testGrokAndOpenCodeReadFilesOnly() throws {
+    /// Wave 2 stream C: every thread agent runs inside the agent sandbox, which denies every
+    /// write outside its scratch and every read outside the repo and the workspace, so grok's
+    /// and OpenCode's thread agents get their shells back (R1's "reads files only" is gone).
+    /// Grok's shell is `run_terminal_cmd` (`Bash` in its rule vocabulary), allowed; its edit
+    /// tools stay denied, and the round seats keep exactly their argv.
+    func testGrokAndOpenCodeThreadsGetAShell() throws {
         let args = try argv(req(.grok, .threadRead))
-        XCTAssertEqual(value(after: "--tools", in: args), HeadlessCommand.grokReadOnlyTools)
-        XCTAssertTrue(zip(args, args.dropFirst()).contains { $0 == "--deny" && $1 == "Bash" })
-        XCTAssertTrue(HeadlessCommand.threadReadsFilesOnly(.grok))
-        XCTAssertTrue(HeadlessCommand.threadReadsFilesOnly(.opencode))
-        for agent in [AgentID.claude, .codex, .gemini] {
+        XCTAssertEqual(value(after: "--tools", in: args), HeadlessCommand.grokThreadTools)
+        XCTAssertTrue(zip(args, args.dropFirst()).contains { $0 == "--allow" && $1 == "Bash" })
+        XCTAssertFalse(zip(args, args.dropFirst()).contains { $0 == "--deny" && $1 == "Bash" })
+        for rule in ["Edit", "Write", "WebFetch", "WebSearch", "MCPTool"] {
+            XCTAssertTrue(zip(args, args.dropFirst()).contains { $0 == "--deny" && $1 == rule }, rule)
+        }
+        // `dontAsk` cancels a compound command (`a; echo $?`) as needing approval, ending the
+        // turn; `auto` runs it and still honours every deny rule (probed, grok 1.0.30).
+        XCTAssertEqual(value(after: "--permission-mode", in: args), "auto")
+        XCTAssertEqual(args.filter { $0 == "--permission-mode" }.count, 1)
+        let seat = try argv(req(.grok, .readOnly))
+        XCTAssertEqual(value(after: "--permission-mode", in: seat), "dontAsk")
+        XCTAssertEqual(value(after: "--tools", in: seat), HeadlessCommand.grokReadOnlyTools)
+        XCTAssertTrue(zip(seat, seat.dropFirst()).contains { $0 == "--deny" && $1 == "Bash" }, "a round seat is unchanged")
+        for agent in AgentID.allCases {
             XCTAssertFalse(HeadlessCommand.threadReadsFilesOnly(agent), "\(agent) runs read commands")
         }
     }
 
-
     // MARK: opencode
 
-    /// OpenCode's thread agent, pinned byte for byte: the read-only file tools, bash denied
-    /// outright (no allow pattern, so OpenCode removes the tool), and reads outside the repo
-    /// only in the workspace.
-    func testOpenCodeThreadAgentHasNoBash() throws {
+    /// OpenCode's thread agent, pinned byte for byte: the read-only file tools, bash allowed
+    /// (the sandbox, not a pattern, refuses its writes), and the file tools reading outside the
+    /// repo only in the workspace.
+    func testOpenCodeThreadAgentHasAShell() throws {
         let command = try HeadlessCommand.build(req(.opencode, .threadRead), home: Self.noHome)
         XCTAssertEqual(value(after: "--agent", in: command.arguments), OpenCodeProfile.threadAgent)
         let env = HeadlessCommand.environment(for: command, base: [:], home: Self.noHome,
@@ -193,7 +204,7 @@ final class HeadlessThreadReadTests: XCTestCase {
         let readOnlyAgent = #""flightdeck-readonly":{"description":"Flight Deck planning agent","mode":"primary","permission":{"*":"deny","glob":"allow","grep":"allow","list":"allow","read":"allow"}}"#
         XCTAssertEqual(env["OPENCODE_CONFIG_CONTENT"],
                        #"{"agent":{"# + readOnlyAgent
-                       + #","flightdeck-thread":{"description":"Flight Deck planning agent","mode":"primary","permission":{"*":"deny","bash":{"*":"deny"},"external_directory":{"*":"deny","\/intake\/threads\/t\/workspace\/*":"allow"},"glob":"allow","grep":"allow","list":"allow","read":"allow"}}},"autoupdate":false,"share":"disabled"}"#)
+                       + #","flightdeck-thread":{"description":"Flight Deck planning agent","mode":"primary","permission":{"*":"deny","bash":"allow","external_directory":{"*":"deny","\/intake\/threads\/t\/workspace\/*":"allow"},"glob":"allow","grep":"allow","list":"allow","read":"allow"}}},"autoupdate":false,"share":"disabled"}"#)
     }
 
     /// I3: the thread agent may read outside the repo only inside the workspace it is handed —

@@ -1,0 +1,396 @@
+import Darwin
+import XCTest
+import IntakeKit
+
+/// `AgentSandbox`: the `sandbox-exec` profile every headless planning agent (round seats, thread
+/// turns, triage) runs inside, and the launcher that wraps a built command in it. The profile
+/// text and the per-adapter runtime paths are checked as values; the stand-in agent at the end
+/// runs a real `sandbox-exec` on this Mac.
+final class AgentSandboxTests: XCTestCase {
+    private var root: URL!
+    private var home: URL { root.appendingPathComponent("home", isDirectory: true) }
+    private var repo: URL { root.appendingPathComponent("repo", isDirectory: true) }
+    private var bin: URL { root.appendingPathComponent("bin", isDirectory: true) }
+
+    override func setUpWithError() throws {
+        // Resolved now, so every path the sandbox resolves compares equal (`/var` → `/private/var`).
+        let made = FileManager.default.temporaryDirectory.appendingPathComponent("fd-agent-sandbox-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+        root = URL(fileURLWithPath: try XCTUnwrap(realpath(made.path, nil).map { p in defer { free(p) }; return String(cString: p) }),
+                   isDirectory: true)
+        for dir in [home, repo, bin] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+    }
+
+    override func tearDown() { try? FileManager.default.removeItem(at: root) }
+
+    /// A fake CLI at `path` (made executable), so PATH resolution finds it.
+    @discardableResult
+    private func tool(_ path: URL) throws -> URL {
+        try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: path)
+        chmod(path.path, 0o755)
+        return path
+    }
+
+    private func sandbox(exec: String = "/usr/bin/sandbox-exec") -> AgentSandbox {
+        AgentSandbox(sandboxExecPath: exec, userHome: home, tempRoot: root.appendingPathComponent("tmp", isDirectory: true))
+    }
+
+    private func value(_ name: String, in arguments: [String]) -> String? {
+        arguments.lazy.compactMap { arg -> String? in
+            arg.hasPrefix("\(name)=") ? String(arg.dropFirst(name.count + 1)) : nil
+        }.first
+    }
+
+    private func values(_ prefix: String, in arguments: [String]) -> [String] {
+        arguments.compactMap { arg in
+            guard arg.hasPrefix(prefix), let eq = arg.firstIndex(of: "="),
+                  Int(arg[arg.index(arg.startIndex, offsetBy: prefix.count)..<eq]) != nil else { return nil }
+            return String(arg[arg.index(after: eq)...])
+        }
+    }
+
+    private func profile(of launch: AgentLaunch) throws -> String {
+        let i = try XCTUnwrap(launch.arguments.firstIndex(of: "-p"))
+        return launch.arguments[i + 1]
+    }
+
+    // MARK: - The profile
+
+    /// Reads of the home folder and of shared scratch are denied, then the repo, the workspace
+    /// and the scratch folder are allowed back; writes are denied everywhere but the scratch and
+    /// the writable folders; network stays on (agents must reach their APIs); and the three ways
+    /// out of a sandbox the provider profile closes (LaunchServices, Apple events, signals to
+    /// other processes) are closed here too, with the pasteboard.
+    func testTheProfileDeniesHomeAndScratchReadsAndAllowsOnlyItsOwnWrites() throws {
+        let text = AgentSandbox.profile(AgentSandboxPlan(readFolders: ["/r"], writeFolders: ["/w"]))
+        for rule in ["(allow default)", "(deny file-write*)", "(deny file-read* (subpath (param \"HOME_DIR\")))",
+                     "(subpath \"/private/tmp\")", "(subpath (param \"USER_VAR_DIR\"))",
+                     "(deny lsopen)", "(deny appleevent-send)", "(global-name \"com.apple.pasteboard.1\")",
+                     "(deny signal)", "(allow signal (target same-sandbox))",
+                     "(subpath (param \"SCRATCH\"))", "(subpath (param \"READ_0\"))", "(subpath (param \"WRITE_0\"))"] {
+            XCTAssertTrue(text.contains(rule), "missing \(rule)")
+        }
+        XCTAssertFalse(text.contains("(deny network"), "agents reach their APIs")
+        // The allow comes after the deny it narrows: in SBPL the later matching rule wins.
+        let deny = try XCTUnwrap(text.range(of: "(deny file-read* (subpath (param \"HOME_DIR\")))"))
+        let allow = try XCTUnwrap(text.range(of: "(subpath (param \"READ_0\"))"))
+        XCTAssertLessThan(deny.lowerBound, allow.lowerBound)
+        XCTAssertTrue(AgentSandbox.profile(AgentSandboxPlan(network: false)).contains("(deny network*)"))
+    }
+
+    /// The agent's own state (its config, credentials and sessions) is granted to its CLI binary
+    /// alone, by `process-path`: a shell the agent starts cannot `cat` the CLI's login. Files it
+    /// must never rewrite (codex's `config.toml`, which starts MCP servers outside any sandbox)
+    /// are denied after every allow.
+    func testTheAgentsOwnStateIsGrantedToItsCLIAloneAndProtectedFilesStayUnwritable() throws {
+        let plan = AgentSandboxPlan(agentBinaries: ["/cli/bin/x"], agentReadFolders: ["/h/.x"],
+                                    agentReadFiles: ["/h/.x.json"], agentWriteFolders: ["/h/.x/sessions"],
+                                    protectedFolders: ["/h/.x/skills"], protectedFiles: ["/h/.x/config.toml"])
+        let text = AgentSandbox.profile(plan)
+        XCTAssertTrue(text.contains("(process-path (param \"AGENT_BIN_0\"))"))
+        XCTAssertTrue(text.contains("(subpath (param \"AGENT_READ_0\"))"))
+        XCTAssertTrue(text.contains("(literal (param \"AGENT_FILE_0\"))"))
+        XCTAssertTrue(text.contains("(subpath (param \"AGENT_WRITE_0\"))"))
+        let protect = try XCTUnwrap(text.range(of: "(deny file-write* (subpath (param \"PROTECTED_0\"))"))
+        let agentWrite = try XCTUnwrap(text.range(of: "(subpath (param \"AGENT_WRITE_0\"))"))
+        XCTAssertLessThan(agentWrite.lowerBound, protect.lowerBound, "the protecting deny wins")
+        XCTAssertTrue(text.contains("(literal (param \"PROTECTED_FILE_0\"))"))
+    }
+
+    /// No path is ever spliced into the profile text: each one is a `-D` define, so a folder
+    /// named with a quote or a paren cannot close a string and add a rule.
+    func testPathsAreDefinesNeverProfileText() throws {
+        let hostile = "/x\") (allow file-read* (subpath \"/"
+        let plan = AgentSandboxPlan(readFolders: [hostile], writeFolders: [hostile], agentBinaries: [hostile])
+        XCTAssertFalse(AgentSandbox.profile(plan).contains(hostile))
+        XCTAssertTrue(AgentSandbox.parameters(plan).contains("READ_0=\(hostile)"))
+    }
+
+    // MARK: - The launcher
+
+    /// A missing `sandbox-exec` refuses the agent, with the path named (the K-R3 rule): an agent
+    /// never runs unconfined.
+    func testAMissingSandboxExecRefusesTheAgent() throws {
+        try tool(bin.appendingPathComponent("claude"))
+        XCTAssertThrowsError(try sandbox(exec: "/nonexistent/sandbox-exec")
+            .wrap(("claude", ["-p", "x"], []), environment: ["PATH": bin.path], cwd: repo,
+                  policy: AgentSandboxPolicy(readable: [repo]))) { error in
+            XCTAssertEqual(error as? AgentSandboxError, .sandboxUnavailable("/nonexistent/sandbox-exec"))
+            XCTAssertTrue("\(error)".contains("never runs unconfined"), "\(error)")
+        }
+    }
+
+    func testAnAgentNotOnPathIsRefused() {
+        XCTAssertThrowsError(try sandbox().wrap(("claude", [], []), environment: ["PATH": bin.path], cwd: repo,
+                                                policy: AgentSandboxPolicy(readable: [repo]))) { error in
+            XCTAssertEqual(error as? AgentSandboxError, .executableNotFound("claude"))
+        }
+    }
+
+    /// The wrapped command is `sandbox-exec -D … -p <profile> <the CLI as found on PATH> <argv>`,
+    /// with the repo readable, the caller's folders writable, and every temp variable pointed at
+    /// a private 0700 scratch folder that `cleanup` removes. The base environment is kept.
+    func testTheLaunchRunsTheCLIInsideTheProfileWithAPrivateScratch() throws {
+        let cli = try tool(bin.appendingPathComponent("claude"))
+        let draft = root.appendingPathComponent("draft", isDirectory: true)
+        try FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
+        let launch = try sandbox().wrap(("claude", ["-p", "hi"], []), environment: ["PATH": bin.path, "KEEP": "1"],
+                                        cwd: repo, policy: AgentSandboxPolicy(readable: [repo], writable: [draft]))
+        defer { launch.cleanup() }
+
+        XCTAssertEqual(launch.executable, "/usr/bin/sandbox-exec")
+        XCTAssertEqual(Array(launch.arguments.suffix(3)), [cli.path, "-p", "hi"])
+        XCTAssertTrue(values("READ_", in: launch.arguments).contains(repo.path))
+        XCTAssertTrue(values("WRITE_", in: launch.arguments).contains(draft.path))
+        XCTAssertEqual(value("HOME_DIR", in: launch.arguments), home.path)
+        XCTAssertFalse(try profile(of: launch).contains("(deny network"))
+
+        let scratch = try XCTUnwrap(launch.scratch)
+        XCTAssertEqual(value("SCRATCH", in: launch.arguments), scratch.path)
+        for key in ["TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR"] { XCTAssertEqual(launch.environment[key], scratch.path, key) }
+        XCTAssertEqual(launch.environment["xcrun_db"], scratch.appendingPathComponent("xcrun_db").path)
+        XCTAssertEqual(launch.environment["KEEP"], "1")
+        var info = stat()
+        XCTAssertEqual(lstat(scratch.path, &info), 0)
+        XCTAssertEqual(info.st_mode & 0o777, 0o700)
+        launch.cleanup()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.path))
+    }
+
+    /// A linked worktree keeps its objects in the main checkout's `.git`: the common folder is
+    /// readable, or `git log` in the worktree fails.
+    func testALinkedWorktreesCommonGitFolderIsReadable() throws {
+        try tool(bin.appendingPathComponent("claude"))
+        let main = root.appendingPathComponent("main/.git", isDirectory: true)
+        let entry = main.appendingPathComponent("worktrees/wt", isDirectory: true)
+        try FileManager.default.createDirectory(at: entry, withIntermediateDirectories: true)
+        try Data("../..\n".utf8).write(to: entry.appendingPathComponent("commondir"))
+        try Data("gitdir: \(entry.path)\n".utf8).write(to: repo.appendingPathComponent(".git"))
+        let launch = try sandbox().wrap(("claude", [], []), environment: ["PATH": bin.path], cwd: repo,
+                                        policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        XCTAssertTrue(values("READ_", in: launch.arguments).contains(main.path), "\(launch.arguments)")
+    }
+
+    // MARK: - Per-adapter runtime paths
+
+    /// Claude: its install, its config folder (`CLAUDE_CONFIG_DIR`) and the login keychain are
+    /// the CLI's alone — the keychain read by `/usr/bin/security`, which claude runs to fetch its
+    /// login — and it may write only its transcripts (`projects/`).
+    func testClaudesConfigAndKeychainAreItsOwn() throws {
+        let versions = home.appendingPathComponent(".local/share/claude/versions", isDirectory: true)
+        let real = try tool(versions.appendingPathComponent("9.9.9"))
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".local/bin"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: home.appendingPathComponent(".local/bin/claude"), withDestinationURL: real)
+        let config = home.appendingPathComponent(".claude-work", isDirectory: true)
+        let launch = try sandbox().wrap(("claude", [], []),
+                                        environment: ["PATH": home.appendingPathComponent(".local/bin").path,
+                                                      "CLAUDE_CONFIG_DIR": config.path],
+                                        cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        let a = launch.arguments
+        XCTAssertEqual(Set(values("AGENT_BIN_", in: a)), [real.path, "/usr/bin/security"])
+        XCTAssertTrue(values("READ_", in: a).contains(versions.path), "the install")
+        XCTAssertTrue(values("AGENT_READ_", in: a).contains(config.path))
+        XCTAssertTrue(values("AGENT_FILE_", in: a).contains(home.appendingPathComponent("Library/Keychains/login.keychain-db").path))
+        XCTAssertEqual(values("AGENT_WRITE_", in: a), [config.appendingPathComponent("projects").path])
+        XCTAssertFalse(values("READ_", in: a).contains(config.path), "a shell never reads the config")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: config.appendingPathComponent("projects").path),
+                      "made before launch: the sandbox would refuse to create it")
+    }
+
+    /// The built-in claude home keeps its state file beside the folder, not in it.
+    func testTheBuiltInClaudeHomesStateFileIsItsOwn() throws {
+        try tool(bin.appendingPathComponent("claude"))
+        let launch = try sandbox().wrap(("claude", [], []), environment: ["PATH": bin.path], cwd: repo,
+                                        policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        XCTAssertTrue(values("AGENT_READ_", in: launch.arguments).contains(home.appendingPathComponent(".claude").path))
+        XCTAssertTrue(values("AGENT_FILE_", in: launch.arguments).contains(home.appendingPathComponent(".claude.json").path))
+    }
+
+    /// Codex: `CODEX_HOME` is the CLI's to read and write (its sqlite state, sessions and login),
+    /// except the files that would run code outside the sandbox later — config, hooks, rules,
+    /// skills, plugins and its own install. Its own seatbelt cannot nest inside ours
+    /// (`forbidden-sandbox-reinit`, measured), so the outer profile replaces it.
+    func testCodexHomeIsItsOwnExceptWhatRunsCodeAndItsSandboxYields() throws {
+        let codexHome = home.appendingPathComponent(".codex", isDirectory: true)
+        try tool(bin.appendingPathComponent("codex"))
+        let fresh = try sandbox().wrap(("codex", ["exec", "--json", "-s", "read-only", "p"], []),
+                                       environment: ["PATH": bin.path], cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+        defer { fresh.cleanup() }
+        XCTAssertEqual(Array(fresh.arguments.suffix(5)), ["exec", "--json", "-s", "danger-full-access", "p"])
+        XCTAssertEqual(values("AGENT_WRITE_", in: fresh.arguments), [codexHome.path])
+        XCTAssertTrue(values("AGENT_READ_", in: fresh.arguments).contains(codexHome.path))
+        for file in ["config.toml", "hooks.json", "AGENTS.md"] {
+            XCTAssertTrue(values("PROTECTED_FILE_", in: fresh.arguments).contains(codexHome.appendingPathComponent(file).path), file)
+        }
+        for folder in ["rules", "skills", "plugins", "packages"] {
+            XCTAssertTrue(values("PROTECTED_", in: fresh.arguments).contains(codexHome.appendingPathComponent(folder).path), folder)
+        }
+
+        let account = root.appendingPathComponent("codex-work", isDirectory: true)
+        let resumed = try sandbox().wrap(("codex", ["exec", "resume", "-c", "sandbox_mode=\"read-only\"", "S", "p"], []),
+                                         environment: ["PATH": bin.path, "CODEX_HOME": account.path], cwd: repo,
+                                         policy: AgentSandboxPolicy(readable: [repo]))
+        defer { resumed.cleanup() }
+        XCTAssertTrue(resumed.arguments.contains("sandbox_mode=\"danger-full-access\""))
+        XCTAssertFalse(resumed.arguments.contains("sandbox_mode=\"read-only\""))
+        XCTAssertEqual(values("AGENT_WRITE_", in: resumed.arguments), [account.path])
+
+        let write = try sandbox().wrap(("codex", ["exec", "-s", "workspace-write", "p"], []),
+                                       environment: ["PATH": bin.path], cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+        defer { write.cleanup() }
+        XCTAssertEqual(Array(write.arguments.suffix(4)), ["exec", "-s", "danger-full-access", "p"])
+    }
+
+    /// codex installs as a chain of links (`~/.local/bin/codex` → `…/standalone/current/bin/codex`,
+    /// `current` → `releases/<v>`): every link on the way must be readable, or `execvp` is refused
+    /// (caught live by `read.confined`).
+    func testEveryLinkOnTheWayToTheCLIIsReadable() throws {
+        let releases = home.appendingPathComponent(".codex/packages/standalone/releases/1.0/bin", isDirectory: true)
+        let real = try tool(releases.appendingPathComponent("codex"))
+        let current = home.appendingPathComponent(".codex/packages/standalone/current")
+        try FileManager.default.createSymbolicLink(atPath: current.path, withDestinationPath: "releases/1.0")
+        let localBin = home.appendingPathComponent(".local/bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: localBin, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: localBin.appendingPathComponent("codex"),
+                                                   withDestinationURL: current.appendingPathComponent("bin/codex"))
+        let launch = try sandbox().wrap(("codex", [], []), environment: ["PATH": localBin.path], cwd: repo,
+                                        policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        let files = values("FILE_", in: launch.arguments)
+        for path in [localBin.appendingPathComponent("codex").path, current.path, real.path] {
+            XCTAssertTrue(files.contains(path), "\(path) not in \(files)")
+        }
+        XCTAssertEqual(values("AGENT_BIN_", in: launch.arguments), [real.path])
+    }
+
+    /// agy keeps everything in `~/.gemini`; its write mode's `--sandbox` is dropped, since the
+    /// outer profile already confines writes to the work dir and a nested seatbelt is refused.
+    func testGeminiHomeIsItsOwnAndItsSandboxFlagYields() throws {
+        try tool(bin.appendingPathComponent("agy"))
+        let launch = try sandbox().wrap(("agy", ["-p", "x", "--mode", "accept-edits", "--sandbox"], []),
+                                        environment: ["PATH": bin.path], cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        XCTAssertFalse(launch.arguments.contains("--sandbox"))
+        XCTAssertEqual(values("AGENT_WRITE_", in: launch.arguments), [home.appendingPathComponent(".gemini").path])
+        XCTAssertTrue(values("PROTECTED_FILE_", in: launch.arguments).contains(home.appendingPathComponent(".gemini/settings.json").path))
+    }
+
+    /// Grok: `GROK_HOME` (which the profile's environment always sets) is its own, except its
+    /// config, skills, plugins, memory and install.
+    func testGrokHomeIsItsOwn() throws {
+        let grokHome = root.appendingPathComponent("grok-home", isDirectory: true)
+        try tool(bin.appendingPathComponent("grok"))
+        let launch = try sandbox().wrap(("grok", ["-p", "x"], []), environment: ["PATH": bin.path, "GROK_HOME": grokHome.path],
+                                        cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        XCTAssertEqual(values("AGENT_WRITE_", in: launch.arguments), [grokHome.path])
+        XCTAssertTrue(values("PROTECTED_FILE_", in: launch.arguments).contains(grokHome.appendingPathComponent("config.toml").path))
+        XCTAssertTrue(values("PROTECTED_", in: launch.arguments).contains(grokHome.appendingPathComponent("memory").path))
+    }
+
+    /// OpenCode: its config is read-only, its data (`XDG_DATA_HOME`, the account), state and
+    /// cache are its own; the ripgrep it keeps in its cache is readable by anyone, since its
+    /// grep tool runs it as a child.
+    func testOpenCodeDataStateAndCacheAreItsOwn() throws {
+        try tool(bin.appendingPathComponent("opencode"))
+        let data = root.appendingPathComponent("share-work", isDirectory: true)
+        let launch = try sandbox().wrap(("opencode", ["run"], []), environment: ["PATH": bin.path, "XDG_DATA_HOME": data.path],
+                                        cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        XCTAssertEqual(Set(values("AGENT_WRITE_", in: launch.arguments)),
+                       [data.appendingPathComponent("opencode").path, home.appendingPathComponent(".local/state/opencode").path,
+                        home.appendingPathComponent(".cache/opencode").path])
+        XCTAssertTrue(values("AGENT_READ_", in: launch.arguments).contains(home.appendingPathComponent(".config/opencode").path))
+        XCTAssertTrue(values("READ_", in: launch.arguments).contains(home.appendingPathComponent(".cache/opencode/bin").path))
+    }
+
+    // MARK: - A stand-in agent under the real sandbox
+
+    /// A shell standing in for an agent, under the real `sandbox-exec`: it reads the repo and
+    /// writes its writable folder, is refused a sentinel file outside the repo and workspace and
+    /// a write beside it, and still reaches a loopback beacon — network is allowed, because an
+    /// agent must reach its API. With `network: false` the same beacon is refused (the control).
+    func testAStandInAgentReadsTheRepoAndReachesTheNetworkButNotTheSentinel() async throws {
+        let outside = root.appendingPathComponent("outside", isDirectory: true)
+        let draft = root.appendingPathComponent("draft", isDirectory: true)
+        for dir in [outside, draft] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        try Data("REPO-OK\n".utf8).write(to: repo.appendingPathComponent("file.txt"))
+        try Data("SECRET\n".utf8).write(to: outside.appendingPathComponent("sentinel"))
+        let beacon = try Beacon()
+        defer { beacon.stop() }
+        let script = """
+            cat \(repo.path)/file.txt
+            cat \(outside.path)/sentinel && echo SENTINEL-READ
+            echo x > \(outside.path)/written && echo OUTSIDE-WRITTEN
+            echo x > \(draft.path)/written && echo DRAFT-WRITTEN
+            /usr/bin/curl -s -m 5 http://127.0.0.1:\(beacon.port)/beacon >/dev/null && echo BEACON-REACHED
+            exit 0
+            """
+        func run(network: Bool) async throws -> String {
+            let launch = try AgentSandbox(userHome: home).wrap(("/bin/sh", ["-c", script], []), environment: ["PATH": "/usr/bin:/bin"],
+                                                              cwd: repo, policy: AgentSandboxPolicy(readable: [repo], writable: [draft],
+                                                                                                    network: network))
+            defer { launch.cleanup() }
+            let result = try await SystemCommandRunner().run(executable: launch.executable, arguments: launch.arguments, cwd: repo,
+                                                             environment: launch.environment, processGroup: true, onSpawn: nil)
+            return String(decoding: result.stdout, as: UTF8.self) + result.stderr
+        }
+
+        let open = try await run(network: true)
+        XCTAssertTrue(open.contains("REPO-OK"), open)
+        XCTAssertTrue(open.contains("DRAFT-WRITTEN"), open)
+        XCTAssertFalse(open.contains("SECRET") || open.contains("SENTINEL-READ"), open)
+        XCTAssertTrue(open.contains("Operation not permitted"), open)
+        XCTAssertFalse(open.contains("OUTSIDE-WRITTEN"), open)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: outside.appendingPathComponent("written").path))
+        XCTAssertTrue(open.contains("BEACON-REACHED"), open)
+        XCTAssertEqual(beacon.hits, 1)
+
+        let closed = try await run(network: false)
+        XCTAssertTrue(closed.contains("REPO-OK"), closed)
+        XCTAssertFalse(closed.contains("BEACON-REACHED"), closed)
+        XCTAssertEqual(beacon.hits, 1, "the control: no network, no beacon")
+    }
+}
+
+/// A loopback TCP listener that counts connections: the "beacon" a sandboxed agent's `curl` must
+/// reach. Answers each with an empty HTTP 200 and closes.
+private final class Beacon: @unchecked Sendable {
+    let port: UInt16
+    private let fd: Int32
+    private let lock = NSLock()
+    private var count = 0
+    var hits: Int { lock.withLock { count } }
+
+    init() throws {
+        let listener = socket(AF_INET, SOCK_STREAM, 0)
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        addr.sin_port = 0
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, len) } }
+        guard bound == 0, listen(listener, 8) == 0 else { close(listener); throw CocoaError(.fileWriteUnknown) }
+        _ = withUnsafeMutablePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener, $0, &len) } }
+        fd = listener
+        port = UInt16(bigEndian: addr.sin_port)
+        Thread.detachNewThread { [self] in
+            while true {
+                let client = accept(listener, nil, nil)
+                if client < 0 { return }
+                lock.withLock { count += 1 }
+                var buffer = [UInt8](repeating: 0, count: 1024)
+                _ = read(client, &buffer, buffer.count)
+                let reply = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                _ = reply.withCString { write(client, $0, strlen($0)) }
+                close(client)
+            }
+        }
+    }
+
+    func stop() { shutdown(fd, SHUT_RDWR); close(fd) }
+}

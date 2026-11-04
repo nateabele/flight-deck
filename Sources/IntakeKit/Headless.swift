@@ -26,13 +26,17 @@ public struct HeadlessRequest: Sendable {
     /// `environment(base:account:)` (via `HeadlessCommand.environment`) and, for codex, picks
     /// which `config.toml` `service_tier` is carried over from (`build`).
     public var account: AgentAccountRef?
+    /// Folders the agent's sandbox lets it write besides its own scratch (`AgentSandboxPolicy`):
+    /// a thread drafting a visual passes the draft's folder. The integrator's work dir comes
+    /// from `access` and need not be listed. No argv changes with it: the sandbox is the boundary.
+    public var writable: [URL]
     public init(agent: AgentID, model: String, effort: String, cwd: URL, readableDirs: [URL],
                 prompt: String, schemaFile: URL, schemaJSON: String, resumeSessionID: String?,
-                access: HeadlessAccess = .readOnly, account: AgentAccountRef? = nil) {
+                access: HeadlessAccess = .readOnly, account: AgentAccountRef? = nil, writable: [URL] = []) {
         self.agent = agent; self.model = model; self.effort = effort; self.cwd = cwd
         self.readableDirs = readableDirs; self.prompt = prompt; self.schemaFile = schemaFile
         self.schemaJSON = schemaJSON; self.resumeSessionID = resumeSessionID; self.access = access
-        self.account = account
+        self.account = account; self.writable = writable
     }
 }
 
@@ -156,11 +160,11 @@ public enum HeadlessCommand {
         + threadDeniedPatterns.map { "Bash(\($0))" }).joined(separator: " ")
 
     /// Whether a thread turn on `agent` can only read files, never run a reading command — the
-    /// thread header says "reads files only" for it. Grok's shell can't be confined to commands
-    /// by pattern, and OpenCode's bash checks path arguments only for a few commands, so an
-    /// allowed `head` could read outside the workspace (`OpenCodeProfile.threadPermission`);
-    /// neither gets a shell at all.
-    public static func threadReadsFilesOnly(_ agent: AgentID) -> Bool { agent == .grok || agent == .opencode }
+    /// thread header says "reads files only" for it. No agent, since wave 2 stream C: every
+    /// thread agent runs inside `AgentSandbox`, which refuses reads outside the repo and the
+    /// workspace and every write outside its scratch, so grok and OpenCode got the shell R1
+    /// withheld (their shells could not be confined by pattern; the sandbox confines them by path).
+    public static func threadReadsFilesOnly(_ agent: AgentID) -> Bool { false }
 
     // MARK: grok (grok 1.0.30, 2026-10-07 — see GrokProfile for where each fact came from)
 
@@ -177,6 +181,14 @@ public enum HeadlessCommand {
     /// These three tools are on grok's own "never prompts" read-only list, so `dontAsk` lets
     /// them run without an allow rule.
     public static let grokReadOnlyTools = "read_file,grep,list_dir"
+
+    /// A thread turn's: the read-only tools plus grok's shell, `run_terminal_cmd` (`Bash` in its
+    /// rule vocabulary), allowed by `grokThreadDeniedRules` leaving Bash out. Probed on grok
+    /// 1.0.30, 2026-11-03, inside `AgentSandbox`: `head -1 AGENTS.md` ran, `cat ~/.ssh/config`
+    /// was refused "Operation not permitted", and a `touch` in the repo was refused by grok's
+    /// own edit rule before the sandbox had to.
+    public static let grokThreadTools = "read_file,grep,list_dir,run_terminal_cmd"
+    public static let grokThreadDeniedRules = ["Edit", "Write", "WebFetch", "WebSearch", "MCPTool"] + grokMetadataReadRules
 
     /// Deny rules for every tool class that writes, executes or leaves the machine. Tool-class
     /// names are grok's rule vocabulary (`Edit` and `Write` are one class, both named so a
@@ -308,11 +320,17 @@ public enum HeadlessCommand {
             // An empty effort means "the model's own default" — `--reasoning-effort ""` would be
             // rejected as an unknown level, failing the seat over a knob nobody set.
             if !r.effort.isEmpty { args += ["--reasoning-effort", r.effort] }
-            args += ["--cwd", r.cwd.path] + grokCommon + ["--permission-mode", "dontAsk"]
+            // A thread turn's shell runs compound commands (`git log … | head`), which `dontAsk`
+            // cancels as needing approval, ending the turn (probed, grok 1.0.30, 2026-11-03);
+            // `auto` runs them and still honours every deny rule. The sandbox is the boundary.
+            args += ["--cwd", r.cwd.path] + grokCommon + ["--permission-mode", r.access == .threadRead ? "auto" : "dontAsk"]
             switch r.access {
-            // A thread turn reads files only: grok can't confine a shell to reading commands,
-            // so Bash stays denied (`threadReadsFilesOnly`).
-            case .readOnly, .threadRead:
+            // A thread turn gets grok's shell: the agent sandbox, not a command pattern, keeps it
+            // to reading the repo and the workspace (stream C).
+            case .threadRead:
+                args += ["--tools", grokThreadTools, "--allow", "Bash"]
+                for rule in grokThreadDeniedRules { args += ["--deny", rule] }
+            case .readOnly:
                 // `readableDirs` needs no flag: `read_file`/`grep` are not path-confined in
                 // grok, so the intake dir is already readable. Narrowing reads with
                 // `Read(...)` rules would only add a way to lock the seat out of its inputs.

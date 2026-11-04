@@ -668,7 +668,7 @@ final class GeminiSeatTests: XCTestCase {
 
     private func executor(_ runner: CommandRunner) -> RoundExecutor {
         RoundExecutor(runner: runner, graphReader: GraphReader(runner: runner, environment: [:]),
-                      userHome: root.appendingPathComponent("home"))
+                      userHome: root.appendingPathComponent("home"), sandbox: .disabled)
     }
 
     /// Two parallel gemini drafters: each seat records ITS OWN conversation id from its own

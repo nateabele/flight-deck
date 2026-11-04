@@ -581,7 +581,7 @@ final class TaskViewsLiveTests: XCTestCase {
         commands.graphList = fx.scripted.graphList
         commands.graphEdges = fx.scripted.graphEdges
         return await IntakeRunner(root: intakes, intakeID: fx.id,
-                                  executor: RoundExecutor(runner: commands, graphReader: GraphReader(runner: commands, environment: [:])),
+                                  executor: RoundExecutor(runner: commands, graphReader: GraphReader(runner: commands, environment: [:]), sandbox: .disabled),
                                   environment: ["PATH": "/usr/bin:/bin"], pollInterval: .milliseconds(20)).run()
     }
 

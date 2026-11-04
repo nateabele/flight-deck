@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 import IntakeKit
 
@@ -55,8 +56,8 @@ final class RoundExecutorTests: XCTestCase {
 
     /// An empty home by default, so the operator's own `~/.claude/settings.json` never leaks in.
     var home: URL { root.appendingPathComponent("home") }
-    func executor(_ runner: CommandRunner) -> RoundExecutor {
-        RoundExecutor(runner: runner, graphReader: GraphReader(runner: runner, environment: [:]), userHome: home)
+    func executor(_ runner: CommandRunner, sandbox: AgentSandbox = .disabled) -> RoundExecutor {
+        RoundExecutor(runner: runner, graphReader: GraphReader(runner: runner, environment: [:]), userHome: home, sandbox: sandbox)
     }
 
     /// Writes a checkpoint's files the way the runner would, and appends it to `tape`.
@@ -140,6 +141,40 @@ final class RoundExecutorTests: XCTestCase {
             XCTAssertEqual(seat.environment["FLIGHT_DECK_CALLER"], ThreadTurnExecutor.agentCaller, seat.executable)
             XCTAssertFalse(seat.environment.values.contains(runnerToken))
         }
+    }
+
+    /// Stream C: every seat runs inside the agent sandbox, with the repo and its readable folders
+    /// open, and the integrator's work dir writable.
+    func testEverySeatRunsInsideTheAgentSandbox() async throws {
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        for name in ["codex", "claude"] {
+            try Data("#!/bin/sh\n".utf8).write(to: bin.appendingPathComponent(name))
+            chmod(bin.appendingPathComponent(name).path, 0o755)
+        }
+        // The scripted runner sees the wrapped command; it answers by the CLI the wrapper runs.
+        let runner = ScriptedHarnessRunner { call in ok(call, "s", json(DraftOutput(plan: "# P"))) }
+        var i = inputs(config(drafters: [Slot(codexA), Slot(claudeB)]))
+        i.environment["PATH"] = bin.path
+        let sandbox = AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"))
+        _ = try await executor(runner, sandbox: sandbox).run(PlannedRound(stage: .draft, round: 0, major: true), i)
+        let seats = runner.calls.filter { $0.executable != "br" && $0.executable != "bv" }
+        XCTAssertEqual(seats.count, 2)
+        for call in seats {
+            XCTAssertEqual(call.executable, "/usr/bin/sandbox-exec")
+            XCTAssertTrue(call.arguments.contains { $0.hasPrefix(bin.path + "/") }, "\(call.arguments)")
+            XCTAssertTrue(call.arguments.contains { $0.hasPrefix("READ_") && $0.hasSuffix(self.project.lastPathComponent) },
+                          "the repo is readable")
+        }
+    }
+
+    /// No `sandbox-exec`: the seat is refused with the reason and the round pauses; nothing runs.
+    func testASeatWithoutSandboxExecPausesTheRound() async throws {
+        let runner = ScriptedHarnessRunner { call in ok(call, "s", json(DraftOutput(plan: "# P"))) }
+        let result = try await executor(runner, sandbox: AgentSandbox(sandboxExecPath: "/nonexistent/sandbox-exec"))
+            .run(PlannedRound(stage: .draft, round: 0, major: true), inputs(config()))
+        XCTAssertTrue("\(result)".contains("never runs unconfined"), "\(result)")
+        XCTAssertTrue(runner.calls.filter { $0.executable != "br" && $0.executable != "bv" }.isEmpty)
     }
 
     /// `--restricted` drops the user settings' `env`; the executor puts it back for

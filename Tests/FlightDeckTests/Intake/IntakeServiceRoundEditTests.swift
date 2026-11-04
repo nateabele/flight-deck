@@ -251,7 +251,7 @@ final class IntakeServiceRoundEditTests: XCTestCase {
         let tapes = tapeStore(i.id)
         func runner(_ commands: ScriptedHarnessRunner) -> IntakeRunner {
             IntakeRunner(root: root, intakeID: i.id,
-                         executor: RoundExecutor(runner: commands, graphReader: GraphReader(runner: commands, environment: [:])),
+                         executor: RoundExecutor(runner: commands, graphReader: GraphReader(runner: commands, environment: [:]), sandbox: .disabled),
                          environment: ["PATH": "/usr/bin:/bin"], pollInterval: .milliseconds(20))
         }
 

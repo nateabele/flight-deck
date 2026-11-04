@@ -105,14 +105,14 @@ public struct OpenCodeProfile: AgentProfile {
         return permission
     }
 
-    /// A thread turn's: the read-only file tools and no shell (fix round 2). OpenCode 1.18.34's
+    /// A thread turn's: the read-only file tools and bash. R1 withheld bash: OpenCode 1.18.34's
     /// bash checks path arguments against `external_directory` only for `cd`, `rm`, `cp`, `mv`,
     /// `mkdir`, `touch`, `chmod`, `chown` and `cat` (read out of the binary), so an allowed
-    /// `head -c … ~/.ssh/id_ed25519` or `git diff --no-index /etc/hosts /dev/null` would read past
-    /// the workspace, and filtering path arguments by pattern can't be made reliable. `read`,
-    /// `grep`, `glob` and `list` are checked against `external_directory`, so the agent keeps
-    /// those; it loses the repo's git history. `bash: {"*": "deny"}` has no allow pattern, so
-    /// OpenCode removes the tool rather than refusing calls to it.
+    /// `head -c … ~/.ssh/id_ed25519` would read past the workspace, and filtering path arguments
+    /// by pattern can't be made reliable. Since wave 2 stream C every thread agent runs inside
+    /// `AgentSandbox`, which refuses that read (and every write outside its scratch) by path,
+    /// so bash is allowed outright. Probed on 1.18.34, 2026-11-03, inside the sandbox: `head -1
+    /// AGENTS.md` ran in the repo.
     ///
     /// `external_directory` opens only the thread's workspace (`readable`), which lives under
     /// the intake, outside the repo the run is rooted in: `{"*": "deny", "<workspace>/*":
@@ -122,7 +122,7 @@ public struct OpenCodeProfile: AgentProfile {
     /// `realpath(3)` resolves it, since OpenCode reports `/tmp/…` as `/private/tmp/…`.
     static func threadPermission(readable: [URL]) -> [String: Any] {
         var permission = readOnlyPermission
-        permission["bash"] = ["*": "deny"]
+        permission["bash"] = "allow"
         var outside: [String: String] = ["*": "deny"]
         for dir in readable {
             let path = dir.standardizedFileURL.path

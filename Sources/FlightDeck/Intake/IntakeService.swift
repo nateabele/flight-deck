@@ -2934,7 +2934,7 @@ final class IntakeService: ObservableObject {
         let out: (stdout: Data, stderr: String, exitCode: Int32)
         do {
             out = try await headless.run(HeadlessCommand.build(request), cwd: project, account: request.account,
-                                         onStdout: { activity.feed($0) })
+                                         confinement: AgentSandboxPolicy(request), onStdout: { activity.feed($0) })
         } catch {
             activity.finish(exitCode: nil, error: Task.isCancelled ? nil : "Could not run \(settings.agent.displayName)")
             triageActivities[id] = activity.activity
