@@ -102,6 +102,6 @@ final class GrokSessionSwitchTests: XCTestCase {
         let adapter = store.adapter(for: .grok, account: nil)
         let options = AgentOptions.grok(GrokOptions())
         XCTAssertTrue(adapter.resumeCommand(adapter.binding(for: session), session, options)
-            .contains("-r \(b.uuidString.lowercased())"))
+            .contains("' sh \(b.uuidString.lowercased())"))
     }
 }
