@@ -920,8 +920,8 @@ unresolved thread on the visual, else a fixed one the first comment opens on the
 else `export/index.html` (`CompExportPage.playerPage`): the comp is interactive, and the
 state switch is a hash change in the running page. `CanvasCompMaker` exports the player when `flightdeck canvas --help` lists
 `--player`, and records it as `canvas.ref.json` `player`. A revision without the player opens `export/<state>@<size>.html`,
-live. The viewer's navigation rule admits `about:srcdoc` in a subframe only; `lockdownScript` removes every frame but
-`<iframe sandbox="" srcdoc>`. Spec, "Errata: wave 2 player", has the details and what was measured.
+live. The viewer's navigation rule admits `about:srcdoc` in a subframe only, and only for a frame still in the page;
+`frameRefusalScript` (its own `WKContentWorld`) removes every frame but `<iframe sandbox="" srcdoc>`. Spec, "Errata: wave 2 player", has the details and what was measured.
 
 ---
 

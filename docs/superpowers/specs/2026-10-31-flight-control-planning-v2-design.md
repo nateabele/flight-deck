@@ -815,24 +815,40 @@ The maintainer: "I DO NOT WANT SNAPSHOTS ON THE PHONE, I WANT INTERACTIVE COMPS.
 The maintainer: "I DO NOT WANT SNAPSHOTS ON THE PHONE, I WANT INTERACTIVE COMPS." A canvas comp on the phone is now the canvas player,
 not a static page, whenever its revision carries the player. These bind over §8, §10, §18 and the wave 2 comps errata.
 
-- **Export.** `CanvasCompMaker` passes `export-checkpoint … --player` when `flightdeck canvas --help` lists the flag, so a build
-  without the canvas player still makes static comps. `canvas.ref.json` gains an optional `player` (`export/player.html`),
-  written only when the export's `checkpoint.json` declares `player:{entry,script,document,format}` and the entry and script are
-  files of the export. The manifest's `entry` is the export's own `entry`: the static `export/<screen>@<viewport>.html`, or
+- **Export.** `CanvasCompMaker` passes `export-checkpoint … --player` when the `export-checkpoint` usage line of `flightdeck
+  canvas --help` lists the option (the flag elsewhere in the help does not count), so a build without the canvas player still
+  makes static comps. An export the CLI refuses for `--player` (`unexpected flag`/`unknown flag`) runs once more without it. `canvas.ref.json` gains an optional `player` (`export/player.html`),
+  written only when the export's `checkpoint.json` declares `player:{entry,script,document,format}`, the entry is an `.html`
+  page, and the entry and script are files of the export. The manifest's `entry` is the export's own `entry`: the static `export/<screen>@<viewport>.html`, or
   `export/index.html` from a player export that writes one.
 - **Phone entry.** With the `comps` flag, a comp revision that carries the player opens `<page>?size=<size>#<state>` in the card
   and the viewer (the defaults when unset). `<page>` is the player entry the revision's `export/checkpoint.json` records
-  (`player.entry`, when it and `player.script` are listed files; read from the phone's cache once fetched), else
+  (`player.entry`, when it is an `.html` page under `export/` and it and `player.script` are listed files), else
   `export/player.html`, else `export/index.html` (a later `--player` export also writes `index.html`, byte-identical to
-  `player.html`, and makes it the export's `entry`), each only beside `export/player.js`; with none of these, the static page. The state and size switches change
+  `player.html`, and makes it the export's `entry`), each only beside `export/player.js`; with none of these, the static page.
+  The page is chosen once per revision, after its files are on the phone: `VisualLoader.playerPage` reads and parses
+  `checkpoint.json` off the main thread and keeps the answer, and the card and the viewer only read that. The state and size switches change
   the hash and query; a state switch is a hash change in the running page, not a reload. A revision without the player opens its
   static page per state and size, still live. No new capability flag: the player is files of the revision the Mac already serves,
   and an older Mac never lists them.
 - **Frames.** The navigation rule now looks at the frame. The top frame may load `fdvisual:` or `about:blank`; a subframe may load
   only `about:srcdoc` (the player's ManagedHTML frame) or `about:blank`; a navigation with no target frame (a new window) is
-  refused. A frame with `src` never loads, even on `fdvisual:`. `lockdownScript` also removes, as it is added or changed (`src`,
-  `sandbox`, `srcdoc`, `data`), every `iframe` but `<iframe sandbox="" srcdoc>` (no `src`, an empty token list) and every
-  `frame`, `object` and `embed`, in the document and in each shadow root the page attaches.
+  refused. A frame with `src` never loads, even on `fdvisual:`. For a frame's load the policy also asks the frame, in the refusal's
+  world, whether it is still there, and cancels the load when it is gone (`VisualWebConfig.decide`).
+- **Frame refusal (review E fix round 1).** `frameRefusalScript` runs in its own `WKContentWorld`
+  (`VisualWebConfig.refusalWorld`), at document start, in every frame. It shares the page's DOM but none of its prototypes, so
+  page script that replaces `Element.prototype.remove`/`matches`, the Array iterator or `MutationObserver.prototype.observe`
+  changes nothing it uses (each is tested). It removes, as it is added or changed (`src`, `sandbox`, `srcdoc`, `data`), every
+  `iframe` but `<iframe sandbox="" srcdoc>` (no `src`, an empty token list) and every `frame`, `object` and `embed`, in the
+  document and in every shadow root it can see. What is guaranteed, measured per frame: a refused frame is removed before its
+  load can commit, and no script in it runs. WebKit has already asked the navigation policy about it (it asks as the frame is
+  inserted, before any script can run); the policy finds the frame gone and cancels it, so only the player-shaped frames are
+  allowed, start and commit.
+- **Shadow roots.** The page-world `lockdownScript` (API removals unchanged, all non-configurable) now also, with primordials
+  captured at document start: makes `attachShadow` always return an open root and mark its host `data-fd-shadow`, which the
+  refusal watches; makes `setHTMLUnsafe` (element and shadow root) parse through `innerHTML` and `Document.parseHTMLUnsafe`
+  through `DOMParser`, neither of which makes declarative shadow roots; and makes `document.write` and `writeln` do nothing,
+  during load too (wider than "after load": the parser would make declarative roots from written markup at any time).
 - **CSP.** `frame-src` stays `'none'`. Measured on the iOS simulator: WebKit draws an `<iframe sandbox="" srcdoc>` under a
   response policy of `frame-src 'none'` (srcdoc is not a fetch), so no wider source is needed. `script-src fdvisual:` (response
   header) and the player page's own `script-src 'self'` both admit `player.js` from the revision; the page fetches nothing (its
@@ -840,11 +856,13 @@ not a static page, whenever its revision carries the player. These bind over §8
 - **The lockdown and the srcdoc frame.** The lockdown is still installed for every frame (`forMainFrameOnly: false`), but WebKit
   runs no page-world script in a `sandbox=""` frame, the lockdown included ("Cannot execute JavaScript in this document"). Nothing
   else runs there either, so there is nothing for it to lock down; the frame's loads are stopped by the rule list, the inherited
-  CSP and the navigation rule. Every frame shape that could run script is removed by the lockdown in the parent.
+  CSP and the navigation rule. A frame shape that could run script is removed by the refusal before its load commits, except in
+  the residual case below.
 - **Size.** `player.js` is about 500 KB; `VisualLoader` fetches it in two `FileLimits.textChunk` chunks, hash-checks it whole and
   the cache keeps it under the 128 MB budget. A player export can hold up to 64 files, and the phone refuses a revision of more
   than 64 (`VisualLoader.maxFiles`); a revision adds its snapshots and `canvas.ref.json` to the export, so an export near the
   player's cap would not open on the phone (follow-up).
-- **Residual.** A closed declarative shadow root written in the page's own HTML is not observed. A frame in it still cannot load
-  a URL (navigation rule) or reach the network (rule list, CSP), but one with `sandbox="allow-scripts" srcdoc` would run its script
-  there, under the same lockdown script and policy as the page.
+- **Residual.** A closed declarative shadow root written in the page's own HTML (not by script: every script route is closed
+  above) is not seen by the refusal, and a script-running srcdoc frame in it runs (tested). A frame there still loads no URL: the
+  response policy's `frame-src 'none'` stops a frame `src` before it is a navigation, and the navigation rule is behind it. It
+  reaches nothing: the rule list and `connect-src` (tested against the beacon).

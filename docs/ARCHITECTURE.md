@@ -3258,8 +3258,9 @@ where its parent was. A comment sent from the canvas reaches the comp's thread t
 `<page>?size=<size>#<state>` (`<page>` is `checkpoint.json`'s recorded `player.entry`, else `player.html`, else `index.html`),
 so the comp is interactive (its controls work, a `navigate` control changes the
 screen); a revision without the player opens `export/<state>@<size>.html` live. The viewer admits exactly the player's frame:
-an `about:srcdoc` subframe (`VisualSchemeHandler.allowsNavigation(to:targetIsMainFrame:)`), with `lockdownScript` removing
-every other frame shape as it appears; `frame-src` stays `'none'`, under which WebKit still draws srcdoc.
+an `about:srcdoc` subframe still in the page (`VisualWebConfig.decide`), and `frameRefusalScript`, in its own content world
+so page script cannot tamper with it, removes every other frame shape before its load commits; the page-world lockdown closes
+the script routes to a shadow root the refusal could not see. `frame-src` stays `'none'`, under which WebKit still draws srcdoc.
 
 ## Visual providers (`Packages/HostKit/.../Providers/`, `Sources/ProviderKit/`)
 
