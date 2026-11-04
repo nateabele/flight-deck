@@ -114,7 +114,10 @@ public struct CanvasCompMaker: CanvasCompMaking {
         }
 
         let export = draft.appendingPathComponent(CanvasCompFiles.export, isDirectory: true)
-        let exported = try await call(["export-checkpoint", canvas, checkpoint, "--out", export.path], stdin: nil)
+        // The canvas player makes the comp interactive on the phone (wave 2 stream E). Asked for only when this CLI offers it,
+        // so a build without it still exports the static pages.
+        let player = await offersPlayer() ? ["--player"] : []
+        let exported = try await call(["export-checkpoint", canvas, checkpoint, "--out", export.path] + player, stdin: nil)
         guard exported.exitCode == 0 else { throw Self.failure(exported, doing: "export \(checkpoint)") }
         let manifest = try Self.exportManifest(export)
         // The default set, which is `VisualSnapshotPlan`'s: every screen at the default viewport, the default screen at every viewport.
@@ -124,7 +127,8 @@ public struct CanvasCompMaker: CanvasCompMaking {
         let states = Self.defaultFirst(manifest.screens, manifest.defaultScreen)
         let sizes = Self.defaultFirst(manifest.viewports, manifest.defaultViewport)
         let ref = CanvasCompRef(canvasID: canvas, documentID: document, branchID: branch, checkpointID: checkpoint, screens: states,
-                                viewports: sizes, createdBy: Self.author(draft), intakeID: intake, visualID: visualID, revision: revision)
+                                viewports: sizes, createdBy: Self.author(draft), intakeID: intake, visualID: visualID, revision: revision,
+                                player: manifest.player.map { CanvasCompFiles.export + "/" + $0 })
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
         try encoder.encode(ref).write(to: draft.appendingPathComponent(CanvasCompFiles.ref), options: .atomic)
         return CanvasCompResult(states: states, sizes: sizes, entry: CanvasCompFiles.export + "/" + manifest.entry)
@@ -159,6 +163,12 @@ public struct CanvasCompMaker: CanvasCompMaking {
             throw CanvasCompError.failed("the canvas could not plan going back to \(checkpoint)")
         }
         _ = try await json(["apply", canvas, try encode(["kind": "restore.apply", "request": request, "planHash": plan])])
+    }
+
+    /// Whether this `flightdeck` takes `export-checkpoint --player`: its `canvas --help` lists the flag. A failed probe is no.
+    private func offersPlayer() async -> Bool {
+        guard let help = try? await call(["--help"], stdin: nil), help.exitCode == 0 else { return false }
+        return String(decoding: help.stdout, as: UTF8.self).contains("--player")
     }
 
     /// One verb whose reply is a JSON object.
@@ -202,6 +212,8 @@ public struct CanvasCompMaker: CanvasCompMaking {
 
     struct ExportManifest {
         var screens: [String], viewports: [String], defaultScreen: String, defaultViewport: String, entry: String
+        /// `player.entry`, when the export wrote the player and its page is there.
+        var player: String? = nil
     }
     /// What `export/checkpoint.json` declares. The entry is a page of the export, never a path out of it.
     static func exportManifest(_ export: URL) throws -> ExportManifest {
@@ -213,7 +225,15 @@ public struct CanvasCompMaker: CanvasCompMaking {
               let entry = object["entry"] as? String, !entry.contains("/"), !entry.hasPrefix("."), entry.hasSuffix(".html") else {
             throw CanvasCompError.failed("the export declares no screens and viewports; declare them in the root's props (screens, viewports, defaultScreen, defaultViewport)")
         }
-        return ExportManifest(screens: screens, viewports: viewports, defaultScreen: defaultScreen, defaultViewport: defaultViewport, entry: entry)
+        // The player is recorded only as the export declares it (`player:{entry,script,document,format}`) and only when its entry
+        // and script are files of the export, so a revision never names a player page it does not carry.
+        let declared = object["player"] as? [String: Any]
+        let player = [declared?["entry"] as? String, declared?["script"] as? String].allSatisfy { name in
+            guard let name, !name.contains("/"), !name.hasPrefix(".") else { return false }
+            return FileManager.default.fileExists(atPath: export.appendingPathComponent(name).path)
+        } ? declared?["entry"] as? String : nil
+        return ExportManifest(screens: screens, viewports: viewports, defaultScreen: defaultScreen, defaultViewport: defaultViewport, entry: entry,
+                              player: player)
     }
 
     /// `VisualManifest` reads the first state and size as the defaults.

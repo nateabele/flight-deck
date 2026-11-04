@@ -17,6 +17,10 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
     /// A verb that never answers (the app hung on a socket reply).
     var hang: String?
     var streamed: [String] = []
+    /// `canvas --help` lists `export-checkpoint … [--player]`: the CLI of a build with the canvas player.
+    var offersPlayer = false
+    /// The app behind the CLI ignores `--player` (an app older than the CLI): it writes the static export only.
+    var appIgnoresPlayer = false
     /// The checkpoint each `restore.apply` brought the head back to.
     var restoredTo: [String] = []
     var log: [[String]] { lock.withLock { _log } }
@@ -44,6 +48,9 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
             guard createExit == 0 else { return CanvasCLIResult(exitCode: createExit, stdout: Data(), stderr: createStderr) }
             return ok(["canvasId": "c1", "documentId": "d1", "state": initialState])
         case "status": return ok(["state": "ready"])
+        case "--help":
+            let line = offersPlayer ? "  export-checkpoint ID CHECKPOINT --out DIR [--player]" : "  export-checkpoint ID CHECKPOINT --out DIR"
+            return CanvasCLIResult(exitCode: 0, stdout: Data("flightdeck canvas\n\(line)\n".utf8), stderr: "")
         case "stream":
             streamed.append(stdin.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "")
             nextRev += 1; head.rev = nextRev
@@ -78,7 +85,15 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
                                            "defaultScreen": "home", "defaultViewport": "phone",
                                            "screens": [["id": "settings", "label": "Settings"], ["id": "home", "label": "Home"]],
                                            "viewports": [["id": "desktop"], ["id": "phone"]]]
-            try JSONSerialization.data(withJSONObject: manifest).write(to: out.appendingPathComponent("checkpoint.json"))
+            var written = manifest
+            if arguments.dropFirst(5).contains("--player") {
+                guard offersPlayer else { return CanvasCLIResult(exitCode: 64, stdout: Data(), stderr: "flightdeck: canvas export-checkpoint: unknown flag --player") }
+                if !appIgnoresPlayer {
+                    written["player"] = ["entry": "player.html", "script": "player.js", "document": "document.json", "format": "fd-canvas-player-1"]
+                    for name in ["player.html", "player.js", "document.json"] { try Data(name.utf8).write(to: out.appendingPathComponent(name)) }
+                }
+            }
+            try JSONSerialization.data(withJSONObject: written).write(to: out.appendingPathComponent("checkpoint.json"))
             for page in ["home@phone", "home@desktop", "settings@phone", "settings@desktop"] {
                 try Data("<p>\(page)</p>".utf8).write(to: out.appendingPathComponent(page + ".html"))
             }
@@ -109,11 +124,12 @@ final class CanvasCompMakerTests: XCTestCase {
         let cli = FakeCanvasCLI()
         let result = try await maker(cli).makeComp(intake: intake, visualID: "settings-flow", revision: 1, draft: draft)
         XCTAssertEqual(cli.verbs, ["create", "apply:checkpoint.list", "stream", "apply:checkpoint.list", "apply:checkpoint.create",
-                                   "apply:checkpoint.list", "export-checkpoint", "snapshot"])
+                                   "apply:checkpoint.list", "--help", "export-checkpoint", "snapshot"])
         XCTAssertEqual(cli.log[0], ["create", "--intake", intake.uuidString, "--visual", "settings-flow"])
         XCTAssertTrue(cli.streamed.first?.contains("r1-a") == true, "the agent's NDJSON was streamed as it is")
-        XCTAssertEqual(cli.log[6], ["export-checkpoint", "c1", "settings-flow-r1", "--out", draft.appendingPathComponent("export").path])
-        XCTAssertEqual(cli.log[7], ["snapshot", "c1", "settings-flow-r1", "--out", draft.path])
+        XCTAssertEqual(cli.log[7], ["export-checkpoint", "c1", "settings-flow-r1", "--out", draft.appendingPathComponent("export").path],
+                       "a CLI without the player gets no --player")
+        XCTAssertEqual(cli.log[8], ["snapshot", "c1", "settings-flow-r1", "--out", draft.path])
         // The defaults first: `VisualManifest` reads the first state and size as the default.
         XCTAssertEqual(result, CanvasCompResult(states: ["home", "settings"], sizes: ["phone", "desktop"], entry: "export/home@phone.html"))
         let ref = try JSONDecoder().decode(CanvasCompRef.self, from: Data(contentsOf: draft.appendingPathComponent("canvas.ref.json")))
@@ -125,6 +141,43 @@ final class CanvasCompMakerTests: XCTestCase {
         XCTAssertEqual(Set(raw.keys), ["canvasID", "documentID", "branchID", "checkpointID", "screens", "viewports", "createdBy", "intakeID", "visualID", "revision"],
                        "the CanvasArtifact shape of spec §8")
         XCTAssertTrue(FileManager.default.fileExists(atPath: draft.appendingPathComponent("snapshot@home-phone.png").path))
+    }
+
+    /// Wave 2 stream E: a CLI that offers the canvas player exports with `--player`, and the reference names the player's
+    /// entry, so the phone opens the comp interactive.
+    func testACLIWithThePlayerExportsItAndTheRefNamesItsEntry() async throws {
+        let cli = FakeCanvasCLI(); cli.offersPlayer = true
+        let result = try await maker(cli).makeComp(intake: intake, visualID: "settings-flow", revision: 1, draft: draft)
+        let export = try XCTUnwrap(cli.log.first { $0[0] == "export-checkpoint" })
+        XCTAssertEqual(export, ["export-checkpoint", "c1", "settings-flow-r1", "--out", draft.appendingPathComponent("export").path, "--player"])
+        XCTAssertEqual(result.entry, "export/home@phone.html", "the manifest's entry stays the static page release and the Mac read")
+        let ref = try JSONDecoder().decode(CanvasCompRef.self, from: Data(contentsOf: draft.appendingPathComponent("canvas.ref.json")))
+        XCTAssertEqual(ref.player, "export/player.html")
+        XCTAssertTrue(ref.isConsistent)
+        for name in ["player.html", "player.js", "document.json"] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: draft.appendingPathComponent("export/\(name)").path), name)
+        }
+    }
+
+    /// A CLI that takes `--player` in front of an app that writes no player (its `checkpoint.json` names none) records none,
+    /// and the comp is the static export it always was.
+    func testAnExportThatWroteNoPlayerRecordsNone() async throws {
+        let cli = FakeCanvasCLI(); cli.offersPlayer = true; cli.appIgnoresPlayer = true
+        _ = try await maker(cli).makeComp(intake: intake, visualID: "settings-flow", revision: 1, draft: draft)
+        XCTAssertEqual(cli.log.first { $0[0] == "export-checkpoint" }?.last, "--player")
+        let ref = try JSONDecoder().decode(CanvasCompRef.self, from: Data(contentsOf: draft.appendingPathComponent("canvas.ref.json")))
+        XCTAssertNil(ref.player)
+        let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: draft.appendingPathComponent("canvas.ref.json"))) as! [String: Any]
+        XCTAssertNil(raw["player"], "no key at all: canvas.ref.json is the shape it was")
+    }
+
+    /// An older `canvas.ref.json`, written before the player, still reads.
+    func testARefWrittenBeforeThePlayerStillDecodes() throws {
+        let old = #"{"canvasID":"c1","documentID":"d1","branchID":"main","checkpointID":"a-r1","screens":["home"],"viewports":["phone"],"#
+            + #""createdBy":"thread","intakeID":"\#(intake.uuidString)","visualID":"a","revision":1}"#
+        let ref = try JSONDecoder().decode(CanvasCompRef.self, from: Data(old.utf8))
+        XCTAssertNil(ref.player)
+        XCTAssertTrue(ref.isConsistent)
     }
 
     func testARetryAfterTheCheckpointLandedStreamsNothingAgain() async throws {

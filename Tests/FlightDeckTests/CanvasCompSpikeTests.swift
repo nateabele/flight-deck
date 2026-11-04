@@ -18,6 +18,8 @@ final class InProcessCanvasCLI: CanvasCLI, @unchecked Sendable {
             Task { @MainActor in
                 do {
                     guard case .canvas(let command) = try CLIArguments.parse(["canvas"] + arguments).command else { throw CLIUsageError("not canvas") }
+                    // `canvas --help` never reaches the app: `CLIRunner` prints the usage itself.
+                    if command.operation == "help" { return continuation.resume(returning: CanvasCLIResult(exitCode: 0, stdout: Data(CanvasArguments.help.utf8), stderr: "")) }
                     let input = try stdin.map { try FileHandle(forReadingFrom: $0) }
                     var out: [String] = [], err: [String] = [], cid = 0, requests: [Int: FleetRequest] = [:]
                     var runner: CanvasCommandRunner?
@@ -124,11 +126,16 @@ final class CanvasCompSpikeTests: XCTestCase {
         let files = Set(try XCTUnwrap(store.revision(VisualID(rawValue: "pairing")!, r: 1)).manifest.files.map(\.path))
         XCTAssertTrue(files.isSuperset(of: ["canvas.ref.json", "export/home@phone.html", "export/settings@desktop.html", "export/checkpoint.json",
                                             "snapshot@home-phone.png", "snapshot@settings-phone.png", "snapshot@home-desktop.png"]), "\(files.sorted())")
+        // Wave 2 stream E: a build whose CLI offers the canvas player exports it, and the revision names it for the phone.
+        let offersPlayer = CanvasArguments.help.contains("--player")
+        XCTAssertEqual(files.isSuperset(of: ["export/player.html", "export/player.js", "export/document.json"]), offersPlayer, "\(files.sorted())")
+        let ref = try JSONDecoder().decode(CanvasCompRef.self, from: XCTUnwrap(store.read(VisualID(rawValue: "pairing")!, r: 1, name: "canvas.ref.json", offset: 0, limit: 65_536)).data)
+        XCTAssertEqual(ref.player, offersPlayer ? "export/player.html" : nil)
         let png = try XCTUnwrap(store.read(VisualID(rawValue: "pairing")!, r: 1, name: "snapshot@home-phone.png", offset: 0, limit: 10_000_000)).data
         let shot = try XCTUnwrap(NSBitmapImageRep(data: png))
         XCTAssertGreaterThanOrEqual(shot.pixelsWide, 390, "a phone-wide picture")
         XCTAssertFalse(VisualBlockView.isBlank(try XCTUnwrap(NSImage(data: png))), "the canvas's snapshot of home@phone is not blank")
-        evidence.append("1: made pairing-r1 headless as intakeRunner, \(files.count) files, snapshot \(shot.pixelsWide)x\(shot.pixelsHigh)")
+        evidence.append("1: made pairing-r1 headless as intakeRunner, \(files.count) files, snapshot \(shot.pixelsWide)x\(shot.pixelsHigh), player \(ref.player ?? "none")")
 
         // 3 (and the restricted edit): text only, through the attachment model's edit mode; saving makes pairing-r2.
         var saved: CanvasArtifact?

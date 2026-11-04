@@ -50,12 +50,16 @@ public struct CanvasCompRef: Codable, Equatable, Sendable {
     public var intakeID: UUID
     public var visualID: String
     public var revision: Int
+    /// The canvas player's entry page, relative to the revision folder (`export/player.html`), when the export has the
+    /// player (`export-checkpoint --player`, its `checkpoint.json` `player.entry`); nil for a static export, and absent
+    /// from a reference written before the player (wave 2 stream E).
+    public var player: String?
 
     public init(canvasID: String, documentID: String, branchID: String, checkpointID: String, screens: [String], viewports: [String],
-                createdBy: String, intakeID: UUID, visualID: String, revision: Int) {
+                createdBy: String, intakeID: UUID, visualID: String, revision: Int, player: String? = nil) {
         self.canvasID = canvasID; self.documentID = documentID; self.branchID = branchID; self.checkpointID = checkpointID
         self.screens = screens; self.viewports = viewports; self.createdBy = createdBy; self.intakeID = intakeID
-        self.visualID = visualID; self.revision = revision
+        self.visualID = visualID; self.revision = revision; self.player = player
     }
 
     /// Consistent: a known author, and a checkpoint named for its revision.
