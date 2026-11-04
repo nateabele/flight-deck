@@ -134,3 +134,6 @@ for retries after lost acknowledgments: recovery indexes original intent before 
 then native permission/lease checks and deduplication precede stale-sequence checks. A genuinely
 new comparison needs a new event ID. Replay/Undo/branch adoption never execute control actions
 or agent deliveries. Exact unavailable historical kit versions remain read-only/exportable.
+
+History's own undo copies (`history-…` IDs) are internal: preview, inspect, export, snapshot and restore refuse them with
+`checkpoint_internal`. Name a checkpoint you created.

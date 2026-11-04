@@ -158,9 +158,10 @@ export class Replayer {
    * - a checkpoint made by `checkpoint.create`: every node ID in it, and every node its dependencies reference (external and inherited cross-node edges), on any branch;
    * - an annotation: its `nodeId` and its `fallback.ancestry` IDs;
    * - a sent comment (`feedback.sent`, the delivery outbox's frozen context): its selection node and its threads' `nodeId` and ancestry.
-   * The before/source captures history takes of itself (`history-` checkpoints, carried by `restore.applied` lineage and `history.applied`) do not count.
-   * They are rollback bookkeeping: no list, export, panel entry or command result names one, undo reaches its before-image through the event that made it,
-   * and a restore from one resurrects its nodes whatever the tombstones say. Counting them would hold every abandoned node, so no rollback could free an ID.
+   * The before/source captures history takes of itself (`history-` checkpoints, carried by `restore.applied` lineage and `history.applied`) do NOT count. That is an explicit,
+   * approved exception: the maintainer's ruling "Bookkeeping, not public" (rollback-ids brief, Ruling 2; Kepler P2-2). They are rollback bookkeeping, never public: every public
+   * entry point that takes a checkpoint ID refuses one (`CanvasEngine.requireUserCheckpoint`, code `checkpoint_internal`), and only undo and history apply read them. Counting
+   * them would hold every abandoned node, so no rollback could free an ID.
    */
   rollbackRetention(source: HydratedCheckpoint): RollbackRetention {
     const referenced = new Set<string>(), thread = (t: Annotation) => { referenced.add(t.nodeId); for (const id of t.fallback.ancestry) referenced.add(id); };

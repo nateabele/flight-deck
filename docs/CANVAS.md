@@ -218,10 +218,16 @@ A rollback frees IDs; a delete retires them. An explicit `remove` tombstones its
 so an agent comp retry can restore to its base checkpoint and stream the same IDs again. Exactly these records keep a
 removed ID tombstoned: every node ID of a checkpoint made by `checkpoint.create`, plus every node its dependencies reference (external and inherited cross-node edges, which are not in its node set), on any branch; an annotation's `nodeId` and its
 `fallback.ancestry` IDs; and a sent comment's selection node and its threads' `nodeId` and ancestry (the delivery
-outbox's frozen contexts). The before/source captures history takes of itself (`history-` checkpoints) do not count: they
-are rollback bookkeeping. No checkpoint list, export, History panel entry or command result names one, undo reaches its
-before-image through the event that made it, and a restore from one resurrects its nodes whatever the tombstones say; the
-History panel's scope picker lists their node IDs only as labels (an empty history), never as a pointer to a node. Counting
+outbox's frozen contexts). The before/source captures history takes of itself (the `history-` checkpoint
+records restore, history and undo commits make) never reserve IDs: this is an explicit exception, approved by the maintainer as "Bookkeeping,
+not public" (rollback-ids brief, Ruling 2). They are rollback bookkeeping and are not public. Every entry point that takes a checkpoint ID
+refuses one with `checkpoint_internal`: the engine's `previewRestore`, `inspectCheckpoint`, `exportCheckpoint`, `restore.apply`, a
+feedback context's `checkpointId` and a new checkpoint's `parentCheckpointId`; the shell commands `restore.preview`,
+`checkpoint.inspect` and `checkpoint.export`; and native control and the CLI (`canvas apply`, `canvas export-checkpoint`, `canvas snapshot`),
+which forward to those and pass the refusal on unchanged. A capture is told from a user checkpoint by its origin, not its name: the index
+has no origin field, so a user checkpoint is one a `checkpoint.created` event made, and a user checkpoint whose ID happens to look like
+`history-…` is an ordinary checkpoint. Undo and history apply still read their captures internally, through the event that made them. No
+list, summary, history entry or export names one. Counting
 them would hold every abandoned node, so no rollback could free an ID. A restore of the whole document also frees the IDs
 the abandoned span (the events after the checkpoint) deleted. A scoped restore frees the IDs it removes plus the span-deleted
 IDs that were inside the restored scope when they were deleted: the deletion that counts is the latest one (a freed ID can be

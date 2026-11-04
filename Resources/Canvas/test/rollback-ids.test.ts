@@ -22,6 +22,7 @@ async function setup(snapshotEvery = 100, sealed = false) {
     const plan = await engine.previewRestore(request);
     assert.deepEqual(plan.conflicts, []);
     await engine.submit({ kind: 'restore.apply', request, planHash: plan.planHash });
+    return request.eventId;
   };
   const select = async (targetId: string, scopeId = 'page') => {
     const request = { eventId: `select-${++n}`, actorId: 'tester', scopeId, direction: 'select', targetId, expectedRevision: engine.state.revision, statePolicy: 'preserve-compatible', insertion: null } as any;
@@ -345,4 +346,38 @@ test('incarnation orphaning replays the same from a sealed snapshot and the full
   await fast.verified(); await full.verified();
   assert.equal(fast.recoveryStatus!.mode, 'snapshot'); assert.equal(full.recoveryStatus!.mode, 'full');
   for (const e of [engine, fast, full]) assert.deepEqual(orphans(e), { late: true, fresh: false });
+});
+
+// P2-2 (ruled "Bookkeeping, not public"): history's own before/source captures reserve no IDs and are not addressable through the public checkpoint paths.
+const captureId = (eventId: string, purpose = 'Before restore') => `history-${hashJson({ eventId, purpose })}`;
+const internal = { code: 'checkpoint_internal' };
+test('a history capture is refused by preview, inspect and export (apply cannot get a preview), and names no ID of its own', async () => {
+  const { engine, add, checkpoint, restore } = await setup();
+  await checkpoint('base'); await add('home');
+  const id = captureId(await restore('base'));
+  await assert.rejects(engine.previewRestore({ eventId: 'peek', actorId: 't', checkpointId: id, scopeId: 'page', expectedRevision: engine.state.revision, expectedScopeHash: hashScope(engine.state, 'page'), statePolicy: 'preserve-compatible', insertion: null }), internal);
+  await assert.rejects(engine.inspectCheckpoint(id), internal);
+  await assert.rejects(engine.exportCheckpoint(id), internal);
+  await assert.rejects(engine.submit({ kind: 'restore.apply', request: { eventId: 'peek', actorId: 't', checkpointId: id, scopeId: 'page', expectedRevision: engine.state.revision, expectedScopeHash: hashScope(engine.state, 'page'), statePolicy: 'preserve-compatible', insertion: null }, planHash: hashJson('x') } as any), { code: 'stale' });   // apply needs a preview, which is refused above
+  await assert.rejects(engine.exportCheckpoint('nope'), { code: 'checkpoint_missing' });
+  // Nothing public lists it.
+  const listed = JSON.stringify([engine.checkpoints, engine.checkpointSummaries(), engine.history]);
+  assert.ok(!listed.includes(id), 'no list, summary or history entry carries a capture ID');
+  // and it reserved nothing: home was freed
+  assert.ok(!engine.state.tombstones.includes('home'));
+});
+test('undo and history select still read their captures internally', async () => {
+  const { engine, add, checkpoint, restore } = await setup();
+  await checkpoint('base'); await add('home'); await restore('base');
+  const request = { eventId: 'undo-1', actorId: 'tester', scopeId: 'page', direction: 'undo', targetId: null, expectedRevision: engine.state.revision, statePolicy: 'preserve-compatible', insertion: null } as any;
+  const plan = await (engine as any).previewHistory(request); assert.deepEqual(plan.conflicts, []);
+  await engine.submit({ kind: 'history.apply', request, planHash: plan.planHash } as any);
+  assert.ok(engine.state.nodes.home, 'undo brought the abandoned node back');
+});
+test('a user checkpoint whose ID has the history- form is a user checkpoint, not a capture', async () => {
+  const { engine, checkpoint } = await setup();
+  const id = `history-${'a'.repeat(64)}`;
+  await checkpoint(id);
+  assert.equal((await engine.inspectCheckpoint(id) as any).checkpoint.id, id);
+  assert.ok((await engine.exportCheckpoint(id).catch((e: any) => e)).code !== 'checkpoint_internal');
 });

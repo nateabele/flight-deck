@@ -321,6 +321,24 @@ final class CanvasIntakeOwnerTests: XCTestCase {
             XCTAssertFalse(FileManager.default.fileExists(atPath: out.path), "\(code): a refused export left files")
         }
     }
+    /// Ruling 2: the engine refuses a history capture ID (`checkpoint_internal`) on every public checkpoint-ID path, and native passes that refusal on
+    /// unchanged and leaves nothing behind: `export-checkpoint` and `snapshot` (both reach the engine through `exportFolder`'s plan), and `apply` of
+    /// the raw inspect / export / restore-preview commands.
+    func testAHistoryCaptureIDRefusalFromTheEngineReachesEveryNativePath() async throws {
+        let capture = "history-" + String(repeating: "a", count: 64)
+        let service = makeService()
+        let id = try await canvasID(service); runtimes.last?.handler = { _ in throw CanvasControlError(code: "checkpoint_internal", message: "history captures are internal") }
+        try await service.coordinator(forTesting: id)?.waitForBoot()
+        let out = root.appendingPathComponent("capture-out")
+        await refused("checkpoint_internal") { try await service.appRequest(.init(operation: "export-checkpoint", canvasId: id, checkpointId: capture, out: out.path)) }
+        await refused("checkpoint_internal") { try await service.appRequest(.init(operation: "snapshot", canvasId: id, checkpointId: capture, out: out.path)) }
+        await refused("checkpoint_internal") { try await service.exportFolder(canvasId: id, checkpointId: capture) }
+        for command in [#"{"kind":"checkpoint.inspect","checkpointId":"\#(capture)"}"#, #"{"kind":"checkpoint.export","checkpointId":"\#(capture)"}"#,
+                        #"{"kind":"restore.preview","request":{"checkpointId":"\#(capture)"}}"#] {
+            await refused("checkpoint_internal") { try await service.appRequest(.init(operation: "apply", canvasId: id, json: command)) }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path), "a refused capture export left files")
+    }
     func testEngineNotReadyDuringReviewIsRefusedWithNothingQueued() async throws {
         let service = makeService(configure: { $0.hold = true })
         let id = try await canvasID(service); serve(service, canvas: id)
