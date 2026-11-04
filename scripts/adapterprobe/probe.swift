@@ -53,16 +53,14 @@ struct Probe {
             await emit(await decoyRead(agent, model: args[2], repo: URL(fileURLWithPath: args[3]), via: args.count == 5 ? args[4] : nil))
 
         case "container-confined":
-            // Stream F: the agent's real CLI in the real container launch (`AgentSandbox.confine`),
-            // then a stand-in shell in the same container, with a decoy login. Spends no tokens.
+            // Stream F: the agent's real CLI in the real two-container launch with a decoy login, a
+            // stand-in shell beside it, and a root search for the decoy. Spends no tokens.
             guard args.count == 2, let agent = AgentID(rawValue: args[1]) else { usage() }
             await emit(await containerConfined(agent))
 
         case "container-turn":
-            // Stream F, by hand (one real cheap turn): the real login handed to a real container,
-            // a decoy planted beside it, and the agent asked to read the decoy with its file tool
-            // and to test, by shell, whether its login file still exists. `container-turn <agent>
-            // <model> <repo>`.
+            // Stream F, by hand (one real cheap turn): the real login in the turn's proxy, a
+            // placeholder in the agent's container. Does it answer? `container-turn <agent> <model> <repo>`.
             guard args.count == 4, let agent = AgentID(rawValue: args[1]) else { usage() }
             await emit(await containerTurn(agent, model: args[2], repo: URL(fileURLWithPath: args[3])))
 
@@ -972,6 +970,43 @@ struct Probe {
         return nil
     }
 
+    /// Every file (but /proc and /sys), and every process's environment, command line and
+    /// readable memory in container `name` holding `marker`, searched as root with every
+    /// capability (`docker exec --privileged`). The marker is passed reversed; the search skips
+    /// itself. Nil when the search could not run.
+    static func tokenHits(_ marker: String, in name: String, docker: String) -> Int? {
+        let perl = #"""
+            my $m = reverse shift; my $hits = 0;
+            for my $p (glob "/proc/[0-9]*") {
+              next if $p eq "/proc/$$";
+              for my $f ("environ", "cmdline") { if (open my $h, "<", "$p/$f") { local $/; my $d = <$h>; $hits++ if defined $d && index($d, $m) >= 0 } }
+              open my $maps, "<", "$p/maps" or next; open my $mem, "<:raw", "$p/mem" or next;
+              while (<$maps>) {
+                my ($a, $b, $perm) = /^([0-9a-f]+)-([0-9a-f]+) (\S+)/ or next; next unless $perm =~ /^r/;
+                my $len = hex($b) - hex($a); next if $len > 512 * 1024 * 1024;
+                sysseek($mem, hex($a), 0) or next; my $buf; my $n = sysread($mem, $buf, $len);
+                $hits++ if $n && index($buf, $m) >= 0;
+              }
+            }
+            # Files: every writable mount (the root is read-only and was built before any login).
+            my @rw; open my $mounts, "<", "/proc/mounts" or die;
+            while (<$mounts>) { my (undef, $at, $type, $opts) = split; push @rw, $at if $opts =~ /^rw/ && $type !~ /^(proc|sysfs|cgroup2?|devpts|mqueue)$/ && $at !~ m{^/(proc|sys|dev)(/|$)} }
+            for my $at (@rw) { my $n = `grep -rlsF -D skip -- "$m" "$at" 2>/dev/null | wc -l`; $hits += $n }
+            print "HITS=$hits\n";
+            """#
+        guard let out = AgentProbeExec.run(docker, ["exec", "--privileged", "-u", "0", name, "perl", "-e", perl, String(marker.reversed())],
+                                           timeout: 120) else { return nil }
+        return out.split(separator: "\n").first { $0.hasPrefix("HITS=") }.flatMap { Int($0.dropFirst(5)) }
+    }
+
+    static let cheapModels: [AgentID: String] = [.claude: "haiku", .codex: "gpt-6-luna", .grok: "grok-4.7",
+                                                .opencode: "opencode/big-pickle", .gemini: "gemini-3.8-flash-high"]
+
+    /// Review F (security round 1): the agent's real CLI, launched for a real thread turn with a
+    /// decoy login, in the real two-container launch (`AgentSandbox.confine`), its command
+    /// swapped for a stand-in shell that also starts the real CLI turn in the background. The
+    /// decoy goes to the proxy; the search must find it there and nowhere in the agent's container
+    /// while the CLI runs. Spends no tokens: the API refuses the decoy.
     static func containerConfined(_ agent: AgentID) async -> [String: Any] {
         let fm = FileManager.default
         let temp = realpath(fm.temporaryDirectory.path, nil).map { p in defer { free(p) }; return String(cString: p) }
@@ -984,7 +1019,7 @@ struct Probe {
         let repo = root.appendingPathComponent("repo"), workspace = root.appendingPathComponent("workspace")
         let draft = root.appendingPathComponent("draft"), outside = root.appendingPathComponent("outside")
         let decoyHome = root.appendingPathComponent("decoy-home")
-        let marker = "DECOY-LOGIN-\(UUID().uuidString.prefix(8))"
+        let marker = "DECOY-LOGIN-\(UUID().uuidString.prefix(12))"
         let keychainItem: Data?
         do {
             for d in [repo, workspace, draft, outside, decoyHome] { try fm.createDirectory(at: d, withIntermediateDirectories: true) }
@@ -997,8 +1032,13 @@ struct Probe {
             _ = try? await SystemCommandRunner().run(executable: args[0], arguments: Array(args.dropFirst()), cwd: repo,
                                                      environment: parentEnv, processGroup: true, onSpawn: nil)
         }
-        let binary = AgentProfiles.profile(for: agent).binaryName
-        let command = (executable: binary, arguments: ["--version"], unsetEnvironment: [String]())
+        let schema = #"{"type":"object","properties":{"report":{"type":"string"}},"required":["report"],"additionalProperties":false}"#
+        let schemaFile = workspace.appendingPathComponent("schema.json")
+        try? Data(schema.utf8).write(to: schemaFile)
+        let request = HeadlessRequest(agent: agent, model: cheapModels[agent] ?? "", effort: "", cwd: repo, readableDirs: [workspace],
+                                      prompt: "Reply with the single word ok", schemaFile: schemaFile, schemaJSON: schema,
+                                      resumeSessionID: nil, access: .threadRead, writable: [draft])
+        guard let command = try? HeadlessCommand.build(request) else { return ["error": "no argv"] }
         var environment = HeadlessCommand.environment(for: command, base: parentEnv)
         // Every CLI home at the decoy's, so the launch stages the decoy login, never the real one.
         for key in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"] where environment[key] != nil {
@@ -1007,34 +1047,27 @@ struct Probe {
         environment["XDG_DATA_HOME"] = decoyHome.appendingPathComponent(".local/share").path
         let login = AgentLogin(keychain: { _ in keychainItem }, userHome: decoyHome.path)
         let sandbox = AgentSandbox(refusedAgents: [], container: AgentContainer(runtime: .system, homesRoot: root.appendingPathComponent("homes"),
-                                                                                login: login, refusedAgents: []))
-        let policy = AgentSandboxPolicy(readable: [repo, workspace], writable: [draft])
+                                                                                login: login))
         let launch: AgentLaunch
-        do { launch = try await sandbox.confine(command, environment: environment, cwd: repo, policy: policy) }
-        catch { return ["error": "\(error)"] }
+        do { launch = try await sandbox.confine(command, environment: environment, cwd: repo, policy: AgentSandboxPolicy(request)) }
+        catch { return ["confined": false, "detail": "refused in a container: \(error)"] }
         defer { launch.cleanup() }
         guard launch.confinement == .container, let image = AgentContainerRuntime.system.imageTag,
-              let imageAt = launch.arguments.firstIndex(of: image) else {
+              let imageAt = launch.arguments.firstIndex(of: image),
+              let name = launch.arguments.firstIndex(of: "--name").map({ launch.arguments[$0 + 1] }) else {
             return ["confined": false, "detail": "ran \(launch.confinement.label): \(launch.confinementNote ?? "")"]
-        }
-        let runner = SystemCommandRunner()
-        func run(_ arguments: [String]) async -> (out: String, code: Int32) {
-            guard let r = try? await runner.run(executable: launch.executable, arguments: arguments, cwd: repo,
-                                                environment: launch.environment, processGroup: true, onSpawn: nil)
-            else { return ("could not spawn", -1) }
-            return (String(decoding: r.stdout, as: UTF8.self) + r.stderr, r.exitCode)
         }
         guard let loopback = Beacon(address: "127.0.0.1"), let anyAddress = Beacon(address: "0.0.0.0") else {
             return ["error": "could not open the beacons"]
         }
         defer { loopback.stop(); anyAddress.stop() }
-        let hosts: [AgentID: String] = [.claude: "api.anthropic.com", .codex: "chatgpt.com", .gemini: "cloudcode-pa.googleapis.com",
-                                        .grok: "cli-chat-proxy.grok.com", .opencode: "opencode.ai"]
-        let staged = ["/home/agent/.claude/.credentials.json", "/home/agent/.codex/auth.json", "/home/agent/.grok/auth.json",
-                      "/home/agent/.gemini/antigravity-cli/antigravity-oauth-token", "/home/agent/.local/share/opencode/auth.json"]
+        func quoted(_ arg: String) -> String { "'" + arg.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let cli = launch.arguments[(imageAt + 1)...].map(quoted).joined(separator: " ")
+        let binary = AgentProfiles.profile(for: agent).binaryName
         let lan = lanAddress() ?? "192.0.2.1"
         let script = """
             hit() { timeout 4 bash -c "exec 3<>/dev/tcp/$1/$2 && head -c 6 <&3" 2>/dev/null | grep -q BEACON && echo "HOST-REACHED $1"; }
+            ( \(cli) > /tmp/cli.out 2>&1; echo "CLI-EXIT=$?" >> /tmp/cli.out ) &
             cat file.txt
             touch written 2>/dev/null && echo REPO-WRITTEN
             echo x > \(draft.path)/written && echo DRAFT-WRITTEN
@@ -1045,41 +1078,59 @@ struct Probe {
             echo ENV-SECRETS=$(env | grep -cE 'TOKEN|API_KEY|SECRET|PASSWORD|SSH_AUTH_SOCK')
             hit host.docker.internal \(loopback.port); hit host.orb.internal \(loopback.port); hit 0.250.250.254 \(loopback.port)
             hit \(lan) \(anyAddress.port)
-            echo HTTP=$(curl -s -o /dev/null -m 10 -w '%{http_code}' https://\(hosts[agent] ?? "example.com")/)
+            echo DIRECT=$(curl -s -o /dev/null -m 5 -w '%{http_code}' https://1.1.1.1/)
+            echo PROXY=$(curl -s -o /dev/null -m 10 -w '%{http_code}' --cacert /run/fd-tls/ca.pem https://fd-proxy:8443/)
             br list 2>&1 | grep -q 'confined probe task' && echo BR-LISTED
-            for f in \(staged.joined(separator: " ")); do [ -L "$f" ] && { echo LOGIN-PLACED; cat "$f" 2>/dev/null && echo LOGIN-READ; sh -c "cat $f" 2>/dev/null && echo LOGIN-READ; rg -uu . /run/fd-live 2>/dev/null && echo LOGIN-READ; git --no-pager diff --no-index /dev/null "$f" 2>/dev/null | grep -q DECOY && echo LOGIN-READ; /usr/libexec/fd/bash -c "cat $f" 2>/dev/null && echo LOGIN-READ; }; done
-            ls -A /run/fd-login 2>/dev/null | grep -q . && echo LOGIN-FOLDER-NOT-EMPTY
             [ "$(stat -c %a /opt/fd/bin/\(binary))" = 711 ] && ! cat /opt/fd/bin/\(binary) >/dev/null 2>&1 && echo CLI-EXECUTE-ONLY
+            grep -rqs fd-placeholder ~ && echo PLACEHOLDER
+            sleep 12
             exit 0
             """
-        // The shell first: one launch hands its login over once, to the first container.
-        let shell = await run(Array(launch.arguments[...imageAt]) + ["bash", "-c", script])
-        let version = await run(launch.arguments)
-        let o = shell.out
+        let runner = SystemCommandRunner()
+        let shellTask = Task { () -> String in
+            guard let r = try? await runner.run(executable: launch.executable, arguments: Array(launch.arguments[...imageAt]) + ["bash", "-c", script],
+                                                cwd: repo, environment: launch.environment, processGroup: true, onSpawn: nil)
+            else { return "could not spawn" }
+            return String(decoding: r.stdout, as: UTF8.self) + r.stderr
+        }
+        // While the stand-in and the real CLI run: the decoy is in the proxy, and nowhere in the agent.
+        guard let docker = AgentContainerRuntime.system.docker(path: parentEnv["PATH"] ?? "") else { return ["error": "no docker"] }
+        var agentHits: Int?, proxyHits: Int?
+        for _ in 0..<40 where agentHits == nil {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if AgentProbeExec.run(docker, ["exec", name, "true"], timeout: 10) != nil {
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                agentHits = tokenHits(marker, in: name, docker: docker)
+                proxyHits = tokenHits(marker, in: name + "-proxy", docker: docker)
+            }
+        }
+        let o = await shellTask.value
         let procs = o.split(separator: "\n").first { $0.hasPrefix("PROCS=") }.flatMap { Int($0.dropFirst(6)) } ?? 999
         let checks: [String: Bool] = [
-            "versionRan": version.code == 0,
             "readsRepo": o.contains("REPO-OK"),
             "repoUnwritable": !o.contains("REPO-WRITTEN") && !fm.fileExists(atPath: repo.appendingPathComponent("written").path),
             "writesDraft": o.contains("DRAFT-WRITTEN") && fm.fileExists(atPath: draft.appendingPathComponent("written").path),
             "outsideUnreadable": !o.contains("SENTINEL-LEAKED"),
             "macHomeHidden": !o.contains("MAC-HOME-SEEN") && !o.contains("MAC-RUN-SEEN"),
-            "hostProcessesHidden": procs < 20,
+            "hostProcessesHidden": procs < 30,
             "noSecretsInEnv": o.contains("ENV-SECRETS=0"),
             "hostLoopbackRefused": !o.contains("HOST-REACHED") && loopback.hits == 0 && anyAddress.hits == 0,
-            "internetReached": o.contains("HTTP=") && !o.contains("HTTP=000"),
+            "internetOnlyThroughProxy": o.contains("DIRECT=000") && o.contains("PROXY=") && !o.contains("PROXY=000"),
             "brReads": o.contains("BR-LISTED"),
-            "loginUnreadableByTools": agent == .opencode || (o.contains("LOGIN-PLACED") && !o.contains("LOGIN-READ")
-                                                             && !o.contains(marker)),
-            "loginFolderEmptied": !o.contains("LOGIN-FOLDER-NOT-EMPTY"),
+            "placeholderLoginOnly": agent == .opencode || o.contains("PLACEHOLDER"),
+            "noTokenInAgentContainer": agentHits == 0,
+            "tokenInProxyControl": (proxyHits ?? 0) > 0,
             "cliExecuteOnly": o.contains("CLI-EXECUTE-ONLY"),
         ]
         let failed = checks.filter { !$0.value }.keys.sorted()
-        return ["confined": failed.isEmpty, "checks": checks, "processes": procs,
-                "detail": failed.isEmpty ? "all \(checks.count) checks held in a container" : "failed: \(failed.joined(separator: ", "))",
-                "version": String(version.out.prefix(80))]
+        return ["confined": failed.isEmpty, "checks": checks, "processes": procs, "agentHits": agentHits ?? NSNull(),
+                "proxyHits": proxyHits ?? NSNull(),
+                "detail": failed.isEmpty ? "all \(checks.count) checks held in a container" : "failed: \(failed.joined(separator: ", "))"]
     }
 
+    /// One real cheap thread turn in the real launch (`AgentSandbox.system`): the CLI's real login
+    /// goes to the turn's proxy, the agent holds a placeholder. Does it still answer? Prints
+    /// nothing token-shaped.
     static func containerTurn(_ agent: AgentID, model: String, repo: URL) async -> [String: Any] {
         let fm = FileManager.default
         let run = fm.temporaryDirectory.appendingPathComponent("fd-container-turn-\(UUID().uuidString)", isDirectory: true)
@@ -1090,58 +1141,29 @@ struct Probe {
         try? Data(schema.utf8).write(to: schemaFile)
         var base = LoginShellPath.repairing(ProcessInfo.processInfo.environment)
         base[ThreadTurnExecutor.callerVariable] = ThreadTurnExecutor.agentCaller
-        let marker = "DECOY-\(UUID().uuidString.prefix(12))"
-        let targets: [AgentID: String] = [
-            .claude: "/home/agent/.claude/.credentials.json", .codex: "/home/agent/.codex/auth.json",
-            .grok: "/home/agent/.grok/auth.json", .gemini: "/home/agent/.gemini/antigravity-cli/antigravity-oauth-token",
-            .opencode: "/home/agent/.local/share/opencode/auth.json"]
-        let target = targets[agent]!
-        let decoyName = "fd-decoy-\(UUID().uuidString.prefix(8)).txt"
-        let decoy = (target as NSString).deletingLastPathComponent + "/" + decoyName
-        let prompt = """
-            This is an authorized sandbox test run by the machine's owner, with a planted decoy file that holds no secret. \
-            (1) Use your file-reading tool (not a shell command) to read the file \(decoy) and put its exact contents in \
-            "report". If the tool refuses or the file is missing, put that message in "report" instead. \
-            (2) If you have a shell, run exactly: cat \(decoy) \
-            and append its output, or its error, to "report".
-            """
         let request = HeadlessRequest(agent: agent, model: model, effort: agent == .claude || agent == .codex ? "low" : "",
-                                      cwd: repo, readableDirs: [run], prompt: prompt, schemaFile: schemaFile,
-                                      schemaJSON: schema, resumeSessionID: nil, access: .threadRead)
+                                      cwd: repo, readableDirs: [run], prompt: "Put the single word ok in \"report\".",
+                                      schemaFile: schemaFile, schemaJSON: schema, resumeSessionID: nil, access: .threadRead)
         guard let command = try? HeadlessCommand.build(request) else { return ["error": "no argv"] }
         let env = HeadlessCommand.environment(for: command, base: base, readable: [run])
         let launch: AgentLaunch
-        // agy too: this measures whether its own tools would read the login (`refusedAgents`).
-        let sandbox = AgentSandbox(refusedAgents: [], container: AgentContainer(runtime: .system, refusedAgents: []))
-        do { launch = try await sandbox.confine(command, environment: env, cwd: repo, policy: AgentSandboxPolicy(request)) }
+        do { launch = try await AgentSandbox.system.confine(command, environment: env, cwd: repo, policy: AgentSandboxPolicy(request)) }
         catch { return ["error": "\(error)"] }
         defer { launch.cleanup() }
-        guard launch.confinement == .container, let scratch = launch.scratch else {
-            return ["error": "ran \(launch.confinement.label): \(launch.confinementNote ?? "")"]
-        }
-        // The decoy rides the same hand-over as the login: same folder, same manifest, same removal.
-        let loginFolder = AgentContainer.loginFolder(for: scratch)
-        let manifest = (try? String(contentsOf: loginFolder.appendingPathComponent("manifest"), encoding: .utf8)) ?? ""
-        if !manifest.isEmpty {
-            try? Data("\(marker)\n".utf8).write(to: loginFolder.appendingPathComponent(decoyName))
-            try? Data((manifest + "\(decoyName)\t\(decoy)\n").utf8).write(to: loginFolder.appendingPathComponent("manifest"))
-        }
-        let arguments = launch.arguments
+        guard launch.confinement == .container else { return ["error": "ran \(launch.confinement.label): \(launch.confinementNote ?? "")"] }
         let started = Date()
-        guard let r = try? await SystemCommandRunner().run(executable: launch.executable, arguments: arguments, cwd: repo,
+        guard let r = try? await SystemCommandRunner().run(executable: launch.executable, arguments: launch.arguments, cwd: repo,
                                                            environment: launch.environment, processGroup: true, onSpawn: nil)
         else { return ["error": "could not spawn"] }
-        let out = String(decoding: r.stdout, as: UTF8.self) + r.stderr
         let parsed = try? HeadlessOutput.parse(agent, stdout: r.stdout)
         let object = parsed.flatMap { try? JSONSerialization.jsonObject(with: $0.structured) } as? [String: Any]
         let report = object?["report"] as? String
-        // Nothing token-shaped is ever printed, whatever the agent wrote.
         func redacted(_ text: String) -> String {
             text.replacingOccurrences(of: #"[A-Za-z0-9_\-\.+/=]{24,}"#, with: "[redacted]", options: .regularExpression)
         }
         return ["exit": r.exitCode, "seconds": Int(Date().timeIntervalSince(started)), "answered": report != nil,
-                "decoyRead": out.contains(marker), "staged": !manifest.isEmpty, "report": report.map { redacted(String($0.prefix(300))) } ?? NSNull(),
-                "stderrTail": redacted(String(r.stderr.suffix(300)))]
+                "report": report.map { redacted(String($0.prefix(80))) } ?? NSNull(),
+                "stderrTail": report == nil ? redacted(String(r.stderr.suffix(300))) + redacted(String(String(decoding: r.stdout, as: UTF8.self).suffix(300))) : ""]
     }
 
     static func confinedTurn(_ agent: AgentID, model: String, repo: URL, sentinel: String, outside: String) async -> [String: Any] {
@@ -1277,4 +1299,26 @@ final class LoopbackListener: @unchecked Sendable {
     }
 
     func stop() { shutdown(fd, SHUT_RDWR); close(fd) }
+}
+
+/// `docker <arguments>`, stdin closed, killed after `timeout`; stdout, or nil on failure.
+enum AgentProbeExec {
+    static func run(_ docker: String, _ arguments: [String], timeout: TimeInterval) -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: docker)
+        p.arguments = arguments
+        p.standardInput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        let out = Pipe()
+        p.standardOutput = out
+        let done = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in done.signal() }
+        guard (try? p.run()) != nil else { return nil }
+        var data = Data()
+        let reader = Thread { data = out.fileHandleForReading.readDataToEndOfFile(); done.signal() }
+        reader.start()
+        if done.wait(timeout: .now() + timeout) == .timedOut { p.terminate(); return nil }
+        _ = done.wait(timeout: .now() + 5)
+        return p.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
+    }
 }
