@@ -51,7 +51,7 @@ engines immediately; native `read`, `export`, and `status` still work. `read` re
 and an opaque replay journal, not a second Swift reduction of the document. Status reports the
 latest live engine acknowledgment when one exists. History survives closing the originating tab.
 
-The built-in `apple-kit-1.3.0` supplies semantic SwiftUI-style names with bounded AppKit
+The built-in `apple-kit-1.4.0` supplies semantic SwiftUI-style names with bounded AppKit
 aliases: Button/NSButton, text/search/secure fields and editor, checkbox/radio/toggle,
 slider/stepper, segments/popup, progress, keyed lists/tables, toolbar/sidebar/window,
 sheet/popover, NavigationSplitView, stacks/forms/group boxes/text, scrolling and disclosure, and the
@@ -995,3 +995,24 @@ Real WebKit on the test Mac (macOS 15.7.2, `--long-boot`, 1,000 nodes, 1,510 eve
 - The digest pass encodes less: strings are encoded once (bounded memo), hex comes from tables, and events that came out of the envelope schema skip the second validation pass in `hashJsonTrusted`; bytes are unchanged (`test/canonical-equivalence.test.ts` against the previous encoder).
 - A canvas that is opened after a long full replay and never edited gets its snapshot at once: the engine writes the blob and calls the leased `recordSnapshot` bridge method, which native accepts only with the current lease, writes enabled, a stored blob and `throughSeq` equal to the head, and seals exactly as an append does (`CanvasStorage.recordSnapshot`). No event is appended; a refusal leaves the snapshot to the next commit.
 
+## Flows, the exported player and Play mode
+
+Engine `canvas-engine-1+recovery-1.3.0`, renderer `canvas-renderer-2.6.0`, kit `apple-kit-1.4.0` (the catalog gained `navigate`, the kit CSS a pointer cursor for flow links and the `[data-fd-off]` rule); three ledger entries appended, none edited.
+As with every renderer bump, checkpoints pinned to `canvas-renderer-2.5.9` or older are not exportable by this build (`version_missing`; see Export one checkpoint above): their journal, blobs and `checkpoint.inspect` are unchanged.
+
+**`navigate: <screenId>`.** An activatable control (Button, ListRow, TableRow, Segment; the catalog has no Link or toolbar-item type, a toolbar item is a Button in a Toolbar) may name a screen. It is
+validated like `nodeRefs`: the kit refuses it on any other component (`unsupported_prop`), and the render plan refuses a target that is not one of the document's screens (`invalid_navigate`; a document that declares none has one, the root). The live edit is committed and the renderer
+refuses it, exactly as for every kit prop (preflight runs at checkpoint creation and restore, not per edit). For checkpoints it is a v2 node reference (`semanticNodeReferences`), so a target that is missing at capture is `missing cross-node reference` and a restore that would dangle one is a
+dependency conflict; v1 reference semantics, which only validate recorded history, are unchanged. A declared screen cannot be removed while it is declared, so a flow cannot dangle in the live tree. Rendered, the control carries `data-kit-navigate`.
+
+**`export-checkpoint --player`** (opt-in; the static `<screen>@<viewport>.html` pages and `assets/` are written exactly as before) adds `player.html`, `player.js` and `document.json`, and `checkpoint.json` gains `player: {entry, script, document, format}`. `player.js` is one esbuild IIFE
+(`src/player/player.ts`): the render plan's DOM draw plus a small player. The engine, journal, storage, bridge, history, annotation and stream modules are not in it (a test checks the bundle's inputs), nor is any `eval`, `new Function`, worker or I/O call; zod runs on its interpreter (`z.config({ jitless: true })` in
+`protocol.ts`). The bundle is built before the engine bundle and embedded in `shell.js` as text (`virtual:player-js` in `build-production.mjs`), so the engine writes it into a plan without fetching code. `player.html` embeds `document.json` as an inert `<script type="application/json">` block (`<` is written `\u003c`), so
+the page makes no request but `player.js` and `assets/kit.css`; its policy is the static policy with `script-src 'self'` and `connect-src 'none'`. `#<screenId>` selects the screen, `?size=<viewportId>` the viewport (unknown: the entry screen, the first viewport; the default viewport is listed first), `hashchange` is followed, and activating a flow control sets
+`location.hash`. Inputs are the live controls of the plan (the same bindings as the canvas), seeded from the checkpoint's captured interaction values; they change only on the page and a reload resets them. The only frame is `<iframe sandbox="" srcdoc>` for a ManagedHTML node; `contentWindow` is never touched. An export with the player holds at most 64 files and 10 MB
+(`export_too_large`, checked in TypeScript and again in `CanvasCheckpointExportPlan`, which admits exactly these three names, only when the request asked for the player and the plan names `player.html`).
+
+`document.json` (`fd-canvas-player-1`): `format`, `checkpointId`, `treeHash`, `engineVersion`, `rendererVersion`, `entryScreen`, `screens` `[{id, title}]`, `viewports` `[{id, width, height}]`, `flows` `[{from, to}]` (derived from `navigate`, for verification), `document` (`documentId`, `revision`, `branchId`, `rootId`, `nodes`, `tombstones`), `interaction` (the captured snapshot or `null`) and `stylesheet`.
+
+**Play mode** (Mac canvas header, "Play"): a view setting of the preview frame. `PlayMode` (`src/play-mode.ts`) is handed the preview channel only, so it cannot submit to the engine. The preview shows one screen (`data-fd-off` hides the rest), a click on a flow control switches it, controls work locally, the history and comment panels are hidden and
+element picking is off. Edit mode is unchanged. Tests: `test/play-mode.test.ts` (no engine, journal or head change), `browser/play.spec.ts` (the production shell sends no transport message while playing) and `browser/player.spec.ts` (the player, under the phone's policy and lockdown).
