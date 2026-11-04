@@ -564,6 +564,39 @@ final class CompPlayerViewerTests: XCTestCase {
         XCTAssertEqual(viewer.committedSubframes, ["about:srcdoc"])
     }
 
+    /// Review E-8: a frame's load goes ahead only when the frame-presence check answers that the frame is there. Every
+    /// error, and any other answer, cancels it; the top frame's loads never ask.
+    func testAFrameLoadIsCancelledUnlessThePresenceCheckSaysTheFrameIsThere() {
+        func decided(main: Bool?, url: String = "about:srcdoc", _ answer: Result<Any, any Error>?) -> (Bool?, Int) {
+            var decision: Bool?, asked = 0
+            VisualWebConfig.decide(url: URL(string: url), targetIsMainFrame: main, check: { reply in
+                asked += 1
+                if let answer { reply(answer) }
+            }) { decision = $0 }
+            return (decision, asked)
+        }
+        let errors: [(String, any Error)] = [
+            ("javaScriptExceptionOccurred", WKError(.javaScriptExceptionOccurred)),
+            ("javaScriptResultTypeIsUnsupported", WKError(.javaScriptResultTypeIsUnsupported)),
+            ("javaScriptInvalidFrameTarget", WKError(.javaScriptInvalidFrameTarget)),
+            ("webContentProcessTerminated", WKError(.webContentProcessTerminated)),
+            ("unknown", WKError(.unknown)),
+            ("not a WKError", URLError(.cancelled)),
+        ]
+        for (name, error) in errors {
+            XCTAssertEqual(decided(main: false, .failure(error)).0, false, "\(name) cancels the frame's load")
+        }
+        XCTAssertEqual(decided(main: false, .success(VisualWebConfig.framePresent)).0, true, "the frame is there")
+        for other: Any in [NSNull(), 1, true, "absent", ""] {
+            XCTAssertEqual(decided(main: false, .success(other)).0, false, "an answer other than present (\(other)) cancels")
+        }
+        XCTAssertEqual(decided(main: nil, .success(VisualWebConfig.framePresent)).0, false, "no target frame")
+        XCTAssertEqual(decided(main: false, url: "fdvisual://comp/r1/export/home@phone.html", .success(VisualWebConfig.framePresent)).0, false,
+                       "the rule refuses before any check")
+        let top = decided(main: true, url: "fdvisual://comp/r1/export/player.html", nil)
+        XCTAssertEqual(top.0, true); XCTAssertEqual(top.1, 0, "the top frame is not asked")
+    }
+
     /// The rule the coordinator applies, decision by decision.
     func testTheNavigationRuleAdmitsSrcdocOnlyInAFrameAndOurSchemeOnlyAtTheTop() {
         func ok(_ s: String?, _ main: Bool?) -> Bool { VisualSchemeHandler.allowsNavigation(to: s.flatMap(URL.init(string:)), targetIsMainFrame: main) }

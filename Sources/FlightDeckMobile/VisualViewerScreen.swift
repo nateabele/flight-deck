@@ -282,13 +282,29 @@ enum VisualWebConfig {
 
     /// The navigation policy, decision by decision: `VisualSchemeHandler.allowsNavigation`, and for a frame's load, that the
     /// frame is still in the page. A frame the refusal removed has gone by the time this asks (its removal ran before any
-    /// later task), so asking it anything in `refusalWorld` fails with an invalid frame target, and its load is cancelled.
+    /// later task), so asking it anything in `refusalWorld` fails, and its load is cancelled.
     @MainActor static func decide(_ action: WKNavigationAction, in webView: WKWebView, _ decision: @escaping @MainActor (Bool) -> Void) {
-        let main = action.targetFrame?.isMainFrame
-        guard VisualSchemeHandler.allowsNavigation(to: action.request.url, targetIsMainFrame: main) else { return decision(false) }
-        guard main == false, let frame = action.targetFrame else { return decision(true) }
-        webView.callAsyncJavaScript("return 1", arguments: [:], in: frame, in: refusalWorld) { result in
-            if case .failure(let error as WKError) = result, error.code == .javaScriptInvalidFrameTarget { return decision(false) }
+        let frame = action.targetFrame
+        decide(url: action.request.url, targetIsMainFrame: frame?.isMainFrame, check: { answer in
+            guard let frame else { return answer(.failure(WKError(.javaScriptInvalidFrameTarget))) }
+            webView.callAsyncJavaScript(framePresence, arguments: [:], in: frame, in: refusalWorld) { answer($0) }
+        }, decision)
+    }
+
+    /// What the frame-presence check runs in the frame: it answers `framePresent`.
+    static let framePresence = "return 'present'"
+    static let framePresent = "present"
+
+    /// The decision with the frame-presence check as a parameter, so a test can make it fail. The check runs only for a
+    /// frame's load the rule allows; that load goes ahead only when the check answers `framePresent`. Every error (the frame
+    /// gone, script refused, the process lost) and every other answer cancels it, as does a load with no target frame.
+    @MainActor static func decide(url: URL?, targetIsMainFrame: Bool?, check: (@escaping @MainActor (Result<Any, any Error>) -> Void) -> Void,
+                                  _ decision: @escaping @MainActor (Bool) -> Void) {
+        guard VisualSchemeHandler.allowsNavigation(to: url, targetIsMainFrame: targetIsMainFrame) else { return decision(false) }
+        guard targetIsMainFrame == false else { return decision(true) }
+        // Fail closed: any error, any other answer, is a cancelled load.
+        check { result in
+            guard case .success(let answer) = result, answer as? String == framePresent else { return decision(false) }
             decision(true)
         }
     }
