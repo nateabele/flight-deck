@@ -192,6 +192,14 @@ public enum PlanExporter {
             guard seen.insert(entry.path).inserted else { continue }
             out.append(ExportedFile(path: "\(base)/\(entry.path)", data: try readAll(store, id, rev.r, entry.path, sha256: entry.sha256)))
         }
+        // A comp's pins (P2b): mirrored after the revision was final, so read beside the manifest's files. The
+        // export and its snapshots above are the stored ones; release never asks the canvas to export again (§18).
+        let pinsPath = "\(base)/\(CanvasCompFiles.pins)"
+        if let pins = store.pins(id, r: rev.r), !pins.pins.isEmpty, !out.contains(where: { $0.path == pinsPath }) {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+            out.append(ExportedFile(path: pinsPath, data: try encoder.encode(pins)))
+        }
         let readmePath = "\(base)/README.md"
         if out.contains(where: { $0.path == readmePath }) { throw Failure.unsafePath("README.md") }
         out.append(ExportedFile(path: readmePath, data: Data(readme(id: id, manifest: rev.manifest).utf8)))
@@ -257,7 +265,10 @@ public enum PlanExporter {
         s += "Snapshots (`snapshot@<state>-<size>.png`) show each state. "
         s += "Open them in any image viewer. The entry file is `\(m.entry)`"
         s += m.provider == "mermaid" ? "; it is Mermaid source, which any Mermaid renderer opens." : "."
-        if m.files.contains(where: { $0.path.hasPrefix("export/") }) {
+        if CanvasCompFiles.isCanvas(m) {
+            s += " The `export/` folder is the comp's offline bundle, one static page per state and size: open `\(m.entry)` in a browser,"
+            s += " and `export/<state>@<size>.html` for the others. `pins.json` holds the comments pinned to its elements."
+        } else if m.files.contains(where: { $0.path.hasPrefix("export/") }) {
             s += " The `export/` folder is an offline bundle: open `export/index.html` in a browser if it has one."
         }
         s += "\n\n`_unused-alternates/` holds options that were not chosen.\n"

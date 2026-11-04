@@ -145,6 +145,7 @@ public struct ThreadStore: ThreadStoreReading, Sendable {
     public func hasPendingWork() -> Bool {
         !ThreadCommandStore(intakeDirectory: intakeDirectory).commands(after: cursor()).isEmpty
             || threads().contains { $0.status != .resolved && turns($0.id).contains { $0.endedAt == nil && !$0.isDivider } }
+            || !pendingCompEdits().isEmpty
     }
 
     /// The seq of the last thread command folded in; 0 before any.

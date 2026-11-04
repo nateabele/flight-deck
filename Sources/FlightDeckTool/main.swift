@@ -122,7 +122,12 @@ if case .intakeThreads(let id, let root) = invocation.command {
     let runner = ThreadRunner(
         root: URL(fileURLWithPath: root),
         intakeID: id,
-        executor: ThreadTurnExecutor(runner: SystemCommandRunner(), environment: environment)
+        executor: ThreadTurnExecutor(runner: SystemCommandRunner(), environment: environment),
+        // Comps (P2b) are made by the app's canvas, reached through this same binary's `canvas` verbs over the control
+        // socket, as this intake's runner (its token is in `environment`).
+        compMaker: Bundle.main.executableURL.map {
+            CanvasCompMaker(cli: FlightdeckCanvasCLI(executable: $0.resolvingSymlinksInPath(), environment: environment))
+        }
     )
     final class TaskBox { var task: Task<Void, Never>? }
     let box = TaskBox()

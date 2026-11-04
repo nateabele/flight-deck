@@ -17,6 +17,13 @@ import Foundation
 ///   `applyThreadDiff` on the tape; this is how the diff's own state (`threads/`, written only
 ///   by ThreadRunner) learns of either answer.
 /// - `repropose` runs one turn against the newest checkpoint for a stale diff.
+/// - `pins` (P2b) mirrors a comp revision's canvas annotations into `visuals/<id>/r<n>/pins.json`,
+///   so rounds and release read them without the canvas engine. The app reads them from the canvas
+///   (`annotation.list`) and appends this; ThreadRunner, the one writer of `visuals/`, writes the
+///   file. Addressed to the comp's thread (`CanvasCompThread.id`), which need not exist yet.
+/// - `compEdited` (P2b): the human saved a restricted edit of a comp as canvas checkpoint
+///   `<visualID>-r<revision>`; ThreadRunner makes it revision `revision` (export, snapshots,
+///   manifest) and puts it in the block where the revision it was made from was, as a human edit.
 /// - `stop` addresses no thread: the intake is being trashed or discarded, so ThreadRunner
 ///   cancels its running turns, runs no more, and exits (A-I1). The app follows it with SIGTERM
 ///   after a grace period, so an older runner that drops the line still stops.
@@ -34,6 +41,8 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
     /// back to pending with `note` in the thread; an `applyThreadDiff` for it at or before
     /// `afterSeq` (a tape seq) no longer counts as its accept.
     case reopenDiff(ThreadID, diff: UUID, afterSeq: Int, note: String)
+    case pins(ThreadID, visualID: String, revision: Int, pins: [VisualPin])
+    case compEdited(ThreadID, visualID: String, revision: Int)
     case stop
 
     /// The `messageID` of the first message in a thread the phone opened with `token` (see
@@ -45,7 +54,7 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
         switch self {
         case .open(let t, _, _, _, _, _), .message(let t, _, _, _, _, _), .answer(let t, _, _), .setAutoAccept(let t, _),
              .setAgent(let t, _, _, _), .resolve(let t), .reopen(let t), .repropose(let t, _), .decideDiff(let t, _, _),
-             .reopenDiff(let t, _, _, _):
+             .reopenDiff(let t, _, _, _), .pins(let t, _, _, _), .compEdited(let t, _, _):
             t
         case .stop: nil
         }
@@ -53,10 +62,12 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
 
     private enum Kind: String, Codable {
         case open, message, answer, setAutoAccept, setAgent, resolve, reopen, repropose, decideDiff, stop, reopenDiff
+        case pins, compEdited
     }
     private enum CodingKeys: String, CodingKey {
         case kind, thread, anchor, title, agent, model, effort, text, messageID, source, elementID, subjectRevision
         case answers, on, diff, accept, afterSeq
+        case visual, revision, pins
     }
 
     public init(from decoder: Decoder) throws {
@@ -92,6 +103,11 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
         case .reopenDiff:
             self = .reopenDiff(thread, diff: try c.decode(UUID.self, forKey: .diff), afterSeq: try c.decode(Int.self, forKey: .afterSeq),
                                note: try c.decode(String.self, forKey: .text))
+        case .pins:
+            self = .pins(thread, visualID: try c.decode(String.self, forKey: .visual), revision: try c.decode(Int.self, forKey: .revision),
+                         pins: try c.decode([VisualPin].self, forKey: .pins))
+        case .compEdited:
+            self = .compEdited(thread, visualID: try c.decode(String.self, forKey: .visual), revision: try c.decode(Int.self, forKey: .revision))
         }
     }
 
@@ -143,6 +159,15 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
             try c.encode(diff, forKey: .diff)
             try c.encode(afterSeq, forKey: .afterSeq)
             try c.encode(note, forKey: .text)
+        case .pins(_, let visual, let revision, let pins):
+            try c.encode(Kind.pins, forKey: .kind)
+            try c.encode(visual, forKey: .visual)
+            try c.encode(revision, forKey: .revision)
+            try c.encode(pins, forKey: .pins)
+        case .compEdited(_, let visual, let revision):
+            try c.encode(Kind.compEdited, forKey: .kind)
+            try c.encode(visual, forKey: .visual)
+            try c.encode(revision, forKey: .revision)
         }
     }
 }
