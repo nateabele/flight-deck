@@ -8,6 +8,7 @@ import { adopt } from './tree.ts';
 import { checkpointRecordSchema } from './checkpoints.ts';
 import type { HydratedCheckpoint } from './checkpoints.ts';
 import { restorePreviewSchema, planRestore, applyRestore, currentScopeHash } from './restore.ts';
+import type { RollbackRetention } from './restore.ts';
 import { captureDependencies, dependencyHash, registerDependency } from './dependencies.ts';
 import type { Resource, Action, Json, InteractionSnapshot } from './protocol.ts';
 import { validateKitManifest } from '../kit/resources.ts';
@@ -151,6 +152,24 @@ export class Replayer {
     return next;
   }
   /** The state after the last event that left the document at `revision`, rebuilt from the nearest keyframe. */
+  /**
+   * What a rollback to `source` leaves tombstoned, from the journal so far. Every node ID a durable record names stays tombstoned: a checkpoint created
+   * with `checkpoint.create` (the before/source captures history takes of itself are not retained, or no rollback could ever free an ID), an annotation's
+   * anchor and ancestry, and a sent comment's selection and threads (the delivery outbox holds those frozen contexts).
+   */
+  rollbackRetention(source: HydratedCheckpoint): RollbackRetention {
+    const referenced = new Set<string>(), thread = (t: Annotation) => { referenced.add(t.nodeId); for (const id of t.fallback.ancestry) referenced.add(id); };
+    for (const event of this.events) {
+      if (event.kind === 'checkpoint.created') for (const id of Object.keys(event.payload.nodes)) referenced.add(id);
+      else if (event.kind === 'annotation.changed') thread(event.payload);
+      else if (event.kind === 'feedback.sent') {
+        const { selection, threads } = event.originalIntent.context;
+        if (selection) referenced.add(selection.nodeId);
+        threads.forEach(thread);
+      }
+    }
+    return { referenced, baseTombstones: this.stateAt(source.checkpoint.revision)?.tombstones ?? null };
+  }
   stateAt(revision: string): DocumentState | undefined {
     const at = this.index.get(revision);
     return at === undefined ? undefined : this.stateAtPosition(at);
@@ -315,7 +334,7 @@ export class Replayer {
       const intent = event.originalIntent, request = intent.request, c = this.seenCheckpoints.get(request.checkpointId);
       if (!c || request.eventId !== event.eventId || request.actorId !== event.actorId || request.scopeId !== event.scopeId || event.transactionId !== event.eventId || event.payload.sourceCheckpointId !== c.checkpoint.id || event.payload.previousEntryId !== (this.scopedHeads.get(request.scopeId) ?? null)) fail('identity', 'restore intent/provenance mismatch');
       const pinnedKit = event.payload.plan.dependencyResolution.kit;
-      const plan = planRestore(state, c, request, { resources: [...this.resources.values()], actions: [...this.actions.values()], kit: pinnedKit ? validateKitManifest(pinnedKit, 'retained') : null }, event.payload.plan.discardedState, event.payload.plan.dependencyResolution.schemaVersion);
+      const plan = planRestore(state, c, request, { resources: [...this.resources.values()], actions: [...this.actions.values()], kit: pinnedKit ? validateKitManifest(pinnedKit, 'retained') : null }, event.payload.plan.discardedState, event.payload.plan.dependencyResolution.schemaVersion, event.payload.plan.released && this.rollbackRetention(c));
       if (intent.planHash !== plan.planHash || hashJson(plan as unknown as Json) !== hashJson(event.payload.plan as unknown as Json)) fail('hash', 'restore plan differs');
       const next = applyRestore(state, c, plan);
       if (event.payload.lineage) {
@@ -359,8 +378,8 @@ export class Replayer {
       const pinned = p.plan.restore?.dependencyResolution.kit ?? null;
       if (p.source && request.direction !== 'branch' && !(['back', 'forward', 'select'].includes(request.direction) && selectHistoryTarget(state, projection, request).synthetic)) fail('identity', 'unexpected embedded history source');
       const restoreRequest = { eventId: request.eventId, actorId: request.actorId, checkpointId: source.checkpoint.id, scopeId: request.scopeId, expectedRevision: request.expectedRevision, expectedScopeHash: currentScopeHash(state, request.scopeId), statePolicy: request.statePolicy, insertion: request.insertion };
-      const restore = p.plan.restore ? planRestore(state, source, restoreRequest, this.environment(pinned), p.plan.restore.discardedState, p.plan.restore.dependencyResolution.schemaVersion) : undefined;
-      const plan = planHistory(state, source, request, cursorId, this.environment(pinned), restore);
+      const restore = p.plan.restore ? planRestore(state, source, restoreRequest, this.environment(pinned), p.plan.restore.discardedState, p.plan.restore.dependencyResolution.schemaVersion, (p.plan.restore.released ?? p.plan.released) && this.rollbackRetention(source)) : undefined;
+      const plan = planHistory(state, source, request, cursorId, this.environment(pinned), restore, (p.plan.restore?.released ?? p.plan.released) && this.rollbackRetention(source));
       if (intent.planHash !== plan.planHash || hashJson(plan as unknown as Json) !== hashJson(p.plan as unknown as Json) || hashJson(p.branch) !== hashJson(forkRecord(state, event.eventId, sourceId, 'Restore'))) fail('hash', 'history plan/branch differs');
       const next = applyHistory(state, source, plan); next.branchId = p.branch.id;
       if (next.revision !== event.revision) fail('hash', 'history revision differs');

@@ -25,6 +25,9 @@ For subsequent edits retain stable node IDs. After a restore/fork, use the retur
 `history.list` (in the checkpoint/history reference) also reports the current branch. Operations are insert(parentId,beforeId,node),
 move(nodeId,parentId,beforeId), remove(nodeId), setProps(nodeId,set,unset), setType(nodeId,type),
 and text(nodeId,text). Every intermediate operation must leave a valid document.
+An ID is never reused after `remove`/`del`. A checkpoint restore (rollback) is different: it frees the IDs it
+removes, so after restoring to a base checkpoint a retry may insert the same IDs again, unless a checkpoint,
+annotation or sent comment still names one (see the checkpoint reference).
 The built-in Apple-style kit adds semantic controls, lists/tables, window chrome,
 and explicit macOS profiles; read [kit recipes](kit.md) when needed. Unknown components,
 props and styles refuse rendering. Authored

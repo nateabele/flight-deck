@@ -1,0 +1,178 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { CanvasEngine } from '../src/engine/commit.ts';
+import { hashJson, hashScope } from '../src/engine/hash.ts';
+import { MemoryCanvasHost } from './fixtures/host.ts';
+import { pageFixture } from './fixtures/page.ts';
+import { compDocument, openPinned, rootProps, declaration, checkpoint } from './fixtures/comp.ts';
+
+// A rollback (restore, history select/undo/branch) frees the IDs it removes; an explicit delete retires them for good.
+// A removed ID stays tombstoned while a durable reference still names it: a retained checkpoint or an annotation/feedback anchor.
+async function setup(snapshotEvery = 100, sealed = false) {
+  const host = new MemoryCanvasHost(); host.sealSnapshots = sealed;
+  const options = { lease: host.lease, initial: pageFixture(), sessionId: 'session-a', snapshotEvery };
+  const engine = await CanvasEngine.open(host, 'canvas-a', options);
+  let n = 0;
+  const edit = (operations: any[], scopeId = 'page') => engine.submit({ eventId: `edit-${++n}`, actorId: 'tester', transactionId: `tx-${n}`, scopeId, branchId: engine.state.branchId, baseRevision: engine.state.revision, operations });
+  const add = (id: string, parentId = 'page', extra: Record<string, unknown> = {}) => edit([{ op: 'insert', parentId, beforeId: null, node: { id, type: 'VStack', props: {}, children: [], ...extra } }]);
+  const checkpoint = (id: string, scopeId = 'page') => engine.submit({ kind: 'checkpoint.create', eventId: `cp-${id}`, actorId: 'tester', checkpointId: id, scopeId, expectedRevision: engine.state.revision, label: id, parentCheckpointId: null, capture: null });
+  const restore = async (checkpointId: string, scopeId = 'page') => {
+    const request = { eventId: `restore-${++n}`, actorId: 'tester', checkpointId, scopeId, expectedRevision: engine.state.revision, expectedScopeHash: hashScope(engine.state, scopeId), statePolicy: 'preserve-compatible' as const, insertion: null };
+    const plan = await engine.previewRestore(request);
+    assert.deepEqual(plan.conflicts, []);
+    await engine.submit({ kind: 'restore.apply', request, planHash: plan.planHash });
+  };
+  const select = async (targetId: string, scopeId = 'page') => {
+    const request = { eventId: `select-${++n}`, actorId: 'tester', scopeId, direction: 'select', targetId, expectedRevision: engine.state.revision, statePolicy: 'preserve-compatible', insertion: null } as any;
+    const plan = await (engine as any).previewHistory(request);
+    assert.deepEqual(plan.conflicts, []);
+    await engine.submit({ kind: 'history.apply', request, planHash: plan.planHash } as any);
+  };
+  const comment = (nodeId: string) => engine.submit({ kind: 'annotation.create', eventId: `comment-${++n}`, actorId: 'user', threadId: `thread-${n}`, nodeId, subjectRevision: engine.state.revision, text: 'Look here', cropHash: null } as any);
+  return { host, options, engine, edit, add, checkpoint, restore, select, comment };
+}
+const refuses = (promise: Promise<unknown>) => assert.rejects(promise, /ID cannot be reused/);
+
+test('a rollback frees a node added after the checkpoint and never referenced', async () => {
+  const { engine, add, checkpoint, restore } = await setup();
+  await checkpoint('base'); await add('home'); await restore('base');
+  assert.ok(!engine.state.nodes.home); assert.ok(!engine.state.tombstones.includes('home'));
+  await add('home'); assert.ok(engine.state.nodes.home);
+});
+
+test('Planning retry: stream adds home, rollback to base, stream adds home again, checkpoint and export work', async () => {
+  const initial = compDocument();
+  for (const id of ['home-title', 'home-go', 'home']) { delete initial.nodes[id]; initial.nodes.root.children = initial.nodes.root.children.filter(c => c !== id); }
+  const { engine } = await openPinned(new MemoryCanvasHost(), initial);
+  await engine.submit(rootProps(engine.state, declaration({ screens: [{ id: 'settings', label: 'Settings' }], defaultScreen: 'settings' })));
+  await checkpoint(engine, 'base');
+  let n = 0;
+  const stream = (title: string) => engine.submit({ eventId: `stream-${++n}`, actorId: 'agent', scopeId: 'root', branchId: engine.state.branchId, baseRevision: engine.state.revision, transactionId: `stream-tx-${n}`, operations: [
+    { op: 'insert', parentId: 'root', beforeId: null, node: { id: 'home', type: 'VStack', props: { padding: 16 }, children: [] } },
+    { op: 'insert', parentId: 'home', beforeId: null, node: { id: 'home-title', type: 'Text', props: { text: title, style: 'title' }, children: [] } },
+    { op: 'setProps', nodeId: 'root', set: declaration(), unset: [] }] });
+  await stream('first try');
+  const request = { eventId: 'retry-restore', actorId: 'agent', checkpointId: 'base', scopeId: 'root', expectedRevision: engine.state.revision, expectedScopeHash: hashScope(engine.state, 'root'), statePolicy: 'preserve-compatible' as const, insertion: null };
+  const plan = await engine.previewRestore(request); assert.deepEqual(plan.conflicts, []);
+  await engine.submit({ kind: 'restore.apply', request, planHash: plan.planHash });
+  assert.ok(!engine.state.nodes.home);
+  await stream('retry');
+  assert.equal(engine.state.nodes['home-title'].props.text, 'retry');
+  await checkpoint(engine, 'comp-r1');
+  const out = await engine.exportCheckpoint('comp-r1');
+  assert.ok(out.html.length > 0);
+});
+
+test('an ID a retained checkpoint names stays tombstoned and refused', async () => {
+  const { engine, add, checkpoint, restore } = await setup();
+  await checkpoint('base'); await add('home'); await checkpoint('with-home'); await restore('base');
+  assert.ok(engine.state.tombstones.includes('home'));
+  await refuses(add('home'));
+});
+
+test('an ID an annotation is anchored to stays tombstoned', async () => {
+  const { engine, add, checkpoint, restore, comment } = await setup();
+  await checkpoint('base'); await add('home'); await add('other'); await comment('home'); await restore('base');
+  assert.ok(engine.state.tombstones.includes('home')); assert.ok(!engine.state.tombstones.includes('other'));
+  await refuses(add('home')); await add('other');
+});
+
+test('an ID a sent comment context selects stays tombstoned', async () => {
+  const { engine, host, add, checkpoint, restore } = await setup();
+  await checkpoint('base'); await add('home'); await add('other');
+  const frozen = engine.freezeFeedback(engine.state.revision, { nodeId: 'home', subjectRevision: engine.state.revision }, 'revise-selection');
+  const send = { kind: 'feedback.send', eventId: 'send', actorId: 'user', descriptor: { messageId: 'message', destinationSessionId: 'session-a', destinationGeneration: 'g', action: 'revise-selection', contextHash: frozen.contextHash }, context: frozen.context } as any;
+  host.intents.set('intent', hashJson(send.descriptor)); await engine.submit(send, 'intent');
+  await restore('base');
+  assert.ok(engine.state.tombstones.includes('home')); assert.ok(!engine.state.tombstones.includes('other'));
+});
+
+test('an explicit delete still retires the ID permanently', async () => {
+  const { engine, edit, add, checkpoint, restore } = await setup();
+  await add('home'); await edit([{ op: 'remove', nodeId: 'home' }]);
+  await refuses(add('home'));
+  await checkpoint('base'); await add('other'); await restore('base');
+  assert.ok(engine.state.tombstones.includes('home')); await refuses(add('home'));
+});
+
+test('an ID the abandoned span deleted is released; one deleted before the checkpoint is not', async () => {
+  const { engine, edit, add, checkpoint, restore } = await setup();
+  await add('old'); await edit([{ op: 'remove', nodeId: 'old' }]);
+  await checkpoint('base'); await add('tmp'); await edit([{ op: 'remove', nodeId: 'tmp' }]);
+  await restore('base');
+  assert.ok(engine.state.tombstones.includes('old')); assert.ok(!engine.state.tombstones.includes('tmp'));
+  await add('tmp'); await refuses(add('old'));
+});
+
+test('a scoped restore only releases IDs inside the scope', async () => {
+  const { engine, edit, add, checkpoint, restore } = await setup();
+  await add('gone'); await edit([{ op: 'remove', nodeId: 'gone' }]);
+  await checkpoint('base');
+  await add('in-sidebar', 'sidebar'); await add('outside'); await add('dead-outside'); await edit([{ op: 'remove', nodeId: 'dead-outside' }]);
+  await restore('base', 'sidebar');
+  assert.ok(!engine.state.tombstones.includes('in-sidebar'));
+  assert.ok(engine.state.nodes.outside);
+  assert.ok(engine.state.tombstones.includes('dead-outside')); assert.ok(engine.state.tombstones.includes('gone'));
+  await add('in-sidebar', 'sidebar'); await refuses(add('dead-outside'));
+});
+
+test('history select follows the restore rule', async () => {
+  const { engine, add, checkpoint, select, comment } = await setup();
+  await checkpoint('base'); await add('home'); await add('keep'); await comment('keep');
+  await select('base');
+  assert.ok(!engine.state.tombstones.includes('home'));
+  assert.ok(engine.state.tombstones.includes('keep'), 'a comment still names keep');
+  await add('home');
+});
+
+test('branch adoption of a source without the scope frees the removed IDs like a restore does', async () => {
+  const { engine, add, checkpoint, comment } = await setup();
+  await checkpoint('base');
+  await engine.submit({ kind: 'branch.fork', eventId: 'fork-b', actorId: 'tester', branchId: 'b', label: 'b', expectedRevision: engine.state.revision } as any);
+  await add('home'); await add('home-child', 'home'); await add('home-noted', 'home'); await comment('home-noted');
+  const request = { eventId: 'adopt-main', actorId: 'tester', scopeId: 'home', direction: 'branch', targetId: 'main', expectedRevision: engine.state.revision, statePolicy: 'preserve-compatible', insertion: null } as any;
+  const plan = await (engine as any).previewHistory(request);
+  assert.deepEqual(plan.conflicts, []); assert.equal(plan.restore, null); assert.deepEqual(plan.released, ['home-child'], 'home is in the comment\'s ancestry, so it stays');
+  await engine.submit({ kind: 'history.apply', request, planHash: plan.planHash } as any);
+  assert.ok(!engine.state.nodes.home);
+  assert.deepEqual(engine.state.tombstones, ['home', 'home-noted']);
+  await refuses(add('home'));
+});
+
+test('journals recorded before the change replay with their original state and revisions', async () => {
+  const fixture = JSON.parse(readFileSync(new URL('./fixtures/restore-old-rule-v1.json', import.meta.url), 'utf8'));
+  assert.equal(fixture.producerCommit, 'cc81d86d');
+  assert.deepEqual(fixture.expectedState.tombstones, ['extra', 'home', 'home-title']);
+  const states: string[] = [];
+  for (const useSnapshot of [true, false]) {
+    const host = new MemoryCanvasHost(); host.bundle = structuredClone(fixture.bundle);
+    if (!useSnapshot) host.bundle.snapshot = null; else assert.ok(host.bundle.snapshot);
+    for (const [hash, bytes] of Object.entries(fixture.blobs)) host.blobs.set(hash, new Uint8Array(Buffer.from(bytes as string, 'base64')));
+    const e = await CanvasEngine.open(host, 'canvas-a', { lease: host.lease, initial: fixture.initial, sessionId: 'session-a' });
+    assert.deepEqual(e.state, fixture.expectedState);
+    assert.deepEqual(host.bundle.events, fixture.bundle.events);
+    states.push(hashJson(e.state as any));
+  }
+  assert.equal(states[0], states[1]); assert.equal(states[0], hashJson(fixture.expectedState));
+});
+
+test('sealed-snapshot recovery and full replay agree on new-rule rollbacks', async () => {
+  const { engine, host, options, edit, add, checkpoint, restore, select, comment } = await setup(4, true);
+  await checkpoint('base'); await add('home'); await add('noted'); await comment('noted'); await restore('base');
+  await add('home'); await add('tmp'); await edit([{ op: 'remove', nodeId: 'tmp' }]); await restore('base', 'sidebar');
+  await select('base'); await add('home');
+  // Seal a snapshot, then put a whole-document rollback and a reuse of the freed ID after it, in the tail.
+  while (engine.lastSeq % 4 !== 0) await edit([{ op: 'setProps', nodeId: 'sidebar', set: { pad: engine.lastSeq }, unset: [] }]);
+  const through = host.bundle.snapshot!.throughSeq;
+  await restore('base'); await add('home'); await add('tmp');
+  assert.ok(through > 0 && through < host.bundle.lastSeq && host.bundle.snapshot!.sealed);
+  const clone = () => Object.assign(new MemoryCanvasHost(), { bundle: structuredClone(host.bundle), blobs: new Map(host.blobs) });
+  const fullHost = clone(); fullHost.bundle.snapshot = null;
+  const fast = await CanvasEngine.open(clone(), 'canvas-a', { ...options, lease: host.lease }), full = await CanvasEngine.open(fullHost, 'canvas-a', { ...options, lease: fullHost.lease });
+  await fast.verified(); await full.verified();
+  assert.equal(fast.recoveryStatus!.mode, 'snapshot'); assert.equal(full.recoveryStatus!.mode, 'full');
+  assert.deepEqual(fast.state, engine.state); assert.deepEqual(full.state, engine.state);
+  assert.ok(engine.state.tombstones.includes('noted')); assert.ok(!engine.state.tombstones.includes('home'));
+  for (const e of [fast, full]) await refuses(e.submit({ eventId: 'noted-again', actorId: 't', transactionId: 'x', scopeId: 'page', branchId: e.state.branchId, baseRevision: e.state.revision, operations: [{ op: 'insert', parentId: 'page', beforeId: null, node: { id: 'noted', type: 'VStack', props: {}, children: [] } }] }));
+});

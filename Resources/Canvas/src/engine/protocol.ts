@@ -138,7 +138,9 @@ export const engineQuerySchema = z.discriminatedUnion('kind', [
 export type EngineQuery = z.infer<typeof engineQuerySchema>;
 export const conflictSchema = z.strictObject({ code: z.enum(['stale', 'identity', 'ownership', 'dependency', 'missing-parent']), nodeIds: z.array(id), explanation: z.string() });
 export type Conflict = z.infer<typeof conflictSchema>;
-export const restorePlanSchema = z.strictObject({ request: restoreRequestSchema, operations: z.array(operationSchema), conflicts: z.array(conflictSchema), beforeHash: hash, afterHash: hash, affectedIds: z.array(id), dependencyHash: hash });
+export const restorePlanSchema = z.strictObject({ request: restoreRequestSchema, operations: z.array(operationSchema), conflicts: z.array(conflictSchema), beforeHash: hash, afterHash: hash, affectedIds: z.array(id), dependencyHash: hash,
+  // The IDs this rollback frees (leaves out of the tombstones). Absent on plans recorded before rollbacks freed IDs: those replay with the old rule, every removed ID tombstoned.
+  released: z.array(id).optional() });
 export type RestorePlan = z.infer<typeof restorePlanSchema>;
 export const resourceReferenceSchema = z.strictObject({ resourceId: id, version: id, hash });
 export const actionReferenceSchema = z.strictObject({ actionId: id, version: id });

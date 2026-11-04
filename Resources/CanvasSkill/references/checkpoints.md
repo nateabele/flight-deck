@@ -37,6 +37,12 @@ parent/slot and leaves current siblings intact. A deleted root needs an explicit
 `insertion:{"parentId":"parent","beforeId":null}` (or an existing sibling anchor). Its missing
 scope hash comes from `scope.inspect`; ancestors are never resurrected implicitly. Moved-out
 descendants/ID collisions require a scope decision or cancellation, never stealing identities.
+A rollback frees the IDs it removes: a restore, history select, undo or branch adoption leaves a node
+that was added after the checkpoint untombstoned, so a retry may add the same ID again (restore to the base
+checkpoint, then stream the corrected delta). An explicit `remove`/`del` still retires its ID for good, and a
+removed ID stays refused while a durable record names it: a checkpoint you created, an annotation anchor (or its
+ancestry), or a sent comment's selection or threads. A restore of the whole document also frees IDs the
+abandoned span deleted; a scoped restore frees only the IDs it removes inside that scope.
 Inherited ancestor profiles/tokens/providers/action context are captured too. A changed outside
 profile blocks restore unless the captured root explicitly isolates that profile itself.
 Changed shared tokens/providers/actions, missing referenced nodes/resources or concurrent

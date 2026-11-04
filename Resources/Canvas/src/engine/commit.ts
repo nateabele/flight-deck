@@ -257,7 +257,7 @@ export class CanvasEngine {
       eventId: request.eventId, actorId: request.actorId, checkpointId: selected.source.checkpoint.id, scopeId: request.scopeId,
       expectedRevision: request.expectedRevision, expectedScopeHash: Object.hasOwn(this.current.state.nodes, request.scopeId) ? hashScope(this.current.state, request.scopeId) : hashJson(null),
       statePolicy: request.statePolicy, insertion: request.insertion }, selected.blobs) : undefined;
-    const plan = planHistory(this.current.state, selected.source, request, selected.cursorId, await this.dependencies(), restore);
+    const plan = planHistory(this.current.state, selected.source, request, selected.cursorId, await this.dependencies(), restore, this.replayer.rollbackRetention(selected.source));
     if (!plan.conflicts.length) this.options.preflight?.(applyHistory(this.current.state, selected.source, plan));
     return { ...selected, plan };
   }
@@ -276,7 +276,8 @@ export class CanvasEngine {
     return { before: this.state, after: selected.plan.conflicts.length ? null : applyHistory(this.current.state, selected.source, selected.plan) };
   }
   private async deriveRestore(c: HydratedCheckpoint, request: RestoreRequest, ephemeral: BlobWrite[] = []): Promise<RestorePreview> {
-    let plan = planRestore(this.current.state, c, request, await this.dependencies());
+    const retention = this.replayer.rollbackRetention(c);
+    let plan = planRestore(this.current.state, c, request, await this.dependencies(), [], 2, retention);
     try { const pending = new Map(ephemeral.map(b => [b.hash, b.bytes])); await loadCheckpoint(c.checkpoint, async hash => pending.get(hash) ?? await this.host.getBlob(this.canvasId, hash)); }
     catch (error) { plan.conflicts.push({ code: 'dependency', nodeIds: [], explanation: `missing/corrupt checkpoint resource: ${String(error)}; read-only/export or explicit migration required` }); }
     if (!plan.conflicts.length) {
@@ -285,7 +286,7 @@ export class CanvasEngine {
         this.options.preflight?.(candidate);
         if (this.options.previewInteraction) {
           const discards = await this.options.previewInteraction(this.current.state.revision, candidate, request.scopeId, plan.interaction);
-          plan = planRestore(this.current.state, c, request, await this.dependencies(), discards);
+          plan = planRestore(this.current.state, c, request, await this.dependencies(), discards, 2, retention);
         }
       } catch (error) { plan.conflicts.push({ code: 'stale', nodeIds: [request.scopeId], explanation: `preview unavailable: ${String(error)}; preview again after the rendered revision catches up` }); }
     }
