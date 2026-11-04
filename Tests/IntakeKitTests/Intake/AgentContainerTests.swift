@@ -204,7 +204,7 @@ final class AgentContainerTests: XCTestCase {
         XCTAssertFalse(String(decoding: claude + codex + grok + agy, as: UTF8.self).contains("\"R\""))
     }
 
-    func testALoginAboutToExpireIsNotStagedSoTheTurnRunsWhereTheCLICanRefreshIt() {
+    func testALoginAboutToExpireIsNotHandedToTheProxyWhichCannotRefreshIt() {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         let late = Int(now.addingTimeInterval(5 * 60).timeIntervalSince1970 * 1000)
         XCTAssertThrowsError(try AgentLogin.withoutRefresh(.claude, Data("""
