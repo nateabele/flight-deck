@@ -14,13 +14,14 @@ The flow comp of the canvas player's browser tests (`Resources/Canvas/browser/pl
 - a ManagedHTML node on about (`<p id="managed">managed content</p>`), drawn as `<iframe sandbox="" srcdoc>`.
 
 The canvas engine made every byte with `engine.exportCheckpoint('flow-r1', { player })`: the plan's pages, its pinned
-assets and its `checkpoint.json`. That is the same call `flightdeck canvas export-checkpoint … --player` makes. `FILES`
-lists the 15 files and `SHA256SUMS` pins them. `testTheSampleIsTheRealPlayerExportWithItsPinnedHashes` checks both.
+assets and its `checkpoint.json`. That is the same call `flightdeck canvas export-checkpoint … --player` makes. The export
+holds `player.html` and `index.html`, a byte-identical copy of it, and `checkpoint.json` records `player:{entry: player.html,
+index: index.html, script, document, format}`. `FILES` lists the 16 files and `SHA256SUMS` pins them. `testTheSampleIsTheRealPlayerExportWithItsPinnedHashes` checks both.
 
 ## How it was made
 
-Made on 2026-11-03 from `feat/canvas-player` at `1b08cc35` (engine `canvas-engine-1+recovery-1.3.0`, renderer
-`canvas-renderer-2.6.0`, kit `apple-kit-1.4.0`), with `npm ci` already run in that worktree's `Resources/Canvas`:
+Made on 2026-11-03 from `feat/canvas-player` at `288beced` (engine `canvas-engine-1+recovery-1.3.1`, renderer
+`canvas-renderer-2.6.1`, kit `apple-kit-1.4.0`), with `npm ci` already run in that worktree's `Resources/Canvas`:
 
 ```
 node --experimental-strip-types Tests/CanvasWebKit/player-export-sample/make.mts \

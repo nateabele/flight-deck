@@ -166,7 +166,9 @@ final class CompPlayerViewerTests: XCTestCase {
         }
         let checkpoint = try JSONSerialization.jsonObject(with: Data(contentsOf: sample.appendingPathComponent("export/checkpoint.json"))) as? [String: Any]
         let player = checkpoint?["player"] as? [String: String]
-        XCTAssertEqual(player, ["entry": "player.html", "script": "player.js", "document": "document.json", "format": "fd-canvas-player-1"])
+        XCTAssertEqual(player, ["entry": "player.html", "index": "index.html", "script": "player.js", "document": "document.json", "format": "fd-canvas-player-1"])
+        XCTAssertEqual(try Data(contentsOf: sample.appendingPathComponent("export/index.html")), try Data(contentsOf: sample.appendingPathComponent("export/player.html")),
+                       "index.html is a byte-identical copy of player.html")
         XCTAssertGreaterThan(try Data(contentsOf: sample.appendingPathComponent("export/player.js")).count, 400_000, "the real ~500 KB player")
     }
 
@@ -208,8 +210,8 @@ final class CompPlayerViewerTests: XCTestCase {
         }
         let player = try Data(contentsOf: sample.appendingPathComponent("export/player.html"))
 
-        // player.html only (the sample as made at 1b08cc35): checkpoint.json records player.html.
-        let (onlyCache, only) = try revision()
+        // player.html only (an export made before index.html): checkpoint.json records player.html.
+        let (onlyCache, only) = try revision(removing: ["export/index.html"])
         XCTAssertEqual(url(only, onlyCache), "fdvisual://comp/r1/export/player.html?size=phone#settings")
         XCTAssertEqual(url(only, nil), "fdvisual://comp/r1/export/player.html?size=phone#settings", "before checkpoint.json is read")
 
@@ -217,8 +219,8 @@ final class CompPlayerViewerTests: XCTestCase {
         let (bothCache, both) = try revision(extra: ["export/index.html": player, "export/checkpoint.json": try checkpoint(playerEntry: "index.html")])
         XCTAssertEqual(url(both, bothCache), "fdvisual://comp/r1/export/index.html?size=phone#settings")
         XCTAssertEqual(url(both, nil), "fdvisual://comp/r1/export/player.html?size=phone#settings", "unread, player.html first")
-        // Both files, checkpoint.json recording player.html.
-        let (bothPlayerCache, bothPlayer) = try revision(extra: ["export/index.html": player])
+        // Both files, checkpoint.json recording player.html: the sample as made at 288beced.
+        let (bothPlayerCache, bothPlayer) = try revision()
         XCTAssertEqual(url(bothPlayer, bothPlayerCache), "fdvisual://comp/r1/export/player.html?size=phone#settings")
         // Both files, checkpoint.json recording no player at all: player.html.
         let (bothNoneCache, bothNone) = try revision(extra: ["export/index.html": player, "export/checkpoint.json": try checkpoint(playerEntry: nil)])
@@ -240,7 +242,7 @@ final class CompPlayerViewerTests: XCTestCase {
         XCTAssertTrue(CompExportPage.hasPlayer(index))
 
         // Neither: the static page of the state and size, also when checkpoint.json still names a player.
-        let (neitherCache, neither) = try revision(removing: ["export/player.html"])
+        let (neitherCache, neither) = try revision(removing: ["export/player.html", "export/index.html"])
         XCTAssertEqual(url(neither, neitherCache), "fdvisual://comp/r1/export/settings@phone.html")
         XCTAssertFalse(CompExportPage.hasPlayer(neither))
 

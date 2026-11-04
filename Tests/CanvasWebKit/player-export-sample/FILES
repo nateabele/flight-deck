@@ -9,6 +9,7 @@ export/checkpoint.json
 export/document.json
 export/home@desktop.html
 export/home@phone.html
+export/index.html
 export/player.html
 export/player.js
 export/settings@desktop.html
