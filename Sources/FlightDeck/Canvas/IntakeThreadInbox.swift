@@ -20,6 +20,8 @@ struct IntakeThreadMessage: Codable, Equatable {
     var elementID: String
     var subjectRevision: String
     var messageID: String
+    /// The visual the comp's canvas was made for (its owner), so a thread the message opens is anchored to the block.
+    var visualID: String = ""
 }
 
 protocol IntakeThreadInbox {
