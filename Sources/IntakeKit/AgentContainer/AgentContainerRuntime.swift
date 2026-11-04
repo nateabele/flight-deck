@@ -67,14 +67,18 @@ public struct AgentContainerRuntime: Sendable {
             return .failing("Docker or OrbStack is installed but its docker command isn't on the PATH: reinstall its command-line tools")
         }
         guard let tag = imageTag else { return .failing("Flight Deck's agent image recipe is missing from this build") }
-        guard let version = exec(["version", "--format", "{{.Server.Version}}"], docker: docker, timeout: 8), version.status == 0 else {
+        guard let version = exec(["version", "--format", "{{.Server.Version}}"], docker: docker, timeout: Self.answerTimeout), version.status == 0 else {
             return .failing("Docker or OrbStack is installed but not answering: start it, then try again")
         }
-        if let image = exec(["image", "inspect", "--format", "{{.Id}}", tag], docker: docker, timeout: 8), image.status == 0 {
+        if let image = exec(["image", "inspect", "--format", "{{.Id}}", tag], docker: docker, timeout: Self.answerTimeout), image.status == 0 {
             return .ready(docker: docker, image: tag)
         }
         return .failing(startBuild(tag: tag, docker: docker))
     }
+
+    /// How long the daemon gets to answer before it counts as not answering. Generous: a busy
+    /// Mac (load 200+, measured) took several seconds, and a slow answer refuses the agent.
+    static let answerTimeout: TimeInterval = 30
 
     public enum Availability: Sendable, Equatable {
         case ready(docker: String, image: String)
@@ -196,7 +200,12 @@ public struct AgentContainerRuntime: Sendable {
         let collected = Collected()
         let drained = DispatchSemaphore(value: 0)
         let reader = out.fileHandleForReading
-        do { try process.run() } catch { return nil }
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
+        do { try process.run() } catch {
+            AgentContainer.log.error("could not run \(executable, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
         try? out.fileHandleForWriting.close()
         Thread.detachNewThread {
             while true {
@@ -206,8 +215,6 @@ public struct AgentContainerRuntime: Sendable {
             }
             drained.signal()
         }
-        let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async { process.waitUntilExit(); done.signal() }
         if done.wait(timeout: .now() + timeout) == .timedOut {
             kill(process.processIdentifier, SIGKILL)
             _ = done.wait(timeout: .now() + 5)

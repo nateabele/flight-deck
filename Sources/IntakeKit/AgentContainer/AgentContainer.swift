@@ -336,6 +336,11 @@ public struct AgentContainer: Sendable {
     }
 }
 
+/// So a refusal reads as its reason wherever it is shown as an error.
+extension AgentSandboxError: LocalizedError {
+    public var errorDescription: String? { description }
+}
+
 extension AgentID {
     /// The variable naming the CLI's home (`HeadlessCommand.environment` sets it for an account).
     var homeVariable: String {
