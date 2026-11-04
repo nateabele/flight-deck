@@ -10604,6 +10604,10 @@ final class SessionStore: ObservableObject {
     /// `FleetReplicator`'s DEBUG drift check.
     func viewport(of id: UUID) -> String? { injector(for: id)?.readViewport() }
 
+    /// The tab's keyboard, for `GrokPlanDriver`: a plan review is answered by key and nothing
+    /// else carries it.
+    func planInjector(for id: UUID) -> TextInjecting? { injector(for: id) }
+
     func sessionExists(_ id: UUID) -> Bool { locate(id) != nil }
 
     /// The project half of `sessionExists`, for the commands whose only precondition is that

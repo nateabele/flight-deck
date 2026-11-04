@@ -14,7 +14,16 @@ import Foundation
 final class PlanGateService {
 
     struct Gate {
-        let entry: PlannotatorRegistry.Entry
+        /// Where the gate lives, and so how it is answered.
+        enum Source {
+            /// A Plannotator server, spoken to over HTTP.
+            case plannotator(PlannotatorRegistry.Entry)
+            /// grok's plan overlay, answered by key (`GrokPlanDriver`).
+            case grok
+        }
+
+        let source: Source
+        let startedAt: String
         let callID: String
         let plan: String
         let blocks: PlanBlocks
@@ -38,6 +47,14 @@ final class PlanGateService {
     /// A cheap fingerprint of the session's transcript. `callID` is re-asked only when it, or
     /// the registry entry, changes; `nil` (the default) means "cannot tell" and is never cached.
     var transcriptStamp: (UUID) -> ClaudeOpenPlanGate.Stamp? = { _ in nil }
+    /// A grok session's `updates.jsonl`, nil for any other agent. grok raises a plan review as an
+    /// open `exit_plan_mode` call with no Plannotator behind it, so this is its half of what
+    /// `registryDirectory` and `callID` are for claude.
+    var grokTranscript: (UUID) -> URL? = { _ in nil }
+    /// Answers a grok plan overlay by key. A seam so this class needs no terminal.
+    var grokDrive: (UUID, GrokPlanDriver.Action) async -> Result<Void, TimelineErrorCode> = { _, _ in
+        .failure("unsupported_agent")
+    }
     /// The `claude` pid backing a session.
     var pid: (UUID) -> pid_t?
     /// Every session this Mac knows.
@@ -66,6 +83,9 @@ final class PlanGateService {
     /// (process alive, every `ExitPlanMode` already answered) otherwise re-reads the whole
     /// transcript on every poll to learn "nothing open" again.
     private var callMemo: [UUID: CallMemo] = [:]
+    /// The last grok read per session, keyed on the transcript's stamp, so an idle grok tab costs
+    /// a `stat` per poll rather than a tail parse.
+    private var grokMemo: [UUID: (stamp: ClaudeOpenPlanGate.Stamp, open: GrokPlanGate.Open?)] = [:]
 
     private struct CallMemo {
         let pid: pid_t
@@ -104,7 +124,13 @@ final class PlanGateService {
         var toFetch: [(session: UUID, entry: PlannotatorRegistry.Entry, call: String)] = []
         var keep: Set<UUID> = []
 
+        var grokOpen: [UUID: GrokPlanGate.Open] = [:]
+
         for session in sessions() {
+            if let transcript = grokTranscript(session) {
+                if let open = await grokGate(session, transcript: transcript) { grokOpen[session] = open }
+                continue
+            }
             guard let claudePID = pid(session), let entry = live[claudePID] else { continue }
             guard let call = await openCall(for: session, entry: entry) else { continue }
             // Resolved and tombstoned: do not resurrect it just because the registry file is
@@ -113,7 +139,7 @@ final class PlanGateService {
             // Already held, and the call has not moved: keep it, plan and all — no fetch, no
             // touch, so nothing here can race a concurrent mutation on this session.
             if let existing = gates[session], existing.callID == call,
-               existing.entry.pid == entry.pid {
+               case .plannotator(let held) = existing.source, held.pid == entry.pid {
                 keep.insert(session)
                 continue
             }
@@ -124,13 +150,22 @@ final class PlanGateService {
         // `openCall`, but only `refresh` (single-flight) ever adds a gate and each session's
         // `gates[session]` read follows its own await, so a concurrent `resolve` can only have
         // removed what this would drop anyway.
-        let wanted = keep.union(toFetch.map(\.session))
+        let wanted = keep.union(toFetch.map(\.session)).union(grokOpen.keys)
         for session in gates.keys where !wanted.contains(session) {
             gates[session] = nil
         }
         let sessionsNow = Set(sessions())
         for session in callMemo.keys where !sessionsNow.contains(session) || live[pid(session) ?? 0] == nil {
             callMemo[session] = nil
+        }
+
+        for (session, open) in grokOpen {
+            // Resolved by this Mac a moment ago: the transcript may not have closed the call yet.
+            if resolvedCallIDs.contains(open.callID) { gates[session] = nil; continue }
+            // Held already with the call unmoved: left alone, annotation count and all.
+            if let existing = gates[session], existing.callID == open.callID { continue }
+            gates[session] = Gate(source: .grok, startedAt: open.startedAt, callID: open.callID,
+                                 plan: open.plan, blocks: PlanBlocks.split(open.plan), annotationCount: 0)
         }
 
         for (session, entry, call) in toFetch {
@@ -149,9 +184,19 @@ final class PlanGateService {
                 gates[session] = nil
                 continue
             }
-            gates[session] = Gate(entry: entry, callID: call, plan: plan,
-                                 blocks: PlanBlocks.split(plan), annotationCount: 0)
+            gates[session] = Gate(source: .plannotator(entry), startedAt: entry.startedAt, callID: call,
+                                 plan: plan, blocks: PlanBlocks.split(plan), annotationCount: 0)
         }
+    }
+
+    /// `GrokPlanGate.open`, memoized on the transcript's stamp; read before the scan so an append
+    /// that lands mid-scan is seen on the next poll.
+    private func grokGate(_ session: UUID, transcript: URL) async -> GrokPlanGate.Open? {
+        let stamp = ClaudeOpenPlanGate.Stamp(of: transcript)
+        if let stamp, let memo = grokMemo[session], memo.stamp == stamp { return memo.open }
+        let open = await GrokPlanGate.open(transcriptAt: transcript)
+        grokMemo[session] = stamp.map { ($0, open) }
+        return open
     }
 
     /// `callID(session)`, memoized on the registry entry and the transcript's stamp. The stamp is
@@ -185,7 +230,7 @@ final class PlanGateService {
         // this side produces yet, and `Wire.swift`'s doc comments read as though both ship.
         return WirePlanGate(
             callID: gate.callID, tier: "annotate", plan: gate.plan,
-            startedAt: gate.entry.startedAt, annotationCount: gate.annotationCount
+            startedAt: gate.startedAt, annotationCount: gate.annotationCount
         )
     }
 
@@ -219,8 +264,20 @@ final class PlanGateService {
         // the answer comes back would let the second one through while the first is still
         // in flight — the window the token exists to close.
         annotatedTokens[session, default: []].insert(token)
-        let ok = await makeClient(gate.entry.port)
-            .annotate(text: text, originalText: originalText)
+        let ok: Bool
+        switch gate.source {
+        case .plannotator(let entry):
+            ok = await makeClient(entry.port).annotate(text: text, originalText: originalText)
+        case .grok:
+            // grok pins to a plan line, which the overlay numbers as `plan.md` does.
+            let line = originalText.flatMap { GrokPlanGate.line(ofBlock: $0, inPlan: gate.plan) }
+            switch await grokDrive(session, .comment(text, line: line)) {
+            case .success: ok = true
+            case .failure(let code):
+                annotatedTokens[session]?.remove(token)
+                return .failure(code)
+            }
+        }
         guard ok else {
             // The gate did not take it — let a retry through rather than swallowing the
             // reader's words. Same trade `resolve` makes on its own failure.
@@ -249,7 +306,15 @@ final class PlanGateService {
         // first, so a comment this Mac did not post (or posted before a restart emptied
         // `gates`) still counts; this Mac's own record if the store cannot be read, rather
         // than resolving with nothing, which is the silent loss this exists to stop.
-        let client = makeClient(gate.entry.port)
+        let entry: PlannotatorRegistry.Entry
+        switch gate.source {
+        case .plannotator(let found):
+            entry = found
+        case .grok:
+            return await resolveGrok(session: session, call: call, approve: approve,
+                                     feedback: feedback, token: token)
+        }
+        let client = makeClient(entry.port)
         let comments = await client.annotations() ?? gate.posted
         let ok = await client.resolve(
             approved: approve, feedback: PlanFeedback.compose(comments: comments, note: feedback)
@@ -262,6 +327,30 @@ final class PlanGateService {
         gates[session] = nil
         // Tombstone the call id so a later poll — landing before the Plannotator hook's
         // registry file is actually removed — cannot resurrect what the phone just resolved.
+        resolvedCallIDs.insert(call)
+        return .success(())
+    }
+
+    /// grok's overlay has no verdict-with-body: `a` approves whatever comments are saved, `s` plus a
+    /// typed note sends them back. So a note on an approval is saved as one more comment first, and
+    /// a rejection with no words gets a stock one — grok will not send an empty revision.
+    private func resolveGrok(
+        session: UUID, call: String, approve: Bool, feedback: String?, token: UUID
+    ) async -> Result<Void, TimelineErrorCode> {
+        let note = feedback?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if approve, !note.isEmpty {
+            if case .failure(let code) = await grokDrive(session, .comment(note, line: nil)) {
+                resolvedTokens[session]?.removeAll { $0 == token }
+                return .failure(code)
+            }
+        }
+        let action: GrokPlanDriver.Action = approve
+            ? .approve : .requestChanges(note.isEmpty ? "Please revise this plan." : note)
+        if case .failure(let code) = await grokDrive(session, action) {
+            resolvedTokens[session]?.removeAll { $0 == token }
+            return .failure(code)
+        }
+        gates[session] = nil
         resolvedCallIDs.insert(call)
         return .success(())
     }
