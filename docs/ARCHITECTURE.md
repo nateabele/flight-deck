@@ -3174,8 +3174,8 @@ command past `threads/cursor`, or a queued turn), and it exits when idle after a
 
 **A turn** is one resumed headless run of the thread's agent through `HeadlessCommand` with
 `.threadRead` access: the repo is the working directory, the workspace is readable, and the
-answer is the `ThreadActions` schema. Claude gets a read-command allow-list, codex and gemini
-keep their sandboxes, grok and OpenCode read files only. The agent CLI carries a
+answer is the `ThreadActions` schema. Every agent runs inside `AgentSandbox` (below); claude
+also keeps its read-command allow-list, and grok and OpenCode have a shell. The agent CLI carries a
 `FLIGHT_DECK_CALLER` the socket reads as invalid; round seats now carry the same. A turn is
 written to `turns.jsonl` before the cursor moves past its command and keeps its seq for good,
 so a turn rerun after a crash makes the same note and diff ids, and nothing lands twice.
@@ -3195,6 +3195,52 @@ decision since the last round, so a refine round keeps the change.
 (inode, size, mtime), so a poll of unchanged threads costs a stat per file. The phone gets
 summaries and pending diffs on `intake.plan`, the conversation on demand (`intake.thread.get`),
 and sends `intake.thread.*` and `intake.diff.decide` only while the detail's `threads` flag is set.
+
+### Agent confinement (planning v2 wave 2, `Sources/IntakeKit/AgentSandbox.swift`)
+
+Every headless planning agent — round seats (`RoundExecutor.attempt`), thread turns
+(`ThreadTurnExecutor`) and triage (`SystemHeadlessRunner.run(…confinement:…)`) — runs as
+`sandbox-exec -D … -p <profile> <cli as found on PATH> <argv>`. The threat it answers: a turn that
+reads hostile repo content, run by an agent with network access, could read any file the user can
+and send it anywhere. `AgentSandbox.wrap` takes the built command, the environment
+`HeadlessCommand.environment` made (so `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`,
+`XDG_DATA_HOME` name the account's home) and an `AgentSandboxPolicy` (`readable`, `writable`,
+`network`; `AgentSandboxPolicy(request)` is cwd + `readableDirs` readable, the integrator's work dir
++ `request.writable` writable). It returns an `AgentLaunch` whose `cleanup()` removes the run's
+private scratch. A missing `sandbox-exec` throws `sandboxUnavailable`, and the seat, turn or
+triage fails with the reason; nothing runs unconfined. Tests with scripted runners pass
+`AgentSandbox.disabled`; no production caller may.
+
+*The profile* (`AgentSandbox.profile`, every path a `-D` define): `(allow default)`; reads denied
+in the home folder (`getpwuid`, never `$HOME`, which grok's environment moves) and shared scratch
+(`/private/tmp`, the per-user `/var/folders/<xx>/<yy>`, `/private/var/tmp`, `/Users/Shared`), then
+allowed back in the readable and writable folders, the scratch, a linked worktree's common `.git`,
+the CLI's install, git's global config, and `rg`/`git`/`br`/`bv` binaries that live under home;
+metadata of every ancestor; writes only to the scratch, the writable folders and the
+null/tty/pty/`dtracehelper` devices; network on; `lsopen`, `appleevent-send`, the pasteboard and
+signals outside the sandbox off. The CLI's own config, credentials and session state are granted
+by `process-path` to its resolved binary alone, so the shells it starts cannot read its login,
+and the files a later unsandboxed run would execute stay unwritable by anyone. `TMPDIR`, `TMP`,
+`TEMP`, `CLAUDE_CODE_TMPDIR` and `xcrun_db` point into the scratch.
+
+*Per adapter* (`AgentRuntime.paths`; measured 2026-11-03 with `sandbox-exec` probes and the
+kernel's sandbox log on claude 2.1.318, codex-cli 0.166.0, agy, grok 1.0.30, opencode 1.18.34):
+
+| Agent | Install (readable by all) | CLI-only reads | CLI-only writes | Never writable | Notes |
+|---|---|---|---|---|---|
+| claude | `~/.local/bin/claude` → `~/.local/share/claude/versions/` | config dir (`CLAUDE_CONFIG_DIR` or `~/.claude`, plus `~/.claude.json` for the built-in home), `~/Library/Keychains/login.keychain-db` (also to `/usr/bin/security`) | `<config>/projects` (made before launch) | — | login is the keychain (unreadable: "Not logged in"); `.claude.json`, plugin and cache writes are refused and it still answers and resumes; its own temp dir is `CLAUDE_CODE_TMPDIR`, else `/tmp/claude-<uid>` |
+| codex | release `bin/` (`~/.codex/packages/standalone/releases/<v>/bin`) | `CODEX_HOME` | `CODEX_HOME` (sqlite state, logs, sessions, `auth.json` refresh) | `config.toml`, `hooks.json`, `AGENTS.md`, `rules/`, `skills/`, `plugins/`, `packages/` | its `-s` seatbelt cannot nest (`forbidden-sandbox-reinit`): the wrapper turns it into `danger-full-access` |
+| gemini (agy) | `~/.local/bin/agy` (file only: `~/.local/bin` is a PATH folder) | `~/.gemini` | `~/.gemini` (login is `antigravity-cli/antigravity-oauth-token`) | `settings.json`, `GEMINI.md`, `commands/`, `policies/`, `config/`, `antigravity-cli/{settings.json,builtin/}` | needs a pty for its shell; write mode's `--sandbox` is dropped |
+| grok | `~/.local/bin/grok` → `~/.grok/downloads/` | `GROK_HOME` | `GROK_HOME` | `config.toml`, `skills/`, `installed-plugins/`, `bin/`, `downloads/`, `bundled/`, `vendor/`, `memory/`, `memory-v2/` | `HOME` is `GROK_HOME`, so the sandbox's home comes from `getpwuid` |
+| opencode | `~/.opencode/bin/` | `~/.config/opencode` | data (`XDG_DATA_HOME`/opencode), `~/.local/state/opencode`, `~/.cache/opencode` | — | its grep runs the ripgrep in `~/.cache/opencode/bin`, so that folder is readable by all |
+
+*Threads get shells.* With reads confined by path, R1's patterns are no longer the boundary:
+grok threads run `run_terminal_cmd` (`--allow Bash`), OpenCode threads `bash: allow`, and
+`threadReadsFilesOnly` is false for all. `scripts/test-adapters.sh`'s `read.confined` row checks
+each of the five CLIs' real profile with no tokens (the CLI starts; a shell in it reads the repo,
+is refused a sentinel, `~/.ssh/config` and a write outside, writes its writable folder, and
+reaches the API host). Cost: 11–18 ms per launch, plus up to 0.8 s for a turn's first cold `git`.
+`br` read verbs fail inside (they take `.beads` write locks); `.beads` stays closed.
 
 ### Visual blocks (planning v2 P2a, `Sources/IntakeKit/Visuals/`, `Intake/Planning/Visuals/`)
 

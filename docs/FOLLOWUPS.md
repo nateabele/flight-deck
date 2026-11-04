@@ -2531,16 +2531,18 @@ flagged as most likely to differ from the tests. The maintainer's to run.
 - moving a note forward onto text that replaced its quote.
 
 **Open, from the P1 reviews and rulings:**
-- **Confine every adapter's reads to the repo and the workspace.** Today codex and gemini shells,
-  round seats included, can read anywhere the user can. Thread agents keep round-seat parity
-  (ruling); OpenCode threads have no bash at all. A thread that reads hostile repo content with
-  an agent that has network can exfiltrate any readable file. A cross-cutting change: round seats
-  too.
+- ~~**Confine every adapter's reads to the repo and the workspace.**~~ **Closed (wave 2, stream
+  C).** Every round seat, thread turn and triage agent runs inside `AgentSandbox`
+  (ARCHITECTURE.md, "Agent confinement"); grok and OpenCode threads got their shells back.
+  Still open beside it: the rule compiler and the capability-index refresh spawn agents
+  unwrapped (not planning agents); `br` read verbs fail inside the sandbox because they take
+  `.beads` write locks, while the triage prompt still offers them; the sign-in preflight a seat
+  runs first (`agy models`) is not wrapped.
 - **`.invalid` callers pass every command at the `.full` scope level**, as a tab does. Accepted:
   `.full` is the user's explicit grant to all callers. A thread agent and a round seat carry
   `thread-agent:none` (`.invalid`), so under `.full` they reach what any tab reaches.
-- **Triage agents carry no `FLIGHT_DECK_CALLER`.** The app spawns them with its own environment,
-  so on the socket they read as the human, unscoped. Give them the fail-closed value too.
+- ~~**Triage agents carry no `FLIGHT_DECK_CALLER`.**~~ **Closed (wave 2, stream C):** triage
+  carries `thread-agent:none` like seats and thread agents (`SystemHeadlessRunner`).
 - **ThreadRunner resolves no accounts.** Turns bill what the round runner's `accounts.json`
   says; an agent the round config does not use runs on its built-in home, and no pool lease is
   held for a turn while no round runner is live.

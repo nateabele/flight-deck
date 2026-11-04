@@ -36,7 +36,9 @@ Every item is unverified until the maintainer checks it in the GUI.
 - [ ] Unverified. ✓ changes the plan as a human edit; the diff goes away. ✗ leaves the plan as it was.
 - [ ] Unverified. Edit, change the words, Accept edited: the plan keeps your words. Edit then Cancel: the passage is as before. Edit then ⌘Z: the strip goes away.
 - [ ] Unverified. The auto-accept switch applies the next diff without asking.
-- [ ] Unverified. A grok or OpenCode thread's header says "reads files only".
+- [ ] Unverified. A grok or OpenCode thread's header no longer says "reads files only" (wave 2 stream C: every agent has a shell inside the agent sandbox).
+- [ ] Unverified. A grok or OpenCode thread answers a question that needs `git log` (it runs the command in its sandboxed shell).
+- [ ] Unverified. A thread, a round and triage still run end to end on each agent with the agent sandbox on (stream C), and a Mac without `/usr/bin/sandbox-exec` shows the seat or turn refused with "never runs unconfined".
 - [ ] Unverified. Notes the agent made show "✦ from thread …" and can be withdrawn.
 - [ ] Unverified. Quit Flight Deck mid-turn and relaunch: the reply arrives, and no turn runs twice.
 - [ ] Unverified. After a round lands, the thread shows "Now reading <round>", and a diff whose passage the round rewrote is stale with Re-propose.
@@ -50,7 +52,7 @@ Every item is unverified until the maintainer checks it in the GUI.
 - [ ] Unverified. A stale diff is a tinted card under its passage.
 - [ ] Unverified. An unsent note and an unsent ask both sit full width under their passage.
 - [ ] Unverified. The fleet row shows a "needs you" count for a thread waiting on you.
-- [ ] Unverified. A grok or OpenCode thread says "reads files only".
+- [ ] Unverified. A grok or OpenCode thread no longer says "reads files only" (stream C).
 - [ ] Unverified. Pop the intake screen while answers are "Sending…", let the Mac move on, push it again: it is not stuck on "Sending…".
 - [ ] Unverified. Against a Mac without threads, the reader offers no Ask.
 - [ ] Unverified. ✓ a diff on the phone: the Mac's plan editor shows the new words, and typing there afterwards keeps them.

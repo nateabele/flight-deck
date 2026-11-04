@@ -562,6 +562,10 @@ build.
   agents get no bash at all** (`permission.bash {"*":"deny"}`; path-argument filtering proved
   unreliable) and read/grep/glob/list only. Grok and OpenCode threads say "reads files only".
   Claude, codex and gemini threads keep round-seat parity for reads outside the repo.
+  *Errata (wave 2, stream C):* superseded. Every headless planning agent now runs inside
+  `AgentSandbox`, so grok (`run_terminal_cmd`) and OpenCode (`bash: allow`) threads have a shell,
+  no thread says "reads files only", and no agent reads outside the repo and its workspace. See
+  "Errata: wave 2 confine".
 - **R2, streaming (§5).** The reply lands when the turn ends; during the turn the card and panel
   show live activity ("reading §3", "running rg …", "thinking").
 - **R3, concurrency.** ThreadRunner's own cap: 2 concurrent turns per intake.
@@ -724,3 +728,46 @@ What was built differs from §9 in these ways. The code and `docs/ARCHITECTURE.m
 - **K-R6, `provider check`.** It is local, intercepted before the transport. `entry` is checked for path safety only, never existence, because the agent writes it in the draft (§9 step 5). A generator runs only with an explicit **`--run-samples`**, and the argv is printed first, against `samples/<kind>/`. It does not make a sample visual with a cheap model (§9, last bullet): that step needs ProviderHost and is deferred. Exit codes are 0 valid, 1 problems, 2 usage.
 - **Deferred from §9:** `ProviderHost` (providers are not called by planning yet), the bundled provider folder and `fd.comp.canvas`.
 
+## Errata: wave 2 confine (2026-11-03)
+
+Stream C: planning agents' reads are confined to the repo and the workspace. The code
+(`Sources/IntakeKit/AgentSandbox.swift`) and `docs/ARCHITECTURE.md` ("Agent confinement") are the truth.
+
+- **C-R1, one sandbox for every planning agent.** Round seats (`RoundExecutor`), thread turns
+  (`ThreadTurnExecutor`) and triage (`SystemHeadlessRunner`'s `confinement:` overload) run their CLI
+  as `sandbox-exec -D … -p <profile> <cli> <argv>`. A missing `sandbox-exec` refuses the agent with
+  the reason (K-R3's rule); it never runs unconfined. The rule compiler and the capability-index
+  refresh are not planning agents and are not wrapped (follow-up).
+- **C-R2, the profile.** `(allow default)`; reads denied in the home folder (from `getpwuid`, never
+  `$HOME`) and in shared scratch (`/private/tmp`, the per-user `/var/folders` area,
+  `/private/var/tmp`, `/Users/Shared`), then allowed back in the policy's readable and writable
+  folders, a linked worktree's common `.git`, the CLI's install, `~/.gitconfig`,
+  `~/.gitattributes`, `~/.config/git`, and `rg`/`git`/`br`/`bv` when they live under home (the
+  file, never its folder). Writes denied except the run's private 0700 scratch, the writable
+  folders and the tty/pty/null devices. Network allowed. `lsopen`, `appleevent-send`, the
+  pasteboard and signals outside the sandbox denied. Every path is a `-D` define.
+- **C-R3, the CLI's own state is the CLI's alone.** Its config, credentials and sessions are granted
+  with `process-path` to its resolved binary only (claude also to `/usr/bin/security`, which it
+  runs to read its keychain login), so a shell it starts cannot read its login. Files a later,
+  unsandboxed run would execute (codex `config.toml`/`hooks.json`/`rules`/`skills`/`plugins`/
+  `packages`, grok config/skills/plugins/memory/install, agy settings/rules/skills) stay
+  unwritable by anyone. Claude may write only `projects/` (transcripts).
+- **C-R4, nested seatbelts give way.** A seatbelt cannot be applied inside another
+  (`forbidden-sandbox-reinit`, measured), so codex's `-s read-only`/`workspace-write` and its
+  resume's `sandbox_mode` become `danger-full-access` inside the profile, and agy's write-mode
+  `--sandbox` is dropped. `HeadlessCommand.build` is unchanged; the wrapper rewrites.
+- **C-R5, `writable`.** `HeadlessRequest.writable` and `ThreadTurnRequest.writable` (default empty)
+  name folders the agent may write besides its scratch, for stream A's draft visuals. The
+  integrator's work dir comes from `.writeInWork`.
+- **C-R6, R1 superseded.** Grok threads get `run_terminal_cmd` with `--allow Bash`; OpenCode thread
+  agents get `bash: allow`. The sandbox, not a command pattern, keeps them to reading.
+  `HeadlessCommand.threadReadsFilesOnly` is false for every agent, so the Mac and phone headers
+  no longer say "reads files only" and the thread prompt offers the reading commands.
+- **C-R7, triage's caller.** Triage agents carry `FLIGHT_DECK_CALLER = thread-agent:none`, the
+  fail-closed value seats and thread agents carry, and run in their own process group.
+- **Measured cost:** 11–18 ms added per launch (median of 30, `sandbox-exec` profile compile and
+  exec), plus up to 0.8 s on a turn's first `git` call, whose xcrun cache starts cold in the
+  fresh scratch (0.01 s after).
+- **Known gap:** `br` read verbs fail inside the sandbox: `br list` takes `.beads` write locks and
+  "database write authority" even to read (measured). `.beads` is not opened to agents (FD is the
+  only `br` writer); triage reads FD's `graph.json`. The triage prompt still offers `br` reads.

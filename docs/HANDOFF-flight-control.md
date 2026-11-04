@@ -349,7 +349,11 @@ Spec §5, §6, §10, §11, with the plan's rulings R1–R9 and the ledger's ruli
   cwd the repo, the workspace readable, and the `ThreadActions` schema. Its CLI carries
   `FLIGHT_DECK_CALLER = ThreadTurnExecutor.agentCaller` ("thread-agent:none"), which the socket
   reads as `.invalid`. Round seats carry the same value (`RoundExecutor`), never the runner's token.
-  Grok and OpenCode read files only (`HeadlessCommand.threadReadsFilesOnly`; OpenCode has no bash).
+  Every turn, round seat and triage agent runs inside `AgentSandbox` (wave 2 stream C): reads
+  only in the repo, the workspace and the CLI's own runtime, writes only its scratch and the
+  request's `writable` folders, network on, and no `sandbox-exec` means the agent is refused.
+  Grok (`run_terminal_cmd`) and OpenCode (`bash`) threads have a shell under it;
+  `threadReadsFilesOnly` is false for all. See ARCHITECTURE.md, "Agent confinement".
   At most 2 turns run at once per intake (R3). Actions are validated (R6) and retried twice.
 - **Accepting a diff** (`ThreadAccept.append`, used by the Mac's `decideDiff` and the phone's
   `phoneDiffDecide`): `applyThreadDiff` is composed on the newest version of the head — the last
@@ -567,7 +571,8 @@ Ask threads (spec §6, files under `Intake/Planning/Threads/`):
 - **The thread panel** (`ThreadPanel.swift`, `ThreadPanelModel.swift`) replaces the rail in the
   inspector (R7): an index (Open by section, Needs you, Resolved; a filter; "＋ New thread on
   whole plan") and the conversation. The header has the title, Resolve, the agent menu, the
-  auto-accept switch, the version followed, and "reads files only" for grok and opencode. ⌘↩
+  auto-accept switch and the version followed ("reads files only" no longer shows: every agent
+  has a shell inside the agent sandbox). ⌘↩
   sends, ⌘⇧↩ sends and resolves, ⌘[ ⌘] move between threads. The model polls the binding's reader
   (`IntakeThreadBinding`), and its refusals read as words (`ThreadPanelModel.words`).
 - **Diffs in the plan** (`DiffGutter.swift`, D17 option B): the proposed text drawn in place of
@@ -665,7 +670,7 @@ fidelity". Several working plans get a line each.
 | Clarifications | `ClarificationsScreen.swift` | Answered Q&A, read-only |
 | Model | `FlightControlModel.swift`, `IntakeCommands.swift` | Banners, one detail and one command model per intake, a plan cache of 4. Commands time out after 10 s and reuse their token within 60 s. |
 | Answer form | `AnswerFormModel.swift`, `AnswerDraftStore.swift` | One per intake. Decides when the form shows, when it reads "Sending…", and when it starts again, all keyed on the round's digest. Chosen answers persist per intake and digest in UserDefaults until a send is acked. The intake screen settles the sent marker on every appearance (`observe` in `onAppear`), so a round that moved on while the screen was popped does not stay "Sending…". |
-| Ask threads | `ThreadScreen.swift`, `ThreadOutbox.swift`, `PhoneDiffGutter.swift`, `ThreadGate` | Ask in the reader's selection menu (and "Ask about the whole plan") opens a thread; the thread screen shows the conversation (fetched with `intake.thread.get`, polled while open), inline questions, "reads files only" for grok and opencode, and a composer. Pending diffs draw as a green bar beside the proposed text (in the plan's serif); a diff that can't be placed is a tinted card under its block. Tapping shows the old text struck through with Accept / ✗. Unsent notes and asks sit full width under their passage. The fleet row shows a "needs you" count. All of it only when the detail's `threads` flag is true. |
+| Ask threads | `ThreadScreen.swift`, `ThreadOutbox.swift`, `PhoneDiffGutter.swift`, `ThreadGate` | Ask in the reader's selection menu (and "Ask about the whole plan") opens a thread; the thread screen shows the conversation (fetched with `intake.thread.get`, polled while open), inline questions, and a composer (the "reads files only" note no longer shows since stream C). Pending diffs draw as a green bar beside the proposed text (in the plan's serif); a diff that can't be placed is a tinted card under its block. Tapping shows the old text struck through with Accept / ✗. Unsent notes and asks sit full width under their passage. The fleet row shows a "needs you" count. All of it only when the detail's `threads` flag is true. |
 
 `PlanReviewScreen` and `PlanReviewModel` are the Plannotator plan gate for sessions, not Flight
 Control.
