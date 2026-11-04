@@ -590,17 +590,19 @@ final class ThreadPanelModelTests: XCTestCase {
         XCTAssertEqual(m.agentChoices, menu)
         m.setAgent(t.id, menu[1])
         XCTAssertEqual(moved, [menu[1]])
+        // Stream C: every agent has a shell in the agent sandbox, so no menu entry reads files only.
         XCTAssertFalse(menu[0].readsFilesOnly)
-        XCTAssertTrue(menu[1].readsFilesOnly)
-        XCTAssertTrue(ThreadAgentChoice(agent: .opencode, model: "", modelName: "", effort: "").readsFilesOnly)
+        XCTAssertFalse(menu[1].readsFilesOnly)
+        XCTAssertFalse(ThreadAgentChoice(agent: .opencode, model: "", modelName: "", effort: "").readsFilesOnly)
     }
 
-    func testTheHeaderSaysWhenTheAgentOnlyReadsFiles() {
+    /// Stream C: a grok thread's header no longer says it reads files only.
+    func testAGrokThreadsHeaderNoLongerSaysItOnlyReadsFiles() {
         let t = store.add("Why?")
         store.records[0].agent = .grok
         let m = model()
         m.refresh()
-        XCTAssertEqual(m.header(for: t.id)?.readsFilesOnly, true)
+        XCTAssertEqual(m.header(for: t.id)?.readsFilesOnly, false)
     }
 
     // MARK: Keys, polling lifecycle, refusals

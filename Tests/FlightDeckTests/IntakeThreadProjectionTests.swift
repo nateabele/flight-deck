@@ -62,7 +62,8 @@ final class IntakeThreadProjectionTests: XCTestCase {
     }
 
     /// The phone's thread screen says "reads files only" as the Mac's header does: true for an
-    /// agent with no shell (grok, opencode), absent for one that runs read commands.
+    /// agent with no shell, absent for one that runs read commands — since wave 2 stream C, every
+    /// agent (grok and opencode included) has a shell inside the agent sandbox.
     func testTheSummarySaysWhenTheAgentReadsFilesOnly() {
         for agent in AgentID.allCases {
             var r = record(ThreadID(), status: .open)
@@ -70,7 +71,7 @@ final class IntakeThreadProjectionTests: XCTestCase {
             let s = IntakeThreadProjection.summary(r, reader: FakeThreadReader(records: [r]), blocks: PlanBlocks.split(markdown))
             XCTAssertEqual(s.readsFilesOnly, HeadlessCommand.threadReadsFilesOnly(agent) ? true : nil, "\(agent)")
         }
-        XCTAssertTrue([AgentID.grok, .opencode].allSatisfy(HeadlessCommand.threadReadsFilesOnly))
+        XCTAssertFalse(AgentID.allCases.contains(where: HeadlessCommand.threadReadsFilesOnly))
     }
 
     func testWholePlanThreadHasNoAnchor() {

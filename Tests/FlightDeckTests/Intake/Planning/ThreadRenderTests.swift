@@ -156,8 +156,9 @@ final class ThreadRenderTests: XCTestCase {
         XCTAssertEqual(model.selected, s.why.id)
     }
 
-    /// The header of a thread whose agent has no shell (grok): "reads files only" beside the agent.
-    func testRenderTheThreadPanelForAnAgentThatReadsFilesOnly() throws {
+    /// The header of a grok thread: no "reads files only" beside the agent since wave 2 stream C,
+    /// which gives grok a shell inside the agent sandbox.
+    func testRenderTheThreadPanelForAGrokThreadWithoutTheFilesOnlyNote() throws {
         let out = try dir()
         ThreadPanelModel.forgetSession()
         let s = scene()
@@ -167,7 +168,7 @@ final class ThreadRenderTests: XCTestCase {
         model.refresh()
         let view = layout(s, width: 560, rail: NotesRail(controller: s.controller, roundName: { _ in "Refine 2" }, focusesDraft: false))
         try PlanningRender.write(view, size: NSSize(width: 1240, height: 780), to: out.appendingPathComponent("threads-panel-grok.png"), appearance: .aqua)
-        XCTAssertEqual(model.header(for: s.why.id)?.readsFilesOnly, true)
+        XCTAssertEqual(model.header(for: s.why.id)?.readsFilesOnly, false)
     }
 
     // MARK: Diff
