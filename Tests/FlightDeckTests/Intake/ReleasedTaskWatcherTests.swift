@@ -120,17 +120,25 @@ final class ReleasedTaskWatcherTests: XCTestCase {
     }
 
     func testCancellingTheConsumerStopsTheWatcherAndLeavesTheClock() async throws {
-        let (dir, _) = try project()
+        let (dir, db) = try project()
         let reads = Reads()
-        reads.snapshot = GraphSnapshot(beads: ["a": bead("a", "open")])
         let clock = WatchClock()
         let watcher = ReleasedTaskWatcher(project: dir, ids: ["a"], clock: clock, read: { reads.read() })
         var got: [[String: BeadSnapshot]] = []
         let consumer = Task { await watcher.follow { got.append($0) } }
-        await Task.yield()
-        await watcher.drain()
-        for _ in 0..<50 where got.isEmpty { await Task.yield() }
-        XCTAssertEqual(got.count, 1)
+        // Waited for by deadline, not by a count of yields: the consumer skips the value already
+        // there when it starts listening, so a read that lands before then never reaches it. Each
+        // round lands a different read until one does.
+        let deadline = Date().addingTimeInterval(10)
+        var round = 0
+        while got.isEmpty, Date() < deadline {
+            round += 1
+            reads.snapshot = GraphSnapshot(beads: ["a": bead("a", "open", "agent-\(round)")])
+            if round > 1 { try touch(db) }
+            await watcher.drain()
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(got.last?["a"]?.status, "open", "a read reached the consumer within 10 s")
         XCTAssertTrue(clock.isRegistered(watcher))
         consumer.cancel()
         await consumer.value
