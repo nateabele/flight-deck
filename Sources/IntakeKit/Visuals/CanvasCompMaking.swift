@@ -23,4 +23,6 @@ public enum CanvasCompError: Error, Equatable, Sendable {
     case appNotRunning
     case canvasDisabled
     case failed(String)
+    /// `<visual>-r<n>` is in the canvas already, made by another edit: the number is taken.
+    case taken(String)
 }

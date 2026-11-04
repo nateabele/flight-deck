@@ -5,11 +5,23 @@ import CryptoKit
 /// A canvas behind `flightdeck canvas …`, as the app answers it: one intake canvas, its head, its checkpoints, and the
 /// files `export-checkpoint` and `snapshot` write. Every call is logged by its verb.
 final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
-    struct Checkpoint { var rev: Int; var branch: String; var label: String }
+    struct Checkpoint { var rev: Int; var branch: String; var label: String; var content = "" }
     private let lock = NSLock()
     private var _log: [[String]] = []
     private var nextRev = 1
     private(set) var head = (rev: 1, branch: "main")
+    /// What the head holds: a restore takes its checkpoint's, a stream appends the NDJSON, a typed
+    /// edit appends "+typed"; a checkpoint keeps the head's, and the export pages carry it.
+    private(set) var content = ""
+    /// A verb that fails once (exit 1), then answers as usual.
+    var failOnce: String?
+    /// After this `apply` kind (or verb) answers, the head moves once, as another writer would.
+    var moveAfter: String?
+    /// Every call waits this long first, so two makers on one canvas interleave.
+    var delay: Duration?
+    /// Makers between their `create` and their `snapshot` now, and the most there ever were.
+    private var open = 0
+    private(set) var mostOpen = 0
     private var checkpoints: [String: Checkpoint] = [:]
     var createExit: Int32 = 0
     var createStderr = ""
@@ -22,11 +34,16 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
     var log: [[String]] { lock.withLock { _log } }
     var verbs: [String] { log.map { $0[0] == "apply" ? "apply:" + (Self.kind($0[2]) ?? "?") : $0[0] } }
     /// A checkpoint retained at the current head, by the agent path unless a label says otherwise.
-    func retain(_ checkpoint: String, label: String? = nil) {
-        lock.withLock { checkpoints[checkpoint] = Checkpoint(rev: head.rev, branch: head.branch, label: label ?? CanvasCompMaker.producerLabel(checkpoint)) }
+    func retain(_ checkpoint: String, label: String? = nil, content: String? = nil) {
+        lock.withLock {
+            // New content is a new revision of the head.
+            if let content { self.content = content; nextRev += 1; head.rev = nextRev }
+            checkpoints[checkpoint] = Checkpoint(rev: head.rev, branch: head.branch, label: label ?? CanvasCompMaker.producerLabel(checkpoint), content: self.content)
+        }
     }
     /// What an unsaved human text edit does: a new revision on another branch (a restore, then a `text` op).
-    func moveHead() { lock.withLock { nextRev += 1; head = (nextRev, "edit-\(nextRev)") } }
+    func moveHead() { lock.withLock { moveLocked() } }
+    private func moveLocked() { nextRev += 1; head = (nextRev, "edit-\(nextRev)"); content += "+typed" }
     func checkpoint(_ id: String) -> Checkpoint? { lock.withLock { checkpoints[id] } }
 
     static func kind(_ json: String) -> String? {
@@ -37,15 +54,23 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
     }
     func run(_ arguments: [String], stdin: URL?) async throws -> CanvasCLIResult {
         if arguments[0] == hang { try await Task.sleep(nanoseconds: 60_000_000_000) }
+        if let delay { try await Task.sleep(for: delay) }
         lock.lock(); defer { lock.unlock() }
         _log.append(arguments)
+        let verb = arguments[0] == "apply" ? Self.kind(arguments[2]) ?? arguments[0] : arguments[0]
+        if failOnce == verb { failOnce = nil; return CanvasCLIResult(exitCode: 1, stdout: Data(), stderr: "flightdeck: failed: \(verb) failed") }
+        defer { if moveAfter == verb { moveAfter = nil; moveLocked() } }
+        if verb == "create" { open += 1; mostOpen = max(mostOpen, open) }
+        if verb == "snapshot" { open -= 1 }
         switch arguments[0] {
         case "create":
             guard createExit == 0 else { return CanvasCLIResult(exitCode: createExit, stdout: Data(), stderr: createStderr) }
             return ok(["canvasId": "c1", "documentId": "d1", "state": initialState])
         case "status": return ok(["state": "ready"])
         case "stream":
-            streamed.append(stdin.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "")
+            let text = stdin.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+            streamed.append(text)
+            content += text.trimmingCharacters(in: .whitespacesAndNewlines)
             nextRev += 1; head.rev = nextRev
             return CanvasCLIResult(exitCode: 0, stdout: Data(), stderr: "")
         case "apply":
@@ -57,7 +82,7 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
             case "checkpoint.create":
                 XCTAssertEqual(command["expectedRevision"] as? String, "rev\(head.rev)")
                 XCTAssertEqual(command["expectedBranchId"] as? String, head.branch)
-                checkpoints[command["checkpointId"] as! String] = Checkpoint(rev: head.rev, branch: head.branch, label: command["label"] as? String ?? "")
+                checkpoints[command["checkpointId"] as! String] = Checkpoint(rev: head.rev, branch: head.branch, label: command["label"] as? String ?? "", content: content)
                 return ok(["revision": "rev\(head.rev)"])
             case "scope.inspect": return ok(["scopeHash": String(repeating: "a", count: 64), "revision": "rev\(head.rev)"])
             case "restore.preview": return ok(["plan": ["planHash": String(repeating: "b", count: 64)]])
@@ -67,6 +92,7 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
                 XCTAssertEqual(request["statePolicy"] as? String, "preserve-compatible")
                 let target = request["checkpointId"] as! String
                 restoredTo.append(target)
+                content = checkpoints[target]?.content ?? ""
                 nextRev += 1; head = (nextRev, "restored-\(nextRev)")
                 return ok(["revision": "rev\(head.rev)", "branchId": head.branch])
             default: return ok([:])
@@ -79,8 +105,9 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
                                            "screens": [["id": "settings", "label": "Settings"], ["id": "home", "label": "Home"]],
                                            "viewports": [["id": "desktop"], ["id": "phone"]]]
             try JSONSerialization.data(withJSONObject: manifest).write(to: out.appendingPathComponent("checkpoint.json"))
+            let held = checkpoints[arguments[2]]?.content ?? ""
             for page in ["home@phone", "home@desktop", "settings@phone", "settings@desktop"] {
-                try Data("<p>\(page)</p>".utf8).write(to: out.appendingPathComponent(page + ".html"))
+                try Data("<p>\(page)</p>\(held)".utf8).write(to: out.appendingPathComponent(page + ".html"))
             }
             try Data("kit".utf8).write(to: out.appendingPathComponent("assets/kit.css"))
             return ok(["entry": "home@phone.html"])
@@ -202,7 +229,8 @@ final class CanvasCompMakerTests: XCTestCase {
         cli.moveHead()
         _ = try await maker(cli).makeComp(intake: intake, visualID: "pairing", revision: 3, draft: edit)
         XCTAssertEqual(cli.restoredTo, ["pairing-edit-r1-abc"])
-        XCTAssertEqual(cli.checkpoint("pairing-r3")?.label, "pairing-r3", "retained as the human's")
+        XCTAssertEqual(cli.checkpoint("pairing-r3")?.label, CanvasCompMaker.humanLabel("pairing-r3", staged: "pairing-edit-r1-abc"),
+                       "retained as the human's, naming the staged edit (R2-1)")
         XCTAssertFalse(cli.verbs.contains("stream"))
         let ref = try JSONDecoder().decode(CanvasCompRef.self, from: Data(contentsOf: edit.appendingPathComponent("canvas.ref.json")))
         XCTAssertEqual(ref.checkpointID, "pairing-r3")
@@ -210,6 +238,55 @@ final class CanvasCompMakerTests: XCTestCase {
         // A rerun finds its own r3 and makes nothing again.
         _ = try await maker(cli).makeComp(intake: intake, visualID: "pairing", revision: 3, draft: edit)
         XCTAssertEqual(cli.restoredTo, ["pairing-edit-r1-abc"])
+    }
+
+    private func stagedDraft(_ from: String) throws -> URL {
+        let edit = draft.appendingPathComponent(from, isDirectory: true)
+        try FileManager.default.createDirectory(at: edit, withIntermediateDirectories: true)
+        try Data(#"{"createdBy":"you","from":"\#(from)"}"#.utf8).write(to: edit.appendingPathComponent("visual.json"))
+        return edit
+    }
+    private func page(_ draft: URL) throws -> String {
+        try String(contentsOf: draft.appendingPathComponent("export/home@phone.html"), encoding: .utf8)
+    }
+
+    /// R2-1: a retained `<visual>-r<n>` is this edit's retry only when its label names this edit's
+    /// staging checkpoint. One an earlier, failed edit left under the number is taken, never exported.
+    func testACheckpointAnotherStagedEditLeftIsTakenNotExported() async throws {
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-edit-r1-aaa", label: "pairing-edit-r1-aaa", content: "EDIT-A")
+        cli.retain("pairing-r3", label: CanvasCompMaker.humanLabel("pairing-r3", staged: "pairing-edit-r1-aaa"))
+        cli.retain("pairing-edit-r1-bbb", label: "pairing-edit-r1-bbb", content: "EDIT-B")
+        let edit = try stagedDraft("pairing-edit-r1-bbb")
+        do { _ = try await maker(cli).makeComp(intake: intake, visualID: "pairing", revision: 3, draft: edit); XCTFail("exported edit A as edit B") }
+        catch { XCTAssertEqual(error as? CanvasCompError, .taken("pairing-r3")) }
+        XCTAssertFalse(cli.verbs.contains("export-checkpoint"))
+        // The same edit's retry is its own.
+        let again = try stagedDraft("pairing-edit-r1-aaa")
+        _ = try await maker(cli).makeComp(intake: intake, visualID: "pairing", revision: 3, draft: again)
+        XCTAssertEqual(try page(again), "<p>home@phone</p>EDIT-A")
+    }
+
+    /// R2-2: the head moved after the restore (another writer): the maker restores again and never
+    /// retains a tree that mixes the other writer's change into this revision.
+    func testAHeadMovedAfterTheRestoreIsRestoredAgainNeverRetainedMixed() async throws {
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-edit-r1-abc", label: "pairing-edit-r1-abc", content: "EDIT")
+        cli.moveHead()
+        cli.moveAfter = "restore.apply"
+        let edit = try stagedDraft("pairing-edit-r1-abc")
+        _ = try await maker(cli).makeComp(intake: intake, visualID: "pairing", revision: 2, draft: edit)
+        XCTAssertEqual(cli.restoredTo, ["pairing-edit-r1-abc", "pairing-edit-r1-abc"])
+        XCTAssertEqual(cli.checkpoint("pairing-r2")?.content, "EDIT", "only the human's edit")
+
+        let agent = FakeCanvasCLI()
+        agent.retain("pairing-r1", content: "R1")
+        agent.moveHead()
+        agent.moveAfter = "restore.apply"
+        _ = try await maker(agent).makeComp(intake: intake, visualID: "pairing", revision: 2, draft: draft)
+        XCTAssertEqual(agent.restoredTo, ["pairing-r1", "pairing-r1"])
+        let held = try XCTUnwrap(agent.checkpoint("pairing-r2")?.content)
+        XCTAssertTrue(held.hasPrefix("R1{") && !held.contains("+typed"), held)
     }
 
     /// D-M6: an app that never answers fails the job instead of holding the runner.
@@ -368,25 +445,29 @@ final class CanvasCompThreadTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: draft))
     }
 
-    /// D-I2: an r<n> already on disk that is not this saved edit is not taken for it.
-    func testASavedEditWhoseRevisionNumberAnAgentTookFailsInsteadOfPassingSilently() async throws {
+    /// D-I2, under the one allocation rule (NEW-1, R2-1): an r<n> already on disk that is not this
+    /// saved edit is never taken for it; the edit takes the next free number instead.
+    func testASavedEditWhoseRevisionNumberAnAgentTookTakesTheNextOne() async throws {
         try writeR1()
-        try await CanvasCompRevision.finalizeHumanEdit(intakeDirectory: directory, intake: intakeID, visualID: "pairing", revision: 2,
-                                                       maker: StubMaker(), madeOnCheckpoint: 1)
-        // r2 is the human's now; the same edit again is a no-op, not an error.
-        try await CanvasCompRevision.finalizeHumanEdit(intakeDirectory: directory, intake: intakeID, visualID: "pairing", revision: 2,
-                                                       maker: StubMaker(), madeOnCheckpoint: 1)
-        // An agent's r3 on disk: a saved edit named r3 is refused.
+        let edit = CanvasCompEditJob(visualID: "pairing", revision: 2)
+        try await CanvasCompRevision.finalizeEdit(edit, intakeDirectory: directory, intake: intakeID, maker: StubMaker(), madeOnCheckpoint: 1)
+        // r2 is the human's now; the same edit again finds it and makes nothing.
+        let again = StubMaker()
+        try await CanvasCompRevision.finalizeEdit(edit, intakeDirectory: directory, intake: intakeID, maker: again, madeOnCheckpoint: 1)
+        XCTAssertTrue(again.drafts.seen.isEmpty)
+        // An agent's r3 on disk: an edit saved as r3 is not passed off as it.
         let r3 = tapes.revisionDirectory(vid, r: 3)
         try FileManager.default.createDirectory(at: r3, withIntermediateDirectories: true)
         try JSONEncoder().encode(CanvasCompRef(canvasID: "c1", documentID: "d1", branchID: "main", checkpointID: "pairing-r3", screens: ["home"], viewports: ["phone"],
                                                createdBy: "thread", intakeID: intakeID, visualID: "pairing", revision: 3)).write(to: r3.appendingPathComponent("canvas.ref.json"))
         let files = try CanvasCompRevision.files(in: r3)
-        try CanvasCompRevision.write(VisualManifest(provider: "fd.comp.canvas", providerVersion: "1", kind: "comp.screen", title: "", entry: "x",
+        try CanvasCompRevision.write(VisualManifest(provider: "fd.comp.canvas", providerVersion: "1", kind: "comp.screen", title: "Agent's", entry: "x",
                                                     madeOnCheckpoint: 1, madeBy: .thread(ThreadID()), files: files), to: r3.appendingPathComponent("manifest.json"))
-        do { try await CanvasCompRevision.finalizeHumanEdit(intakeDirectory: directory, intake: intakeID, visualID: "pairing", revision: 3,
-                                                            maker: StubMaker(), madeOnCheckpoint: 1); XCTFail("an agent's r3 passed as the edit") }
-        catch { XCTAssertEqual("\(error)", "r3 of pairing is already taken by another edit") }
+        try await CanvasCompRevision.finalizeEdit(CanvasCompEditJob(visualID: "pairing", revision: 3), intakeDirectory: directory, intake: intakeID,
+                                                  maker: StubMaker(), madeOnCheckpoint: 1)
+        let store = DiskVisualStore(intakeDirectory: directory)
+        XCTAssertEqual(store.revision(vid, r: 3)?.manifest.title, "Agent's")
+        XCTAssertEqual(store.revision(vid, r: 4)?.manifest.job, "pairing-r3")
     }
 
     /// D-M3: a runner told to stop keeps the job for the next runner; any failure removes the staging folder.
@@ -405,8 +486,8 @@ final class CanvasCompThreadTests: XCTestCase {
 
         struct Disk: Error {}
         let broken = StubMaker(other: Disk())
-        do { try await CanvasCompRevision.finalizeHumanEdit(intakeDirectory: directory, intake: intakeID, visualID: "pairing", revision: 2,
-                                                            maker: broken, madeOnCheckpoint: 1); XCTFail() } catch {}
+        do { try await CanvasCompRevision.finalizeEdit(CanvasCompEditJob(visualID: "pairing", revision: 2, reserved: 2), intakeDirectory: directory,
+                                                       intake: intakeID, maker: broken, madeOnCheckpoint: 1); XCTFail() } catch {}
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(broken.drafts.seen.first).path), "a non-canvas error leaves no draft")
     }
 
@@ -457,6 +538,138 @@ final class CanvasCompThreadTests: XCTestCase {
         let store = DiskVisualStore(intakeDirectory: directory)
         XCTAssertNil(store.revision(vid, r: 2), "r2 is the job's")
         XCTAssertEqual(store.revision(vid, r: 3)?.manifest.madeBy, .you)
+    }
+
+    // MARK: Fix round 3
+
+    private func page(_ r: Int) -> String? {
+        DiskVisualStore(intakeDirectory: directory).read(vid, r: r, name: "export/home@phone.html", offset: 0, limit: 100_000)
+            .map { String(decoding: $0.data, as: UTF8.self) }
+    }
+    private func canvasMaker(_ cli: FakeCanvasCLI) -> CanvasCompMaker { CanvasCompMaker(cli: cli, readyAttempts: 1, readyInterval: .milliseconds(1)) }
+
+    /// R2-1: an edit that failed after the canvas retained it gives its number back. The next edit
+    /// given that number finds a checkpoint naming another edit, takes the next number, and keeps
+    /// its own text; the failed edit is never published as it.
+    func testALaterEditGivenAFailedEditsNumberKeepsItsOwnText() async throws {
+        try writeR1()
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-r1", content: "R1")
+        cli.retain("pairing-edit-r1-aaa", label: "pairing-edit-r1-aaa", content: "EDIT-A")
+        cli.failOnce = "export-checkpoint"
+        try commands.append(.compEdited(ThreadID(), visualID: "pairing", revision: 1, staged: "pairing-edit-r1-aaa"))
+        await run(canvasMaker(cli))
+        let threads = ThreadStore(intakeDirectory: directory)
+        XCTAssertNotNil(threads.compEditFailure(visualID: "pairing", staged: "pairing-edit-r1-aaa"))
+        XCTAssertNotNil(cli.checkpoint("pairing-r2"), "the canvas kept edit A as r2 before its export failed")
+
+        cli.retain("pairing-edit-r1-bbb", label: "pairing-edit-r1-bbb", content: "EDIT-B")
+        try commands.append(.compEdited(ThreadID(), visualID: "pairing", revision: 1, staged: "pairing-edit-r1-bbb"))
+        await run(canvasMaker(cli))
+        let store = DiskVisualStore(intakeDirectory: directory)
+        let primary = try XCTUnwrap(store.blockState(vid)?.primary.r)
+        XCTAssertEqual(store.revision(vid, r: primary)?.manifest.job, "pairing-edit-r1-bbb")
+        XCTAssertEqual(page(primary), "<p>home@phone</p>EDIT-B")
+        XCTAssertFalse(store.revisions(vid).contains { page($0)?.contains("EDIT-A") == true }, "edit A is never published")
+    }
+
+    /// One canvas kind whose generator is the comp maker, as `ProviderHost`'s is.
+    struct CanvasHost: VisualProviderHosting {
+        let maker: any CanvasCompMaking
+        func kinds(repo: URL?) -> [VisualKindOffer] {
+            [VisualKindOffer(kind: "comp.screen", providerID: "fd.comp.canvas", summary: "A screen", output: "canvas", entry: CanvasCompFiles.source)]
+        }
+        func generate(_ offer: VisualKindOffer, draft: URL, intake: UUID, visualID: VisualID, revision: Int) async -> VisualGenerateOutcome {
+            do { return .comp(try await maker.makeComp(intake: intake, visualID: visualID.rawValue, revision: revision, draft: draft)) }
+            catch { return .failed("\(error)") }
+        }
+    }
+    /// A comp job's agent: its delta and its visual.json.
+    struct CompAgent: ThreadTurnExecuting {
+        func run(_ r: ThreadTurnRequest) async throws -> ThreadTurnOutcome {
+            if let draft = r.writable {
+                try Data(#"{"id":"agent","ops":[]}"#.utf8 + [0x0A]).write(to: draft.appendingPathComponent(CanvasCompFiles.source))
+                try Data(#"{"title":"Alt"}"#.utf8).write(to: draft.appendingPathComponent("visual.json"))
+            }
+            return .answered(ThreadAnswer(reply: "ok"), sessionID: "s")
+        }
+    }
+
+    /// R2-2: an agent's comp job and a human's edit of one visual, at once. The canvas has one head,
+    /// so they take turns on it: each revision holds only its own changes.
+    func testAnAgentCompJobAndAnEditOnOneVisualEachHoldOnlyTheirOwnChanges() async throws {
+        try writeR1()
+        let cli = FakeCanvasCLI()
+        cli.delay = .milliseconds(15)
+        cli.retain("pairing-r1", content: "R1")
+        cli.retain("pairing-edit-r1-abc", label: "pairing-edit-r1-abc", content: "EDIT")
+        cli.moveHead()
+        let jobs = VisualJobStore(intakeDirectory: directory)
+        try IntakeJSON.encoder.encode([VisualJob(id: "cp1-0", visualID: vid, kind: "comp.screen", brief: "b", reason: "Denser", alternate: true,
+                                            by: .round("refine-1"), checkpoint: 1, state: .queued,
+                                            maker: ModelChoice(agent: .claude, model: "m", effort: "low"), createdAt: Date())])
+            .write(to: jobs.jobsURL(vid))
+        try commands.append(.compEdited(ThreadID(), visualID: "pairing", revision: 1, staged: "pairing-edit-r1-abc"))
+        let maker = canvasMaker(cli)
+        await ThreadRunner(root: root, intakeID: intakeID, executor: CompAgent(), pollInterval: .milliseconds(10), now: Date.init,
+                           mergeRunner: SystemCommandRunner(), visualHost: CanvasHost(maker: maker), compMaker: maker).run()
+        let store = DiskVisualStore(intakeDirectory: directory)
+        let job = try XCTUnwrap(jobs.jobs(vid).first)
+        XCTAssertEqual(job.state, .done, job.failure ?? "")
+        let agentR = try XCTUnwrap(job.revision)
+        let editR = try XCTUnwrap(store.revisions(vid).first { store.revision(vid, r: $0)?.manifest.job == "pairing-edit-r1-abc" })
+        XCTAssertEqual(page(editR), "<p>home@phone</p>EDIT", "the edit holds the human's change only")
+        let agentPage = try XCTUnwrap(page(agentR))
+        XCTAssertFalse(agentPage.contains("EDIT"), agentPage)
+        XCTAssertTrue(agentPage.contains(#"{"id":"agent""#), agentPage)
+        XCTAssertEqual(cli.mostOpen, 1, "one writer on the canvas head at a time")
+    }
+
+    /// R2-4: a runner that moved the edit into its revision and died before the block write: the
+    /// rerun finds its own revision and puts it in the block.
+    func testARerunPutsItsOwnPublishedEditInTheBlock() async throws {
+        try writeR1()
+        let threads = ThreadStore(intakeDirectory: directory)
+        let job = CanvasCompEditJob(visualID: "pairing", revision: 1, staged: "pairing-edit-r1-abc", reserved: 2)
+        try threads.queue(job)
+        let folder = tapes.revisionDirectory(vid, r: 2)
+        try FileManager.default.copyItem(at: tapes.revisionDirectory(vid, r: 1), to: folder)
+        let r1 = try XCTUnwrap(DiskVisualStore(intakeDirectory: directory).revision(vid, r: 1)).manifest
+        var manifest = r1
+        manifest.madeBy = .you; manifest.parent = 1; manifest.job = job.key
+        try CanvasCompRevision.write(manifest, to: folder.appendingPathComponent("manifest.json"))
+        await run(StubMaker())
+        let state = try XCTUnwrap(DiskVisualStore(intakeDirectory: directory).blockState(vid))
+        XCTAssertEqual(state.primary.r, 2)
+        XCTAssertEqual(state.representations.map(\.r), [2])
+        XCTAssertTrue(threads.pendingCompEdits().isEmpty)
+        XCTAssertNil(threads.compEditFailure(visualID: "pairing", staged: job.key))
+    }
+
+    /// R2-6: a staged edit that failed is listed with its reason and the revision it was made from,
+    /// and its staging checkpoint is still in the canvas; sending it again (Try again) runs it again
+    /// and clears the failure.
+    func testAFailedStagedEditIsListedAndTryAgainRunsItAgain() async throws {
+        try writeR1()
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-edit-r1-abc", label: "pairing-edit-r1-abc", content: "EDIT")
+        cli.failOnce = "export-checkpoint"
+        try commands.append(.compEdited(ThreadID(), visualID: "pairing", revision: 1, staged: "pairing-edit-r1-abc"))
+        await run(canvasMaker(cli))
+        let threads = ThreadStore(intakeDirectory: directory)
+        let failed = threads.failedCompEdits(visualID: "pairing")
+        XCTAssertEqual(failed.map(\.staged), ["pairing-edit-r1-abc"])
+        XCTAssertEqual(failed.first?.parent, 1)
+        XCTAssertTrue(failed.first?.reason.contains("export") == true, failed.first?.reason ?? "")
+        XCTAssertNotNil(cli.checkpoint("pairing-edit-r1-abc"), "the human's edit is kept")
+
+        try commands.append(.compEdited(ThreadID(), visualID: "pairing", revision: 1, staged: "pairing-edit-r1-abc"))
+        await run(canvasMaker(cli))
+        XCTAssertTrue(threads.failedCompEdits(visualID: "pairing").isEmpty)
+        let store = DiskVisualStore(intakeDirectory: directory)
+        let primary = try XCTUnwrap(store.blockState(vid)?.primary.r)
+        XCTAssertEqual(store.revision(vid, r: primary)?.manifest.job, "pairing-edit-r1-abc")
+        XCTAssertEqual(page(primary), "<p>home@phone</p>EDIT")
     }
 
     func testAnEditThatCannotBeMadeEndsWithItsReasonAndTheRunnerExits() async throws {

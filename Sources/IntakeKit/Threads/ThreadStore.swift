@@ -142,7 +142,7 @@ public struct ThreadStore: ThreadStoreReading, Sendable {
     /// queued turn on a thread that takes turns. The app's respawn check (with no live
     /// heartbeat, work here means a runner should be started), the rule `ThreadRunner.run`
     /// itself exits by.
-    /// `turns` false (an intake in review or released, NEW-4): queued turns wait, and only commands
+    /// `turns` false (an intake in review or after it, NEW-4): queued turns wait, and only commands
     /// and comp edits count.
     public func hasPendingWork(turns takesTurns: Bool = true) -> Bool {
         !ThreadCommandStore(intakeDirectory: intakeDirectory).commands(after: cursor()).isEmpty
@@ -150,12 +150,14 @@ public struct ThreadStore: ThreadStoreReading, Sendable {
             || !pendingCompEdits().isEmpty
     }
 
-    /// Whether an intake in `state` runs thread turns (wave 2 ruling, NEW-4): not once it is in
-    /// review or past it. Every thread op is refused there (spec §5 has threads shape the plan), so
-    /// a turn queued just before stays queued until a send-back makes the intake shaping again. The
-    /// runner still makes visuals there.
+    /// Whether an intake in `state` runs thread turns (wave 2 ruling, NEW-4): refused in review and
+    /// every state after it, run in every earlier one. A turn queued just before review stays queued
+    /// until a send-back. The runner still makes visuals in review and after.
     public static func takesTurns(_ state: IntakeState) -> Bool {
-        ![.review, .releasing, .released, .partiallyReleased, .discarded].contains(state)
+        switch state {
+        case .triaging, .needsAnswers, .awaitingChoice, .parked, .shaping, .failed, .interrupted: true
+        case .review, .releasing, .released, .partiallyReleased, .discarded: false
+        }
     }
 
     /// The seq of the last thread command folded in; 0 before any.

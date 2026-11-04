@@ -326,17 +326,6 @@ public enum VisualRevisionWriter {
         }
     }
 
-    /// Finishes a publish a crash cut short (NEW-2): the draft already holds the job's manifest, so it
-    /// becomes `r<r>` and the block names it, under the lock, never over a published revision.
-    public static func publish(_ draft: URL, id: VisualID, r: Int, kind: String, job: VisualJob, intakeDirectory: URL) throws {
-        try VisualLock.with(id, intakeDirectory: intakeDirectory) {
-            let final = TapeStore(intakeDirectory: intakeDirectory).revisionDirectory(id, r: r)
-            guard !FileManager.default.fileExists(atPath: final.path) else { throw RevisionPublished(id: id, r: r) }
-            try FileManager.default.moveItem(at: draft, to: final)
-            try listLocked(id, r: r, kind: kind, job: job, intakeDirectory: intakeDirectory)
-        }
-    }
-
     /// Makes sure the block names published revision `r` (a runner that died between the rename
     /// and the block write finishes the job this way, A2-6). Nothing else changes.
     public static func list(_ id: VisualID, r: Int, kind: String, job: VisualJob, intakeDirectory: URL) throws {

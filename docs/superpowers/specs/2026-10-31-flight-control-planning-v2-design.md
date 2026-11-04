@@ -815,14 +815,36 @@ The code and `docs/ARCHITECTURE.md` ("Visual providers") are the truth.
     `<visual>-r<n>`, so checkpoint and revision agree. An edited alternate stays an alternate.
   - **Owning a revision.** A manifest names the job (`VisualManifest.job`) or comp edit that made it;
     a crash rerun treats `r<n>` as its own only then, and otherwise takes a new number. A publish cut
-    short after the manifest was written into the draft is finished, not re-validated (NEW-2).
+    short after the manifest was written into the draft is finished (NEW-2), validated again first
+    (W2A-14, R2-3).
   - **`pins.json`** is reserved in every draft, and a comp's draft loses any canvas reference,
     export or snapshot the agent wrote before the canvas runs (NEW-3).
-  - **No thread turns in review (NEW-4).** Every thread op is refused outside shaping, so the runner
-    runs no turn while the intake is in review or past it (`ThreadStore.takesTurns`); a queued turn
-    waits for a send-back. Visual jobs, Make it, Make primary and snapshots still run there.
+  - **No thread turns in review or after (NEW-4).** Turns are refused in review, releasing,
+    released, partially released and discarded, and run in every earlier state (triaging, needs
+    answers, awaiting a choice, parked, shaping, failed, interrupted): `ThreadStore.takesTurns`. A
+    queued turn waits for a send-back. Visual jobs, Make it, Make primary and snapshots still run in
+    review and after.
   - **The head reads `block.json` everywhere (A2-2),** the release review's citation check and a
     thread's `visuals.md` included.
+- **W2A-14, fix round 3.**
+  - **A retained number names its edit (R2-1).** The canvas retains a staged edit as `<visual>-r<n>`
+    labelled `<visual>-r<n> · <staging id>`. A `<visual>-r<n>` found with any other label is taken
+    (an earlier edit that failed after the canvas kept it gave its number back): the edit takes the
+    next free number, and keeps its own text.
+  - **One writer per canvas head (R2-2).** ThreadRunner runs whatever moves a visual's canvas head
+    one at a time per visual: an agent's comp job, a human edit made into its revision, and the
+    restores both do. A head that moved after a restore (another writer, such as an open editor) is
+    restored again, and a checkpoint is created only at the head the restore made, so no revision
+    mixes two writers' changes.
+  - **A draft's manifest is never trusted (R2-3).** A rerun that finds `manifest.json` in its draft
+    removes it, checks the kind and the maker as for a new job, runs the whole validator on the
+    draft, and publishes only what passes, with a manifest written from the job and the validator.
+  - **An edit published but missing from the block is put in the block on the rerun (R2-4).**
+  - **The block waits for the edit's own revision (R2-5):** one the block names whose manifest
+    names the edit, whatever its number; never the revision it was made from.
+  - **A failed edit shows on its block (R2-6)** as a "Your edit · Try again" tile with its reason.
+    The staging checkpoint stays in the canvas, so Try again sends the same edit again, and the
+    failure clears when it is folded. Each save takes a new staging id.
 
 ## Errata: wave 2 comps (P2b, 2026-11-03)
 

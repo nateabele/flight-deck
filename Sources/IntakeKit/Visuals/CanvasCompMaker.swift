@@ -63,6 +63,9 @@ public struct CanvasCompMaker: CanvasCompMaking {
     /// The label an agent's checkpoint carries. A human's saved edit is labelled with its bare checkpoint id
     /// (`CanvasAttachmentModel.save`), so a retained `<visual>-r<n>` says which path made it.
     public static func producerLabel(_ checkpoint: String) -> String { "\(checkpoint) · agent" }
+    /// A human's edit retained under its number names the staging checkpoint it was saved as, so a
+    /// retry knows its own (R2-1). One saved under its number (before staging) is labelled bare.
+    public static func humanLabel(_ checkpoint: String, staged: String?) -> String { staged.map { "\(checkpoint) · \($0)" } ?? checkpoint }
 
     public func makeComp(intake: UUID, visualID: String, revision: Int, draft: URL) async throws -> CanvasCompResult {
         guard revision >= 1, VisualID(rawValue: visualID) != nil else { throw CanvasCompError.failed("not a usable visual id or revision") }
@@ -73,33 +76,27 @@ public struct CanvasCompMaker: CanvasCompMaking {
         }
         try await waitUntilReady(canvas, state: created["state"] as? String)
 
-        // A human's saved edit is already a checkpoint the app made: this path exports it and never creates one.
+        // A human's saved edit is already a checkpoint the app made: this path retains or exports it, never streams.
         let human = Self.author(draft) == "you"
+        let staged = human ? Self.stagedFrom(draft) : nil
         var list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
         if let existing = Self.entry(checkpoint, in: list) {
-            // A retry of this same path finds its own checkpoint; one another writer took under this name is not ours.
-            guard existing["label"] as? String == (human ? checkpoint : Self.producerLabel(checkpoint)) else {
+            // A retry of this same path finds its own checkpoint: for a staged edit, one whose label names
+            // this edit's staging checkpoint (R2-1). Anything else under the name is another writer's,
+            // and a staged edit then takes the next number.
+            guard existing["label"] as? String == (human ? Self.humanLabel(checkpoint, staged: staged) : Self.producerLabel(checkpoint)) else {
+                if staged != nil { throw CanvasCompError.taken(checkpoint) }
                 throw CanvasCompError.failed("\(checkpoint) is already taken by another edit")
             }
-        } else if human, let from = Self.stagedFrom(draft) {
+        } else if let from = staged {
             // A human's edit saved under a staging checkpoint (NEW-1): ThreadRunner gave it revision
             // `revision`, so the canvas goes back to the saved edit and retains it under that number,
             // labelled as the human's. The canvas checkpoint and the revision then agree.
             guard let saved = Self.entry(from, in: list), saved["label"] as? String == from else {
                 throw CanvasCompError.failed("\(from) is not a saved edit")
             }
-            if saved["revision"] as? String != list["revision"] as? String || saved["branchId"] as? String != list["branchId"] as? String {
-                try await restore(canvas, to: from, head: list["revision"] as? String ?? "")
-                list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
-            }
-            guard let head = list["revision"] as? String, let branch = list["branchId"] as? String else {
-                throw CanvasCompError.failed("the canvas did not report its head revision")
-            }
-            let event = "\(checkpoint)-\(Self.shortHash(branch + "|" + head))"
-            let create: [String: Any] = ["kind": "checkpoint.create", "eventId": event, "actorId": "you", "checkpointId": checkpoint,
-                                         "scopeId": "root", "expectedRevision": head, "expectedBranchId": branch, "label": checkpoint,
-                                         "parentCheckpointId": NSNull(), "capture": NSNull()]
-            _ = try await json(["apply", canvas, String(decoding: try JSONSerialization.data(withJSONObject: create, options: [.sortedKeys]), as: UTF8.self)])
+            let base = try await settle(canvas, on: from, saved: saved, list: &list)
+            try await create(canvas, checkpoint: checkpoint, actor: "you", label: Self.humanLabel(checkpoint, staged: from), at: base)
             list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
         } else {
             guard !human else { throw CanvasCompError.failed("\(checkpoint) is not a saved edit") }
@@ -107,10 +104,8 @@ public struct CanvasCompMaker: CanvasCompMaking {
             // revision opened in edit mode, an unsaved text edit), so it goes back to that checkpoint first, on a new
             // branch, and nothing newer is lost.
             let parent = CanvasCompFiles.checkpointID(visualID: visualID, revision: revision - 1)
-            if revision > 1, let base = Self.entry(parent, in: list),
-               base["revision"] as? String != list["revision"] as? String || base["branchId"] as? String != list["branchId"] as? String {
-                try await restore(canvas, to: parent, head: list["revision"] as? String ?? "")
-                list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
+            if revision > 1, let base = Self.entry(parent, in: list) {
+                _ = try await settle(canvas, on: parent, saved: base, list: &list)
             }
             let source = draft.appendingPathComponent(CanvasCompFiles.source)
             if FileManager.default.fileExists(atPath: source.path) {
@@ -121,12 +116,7 @@ public struct CanvasCompMaker: CanvasCompMaking {
             guard let head = list["revision"] as? String, let branch = list["branchId"] as? String else {
                 throw CanvasCompError.failed("the canvas did not report its head revision")
             }
-            // The event id names this checkpoint at this head, so a retry is the same command and the engine answers it once.
-            let event = "\(checkpoint)-\(Self.shortHash(branch + "|" + head))"
-            let create: [String: Any] = ["kind": "checkpoint.create", "eventId": event, "actorId": "producer", "checkpointId": checkpoint,
-                                         "scopeId": "root", "expectedRevision": head, "expectedBranchId": branch, "label": Self.producerLabel(checkpoint),
-                                         "parentCheckpointId": NSNull(), "capture": NSNull()]
-            _ = try await json(["apply", canvas, String(decoding: try JSONSerialization.data(withJSONObject: create, options: [.sortedKeys]), as: UTF8.self)])
+            try await create(canvas, checkpoint: checkpoint, actor: "producer", label: Self.producerLabel(checkpoint), at: (head, branch))
             list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
         }
         guard let entry = Self.entry(checkpoint, in: list), let branch = entry["branchId"] as? String else {
@@ -165,9 +155,43 @@ public struct CanvasCompMaker: CanvasCompMaking {
         }
     }
 
+    /// How many times the head is brought back to a checkpoint when something else moved it meanwhile.
+    static let settleAttempts = 3
+
+    /// Puts the head on `checkpoint` (its list entry `saved`) and returns that head: as it is when it is
+    /// there already, else restored. A head that moved again after the restore (another writer) is
+    /// restored again, so what is retained next is never a mix (R2-2). `list` is the latest listing.
+    private func settle(_ canvas: String, on checkpoint: String, saved: [String: Any],
+                        list: inout [String: Any]) async throws -> (revision: String, branch: String) {
+        for _ in 0..<Self.settleAttempts {
+            guard let head = list["revision"] as? String, let branch = list["branchId"] as? String else {
+                throw CanvasCompError.failed("the canvas did not report its head revision")
+            }
+            if saved["revision"] as? String == head, saved["branchId"] as? String == branch { return (head, branch) }
+            let restored = try await restore(canvas, to: checkpoint, head: head)
+            list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
+            guard let now = list["revision"] as? String, let nowBranch = list["branchId"] as? String else { continue }
+            // The engine answers a restore with the head it made; without one, the next listing is the base.
+            if let restored, restored.0 != now || restored.1 != nowBranch { continue }
+            return (now, nowBranch)
+        }
+        throw CanvasCompError.failed("the canvas head kept moving while going back to \(checkpoint)")
+    }
+
+    /// Retains `checkpoint` at exactly `base`: the engine refuses it if the head has moved since.
+    /// The event id names this checkpoint at this head, so a retry is the same command and the engine answers it once.
+    private func create(_ canvas: String, checkpoint: String, actor: String, label: String, at base: (revision: String, branch: String)) async throws {
+        let event = "\(checkpoint)-\(Self.shortHash(base.branch + "|" + base.revision))"
+        let create: [String: Any] = ["kind": "checkpoint.create", "eventId": event, "actorId": actor, "checkpointId": checkpoint,
+                                     "scopeId": "root", "expectedRevision": base.revision, "expectedBranchId": base.branch, "label": label,
+                                     "parentCheckpointId": NSNull(), "capture": NSNull()]
+        _ = try await json(["apply", canvas, String(decoding: try JSONSerialization.data(withJSONObject: create, options: [.sortedKeys]), as: UTF8.self)])
+    }
+
     /// Brings the head back to `checkpoint` with the engine's own whole-document restore (preview, then apply its plan),
     /// keeping compatible state. The engine puts the result on a new branch, so nothing newer is lost.
-    private func restore(_ canvas: String, to checkpoint: String, head: String) async throws {
+    /// Answers the head the restore made, when the engine says.
+    private func restore(_ canvas: String, to checkpoint: String, head: String) async throws -> (String, String)? {
         let scope = try await json(["apply", canvas, #"{"kind":"scope.inspect","scopeId":"root"}"#])
         guard let scopeHash = scope["scopeHash"] as? String else { throw CanvasCompError.failed("the canvas did not report its scope") }
         let request: [String: Any] = ["eventId": "restore-\(checkpoint)-\(Self.shortHash(head))", "actorId": "producer", "checkpointId": checkpoint,
@@ -178,7 +202,9 @@ public struct CanvasCompMaker: CanvasCompMaking {
         guard let plan = (preview["plan"] as? [String: Any])?["planHash"] as? String else {
             throw CanvasCompError.failed("the canvas could not plan going back to \(checkpoint)")
         }
-        _ = try await json(["apply", canvas, try encode(["kind": "restore.apply", "request": request, "planHash": plan])])
+        let applied = try await json(["apply", canvas, try encode(["kind": "restore.apply", "request": request, "planHash": plan])])
+        guard let revision = applied["revision"] as? String, let branch = applied["branchId"] as? String else { return nil }
+        return (revision, branch)
     }
 
     /// One verb whose reply is a JSON object.

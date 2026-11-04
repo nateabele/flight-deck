@@ -184,6 +184,29 @@ actor ThreadKeeper {
         wake()
     }
 
+    // MARK: One writer per canvas head (R2-2)
+
+    /// A visual's canvas has one head. Whatever moves it (an agent's comp job, a human edit made into
+    /// its revision, and the restores both do) runs one at a time per visual, in the order it asked.
+    private var canvasHeld = Set<String>()
+    private var canvasWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+
+    func holdCanvas(_ visualID: String) async {
+        guard canvasHeld.contains(visualID) else { canvasHeld.insert(visualID); return }
+        await withCheckedContinuation { canvasWaiters[visualID, default: []].append($0) }
+    }
+
+    func releaseCanvas(_ visualID: String) {
+        if var waiting = canvasWaiters[visualID], !waiting.isEmpty {
+            // Handed straight to the next in line: the visual stays held.
+            let next = waiting.removeFirst()
+            canvasWaiters[visualID] = waiting.isEmpty ? nil : waiting
+            next.resume()
+        } else {
+            canvasHeld.remove(visualID)
+        }
+    }
+
     /// A `stop` was folded (Trash, Discard).
     private(set) var stopRequested = false
 
@@ -241,10 +264,12 @@ actor ThreadKeeper {
             try CanvasCompRevision.writePins(pins, intakeDirectory: tapeStore.intakeDirectory, visualID: visualID, revision: revision)
         case .compEdited(_, let visualID, let revision, let staged):
             // The number is given when it runs, under the visual's lock (NEW-1). A refold never
-            // queues it twice: the file is named by the edit, and its reservation is kept.
+            // queues it twice: the file is named by the edit, and its reservation is kept. The same
+            // edit sent again after it failed (Try again, R2-6) is pending again, not failed.
             let job = CanvasCompEditJob(visualID: visualID, revision: revision, staged: staged)
             guard !store.pendingCompEdits().contains(where: { $0.key == job.key }) else { return }
             try store.queue(job)
+            store.clearFailure(job)
         case .reopenDiff(_, let diffID, let afterSeq, let note):
             // N1: the human's typing took this accept back. Pending again, with the reason in
             // the thread, once per take-back (its tape seq names the note).
@@ -455,15 +480,17 @@ struct TurnContext: Sendable {
 
     /// The kinds the providers offer for this intake's repo; empty with no host.
     var offers: [VisualKindOffer] { visualHost?.kinds(repo: project) ?? [] }
-    /// Makes a saved comp edit its revision (`CanvasCompRevision.finalizeHumanEdit`); the job ends either way, its
-    /// failure recorded beside it, so a closed app never keeps the runner alive.
+    /// Makes a saved comp edit its revision (`CanvasCompRevision.finalizeEdit`), holding the visual's canvas;
+    /// the job ends either way, its failure recorded beside it, so a closed app never keeps the runner alive.
     func runCompEdit(_ job: CanvasCompEditJob, _ keeper: ThreadKeeper) async {
         var failure: String?
         if let compMaker {
             let tapes = keeper.tapeStore
             do {
-                try await CanvasCompRevision.finalizeEdit(job, intakeDirectory: tapes.intakeDirectory, intake: intake.id, maker: compMaker,
-                                                               madeOnCheckpoint: tapes.headPlanCheckpoint(in: tapes.loadTape()) ?? 0)
+                try await onCanvas(job.visualID, keeper) {
+                    try await CanvasCompRevision.finalizeEdit(job, intakeDirectory: tapes.intakeDirectory, intake: intake.id, maker: compMaker,
+                                                              madeOnCheckpoint: tapes.headPlanCheckpoint(in: tapes.loadTape()) ?? 0)
+                }
             } catch is CancellationError {
                 // The runner is stopping (a signal, Trash): the job stays queued for the next runner, not failed.
                 await keeper.compEditStopped()
@@ -473,6 +500,19 @@ struct TurnContext: Sendable {
             failure = "comps aren't available yet"
         }
         await keeper.compEditEnded(job, failure: failure)
+    }
+
+    /// `body` holding the visual's canvas (R2-2): nothing else in this runner moves its head meanwhile.
+    func onCanvas<T: Sendable>(_ visualID: String, _ keeper: ThreadKeeper, _ body: () async throws -> T) async rethrows -> T {
+        await keeper.holdCanvas(visualID)
+        do {
+            let value = try await body()
+            await keeper.releaseCanvas(visualID)
+            return value
+        } catch {
+            await keeper.releaseCanvas(visualID)
+            throw error
+        }
     }
 
     func run(_ claimed: (thread: ThreadID, seq: Int), _ keeper: ThreadKeeper) async {

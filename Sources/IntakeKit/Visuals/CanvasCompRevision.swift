@@ -25,6 +25,7 @@ public struct CanvasCompEditJob: Codable, Equatable, Sendable {
     /// Names the edit: its staging checkpoint, else `<visual>-r<n>`.
     public var key: String { staged ?? "\(visualID)-r\(revision)" }
     var fileName: String { staged.map { "\(visualID)-\($0).json" } ?? "\(visualID)-r\(revision).json" }
+    var failedName: String { staged.map { "\(visualID)-\($0).failed" } ?? "\(visualID)-r\(revision).failed" }
     /// The revision the edit was made from.
     public var parent: Int { staged == nil ? revision - 1 : revision }
     /// The canvas checkpoint the app saved.
@@ -49,21 +50,51 @@ extension ThreadStore {
 
     func finish(_ job: CanvasCompEditJob, failure: String?) {
         if let failure {
-            try? Data(failure.utf8).write(to: compEditsDirectory.appendingPathComponent(job.staged.map { "\(job.visualID)-\($0).failed" }
-                                                                                         ?? "\(job.visualID)-r\(job.revision).failed"), options: .atomic)
+            try? Data(failure.utf8).write(to: compEditsDirectory.appendingPathComponent(job.failedName), options: .atomic)
+        } else {
+            clearFailure(job)
         }
         try? FileManager.default.removeItem(at: compEditsDirectory.appendingPathComponent(job.fileName))
     }
 
-    /// Why the edit saved as `visualID` revision `revision` did not become a revision, if it failed.
     /// Why the staged edit `staged` did not become a revision, if it failed.
     public func compEditFailure(visualID: String, staged: String) -> String? {
         try? String(contentsOf: compEditsDirectory.appendingPathComponent("\(visualID)-\(staged).failed"), encoding: .utf8)
     }
 
+    /// The staged edits of `visualID` that did not become a revision, oldest name first: each with
+    /// its reason and the revision it was made from, so the block can offer it again (R2-6).
+    public func failedCompEdits(visualID: String) -> [FailedCompEdit] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: compEditsDirectory.path)) ?? []
+        return names.sorted().compactMap { name -> FailedCompEdit? in
+            guard name.hasPrefix("\(visualID)-"), name.hasSuffix(".failed") else { return nil }
+            let staged = String(name.dropFirst(visualID.count + 1).dropLast(".failed".count))
+            guard let parent = CanvasCompFiles.stagingParent(staged, visualID: visualID),
+                  let reason = compEditFailure(visualID: visualID, staged: staged) else { return nil }
+            return FailedCompEdit(staged: staged, parent: parent, reason: reason)
+        }
+    }
+
+    /// When `job` was last recorded as failed, if it is: a watcher tells a new failure from an old one.
+    public func compEditFailedAt(_ job: CanvasCompEditJob) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: compEditsDirectory.appendingPathComponent(job.failedName).path))?[.modificationDate] as? Date
+    }
+
+    /// An edit sent again (Try again) is pending, not failed.
+    func clearFailure(_ job: CanvasCompEditJob) {
+        try? FileManager.default.removeItem(at: compEditsDirectory.appendingPathComponent(job.failedName))
+    }
+
+    /// Why the edit saved as `visualID` revision `revision` (before staging) did not become a revision, if it failed.
     public func compEditFailure(visualID: String, revision: Int) -> String? {
         try? String(contentsOf: compEditsDirectory.appendingPathComponent("\(visualID)-r\(revision).failed"), encoding: .utf8)
     }
+}
+
+public struct FailedCompEdit: Equatable, Sendable {
+    public var staged: String
+    public var parent: Int
+    public var reason: String
 }
 
 public enum CanvasCompRevision {
@@ -74,24 +105,25 @@ public enum CanvasCompRevision {
             case .noParent(let s), .notCanvas(let s), .write(let s), .taken(let s): s
             case .maker(.appNotRunning): CanvasCompMaker.appAbsent
             case .maker(.canvasDisabled): CanvasCompMaker.disabled
-            case .maker(.failed(let s)): s
+            case .maker(.failed(let s)), .maker(.taken(let s)): s
             }
         }
     }
 
-    /// Makes revision `revision` of `visualID` from the canvas checkpoint `<visualID>-r<revision>` the human saved, and
-    /// puts it in the block where revision `revision - 1` was. Idempotent: this same edit already on disk is left alone,
-    /// and an `r<revision>` someone else made (an agent's revision that took the number first) is a failure, never passed off
-    /// as the edit.
-    ///
-    /// The draft is staged in `threads/comp-edits/<visualID>-r<n>.draft/`, outside `visuals/`: the app's canvas writes the
-    /// export and snapshots there (`--out`), and only this runner moves the finished folder into `visuals/`.
-    /// A queued edit made into its revision (wave 2, NEW-1): the number is the next free one under
+    /// A queued edit made into its revision (wave 2, NEW-1). The number is the next free one under
     /// the visual's lock (`VisualDraft.nextFreeRevision`, which counts revisions, drafts, every job's
     /// reservation and every other queued edit), reserved on the job before anything runs, so an
     /// edit never takes a number a job holds and never needs the one after the shown revision. The
-    /// canvas then retains the saved checkpoint under `<visual>-r<n>`, so the two agree. A rerun keeps
-    /// its reservation, and finds its own revision only by the manifest naming this edit.
+    /// canvas then retains the saved checkpoint under `<visual>-r<n>`, so the two agree.
+    ///
+    /// A rerun keeps its reservation, and finds its own revision only by the manifest naming this
+    /// edit; one it finds published but not in the block goes in the block (R2-4). A number someone
+    /// else holds, on disk or in the canvas (an earlier edit that failed after the canvas kept it), is
+    /// taken: the edit takes the next one (R2-1).
+    ///
+    /// The draft is staged in `threads/comp-edits/<visualID>-r<n>.draft/`, outside `visuals/`: the app's
+    /// canvas writes the export and snapshots there (`--out`), and only this runner moves the finished
+    /// folder into `visuals/`.
     public static func finalizeEdit(_ start: CanvasCompEditJob, intakeDirectory: URL, intake: UUID,
                                     maker: any CanvasCompMaking, madeOnCheckpoint: Int) async throws {
         guard let id = VisualID(rawValue: start.visualID) else { throw Failure.noParent("not a usable visual id") }
@@ -99,19 +131,39 @@ public enum CanvasCompRevision {
         let store = DiskVisualStore(intakeDirectory: intakeDirectory)
         let threads = ThreadStore(intakeDirectory: intakeDirectory)
         var job = start
-        let revision = try VisualLock.with(id, intakeDirectory: intakeDirectory) { () throws -> Int in
-            if let reserved = job.reserved { return reserved }
-            let next = VisualDraft.nextFreeRevision(id, in: intakeDirectory, excludingEdit: job.key)
-            job.reserved = next
-            try threads.queue(job)
-            return next
-        }
-        if let made = store.revision(id, r: revision) {
-            guard made.manifest.madeBy == .you, made.manifest.job == job.key else {
-                throw Failure.taken("r\(revision) of \(job.visualID) is already taken by another edit")
+        /// The number to try: the reservation, else this edit's own published revision, else the next free one
+        /// (and past `taken`, a number found held). Written on the job before anything else runs.
+        func reserve(past taken: Int? = nil) throws -> Int {
+            try VisualLock.with(id, intakeDirectory: intakeDirectory) { () throws -> Int in
+                if taken == nil, let reserved = job.reserved { return reserved }
+                let mine = taken == nil ? store.revisions(id).first { store.revision(id, r: $0)?.manifest.job == job.key } : nil
+                let next = mine ?? max(VisualDraft.nextFreeRevision(id, in: intakeDirectory, excludingEdit: job.key), (taken ?? 0) + 1)
+                job.reserved = next
+                try threads.queue(job)
+                return next
             }
-            return
         }
+        var revision = try reserve()
+        for _ in 0..<8 {
+            if let made = store.revision(id, r: revision) {
+                guard made.manifest.madeBy == .you, made.manifest.job == job.key else { revision = try reserve(past: revision); continue }
+                try VisualLock.with(id, intakeDirectory: intakeDirectory) {
+                    if store.blockState(id)?.representations.contains(RevisionRef(visualID: id, r: revision)) != true {
+                        try replaceInBlock(tapes: tapes, id: id, old: job.parent, new: revision)
+                    }
+                }
+                return
+            }
+            do { return try await make(job, revision: revision, id: id, tapes: tapes, store: store, threads: threads, intake: intake,
+                                       maker: maker, madeOnCheckpoint: madeOnCheckpoint) }
+            catch Failure.maker(.taken) { revision = try reserve(past: revision) }
+        }
+        throw Failure.taken("no free revision of \(job.visualID) was found for the edit")
+    }
+
+    private static func make(_ job: CanvasCompEditJob, revision: Int, id: VisualID, tapes: TapeStore, store: DiskVisualStore, threads: ThreadStore,
+                             intake: UUID, maker: any CanvasCompMaking, madeOnCheckpoint: Int) async throws {
+        let intakeDirectory = tapes.intakeDirectory
         guard let parent = store.revision(id, r: job.parent) else { throw Failure.noParent("revision \(job.parent) of \(job.visualID) is not on disk") }
         guard CanvasCompFiles.isCanvas(parent.manifest) else { throw Failure.notCanvas("\(job.visualID) r\(job.parent) is not a canvas comp") }
         let target = CanvasCompFiles.checkpointID(visualID: job.visualID, revision: revision)
@@ -128,6 +180,7 @@ public enum CanvasCompRevision {
         let result: CanvasCompResult
         do { result = try await maker.makeComp(intake: intake, visualID: job.visualID, revision: revision, draft: draft) }
         catch {
+            // Every failure, a cancellation included, leaves no draft; the job's own fate is the runner's to decide.
             try? fm.removeItem(at: draft)
             if let error = error as? CanvasCompError { throw Failure.maker(error) }
             throw error
@@ -144,55 +197,6 @@ public enum CanvasCompRevision {
                 guard !fm.fileExists(atPath: folder.path) else { throw RevisionPublished(id: id, r: revision) }
                 try fm.moveItem(at: draft, to: folder)
                 try replaceInBlock(tapes: tapes, id: id, old: job.parent, new: revision)
-            }
-        } catch { try? fm.removeItem(at: draft); throw Failure.write("couldn't store r\(revision): \(error)") }
-    }
-
-    public static func finalizeHumanEdit(intakeDirectory: URL, intake: UUID, visualID: String, revision: Int,
-                                         maker: any CanvasCompMaking, madeOnCheckpoint: Int) async throws {
-        guard let id = VisualID(rawValue: visualID), revision >= 2 else { throw Failure.noParent("not a usable visual id or revision") }
-        let tapes = TapeStore(intakeDirectory: intakeDirectory)
-        let store = DiskVisualStore(intakeDirectory: intakeDirectory)
-        let folder = tapes.revisionDirectory(id, r: revision)
-        if store.revision(id, r: revision) != nil {
-            let ref = store.read(id, r: revision, name: CanvasCompFiles.ref, offset: 0, limit: 64 * 1024)
-                .flatMap { try? JSONDecoder().decode(CanvasCompRef.self, from: $0.data) }
-            guard let ref, ref.createdBy == "you", ref.checkpointID == CanvasCompFiles.checkpointID(visualID: visualID, revision: revision) else {
-                throw Failure.taken("r\(revision) of \(visualID) is already taken by another edit")
-            }
-            return
-        }
-        guard let parent = store.revision(id, r: revision - 1) else { throw Failure.noParent("revision \(revision - 1) of \(visualID) is not on disk") }
-        guard CanvasCompFiles.isCanvas(parent.manifest) else { throw Failure.notCanvas("\(visualID) r\(revision - 1) is not a canvas comp") }
-
-        let threads = ThreadStore(intakeDirectory: intakeDirectory)
-        let draft = threads.compEditsDirectory.appendingPathComponent("\(visualID)-r\(revision).draft", isDirectory: true)
-        let fm = FileManager.default
-        try? fm.removeItem(at: draft)
-        do {
-            try IntakeDirectory.create(threads.compEditsDirectory, in: intakeDirectory)
-            try fm.createDirectory(at: draft, withIntermediateDirectories: true)
-            try Data(#"{"createdBy":"you"}"#.utf8).write(to: draft.appendingPathComponent("visual.json"))
-        } catch { throw Failure.write("couldn't make the draft: \(error)") }
-        let result: CanvasCompResult
-        do { result = try await maker.makeComp(intake: intake, visualID: visualID, revision: revision, draft: draft) }
-        catch {
-            // Every failure, a cancellation included, leaves no draft; the job's own fate is the runner's to decide.
-            try? fm.removeItem(at: draft)
-            if let error = error as? CanvasCompError { throw Failure.maker(error) }
-            throw error
-        }
-        do {
-            let p = parent.manifest
-            let manifest = VisualManifest(provider: p.provider, providerVersion: p.providerVersion, kind: p.kind, title: p.title, entry: result.entry,
-                                          states: result.states, sizes: result.sizes, pins: p.pins, madeOnCheckpoint: madeOnCheckpoint,
-                                          madeBy: .you, parent: revision - 1, alternates: [], primary: p.primary, files: try files(in: draft))
-            try write(manifest, to: draft.appendingPathComponent("manifest.json"))
-            // Under the visual's lock, and never over a published revision (wave 2, A1-3/A1-4).
-            try VisualLock.with(id, intakeDirectory: tapes.intakeDirectory) {
-                guard !fm.fileExists(atPath: folder.path) else { throw RevisionPublished(id: id, r: revision) }
-                try fm.moveItem(at: draft, to: folder)
-                try replaceInBlock(tapes: tapes, id: id, old: revision - 1, new: revision)
             }
         } catch { try? fm.removeItem(at: draft); throw Failure.write("couldn't store r\(revision): \(error)") }
     }

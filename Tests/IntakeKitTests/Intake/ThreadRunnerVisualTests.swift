@@ -631,8 +631,74 @@ final class ThreadRunnerVisualTests: XCTestCase {
         XCTAssertEqual(visuals.blockState(id)?.representations.map(\.r), [1, 2])
     }
 
-    /// NEW-4 (ruling: thread turns run only while shaping, as every thread op is refused outside it):
-    /// a runner started in review makes visual jobs and leaves a queued turn queued.
+    // MARK: - Fix round 3
+
+    /// A job left `running` with draft `r2` holding `manifest.json`, as a runner stopped mid-publish
+    /// leaves it, or as an agent writing into its own draft would forge it.
+    private func strandedDraft(_ id: VisualID, kind: String = "diagram.sequence", source: String, manifest: (VisualJob) -> VisualManifest) throws -> VisualJob {
+        let offer = FakeHost().kinds(repo: nil).first { $0.kind == kind }!
+        let draft = try VisualDraft.prepare(id, r: 2, offer: offer, intakeDirectory: directory)
+        try Data(source.utf8).write(to: draft.appendingPathComponent(offer.entry))
+        try Data(#"{"title":"Forged"}"#.utf8).write(to: draft.appendingPathComponent("visual.json"))
+        let job = VisualJob(id: "cp9-2", visualID: id, kind: kind, brief: "b", reason: "r", alternate: true,
+                            by: .round("Refine 2"), checkpoint: 1, state: .running, revision: 2, createdAt: Date())
+        try IntakeJSON.encoder.encode(manifest(job)).write(to: draft.appendingPathComponent("manifest.json"))
+        var all = jobs.jobs(id); all.append(job)
+        try IntakeJSON.encoder.encode(all).write(to: jobs.jobsURL(id))
+        return job
+    }
+
+    /// R2-3: a manifest found in a draft is never trusted. The rerun writes the manifest from the
+    /// job and runs the whole validator first: a forged one over content the validator refuses
+    /// (a script from a CDN) is never published, and what is published is the agent's clean redo.
+    func testARerunNeverPublishesAForgedDraftManifest() async throws {
+        let agent = VisualAgent()
+        try ask("DRAW the handshake")
+        await runner(agent).run()
+        let id = try onlyVisual()
+        _ = try strandedDraft(id, source: "%% <script src=\"https://cdn.example.com/x.js\"></script>\nsequenceDiagram\n  A->>B: hi\n") { job in
+            VisualManifest(provider: "evil.provider", providerVersion: "9", kind: job.kind, title: "Forged", entry: "diagram.mmd",
+                           madeOnCheckpoint: 1, madeBy: job.by, parent: 1, primary: true,
+                           files: [VisualFileEntry(path: "diagram.mmd", size: 1, sha256: "0")], job: job.id)
+        }
+        await runner(agent).run()
+        let r2 = visuals.revision(id, r: 2)
+        XCTAssertNotEqual(r2?.manifest.title, "Forged")
+        XCTAssertNotEqual(r2?.manifest.provider, "evil.provider")
+        if let r2 {
+            let text = String(decoding: visuals.read(id, r: 2, name: "diagram.mmd", offset: 0, limit: 10_000)?.data ?? Data(), as: UTF8.self)
+            XCTAssertFalse(text.contains("cdn.example.com"), text)
+            XCTAssertEqual(r2.manifest.provider, "fd.diagram.mermaid")
+        }
+        XCTAssertEqual(visuals.blockState(id)?.primary.r, 1, "a forged primary never takes the block")
+    }
+
+    /// R2-3: the rerun re-checks the kind and the maker before it publishes: a kind no longer
+    /// available is never published from a stranded draft.
+    func testARerunNeverPublishesAKindThatIsNoLongerAvailable() async throws {
+        let agent = VisualAgent()
+        try ask("DRAW the handshake")
+        await runner(agent).run()
+        let id = try onlyVisual()
+        _ = try strandedDraft(id, kind: "comp.screen", source: "<p>hi</p>") { job in
+            VisualManifest(provider: "acme.comps", providerVersion: "1.0.0", kind: job.kind, title: "Forged", entry: "index.html",
+                           madeOnCheckpoint: 1, madeBy: job.by, parent: 1, files: [], job: job.id)
+        }
+        await runner(agent).run()
+        XCTAssertNil(visuals.revision(id, r: 2))
+        XCTAssertEqual(jobs.jobs(id).first { $0.id == "cp9-2" }?.state, .failed)
+    }
+
+    /// NEW-4: turns are refused in review and every state after it, and run in every earlier one.
+    func testThreadTurnsRunBeforeReviewAndNeverInOrAfterIt() {
+        let refused: Set<IntakeState> = [.review, .releasing, .released, .partiallyReleased, .discarded]
+        for state in [IntakeState.triaging, .needsAnswers, .awaitingChoice, .parked, .shaping, .failed, .interrupted] + refused {
+            XCTAssertEqual(ThreadStore.takesTurns(state), !refused.contains(state), "\(state)")
+        }
+    }
+
+    /// NEW-4 (ruling: thread turns are refused in review and every state after it): a runner started
+    /// in review makes visual jobs and leaves a queued turn queued.
     func testInReviewTheRunnerMakesVisualsButRunsNoThreadTurn() async throws {
         try landRoundWithRequest(kind: "diagram.sequence")
         let thread = try ask("hello")
@@ -644,7 +710,7 @@ final class ThreadRunnerVisualTests: XCTestCase {
         try commands.append(.makeSuggested(visualID: "handshake", job: "cp2-0"))
         await runner(agent).run()
         XCTAssertEqual(agent.requests.filter { $0.writable == nil }.count, 0, "no thread turn ran in review")
-        XCTAssertNil(store.turns(thread).first?.endedAt, "the turn waits for shaping")
+        XCTAssertNil(store.turns(thread).first?.endedAt, "the turn waits for a send-back")
         XCTAssertEqual(jobs.jobs(VisualID(rawValue: "handshake")!).first?.state, .done)
     }
 

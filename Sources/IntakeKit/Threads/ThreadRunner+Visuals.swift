@@ -434,25 +434,26 @@ extension TurnContext {
             job.endedAt = now()
             await keeper.saveJob(job)
         }
-        // A rerun after a crash (A1-3, A2-6, NEW-1, NEW-2). The revision this job reserved is
-        // published: it is the job's only when its manifest names this job (else another maker took
-        // the number, and the job takes a new one); then it is finished, never made again or
-        // replaced. Or the publish was cut short after the manifest was written into the draft: it
-        // is finished now, never validated again as the agent's.
+        // A rerun after a crash (A1-3, A2-6, NEW-1). The revision this job reserved is published:
+        // it is the job's only when its manifest names this job (else another maker took the number,
+        // and the job takes a new one); then it is finished, never made again or replaced.
+        //
+        // Or its draft holds a `manifest.json`: an attempt passed and a stop cut the publish short
+        // (NEW-2), or the agent, which writes that folder, put one there. It is never trusted (R2-3):
+        // it is removed, and the draft is checked again below, after its kind and maker, by the whole
+        // validator, before any agent runs; only what passes is published, with a manifest written now.
+        var resumed = false
         if let r = start.revision {
             let published = DiskVisualStore(intakeDirectory: directory).revision(job.visualID, r: r)
-            let draft = VisualJobStore(intakeDirectory: directory).draftDirectory(job.visualID, r: r)
-            let drafted = (try? Data(contentsOf: draft.appendingPathComponent("manifest.json")))
-                .flatMap { try? IntakeJSON.decoder.decode(VisualManifest.self, from: $0) }
+            let found = VisualJobStore(intakeDirectory: directory).draftDirectory(job.visualID, r: r).appendingPathComponent("manifest.json")
             if let published, Self.isOwn(published.manifest, job) {
                 try? VisualRevisionWriter.list(job.visualID, r: r, kind: job.kind, job: job, intakeDirectory: directory)
                 return await finished()
-            } else if published == nil, let drafted, Self.isOwn(drafted, job),
-                      (try? VisualRevisionWriter.publish(draft, id: job.visualID, r: r, kind: job.kind, job: job,
-                                                         intakeDirectory: directory)) != nil {
-                return await finished()
             } else if published != nil {
                 job.revision = nil
+            } else if FileManager.default.fileExists(atPath: found.path) {
+                try? FileManager.default.removeItem(at: found)
+                resumed = true
             }
         }
         func finished() async {
@@ -501,6 +502,31 @@ extension TurnContext {
         job.revision = r
         await keeper.saveJob(job)
 
+        /// The draft as it stands: the canvas or the generator run on it, then the whole validator.
+        func check() async -> Result<ValidatedDraft, VisualProblems> {
+            var comp: CanvasCompResult?
+            // Only the canvas writes a comp's reference, export and snapshots (NEW-3).
+            if offer.output == "canvas" { VisualDraft.clearCanvasOutput(draft) }
+            // A comp's canvas has one head: its job takes its turn on it (R2-2).
+            let generated = offer.output == "canvas"
+                ? await onCanvas(job.visualID.rawValue, keeper) { await host.generate(offer, draft: draft, intake: intake.id, visualID: job.visualID, revision: r) }
+                : await host.generate(offer, draft: draft, intake: intake.id, visualID: job.visualID, revision: r)
+            switch generated {
+            case .nothingToRun, .generated: break
+            case .comp(let made): comp = made
+            case .failed(let why): return .failure(VisualProblems([why]))
+            }
+            return VisualDraftValidator.validate(draft: draft, offer: offer, comp: comp)
+        }
+        func keep(_ validated: ValidatedDraft) async {
+            do {
+                try VisualRevisionWriter.finalize(validated, draft: draft, id: job.visualID, r: r, offer: offer, job: job,
+                                                  intakeDirectory: directory)
+            } catch { return await fail("couldn't keep the visual: \(error)") }
+            await finished()
+        }
+        if resumed, case .success(let validated) = await check() { return await keep(validated) }
+
         let instructions = offer.readInstructions()
         let account = RunnerAccounts.load(from: directory)?.entry(for: choice)
         var prompt = VisualPrompts.make(job, offer: offer, draft: draft, instructions: instructions, project: project,
@@ -543,32 +569,12 @@ extension TurnContext {
             }
             await rememberSession(session, job: &job, keeper)
 
-            var comp: CanvasCompResult?
-            // Only the canvas writes a comp's reference, export and snapshots (NEW-3).
-            if offer.output == "canvas" { VisualDraft.clearCanvasOutput(draft) }
-            switch await host.generate(offer, draft: draft, intake: intake.id, visualID: job.visualID, revision: r) {
-            case .nothingToRun, .generated: break
-            case .comp(let made): comp = made
-            case .failed(let why):
-                problems = [why]
-                prompt = VisualPrompts.retry(problems, draft: draft)
-                continue
-            }
-            switch VisualDraftValidator.validate(draft: draft, offer: offer, comp: comp) {
+            switch await check() {
             case .failure(let found):
                 problems = found.problems
                 prompt = VisualPrompts.retry(problems, draft: draft)
             case .success(let validated):
-                do {
-                    try VisualRevisionWriter.finalize(validated, draft: draft, id: job.visualID, r: r, offer: offer, job: job,
-                                                      intakeDirectory: directory)
-                } catch { return await fail("couldn't keep the visual: \(error)") }
-                job.state = .done
-                job.failure = nil
-                job.endedAt = now()
-                await keeper.saveJob(job)
-                await unmarkPending(job, keeper)
-                return
+                return await keep(validated)
             }
         }
         await fail(problems.joined(separator: " "))
