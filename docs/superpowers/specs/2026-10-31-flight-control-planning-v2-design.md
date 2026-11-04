@@ -1227,3 +1227,19 @@ not a static page, whenever its revision carries the player. These bind over §8
   above) is not seen by the refusal, and a script-running srcdoc frame in it runs (tested). A frame there still loads no URL: the
   response policy's `frame-src 'none'` stops a frame `src` before it is a navigation, and the navigation rule is behind it. It
   reaches nothing: the rule list and `connect-src` (tested against the beacon).
+
+### Security round 2 (re-review F, 2026-11-04)
+
+Each item was reproduced RED with decoys against the shipped image first
+(`scripts/agent-container-rereview-f.sh`).
+
+- **F-R15, only the turn's agent reaches its proxy (NEW-1).** The proxy's way out is a per-turn
+  bridge with inter-container traffic off, never Docker's default bridge. Its firewall accepts
+  connections from the agent's subnet alone and drops the network's gateway, which the runtime
+  routes other containers through.
+- **F-R16, the proxy passes inference paths only (NEW-2).** Each CLI has an allow-list measured
+  from a real turn. Everything else, including codex's `wham/*` (cloud tasks, remote control,
+  credits) and claude's `/v1/code/*`, gets a 403 at the proxy and is logged by path.
+- **F-R17, the watchdog can't be starved (F-5).** Its loop forks nothing and fails closed. The
+  heartbeat is a counter, so the Mac's and the VM's clocks need not agree. Flight Deck also reaps
+  orphans when it starts.

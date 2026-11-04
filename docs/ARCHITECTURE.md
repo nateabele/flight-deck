@@ -3223,9 +3223,17 @@ none of the Mac's processes.
   minutes. A good build removes older `flightdeck-agent` tags.
 - **Two containers per turn on a network of their own** (security round 1, review F). `docker
   network create --internal flightdeck-agent-<id>-net`, which has no route out.
-  - *The proxy* (`fd-proxy-init`, `flightdeck-agent-<id>-proxy`) starts on the default bridge,
-    joins the turn's network as `fd-proxy`, and closes its own way to the Mac and the LAN
-    (outbound private ranges dropped, replies allowed). It makes a per-turn CA and a certificate
+  - *The proxy* (`fd-proxy-init`, `flightdeck-agent-<id>-proxy`) starts on the turn's own egress
+    network (`flightdeck-agent-<id>-egress`, `enable_icc=false`; never Docker's default bridge,
+    re-review NEW-1), joins the turn's network as `fd-proxy`, and closes its own way to the Mac and
+    the LAN (outbound private ranges dropped, replies allowed). Inbound, it accepts 8080/8443 from
+    the agent's subnet alone, the network's gateway dropped first: the runtime routes other
+    containers through it (measured). nginx passes only the CLI's inference paths
+    (`AgentLogin.allowedPaths`, re-review NEW-2: claude `/v1/messages`, codex
+    `/backend-api/codex/{responses,models}`, grok `/v1/{responses,models,settings}`, opencode
+    `/zen/v1/chat/completions`). Every other path gets a 403 from the proxy, logged by method and
+    path to `AgentContainer`'s log at teardown; `wham/*`, `/v1/code/*`, account and plugin paths
+    among them. It makes a per-turn CA and a certificate
     for `fd-proxy` (keys stay in its memory, the CA certificate goes to `<scratch>-tls/` for the
     agent). It reads the real token from `<scratch>-login/` and removes it from there, so from
     the Mac. nginx then runs as `fd-proxy` (uid 1001): one fixed upstream host, the auth header
@@ -3242,10 +3250,13 @@ none of the Mac's processes.
   a read-only root, tmpfs `/tmp` and `/run`, IPv6 off, `--pids-limit 2048`. The labels are
   `dev.flightdeck.agent=1` and `dev.flightdeck.agent.runner=<pid>:<start time>`. The CLI runs under
   `timeout 10800`.
-- **Lifecycle** (review F-5): a heartbeat file in `<scratch>-hb/`, touched every 5 s by the
-  process that made the launch (`AgentHeartbeat`), is mounted read-only into both containers.
-  Each runs `fd-watchdog`, which kills everything in its container once the file is 45 s old,
-  so a crashed or force-quit Flight Deck leaves nothing running (measured below). Cleanup runs
+- **Lifecycle** (review F-5, re-review F-5): a counter in `<scratch>-hb/beat`, rewritten every
+  5 s by the process that made the launch (`AgentHeartbeat`, by rename), is mounted read-only
+  into both containers. Each runs `fd-watchdog`, which kills everything in its container once the
+  counter has not changed for 45 s. Its loop forks nothing (bash builtins: `read`, `printf
+  '%(%s)T'`, `read -t` on a FIFO, `kill`), so an agent that uses up the container's pids cannot
+  stop it, and any step that fails kills the container. Flight Deck also reaps orphans when it
+  starts (`AgentContainer.reapAtStartup`). Cleanup runs
   `docker rm -f` on both containers and removes the network. Each launch first removes Flight Deck
   containers and networks whose runner is gone, and turn folders older than ten minutes
   (`reapOrphans`). Nothing without the label is ever touched.
