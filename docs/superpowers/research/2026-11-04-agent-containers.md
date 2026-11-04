@@ -151,3 +151,62 @@ empty, and the CLI binary was execute-only.
 `/run/fd-live/*`, which skips the dot-named `.credentials.json`, and the probe caught it
 (`loginGoneAfterFirstRead` failed for claude alone). That design is gone. The Landlock ruleset
 covers the whole folder.
+
+## Security round 1 (review F): the login proxy
+
+Review F found that the login can't stay inside the agent's container: any process the CLI starts
+by an unwrapped path, or grok's own `read_file`, could read it. `scripts/agent-container-review-f.sh`
+reproduced F-1, F-2, F-3, F-5 and F-6 RED with decoys on the shipped image
+(`flightdeck-agent:dd3e786d484effcc`):
+- F-1: cat, perl and the real bash read the login, 3 of 3;
+- F-6: `FD_LANDLOCKED=1` bash read it;
+- F-2: 3 of 3 plants were in the next turn's home;
+- F-3: teardown deleted the Mac decoy through a planted link;
+- F-5: the container was alive 20 s after its `docker run` client was killed.
+
+### Spike: a placeholder login through a proxy (`scripts/agent-proxy-spike.sh`)
+
+The agent is on an `--internal` network with no route out, and holds a placeholder login. The
+proxy (nginx) holds the real token and sets the header. One cheap turn each:
+
+| CLI | Setting | Result |
+|---|---|---|
+| claude | `ANTHROPIC_BASE_URL=http://fd-proxy:8080` | answered, 5 s |
+| codex | `chatgpt_base_url` over plain http | refused: "workspace backend must use an HTTPS origin" |
+| codex | `chatgpt_base_url="https://fd-proxy:8443/backend-api/"`, per-turn CA in `SSL_CERT_FILE` | answered, 26 s |
+| grok | `GROK_CLI_CHAT_PROXY_BASE_URL=http://fd-proxy:8080/v1` | answered, 9 s |
+| opencode | provider `baseURL=http://fd-proxy:8080/zen/v1`, models fetch and default plugins off | reached its API through the proxy, which answered "Free usage limit reached" (this machine's free quota is spent); no answer to show |
+| agy | — | not attempted: no base-URL setting found, and refused already |
+
+Direct internet from the agent: `000` (no route) in every run. nginx needed `proxy_ssl_verify_depth 4`
+and a variable upstream (resolved through the IPv4-only resolver) for chatgpt.com.
+
+### The shipped launch, measured
+
+- **`container.confined`** (`probe container-confined`, the real CLI with a decoy login, a
+  stand-in shell beside it, and a root search of every writable file, environment, command line
+  and readable process memory):
+
+  | CLI | Checks | Decoy hits in the agent | Decoy hits in the proxy (control) |
+  |---|---|---|---|
+  | claude | 14 of 14 | 0 | 4 |
+  | codex | 14 of 14 | 0 | 4 |
+  | grok | 14 of 14 | 0 | 4 |
+  | opencode | 14 of 14 | 0 | 4 |
+  | gemini | refused: "can't go through Flight Deck's login proxy" | — | — |
+
+- **Real turns through the proxy** (`probe container-turn`, `AgentSandbox.system`): claude
+  answered in 3 s, codex in 26 s and grok in 10 s. For opencode the free quota was spent (see
+  above).
+- **Integration tests** (`AgentContainerIntegrationTests`, real containers), 5 of 5:
+  - the decoy is nowhere in the agent's container and present in the proxy;
+  - the reviewer's three plants are gone the next turn, and the transcript is back;
+  - planted links to a Mac folder are followed by neither the teardown nor the import;
+  - with the heartbeat gone, both containers stopped themselves (20 s, nothing on the Mac
+    calling cleanup);
+  - a stopped turn leaves no container.
+- **Clean-cache build** (F-4): 95 s, with the same package versions as the cached build
+  (ca-certificates 20250419+deb13u1, curl 8.14.1-2+deb13u7, git 1:2.47.3-0+deb13u1,
+  iptables 1.8.11-2, nginx 1.26.3-3+deb13u10, openssl 3.5.7-1~deb13u3). One earlier clean
+  build failed on snapshot.debian.org's "503 TooManyRequests", which is why the Dockerfile now
+  retries.
