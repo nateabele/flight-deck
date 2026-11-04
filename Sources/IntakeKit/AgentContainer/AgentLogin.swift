@@ -5,10 +5,10 @@ import Foundation
 /// A turn's login for its container (planning v2 wave 2, stream F): only its own CLI's, read
 /// from where that CLI keeps it on the Mac, its refresh token removed (a leaked copy expires
 /// with its access token), written into a private folder with a `manifest` naming where each file
-/// goes in the agent's home. The image's `fd-agent-init` moves each file off that folder into
-/// root-owned memory, links it into the home, and removes it the moment the CLI has read it
-/// (measured in the spike: the CLI reads its login before it asks the model anything, so no tool
-/// call can find it). The folder is removed when the turn ends.
+/// goes in the agent's home. The image's `fd-agent-init` moves each file off that folder (so off
+/// the Mac) into root-owned memory and links it into the home. The CLI reads it there; every
+/// shell, `rg` and `git` it starts runs under a Landlock ruleset that cannot (`fd-landlock`).
+/// The folder is removed when the turn ends.
 public struct AgentLogin: Sendable {
     /// The keychain item's secret for a service name, or nil. Claude alone keeps its login there.
     let keychain: @Sendable (String) -> Data?
@@ -122,7 +122,9 @@ public struct AgentLogin: Sendable {
                 if let key = object["OPENAI_API_KEY"] as? String, !key.isEmpty { expiry = nil; break }
                 throw .loginUnavailable(agent, "its login holds no access token")
             }
-            tokens["refresh_token"] = nil
+            // Emptied, not removed: with no `refresh_token` field codex sends no bearer at all
+            // ("401 Missing bearer", measured on 0.166).
+            tokens["refresh_token"] = ""
             expiry = jwtExpiry(access)
             object["tokens"] = tokens
         case .grok:

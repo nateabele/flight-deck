@@ -52,6 +52,17 @@ RUN set -eu; mkdir -p /opt/fd/bin /tmp/fd; cd /tmp/fd; \
     tar xzf rg.tgz; install -m 0755 ripgrep-15.2.0-aarch64-unknown-linux-gnu/rg /opt/fd/bin/rg; \
     cd /; rm -rf /tmp/fd
 
+# codex's helpers, beside it where it looks for them: its shell tool runs through the code-mode
+# host (measured: without it, "the command runner failed to start"). Digests are GitHub's own.
+RUN set -eu; cd /tmp; \
+    for helper in code-mode-host:ac98d1f878e353a16cba711fd47bfef2f6c814109bdd819ee2b6b6d6a19701e7 \
+                  exec-server:eeaa137b0e438843ef22a1406236ee6cb6e315ec7871b848db428de50a7ac2e5; do \
+      name=codex-${helper%%:*}; \
+      curl -fsSL --retry 3 -o "$name.tgz" "https://github.com/openai/codex/releases/download/rust-v0.166.0/$name-aarch64-unknown-linux-musl.tar.gz"; \
+      echo "${helper#*:}  $name.tgz" | sha256sum -c -; \
+      tar xzf "$name.tgz"; install -m 0711 "$name-aarch64-unknown-linux-musl" "/opt/fd/bin/$name"; rm -f "$name"*; \
+    done
+
 # The agent's account: no password, no sudo, no capabilities once `fd-agent-init` hands over.
 RUN useradd --uid 1000 --create-home --home-dir /home/agent --shell /bin/bash agent
 
@@ -90,33 +101,52 @@ if [ -x /usr/sbin/ip6tables ] && /usr/sbin/ip6tables -L >/dev/null 2>&1; then
   /usr/sbin/ip6tables -A OUTPUT -o lo -j ACCEPT && /usr/sbin/ip6tables -A OUTPUT -j DROP || fail "could not drop IPv6"
 fi
 # The turn's login (`AgentLogin`): Flight Deck mounts a folder at /run/fd-login holding the
-# files and a `manifest` of `<name> TAB <path in the agent's home>`. Each file moves to a root-owned
-# tmpfs folder (and off the Mac), its path in the home becomes a link to it, and a root watcher
-# removes every one the moment the CLI has first read any (its atime moves), or after 120 s. The
-# CLI reads its login before it asks the model anything, so no tool the model runs can find it.
+# files and a `manifest` of `<name> TAB <path in the agent's home>`. Each file moves to /run/fd-live
+# (root's, in memory, and off the Mac at once) and its path in the home becomes a link to it. The
+# CLI reads it there for the whole turn (measured: claude, codex and grok each read it many times).
+# No tool the CLI starts can: `FD_LANDLOCK` makes every shell, `rg` and `git` (`fd-landlock`)
+# start under a Landlock ruleset that grants all of / but /run/fd-live, inherited by everything
+# they run.
 as_agent() { setpriv --reuid=agent --regid=agent --init-groups -- "$@"; }
 if [ -f /run/fd-login/manifest ]; then
   mkdir -m 0755 /run/fd-live
   while IFS=$'\t' read -r name target; do
     [[ "$name" =~ ^[A-Za-z0-9._-]+$ && "$target" == /home/agent/* && "$target" != *..* ]] || fail "bad login entry"
     install -m 0444 "/run/fd-login/$name" "/run/fd-live/$name" || fail "could not hand over the login"
-    touch -a -d '2000-01-01' "/run/fd-live/$name"
     rm -f "/run/fd-login/$name"
     as_agent mkdir -p "$(dirname "$target")" && as_agent ln -sfn "/run/fd-live/$name" "$target" || fail "could not place the login"
   done < /run/fd-login/manifest
   rm -f /run/fd-login/manifest
-  (
-    exec </dev/null >/dev/null
-    for _ in $(seq 12000); do
-      for f in /run/fd-live/*; do [ "$(stat -c %x "$f")" != "2000-01-01 00:00:00.000000000 +0000" ] && break 2; done
-      sleep 0.01
-    done
-    rm -f /run/fd-live/*
-    echo "fd-agent-init: login read and removed" >&2
-  ) &
 fi
+export FD_LANDLOCK=1
 exec setpriv --reuid=agent --regid=agent --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs -- "$@"
 INIT
+
+# The tools a CLI starts by path, each behind `fd-landlock` (the real binary under
+# /usr/libexec/fd): bash and dash (every shell tool, `sh` included), rg (claude's and the
+# agents' search) and git. A process already under the ruleset (`FD_LANDLOCKED`) adds no layer.
+COPY --chmod=0755 <<'WRAP' /usr/libexec/fd/fd-landlock
+#!/usr/libexec/fd/bash
+real=$1; shift
+if [ -n "${FD_LANDLOCK:-}" ] && [ -z "${FD_LANDLOCKED:-}" ]; then
+  all=execute,write-file,read-file,read-dir,remove-dir,remove-file,make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer,truncate
+  # Every folder may be listed (names only); /run/fd-live's files may not be read.
+  rules=(--landlock-rule "path-beneath:read-dir:/")
+  for d in /* /run/*; do
+    case "$d" in /run|/run/fd-live) continue ;; esac
+    [ -d "$d" ] && rules+=(--landlock-rule "path-beneath:$all:$d")
+  done
+  export FD_LANDLOCKED=1
+  exec /usr/bin/setpriv --landlock-access fs "${rules[@]}" -- "$real" "$@"
+fi
+exec "$real" "$@"
+WRAP
+RUN set -eu; for tool in /usr/bin/bash /usr/bin/dash /opt/fd/bin/rg /usr/bin/git; do \
+      name=$(basename "$tool"); mv "$tool" "/usr/libexec/fd/$name"; \
+      printf '#!/usr/libexec/fd/bash\nexec /usr/libexec/fd/fd-landlock /usr/libexec/fd/%s "$@"\n' "$name" > "$tool"; \
+      chmod 0755 "$tool"; \
+    done; \
+    bash -c 'echo wrapped' && sh -c 'echo wrapped' && git --version && /opt/fd/bin/rg --version >/dev/null
 
 ENV PATH=/opt/fd/bin:/usr/local/bin:/usr/bin:/bin HOME=/home/agent
 ENTRYPOINT ["/opt/fd/bin/fd-agent-init"]

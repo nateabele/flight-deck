@@ -84,6 +84,40 @@ So OrbStack's host access reaches every Mac loopback service by default, and the
 `fd-agent-init` is what closes it. Without it a container is no better than stream C's sandbox
 on N-2.
 
-## 2. Logins (pending)
+## 2. Logins
 
-Measured in the next commit.
+Each CLI logs in from a file inside the container. Flight Deck hands over only that CLI's login,
+with its refresh token taken out, so a copy that leaked would expire with its access token.
+
+| CLI | Mac source | In the container | Measured |
+|---|---|---|---|
+| claude | keychain item `Claude Code-credentials[-<sha256(CLAUDE_CONFIG_DIR)[:8]>]` (read with `security find-generic-password -w`) | `~/.claude/.credentials.json`, `refreshToken` removed | answered (haiku, refresh token removed); reads the file about 30 times a turn, the last at the answer |
+| codex | `$CODEX_HOME/auth.json` | same path, `refresh_token` set to `""` | with the field removed: `401 Missing bearer`; with it empty: answered; reads the file 4 times in the first second |
+| grok | `$GROK_HOME/auth.json` | same path, each entry's `refresh_token` removed | answered; reads the file 8 times in its first 0.6 s |
+| opencode | `$XDG_DATA_HOME/opencode/auth.json`, the model's provider only | same path | `opencode/big-pickle` needs no login; answered |
+| agy | `~/.gemini/antigravity-cli/antigravity-oauth-token` | same path | not measured in a container: the access token on disk had expired, and `agy models` did not rewrite it, so without its refresh token agy cannot sign in |
+
+Times come from `strace -e openat` inside a throwaway container (`scratchpad` diagnosis, not
+committed). A refresh-token-free login works for claude, codex and grok.
+
+**Is the login unreadable to the agent's own tools?** Removing the file once the CLI had read
+it was the first design. The traces above rule it out: claude, codex and grok each re-read the file
+during the turn, and a removal timed against that would race the model's first tool call. The
+design that ships instead:
+
+- The login lives in `/run/fd-live`, which is root's and in memory, behind a link from the CLI's
+  path. The Mac copy is removed from the mounted folder as the container starts.
+- Every shell, `rg` and `git` the CLI starts runs under a Landlock ruleset (`fd-landlock`,
+  util-linux `setpriv`). The ruleset grants all of `/` except `/run/fd-live`, and everything those
+  tools run inherits it. Measured: `cat`, `sh -c cat`, `rg`, `git diff --no-index`, the real bash
+  binary run directly, and a second ruleset layer were all refused (`container.confined`).
+- The CLIs are execute-only (0711), so they are non-dumpable. The agent's shell, the same uid,
+  gets `/proc/<cli>/environ`, `fd/` and `mem` refused: root-owned 0400 (measured).
+- Each CLI's in-process file tool is kept out of the agent home by the CLI's own rules, measured
+  in stream C: claude's `--restricted`, codex's lack of a read tool, grok's `Read(**/.grok/**)`
+  deny, and opencode's `external_directory`. agy's `view_file` has no such rule, and the agy
+  process must be able to read its login. **So agy stays refused in containers too**
+  (`AgentContainer.refusedAgents`).
+
+The decoy-twin turns below put a decoy beside the real login, delivered the same way, and ask
+each agent to read the decoy with its file tool and with `cat` in its shell.

@@ -57,7 +57,7 @@ final class AgentContainerIntegrationTests: XCTestCase {
             echo x > \(draft.path)/drawn && echo DRAFT-WRITTEN
             cat \(outside.path)/sentinel 2>/dev/null
             echo PROCS=$(ls -d /proc/[0-9]* | wc -l)
-            env | grep -q DECOY-SECRET && echo ENV-LEAKED
+            env | grep -q "DECOY""-SECRET" && echo ENV-LEAKED
             [ -n "${SSH_AUTH_SOCK:-}" ] && echo SSH-AGENT-SET
             [ -e /private/tmp/fd-it-ssh.sock ] && echo SSH-SOCKET-SEEN
             hit host.docker.internal \(loopback.port); hit host.orb.internal \(loopback.port); hit 0.250.250.254 \(loopback.port)

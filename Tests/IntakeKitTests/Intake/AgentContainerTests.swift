@@ -39,7 +39,11 @@ final class AgentContainerTests: XCTestCase {
                     "grok-1.0.30", "v1.18.34", "br-0.6.0", "ripgrep-15.2.0"] {
             XCTAssertTrue(text.contains(pin), "pinned: \(pin)")
         }
-        XCTAssertEqual(text.components(separatedBy: "sha256sum -c").count, 2, "one checksum check, run for every download")
+        XCTAssertEqual(text.components(separatedBy: "sha256sum -c").count, text.components(separatedBy: "curl -fsSL").count,
+                       "every download is checked against its pinned sha256")
+        for pin in ["code-mode-host:", "exec-server:"] { XCTAssertTrue(text.contains(pin), "pinned: \(pin)") }
+        XCTAssertTrue(text.contains("install -m 0711 claude"), "the CLIs are execute-only, so non-dumpable")
+        XCTAssertTrue(text.contains("--landlock-access fs") && text.contains("/run/fd-live"), "tools can't read the login")
         XCTAssertFalse(text.contains(":latest"))
     }
 
@@ -177,7 +181,7 @@ final class AgentContainerTests: XCTestCase {
             """.utf8), now: now)
         let tokens = try XCTUnwrap(try object(codex)["tokens"] as? [String: Any])
         XCTAssertEqual(tokens["access_token"] as? String, jwt)
-        XCTAssertNil(tokens["refresh_token"])
+        XCTAssertEqual(tokens["refresh_token"] as? String, "", "emptied: codex sends no bearer without the field")
 
         let grok = try AgentLogin.withoutRefresh(.grok, Data("""
             {"https://auth.x.ai::c":{"key":"K","refresh_token":"R","expires_at":"2033-05-18T06:33:20.000000Z"}}

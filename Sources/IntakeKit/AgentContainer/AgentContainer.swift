@@ -65,7 +65,7 @@ public enum AgentContainerError: Error, Equatable, Sendable, CustomStringConvert
 ///   (`agentHome`: sessions survive for `--resume`) and the turn's login folder; every Mac path
 ///   keeps its path inside, so citations, diffs and quotes need no translation;
 /// - gets the sandbox's environment allow-list, with every CLI home moved to `/home/agent`;
-/// - gets its CLI's login alone (`AgentLogin`), removed the moment the CLI has read it;
+/// - gets its CLI's login alone (`AgentLogin`), which its tools' shells cannot read;
 /// - is fresh, removed after the turn (`--rm`, then `docker rm -f` on cleanup), labelled
 ///   Flight Deck's, and swept if the runner that started it has gone (`reapOrphans`).
 public struct AgentContainer: Sendable {
@@ -85,9 +85,14 @@ public struct AgentContainer: Sendable {
     /// Where each agent's persistent container home lives on the Mac.
     public let homesRoot: URL
     public let login: AgentLogin
+    /// Agents whose own in-process file tools would read the login the CLI must keep readable:
+    /// agy (`AgentSandbox.unconfinableAgents`; measured, its `view_file` reads anything the
+    /// process can). Only a probe passes `[]`.
+    public let refusedAgents: Set<AgentID>
 
-    public init(runtime: AgentContainerRuntime, homesRoot: URL = AgentContainer.defaultHomesRoot, login: AgentLogin = .system) {
-        self.runtime = runtime; self.homesRoot = homesRoot; self.login = login
+    public init(runtime: AgentContainerRuntime, homesRoot: URL = AgentContainer.defaultHomesRoot, login: AgentLogin = .system,
+                refusedAgents: Set<AgentID> = AgentSandbox.unconfinableAgents) {
+        self.runtime = runtime; self.homesRoot = homesRoot; self.login = login; self.refusedAgents = refusedAgents
     }
 
     /// What every production launch uses: docker on the PATH (OrbStack or Docker Desktop).
@@ -219,6 +224,7 @@ public struct AgentContainer: Sendable {
                 environment: [String: String], cwd: URL, policy: AgentSandboxPolicy, image: String,
                 docker: String, scratch: URL, userHome: URL) throws(AgentContainerError) -> AgentLaunch {
         let agent = AgentID.allCases.first { AgentProfiles.profile(for: $0).binaryName == command.executable }
+        if let agent, refusedAgents.contains(agent) { throw .unavailable("\(agent.displayName)'s own file tools would read its login") }
         let real = { (url: URL) in AgentSandbox.real(url.path) }
         var readable = policy.readable.map(real)
         readable += readable.compactMap(AgentSandbox.commonGitFolder)
@@ -265,7 +271,7 @@ public struct AgentContainer: Sendable {
         launch.teardown = {
             // `--rm` removes a container whose CLI exited; one whose `docker run` was killed
             // (a stopped turn) is removed here. Never anything but this turn's container.
-            _ = runtime.exec(["rm", "-f", name], docker: docker, timeout: 20)
+            Self.remove(name, runtime: runtime, docker: docker)
             AgentSandbox.remove(loginFolder)
             // The login's place in the home: a link to a file that is gone, or a copy a CLI
             // wrote back. Neither stays.
@@ -286,6 +292,18 @@ public struct AgentContainer: Sendable {
         let account = agent.map { environment[$0.homeVariable] ?? "" } ?? ""
         let digest = SHA256.hash(data: Data("\(agent?.rawValue ?? "tool")\n\(account)\n\(project)".utf8))
         return "\(agent?.rawValue ?? "tool")-" + digest.map { String(format: "%02x", $0) }.joined().prefix(16)
+    }
+
+    /// `docker rm -f <name>`, then waits up to ten seconds for it to be gone: a killed
+    /// `docker run --rm` may still be removing it, and "removed after the turn" means gone.
+    static func remove(_ name: String, runtime: AgentContainerRuntime, docker: String) {
+        for _ in 0..<20 {
+            _ = runtime.exec(["rm", "-f", name], docker: docker, timeout: 20)
+            guard let left = runtime.exec(["ps", "-a", "-q", "--filter", "name=^\(name)$"], docker: docker, timeout: 10),
+                  !left.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        log.error("an agent container outlived its turn: \(name, privacy: .public)")
     }
 
     /// `pid`'s start time in seconds, so a reused pid is not taken for the runner.
@@ -312,7 +330,7 @@ public struct AgentContainer: Sendable {
             let alive = kill(pid, 0) == 0 || errno == EPERM
             if alive, started == nil || Self.processStart(pid) == started { continue }
             Self.log.info("removing an agent container its runner left: \(parts[0], privacy: .public)")
-            _ = runtime.exec(["rm", "-f", String(parts[0])], docker: docker, timeout: 20)
+            Self.remove(String(parts[0]), runtime: runtime, docker: docker)
         }
     }
 }
