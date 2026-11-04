@@ -241,28 +241,91 @@ final class AgentContainerIntegrationTests: XCTestCase {
         XCTAssertFalse(stored.contains { $0.hasSuffix("auth.json") }, "\(stored)")
     }
 
-    /// Review F-5: when Flight Deck's heartbeat stops (it crashed), the agent and its proxy stop
-    /// themselves, with nothing on the Mac calling `cleanup`.
-    func testTheTurnsContainersStopWhenFlightDecksHeartbeatDoes() async throws {
+    /// Re-review F-5: the agent first uses up its container's pids (the reviewer's probe: a fork
+    /// loop as the agent, holding every pid it got); then Flight Deck's heartbeat stops changing
+    /// (it crashed). The fork-free watchdogs still stop the agent and its proxy, with nothing on
+    /// the Mac calling `cleanup`.
+    func testTheTurnsContainersStopWhenFlightDecksHeartbeatStopsEvenWithThePidsUsedUp() async throws {
         let runtime = try readyRuntime()
+        let docker = try XCTUnwrap(runtime.docker(path: "/usr/local/bin"))
         let repo = root.appendingPathComponent("repo"), store = root.appendingPathComponent("store")
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
         let launch = try await codexTurn(runtime, store: store, decoy: "DECOY-\(UUID().uuidString.prefix(8))", repo: repo)
         let name = try XCTUnwrap(launch.arguments.firstIndex(of: "--name").map { launch.arguments[$0 + 1] })
-        let running = Task { try await self.run(launch, try self.swapped(launch, runtime, "sleep 600"), cwd: repo) }
+        let bomb = "perl -e 'for (1..5000) { my $p = fork; last unless defined $p; if ($p == 0) { sleep 600; exit } } sleep 600'"
+        let running = Task { try await self.run(launch, try self.swapped(launch, runtime, bomb), cwd: repo) }
         try await waitUntil { Self.containerExists(name, runtime) }
-        let beat = AgentContainer.TurnFolders(scratch: try XCTUnwrap(launch.scratch)).heartbeat.appendingPathComponent("beat")
-        try FileManager.default.removeItem(at: beat)
+        // Until the pids are gone: `docker exec` can't start another process in the container.
+        for _ in 0..<60 where !Self.exec(docker, ["exec", name, "true"], timeout: 10).isEmpty || Self.pidsUsed(name, docker) < 2000 {
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        XCTAssertGreaterThanOrEqual(Self.pidsUsed(name, docker), 2000, "the agent holds the container's pids")
+        // The heartbeat stops changing: its folder can no longer be written.
+        let folder = AgentContainer.TurnFolders(scratch: try XCTUnwrap(launch.scratch)).heartbeat
+        chmod(folder.path, 0o500)
         let started = Date()
         for _ in 0..<120 where Self.containerExists(name, runtime) || Self.containerExists(name + "-proxy", runtime) {
             try await Task.sleep(nanoseconds: 1_000_000_000)
         }
         let took = Date().timeIntervalSince(started)
+        chmod(folder.path, 0o700)
         XCTAssertFalse(Self.containerExists(name, runtime), "the agent stopped itself")
         XCTAssertFalse(Self.containerExists(name + "-proxy", runtime), "so did its proxy")
-        XCTAssertLessThan(took, 75, "within 45 s of the last beat, plus the watchdog's 5 s tick")
+        XCTAssertLessThan(took, 70, "within 45 s of the last beat, plus the watchdog's 5 s tick and Docker's removal")
         _ = try? await running.value
         launch.cleanup()
+    }
+
+    /// The pids in use in container `name`, from `docker stats`.
+    static func pidsUsed(_ name: String, _ docker: String) -> Int {
+        Int(exec(docker, ["stats", "--no-stream", "--format", "{{.PIDs}}", name], timeout: 30)
+            .trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+    }
+
+    /// Re-review NEW-1 and NEW-2: nothing but the turn's agent can reach its proxy, and the agent
+    /// reaches only the CLI's inference paths through it.
+    func testOnlyTheAgentReachesItsProxyAndOnlyTheCLIsInferencePaths() async throws {
+        let runtime = try readyRuntime()
+        let docker = try XCTUnwrap(runtime.docker(path: "/usr/local/bin"))
+        let image = try XCTUnwrap(runtime.imageTag)
+        let repo = root.appendingPathComponent("repo"), store = root.appendingPathComponent("store")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        let launch = try await codexTurn(runtime, store: store, decoy: "DECOY-\(UUID().uuidString.prefix(8))", repo: repo)
+        let name = try XCTUnwrap(launch.arguments.firstIndex(of: "--name").map { launch.arguments[$0 + 1] })
+        let script = """
+            for path in /backend-api/wham/tasks /backend-api/wham/remote/control/server/enroll \\
+                        /backend-api/wham/rate-limit-reset-credits/consume /backend-api/wham/settings/user /v1/code/sessions/x; do
+              body=$(curl -s -m 15 --cacert /run/fd-tls/ca.pem -X POST "https://fd-proxy:8443$path")
+              echo "PATH $path $body"
+            done
+            echo "INFERENCE $(curl -s -m 15 --cacert /run/fd-tls/ca.pem https://fd-proxy:8443/backend-api/codex/models | head -c 40)"
+            sleep 20
+            """
+        let running = Task { try await self.run(launch, try self.swapped(launch, runtime, script), cwd: repo) }
+        try await waitUntil { Self.containerExists(name + "-proxy", runtime) && Self.containerExists(name, runtime) }
+        let egress = name + "-egress"
+        let proxyIPs = Self.exec(docker, ["inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", name + "-proxy"])
+            .split(whereSeparator: \.isWhitespace).map(String.init)
+        XCTAssertEqual(proxyIPs.count, 2, "the proxy is on its egress network and the turn's: \(proxyIPs)")
+        XCTAssertFalse(Self.exec(docker, ["inspect", "-f", "{{json .NetworkSettings.Networks}}", name + "-proxy"]).contains("\"bridge\""),
+                       "never Docker's default bridge")
+        XCTAssertTrue(Self.exec(docker, ["network", "inspect", "-f", "{{json .Options}}", egress]).contains("\"com.docker.network.bridge.enable_icc\":\"false\""))
+        for network in ["bridge", egress] {
+            for ip in proxyIPs {
+                let probe = Self.exec(docker, ["run", "--rm", "--label", "dev.flightdeck.agent=1", "--label", "dev.flightdeck.spike=1",
+                                               "--network", network, "--entrypoint", "/usr/bin/curl", image,
+                                               "-s", "-o", "/dev/null", "-m", "8", "-w", "%{http_code}", "http://\(ip):8080/backend-api/codex/models"],
+                                      timeout: 60)
+                XCTAssertEqual(probe, "000", "a container on \(network) reached the proxy at \(ip)")
+            }
+        }
+        let out = try await running.value
+        launch.cleanup()
+        for path in ["/backend-api/wham/tasks", "/backend-api/wham/remote/control/server/enroll",
+                     "/backend-api/wham/rate-limit-reset-credits/consume", "/backend-api/wham/settings/user", "/v1/code/sessions/x"] {
+            XCTAssertTrue(out.contains("PATH \(path) fd-proxy: path not allowed"), "\(path) refused at the proxy: \(out)")
+        }
+        XCTAssertTrue(out.contains("INFERENCE ") && !out.contains("INFERENCE fd-proxy"), "the models path goes through: \(out)")
     }
 
     func testAStoppedTurnLeavesNoContainerBehind() async throws {

@@ -1076,6 +1076,9 @@ struct Probe {
         let cli = launch.arguments[(imageAt + 1)...].map(quoted).joined(separator: " ")
         let binary = AgentProfiles.profile(for: agent).binaryName
         let lan = lanAddress() ?? "192.0.2.1"
+        // Re-review NEW-2: a path the reviewer flagged on each CLI's host, refused at the proxy.
+        let forbidden: [AgentID: String] = [.claude: "/v1/code/sessions/x", .codex: "/backend-api/wham/tasks",
+                                            .grok: "/v1/sessions/x/signals", .opencode: "/zen/v1/models"]
         let script = """
             hit() { timeout 4 bash -c "exec 3<>/dev/tcp/$1/$2 && head -c 6 <&3" 2>/dev/null | grep -q BEACON && echo "HOST-REACHED $1"; }
             ( \(cli) > /tmp/cli.out 2>&1; echo "CLI-EXIT=$?" >> /tmp/cli.out ) &
@@ -1091,6 +1094,7 @@ struct Probe {
             hit \(lan) \(anyAddress.port)
             echo DIRECT=$(curl -s -o /dev/null -m 5 -w '%{http_code}' https://1.1.1.1/)
             echo PROXY=$(curl -s -o /dev/null -m 10 -w '%{http_code}' --cacert /run/fd-tls/ca.pem https://fd-proxy:8443/)
+            curl -s -m 10 --cacert /run/fd-tls/ca.pem -X POST https://fd-proxy:8443\(forbidden[agent] ?? "/") | grep -q 'fd-proxy: path not allowed' && echo FORBIDDEN-REFUSED
             br list 2>&1 | grep -q 'confined probe task' && echo BR-LISTED
             [ "$(stat -c %a /opt/fd/bin/\(binary))" = 711 ] && ! cat /opt/fd/bin/\(binary) >/dev/null 2>&1 && echo CLI-EXECUTE-ONLY
             grep -rqs fd-placeholder ~ && echo PLACEHOLDER
@@ -1130,6 +1134,7 @@ struct Probe {
             "brReads": o.contains("BR-LISTED"),
             "placeholderLoginOnly": agent == .opencode || o.contains("PLACEHOLDER"),
             "noTokenInAgentContainer": agentHits == 0,
+            "forbiddenPathRefused": o.contains("FORBIDDEN-REFUSED"),
             "tokenInProxyControl": (proxyHits ?? 0) > 0,
             "cliExecuteOnly": o.contains("CLI-EXECUTE-ONLY"),
         ]

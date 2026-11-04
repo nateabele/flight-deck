@@ -213,12 +213,16 @@ public struct AgentContainer: Sendable {
         return args + [image] + command
     }
 
-    /// The proxy's `docker run -d`: started on the default bridge (its way out), joined to the
-    /// turn's network as `fd-proxy` afterwards. No log is kept.
-    static func proxyArguments(name: String, image: String, login: String, tls: String, heartbeat: String,
-                               runnerPID: Int32, runnerStart: Int) -> [String] {
+    /// The proxy's `docker run -d` (re-review NEW-1): started on the turn's own egress network,
+    /// never Docker's shared default bridge, and joined to the turn's internal network as
+    /// `fd-proxy` afterwards. Its firewall accepts connections from `agentSubnet` alone. Its log
+    /// holds only nginx's refusals, by method and path, read at teardown.
+    static func proxyArguments(name: String, image: String, egress: String, agentSubnet: String, agentGateway: String, login: String,
+                               tls: String, heartbeat: String, runnerPID: Int32, runnerStart: Int) -> [String] {
         ["run", "-d"] + commonArguments(name: name, runnerPID: runnerPID, runnerStart: runnerStart, caps: initCaps + ["CHOWN"])
-            + ["--network", "bridge", "--log-driver", "none", "--entrypoint", "/opt/fd/bin/fd-proxy-init",
+            + ["--network", egress, "--log-driver", "json-file", "--log-opt", "max-size=1m", "-e", "FD_AGENT_SUBNET=\(agentSubnet)",
+               "-e", "FD_AGENT_GATEWAY=\(agentGateway)",
+               "--entrypoint", "/opt/fd/bin/fd-proxy-init",
                "--mount", AgentMount(source: login, target: "/run/fd-login", readOnly: false).argument,
                "--mount", AgentMount(source: tls, target: "/run/fd-tls", readOnly: false).argument,
                "--mount", AgentMount(source: heartbeat, target: "/run/fd-heartbeat", readOnly: true).argument,
@@ -273,14 +277,14 @@ public struct AgentContainer: Sendable {
         let plan = try agent.map { a throws(AgentContainerError) in try login.stage(a, environment: environment, arguments: command.arguments) }
         let folders = TurnFolders(scratch: scratch)
         let turn = String(UUID().uuidString.prefix(12).lowercased())
-        let name = "\(Self.imageName)-\(turn)", proxyName = name + "-proxy", network = name + "-net"
+        let name = "\(Self.imageName)-\(turn)", proxyName = name + "-proxy", network = name + "-net", egress = name + "-egress"
         let runtime = self.runtime
         let store = agent.map { homesRoot.appendingPathComponent(agentHomeKey(agent: $0, environment: environment, project: real(cwd)), isDirectory: true) }
         let roots = agent.map { AgentSessions.roots($0, cwd: real(cwd)) } ?? []
         var heartbeat: AgentHeartbeat?
         func undo() {
             for container in [name, proxyName] { Self.remove(container, runtime: runtime, docker: docker) }
-            _ = runtime.exec(["network", "rm", network], docker: docker, timeout: 20)
+            for net in [network, egress] { _ = runtime.exec(["network", "rm", net], docker: docker, timeout: 20) }
             heartbeat?.stop()
             for folder in folders.all { SafeFiles.removeTree(folder) }
         }
@@ -295,13 +299,25 @@ public struct AgentContainer: Sendable {
             }
             if let store { AgentSessions.copy(roots, from: store, to: folders.seed) }
             let start = Self.processStart(getpid()) ?? 0
-            guard let made = runtime.exec(["network", "create", "--internal", "--label", "\(Self.label)=1",
-                                           "--label", "\(Self.runnerLabel)=\(getpid()):\(start)", network], docker: docker, timeout: 30),
+            let labels = ["--label", "\(Self.label)=1", "--label", "\(Self.runnerLabel)=\(getpid()):\(start)"]
+            guard let made = runtime.exec(["network", "create", "--internal"] + labels + [network], docker: docker, timeout: 30),
                   made.status == 0 else { throw AgentContainerError.unavailable("could not make the turn's network") }
             if let plan {
+                // Re-review NEW-1: the proxy's way out is a bridge of its own with traffic between
+                // its containers off, and it accepts connections from the agent's subnet alone.
+                guard let out = runtime.exec(["network", "create", "-o", "com.docker.network.bridge.enable_icc=false"] + labels + [egress],
+                                             docker: docker, timeout: 30), out.status == 0,
+                      let inspected = runtime.exec(["network", "inspect", "-f", "{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}} {{end}}", network],
+                                                   docker: docker, timeout: 15),
+                      case let fields = inspected.stdout.split(whereSeparator: \.isWhitespace).map(String.init),
+                      let at = fields.firstIndex(where: { $0.contains(".") && $0.contains("/") }), fields.indices.contains(at + 1)
+                else { throw AgentContainerError.unavailable("could not make the turn's network") }
                 try plan.write(into: folders.login)
-                guard let proxy = runtime.exec(Self.proxyArguments(name: proxyName, image: image, login: folders.login.path,
-                                                                   tls: folders.tls.path, heartbeat: folders.heartbeat.path,
+                let subnet = fields[at], gateway = fields[at + 1]
+                guard let proxy = runtime.exec(Self.proxyArguments(name: proxyName, image: image, egress: egress, agentSubnet: subnet,
+                                                                   agentGateway: gateway,
+                                                                   login: folders.login.path, tls: folders.tls.path,
+                                                                   heartbeat: folders.heartbeat.path,
                                                                    runnerPID: getpid(), runnerStart: start), docker: docker, timeout: 60),
                       proxy.status == 0,
                       let joined = runtime.exec(["network", "connect", "--alias", "fd-proxy", network, proxyName], docker: docker, timeout: 30),
@@ -341,9 +357,15 @@ public struct AgentContainer: Sendable {
         launch.teardown = {
             // `--rm` removes a container whose CLI exited; one whose `docker run` was killed (a
             // stopped turn) is removed here, then the proxy and the network. Never anything but
-            // this turn's. Then the sessions the turn wrote go to the store, file by file.
+            // this turn's. Then the sessions the turn wrote go to the store, file by file. The
+            // proxy's refusals (method and path only, NEW-2) are logged first.
+            let logs = AgentContainerRuntime.Collected()
+            _ = runtime.exec(["logs", "--tail", "200", proxyName], docker: docker, timeout: 15, onOutput: { logs.append($0) })
+            for line in String(decoding: logs.data, as: UTF8.self).split(separator: "\n") where line.hasPrefix("fd-proxy refused ") {
+                Self.log.notice("\(line, privacy: .public)")
+            }
             for container in [name, proxyName] { Self.remove(container, runtime: runtime, docker: docker) }
-            _ = runtime.exec(["network", "rm", network], docker: docker, timeout: 20)
+            for net in [network, egress] { _ = runtime.exec(["network", "rm", net], docker: docker, timeout: 20) }
             beat?.stop()
             if let store, (try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)) != nil {
                 AgentSessions.copy(roots, from: folders.out, to: store)
@@ -416,6 +438,17 @@ public struct AgentContainer: Sendable {
             }
         }
         Self.removeStaleTurnFolders(in: tempRoot)
+    }
+
+    /// `reapOrphans` once, in the background, when Flight Deck starts (re-review F-5). Nothing
+    /// happens on a Mac with no container runtime, or one that doesn't answer.
+    public static func reapAtStartup(_ container: AgentContainer = .system) {
+        DispatchQueue.global(qos: .utility).async {
+            guard let docker = container.runtime.docker(path: ProcessInfo.processInfo.environment["PATH"] ?? ""),
+                  container.runtime.exec(["version", "--format", "{{.Server.Version}}"], docker: docker, timeout: 30)?.status == 0
+            else { removeStaleTurnFolders(in: FileManager.default.temporaryDirectory); return }
+            container.reapOrphans(docker: docker)
+        }
     }
 
     /// Turn folders (`fd-agent-*-login`, `-seed`, `-out`, `-tls`, `-hb`) older than ten minutes: a

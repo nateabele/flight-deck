@@ -27,6 +27,26 @@ public struct AgentLogin: Sendable {
     /// refresh it: the agent is refused until its CLI has refreshed it on the Mac.
     public static let minimumLife: TimeInterval = 30 * 60
 
+    /// Re-review NEW-2: the only paths each CLI's proxy passes on, as anchored regexes (no
+    /// backslash or brace: `fd-proxy-init` refuses them). Every other path on the host gets a 403
+    /// at the proxy. Measured 2026-11-04 with the proxy logging paths only, one real turn each
+    /// (`scripts/agent-proxy-spike.sh`), and kept to the inference paths a turn needs:
+    /// - claude 2.1.318: `POST /v1/messages` (plus `count_tokens`, the same API). Never
+    ///   `/v1/code/*`, `/v1/environments`, `/v1/files` or `/api/oauth/*`.
+    /// - codex 0.166.0: `GET /backend-api/codex/responses` (its websocket) and the models list.
+    ///   It also asked for `wham/accounts/check`, `wham/settings/user`, `ps/plugins/*`, `ps/mcp`,
+    ///   `plugins/featured` and `codex/analytics-events`; refused, and it still answers. Never
+    ///   `wham/*` (cloud tasks, remote-control enrolment, credits).
+    /// - grok 1.0.30: `POST /v1/responses`, `GET /v1/models` and `/v1/settings`. Its session
+    ///   sync, traces, feedback config and bundle archive are refused, and it still answers.
+    /// - opencode 1.18.34: `POST /zen/v1/chat/completions`.
+    public static let allowedPaths: [AgentID: [String]] = [
+        .claude: ["^/v1/messages$", "^/v1/messages/count_tokens$"],
+        .codex: ["^/backend-api/codex/responses$", "^/backend-api/codex/models$"],
+        .grok: ["^/v1/responses$", "^/v1/models$", "^/v1/settings$"],
+        .opencode: ["^/zen/v1/chat/completions$"],
+    ]
+
     /// The value every placeholder login carries where the token goes.
     public static let placeholder = "fd-placeholder"
 
@@ -60,7 +80,8 @@ public struct AgentLogin: Sendable {
             return AgentProxyPlan(upstream: "api.anthropic.com", token: token,
                                   environment: ["ANTHROPIC_BASE_URL": "http://fd-proxy:8080",
                                                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"],
-                                  placeholders: [".claude/.credentials.json": json(["claudeAiOauth": shape])])
+                                  placeholders: [".claude/.credentials.json": json(["claudeAiOauth": shape])],
+                                  allowedPaths: Self.allowedPaths[.claude] ?? [])
         case .codex:
             let auth = try Self.object(agent, try Self.withoutRefresh(agent, try Self.read(agent, home(CodexProfile.homeEnvironmentKey, ".codex") + "/auth.json"), now: now()))
             guard let tokens = auth["tokens"] as? [String: Any], let token = tokens["access_token"] as? String else {
@@ -76,7 +97,8 @@ public struct AgentLogin: Sendable {
                                   environment: ["SSL_CERT_FILE": "/tmp/fd-ca-bundle.pem"],
                                   arguments: ["-c", "chatgpt_base_url=\"https://fd-proxy:8443/backend-api/\""],
                                   placeholders: [".codex/auth.json": json(["auth_mode": "chatgpt", "last_refresh": "2099-01-01T00:00:00Z",
-                                                                           "tokens": placeholderTokens])])
+                                                                           "tokens": placeholderTokens])],
+                                  allowedPaths: Self.allowedPaths[.codex] ?? [])
         case .grok:
             let auth = try Self.object(agent, try Self.withoutRefresh(agent, try Self.read(agent, home(GrokProfile.homeEnvironmentKey, ".grok") + "/auth.json"), now: now()))
             guard let (name, value) = auth.first, var entry = value as? [String: Any], let token = entry["key"] as? String else {
@@ -86,7 +108,8 @@ public struct AgentLogin: Sendable {
             entry["expires_at"] = "2099-01-01T00:00:00.000000Z"
             return AgentProxyPlan(upstream: "cli-chat-proxy.grok.com", token: token,
                                   environment: ["GROK_CLI_CHAT_PROXY_BASE_URL": "http://fd-proxy:8080/v1"],
-                                  placeholders: [".grok/auth.json": json([name: entry])])
+                                  placeholders: [".grok/auth.json": json([name: entry])],
+                                  allowedPaths: Self.allowedPaths[.grok] ?? [])
         case .opencode:
             let model = Self.model(arguments) ?? ""
             guard model.hasPrefix("opencode/") else {
@@ -111,7 +134,8 @@ public struct AgentLogin: Sendable {
             return AgentProxyPlan(upstream: "opencode.ai", token: token,
                                   environment: ["OPENCODE_CONFIG_CONTENT": String(decoding: json(config), as: UTF8.self),
                                                 "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_DEFAULT_PLUGINS": "1",
-                                                "OPENCODE_DISABLE_LSP_DOWNLOAD": "1", "OPENCODE_DISABLE_SHARE": "1"])
+                                                "OPENCODE_DISABLE_LSP_DOWNLOAD": "1", "OPENCODE_DISABLE_SHARE": "1"],
+                                  allowedPaths: Self.allowedPaths[.opencode] ?? [])
         case .gemini:
             throw .loginUnavailable(agent, "agy can't go through Flight Deck's login proxy")
         }

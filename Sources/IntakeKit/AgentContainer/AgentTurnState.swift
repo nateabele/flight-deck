@@ -13,16 +13,19 @@ public struct AgentProxyPlan: Sendable, Equatable {
     /// Put before the CLI's own arguments (codex's `-c` setting is global).
     public var arguments: [String]
     public var placeholders: [String: Data]
+    /// The only paths the proxy passes to `upstream` (re-review NEW-2), as anchored regexes; every
+    /// other path gets a 403 at the proxy and is logged by method and path alone.
+    public var allowedPaths: [String]
 
     public init(upstream: String, token: String?, environment: [String: String] = [:], arguments: [String] = [],
-                placeholders: [String: Data] = [:]) {
+                placeholders: [String: Data] = [:], allowedPaths: [String] = []) {
         self.upstream = upstream; self.token = token; self.environment = environment
-        self.arguments = arguments; self.placeholders = placeholders
+        self.arguments = arguments; self.placeholders = placeholders; self.allowedPaths = allowedPaths
     }
 
     public static func == (a: Self, b: Self) -> Bool {
         a.upstream == b.upstream && a.token == b.token && a.environment == b.environment && a.arguments == b.arguments
-            && a.placeholders == b.placeholders
+            && a.placeholders == b.placeholders && a.allowedPaths == b.allowedPaths
     }
 
     /// The proxy's input files: `token` (0600) and `upstream` (`<host> bearer|none`), in a 0700
@@ -34,7 +37,8 @@ public struct AgentProxyPlan: Sendable, Equatable {
                 throw .unavailable("could not write the login for the proxy")
             }
         }
-        guard SafeFiles.write(Data("\(upstream) \(token == nil ? "none" : "bearer")\n".utf8), to: folder.appendingPathComponent("upstream").path) else {
+        let spec = "\(upstream) \(token == nil ? "none" : "bearer")\n" + allowedPaths.map { "allow \($0)\n" }.joined()
+        guard SafeFiles.write(Data(spec.utf8), to: folder.appendingPathComponent("upstream").path) else {
             throw .unavailable("could not write the proxy's upstream")
         }
     }
@@ -224,9 +228,11 @@ enum SafeFiles {
     }
 }
 
-/// The runner's heartbeat (review F-5): a file Flight Deck touches every 5 s while the turn
-/// runs. Each container's `fd-watchdog` kills everything in it once the file is 45 s old, so a
-/// crashed or force-quit Flight Deck leaves no agent or proxy running.
+/// The runner's heartbeat (review F-5, re-review F-5): a counter Flight Deck rewrites every 5 s
+/// while the turn runs (`rename` over the file, so a reader sees one value or the next, never
+/// half). Each container's `fd-watchdog` kills everything in it once the counter has not changed
+/// for 45 s, so a crashed or force-quit Flight Deck leaves no agent or proxy running. A counter,
+/// not a time: the Mac's and the VM's clocks need not agree.
 final class AgentHeartbeat: @unchecked Sendable {
     let folder: URL
     var file: URL { folder.appendingPathComponent("beat") }
@@ -234,14 +240,26 @@ final class AgentHeartbeat: @unchecked Sendable {
 
     init(folder: URL) throws(AgentContainerError) {
         self.folder = folder
-        guard mkdir(folder.path, 0o700) == 0, SafeFiles.write(Data(), to: folder.appendingPathComponent("beat").path) else {
-            throw .unavailable("could not make the turn's heartbeat")
-        }
-        let path = folder.appendingPathComponent("beat").path
+        guard mkdir(folder.path, 0o700) == 0, Self.beat(0, in: folder) else { throw .unavailable("could not make the turn's heartbeat") }
         timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
         timer.schedule(deadline: .now() + 5, repeating: 5)
-        timer.setEventHandler { utimes(path, nil) }
+        let counter = Counter()
+        timer.setEventHandler { [folder] in _ = Self.beat(counter.next(), in: folder) }
         timer.resume()
+    }
+
+    /// Writes `n` to `beat` through a temporary file and a rename, following no link.
+    static func beat(_ n: Int, in folder: URL) -> Bool {
+        let temporary = folder.appendingPathComponent(".beat-\(n)").path
+        unlink(temporary)
+        guard SafeFiles.write(Data("\(n)\n".utf8), to: temporary) else { return false }
+        return rename(temporary, folder.appendingPathComponent("beat").path) == 0
+    }
+
+    final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func next() -> Int { lock.lock(); defer { lock.unlock() }; n += 1; return n }
     }
 
     func stop() {

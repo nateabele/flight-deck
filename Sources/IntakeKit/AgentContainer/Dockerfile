@@ -80,20 +80,30 @@ RUN set -eu; cd /tmp; \
 RUN useradd --uid 1000 --create-home --home-dir /home/agent --shell /bin/bash agent \
  && useradd --uid 1001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin fd-proxy
 
-# Shared by both init scripts: a watchdog that kills every process in the container when the
-# runner's heartbeat (a file Flight Deck touches every few seconds, mounted read-only at
-# /run/fd-heartbeat/beat) is 45 s old, so no container outlives the Flight Deck that started it
-# (review F-5). It needs CAP_KILL, which the init holds and the agent and proxy never get.
+# Shared by both init scripts: a watchdog that kills every process in the container once the
+# runner's heartbeat stops (review F-5, re-review F-5). Flight Deck rewrites
+# /run/fd-heartbeat/beat (read-only here) with a new counter every 5 s; when the counter has not
+# changed for 45 s, the Flight Deck that started this turn is gone. The loop forks nothing: `read`
+# from the file, `printf '%(%s)T'` for the time, `read -t` on a FIFO to wait and `kill` are bash
+# builtins, so an agent that uses up the container's pids cannot stop it (measured: the old
+# loop's `date`/`stat` forks failed, and it exited). It fails closed: any step that fails kills
+# the container. It needs CAP_KILL, which the init holds and the agent and proxy never get.
 COPY --chmod=0755 <<'WATCH' /opt/fd/bin/fd-watchdog
 #!/bin/bash
 beat=/run/fd-heartbeat/beat
-[ -f "$beat" ] || { echo "fd-watchdog: no heartbeat" >&2; kill -KILL -1; exit 1; }
-while sleep 5; do
-  age=$(( $(date +%s) - $(stat -c %Y "$beat" 2>/dev/null || echo 0) ))
-  if [ "$age" -gt 45 ]; then
-    echo "fd-watchdog: Flight Deck's heartbeat stopped ${age}s ago; stopping" >&2
-    kill -KILL -1
-    exit 0
+stop() { echo "fd-watchdog: $1; stopping" >&2; kill -KILL -1; exit 0; }
+tick=/run/fd-watchdog-tick
+mkfifo -m 0600 "$tick" || stop "no timer"
+exec 3<>"$tick" || stop "no timer"
+read -r last < "$beat" || stop "no heartbeat"
+printf -v since '%(%s)T' -1 || stop "no clock"
+while :; do
+  read -r -t 5 -u 3 _
+  [ $? -gt 128 ] || stop "the timer failed"
+  read -r now_beat < "$beat" || stop "the heartbeat is unreadable"
+  printf -v now '%(%s)T' -1 || stop "no clock"
+  if [[ "$now_beat" != "$last" ]]; then last=$now_beat; since=$now
+  elif (( now - since > 45 )); then stop "Flight Deck's heartbeat stopped $(( now - since ))s ago"
   fi
 done
 WATCH
@@ -170,7 +180,20 @@ for net in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.
            192.168.0.0/16 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4; do
   $ipt -A OUTPUT -d "$net" -j DROP || fail "could not drop $net"
 done
-if /usr/sbin/ip6tables -L >/dev/null 2>&1; then /usr/sbin/ip6tables -A OUTPUT -o lo -j ACCEPT && /usr/sbin/ip6tables -P OUTPUT DROP || fail "could not drop IPv6"; fi
+# Re-review NEW-1: only the turn's agent, on its internal network, may connect.
+# The network's gateway is in that subnet too, and the runtime routes other containers' traffic
+# through it (measured: a container on the default bridge reached the proxy's internal address
+# from the gateway's), so the gateway is dropped first.
+[[ "${FD_AGENT_SUBNET:-}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]] || fail "no agent subnet"
+[[ "${FD_AGENT_GATEWAY:-}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || fail "no agent gateway"
+$ipt -A INPUT -i lo -j ACCEPT && $ipt -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT \
+  && $ipt -A INPUT -s "$FD_AGENT_GATEWAY" -j DROP \
+  && $ipt -A INPUT -s "$FD_AGENT_SUBNET" -p tcp -m multiport --dports 8080,8443 -j ACCEPT \
+  && $ipt -P INPUT DROP || fail "could not close the proxy to everyone but its agent"
+if /usr/sbin/ip6tables -L >/dev/null 2>&1; then
+  /usr/sbin/ip6tables -A OUTPUT -o lo -j ACCEPT && /usr/sbin/ip6tables -P OUTPUT DROP \
+    && /usr/sbin/ip6tables -A INPUT -i lo -j ACCEPT && /usr/sbin/ip6tables -P INPUT DROP || fail "could not drop IPv6"
+fi
 /opt/fd/bin/fd-watchdog &
 umask 077
 mkdir -p /run/fd-proxy
@@ -182,28 +205,33 @@ printf 'subjectAltName=DNS:fd-proxy\nbasicConstraints=CA:FALSE\nextendedKeyUsage
 openssl x509 -req -in tls.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile tls.ext -out tls.pem >/dev/null 2>&1 || fail "no certificate"
 rm -f ca.key tls.csr tls.ext ca.srl
 install -m 0644 ca.pem /run/fd-tls/ca.pem || fail "could not publish the CA"
-# /run/fd-login/upstream: `<host> <auth>`, auth `bearer` (the token file's value as a bearer)
-# or `none`. One upstream host per proxy: the agent reaches that host and no other.
+# /run/fd-login/upstream: a first line `<host> <auth>`, auth `bearer` (the token file's value as
+# a bearer) or `none`, then `allow <regex>` lines (re-review NEW-2): the paths this CLI's turns
+# use. Every other path gets a 403 here, never reaches the host, and is logged by method and path
+# alone. One upstream host per proxy: the agent reaches that host and no other.
 [ -f /run/fd-login/upstream ] || fail "no upstream"
 token=""
 [ -f /run/fd-login/token ] && token=$(cat /run/fd-login/token)
 rm -f /run/fd-login/token
 [[ "$token" =~ ^[A-Za-z0-9._~+/=-]*$ ]] || fail "the login has characters a header cannot carry"
 ns=$(echo $resolvers | awk '{ print $1 }')
+{ read -r host auth; mapfile -t rules; } < /run/fd-login/upstream
+[[ "$host" =~ ^[a-z0-9.-]+$ ]] || fail "bad upstream"
+[ "${#rules[@]}" -gt 0 ] || fail "no allowed paths"
 {
-  echo 'worker_processes 1; pid /tmp/nginx.pid; error_log stderr error;'
+  echo 'worker_processes 1; pid /tmp/nginx.pid; error_log stderr crit;'
   echo 'events {}'
   echo 'http {'
   echo '  access_log off; server_tokens off; client_max_body_size 64m;'
+  echo '  log_format fd_refused "fd-proxy refused $request_method $uri";'
   echo '  client_body_temp_path /tmp/cb; proxy_temp_path /tmp/pt; fastcgi_temp_path /tmp/f; uwsgi_temp_path /tmp/u; scgi_temp_path /tmp/s;'
   echo "  resolver $ns ipv6=off valid=60s;"
   echo '  map $http_upgrade $fd_connection { default upgrade; "" close; }'
-  read -r host auth < /run/fd-login/upstream
-  [[ "$host" =~ ^[a-z0-9.-]+$ ]] || fail "bad upstream"
-  {
-    echo "  server {"
-    echo "    listen 8080; listen 8443 ssl; ssl_certificate /run/fd-proxy/tls.pem; ssl_certificate_key /run/fd-proxy/tls.key;"
-    echo "    location / {"
+  echo "  server {"
+  echo "    listen 8080; listen 8443 ssl; ssl_certificate /run/fd-proxy/tls.pem; ssl_certificate_key /run/fd-proxy/tls.key;"
+  for rule in "${rules[@]}"; do
+    [[ "$rule" =~ ^allow\ (\^/[][A-Za-z0-9/._()|*+?-]*\$)$ ]] || fail "bad allowed path"
+    echo "    location ~ \"${BASH_REMATCH[1]}\" {"
     echo "      set \$fd_up $host; proxy_pass https://\$fd_up;"
     echo "      proxy_ssl_server_name on; proxy_ssl_name $host; proxy_ssl_verify on; proxy_ssl_verify_depth 4;"
     echo "      proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;"
@@ -216,13 +244,20 @@ ns=$(echo $resolvers | awk '{ print $1 }')
     esac
     echo "      proxy_buffering off; proxy_request_buffering off; proxy_read_timeout 3600s; proxy_send_timeout 3600s;"
     echo "    }"
-    echo "  }"
-  }
+  done
+  echo '    location / { access_log /run/fd-proxy/refused fd_refused; default_type text/plain; return 403 "fd-proxy: path not allowed\n"; }'
+  echo "  }"
   echo '}'
 } > nginx.conf
 unset token
 rm -f /run/fd-login/upstream
-chown fd-proxy:fd-proxy /run/fd-proxy/nginx.conf /run/fd-proxy/tls.pem /run/fd-proxy/tls.key /run/fd-proxy || fail "could not hand the configuration to nginx"
+# nginx, as fd-proxy, cannot open the container's stderr: its refusals go through a FIFO that root
+# copies there, for Flight Deck to read at teardown.
+mkfifo -m 0600 /run/fd-proxy/refused || fail "no refusal log"
+exec 4<>/run/fd-proxy/refused || fail "no refusal log"
+cat <&4 >&2 &
+exec 4<&-
+chown fd-proxy:fd-proxy /run/fd-proxy/nginx.conf /run/fd-proxy/tls.pem /run/fd-proxy/tls.key /run/fd-proxy/refused /run/fd-proxy || fail "could not hand the configuration to nginx"
 exec setpriv --reuid=fd-proxy --regid=fd-proxy --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs -- \
   /usr/sbin/nginx -e stderr -c /run/fd-proxy/nginx.conf -g 'daemon off;'
 PROXY

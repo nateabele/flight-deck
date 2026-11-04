@@ -53,6 +53,16 @@ final class AgentContainerTests: XCTestCase {
         XCTAssertFalse(text.contains("/run/fd-live"), "no login is ever in the agent's container")
         // Review F-5: both containers stop when Flight Deck's heartbeat does.
         XCTAssertEqual(text.components(separatedBy: "/opt/fd/bin/fd-watchdog &").count, 3)
+        // Re-review F-5: the watchdog's loop forks nothing (builtins only) and fails closed.
+        let watchdog = text.components(separatedBy: "<<'WATCH'")[1].components(separatedBy: "\nWATCH")[0]
+        // `$((…))` is arithmetic, not a command substitution.
+        let loop = watchdog.components(separatedBy: "while :; do")[1].replacingOccurrences(of: "$((", with: "")
+        for fork in ["$(", "`", "sleep ", "date", "stat "] { XCTAssertFalse(loop.contains(fork), "the loop forks: \(fork)") }
+        XCTAssertTrue(loop.contains("|| stop"), "a failed step stops the container")
+        // Re-review NEW-1, NEW-2: the proxy accepts its agent's subnet alone, and refuses every path
+        // but the allowed ones.
+        XCTAssertTrue(text.contains("$ipt -P INPUT DROP") && text.contains("FD_AGENT_SUBNET"))
+        XCTAssertTrue(text.contains("return 403 \"fd-proxy: path not allowed"))
         XCTAssertFalse(text.contains(":latest"))
     }
 
@@ -281,6 +291,33 @@ final class AgentContainerTests: XCTestCase {
         }
         XCTAssertThrowsError(try login.stage(.grok, environment: ["GROK_HOME": home.appendingPathComponent(".grok").path], arguments: []))
         XCTAssertThrowsError(try login.stage(.gemini, environment: [:], arguments: []), "agy can't go through the proxy")
+    }
+
+    /// Re-review NEW-2: each CLI's proxy passes only its inference paths, never the account,
+    /// cloud-task or remote-control ones, and every rule is one `fd-proxy-init` accepts.
+    func testEachCLIsProxyAllowsOnlyItsInferencePaths() throws {
+        func allows(_ agent: AgentID, _ path: String) -> Bool {
+            (AgentLogin.allowedPaths[agent] ?? []).contains { path.range(of: $0, options: .regularExpression) != nil }
+        }
+        XCTAssertTrue(allows(.claude, "/v1/messages"))
+        XCTAssertTrue(allows(.codex, "/backend-api/codex/responses"))
+        XCTAssertTrue(allows(.grok, "/v1/responses"))
+        XCTAssertTrue(allows(.opencode, "/zen/v1/chat/completions"))
+        for path in ["/v1/code/sessions/x", "/v1/code/triggers", "/v1/environments", "/v1/files", "/api/oauth/profile",
+                     "/v1/messages/../code/triggers", "/v1/messagesX"] {
+            XCTAssertFalse(allows(.claude, path), path)
+        }
+        for path in ["/backend-api/wham/tasks", "/backend-api/wham/remote/control/server/enroll", "/backend-api/wham/pair",
+                     "/backend-api/wham/rate-limit-reset-credits/consume", "/backend-api/wham/settings/user",
+                     "/backend-api/codex/responses/../../wham/tasks"] {
+            XCTAssertFalse(allows(.codex, path), path)
+        }
+        for rules in AgentLogin.allowedPaths.values {
+            for rule in rules {
+                XCTAssertTrue(rule.hasPrefix("^/") && rule.hasSuffix("$"), rule)
+                XCTAssertNil(rule.rangeOfCharacter(from: CharacterSet(charactersIn: "\\{}\" ;")), "fd-proxy-init refuses \(rule)")
+            }
+        }
     }
 
     // MARK: - Sessions (review F-2, F-3)

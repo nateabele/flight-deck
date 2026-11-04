@@ -100,7 +100,7 @@ run_one() {
 worker_processes 1; pid /tmp/nginx.pid; error_log /dev/stderr error;
 events {}
 http {
-  access_log off; client_body_temp_path /tmp/cb; proxy_temp_path /tmp/pt; fastcgi_temp_path /tmp/f;
+  log_format paths "PATH \$request_method \$uri \$status"; access_log /dev/stderr paths; client_body_temp_path /tmp/cb; proxy_temp_path /tmp/pt; fastcgi_temp_path /tmp/f;
   uwsgi_temp_path /tmp/u; scgi_temp_path /tmp/s; resolver $ns ipv6=off;
   map \$http_upgrade \$conn { default upgrade; "" close; }
   server {
@@ -119,7 +119,7 @@ http {
   }
 }
 CONF
-      unset t auth; exec nginx -c /tmp/nginx.conf -g "daemon off;"' >/dev/null || { echo "== $agent: proxy did not start"; return; }
+      unset t auth; exec /usr/sbin/nginx -c /tmp/nginx.conf -g "daemon off;"' >/dev/null || { echo "== $agent: proxy did not start"; return; }
   timeout 20 docker network connect --alias fd-proxy "$NET" fd-spike-proxy || return
   local env=(-e HOME=/home/agent -e TMPDIR=/tmp) cmd
   case "$agent" in
@@ -143,7 +143,10 @@ CONF
   printf '%s\n' "$out" | grep -E 'direct internet' | head -1
   if printf '%s' "$out" | grep -Eiq '"(result|text|response)"[^}]*\bok\b|agent_message[^}]*\bok\b|^ok$'; then echo "  answered: yes"
   else echo "  answered: NO"; printf '%s\n' "$out" | tail -c ${SPIKE_TAIL:-400} | tr -s '[:space:]' ' ' | redact; echo; fi
-  echo "  proxy log: $(timeout 10 docker logs fd-spike-proxy 2>&1 | tail -c 300 | tr -s '[:space:]' ' ' | redact)"
+  # Paths only (method, path, status; never a query, header or body), long ids folded to <id>.
+  echo "  paths:"
+  timeout 10 docker logs fd-spike-proxy 2>&1 | grep '^PATH ' \
+    | sed -E 's/[0-9a-fA-F-]{32,}/<id>/g; s/[A-Za-z0-9_-]{24,}/<id>/g' | sort | uniq -c | sed 's/^/    /'
 }
 
 for agent in "${@:-claude codex grok opencode}"; do run_one "$agent"; done

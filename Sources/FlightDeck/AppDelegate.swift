@@ -115,6 +115,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `installToolsMenu` is idempotent, so trying twice just means one of the two calls does
     /// the real work.
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Re-review F-5: a planning agent's container, proxy, networks and staged login that a
+        // crash left behind go now, not only at the next agent launch. Off the main thread.
+        AgentContainer.reapAtStartup()
         installToolsMenu()
         installPaneMenus()
         // Same order-independent retry `installToolsMenu` gets, and for the same reason: the
