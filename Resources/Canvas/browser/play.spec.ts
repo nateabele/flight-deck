@@ -64,6 +64,8 @@ test('edit mode shows every screen; Play shows the entry screen, follows a flow,
 test('a committed edit while playing keeps the screen being played', async ({ page }) => {
   await comp(page);
   await page.locator('#play').click();
+  // Edit mode draws every screen, so wait for Play to have taken effect before using the comp.
+  await expect(preview(page).locator('[data-node-id="back"]')).toBeHidden();
   await preview(page).locator('[data-node-id="go"]').click();
   await expect(preview(page).locator('[data-node-id="back"]')).toBeVisible();
   await edit(page, [{ op: 'setProps', nodeId: 'back', set: { title: 'Back home' }, unset: [] }]);
@@ -78,4 +80,60 @@ test('while playing, the history and comment panels that could edit are out of t
   await expect(page.locator('#annotations')).toBeHidden(); await expect(page.locator('#history')).toBeHidden();
   await page.locator('#play').click();
   await expect(page.locator('#annotations')).toBeVisible();
+});
+
+// Entering Play from an open history comparison ends the comparison first (the canvas being played is the live one, not the inert Before/After
+// panes), keeps local control values, and commits nothing. A comparison that answers after Play was entered must not bring the panes back.
+async function checkpointAndEdit(page: Page) {
+  const info = JSON.parse(await page.evaluate(() => (window as any).flightdeckCanvas.inspect()));
+  const cp = await apply(page, { kind: 'checkpoint.create', eventId: `cp-${++n}`, actorId: 'a', checkpointId: `C${n}`, scopeId: 'root', expectedRevision: info.state.revision, label: 'C', parentCheckpointId: null, capture: null });
+  expect(cp.refusal).toBeUndefined();
+  await edit(page, [{ op: 'setProps', nodeId: 'go', set: { title: 'Open the settings' }, unset: [] }]);
+}
+const panes = (page: Page) => preview(page).locator('#history-comparison > section');
+const seqOf = (page: Page) => page.evaluate(() => JSON.parse((window as any).flightdeckCanvas.inspect()).lastSeq);
+
+test('Play from an open history comparison ends the comparison, keeps typed values, commits nothing, and Edit does not bring it back', async ({ page }) => {
+  await comp(page); await checkpointAndEdit(page);
+  await preview(page).locator('[data-node-id="name"]').fill('typed before the comparison');
+  await page.getByLabel('History scope', { exact: true }).selectOption('root');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(panes(page)).toHaveCount(2);
+  await expect(preview(page).locator('main').first()).toBeHidden();
+  const seq = await seqOf(page);
+  await page.evaluate(() => { const w = window as any, post = w.webkit.messageHandlers.canvas.postMessage; w.transportCalls = []; w.webkit.messageHandlers.canvas.postMessage = (json: string) => { w.transportCalls.push(JSON.parse(json).method); return post(json); }; });
+  await page.locator('#play').click();
+  await expect(panes(page)).toHaveCount(0);
+  await expect(preview(page).locator('[data-node-id="go"]')).toBeVisible();
+  await expect(preview(page).locator('[data-node-id="back"]')).toBeHidden();
+  await expect(preview(page).locator('[data-node-id="name"]')).toHaveValue('typed before the comparison');
+  await preview(page).locator('[data-node-id="go"]').click();
+  await expect(preview(page).locator('[data-node-id="back"]')).toBeVisible();
+  expect(await seqOf(page)).toBe(seq);
+  expect(await page.evaluate(() => (window as any).transportCalls)).toEqual([]);
+  await page.locator('#play').click();
+  await expect(panes(page)).toHaveCount(0);
+  await expect(preview(page).locator('[data-node-id="name"]')).toHaveValue('typed before the comparison');
+  await expect(page.getByRole('button', { name: 'Apply comparison', exact: true })).toBeDisabled();
+  expect(await seqOf(page)).toBe(seq);
+});
+
+test('a comparison that answers after Play was entered neither re-opens the panes nor hides the playable canvas', async ({ page }) => {
+  await comp(page); await checkpointAndEdit(page);
+  await page.getByLabel('History scope', { exact: true }).selectOption('root');
+  // Hold the engine's history.preview reply so the panel's comparison message reaches the preview after Play.
+  await page.evaluate(() => { const api = (window as any).flightdeckCanvas, real = api.apply.bind(api); api.apply = async (json: string) => { const reply = await real(json); if (json.includes('history.preview')) await new Promise(r => setTimeout(r, 600)); return reply; }; });
+  const seq = await seqOf(page);
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.locator('#play').click();
+  await expect(page.locator('#play')).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(1200);
+  await expect(panes(page)).toHaveCount(0);
+  await expect(preview(page).locator('[data-node-id="go"]')).toBeVisible();
+  await preview(page).locator('[data-node-id="go"]').click();
+  await expect(preview(page).locator('[data-node-id="back"]')).toBeVisible();
+  await page.locator('#play').click();
+  await expect(panes(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Apply comparison', exact: true })).toBeDisabled();
+  expect(await seqOf(page)).toBe(seq);
 });
