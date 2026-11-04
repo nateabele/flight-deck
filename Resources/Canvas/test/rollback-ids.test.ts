@@ -195,7 +195,7 @@ test('sealed-snapshot recovery and full replay agree on new-rule rollbacks', asy
 test('a scoped restore that frees span-deleted IDs replays identically from a sealed snapshot and from the full journal', async () => {
   const { engine, host, options, edit, add, checkpoint, restore } = await setup(4, true);
   await checkpoint('base'); await add('in-scope', 'sidebar'); await add('out-scope'); await edit([{ op: 'remove', nodeId: 'in-scope' }, { op: 'remove', nodeId: 'out-scope' }]);
-  while (engine.lastSeq % 4 !== 0) await edit([{ op: 'setProps', nodeId: 'main', set: { pad: engine.lastSeq }, unset: [] }]);
+  while (engine.lastSeq % 4 !== 0) await edit([{ op: 'setProps', nodeId: 'sidebar', set: { pad: engine.lastSeq }, unset: [] }]);
   await restore('base', 'sidebar'); await add('in-scope', 'sidebar');
   assert.ok(host.bundle.snapshot!.sealed && host.bundle.snapshot!.throughSeq < host.bundle.lastSeq);
   const clone = () => Object.assign(new MemoryCanvasHost(), { bundle: structuredClone(host.bundle), blobs: new Map(host.blobs) });
@@ -255,7 +255,7 @@ test('scoped release agrees between a sealed snapshot and full replay when the r
   await t.add('tmp', 'sidebar'); await t.edit([{ op: 'remove', nodeId: 'tmp' }]); await t.restore('base');
   await t.add('tmp'); await t.edit([{ op: 'remove', nodeId: 'tmp' }]);
   await t.add('mv', 'sidebar'); await t.edit([{ op: 'move', nodeId: 'mv', parentId: 'page', beforeId: null }, { op: 'remove', nodeId: 'mv' }]);
-  while (t.engine.lastSeq % 4 !== 0) await t.edit([{ op: 'setProps', nodeId: 'main', set: { pad: t.engine.lastSeq }, unset: [] }]);
+  while (t.engine.lastSeq % 4 !== 0) await t.edit([{ op: 'setProps', nodeId: 'sidebar', set: { pad: t.engine.lastSeq }, unset: [] }]);
   await t.restore('base', 'sidebar');
   const { engine, host, options } = t;
   assert.ok(host.bundle.snapshot!.sealed && host.bundle.snapshot!.throughSeq < host.bundle.lastSeq);
@@ -293,11 +293,56 @@ test('a retained checkpoint on another branch reserves its reference targets too
 test('a reference target survives sealed-snapshot recovery of the rollback', async () => {
   const { engine, host, options, add, edit, checkpoint, restore } = await setup(4, true);
   await checkpoint('base'); await add('home'); await add('lab', 'sidebar', { type: 'Label', props: { text: 'Home', forId: 'home' } }); await checkpoint('side', 'sidebar');
-  while (engine.lastSeq % 4 !== 0) await edit([{ op: 'setProps', nodeId: 'main', set: { pad: engine.lastSeq }, unset: [] }]);
+  while (engine.lastSeq % 4 !== 0) await edit([{ op: 'setProps', nodeId: 'sidebar', set: { pad: engine.lastSeq }, unset: [] }]);
   await restore('base'); await add('other');
   assert.ok(host.bundle.snapshot!.sealed && host.bundle.snapshot!.throughSeq < host.bundle.lastSeq);
   const reopened = await CanvasEngine.open(Object.assign(new MemoryCanvasHost(), { bundle: structuredClone(host.bundle), blobs: new Map(host.blobs) }), 'canvas-a', { ...options, lease: host.lease });
   await reopened.verified();
   assert.equal(reopened.recoveryStatus!.mode, 'snapshot'); assert.deepEqual(reopened.state, engine.state);
   assert.ok(reopened.state.tombstones.includes('home'));
+});
+
+// P2-3: an anchor names the incarnation of the node that existed at its subjectRevision; a reborn node of the same ID is a different incarnation.
+const annotate = (engine: CanvasEngine, threadId: string, nodeId: string, subjectRevision: string) =>
+  engine.submit({ kind: 'annotation.create', eventId: `c-${threadId}`, actorId: 'user', threadId, nodeId, subjectRevision, text: 'Stale draft', cropHash: null } as any);
+const orphans = (engine: CanvasEngine) => Object.fromEntries((engine as any).annotations.map((t: any) => [t.threadId, t.orphan]));
+test('a late annotation of a released ID stays orphaned whether it arrives before or after the ID is reborn', async () => {
+  const { engine, add, checkpoint, restore } = await setup();
+  await checkpoint('base'); await add('home'); const old = engine.state.revision;
+  await restore('base');
+  await annotate(engine, 'before', 'home', old);                         // anchor arrives while home is absent
+  assert.equal(orphans(engine).before, true);
+  await add('home');
+  await annotate(engine, 'after', 'home', old);                          // and one that arrives after the reinsertion
+  await annotate(engine, 'fresh', 'home', engine.state.revision);        // an anchor made against the reborn node
+  assert.deepEqual(orphans(engine), { before: true, after: true, fresh: false });
+});
+test('a node that was never reborn keeps its anchors: restore reanchors a deleted node and an unrelated release changes nothing', async () => {
+  const { engine, add, edit, checkpoint, restore } = await setup();
+  await add('keep'); const at = engine.state.revision; await checkpoint('base');
+  await annotate(engine, 'k', 'keep', at); await add('home'); await restore('base');
+  await edit([{ op: 'remove', nodeId: 'keep' }]); await restore('base');
+  assert.equal(orphans(engine).k, false);
+});
+test('frozen sent feedback cannot select a reborn node by a revision that predates it', async () => {
+  const { engine, add, checkpoint, restore } = await setup();
+  await checkpoint('base'); await add('home'); const old = engine.state.revision;
+  await restore('base');
+  engine.freezeFeedback(old, { nodeId: 'home', subjectRevision: old }, 'revise-selection');   // home is absent now: an orphaned selection still freezes
+  await add('home');
+  assert.throws(() => engine.freezeFeedback(old, { nodeId: 'home', subjectRevision: old }, 'revise-selection'), /unknown feedback subject/);
+  engine.freezeFeedback(engine.state.revision, { nodeId: 'home', subjectRevision: engine.state.revision }, 'revise-selection');
+});
+test('incarnation orphaning replays the same from a sealed snapshot and the full journal', async () => {
+  const { engine, host, options, add, edit, checkpoint, restore } = await setup(4, true);
+  await checkpoint('base'); await add('home'); const old = engine.state.revision; await restore('base');
+  while (engine.lastSeq % 4 !== 0) await edit([{ op: 'setProps', nodeId: 'sidebar', set: { pad: engine.lastSeq }, unset: [] }]);
+  await annotate(engine, 'late', 'home', old); await add('home'); await annotate(engine, 'fresh', 'home', engine.state.revision);
+  assert.ok(host.bundle.snapshot!.sealed && host.bundle.snapshot!.throughSeq < host.bundle.lastSeq);
+  const clone = () => Object.assign(new MemoryCanvasHost(), { bundle: structuredClone(host.bundle), blobs: new Map(host.blobs) });
+  const fullHost = clone(); fullHost.bundle.snapshot = null;
+  const fast = await CanvasEngine.open(clone(), 'canvas-a', { ...options, lease: host.lease }), full = await CanvasEngine.open(fullHost, 'canvas-a', { ...options, lease: fullHost.lease });
+  await fast.verified(); await full.verified();
+  assert.equal(fast.recoveryStatus!.mode, 'snapshot'); assert.equal(full.recoveryStatus!.mode, 'full');
+  for (const e of [engine, fast, full]) assert.deepEqual(orphans(e), { late: true, fresh: false });
 });

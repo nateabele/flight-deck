@@ -85,7 +85,7 @@ export class CanvasEngine {
   }
   /** Committed events whose producer-chosen IDs start with `prefix`, for a producer that binds a family of steps to one intent. */
   committedEventsWithPrefix(prefix: string) { return [...this.eventIndex.values()].filter(e => e.eventId.startsWith(prefix)).map(e => ({ eventId: e.eventId, seq: e.seq, revision: e.revision })); }
-  get annotations() { return annotationView(this.threads().values(), this.current.state); }
+  get annotations() { return annotationView(this.threads().values(), this.current.state, (nodeId, revision) => this.replayer.sameIncarnation(nodeId, revision)); }
   feedbackContext(messageId: string) { const event = this.current.events.find(e => e.kind === 'feedback.sent' && e.payload.messageId === messageId); return event?.kind === 'feedback.sent' ? structuredClone(event.originalIntent.context) : null; }
   get feedback() { return structuredClone(this.current.events.flatMap(e => e.kind === 'feedback.sent' ? [e.payload] : [])); }
   private subject(revision: string) { return this.replayer.stateAt(revision); }
@@ -94,7 +94,7 @@ export class CanvasEngine {
     // The latest retained checkpoint of the subject revision, so a message can name what was reviewed.
     const checkpointId = this.checkpoints.filter(c => c.revision === subjectRevision).at(-1)?.id;
     const frozen = freezeFeedback(this.canvasId, subjectRevision, selection, threads, action, checkpointId);
-    validateFrozenFeedback(frozen.context, this.canvasId, this.threads(), (revision, nodeId) => { const at = this.subject(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId)); });
+    validateFrozenFeedback(frozen.context, this.canvasId, this.threads(), (revision, nodeId) => { const at = this.subject(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId) && (!Object.hasOwn(this.current.state.nodes, nodeId) || this.replayer.sameIncarnation(nodeId, revision))); });
     return frozen;
   }
   get state(): DocumentState { return structuredClone(this.current.state); }

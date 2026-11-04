@@ -118,6 +118,7 @@ export class Replayer {
   private resources = new Map<string, Resource>(); private actions = new Map<string, Action>();
   private seenCheckpoints = new Map<string, HydratedCheckpoint>(); private scopedHeads = new Map<string, string>();
   private annotationVersions = new Map<string, Set<string>>();
+  private insertions: { length: number; last: Map<string, number> } | undefined;
   private registered = new Map<string, Resource | Action>();
   private captured = new Map<string, { revision: string; control: InteractionSnapshot['controls'][number] }>();
   private index = new Map<string, number>(); private keyframes = new Map<number, DocumentState>();
@@ -215,6 +216,21 @@ export class Replayer {
       return inside;
     };
     return { referenced, baseTombstones: this.stateAt(source.checkpoint.revision)?.tombstones ?? null, deletedWithin };
+  }
+  /**
+   * Whether `nodeId` as it is now is the node that existed at `subjectRevision`. A node's incarnation begins at the mutation that last inserted its ID (the
+   * initial document's nodes begin at 0); a restore that brings a node back does not begin one, so a deleted node a restore resurrects keeps its anchors. A rollback
+   * frees an ID, so a later insert of the same ID is a new incarnation, and an anchor whose subject revision is earlier than that insert belongs to the old one.
+   * Journals recorded before rollbacks freed IDs never insert an ID twice, so for them this is always true. Derived from the journal prefix, so replay agrees.
+   */
+  sameIncarnation(nodeId: string, subjectRevision: string): boolean {
+    if (this.insertions?.length !== this.events.length) {
+      const last = new Map<string, number>();
+      this.events.forEach((event, i) => { if (event.kind === 'mutation') for (const op of event.payload.operations) if (op.op === 'insert') last.set(op.node.id, i + 1); });
+      this.insertions = { length: this.events.length, last };
+    }
+    const at = this.index.get(subjectRevision);
+    return at === undefined || (this.insertions.last.get(nodeId) ?? 0) <= at;
   }
   stateAt(revision: string): DocumentState | undefined {
     const at = this.index.get(revision);
@@ -445,7 +461,7 @@ export class Replayer {
       }
       if (event.kind === 'feedback.sent') {
         const c = event.originalIntent;
-        validateFrozenFeedback(c.context, event.canvasId, this.annotations, (revision, nodeId) => { const at = this.stateAt(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId)); }, thread => this.annotationVersions.get(thread.threadId)?.has(hashJson(thread)) ?? false);
+        validateFrozenFeedback(c.context, event.canvasId, this.annotations, (revision, nodeId) => { const at = this.stateAt(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId) && (!Object.hasOwn(state.nodes, nodeId) || this.sameIncarnation(nodeId, revision))); }, thread => this.annotationVersions.get(thread.threadId)?.has(hashJson(thread)) ?? false);
         const named = c.context.checkpointId;
         if (named && this.seenCheckpoints.get(named)?.checkpoint.revision !== c.context.subjectRevision) fail('feedback-context', 'context names a checkpoint that is not of its subject revision');
         if (event.eventId !== c.eventId || event.actorId !== c.actorId || event.scopeId !== state.rootId || event.transactionId !== c.eventId || hashJson(c.descriptor) !== hashJson(event.payload) || hashBytes(contextBytes(c.context)) !== c.descriptor.contextHash || c.descriptor.action === 'revise-selection' && !c.context.selection || c.context.action !== undefined && c.context.action !== c.descriptor.action) fail('feedback-context', 'feedback intent/descriptor differs');
