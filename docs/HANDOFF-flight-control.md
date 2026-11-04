@@ -913,21 +913,28 @@ passing draft gets its manifest and is renamed to `r<n>`; `block.json` names it.
   hands `ProviderHost.live()` to ThreadRunner and `RoundExecutor`) and by the app (triage's offer).
 - `Resources/VisualProviders/fd.diagram.mermaid/` and `fd.diagram.svg/`, bundled.
 
-**Which agents can make visuals.** Only claude and grok (`HeadlessCommand.threadConfinesWrites`):
-their Write can be limited to one folder by path. Codex, gemini and OpenCode see every kind as
-"this agent can't make visuals". `scripts/test-adapters.sh`'s `write.scoped` row pins the argv.
+**Which agents can make visuals.** Only claude (`HeadlessCommand.threadConfinesWrites`), whose
+Write is limited to the draft by path. Grok is off until a live probe proves its confinement;
+codex, gemini and OpenCode see every kind as "this agent can't make visuals".
+`scripts/test-adapters.sh`'s `write.scoped` row pins the argv for claude, codex and grok.
+
+**Made means stored.** Every reader counts a block with a stored primary as made, pending fence
+or not; the head reads `block.json`, an older checkpoint its `visuals.json`. A revision is never
+replaced: numbers, drafts and every `block.json` write go through `visuals/<id>/.lock`.
 
 **Snapshots.** The app draws them (`IntakeService.pollVisualSnapshots`, each tick for the shaping
 intakes) into `visual-snapshots/<id>/r<n>/` and appends `ThreadCommand.snapshots`; ThreadRunner
 adds them to the revision. The detached runner never runs WebKit.
 
-**Rounds.** Offered visuals only when the plan has some or a usable kind exists, so a plan
-without either runs byte-identical prompts and schemas. Claude reviewers get snapshot paths
+**Rounds.** Offered visuals only when the plan has some or the round's integrator can use a kind;
+with the bundled providers every round on a claude integrator gains the visual paragraph, and a
+reviewer gets the visual schema only when the plan has a visual. A placeholder with no request
+comes out of the round's plan; release offers to drop or keep any that were never made. Claude reviewers get snapshot paths
 (`HeadlessCommand.readsImages`); others get sources, and the round record names them.
 
 **Triage.** With kinds available, triage may ask one `visual-offer` multi question; each option
 carries its manifest cost scaled by the model family (`VisualOffer.scale`, no money). The ticked
-kinds are approved for the intake; "Make it" approves a kind too (`visuals/approved.json`).
+kinds are approved for the intake; "Make it" approves a kind too (`visuals/.state/approved.json`).
 
 ---
 

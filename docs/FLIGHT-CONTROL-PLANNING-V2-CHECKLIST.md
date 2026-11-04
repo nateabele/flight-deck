@@ -168,3 +168,7 @@ Needs a real Mac with claude signed in, a shaping intake on a repo, and the phon
 
 - [ ] Unverified. `flightdeck provider check` on `Contents/Resources/VisualProviders/fd.diagram.mermaid` and `fd.diagram.svg` exits 0.
 - [ ] Unverified. `flightdeck provider check DIR --sample` makes one sample per kind with Haiku, prints "sample <kind>: ok, made …" for each and "samples: N made, 0 failed", and exits 0.
+- [ ] Unverified. In review, a plan with a placeholder never made shows the refusal naming it, with "Release without them" and "Keep them as notes"; each releases.
+- [ ] Unverified. Make it in review makes the visual (the block goes to "Generating…", then the diagram) without leaving review.
+- [ ] Unverified. A block on screen turns from "Generating…" to the diagram when its job ends, with no click.
+- [ ] Unverified. Make primary after the last round moves the ★ on the Mac and the phone, and release exports that revision.

@@ -763,8 +763,10 @@ The code and `docs/ARCHITECTURE.md` ("Visual providers") are the truth.
 - **W2A-7, the Mac's live view** loads the phone's content rules (`VisualContentRules`) and fails
   closed when they can't compile. An `svg`/`png` entry is shown as an `<img>` page; an `html`
   entry is not drawn on the Mac yet.
-- **W2A-8, rounds (§11).** Offered visuals only when the plan has some or a usable kind exists;
-  otherwise prompts and schemas are byte-identical. The integrator's schema gains
+- **W2A-8, rounds (§11).** Offered visuals only when the plan has some or the round's integrator
+  (by rotation) can use a kind; prompts and schemas are byte-identical only when neither holds. With
+  the bundled providers that means every round on a claude integrator gains the visual paragraph;
+  reviewers get the visual schema only when the plan has a visual. The integrator's schema gains
   `visualRequests` and `alternates` (`RoundSchemas.integrateSchema(clustered:visuals:)`), a
   reviewer's `ProposedChange.visual {visualID, target}`. `RoundVisualRules` refuses a request for a
   visual already made or with no `pending` placeholder, and an alternate for a visual not made; a
@@ -782,5 +784,23 @@ The code and `docs/ARCHITECTURE.md` ("Visual providers") are the truth.
   confined) and runs only for a provider that passed.
 - **W2A-11, the bundled providers** are in `Resources/VisualProviders/` (app and test bundles). The
   CLI finds them through `Bundle.main`, which is the app bundle from `Contents/MacOS`.
-- **Not done.** A made visual's fence keeps `pending` (a reader shows the visual, but encode cannot
-  cite it until the word is removed); see `docs/FOLLOWUPS.md`.
+- **W2A-12, fix round 1 (review A1, A2).**
+  - **Made means stored (A2-1).** A block counts as made when it has a block state whose primary
+    loads, whatever its fence says. This supersedes §18's "non-pending" wording for encode's
+    `knownVisuals`, the round catalogue and a thread's `visuals.md`. A thread's visual also loses
+    `pending` from its fence through its own auto-accepted diff; a round's keeps the word.
+  - **The head reads `block.json` (A2-2).** Display, release and rounds read the current block
+    state; a checkpoint's `visuals.json` is only for viewing an older checkpoint.
+  - **A revision is never replaced (A1-3, A1-4, A2-6).** Revision numbers and drafts are chosen
+    under `visuals/<id>/.lock`, as is every `block.json` and manifest read-modify-write. `finalize`
+    throws over an existing `r<n>`; a rerun that finds its revision published finishes the job.
+  - **Unmade placeholders (A2-4).** A round's placeholder with no request kept comes out of its plan.
+    Release refuses unmade placeholders by name and offers "Release without them" or "Keep them as
+    notes". Make it (and Make primary) are taken in review, and the runner runs there.
+  - **Grok makes no visuals (A1-1)** until a live probe proves its write confinement; its job would run
+    with `--cwd <draft>`. Claude is the only agent that makes visuals until stream C's sandbox lands.
+  - **Bookkeeping** is `visuals/.state/` (A1-7). Drafts may not hold Flight Deck's names (A1-6), are
+    scanned whole (A1-9), and are capped while the agent writes (A1-14). A repo provider can't take a
+    bundled kind id (A1-8). The triage estimate names its model and provider (A2-10).
+  - **The prefill** for "＋ Another view…" asks for `addAlternate`, not §8's `makeVisual`: the block's
+    visual already exists.

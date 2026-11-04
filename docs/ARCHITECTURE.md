@@ -3210,7 +3210,7 @@ and its errata (V-R1–V-R6).
 | File | Writer | What |
 |---|---|---|
 | `visuals/<id>/r<n>/…`, `visuals/<id>/block.json` | ThreadRunner | a revision, final once written (its manifest gains snapshot entries once, nothing else); the block's representations, primary, and alternates' reasons |
-| `visuals/<id>/jobs.json`, `visuals/<id>/draft-<n>/`, `visuals/approved.json`, `visuals/rounds.cursor` | ThreadRunner | visual jobs (wave 2) and their drafts; kinds approved for the intake; the last checkpoint whose requests became jobs |
+| `visuals/<id>/jobs.json`, `visuals/<id>/draft-<n>/`, `visuals/<id>/.lock`, `visuals/.state/approved.json`, `visuals/.state/rounds.cursor` | ThreadRunner | visual jobs (wave 2) and their drafts; kinds approved for the intake; the last checkpoint whose requests became jobs |
 | `visual-snapshots/<id>/r<n>/` | app | snapshots `VisualRenderHost` drew, handed to ThreadRunner by `ThreadCommand.snapshots` |
 | `checkpoints/<n>/visual-requests.json` | IntakeRunner | a round's visual requests and alternates, what it refused and which seats read sources only |
 | `checkpoints/<n>/visuals.json` | IntakeRunner | the block states the checkpoint saw (`CheckpointBlockStates`), so an old plan shows its visuals as they were |
@@ -3248,7 +3248,7 @@ maker) on an agent's draft. Validation and finalizing are IntakeKit's (`VisualDr
 
 **Making a visual (wave 2).** A thread's `makeVisual`/`addAlternate` or a round's request becomes
 a job (`visuals/<id>/jobs.json`). ThreadRunner runs it with the agent's Write confined to the
-draft (`HeadlessAccess.threadWrite`: claude and grok only), then the generator, then validation
+draft (`HeadlessAccess.threadWrite`: claude only, until stream C's sandbox), then the generator, then validation
 (entry exists, declared states exist, no external URL, 10 MB and 64 files), with two retries; a
 pass is renamed to `r<n>` and named in `block.json`. A round's request is made at once when its
 kind was approved (triage's `visual-offer`, or a "Make it"), else waits as a suggestion. The app
