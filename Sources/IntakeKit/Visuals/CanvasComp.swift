@@ -128,3 +128,11 @@ public struct VisualPins: Codable, Equatable, Sendable {
         return VisualPins(pins: pins)
     }
 }
+
+extension DiskVisualStore {
+    /// The newest canvas comp in the visual's block: what a comp job builds on (NEW-6). nil when the
+    /// block holds no comp, a Mermaid primary included.
+    public func newestComp(_ id: VisualID) -> Int? {
+        blockState(id)?.representations.map(\.r).filter { r in revision(id, r: r).map { CanvasCompFiles.isCanvas($0.manifest) } ?? false }.max()
+    }
+}

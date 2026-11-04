@@ -852,10 +852,11 @@ The code and `docs/ARCHITECTURE.md` ("Visual providers") are the truth.
     and the export, snapshots and `canvas.ref.json` are made from it. A retry goes back to the base
     and streams its new delta; every streamed record id carries the attempt's tag, so the engine never
     takes a retried record for one it has. `comp.ndjson` may hold only compact records.
-  - **The base is the job's (R3-2, R3-4).** `VisualJob.base` is set when the job is made: the
-    revision the agent is shown, the block's primary (nil for a new visual). A job made before takes
-    the primary when it runs and keeps it; one whose number another maker published takes it again.
-    The maker gets it as an argument, never from the draft and never as the number before its own.
+  - **The base is the job's (R3-2, R3-4, W2A-16).** `VisualJob.base` is set when the job is made: the
+    newest comp revision in the block the agent is shown, never a non-comp primary (nil when there is
+    none). A job made before takes it when it runs and keeps it; one whose number another maker
+    published takes it again. The maker gets it as an argument, never from the draft and never as the
+    number before its own.
   - **The stream names its base (R3-3).** The first record's `at` is the head the base was settled
     to, so a head moved meanwhile (a human typing in an open editor) refuses the stream; the attempt
     settles again (three times at most) and then fails. A head that moved after the stream's last
@@ -866,6 +867,14 @@ The code and `docs/ARCHITECTURE.md` ("Visual providers") are the truth.
     saying which were held; an edit does the same.
   - **A failed edit can be discarded** ("Discard edit", `ThreadCommand.discardEdit`): its tile goes,
     and its staging checkpoint stays in the canvas.
+- **W2A-16, fix round 6 (NEW-5, NEW-6).** Every agent comp attempt has a restorable base,
+  `VisualJob.baseCheckpoint`, recorded before attempt 1: `<visual>-r<base>`, or with no comp in the
+  block (a visual's first comp, a comp alternate of a Mermaid primary) the job's anchor
+  `<visual>-job-<job>-base`, retained at the canvas head the first time and reused by every later
+  attempt and by a rerun. Every attempt, and every settle round within one, goes back to it before it
+  streams, so attempt k never builds on attempt k-1 and a partly committed stream leaves nothing
+  behind. A create refused during keep (the head moved) goes back to the attempt and creates again,
+  three times at most, without running the agent.
 
 ## Errata: wave 2 comps (P2b, 2026-11-03)
 

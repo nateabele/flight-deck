@@ -34,7 +34,7 @@ final class CanvasCompFixTests: XCTestCase {
         let draft = root.appendingPathComponent("draft-\(r)", isDirectory: true)
         try FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
         try Data(ndjson.utf8).write(to: draft.appendingPathComponent(CanvasCompFiles.source))
-        let attempt = CanvasCompAttempt(visualID: "pairing", base: r > 1 ? r - 1 : nil,
+        let attempt = CanvasCompAttempt(visualID: "pairing", base: r > 1 ? "pairing-r\(r - 1)" : "pairing-job-fix-r\(r)-base", anchors: r == 1,
                                         staging: CanvasCompAttempt.stagingID(visualID: "pairing", job: "fix-r\(r)", attempt: 1), author: "round")
         _ = try await maker.makeAttempt(intake: intake, attempt: attempt, draft: draft)
         let result = try await maker.keep(intake: intake, attempt: attempt, revision: r, draft: draft)
@@ -272,7 +272,7 @@ final class CanvasCompFixTests: XCTestCase {
         func attempt(_ k: Int, title: String) async throws -> CanvasCompAttempt {
             try Data(#"{"id":"title","ops":[{"op":"set","id":"home-title","props":{"text":"\#(title)"}}]}"#.utf8 + [0x0A])
                 .write(to: draft.appendingPathComponent(CanvasCompFiles.source))
-            let a = CanvasCompAttempt(visualID: "pairing", base: 1, staging: CanvasCompAttempt.stagingID(visualID: "pairing", job: "cp2-0", attempt: k), author: "round")
+            let a = CanvasCompAttempt(visualID: "pairing", base: "pairing-r1", staging: CanvasCompAttempt.stagingID(visualID: "pairing", job: "cp2-0", attempt: k), author: "round")
             _ = try await maker.makeAttempt(intake: intake, attempt: a, draft: draft)
             return a
         }

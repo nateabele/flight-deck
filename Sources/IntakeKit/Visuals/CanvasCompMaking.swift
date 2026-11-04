@@ -27,17 +27,21 @@ extension CanvasCompMaking {
 /// An agent's attempt at a comp (R3-1, R3-2): what the runner, never the agent, says about it.
 public struct CanvasCompAttempt: Equatable, Sendable {
     public var visualID: String
-    /// The revision the delta goes onto: the job's `base`, the revision its agent was shown. nil for a
-    /// visual's first revision, which goes onto the canvas as it is.
-    public var base: Int?
+    /// The checkpoint every attempt goes back to before it streams (NEW-5, NEW-6): `<visual>-r<n>` of the
+    /// newest comp the agent was shown, or the job's anchor.
+    public var base: String
+    /// `base` is this job's anchor: retained at the canvas head the first time, found after that.
+    public var anchors: Bool
     /// `<visual>-job-<job>-a<k>`: where the attempt is retained until it validates.
     public var staging: String
     /// `thread` or `round`.
     public var author: String
-    public init(visualID: String, base: Int?, staging: String, author: String) {
-        self.visualID = visualID; self.base = base; self.staging = staging; self.author = author
+    public init(visualID: String, base: String, anchors: Bool = false, staging: String, author: String) {
+        self.visualID = visualID; self.base = base; self.anchors = anchors; self.staging = staging; self.author = author
     }
     public static func stagingID(visualID: String, job: String, attempt: Int) -> String { "\(visualID)-job-\(job)-a\(attempt)" }
+    /// Where a job with no comp to build on anchors the canvas head before attempt 1.
+    public static func anchorID(visualID: String, job: String) -> String { "\(visualID)-job-\(job)-base" }
 }
 
 public struct CanvasCompResult: Codable, Equatable, Sendable {

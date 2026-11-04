@@ -288,8 +288,8 @@ extension ThreadKeeper {
                                     alternate: ask.alternate, by: .round(label), checkpoint: cp,
                                     state: approved.contains(ask.kind) ? .queued : .suggested, cost: offer?.cost,
                                     maker: record.maker, createdAt: now())
-                // The revision the round was shown, which its comp changes (R3-2, R3-4).
-                job.base = DiskVisualStore(intakeDirectory: tapeStore.intakeDirectory).blockState(id)?.primary.r
+                // The comp the round was shown, which its comp changes (R3-2, R3-4, NEW-6).
+                job.base = DiskVisualStore(intakeDirectory: tapeStore.intakeDirectory).newestComp(id)
                 if offer == nil || offer?.unavailable != nil {
                     job.state = .failed
                     job.failure = offer?.unavailable ?? "there is no visual kind \(ask.kind)"
@@ -335,8 +335,8 @@ extension TurnContext {
             }
             // A turn rerun after a crash finds its job already there, maybe already made.
             if await keeper.jobs(job.visualID).contains(where: { $0.id == job.id }) { continue }
-            // The revision the agent is shown, which its comp changes (R3-2, R3-4).
-            job.base = DiskVisualStore(intakeDirectory: keeper.tapeStore.intakeDirectory).blockState(job.visualID)?.primary.r
+            // The comp the agent is shown, which its comp changes (R3-2, R3-4, NEW-6).
+            job.base = DiskVisualStore(intakeDirectory: keeper.tapeStore.intakeDirectory).newestComp(job.visualID)
             await keeper.saveJob(job)
         }
     }
@@ -461,6 +461,7 @@ extension TurnContext {
                 // Another maker's revision: this job takes a new number, and its base again (below).
                 job.revision = nil
                 job.base = nil
+                job.baseCheckpoint = nil
                 job.movedFrom = nil
             } else if FileManager.default.fileExists(atPath: found.path) {
                 try? FileManager.default.removeItem(at: found)
@@ -492,9 +493,15 @@ extension TurnContext {
         }
         guard HeadlessCommand.threadConfinesWrites(choice.agent) else { return await fail(VisualKindCatalogue.agentCannotMakeVisuals) }
 
-        // The revision the agent is shown, which a comp's delta goes onto (R3-2, R3-4): set when the job
-        // was made; a job made before that takes the block's primary now, and keeps it.
-        if job.base == nil { job.base = DiskVisualStore(intakeDirectory: directory).blockState(job.visualID)?.primary.r }
+        // The comp the agent is shown, which a comp's delta goes onto (R3-2, R3-4, NEW-6): set when the job
+        // was made; a job made before that takes the newest comp in the block now, and keeps it. A comp job
+        // records the checkpoint its attempts go back to before attempt 1: that comp's, or with none, its
+        // own anchor at the canvas head (NEW-5), which a rerun reuses.
+        if job.baseCheckpoint == nil, job.base == nil { job.base = DiskVisualStore(intakeDirectory: directory).newestComp(job.visualID) }
+        if offer.output == "canvas", job.baseCheckpoint == nil {
+            job.baseCheckpoint = job.base.map { CanvasCompFiles.checkpointID(visualID: job.visualID.rawValue, revision: $0) }
+                ?? CanvasCompAttempt.anchorID(visualID: job.visualID.rawValue, job: job.id)
+        }
 
         // The revision and its draft are chosen under the visual's lock (A1-4): one past every
         // revision, draft and revision another job holds, so two jobs on one visual never share
@@ -541,7 +548,9 @@ extension TurnContext {
             }
             // Only the canvas writes a comp's reference, export and snapshots (NEW-3).
             VisualDraft.clearCanvasOutput(draft)
-            let attempt = CanvasCompAttempt(visualID: job.visualID.rawValue, base: job.base,
+            let anchor = CanvasCompAttempt.anchorID(visualID: job.visualID.rawValue, job: job.id)
+            let attempt = CanvasCompAttempt(visualID: job.visualID.rawValue, base: job.baseCheckpoint ?? anchor,
+                                            anchors: (job.baseCheckpoint ?? anchor) == anchor,
                                             staging: CanvasCompAttempt.stagingID(visualID: job.visualID.rawValue, job: job.id, attempt: max(job.attempts, 1)),
                                             author: author)
             // A comp's canvas has one head: its job takes its turn on it (R2-2).

@@ -692,8 +692,8 @@ final class ThreadRunnerVisualTests: XCTestCase {
 
     // MARK: - Fix round 5
 
-    /// R3-2, R3-4: a job records its base when it is made: the revision the agent is shown, the
-    /// block's primary for a new alternate.
+    /// R3-2, R3-4, NEW-6: a job records its base when it is made: the newest comp the agent is shown,
+    /// none when the block holds no comp.
     func testAJobRecordsTheRevisionItWasShownWhenItIsMade() async throws {
         let agent = VisualAgent()
         let thread = try ask("DRAW the handshake")
@@ -703,7 +703,7 @@ final class ThreadRunnerVisualTests: XCTestCase {
         try commands.append(.message(thread, text: "ALTERNATE \(id.rawValue)", messageID: "m2", source: nil, elementID: nil, subjectRevision: nil))
         await runner(agent).run()
         let alternate = try XCTUnwrap(jobs.jobs(id).first { $0.alternate })
-        XCTAssertEqual(alternate.base, 1)
+        XCTAssertNil(alternate.base, "a Mermaid primary is no comp's base (NEW-6)")
     }
 
     /// Round 5 nit: a rerun that drops its revision (another maker published that number) takes its
@@ -730,7 +730,7 @@ final class ThreadRunnerVisualTests: XCTestCase {
         await runner(agent).run()
         let ran = try XCTUnwrap(jobs.jobs(id).first { $0.id == "cp9-0" })
         XCTAssertEqual(ran.state, .done, ran.failure ?? "")
-        XCTAssertEqual(ran.base, 2)
+        XCTAssertNil(ran.base, "taken again from the block, which holds no comp (NEW-6)")
     }
 
     /// NEW-4: turns are refused in review and every state after it, and run in every earlier one.

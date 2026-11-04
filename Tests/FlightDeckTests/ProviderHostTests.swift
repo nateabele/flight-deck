@@ -129,7 +129,7 @@ final class ProviderHostTests: XCTestCase {
         let host = host(canvas: Maker())
         let offer = try XCTUnwrap(host.kinds(repo: repo).first { $0.kind == "comp.screen" })
         XCTAssertNil(offer.unavailable)
-        let attempt = CanvasCompAttempt(visualID: "v", base: nil, staging: "v-job-j-a1", author: "round")
+        let attempt = CanvasCompAttempt(visualID: "v", base: "v-job-j-base", anchors: true, staging: "v-job-j-a1", author: "round")
         let outcome = await host.generate(offer, draft: tmp, intake: UUID(), visualID: VisualID(rawValue: "v")!, revision: 1, attempt: attempt)
         XCTAssertEqual(outcome, .comp(CanvasCompResult(states: ["root"], sizes: ["desktop"], entry: "export/root@desktop.html")))
         let kept = await host.keepComp(intake: UUID(), attempt: attempt, revision: 1, draft: tmp)
@@ -149,7 +149,7 @@ final class ProviderHostTests: XCTestCase {
                 throw CanvasCompError.taken("v-r\(revision)")
             }
         }
-        let attempt = CanvasCompAttempt(visualID: "v", base: nil, staging: "v-job-j-a1", author: "round")
+        let attempt = CanvasCompAttempt(visualID: "v", base: "v-job-j-base", anchors: true, staging: "v-job-j-a1", author: "round")
         let outcome = await host(canvas: Maker()).keepComp(intake: UUID(), attempt: attempt, revision: 2, draft: tmp)
         XCTAssertEqual(outcome, .taken)
     }

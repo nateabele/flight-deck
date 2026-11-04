@@ -114,21 +114,24 @@ public struct CanvasCompMaker: CanvasCompMaking {
             guard existing["label"] as? String == attempt.staging else { throw CanvasCompError.failed("\(attempt.staging) is another writer's checkpoint") }
         } else {
             let records = try Self.records(draft.appendingPathComponent(CanvasCompFiles.source))
+            // The base: the comp revision the agent was shown, or the job's anchor, retained at the head the
+            // first time and found by every later attempt (NEW-5). Attempt k never builds on attempt k-1.
+            if let found = Self.entry(attempt.base, in: list) {
+                guard !attempt.anchors || found["label"] as? String == attempt.base else {
+                    throw CanvasCompError.failed("\(attempt.base) is another writer's checkpoint")
+                }
+            } else {
+                guard attempt.anchors else { throw CanvasCompError.failed("\(attempt.base), the revision this comp changes, is not in the canvas") }
+                guard let head = list["revision"] as? String, let branch = list["branchId"] as? String else {
+                    throw CanvasCompError.failed("the canvas did not report its head revision")
+                }
+                try await create(canvas, checkpoint: attempt.base, actor: "producer", label: attempt.base, at: (head, branch))
+                list = try await listing(canvas)
+            }
             var retained = false
             for round in 0..<Self.settleAttempts where !retained {
-                let base: (revision: String, branch: String)
-                if let r = attempt.base {
-                    let id = CanvasCompFiles.checkpointID(visualID: attempt.visualID, revision: r)
-                    guard let entry = Self.entry(id, in: list) else {
-                        throw CanvasCompError.failed("\(id), the revision this comp changes, is not in the canvas")
-                    }
-                    base = try await settle(canvas, on: id, saved: entry, list: &list)
-                } else {
-                    guard let head = list["revision"] as? String, let branch = list["branchId"] as? String else {
-                        throw CanvasCompError.failed("the canvas did not report its head revision")
-                    }
-                    base = (head, branch)
-                }
+                guard let entry = Self.entry(attempt.base, in: list) else { throw CanvasCompError.failed("\(attempt.base) is not in the canvas") }
+                let base = try await settle(canvas, on: attempt.base, saved: entry, list: &list)
                 let tagged = try Self.tag(records, as: "\(attempt.staging)-s\(round)", at: base.revision)
                 defer { try? FileManager.default.removeItem(at: tagged) }
                 let streamed = try await call(["stream", canvas], stdin: tagged)
@@ -159,13 +162,23 @@ public struct CanvasCompMaker: CanvasCompMaking {
         let label = Self.humanLabel(checkpoint, staged: attempt.staging)
         let (canvas, document) = try await open(intake: intake, visualID: attempt.visualID)
         var list = try await listing(canvas)
-        if let existing = Self.entry(checkpoint, in: list) {
-            guard existing["label"] as? String == label else { throw CanvasCompError.taken(checkpoint) }
-        } else {
+        // A create refused because the head moved meanwhile (a human typing in an open editor) goes back
+        // to the attempt and creates again, a bounded number of times; the agent is not run again.
+        for round in 0..<Self.settleAttempts {
+            if let existing = Self.entry(checkpoint, in: list) {
+                guard existing["label"] as? String == label else { throw CanvasCompError.taken(checkpoint) }
+                break
+            }
             guard let saved = Self.entry(attempt.staging, in: list) else { throw CanvasCompError.failed("\(attempt.staging) is not in the canvas") }
             let base = try await settle(canvas, on: attempt.staging, saved: saved, list: &list)
-            try await create(canvas, checkpoint: checkpoint, actor: "producer", label: label, at: base)
-            list = try await listing(canvas)
+            do {
+                try await create(canvas, checkpoint: checkpoint, actor: "producer", label: label, at: base)
+                list = try await listing(canvas)
+                break
+            } catch {
+                list = try await listing(canvas)
+                if round == Self.settleAttempts - 1, Self.entry(checkpoint, in: list) == nil { throw error }
+            }
         }
         VisualDraft.clearCanvasOutput(draft)
         return try await finish(canvas, document: document, checkpoint: checkpoint, list: list, author: attempt.author,

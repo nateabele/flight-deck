@@ -86,7 +86,7 @@ final class CanvasCompSpikeTests: XCTestCase {
         let draft = tapes.visualsDirectory(id).appendingPathComponent("draft-\(r)", isDirectory: true)
         try FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
         if let ndjson { try Data(ndjson.utf8).write(to: draft.appendingPathComponent(CanvasCompFiles.source)) }
-        let attempt = CanvasCompAttempt(visualID: visual, base: r > 1 ? r - 1 : nil,
+        let attempt = CanvasCompAttempt(visualID: visual, base: r > 1 ? "\(visual)-r\(r - 1)" : "\(visual)-job-spike-r\(r)-base", anchors: r == 1,
                                         staging: CanvasCompAttempt.stagingID(visualID: visual, job: "spike-r\(r)", attempt: 1), author: "thread")
         _ = try await maker.makeAttempt(intake: intake, attempt: attempt, draft: draft)
         let result = try await maker.keep(intake: intake, attempt: attempt, revision: r, draft: draft)
@@ -174,7 +174,7 @@ final class CanvasCompSpikeTests: XCTestCase {
         let off = CanvasControl(root: root.appendingPathComponent("Off"), resources: Self.repo.appendingPathComponent("Resources/Canvas/production"), enabled: { false }, ownerProject: { _ in nil })
         off.intakeProject = { [intake, project] in $0 == intake ? project : nil }
         let draft = root.appendingPathComponent("draft"); try FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
-        let attempt = CanvasCompAttempt(visualID: "x", base: nil, staging: "x-job-j-a1", author: "round")
+        let attempt = CanvasCompAttempt(visualID: "x", base: "x-job-j-base", anchors: true, staging: "x-job-j-a1", author: "round")
         do { _ = try await CanvasCompMaker(cli: InProcessCanvasCLI(off, caller: .intakeRunner(intake))).makeAttempt(intake: intake, attempt: attempt, draft: draft); XCTFail() }
         catch { XCTAssertEqual(error as? CanvasCompError, .canvasDisabled) }
         // The real binary with no app behind its socket: `flightdeck` exits 69 and the job says so.

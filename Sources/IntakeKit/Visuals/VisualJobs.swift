@@ -63,6 +63,10 @@ public struct VisualJob: Codable, Equatable, Sendable {
     /// The draft number a move to `revision` started from (a canvas checkpoint someone else holds):
     /// written before the draft moves, so a runner that stops between the two adopts the draft.
     public var movedFrom: Int? = nil
+    /// The canvas checkpoint every attempt of a comp goes back to before it streams (NEW-5, NEW-6):
+    /// `<visual>-r<base>`, or with no comp to build on, the job's anchor `<visual>-job-<job>-base`,
+    /// retained at the canvas head before attempt 1. Recorded before attempt 1 runs; a rerun reuses it.
+    public var baseCheckpoint: String? = nil
 
     public init(id: String, visualID: VisualID, kind: String, brief: String, reason: String? = nil, caption: String? = nil,
                 alternate: Bool = false, by: VisualMaker, thread: ThreadID? = nil, checkpoint: Int, state: State = .queued,

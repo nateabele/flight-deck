@@ -89,7 +89,7 @@ public enum ProviderSample {
             case .answered(_, let s): session = s
             }
             var comp: CanvasCompResult?
-            let sample = CanvasCompAttempt(visualID: id.rawValue, base: nil,
+            let sample = CanvasCompAttempt(visualID: id.rawValue, base: CanvasCompAttempt.anchorID(visualID: id.rawValue, job: "sample"), anchors: true,
                                            staging: CanvasCompAttempt.stagingID(visualID: id.rawValue, job: "sample", attempt: attempt), author: "round")
             switch await host.generate(offer, draft: draft, intake: UUID(), visualID: id, revision: 1, attempt: sample) {
             case .nothingToRun, .generated: break

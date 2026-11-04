@@ -19,6 +19,8 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
     /// `moveAfterSkip` occurrences of it pass first.
     var moveAfter: String?
     var moveAfterSkip = 0
+    /// The next stream commits this many records, then halts (a head that moved mid-stream).
+    var haltAfterRecords: Int?
     /// Every call waits this long first, so two makers on one canvas interleave.
     var delay: Duration?
     /// Makers between their `create` and their `snapshot` now, and the most there ever were.
@@ -82,10 +84,13 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
                 return CanvasCLIResult(exitCode: 1, stdout: Data(), stderr: "flightdeck: stream halted (0 committed); resend unacknowledged records")
             }
             // What the head holds afterwards: each record's ops, whatever its id.
-            for record in records {
+            let halt = haltAfterRecords
+            haltAfterRecords = nil
+            for record in records.prefix(halt ?? records.count) {
                 content += String(decoding: try JSONSerialization.data(withJSONObject: record["ops"] ?? [], options: [.sortedKeys]), as: UTF8.self)
             }
             nextRev += 1; head.rev = nextRev
+            if halt != nil { return CanvasCLIResult(exitCode: 1, stdout: Data(), stderr: "flightdeck: stream halted (1 committed)") }
             return CanvasCLIResult(exitCode: 0, stdout: Data(), stderr: "")
         case "apply":
             let command = try JSONSerialization.jsonObject(with: Data(arguments[2].utf8)) as! [String: Any]
@@ -94,8 +99,10 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
                 return ok(["revision": "rev\(head.rev)", "branchId": head.branch,
                            "checkpoints": checkpoints.map { ["id": $0.key, "branchId": $0.value.branch, "revision": "rev\($0.value.rev)", "label": $0.value.label] }])
             case "checkpoint.create":
-                XCTAssertEqual(command["expectedRevision"] as? String, "rev\(head.rev)")
-                XCTAssertEqual(command["expectedBranchId"] as? String, head.branch)
+                // The engine refuses a create made for a head that has moved.
+                guard command["expectedRevision"] as? String == "rev\(head.rev)", command["expectedBranchId"] as? String == head.branch else {
+                    return CanvasCLIResult(exitCode: 1, stdout: Data(), stderr: "flightdeck: stale: the head moved")
+                }
                 checkpoints[command["checkpointId"] as! String] = Checkpoint(rev: head.rev, branch: head.branch, label: command["label"] as? String ?? "", content: content)
                 return ok(["revision": "rev\(head.rev)"])
             case "scope.inspect": return ok(["scopeHash": String(repeating: "a", count: 64), "revision": "rev\(head.rev)"])
@@ -146,7 +153,8 @@ final class CanvasCompMakerTests: XCTestCase {
     override func tearDown() { try? FileManager.default.removeItem(at: draft) }
     private func maker(_ cli: FakeCanvasCLI) -> CanvasCompMaker { CanvasCompMaker(cli: cli, readyAttempts: 3, readyInterval: .milliseconds(1)) }
     private func attempt(_ visual: String = "pairing", base: Int?, k: Int = 1) -> CanvasCompAttempt {
-        CanvasCompAttempt(visualID: visual, base: base, staging: CanvasCompAttempt.stagingID(visualID: visual, job: "j", attempt: k), author: "thread")
+        CanvasCompAttempt(visualID: visual, base: base.map { CanvasCompFiles.checkpointID(visualID: visual, revision: $0) } ?? CanvasCompAttempt.anchorID(visualID: visual, job: "j"),
+                          anchors: base == nil, staging: CanvasCompAttempt.stagingID(visualID: visual, job: "j", attempt: k), author: "thread")
     }
 
     /// R3-1: an attempt is streamed and retained under its staging checkpoint and exported for
@@ -156,13 +164,15 @@ final class CanvasCompMakerTests: XCTestCase {
         let cli = FakeCanvasCLI()
         let tried = attempt("settings-flow", base: nil)
         _ = try await maker(cli).makeAttempt(intake: intake, attempt: tried, draft: draft)
-        XCTAssertEqual(cli.verbs, ["create", "apply:checkpoint.list", "stream", "apply:checkpoint.list", "apply:checkpoint.create",
+        XCTAssertEqual(cli.verbs, ["create", "apply:checkpoint.list", "apply:checkpoint.create", "apply:checkpoint.list",
+                                   "stream", "apply:checkpoint.list", "apply:checkpoint.create",
                                    "apply:checkpoint.list", "export-checkpoint", "snapshot"])
         XCTAssertEqual(cli.log[0], ["create", "--intake", intake.uuidString, "--visual", "settings-flow"])
+        XCTAssertNotNil(cli.checkpoint("settings-flow-job-j-base"), "a first revision anchors the head before it streams (NEW-5)")
         XCTAssertTrue(cli.streamed.first?.contains("r1-a") == true, "the agent's records were streamed, under the attempt's tag")
         XCTAssertNotNil(cli.checkpoint("settings-flow-job-j-a1"))
         XCTAssertNil(cli.checkpoint("settings-flow-r1"), "no revision before it validates")
-        XCTAssertEqual(cli.log[6], ["export-checkpoint", "c1", "settings-flow-job-j-a1", "--out", draft.appendingPathComponent("export").path])
+        XCTAssertEqual(cli.log[8], ["export-checkpoint", "c1", "settings-flow-job-j-a1", "--out", draft.appendingPathComponent("export").path])
         XCTAssertFalse(FileManager.default.fileExists(atPath: draft.appendingPathComponent("canvas.ref.json").path))
         let result = try await maker(cli).keep(intake: intake, attempt: tried, revision: 1, draft: draft)
         XCTAssertEqual(cli.checkpoint("settings-flow-r1")?.label, CanvasCompMaker.humanLabel("settings-flow-r1", staged: "settings-flow-job-j-a1"))
@@ -315,6 +325,17 @@ final class CanvasCompMakerTests: XCTestCase {
         XCTAssertEqual(agent.restoredTo, ["pairing-r1", "pairing-r1"])
         let held = try XCTUnwrap(agent.checkpoint("pairing-job-j-a1")?.content)
         XCTAssertTrue(held.hasPrefix("R1[") && !held.contains("+typed"), held)
+    }
+
+    /// Round 6 nit: the head moved between keep's look and its create (a human typing): the create is
+    /// refused, and keep goes back to the attempt and creates again, without the agent.
+    func testAKeepWhoseCreateIsRefusedGoesBackToTheAttemptAndKeepsIt() async throws {
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-job-j-a1", label: "pairing-job-j-a1", content: "ATTEMPT")
+        cli.moveAfter = "checkpoint.list"
+        _ = try await maker(cli).keep(intake: intake, attempt: attempt(base: nil), revision: 2, draft: draft)
+        XCTAssertEqual(cli.restoredTo, ["pairing-job-j-a1"])
+        XCTAssertEqual(cli.checkpoint("pairing-r2")?.content, "ATTEMPT")
     }
 
     /// D-M6: an app that never answers fails the job instead of holding the runner.
@@ -666,8 +687,9 @@ final class CanvasCompThreadTests: XCTestCase {
     // MARK: Fix round 4
 
     /// A comp job for `pairing`, queued as a round's alternate.
-    private func queueCompJob() throws {
-        try IntakeJSON.encoder.encode([VisualJob(id: "cp1-0", visualID: vid, kind: "comp.screen", brief: "b", reason: "Denser", alternate: true,
+    private func queueCompJob(alternate: Bool = true) throws {
+        try FileManager.default.createDirectory(at: tapes.visualsDirectory(vid), withIntermediateDirectories: true)
+        try IntakeJSON.encoder.encode([VisualJob(id: "cp1-0", visualID: vid, kind: "comp.screen", brief: "b", reason: "Denser", alternate: alternate,
                                                  by: .round("refine-1"), checkpoint: 1, state: .queued,
                                                  maker: ModelChoice(agent: .claude, model: "m", effort: "low"), createdAt: Date())])
             .write(to: VisualJobStore(intakeDirectory: directory).jobsURL(vid))
@@ -763,23 +785,31 @@ final class CanvasCompThreadTests: XCTestCase {
         XCTAssertTrue(made.contains("R1"), "attempt 2 went onto the base, not onto attempt 1: \(made)")
     }
 
-    /// R3-2, R3-4: a job's delta goes onto the revision the agent was shown (the block's primary),
-    /// never the number before its own; a job written before `base` takes the primary when it runs,
-    /// and records it.
-    func testAJobsDeltaGoesOntoThePrimaryNotTheNumberBeforeItsOwn() async throws {
+    /// R3-2, R3-4, NEW-6: a job's delta goes onto the newest comp the agent was shown, never the number
+    /// before its own; a job written before `base` takes it when it runs, and records it.
+    func testAJobsDeltaGoesOntoTheNewestCompNotTheNumberBeforeItsOwn() async throws {
         try writeR1()
         try writeAlternateR2()
         let cli = FakeCanvasCLI()
         cli.retain("pairing-r1", content: "R1")
         cli.retain("pairing-r2", content: "R2")
-        try queueCompJob()
+        cli.retain("pairing-r3", content: "R3")
+        // A failed job holds r3, so this job takes r4: r-1 would be the failed number.
+        let jobs = VisualJobStore(intakeDirectory: directory)
+        try IntakeJSON.encoder.encode([
+            VisualJob(id: "cp0-9", visualID: vid, kind: "comp.screen", brief: "b", alternate: true, by: .round("refine-1"), checkpoint: 1,
+                      state: .failed, failure: "x", revision: 3, createdAt: Date()),
+            VisualJob(id: "cp1-0", visualID: vid, kind: "comp.screen", brief: "b", reason: "Denser", alternate: true, by: .round("refine-1"),
+                      checkpoint: 1, state: .queued, maker: ModelChoice(agent: .claude, model: "m", effort: "low"), createdAt: Date())])
+            .write(to: jobs.jobsURL(vid))
         await runJobs(cli)
-        let job = try XCTUnwrap(firstJob)
+        let job = try XCTUnwrap(jobs.jobs(vid).first { $0.id == "cp1-0" })
         XCTAssertEqual(job.state, .done, job.failure ?? "")
-        XCTAssertEqual(job.revision, 3)
-        XCTAssertEqual(job.base, 1, "recorded")
-        let made = try XCTUnwrap(page(3))
-        XCTAssertTrue(made.contains("R1") && made.contains("AGENT") && !made.contains("R2"), made)
+        XCTAssertEqual(job.revision, 4)
+        XCTAssertEqual(job.base, 2, "the newest comp in the filmstrip, recorded")
+        XCTAssertEqual(job.baseCheckpoint, "pairing-r2")
+        let made = try XCTUnwrap(page(4))
+        XCTAssertTrue(made.contains("R2") && made.contains("AGENT") && !made.contains("R3"), made)
     }
 
     /// R3-3: the head moved (a human typing in an open editor) between the restore and the stream:
@@ -862,6 +892,65 @@ final class CanvasCompThreadTests: XCTestCase {
         XCTAssertNotNil(cli.checkpoint("pairing-edit-r1-abc"))
         let round = try JSONDecoder().decode(ThreadCommand.self, from: JSONEncoder().encode(ThreadCommand.discardEdit(visualID: "pairing", staged: "s")))
         XCTAssertEqual(round, .discardEdit(visualID: "pairing", staged: "s"))
+    }
+
+    // MARK: Fix round 6
+
+    /// NEW-5: a visual's first comp has no revision to build on, so the job anchors the canvas head
+    /// before attempt 1 and every attempt goes back to it. Attempt 1 is refused; r1 holds attempt 2 only.
+    func testANewVisualsRetryGoesBackToTheAnchorAndR1HoldsOnlyItsLastAttempt() async throws {
+        let cli = FakeCanvasCLI()
+        try queueCompJob(alternate: false)
+        await runJobs(cli, agent: ScriptedCompAgent(["see https://evil.example/x", "FIXED"]))
+        let job = try XCTUnwrap(firstJob)
+        XCTAssertEqual(job.state, .done, job.failure ?? "")
+        XCTAssertEqual(job.revision, 1)
+        XCTAssertEqual(job.baseCheckpoint, "pairing-job-cp1-0-base", "the anchor is recorded on the job")
+        let made = try XCTUnwrap(page(1))
+        XCTAssertTrue(made.contains("FIXED") && !made.contains("evil"), made)
+    }
+
+    /// NEW-6: a comp alternate of a Mermaid primary has no comp to build on: it anchors, and is made.
+    func testACompAlternateOfAMermaidPrimaryIsMade() async throws {
+        let folder = tapes.revisionDirectory(vid, r: 1)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("sequenceDiagram\n  A->>B: hi\n".utf8).write(to: folder.appendingPathComponent("diagram.mmd"))
+        try CanvasCompRevision.write(VisualManifest(provider: "fd.diagram.mermaid", providerVersion: "1", kind: "diagram.sequence", title: "Pairing",
+                                                    entry: "diagram.mmd", madeOnCheckpoint: 1, madeBy: .round("refine-1"), primary: true,
+                                                    files: try CanvasCompRevision.files(in: folder)), to: folder.appendingPathComponent("manifest.json"))
+        let r1 = RevisionRef(visualID: vid, r: 1)
+        try CanvasCompRevision.write(BlockState(representations: [r1], primary: r1), to: tapes.visualsDirectory(vid).appendingPathComponent("block.json"))
+        let cli = FakeCanvasCLI()
+        try queueCompJob()
+        await runJobs(cli)
+        let job = try XCTUnwrap(firstJob)
+        XCTAssertEqual(job.state, .done, job.failure ?? "")
+        XCTAssertNil(job.base, "a Mermaid revision is no comp's base")
+        XCTAssertTrue(try XCTUnwrap(page(2)).contains("AGENT"))
+    }
+
+    /// NEW-5: a stream that committed part of its records, then halted, leaves none of them behind:
+    /// the attempt goes back to its base and streams the whole delta once.
+    func testAPartlyCommittedStreamLeavesNoRecordsBehind() async throws {
+        final class TwoRecords: ThreadTurnExecuting {
+            func run(_ r: ThreadTurnRequest) async throws -> ThreadTurnOutcome {
+                if let draft = r.writable {
+                    try Data((#"{"id":"a","ops":[{"op":"text","id":"home","text":"ONE"}]}"# + "\n" + #"{"id":"b","ops":[{"op":"text","id":"home","text":"TWO"}]}"# + "\n").utf8)
+                        .write(to: draft.appendingPathComponent(CanvasCompFiles.source))
+                    try Data(#"{"title":"New"}"#.utf8).write(to: draft.appendingPathComponent("visual.json"))
+                }
+                return .answered(ThreadAnswer(reply: "ok"), sessionID: "s")
+            }
+        }
+        let cli = FakeCanvasCLI()
+        cli.haltAfterRecords = 1
+        try queueCompJob(alternate: false)
+        await runJobs(cli, agent: TwoRecords())
+        let job = try XCTUnwrap(firstJob)
+        XCTAssertEqual(job.state, .done, job.failure ?? "")
+        let made = try XCTUnwrap(page(1))
+        XCTAssertEqual(made.components(separatedBy: "ONE").count - 1, 1, made)
+        XCTAssertEqual(made.components(separatedBy: "TWO").count - 1, 1, made)
     }
 
     /// R2-4: a runner that moved the edit into its revision and died before the block write: the
