@@ -81,6 +81,26 @@ public struct CanvasCompMaker: CanvasCompMaking {
             guard existing["label"] as? String == (human ? checkpoint : Self.producerLabel(checkpoint)) else {
                 throw CanvasCompError.failed("\(checkpoint) is already taken by another edit")
             }
+        } else if human, let from = Self.stagedFrom(draft) {
+            // A human's edit saved under a staging checkpoint (NEW-1): ThreadRunner gave it revision
+            // `revision`, so the canvas goes back to the saved edit and retains it under that number,
+            // labelled as the human's. The canvas checkpoint and the revision then agree.
+            guard let saved = Self.entry(from, in: list), saved["label"] as? String == from else {
+                throw CanvasCompError.failed("\(from) is not a saved edit")
+            }
+            if saved["revision"] as? String != list["revision"] as? String || saved["branchId"] as? String != list["branchId"] as? String {
+                try await restore(canvas, to: from, head: list["revision"] as? String ?? "")
+                list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
+            }
+            guard let head = list["revision"] as? String, let branch = list["branchId"] as? String else {
+                throw CanvasCompError.failed("the canvas did not report its head revision")
+            }
+            let event = "\(checkpoint)-\(Self.shortHash(branch + "|" + head))"
+            let create: [String: Any] = ["kind": "checkpoint.create", "eventId": event, "actorId": "you", "checkpointId": checkpoint,
+                                         "scopeId": "root", "expectedRevision": head, "expectedBranchId": branch, "label": checkpoint,
+                                         "parentCheckpointId": NSNull(), "capture": NSNull()]
+            _ = try await json(["apply", canvas, String(decoding: try JSONSerialization.data(withJSONObject: create, options: [.sortedKeys]), as: UTF8.self)])
+            list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
         } else {
             guard !human else { throw CanvasCompError.failed("\(checkpoint) is not a saved edit") }
             // The agent's NDJSON is a delta against the previous revision. The head may have moved off it (an older
@@ -219,6 +239,14 @@ public struct CanvasCompMaker: CanvasCompMaking {
     /// `VisualManifest` reads the first state and size as the defaults.
     static func defaultFirst(_ ids: [String], _ first: String) -> [String] {
         ids.contains(first) ? [first] + ids.filter { $0 != first } : ids
+    }
+
+    /// `visual.json`'s `from`: the staging checkpoint a human's edit was saved under, when its
+    /// revision number was given later (NEW-1).
+    static func stagedFrom(_ draft: URL) -> String? {
+        guard let data = try? Data(contentsOf: draft.appendingPathComponent("visual.json")),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return object["from"] as? String
     }
 
     /// `visual.json`'s `createdBy` (`round` for a round's request), else `thread`.

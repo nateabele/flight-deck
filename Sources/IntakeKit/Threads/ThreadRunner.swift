@@ -75,6 +75,9 @@ public struct ThreadRunner: Sendable {
         guard let lock = ThreadRunnerLock(url: store.lockURL) else { return }
         let keeper = ThreadKeeper(store: store, tapeStore: TapeStore(intakeDirectory: directory),
                                   commands: ThreadCommandStore(intakeDirectory: directory), now: now)
+        // Read on every claim: the intake moves to review and back while the runner lives (NEW-4).
+        let intakes = IntakeStore(root: root), intakeID = intakeID
+        await keeper.setTurnsAllowed { (try? intakes.load(id: intakeID)).map { ThreadStore.takesTurns($0.state) } ?? true }
         let context = TurnContext(intake: intake, executor: executor, mergeRunner: mergeRunner, now: now, hooks: hooks,
                                   visualHost: visualHost, compMaker: compMaker)
         // Under the lock, so no other runner has a turn running: an `answering` thread now is
@@ -199,7 +202,11 @@ actor ThreadKeeper {
 
     /// A command after the cursor, a queued turn on a thread that takes turns, a visual job to
     /// run, or a round's visual requests not yet read.
-    func hasWork() -> Bool { store.hasPendingWork() || jobStore.hasPendingWork() }
+    func hasWork() -> Bool { store.hasPendingWork(turns: turnsAllowed()) || jobStore.hasPendingWork() }
+
+    /// Whether thread turns may run now (NEW-4); every claim and the exit check read it.
+    private(set) var turnsAllowed: @Sendable () -> Bool = { true }
+    func setTurnsAllowed(_ check: @escaping @Sendable () -> Bool) { turnsAllowed = check }
 
     // MARK: Commands
 
@@ -232,8 +239,12 @@ actor ThreadKeeper {
         case .pins(_, let visualID, let revision, let pins):
             // The revision folder's one file that changes after it is final: never listed in its manifest (P2b).
             try CanvasCompRevision.writePins(pins, intakeDirectory: tapeStore.intakeDirectory, visualID: visualID, revision: revision)
-        case .compEdited(_, let visualID, let revision):
-            try store.queue(CanvasCompEditJob(visualID: visualID, revision: revision))
+        case .compEdited(_, let visualID, let revision, let staged):
+            // The number is given when it runs, under the visual's lock (NEW-1). A refold never
+            // queues it twice: the file is named by the edit, and its reservation is kept.
+            let job = CanvasCompEditJob(visualID: visualID, revision: revision, staged: staged)
+            guard !store.pendingCompEdits().contains(where: { $0.key == job.key }) else { return }
+            try store.queue(job)
         case .reopenDiff(_, let diffID, let afterSeq, let note):
             // N1: the human's typing took this accept back. Pending again, with the reason in
             // the thread, once per take-back (its tape seq names the note).
@@ -327,6 +338,7 @@ actor ThreadKeeper {
     /// The oldest queued turn of a thread that isn't running one, marked running. Threads are
     /// served oldest-queued first, so one chatty thread can't starve another.
     func claimNext() -> (thread: ThreadID, seq: Int)? {
+        guard turnsAllowed() else { return nil }
         let candidates = store.threads().filter { !running.contains($0.id) }
             .compactMap { record in nextQueued(record).map { (record.id, $0) } }
             .sorted { ($0.1.startedAt, $0.1.seq) < ($1.1.startedAt, $1.1.seq) }
@@ -450,8 +462,7 @@ struct TurnContext: Sendable {
         if let compMaker {
             let tapes = keeper.tapeStore
             do {
-                try await CanvasCompRevision.finalizeHumanEdit(intakeDirectory: tapes.intakeDirectory, intake: intake.id, visualID: job.visualID,
-                                                               revision: job.revision, maker: compMaker,
+                try await CanvasCompRevision.finalizeEdit(job, intakeDirectory: tapes.intakeDirectory, intake: intake.id, maker: compMaker,
                                                                madeOnCheckpoint: tapes.headPlanCheckpoint(in: tapes.loadTape()) ?? 0)
             } catch is CancellationError {
                 // The runner is stopping (a signal, Trash): the job stays queued for the next runner, not failed.
@@ -520,8 +531,7 @@ struct TurnContext: Sendable {
         do {
             let visuals = offers.map {
                 VisualKindCatalogue.markdown($0, agent: record.agent,
-                                             visuals: VisualCatalogue.entries(plan: plan, store: DiskVisualStore(tape: tapeStore),
-                                                                              tape: tapeStore, checkpoint: head))
+                                             visuals: VisualCatalogue.entries(plan: plan, store: DiskVisualStore(tape: tapeStore), tape: tapeStore))
             }
             workspace = try ThreadWorkspace.build(in: store.workspaceDirectory(id), anchor: record.anchor, checkpoint: head,
                                                   plan: plan, tape: tape, store: tapeStore, intake: intake, visuals: visuals)

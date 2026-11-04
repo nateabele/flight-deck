@@ -806,6 +806,23 @@ The code and `docs/ARCHITECTURE.md` ("Visual providers") are the truth.
     bundled kind id (A1-8). The triage estimate names its model and provider (A2-10).
   - **The prefill** for "＋ Another view…" asks for `addAlternate`, not §8's `makeVisual`: the block's
     visual already exists.
+- **W2A-13, fix round 2.**
+  - **One allocation rule (NEW-1).** Every new `r<n>` (an agent's job, a human's comp edit) takes
+    `VisualDraft.nextFreeRevision` under the visual's lock: one past every revision, draft, job
+    reservation and queued comp edit. The app saves a comp edit under a staging checkpoint
+    `<visual>-edit-r<parent>-<token>` and sends `compEdited(…, revision: parent, staged:)`;
+    ThreadRunner reserves the number on the queued edit, and the canvas retains the edit as
+    `<visual>-r<n>`, so checkpoint and revision agree. An edited alternate stays an alternate.
+  - **Owning a revision.** A manifest names the job (`VisualManifest.job`) or comp edit that made it;
+    a crash rerun treats `r<n>` as its own only then, and otherwise takes a new number. A publish cut
+    short after the manifest was written into the draft is finished, not re-validated (NEW-2).
+  - **`pins.json`** is reserved in every draft, and a comp's draft loses any canvas reference,
+    export or snapshot the agent wrote before the canvas runs (NEW-3).
+  - **No thread turns in review (NEW-4).** Every thread op is refused outside shaping, so the runner
+    runs no turn while the intake is in review or past it (`ThreadStore.takesTurns`); a queued turn
+    waits for a send-back. Visual jobs, Make it, Make primary and snapshots still run there.
+  - **The head reads `block.json` everywhere (A2-2),** the release review's citation check and a
+    thread's `visuals.md` included.
 
 ## Errata: wave 2 comps (P2b, 2026-11-03)
 

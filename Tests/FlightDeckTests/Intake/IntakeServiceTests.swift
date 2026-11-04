@@ -850,6 +850,30 @@ final class IntakeServiceTests: XCTestCase {
         XCTAssertTrue(exported.contains("Visual `gone` was not available"), exported)
     }
 
+    /// A2-2 (remainder): the release review checks a change set's visual citations against the
+    /// visual as `block.json` has it now: a state only the old primary had is dropped with a warning.
+    func testTheReleaseReviewChecksCitationsAgainstTheCurrentPrimary() async throws {
+        let repo = try repo()
+        let id = try reviewIntake(project: repo, cites: nil, installVisual: false)
+        let tapes = TapeStore(intakeDirectory: IntakeStore(root: root).directory(for: id))
+        let vid = try VisualDiskFixture.install(tapes, id: "pairing", r: 1, states: ["default", "loading"], blockState: false)
+        try VisualDiskFixture.install(tapes, id: "pairing", r: 2, kind: "component", states: ["default"], blockState: false)
+        let r1 = BlockState(representations: [RevisionRef(visualID: vid, r: 1)], primary: RevisionRef(visualID: vid, r: 1))
+        try IntakeJSON.encoder.encode(CheckpointBlockStates(states: [vid: r1])).write(to: tapes.checkpointVisualsURL(1))
+        let now = BlockState(representations: [RevisionRef(visualID: vid, r: 1), RevisionRef(visualID: vid, r: 2)],
+                             primary: RevisionRef(visualID: vid, r: 2))
+        try IntakeJSON.encoder.encode(now).write(to: tapes.visualsDirectory(vid).appendingPathComponent("block.json"))
+        var i = try IntakeStore(root: root).load(id: id)
+        i.changeSet = ChangeSet(graphObservedAt: Date(timeIntervalSince1970: 1_800_000_000), ops: [
+            .createBead(NewBead(tempId: "n1", title: "Note", description: "d", visualRefs: [VisualRef(visualID: "pairing", states: ["loading"])])),
+        ])
+        try IntakeStore(root: root).save(i)
+        let svc = makeService(headless: FakeHeadlessRunner([]), br: releaseBr)
+        let loaded = await svc.reviewModel(id)
+        let review = try XCTUnwrap(loaded)
+        XCTAssertTrue(review.visualWarnings.contains { $0.contains("loading") }, "\(review.visualWarnings)")
+    }
+
     /// A2-2: release exports the visual `block.json` names now, not the one the plan checkpoint
     /// recorded: a Make primary after the last round ships the human's choice.
     func testReleaseExportsTheCurrentPrimaryNotTheCheckpointsRecord() async throws {

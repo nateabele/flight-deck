@@ -47,7 +47,10 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
     /// `afterSeq` (a tape seq) no longer counts as its accept.
     case reopenDiff(ThreadID, diff: UUID, afterSeq: Int, note: String)
     case pins(ThreadID, visualID: String, revision: Int, pins: [VisualPin])
-    case compEdited(ThreadID, visualID: String, revision: Int)
+    /// `staged` (wave 2 fix, NEW-1): the edit was saved under that staging checkpoint, `revision` is
+    /// the revision it was made from, and ThreadRunner gives it the next free number. nil on a line
+    /// written before it: `revision` is then the number the app chose.
+    case compEdited(ThreadID, visualID: String, revision: Int, staged: String? = nil)
     case stop
     case makeSuggested(visualID: String, job: String)
     case makePrimary(visualID: String, revision: Int)
@@ -63,7 +66,7 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
         switch self {
         case .open(let t, _, _, _, _, _), .message(let t, _, _, _, _, _), .answer(let t, _, _), .setAutoAccept(let t, _),
              .setAgent(let t, _, _, _), .resolve(let t), .reopen(let t), .repropose(let t, _), .decideDiff(let t, _, _),
-             .reopenDiff(let t, _, _, _), .pins(let t, _, _, _), .compEdited(let t, _, _):
+             .reopenDiff(let t, _, _, _), .pins(let t, _, _, _), .compEdited(let t, _, _, _):
             t
         case .stop, .makeSuggested, .makePrimary, .snapshots: nil
         }
@@ -78,7 +81,7 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
         case kind, thread, anchor, title, agent, model, effort, text, messageID, source, elementID, subjectRevision
         case answers, on, diff, accept, afterSeq
         case visual, revision, pins
-        case visualID, job
+        case visualID, job, staged
     }
 
     public init(from decoder: Decoder) throws {
@@ -130,7 +133,8 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
             self = .pins(thread, visualID: try c.decode(String.self, forKey: .visual), revision: try c.decode(Int.self, forKey: .revision),
                          pins: try c.decode([VisualPin].self, forKey: .pins))
         case .compEdited:
-            self = .compEdited(thread, visualID: try c.decode(String.self, forKey: .visual), revision: try c.decode(Int.self, forKey: .revision))
+            self = .compEdited(thread, visualID: try c.decode(String.self, forKey: .visual), revision: try c.decode(Int.self, forKey: .revision),
+                               staged: try c.decodeIfPresent(String.self, forKey: .staged))
         }
     }
 
@@ -199,10 +203,11 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
             try c.encode(visual, forKey: .visual)
             try c.encode(revision, forKey: .revision)
             try c.encode(pins, forKey: .pins)
-        case .compEdited(_, let visual, let revision):
+        case .compEdited(_, let visual, let revision, let staged):
             try c.encode(Kind.compEdited, forKey: .kind)
             try c.encode(visual, forKey: .visual)
             try c.encode(revision, forKey: .revision)
+            try c.encodeIfPresent(staged, forKey: .staged)
         }
     }
 }

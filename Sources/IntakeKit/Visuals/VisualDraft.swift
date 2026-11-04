@@ -57,10 +57,38 @@ public enum VisualDraft {
 
     /// The names Flight Deck writes into a revision, which an agent may not write (A1-6): a
     /// snapshot it drew itself would stand in for the one the app draws from the source.
-    static func isReserved(_ path: String) -> Bool {
+    /// `pins.json` too (NEW-3): it is the one file of a final revision that changes, never listed.
+    /// For a comp (`comp: true`) the canvas reference and the snapshots are the canvas's own output,
+    /// written over anything the agent left (`VisualDraft.clearCanvasOutput`), so only the rest apply.
+    static func isReserved(_ path: String, comp: Bool = false) -> Bool {
         let name = path.lowercased()
-        return ["manifest.json", "block.json", "canvas.ref.json"].contains(name)
-            || (name.hasPrefix("snapshot@") && name.hasSuffix(".png") && !name.contains("/"))
+        if ["manifest.json", "block.json", "pins.json"].contains(name) { return true }
+        guard !comp else { return false }
+        return name == "canvas.ref.json" || (name.hasPrefix("snapshot@") && name.hasSuffix(".png") && !name.contains("/"))
+    }
+
+    /// Removes what only the canvas may write from a comp's draft before the canvas runs (NEW-3), so
+    /// a canvas reference, a snapshot or an export the agent wrote can't pass for the canvas's.
+    static func clearCanvasOutput(_ draft: URL) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: draft.path)) ?? [] {
+            let lower = name.lowercased()
+            if lower == "canvas.ref.json" || lower == "export" || (lower.hasPrefix("snapshot@") && lower.hasSuffix(".png")) {
+                try? fm.removeItem(at: draft.appendingPathComponent(name))
+            }
+        }
+    }
+
+    /// One past every revision, every draft, every revision a job holds and every number a saved comp
+    /// edit holds (NEW-1): the one rule every writer of a new `r<n>` allocates by, under the
+    /// visual's lock.
+    public static func nextFreeRevision(_ id: VisualID, in intakeDirectory: URL, excludingJob job: String? = nil,
+                                        excludingEdit edit: String? = nil) -> Int {
+        let held = VisualJobStore(intakeDirectory: intakeDirectory).jobs(id).filter { $0.id != job }.compactMap(\.revision)
+        let edits = ThreadStore(intakeDirectory: intakeDirectory).pendingCompEdits()
+            .filter { $0.visualID == id.rawValue && $0.key != edit }
+            .flatMap { [$0.reserved, $0.staged == nil ? $0.revision : nil].compactMap { $0 } }
+        return max(nextRevision(id, in: intakeDirectory), (held + edits).max().map { $0 + 1 } ?? 1)
     }
 
     /// Bytes on disk under `draft`, and how many files: what a job checks while its agent writes
@@ -140,7 +168,7 @@ public enum VisualDraftValidator {
             let size = Int64(values?.fileSize ?? 0)
             if size <= 0 { problems.append("\(rel) is empty."); continue }
             if VisualDraft.safeComponents(rel) == nil { problems.append("\(rel) is not a usable file name."); continue }
-            if comp == nil, VisualDraft.isReserved(rel) { problems.append("\(rel) is a name Flight Deck writes; don't write it."); continue }
+            if VisualDraft.isReserved(rel, comp: comp != nil) { problems.append("\(rel) is a name Flight Deck writes; don't write it."); continue }
             total += size
             files.append((rel, url, size))
         }
@@ -291,10 +319,21 @@ public enum VisualRevisionWriter {
                 provider: offer.providerID, providerVersion: offer.providerVersion, kind: offer.kind,
                 title: validated.info.title, entry: validated.entry, states: validated.states, sizes: validated.sizes,
                 pins: offer.pinScheme, madeOnCheckpoint: job.checkpoint, madeBy: job.by,
-                parent: existing?.primary.r, alternates: [], primary: existing == nil, files: validated.files)
+                parent: existing?.primary.r, alternates: [], primary: existing == nil, files: validated.files, job: job.id)
             try IntakeJSON.encoder.encode(manifest).write(to: draft.appendingPathComponent("manifest.json"), options: .atomic)
             try FileManager.default.moveItem(at: draft, to: final)
             try listLocked(id, r: r, kind: offer.kind, job: job, intakeDirectory: intakeDirectory)
+        }
+    }
+
+    /// Finishes a publish a crash cut short (NEW-2): the draft already holds the job's manifest, so it
+    /// becomes `r<r>` and the block names it, under the lock, never over a published revision.
+    public static func publish(_ draft: URL, id: VisualID, r: Int, kind: String, job: VisualJob, intakeDirectory: URL) throws {
+        try VisualLock.with(id, intakeDirectory: intakeDirectory) {
+            let final = TapeStore(intakeDirectory: intakeDirectory).revisionDirectory(id, r: r)
+            guard !FileManager.default.fileExists(atPath: final.path) else { throw RevisionPublished(id: id, r: r) }
+            try FileManager.default.moveItem(at: draft, to: final)
+            try listLocked(id, r: r, kind: kind, job: job, intakeDirectory: intakeDirectory)
         }
     }
 

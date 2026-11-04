@@ -434,18 +434,33 @@ extension TurnContext {
             job.endedAt = now()
             await keeper.saveJob(job)
         }
-        // A rerun after a crash: the revision this job reserved is already published. It is
-        // finished, never made again, and never replaced (A1-3, A2-6).
-        if let r = start.revision,
-           FileManager.default.fileExists(atPath: TapeStore(intakeDirectory: directory).revisionDirectory(job.visualID, r: r)
-               .appendingPathComponent("manifest.json").path) {
-            try? VisualRevisionWriter.list(job.visualID, r: r, kind: job.kind, job: job, intakeDirectory: directory)
+        // A rerun after a crash (A1-3, A2-6, NEW-1, NEW-2). The revision this job reserved is
+        // published: it is the job's only when its manifest names this job (else another maker took
+        // the number, and the job takes a new one); then it is finished, never made again or
+        // replaced. Or the publish was cut short after the manifest was written into the draft: it
+        // is finished now, never validated again as the agent's.
+        if let r = start.revision {
+            let published = DiskVisualStore(intakeDirectory: directory).revision(job.visualID, r: r)
+            let draft = VisualJobStore(intakeDirectory: directory).draftDirectory(job.visualID, r: r)
+            let drafted = (try? Data(contentsOf: draft.appendingPathComponent("manifest.json")))
+                .flatMap { try? IntakeJSON.decoder.decode(VisualManifest.self, from: $0) }
+            if let published, Self.isOwn(published.manifest, job) {
+                try? VisualRevisionWriter.list(job.visualID, r: r, kind: job.kind, job: job, intakeDirectory: directory)
+                return await finished()
+            } else if published == nil, let drafted, Self.isOwn(drafted, job),
+                      (try? VisualRevisionWriter.publish(draft, id: job.visualID, r: r, kind: job.kind, job: job,
+                                                         intakeDirectory: directory)) != nil {
+                return await finished()
+            } else if published != nil {
+                job.revision = nil
+            }
+        }
+        func finished() async {
             job.state = .done
             job.failure = nil
             job.endedAt = now()
             await keeper.saveJob(job)
             await unmarkPending(job, keeper)
-            return
         }
         guard let host = visualHost else { return await fail("visuals can't be made here") }
         guard let offer = offers.first(where: { $0.kind == job.kind }) else { return await fail("there is no visual kind \(job.kind)") }
@@ -471,15 +486,15 @@ extension TurnContext {
         let r: Int
         let draft: URL
         do {
-            (r, draft) = try VisualLock.with(job.visualID, intakeDirectory: directory) {
+            (r, draft) = try VisualLock.with(job.visualID, intakeDirectory: directory) { [job] in
                 let jobs = VisualJobStore(intakeDirectory: directory)
-                if let reserved = start.revision {
+                if let reserved = job.revision {
                     let mine = jobs.draftDirectory(job.visualID, r: reserved)
                     if FileManager.default.fileExists(atPath: mine.path) { return (reserved, mine) }
                     return (reserved, try VisualDraft.prepare(job.visualID, r: reserved, offer: offer, intakeDirectory: directory))
                 }
-                let held = jobs.jobs(job.visualID).filter { $0.id != job.id }.compactMap(\.revision)
-                let next = max(VisualDraft.nextRevision(job.visualID, in: directory), (held.max() ?? 0) + 1)
+                // The one allocation rule, which counts queued comp edits too (NEW-1).
+                let next = VisualDraft.nextFreeRevision(job.visualID, in: directory, excludingJob: job.id)
                 return (next, try VisualDraft.prepare(job.visualID, r: next, offer: offer, intakeDirectory: directory))
             }
         } catch { return await fail("could not make its draft folder: \(error)") }
@@ -529,6 +544,8 @@ extension TurnContext {
             await rememberSession(session, job: &job, keeper)
 
             var comp: CanvasCompResult?
+            // Only the canvas writes a comp's reference, export and snapshots (NEW-3).
+            if offer.output == "canvas" { VisualDraft.clearCanvasOutput(draft) }
             switch await host.generate(offer, draft: draft, intake: intake.id, visualID: job.visualID, revision: r) {
             case .nothingToRun, .generated: break
             case .comp(let made): comp = made
@@ -555,6 +572,13 @@ extension TurnContext {
             }
         }
         await fail(problems.joined(separator: " "))
+    }
+
+    /// A revision is this job's only when its manifest names the job (or, written before manifests
+    /// named one, the same maker and never the human).
+    static func isOwn(_ manifest: VisualManifest, _ job: VisualJob) -> Bool {
+        if let owner = manifest.job { return owner == job.id }
+        return manifest.madeBy == job.by && manifest.madeBy != .you
     }
 
     /// The agent's run, stopped as soon as its draft passes the limits validation would refuse

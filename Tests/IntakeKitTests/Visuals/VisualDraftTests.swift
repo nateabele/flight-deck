@@ -172,7 +172,7 @@ final class VisualDraftTests: XCTestCase {
     func testReservedNamesAreRefused() throws {
         try info()
         try write("diagram.mmd", "flowchart TD\n")
-        for name in ["snapshot@default-default.png", "manifest.json", "block.json", "canvas.ref.json"] {
+        for name in ["snapshot@default-default.png", "manifest.json", "block.json", "canvas.ref.json", "pins.json"] {
             try write(name, "x")
             XCTAssertTrue(problems().contains("\(name) is a name Flight Deck writes; don't write it."), "\(name): \(problems())")
             try FileManager.default.removeItem(at: draft.appendingPathComponent(name))
@@ -229,5 +229,16 @@ final class VisualDraftTests: XCTestCase {
         XCTAssertNil(offer.readInstructions())
         offer.instructions = provider.appendingPathComponent("kind.md").path
         XCTAssertEqual(offer.readInstructions(), "Draw.")
+    }
+
+    /// NEW-3: a comp's draft may not hold `pins.json`, `manifest.json` or `block.json` either; its
+    /// canvas reference and snapshots are the canvas's own.
+    func testACompDraftIsCheckedForReservedNamesToo() throws {
+        try info()
+        try write("comp.ndjson", "{}\n")
+        try write("pins.json", "[]")
+        let comp = CanvasCompResult(states: ["home"], sizes: ["phone"], entry: "comp.ndjson")
+        guard case .failure(let p) = VisualDraftValidator.validate(draft: draft, offer: mermaid, comp: comp) else { return XCTFail() }
+        XCTAssertEqual(p.problems, ["pins.json is a name Flight Deck writes; don't write it."])
     }
 }

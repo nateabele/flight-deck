@@ -108,7 +108,9 @@ extension IntakeService {
         let (tapes, cached, reader) = releaseSources(id)
         return await Task.detached {
             guard let plan = ReleasePlan.read(tapes, cached: cached) else { return [String: Set<String>]() }
-            return PlanVisualFence.knownVisualStates(plan: plan.markdown, store: reader, checkpoint: plan.checkpoint)
+            // As `block.json` has them now (A2-2): what release exports, so a citation is checked
+            // against the states of the revision that ships.
+            return PlanVisualFence.knownVisualStates(plan: plan.markdown, store: reader)
         }.value
     }
 

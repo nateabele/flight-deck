@@ -340,7 +340,7 @@ struct FlightDeckApp: App {
         CanvasCompHost.onEdited = { [weak store] artifact in
             guard let service = store?.intakeService, let reader = service.threadReader(artifact.intakeID) else { return }
             let thread = CanvasCompThread.thread(intake: artifact.intakeID, visual: artifact.visualID, reader: reader)
-            _ = service.appendThread(artifact.intakeID, [.compEdited(thread, visualID: artifact.visualID, revision: artifact.revision)])
+            _ = service.appendThread(artifact.intakeID, [CanvasCompHost.editedCommand(artifact, thread: thread)])
         }
         CanvasCompHost.onPins = { [weak store] artifact, pins in
             guard let service = store?.intakeService, let reader = service.threadReader(artifact.intakeID) else { return }

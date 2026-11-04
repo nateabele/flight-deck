@@ -574,4 +574,97 @@ final class ThreadRunnerVisualTests: XCTestCase {
         await runner(agent).run()
         XCTAssertEqual(agent.jobRequests.first?.model, "rotated")
     }
+
+    // MARK: - Fix round 2
+
+    /// NEW-1 (case 3): a revision someone else published under the number a job had reserved is not
+    /// the job's: the rerun takes a new number and makes its own.
+    func testARerunNeverTakesAnotherMakersRevisionForItsOwn() async throws {
+        let agent = VisualAgent()
+        try ask("DRAW the handshake")
+        await runner(agent).run()
+        let id = try onlyVisual()
+        // A job reserved r2 and died; meanwhile a human's edit published r2.
+        let r2 = tapeStore.revisionDirectory(id, r: 2)
+        try FileManager.default.createDirectory(at: r2, withIntermediateDirectories: true)
+        try Data("sequenceDiagram\n  You->>Me: edit\n".utf8).write(to: r2.appendingPathComponent("diagram.mmd"))
+        let manifest = VisualManifest(provider: "fd.diagram.mermaid", providerVersion: "1", kind: "diagram.sequence", title: "Yours",
+                                      entry: "diagram.mmd", madeOnCheckpoint: 1, madeBy: .you,
+                                      files: [VisualFileEntry(path: "diagram.mmd", size: 33, sha256: "x")])
+        try IntakeJSON.encoder.encode(manifest).write(to: r2.appendingPathComponent("manifest.json"))
+        var jobs = self.jobs.jobs(id)
+        jobs.append(VisualJob(id: "cp9-0", visualID: id, kind: "diagram.flow", brief: "As a flow", reason: "r", alternate: true,
+                              by: .round("Refine 2"), checkpoint: 1, state: .running, revision: 2, createdAt: Date()))
+        try IntakeJSON.encoder.encode(jobs).write(to: self.jobs.jobsURL(id))
+        await runner(agent).run()
+        let job = try XCTUnwrap(self.jobs.jobs(id).first { $0.id == "cp9-0" })
+        XCTAssertEqual(job.state, .done, job.failure ?? "")
+        XCTAssertEqual(job.revision, 3)
+        XCTAssertEqual(visuals.revision(id, r: 2)?.manifest.title, "Yours")
+        XCTAssertEqual(visuals.revision(id, r: 3)?.manifest.madeBy, .round("Refine 2"))
+    }
+
+    /// NEW-2: a crash after the manifest was written into the draft but before the rename: the rerun
+    /// finishes the publish, and no agent runs.
+    func testARerunFinishesAPublishCutShortBeforeTheRename() async throws {
+        let agent = VisualAgent()
+        try ask("DRAW the handshake")
+        await runner(agent).run()
+        let id = try onlyVisual()
+        let offer = FakeHost().kinds(repo: nil)[0]
+        let draft = try VisualDraft.prepare(id, r: 2, offer: offer, intakeDirectory: directory)
+        try Data("sequenceDiagram\n  A->>B: two\n".utf8).write(to: draft.appendingPathComponent("diagram.mmd"))
+        try Data(#"{"title":"Two"}"#.utf8).write(to: draft.appendingPathComponent("visual.json"))
+        guard case .success(let v) = VisualDraftValidator.validate(draft: draft, offer: offer) else { return XCTFail() }
+        let job = VisualJob(id: "cp9-1", visualID: id, kind: "diagram.sequence", brief: "b", reason: "r", alternate: true,
+                            by: .round("Refine 2"), checkpoint: 1, state: .running, revision: 2, createdAt: Date())
+        let manifest = VisualManifest(provider: offer.providerID, providerVersion: offer.providerVersion, kind: offer.kind, title: "Two",
+                                      entry: v.entry, madeOnCheckpoint: 1, madeBy: job.by, parent: 1, files: v.files, job: job.id)
+        try IntakeJSON.encoder.encode(manifest).write(to: draft.appendingPathComponent("manifest.json"))
+        var all = jobs.jobs(id); all.append(job)
+        try IntakeJSON.encoder.encode(all).write(to: jobs.jobsURL(id))
+        let before = agent.jobRequests.count
+        await runner(agent).run()
+        XCTAssertEqual(agent.jobRequests.count, before, "no agent runs to finish a publish")
+        XCTAssertEqual(jobs.jobs(id).first { $0.id == "cp9-1" }?.state, .done)
+        XCTAssertEqual(visuals.revision(id, r: 2)?.manifest.title, "Two")
+        XCTAssertEqual(visuals.blockState(id)?.representations.map(\.r), [1, 2])
+    }
+
+    /// NEW-4 (ruling: thread turns run only while shaping, as every thread op is refused outside it):
+    /// a runner started in review makes visual jobs and leaves a queued turn queued.
+    func testInReviewTheRunnerMakesVisualsButRunsNoThreadTurn() async throws {
+        try landRoundWithRequest(kind: "diagram.sequence")
+        let thread = try ask("hello")
+        var intake = try IntakeStore(root: root).load(id: intakeID)
+        intake.state = .review
+        try IntakeStore(root: root).save(intake)
+        let agent = VisualAgent()
+        await runner(agent).run()
+        try commands.append(.makeSuggested(visualID: "handshake", job: "cp2-0"))
+        await runner(agent).run()
+        XCTAssertEqual(agent.requests.filter { $0.writable == nil }.count, 0, "no thread turn ran in review")
+        XCTAssertNil(store.turns(thread).first?.endedAt, "the turn waits for shaping")
+        XCTAssertEqual(jobs.jobs(VisualID(rawValue: "handshake")!).first?.state, .done)
+    }
+
+    /// A2-2: a thread's `visuals.md` shows each visual as `block.json` has it now.
+    func testTheThreadCatalogueReadsTheCurrentBlockState() async throws {
+        let agent = VisualAgent()
+        let thread = try ask("DRAW the handshake")
+        await runner(agent).run()
+        let id = try onlyVisual()
+        try commands.append(.message(thread, text: "ALTERNATE \(id.rawValue)", messageID: "m2", source: nil, elementID: nil, subjectRevision: nil))
+        await runner(agent).run()
+        // The head recorded r1 primary; then the human made r2 primary.
+        let r1 = BlockState(representations: [RevisionRef(visualID: id, r: 1)], primary: RevisionRef(visualID: id, r: 1))
+        try IntakeJSON.encoder.encode(CheckpointBlockStates(states: [id: r1])).write(to: tapeStore.checkpointVisualsURL(1))
+        let plan = Self.plan + "\n\n```fd-visual id=\(id.rawValue)\nThe handshake\n```\n"
+        try Data(plan.utf8).write(to: tapeStore.userEditsURL(checkpoint: 1))
+        try commands.append(.makePrimary(visualID: id.rawValue, revision: 2))
+        try commands.append(.message(thread, text: "hello", messageID: "m3", source: nil, elementID: nil, subjectRevision: nil))
+        await runner(agent).run()
+        let text = try String(contentsOf: store.workspaceDirectory(thread).appendingPathComponent("visuals.md"), encoding: .utf8)
+        XCTAssertTrue(text.contains("(diagram.flow, r2)"), text)
+    }
 }

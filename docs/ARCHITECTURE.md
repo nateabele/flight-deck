@@ -3214,7 +3214,7 @@ and its errata (V-R1–V-R6).
 | `visual-snapshots/<id>/r<n>/` | app | snapshots `VisualRenderHost` drew, handed to ThreadRunner by `ThreadCommand.snapshots` |
 | `checkpoints/<n>/visual-requests.json` | IntakeRunner | a round's visual requests and alternates, what it refused and which seats read sources only |
 | `visuals/<id>/r<n>/pins.json` | ThreadRunner, from `ThreadCommand.pins` the app appends | a comp's canvas annotations on that revision; the one file of a final revision that changes, never in its manifest |
-| `threads/comp-edits/<id>-r<n>.json` / `.failed` | ThreadRunner, from `ThreadCommand.compEdited` | a saved comp text edit waiting to become revision n, or why it did not |
+| `threads/comp-edits/<id>-<staging id>.json` (or `<id>-r<n>.json`) / `.failed` | ThreadRunner, from `ThreadCommand.compEdited`; the number is reserved on it under the visual's lock | a saved comp text edit waiting to become revision n, or why it did not |
 | `checkpoints/<n>/visuals.json` | IntakeRunner | the block states the checkpoint saw (`CheckpointBlockStates`), so an old plan shows its visuals as they were |
 | `docs/plans/<slug>/` in the user's repo | release (`RepoCommitter`) | the exported plan and its visuals, committed by path |
 

@@ -45,6 +45,40 @@ final class CanvasCompFixTests: XCTestCase {
         try CanvasCompRevision.write(BlockState(representations: [ref], primary: ref), to: tapes.visualsDirectory(vid).appendingPathComponent("block.json"))
         return result
     }
+    /// NEW-1 on the real engine: r1 edited while an agent's r2 exists. The app saves under a staging
+    /// checkpoint and sends the revision it was made from; ThreadRunner gives it the next free number,
+    /// r3, and the canvas retains it as `pairing-r3`, so checkpoint and revision agree.
+    func testAnEditOfR1WhileR2ExistsBecomesR3() async throws {
+        try await makeRevision(r: 1, ndjson: CanvasCompSpikeTests.ndjson)
+        try await makeRevision(r: 2, ndjson: #"{"id":"r2-go","ops":[{"op":"set","id":"home-go","props":{"title":"Next"}}]}"# + "\n")
+        let tapes = TapeStore(intakeDirectory: intakeDir)
+        let r1ref = RevisionRef(visualID: vid, r: 1), r2ref = RevisionRef(visualID: vid, r: 2)
+        try CanvasCompRevision.write(BlockState(representations: [r1ref, r2ref], primary: r1ref,
+                                                alternates: [VisualAlternate(revision: 2, kind: "comp.screen", reason: "Next", by: .round("refine-1"))]),
+                                     to: tapes.visualsDirectory(vid).appendingPathComponent("block.json"))
+        let r1 = try XCTUnwrap(CanvasCompHost.artifact(try XCTUnwrap(store.revision(vid, r: 1)), store: store))
+        let staging = CanvasArtifact.stagingCheckpointID(visualID: "pairing", parent: 1, token: "t1")
+        var saved: CanvasArtifact?
+        let edit = CanvasAttachmentModel(artifact: r1, mode: .edit, nextCheckpointID: staging, engine: control) { saved = $0 }
+        try await edit.mount(); try await edit.beginEdit(); try await edit.setText(nodeId: "home-title", "Edited r1"); try await edit.save()
+        let artifact = try XCTUnwrap(saved)
+        XCTAssertEqual(artifact.checkpointID, staging)
+        XCTAssertEqual(artifact.revision, 1, "the revision it was made from")
+        let thread = ThreadID()
+        guard case .compEdited(thread, "pairing", 1, staging?) = CanvasCompHost.editedCommand(artifact, thread: thread) else {
+            return XCTFail("\(CanvasCompHost.editedCommand(artifact, thread: thread))")
+        }
+        try await CanvasCompRevision.finalizeEdit(CanvasCompEditJob(visualID: "pairing", revision: 1, staged: staging),
+                                                  intakeDirectory: intakeDir, intake: intake, maker: maker, madeOnCheckpoint: 1)
+        let r3 = try XCTUnwrap(store.revision(vid, r: 3))
+        XCTAssertEqual(r3.manifest.madeBy, .you)
+        XCTAssertEqual(try props(r: 3, "home-title")["text"] as? String, "Edited r1")
+        let ref = try XCTUnwrap(CanvasCompHost.artifact(r3, store: store))
+        XCTAssertEqual(ref.checkpointID, "pairing-r3")
+        XCTAssertEqual(store.blockState(vid)?.primary.r, 3)
+        XCTAssertEqual(store.blockState(vid)?.representations.map(\.r), [3, 2])
+    }
+
     func props(r: Int, _ node: String) throws -> [String: Any] {
         let data = try XCTUnwrap(store.read(vid, r: r, name: "export/checkpoint.json", offset: 0, limit: 10_000_000)).data
         let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])

@@ -14,6 +14,12 @@ import SwiftUI
     static var enabled: () -> Bool = { CanvasPreferences.isEnabled() }
     /// The human saved a text edit as the artifact's checkpoint (`<visualID>-r<n>`): make it revision n.
     static var onEdited: ((CanvasArtifact) -> Void)?
+    /// The command for a saved edit: a staged one names its staging checkpoint and the revision it
+    /// was made from, and ThreadRunner gives it its number (NEW-1).
+    static func editedCommand(_ artifact: CanvasArtifact, thread: ThreadID) -> ThreadCommand {
+        let staged = CanvasArtifact.isStaging(artifact.checkpointID, visualID: artifact.visualID, parent: artifact.revision)
+        return .compEdited(thread, visualID: artifact.visualID, revision: artifact.revision, staged: staged ? artifact.checkpointID : nil)
+    }
     /// The pins on a revision, as the canvas has them now.
     static var onPins: ((CanvasArtifact, [VisualPin]) -> Void)?
     /// The pins last handed on, per revision, this launch.
@@ -60,10 +66,12 @@ struct CanvasCompBlockBody: View {
     @ObservedObject var state: CanvasCompBlockState
     let onSave: (CanvasArtifact) -> Void
     let onComment: () -> Void
+    /// Names this edit's staging checkpoint, one per mounted body (NEW-1).
+    @State private var token = String(UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(12))
 
     var body: some View {
         CanvasAttachmentView(artifact: artifact, mode: $state.mode, screen: $state.screen, viewport: $state.viewport,
-                             nextCheckpointID: CanvasArtifact.checkpointID(visualID: artifact.visualID, revision: artifact.revision + 1),
+                             nextCheckpointID: CanvasArtifact.stagingCheckpointID(visualID: artifact.visualID, parent: artifact.revision, token: token),
                              onSave: onSave, showsPickers: false, onComment: onComment)
             .padding(.horizontal, 10).padding(.vertical, 6)
     }

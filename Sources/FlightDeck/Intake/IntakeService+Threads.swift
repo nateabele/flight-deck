@@ -340,11 +340,13 @@ extension IntakeService {
             commands: TranscriptStamp(of: ThreadCommandStore(intakeDirectory: threads.intakeDirectory).commandsURL),
             cursor: TranscriptStamp(of: threads.cursorURL),
             visuals: jobs.fingerprint())
-        if let memo = threadWorkMemo[id], memo.stamp == stamp { return memo.pending }
+        let turns = intake(id).map { ThreadStore.takesTurns($0.state) } ?? true
+        if let memo = threadWorkMemo[id], memo.stamp == stamp, memo.turns == turns { return memo.pending }
         // A visual job to run, or a round's visual requests not yet read, is ThreadRunner's work
-        // too (wave 2): a round that lands with a request starts the runner on the next tick.
-        let pending = threads.hasPendingWork() || jobs.hasPendingWork()
-        threadWorkMemo[id] = (stamp, pending)
+        // too (wave 2): a round that lands with a request starts the runner on the next tick. In
+        // review a queued turn is not (NEW-4): the runner would run none, and exit at once.
+        let pending = threads.hasPendingWork(turns: turns) || jobs.hasPendingWork()
+        threadWorkMemo[id] = (stamp, pending, turns)
         return pending
     }
 }

@@ -145,20 +145,23 @@ public struct VisualManifest: Codable, Equatable, Sendable {
     /// files under `export/`. Nothing else in the folder is ever read for a renderer or the
     /// phone. Empty in a manifest written before this field.
     public var files: [VisualFileEntry]
+    /// The visual job that made this revision (wave 2, NEW-1): a crash rerun treats a revision as
+    /// its own only when this names it. nil for a human's edit and on manifests written before it.
+    public var job: String?
 
     public init(provider: String, providerVersion: String, kind: String, title: String, entry: String,
                 states: [String] = [], sizes: [String] = [], pins: PinScheme = .position,
                 madeOnCheckpoint: Int, madeBy: VisualMaker, parent: Int? = nil,
-                alternates: [VisualAlternate] = [], primary: Bool = false, files: [VisualFileEntry] = []) {
+                alternates: [VisualAlternate] = [], primary: Bool = false, files: [VisualFileEntry] = [], job: String? = nil) {
         self.provider = provider; self.providerVersion = providerVersion; self.kind = kind
         self.title = title; self.entry = entry; self.states = states; self.sizes = sizes; self.pins = pins
         self.madeOnCheckpoint = madeOnCheckpoint; self.madeBy = madeBy; self.parent = parent
-        self.alternates = alternates; self.primary = primary; self.files = files
+        self.alternates = alternates; self.primary = primary; self.files = files; self.job = job
     }
 
     private enum Key: String, CodingKey {
         case provider, providerVersion, kind, title, entry, states, sizes, pins
-        case madeOnCheckpoint, madeBy, parent, alternates, primary, files
+        case madeOnCheckpoint, madeBy, parent, alternates, primary, files, job
     }
 
     /// Lists default when absent, so a manifest a provider wrote with only the essentials loads.
@@ -178,6 +181,7 @@ public struct VisualManifest: Codable, Equatable, Sendable {
         alternates = try c.decodeIfPresent([VisualAlternate].self, forKey: .alternates) ?? []
         primary = try c.decodeIfPresent(Bool.self, forKey: .primary) ?? false
         files = try c.decodeIfPresent([VisualFileEntry].self, forKey: .files) ?? []
+        job = try c.decodeIfPresent(String.self, forKey: .job)
     }
 }
 

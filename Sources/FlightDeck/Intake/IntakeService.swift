@@ -465,7 +465,7 @@ final class IntakeService: ObservableObject {
     /// `IntakeService+Threads`' state: one `ThreadStore` per intake (its read cache must outlive
     /// a poll), the thread-work memo, and the intakes whose thread daemon may need collecting.
     var threadStores: [UUID: ThreadStore] = [:]
-    var threadWorkMemo: [UUID: (stamp: ThreadWorkStamp, pending: Bool)] = [:]
+    var threadWorkMemo: [UUID: (stamp: ThreadWorkStamp, pending: Bool, turns: Bool)] = [:]
     var threadSockets: Set<UUID> = []
     /// `IntakeService+Visuals`' snapshot state (wave 2): the visuals' stamp at the last look, per
     /// intake, and the revisions drawn (or being drawn) this session, `<intake>/<visual>/<r>`.

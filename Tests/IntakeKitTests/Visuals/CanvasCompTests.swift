@@ -191,6 +191,27 @@ final class CanvasCompMakerTests: XCTestCase {
         XCTAssertFalse(saved.verbs.contains("stream")); XCTAssertFalse(saved.verbs.contains("apply:checkpoint.create"))
     }
 
+    /// NEW-1: a human edit saved under a staging checkpoint becomes the number ThreadRunner gave it:
+    /// the canvas goes back to the staged checkpoint and retains it as `<visual>-r<n>`, labelled as the
+    /// human's, so the canvas checkpoint and the revision agree.
+    func testAStagedEditIsRetainedUnderItsAllocatedRevision() async throws {
+        let edit = draft.appendingPathComponent("edit", isDirectory: true)
+        try FileManager.default.createDirectory(at: edit, withIntermediateDirectories: true)
+        try Data(#"{"createdBy":"you","from":"pairing-edit-r1-abc"}"#.utf8).write(to: edit.appendingPathComponent("visual.json"))
+        let cli = FakeCanvasCLI(); cli.retain("pairing-edit-r1-abc", label: "pairing-edit-r1-abc"); cli.retain("pairing-r2")
+        cli.moveHead()
+        _ = try await maker(cli).makeComp(intake: intake, visualID: "pairing", revision: 3, draft: edit)
+        XCTAssertEqual(cli.restoredTo, ["pairing-edit-r1-abc"])
+        XCTAssertEqual(cli.checkpoint("pairing-r3")?.label, "pairing-r3", "retained as the human's")
+        XCTAssertFalse(cli.verbs.contains("stream"))
+        let ref = try JSONDecoder().decode(CanvasCompRef.self, from: Data(contentsOf: edit.appendingPathComponent("canvas.ref.json")))
+        XCTAssertEqual(ref.checkpointID, "pairing-r3")
+        XCTAssertEqual(ref.createdBy, "you")
+        // A rerun finds its own r3 and makes nothing again.
+        _ = try await maker(cli).makeComp(intake: intake, visualID: "pairing", revision: 3, draft: edit)
+        XCTAssertEqual(cli.restoredTo, ["pairing-edit-r1-abc"])
+    }
+
     /// D-M6: an app that never answers fails the job instead of holding the runner.
     func testACanvasThatNeverAnswersFailsTheJob() async throws {
         let cli = FakeCanvasCLI(); cli.hang = "export-checkpoint"
@@ -378,7 +399,8 @@ final class CanvasCompThreadTests: XCTestCase {
         while maker.drafts.seen.isEmpty, Date() < deadline { try await Task.sleep(nanoseconds: 5_000_000) }
         task.cancel(); await task.value
         let threads = ThreadStore(intakeDirectory: directory)
-        XCTAssertEqual(threads.pendingCompEdits(), [CanvasCompEditJob(visualID: "pairing", revision: 2)], "the job waits for the next runner")
+        XCTAssertEqual(threads.pendingCompEdits(), [CanvasCompEditJob(visualID: "pairing", revision: 2, reserved: 2)],
+                       "the job waits for the next runner, its number reserved (NEW-1)")
         XCTAssertNil(threads.compEditFailure(visualID: "pairing", revision: 2))
 
         struct Disk: Error {}
@@ -386,6 +408,55 @@ final class CanvasCompThreadTests: XCTestCase {
         do { try await CanvasCompRevision.finalizeHumanEdit(intakeDirectory: directory, intake: intakeID, visualID: "pairing", revision: 2,
                                                             maker: broken, madeOnCheckpoint: 1); XCTFail() } catch {}
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(broken.drafts.seen.first).path), "a non-canvas error leaves no draft")
+    }
+
+    /// r2 on disk as an agent's alternate of r1.
+    private func writeAlternateR2() throws {
+        let folder = tapes.revisionDirectory(vid, r: 2)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("<p>alt</p>".utf8).write(to: folder.appendingPathComponent("page.html"))
+        let manifest = VisualManifest(provider: "fd.comp.canvas", providerVersion: "1.0.0", kind: "comp.screen", title: "Alt",
+                                      entry: "page.html", madeOnCheckpoint: 1, madeBy: .round("refine-1"),
+                                      files: try CanvasCompRevision.files(in: folder))
+        try CanvasCompRevision.write(manifest, to: folder.appendingPathComponent("manifest.json"))
+        let r1 = RevisionRef(visualID: vid, r: 1), r2 = RevisionRef(visualID: vid, r: 2)
+        try CanvasCompRevision.write(BlockState(representations: [r1, r2], primary: r1,
+                                                alternates: [VisualAlternate(revision: 2, kind: "comp.screen", reason: "Denser", by: .round("refine-1"))]),
+                                     to: tapes.visualsDirectory(vid).appendingPathComponent("block.json"))
+    }
+
+    /// NEW-1: editing r1 while an alternate r2 exists stores the edit as the next free revision, in
+    /// r1's place, and leaves the alternate alone.
+    func testEditingR1WhileR2ExistsStoresTheNextFreeRevision() async throws {
+        try writeR1()
+        try writeAlternateR2()
+        try commands.append(.compEdited(ThreadID(), visualID: "pairing", revision: 1, staged: "pairing-edit-r1-abc"))
+        await run(StubMaker())
+        let store = DiskVisualStore(intakeDirectory: directory)
+        let r3 = try XCTUnwrap(store.revision(vid, r: 3), "no r3")
+        XCTAssertEqual(r3.manifest.madeBy, .you)
+        XCTAssertEqual(r3.manifest.parent, 1)
+        let state = try XCTUnwrap(store.blockState(vid))
+        XCTAssertEqual(state.primary.r, 3)
+        XCTAssertEqual(state.representations.map(\.r), [3, 2])
+        XCTAssertEqual(state.alternates?.map(\.revision), [2])
+        XCTAssertEqual(store.revision(vid, r: 2)?.manifest.title, "Alt", "the alternate is untouched")
+        XCTAssertTrue(ThreadStore(intakeDirectory: directory).pendingCompEdits().isEmpty)
+    }
+
+    /// NEW-1: an edit never takes a revision a running job has reserved.
+    func testAnEditNeverTakesARevisionAJobHasReserved() async throws {
+        try writeR1()
+        let jobs = VisualJobStore(intakeDirectory: directory)
+        try FileManager.default.createDirectory(at: jobs.draftDirectory(vid, r: 2), withIntermediateDirectories: true)
+        try JSONEncoder().encode([VisualJob(id: "cp1-0", visualID: vid, kind: "comp.screen", brief: "b", alternate: true, by: .round("refine-1"),
+                                            checkpoint: 1, state: .suggested, revision: 2, createdAt: Date())])
+            .write(to: jobs.jobsURL(vid))
+        try commands.append(.compEdited(ThreadID(), visualID: "pairing", revision: 1, staged: "pairing-edit-r1-abc"))
+        await run(StubMaker())
+        let store = DiskVisualStore(intakeDirectory: directory)
+        XCTAssertNil(store.revision(vid, r: 2), "r2 is the job's")
+        XCTAssertEqual(store.revision(vid, r: 3)?.manifest.madeBy, .you)
     }
 
     func testAnEditThatCannotBeMadeEndsWithItsReasonAndTheRunnerExits() async throws {

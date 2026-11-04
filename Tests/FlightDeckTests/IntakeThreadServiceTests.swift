@@ -622,6 +622,25 @@ final class IntakeThreadServiceTests: XCTestCase {
         XCTAssertEqual(threadRunner.started, [i.id])
     }
 
+    /// NEW-4: in review a queued thread turn is not work: the tick starts no runner for it.
+    func testInReviewAQueuedTurnStartsNoRunner() async throws {
+        var i = try shapingIntake()
+        let threadID = ThreadID()
+        try writeThread(i.id, record(threadID))
+        let turns = [ThreadTurn(seq: 1, messageID: "m", you: "Why?", checkpoint: 1, startedAt: date)]
+        let store = ThreadStore(intakeDirectory: directory(i.id))
+        var data = Data()
+        let lines = JSONEncoder()
+        lines.dateEncodingStrategy = .iso8601
+        for t in turns { data.append(try lines.encode(t)); data.append(0x0A) }
+        try data.write(to: store.directory(threadID).appendingPathComponent("turns.jsonl"))
+        i.state = .review
+        try IntakeStore(root: root).save(i)
+        let svc = await makeService()
+        svc.pollTapes()
+        XCTAssertEqual(threadRunner.started, [], "a turn waits for shaping")
+    }
+
     /// A round that lands with a visual request is ThreadRunner's work: the tick starts it.
     func testARoundsVisualRequestStartsTheThreadRunner() async throws {
         let i = try shapingIntake()
