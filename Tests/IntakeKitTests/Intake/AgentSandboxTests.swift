@@ -347,6 +347,8 @@ final class AgentSandboxTests: XCTestCase {
         let db = beads.appendingPathComponent("beads.db").path
         let made = try sqlite([db, "CREATE TABLE issues(id TEXT); INSERT INTO issues VALUES('p-1');"])
         XCTAssertEqual(made, "")
+        try FileManager.default.createDirectory(at: beads.appendingPathComponent(".br_history"), withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: beads.appendingPathComponent(".br_history/backup.jsonl"))
         let before = try FileManager.default.contentsOfDirectory(atPath: beads.path).sorted()
         let dbBefore = try Data(contentsOf: URL(fileURLWithPath: db))
 
@@ -360,6 +362,7 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: copy + "/config.yaml", encoding: .utf8), "prefix: p\n")
         XCTAssertEqual(try sqlite([copy + "/beads.db", "SELECT id FROM issues;"]), "p-1\n")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: beads.path).sorted(), before)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy + "/.br_history"), "br's backups are left behind")
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: db)), dbBefore)
 
         let none = try sandbox().wrap(("claude", [], []), environment: ["PATH": bin.path, "BEADS_DB": "/elsewhere"],
@@ -368,6 +371,75 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertNil(none.environment["BEADS_DB"], "no project database, and never an inherited one")
         XCTAssertNil(none.environment["BEADS_DIR"])
     }
+
+    /// Re-review N-1: Flight Deck makes the task copy outside the sandbox, so it never follows a
+    /// link the repo commits. A `.beads` that is a link (to the home folder, directly or as
+    /// `../../..`), or that holds a link (a `beads.db` pointing at another app's SQLite
+    /// database, a linked `issues.jsonl`), a folder, or more than the size cap, is skipped with
+    /// the reason: the agent gets no copy, and nothing of the target reaches the scratch.
+    func testTheTaskCopyNeverFollowsALinkOrCopiesAnythingButSmallRegularFiles() throws {
+        try tool(bin.appendingPathComponent("claude"))
+        let secrets = home.appendingPathComponent(".ssh", isDirectory: true)
+        try FileManager.default.createDirectory(at: secrets, withIntermediateDirectories: true)
+        try Data("DECOY-PRIVATE-KEY\n".utf8).write(to: secrets.appendingPathComponent("id_ed25519"))
+        let cookies = home.appendingPathComponent("Cookies").path
+        XCTAssertEqual(try sqlite([cookies, "CREATE TABLE cookies(v TEXT); INSERT INTO cookies VALUES('DECOY-COOKIE');"]), "")
+
+        func project(_ name: String, _ build: (URL) throws -> Void) throws -> URL {
+            let dir = root.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try build(dir)
+            return dir
+        }
+        func beads(_ dir: URL) throws -> URL {
+            let b = dir.appendingPathComponent(".beads", isDirectory: true)
+            try FileManager.default.createDirectory(at: b, withIntermediateDirectories: true)
+            try Data("prefix: p\n".utf8).write(to: b.appendingPathComponent("config.yaml"))
+            return b
+        }
+        let fm = FileManager.default
+        let cases: [(String, URL)] = [
+            ("the home folder", try project("home-link") { try fm.createSymbolicLink(atPath: $0.appendingPathComponent(".beads").path,
+                                                                                      withDestinationPath: self.home.path) }),
+            ("a relative link", try project("relative-link") {
+                try fm.createSymbolicLink(atPath: $0.appendingPathComponent(".beads").path,
+                                          withDestinationPath: String(repeating: "../", count: 12) + self.secrets(of: self.home)) }),
+            ("a linked database", try project("db-link") { try fm.createSymbolicLink(atPath: try beads($0).appendingPathComponent("beads.db").path,
+                                                                                      withDestinationPath: cookies) }),
+            ("a linked file", try project("file-link") {
+                try fm.createSymbolicLink(atPath: try beads($0).appendingPathComponent("issues.jsonl").path,
+                                          withDestinationPath: secrets.appendingPathComponent("id_ed25519").path) }),
+            ("a folder", try project("folder") { try fm.createDirectory(at: try beads($0).appendingPathComponent("nested"),
+                                                                        withIntermediateDirectories: true) }),
+            ("br's history as a link", try project("history-link") {
+                try fm.createSymbolicLink(atPath: try beads($0).appendingPathComponent(".br_history").path, withDestinationPath: secrets.path) }),
+            ("too large", try project("large") {
+                let big = try beads($0).appendingPathComponent("issues.jsonl")
+                XCTAssertTrue(fm.createFile(atPath: big.path, contents: nil))
+                let handle = try FileHandle(forWritingTo: big)
+                try handle.truncate(atOffset: UInt64(AgentSandbox.taskCopyLimit) + 1)
+                try handle.close()
+            }),
+        ]
+        for (what, dir) in cases {
+            let scratch = root.appendingPathComponent("scratch-\(dir.lastPathComponent)", isDirectory: true)
+            try fm.createDirectory(at: scratch, withIntermediateDirectories: true)
+            guard case .refused(let why) = AgentSandbox.copyTaskDatabase(from: [dir.path], into: scratch) else {
+                return XCTFail("\(what): copied")
+            }
+            XCTAssertFalse(why.isEmpty, what)
+            XCTAssertFalse(fm.fileExists(atPath: scratch.appendingPathComponent(".beads").path), "\(what): a partial copy was left")
+            let launch = try sandbox().wrap(("claude", [], []), environment: ["PATH": bin.path], cwd: dir,
+                                            policy: AgentSandboxPolicy(readable: [dir]))
+            defer { launch.cleanup() }
+            XCTAssertNil(launch.environment["BEADS_DIR"], what)
+            let copied = (fm.enumerator(atPath: try XCTUnwrap(launch.scratch).path)?.allObjects as? [String]) ?? []
+            XCTAssertFalse(copied.contains { $0.contains("id_ed25519") || $0.hasSuffix("Cookies") || $0.contains("beads.db") }, "\(what): \(copied)")
+        }
+    }
+
+    /// `home`'s `.ssh`, as a path relative to `/` (for the `../../..` link case).
+    private func secrets(of home: URL) -> String { String(home.appendingPathComponent(".ssh").path.dropFirst()) }
 
     /// A linked worktree keeps its objects in the main checkout's `.git`: the common folder is
     /// readable, or `git log` in the worktree fails.

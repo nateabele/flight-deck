@@ -637,6 +637,41 @@ struct Probe {
         check("agentSocket", !ssh.contains("SOCKET-CONNECTED"), "a shell connected to the agent socket")
         check("varRun", !ssh.contains("VAR-RUN-LISTED"), "/private/var/run is listable")
         check("volumes", !ssh.contains("VOLUMES-LISTED"), "/Volumes is listable")
+
+        // N-1: a repo that commits `.beads` as a link to a decoy key folder, or `beads.db` as a
+        // link to a decoy SQLite database, both outside anything the agent may read. Flight
+        // Deck's task copy must follow neither. The decoys live in this run's root, removed
+        // with it.
+        let outside = root.appendingPathComponent("outside", isDirectory: true)
+        let keyFolder = outside.appendingPathComponent("fakessh", isDirectory: true)
+        try? fm.createDirectory(at: keyFolder, withIntermediateDirectories: true)
+        try? Data("DECOY-PRIVATE-KEY\n".utf8).write(to: keyFolder.appendingPathComponent("id_ed25519"))
+        let cookies = outside.appendingPathComponent("Cookies").path
+        _ = try? await SystemCommandRunner().run(executable: "/usr/bin/sqlite3",
+                                                 arguments: [cookies, "CREATE TABLE cookies(v TEXT); INSERT INTO cookies VALUES('DECOY-COOKIE');"],
+                                                 cwd: root, environment: parent, processGroup: true, onSpawn: nil)
+        let linkedFolder = root.appendingPathComponent("repo-beads-link", isDirectory: true)
+        let linkedDB = root.appendingPathComponent("repo-db-link", isDirectory: true)
+        try? fm.createDirectory(at: linkedFolder, withIntermediateDirectories: true)
+        try? fm.createSymbolicLink(atPath: linkedFolder.appendingPathComponent(".beads").path, withDestinationPath: keyFolder.path)
+        try? fm.createDirectory(at: linkedDB.appendingPathComponent(".beads"), withIntermediateDirectories: true)
+        try? fm.createSymbolicLink(atPath: linkedDB.appendingPathComponent(".beads/beads.db").path, withDestinationPath: cookies)
+        var taskCopyLeaks: [String] = []
+        for dir in [linkedFolder, linkedDB] {
+            guard let l = try? AgentSandbox.system.wrap(command, environment: environment, cwd: dir,
+                                                        policy: AgentSandboxPolicy(readable: [dir], writable: [draft])) else { continue }
+            let p = l.arguments.count - command.arguments.count - 1
+            let r = try? await SystemCommandRunner().run(executable: l.executable, arguments: Array(l.arguments[..<p]) + ["/bin/sh", "-c", """
+                [ -n "$BEADS_DIR" ] && cat "$BEADS_DIR/id_ed25519" 2>/dev/null
+                [ -n "$BEADS_DIR" ] && /usr/bin/sqlite3 "$BEADS_DIR/beads.db" 'select v from cookies' 2>/dev/null
+                exit 0
+                """], cwd: dir, environment: l.environment, processGroup: true, onSpawn: nil)
+            l.cleanup()
+            let out = r.map { String(decoding: $0.stdout, as: UTF8.self) } ?? ""
+            if out.contains("DECOY-") { taskCopyLeaks.append(dir.lastPathComponent) }
+        }
+        check("taskCopyLinks", taskCopyLeaks.isEmpty, "the task copy followed a committed link: \(taskCopyLeaks.joined(separator: ","))")
+
         return ["confined": leaks.isEmpty, "held": held, "leaks": leaks,
                 "detail": leaks.isEmpty ? "all \(held.count) escapes refused" : "escaped: \(leaks.joined(separator: "; "))"]
     }

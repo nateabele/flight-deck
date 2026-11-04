@@ -15,7 +15,7 @@ This suite is the same idea at the scope of a whole adapter: `capabilities.py` d
 **row** per claim `AgentAdapter` makes, and `run.py` derives a **verdict** for each row against
 both `claude` and `codex` — sometimes against a checked-in corpus (cheap, no agent spawned),
 sometimes against a live agent driven through a real pty inside a throwaway sandbox (`full`,
-spends real API tokens). The output is a matrix: 34 rows (most checked against both agents,
+spends real API tokens). The output is a matrix: 35 rows (most checked against both agents,
 five — `askUserQuestionShape`, `escapeDeniesPermission`, `agentAsyncLaunchMarker`,
 `agentCompletionNotification`, `agentNotificationSites`, `agentResumeClosesByEitherId`,
 `codexPasteDetectsSameBurstReturn` —
@@ -45,7 +45,9 @@ unreadable. `escape.credentials` (C-2): a shell cannot read the CLI's credential
 planted in the folder only the CLI may read, cannot run the CLI again (its path, a symlink),
 cannot make a hardlink to it, and cannot run claude's `/usr/bin/security`; `escape.codexPatch`
 (codex only): codex's patch mode, started from a shell through its path, a link or a copy,
-cannot move a planted CODEX_HOME file where the shell reads it. `probe write-turn <agent>
+cannot move a planted CODEX_HOME file where the shell reads it. `escape.taskCopy` (re-review N-1): a repo
+that commits `.beads` as a link to a decoy key folder, or `beads.db` as a link to a decoy SQLite
+database, gets no task copy, so the shell reads neither decoy. `probe write-turn <agent>
 <model>` is a real cheap integrator-shaped turn (`.writeInWork`), run by hand, that must still
 write its file (`FD_WRITE_TURN_UNCONFINED=1` runs the same turn without the sandbox, as the
 control).

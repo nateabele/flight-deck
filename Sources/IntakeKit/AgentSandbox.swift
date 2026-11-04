@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import SQLite3
 
 /// What a headless planning agent may touch (planning v2 wave 2, stream C). `readable` folders
@@ -126,6 +127,7 @@ public struct AgentSandbox: Sendable {
     enum Mode: Sendable { case confined, disabled }
 
     public static let defaultExecPath = "/usr/bin/sandbox-exec"
+    static let log = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "AgentSandbox")
     /// What every production launch uses.
     public static let system = AgentSandbox()
     /// Tests only: passes the command through unchanged, for a scripted `CommandRunner` that
@@ -203,9 +205,14 @@ public struct AgentSandbox: Sendable {
         for key in ["TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR"] { env[key] = scratch.path }
         env["xcrun_db"] = scratch.appendingPathComponent("xcrun_db").path
         try Self.isolateGit(&env, scratch: scratch, folders: Self.unique((policy.readable + policy.writable).map { Self.real($0.path) }))
-        if let beads = Self.copyTaskDatabase(from: policy.readable.map { Self.real($0.path) }, into: scratch) {
+        switch Self.copyTaskDatabase(from: policy.readable.map { Self.real($0.path) }, into: scratch) {
+        case .copied(let beads):
             env["BEADS_DIR"] = beads
             env["BEADS_DB"] = beads + "/beads.db"
+        case .refused(let why):
+            Self.log.error("no task copy for this agent: \(why, privacy: .public)")
+        case .none:
+            break
         }
         let arguments = Self.parameters(plan).flatMap { ["-D", $0] } + ["-p", Self.profile(plan), invoked]
             + Self.yieldingNestedSandboxes(agent, command.arguments)
@@ -413,28 +420,133 @@ public struct AgentSandbox: Sendable {
     /// into the scratch as `.beads` (`br` refuses a `BEADS_DIR` with any other name, measured):
     /// the database snapshotted with `VACUUM INTO` from a read-only open, which takes no lock on
     /// the real one, and every other file copied. Flight Deck stays the only writer of the real
-    /// `.beads`. Nil when there is none, or the copy fails (then `br` simply finds no copy).
-    static func copyTaskDatabase(from folders: [String], into scratch: URL) -> String? {
-        let fm = FileManager.default
-        guard let source = folders.lazy.map({ $0 + "/.beads" }).first(where: { path in
-            var isDirectory: ObjCBool = false
-            return fm.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
-        }) else { return nil }
-        let copy = scratch.appendingPathComponent(".beads").path
-        do {
-            try fm.createDirectory(atPath: copy, withIntermediateDirectories: false)
-            for item in try fm.contentsOfDirectory(atPath: source) where !item.hasPrefix("beads.db") && !item.hasSuffix(".lock") {
-                try fm.copyItem(atPath: source + "/" + item, toPath: copy + "/" + item)
+    /// `.beads`.
+    ///
+    /// Re-review N-1: this runs outside the sandbox on repo content, so it follows no link. The
+    /// folder is opened component by component with `O_NOFOLLOW`; `.beads` must be a real
+    /// folder holding only regular files, `taskCopyLimit` bytes at most; each file is opened
+    /// `O_NOFOLLOW` and checked to be the inode it was listed as; the database is opened with
+    /// `SQLITE_OPEN_NOFOLLOW`, and its and `.beads`' device and inode are checked before and
+    /// after the snapshot. Anything else refuses the copy, with the reason, and leaves nothing.
+    public static func copyTaskDatabase(from folders: [String], into scratch: URL) -> TaskDatabaseCopy {
+        for folder in folders {
+            guard let dirFD = openFolderNoFollow(folder) else { continue }
+            defer { close(dirFD) }
+            var beadsInfo = stat()
+            guard fstatat(dirFD, ".beads", &beadsInfo, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
+            guard (beadsInfo.st_mode & S_IFMT) == S_IFDIR else { return .refused("\(folder)/.beads is a link or not a folder") }
+            let beadsFD = openat(dirFD, ".beads", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard beadsFD >= 0 else { return .refused("\(folder)/.beads could not be opened without following a link") }
+            defer { close(beadsFD) }
+            let copy = scratch.appendingPathComponent(".beads").path
+            let result = copyBeads(beadsFD, source: folder + "/.beads", to: copy)
+            if case .refused = result { AgentSandbox.remove(URL(fileURLWithPath: copy, isDirectory: true)) }
+            return result
+        }
+        return .none
+    }
+
+    /// `br`'s backup folder inside `.beads`, the one folder the task copy leaves behind.
+    static let historyFolder = ".br_history"
+
+    /// The most the task copy takes, every file in `.beads` together.
+    public static let taskCopyLimit = 64 * 1024 * 1024
+
+    public enum TaskDatabaseCopy: Equatable, Sendable {
+        /// No readable folder has a `.beads`.
+        case none
+        /// The copy's path.
+        case copied(String)
+        /// Why the agent gets no copy.
+        case refused(String)
+    }
+
+    /// `path`, opened one component at a time, never through a link. Nil if any component is
+    /// missing or a link.
+    static func openFolderNoFollow(_ path: String) -> Int32? {
+        var fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        for part in path.split(separator: "/") {
+            let next = openat(fd, String(part), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            close(fd)
+            guard next >= 0 else { return nil }
+            fd = next
+        }
+        return fd
+    }
+
+    private static func copyBeads(_ beadsFD: Int32, source: String, to copy: String) -> TaskDatabaseCopy {
+        // List, then check every entry before copying any.
+        guard let listing = fdopendir(dup(beadsFD)) else { return .refused("\(source) could not be listed") }
+        var entries: [(name: String, info: stat)] = []
+        while let entry = readdir(listing) {
+            let name = withUnsafeBytes(of: entry.pointee.d_name) { String(decoding: $0.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self) }
+            if name == "." || name == ".." { continue }
+            var info = stat()
+            guard fstatat(beadsFD, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { closedir(listing); return .refused("\(source)/\(name) vanished") }
+            entries.append((name, info))
+        }
+        closedir(listing)
+        // `br` keeps backups in `.br_history/`, a real folder in every workspace; reads never
+        // need it, so it is left behind, unopened. As a link it is refused like any other.
+        entries.removeAll { $0.name == historyFolder && ($0.info.st_mode & S_IFMT) == S_IFDIR }
+        if let odd = entries.first(where: { ($0.info.st_mode & S_IFMT) != S_IFREG }) {
+            return .refused("\(source)/\(odd.name) is a link or not a regular file")
+        }
+        let files = entries.filter { !$0.name.hasSuffix(".lock") }
+        guard files.reduce(0, { $0 + Int($1.info.st_size) }) <= taskCopyLimit else {
+            return .refused("\(source) holds more than \(taskCopyLimit / 1024 / 1024) MB")
+        }
+        guard mkdir(copy, 0o700) == 0 else { return .refused("the copy folder could not be made: errno \(errno)") }
+        for file in files where !file.name.hasPrefix("beads.db") {
+            guard copyRegularFile(beadsFD, file.name, expected: file.info, to: copy + "/" + file.name) else {
+                return .refused("\(source)/\(file.name) changed or could not be copied")
             }
-        } catch { return nil }
-        let database = source + "/beads.db"
-        guard fm.fileExists(atPath: database) else { return copy }
+        }
+        guard let database = files.first(where: { $0.name == "beads.db" }) else { return .copied(copy) }
+        // SQLite opens by path, so the path must still name the inodes just checked, before and after.
+        let dbPath = source + "/beads.db"
+        func same() -> Bool {
+            var folderNow = stat(), beadsNow = stat(), dbNow = stat()
+            return fstat(beadsFD, &beadsNow) == 0 && lstat(source, &folderNow) == 0 && lstat(dbPath, &dbNow) == 0
+                && folderNow.st_ino == beadsNow.st_ino && folderNow.st_dev == beadsNow.st_dev
+                && dbNow.st_ino == database.info.st_ino && dbNow.st_dev == database.info.st_dev
+                && (dbNow.st_mode & S_IFMT) == S_IFREG
+        }
+        guard same() else { return .refused("\(dbPath) changed before the snapshot") }
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
-        guard sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return nil }
+        guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK else {
+            return .refused("\(dbPath) could not be opened read-only without following a link")
+        }
         sqlite3_busy_timeout(db, 5000)
         let target = (copy + "/beads.db").replacingOccurrences(of: "'", with: "''")
-        return sqlite3_exec(db, "VACUUM INTO '\(target)'", nil, nil, nil) == SQLITE_OK ? copy : nil
+        guard sqlite3_exec(db, "VACUUM INTO '\(target)'", nil, nil, nil) == SQLITE_OK else { return .refused("\(dbPath) could not be snapshotted") }
+        guard same() else { return .refused("\(dbPath) changed during the snapshot") }
+        return .copied(copy)
+    }
+
+    /// One regular file, opened `O_NOFOLLOW` relative to its folder and checked to be the inode
+    /// it was listed as, written to a new file that must not exist.
+    private static func copyRegularFile(_ folderFD: Int32, _ name: String, expected: stat, to target: String) -> Bool {
+        let input = openat(folderFD, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard input >= 0 else { return false }
+        defer { close(input) }
+        var info = stat()
+        guard fstat(input, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_ino == expected.st_ino,
+              info.st_dev == expected.st_dev, info.st_size <= taskCopyLimit else { return false }
+        let output = open(target, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard output >= 0 else { return false }
+        defer { close(output) }
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        var total = 0
+        while true {
+            let n = read(input, &buffer, buffer.count)
+            if n == 0 { return true }
+            guard n > 0 else { return false }
+            total += n
+            guard total <= taskCopyLimit, write(output, buffer, n) == n else { return false }
+        }
     }
 
     /// Review C-1: the user's global and system git config define diff drivers, textconv,
