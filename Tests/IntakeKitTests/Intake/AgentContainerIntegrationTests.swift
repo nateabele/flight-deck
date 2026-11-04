@@ -111,6 +111,54 @@ final class AgentContainerIntegrationTests: XCTestCase {
                                          cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
     }
 
+    /// A codex launch with a decoy login, its command swapped after the image, as `grokTurn`.
+    private func codexTurn(_ runtime: AgentContainerRuntime, store: URL, decoy: String, repo: URL) async throws -> AgentLaunch {
+        let decoyHome = root.appendingPathComponent("decoy-home", isDirectory: true)
+        let codexHome = decoyHome.appendingPathComponent(".codex", isDirectory: true)
+        try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
+        let claims = Data("{\"exp\":4102444800}".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        try Data("{\"tokens\":{\"access_token\":\"x.\(claims).\(decoy)\",\"account_id\":\"acct\"}}".utf8)
+            .write(to: codexHome.appendingPathComponent("auth.json"))
+        let sandbox = AgentSandbox(container: AgentContainer(runtime: runtime, homesRoot: store,
+                                                             login: AgentLogin(keychain: { _ in nil }, userHome: decoyHome.path)))
+        return try await sandbox.confine(("codex", ["exec", "hi"], []), environment: ["PATH": "/usr/bin:/bin", "CODEX_HOME": codexHome.path],
+                                         cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+    }
+
+    /// F-R18: codex's proxy passes exactly `GET /backend-api/wham/accounts/check` (to the host,
+    /// whose 401 for the decoy shows it went through), and refuses every variant at the proxy.
+    func testCodexsProxyPassesOnlyTheGETRoutingCheckAmongWhamPaths() async throws {
+        let runtime = try readyRuntime()
+        let repo = root.appendingPathComponent("repo"), store = root.appendingPathComponent("store")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        let launch = try await codexTurn(runtime, store: store, decoy: "DECOY-\(UUID().uuidString.prefix(8))", repo: repo)
+        let out = try await run(launch, try swapped(launch, runtime, """
+            p() { echo "$1 $2 $(curl -s -m 15 --cacert /run/fd-tls/ca.pem -X "$1" "https://fd-proxy:8443$2" | head -c 60)"; }
+            p GET /backend-api/wham/accounts/check
+            p POST /backend-api/wham/accounts/check
+            p HEAD /backend-api/wham/accounts/check
+            p GET '/backend-api/wham/accounts/check?x=1'
+            p GET /backend-api/wham/accounts/check/x
+            p GET /backend-api/wham/accounts/checkx
+            p POST /backend-api/wham/tasks
+            p GET /backend-api/wham/settings/user
+            p POST /backend-api/wham/remote/control/server/enroll
+            """), cwd: repo)
+        launch.cleanup()
+        let lines = out.split(separator: "\n").map(String.init)
+        func refused(_ prefix: String) -> Bool { lines.contains { $0.hasPrefix(prefix + " ") && $0.contains("fd-proxy: path not allowed") } }
+        XCTAssertTrue(lines.contains { $0.hasPrefix("GET /backend-api/wham/accounts/check ") && !$0.contains("fd-proxy") },
+                      "the routing check goes through: \(out)")
+        for refusedPrefix in ["POST /backend-api/wham/accounts/check", "GET /backend-api/wham/accounts/check?x=1",
+                              "GET /backend-api/wham/accounts/check/x", "GET /backend-api/wham/accounts/checkx",
+                              "POST /backend-api/wham/tasks", "GET /backend-api/wham/settings/user",
+                              "POST /backend-api/wham/remote/control/server/enroll"] {
+            XCTAssertTrue(refused(refusedPrefix), "\(refusedPrefix) refused at the proxy: \(out)")
+        }
+        XCTAssertFalse(lines.contains { $0.hasPrefix("HEAD ") && !$0.contains("fd-proxy") && $0.count > "HEAD /backend-api/wham/accounts/check ".count },
+                       "HEAD is not GET")
+    }
+
     private func swapped(_ launch: AgentLaunch, _ runtime: AgentContainerRuntime, _ script: String) throws -> [String] {
         let image = try XCTUnwrap(runtime.imageTag)
         let at = try XCTUnwrap(launch.arguments.firstIndex(of: image))

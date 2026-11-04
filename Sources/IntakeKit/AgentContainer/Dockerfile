@@ -230,8 +230,14 @@ ns=$(echo $resolvers | awk '{ print $1 }')
   echo "  server {"
   echo "    listen 8080; listen 8443 ssl; ssl_certificate /run/fd-proxy/tls.pem; ssl_certificate_key /run/fd-proxy/tls.key;"
   for rule in "${rules[@]}"; do
-    [[ "$rule" =~ ^allow\ (\^/[][A-Za-z0-9/._()|*+?-]*\$)$ ]] || fail "bad allowed path"
-    echo "    location ~ \"${BASH_REMATCH[1]}\" {"
+    # `allow ANY <regex>`, or `allow GET <regex>`: GET alone and no query string (F-R18).
+    [[ "$rule" =~ ^allow\ (ANY|GET)\ (\^/[][A-Za-z0-9/._()|*+?-]*\$)$ ]] || fail "bad allowed path"
+    echo "    location ~ \"${BASH_REMATCH[2]}\" {"
+    if [ "${BASH_REMATCH[1]}" = GET ]; then
+      echo "      set \$fd_refuse 0; access_log /run/fd-proxy/refused fd_refused if=\$fd_refuse;"
+      echo "      if (\$request_method != GET) { set \$fd_refuse 1; return 403 \"fd-proxy: path not allowed\\n\"; }"
+      echo "      if (\$args != \"\") { set \$fd_refuse 1; return 403 \"fd-proxy: path not allowed\\n\"; }"
+    fi
     echo "      set \$fd_up $host; proxy_pass https://\$fd_up;"
     echo "      proxy_ssl_server_name on; proxy_ssl_name $host; proxy_ssl_verify on; proxy_ssl_verify_depth 4;"
     echo "      proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;"

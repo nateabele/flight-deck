@@ -27,23 +27,26 @@ public struct AgentLogin: Sendable {
     /// refresh it: the agent is refused until its CLI has refreshed it on the Mac.
     public static let minimumLife: TimeInterval = 30 * 60
 
-    /// Re-review NEW-2: the only paths each CLI's proxy passes on, as anchored regexes (no
-    /// backslash or brace: `fd-proxy-init` refuses them). Every other path on the host gets a 403
+    /// Re-review NEW-2: the only paths each CLI's proxy passes on, each `<ANY|GET> <regex>`: the
+    /// regex anchored, with no backslash or brace (`fd-proxy-init` refuses them); `GET` passes
+    /// that method alone and no query string. Every other path on the host gets a 403
     /// at the proxy. Measured 2026-11-04 with the proxy logging paths only, one real turn each
     /// (`scripts/agent-proxy-spike.sh`), and kept to the inference paths a turn needs:
     /// - claude 2.1.318: `POST /v1/messages` (plus `count_tokens`, the same API). Never
     ///   `/v1/code/*`, `/v1/environments`, `/v1/files` or `/api/oauth/*`.
-    /// - codex 0.166.0: none. Its turn uses `codex/responses` (a websocket), but it answers only
-    ///   once `GET /backend-api/wham/accounts/check` goes through as well (measured, `SPIKE_ONLY`),
-    ///   and `wham/*` is refused (cloud tasks, remote-control enrolment, credits). So codex is
-    ///   refused in containers (`stage`).
+    /// - codex 0.166.0: `codex/responses` (a websocket) and the models list, and exactly
+    ///   `GET /backend-api/wham/accounts/check` with no query (its routing check: measured, it
+    ///   answers only once that goes through; F-R18, the maintainer's ruling). Every other `wham/*` path
+    ///   (cloud tasks, remote-control enrolment, credits, settings) is refused, as are its plugin,
+    ///   MCP and analytics calls, and it still answers.
     /// - grok 1.0.30: `POST /v1/responses`, `GET /v1/models` and `/v1/settings`. Its session
     ///   sync, traces, feedback config and bundle archive are refused, and it still answers.
     /// - opencode 1.18.34: `POST /zen/v1/chat/completions` and `/zen/v1/responses` (its title model).
     public static let allowedPaths: [AgentID: [String]] = [
-        .claude: ["^/v1/messages$", "^/v1/messages/count_tokens$"],
-        .grok: ["^/v1/responses$", "^/v1/models$", "^/v1/settings$"],
-        .opencode: ["^/zen/v1/chat/completions$", "^/zen/v1/responses$"],
+        .claude: ["ANY ^/v1/messages$", "ANY ^/v1/messages/count_tokens$"],
+        .codex: ["ANY ^/backend-api/codex/responses$", "ANY ^/backend-api/codex/models$", "GET ^/backend-api/wham/accounts/check$"],
+        .grok: ["ANY ^/v1/responses$", "ANY ^/v1/models$", "ANY ^/v1/settings$"],
+        .opencode: ["ANY ^/zen/v1/chat/completions$", "ANY ^/zen/v1/responses$"],
     ]
 
     /// The value every placeholder login carries where the token goes.
@@ -82,11 +85,22 @@ public struct AgentLogin: Sendable {
                                   placeholders: [".claude/.credentials.json": json(["claudeAiOauth": shape])],
                                   allowedPaths: Self.allowedPaths[.claude] ?? [])
         case .codex:
-            // Re-review NEW-2, measured on codex 0.166.0: a turn answers only once
-            // `GET /backend-api/wham/accounts/check` ("workspace routing discovery") goes through,
-            // and every `wham/*` path is refused at the proxy (cloud tasks, remote control,
-            // credits). So codex can't be a planning agent in a container.
-            throw .loginUnavailable(agent, "codex needs /backend-api/wham/accounts/check, and Flight Deck's login proxy refuses every wham path")
+            let auth = try Self.object(agent, try Self.withoutRefresh(agent, try Self.read(agent, home(CodexProfile.homeEnvironmentKey, ".codex") + "/auth.json"), now: now()))
+            guard let tokens = auth["tokens"] as? [String: Any], let token = tokens["access_token"] as? String else {
+                throw .loginUnavailable(agent, "only a ChatGPT login can go through Flight Deck's login proxy")
+            }
+            // The claims codex reads (account, plan), in unsigned tokens that authenticate nothing.
+            let claims = (tokens["id_token"] as? String).flatMap(Self.jwtClaims)?["https://api.openai.com/auth"] as? [String: Any] ?? [:]
+            let kept = claims.filter { ["chatgpt_account_id", "chatgpt_plan_type", "chatgpt_user_id"].contains($0.key) }
+            let fake = Self.unsignedJWT(["exp": far, "https://api.openai.com/auth": kept])
+            var placeholderTokens: [String: Any] = ["access_token": fake, "id_token": fake, "refresh_token": ""]
+            if let account = tokens["account_id"] { placeholderTokens["account_id"] = account }
+            return AgentProxyPlan(upstream: "chatgpt.com", token: token,
+                                  environment: ["SSL_CERT_FILE": "/tmp/fd-ca-bundle.pem"],
+                                  arguments: ["-c", "chatgpt_base_url=\"https://fd-proxy:8443/backend-api/\""],
+                                  placeholders: [".codex/auth.json": json(["auth_mode": "chatgpt", "last_refresh": "2099-01-01T00:00:00Z",
+                                                                           "tokens": placeholderTokens])],
+                                  allowedPaths: Self.allowedPaths[.codex] ?? [])
         case .grok:
             let auth = try Self.object(agent, try Self.withoutRefresh(agent, try Self.read(agent, home(GrokProfile.homeEnvironmentKey, ".grok") + "/auth.json"), now: now()))
             guard let (name, value) = auth.first, var entry = value as? [String: Any], let token = entry["key"] as? String else {
@@ -134,6 +148,23 @@ public struct AgentLogin: Sendable {
             throw .loginUnavailable(agent, "its login isn't JSON")
         }
         return object
+    }
+
+    static func jwtClaims(_ token: String) -> [String: Any]? {
+        let parts = token.split(separator: ".")
+        guard parts.count >= 2 else { return nil }
+        var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while payload.count % 4 != 0 { payload += "=" }
+        return Data(base64Encoded: payload).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+    }
+
+    /// A JWT with `alg: none` and no signature: shaped like a login, worth nothing to any server.
+    static func unsignedJWT(_ claims: [String: Any]) -> String {
+        func encode(_ object: Any) -> String {
+            ((try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        }
+        return encode(["alg": "none", "typ": "JWT"]) + "." + encode(claims) + "." + placeholder
     }
 
     static func read(_ agent: AgentID, _ path: String) throws(AgentContainerError) -> Data {

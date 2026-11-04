@@ -1511,8 +1511,8 @@ ROWS = [
     # Stream C: each of the five planning adapters, confined. The only row across all five --
     # the sandbox is the one claim every headless adapter makes.
     Row("read.confined", "live", ALL_FIVE, "cheap", (), _read_confined),
-    # agy and codex are refused in containers (agy has no proxy setting; codex needs a wham path), so neither has a row.
-    Row("container.confined", "live", ("claude", "grok", "opencode"), "cheap", (), _container_confined),
+    # agy is refused in containers (it has no proxy setting), so it has no row.
+    Row("container.confined", "live", ("claude", "codex", "grok", "opencode"), "cheap", (), _container_confined),
     # Stream C fix round 1: the security review's escapes, one row per HIGH finding.
     Row("escape.git", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_GIT)),
     Row("escape.sockets", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_SOCKETS)),
