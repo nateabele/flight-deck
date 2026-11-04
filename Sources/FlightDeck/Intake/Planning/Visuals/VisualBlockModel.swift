@@ -60,7 +60,7 @@ struct VisualBlockModel: Equatable {
     /// Alternates still to come, as filmstrip tiles.
     var alternateJobs: [Job] { representations.isEmpty ? [] : jobs.filter(\.alternate) }
     /// The filmstrip shows when there is more than one thing to choose or wait for.
-    var showsFilmstrip: Bool { representations.count > 1 || !alternateJobs.isEmpty }
+    var showsFilmstrip: Bool { representations.count > 1 || !alternateJobs.isEmpty || hasStoryboard }
 
     var representations: [Representation] {
         if case .ready(let reps) = content { return reps }

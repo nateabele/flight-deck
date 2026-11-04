@@ -284,6 +284,10 @@ final class VisualBlockOverlay {
                 block.update(model: model, caption: ref.caption)
             } else {
                 block = VisualBlockView(model: model, caption: ref.caption, store: store)
+                block.onModelStale = { [weak self] in
+                    self?.reload()
+                    self?.refresh()
+                }
                 block.onNeedsLive = { [weak self] block in
                     self?.onScreen.remove(ObjectIdentifier(block))
                     self?.updateLiveness()

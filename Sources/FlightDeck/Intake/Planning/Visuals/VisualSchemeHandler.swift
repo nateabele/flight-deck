@@ -1,4 +1,5 @@
 import AppKit
+import FleetKit
 import IntakeKit
 import WebKit
 
@@ -114,10 +115,13 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
 /// What draws a revision.
 enum VisualRenderer: Equatable {
     /// `image`: a picture the provider wrote (`fd.diagram.svg`, an `svg` or `png` entry), shown
-    /// as an `<img>` so nothing in it runs.
-    case mermaid, image, unsupported
+    /// as an `<img>` so nothing in it runs. `canvas`: a comp (P2b). The app's canvas draws it
+    /// (`CanvasAttachmentView`) and its pictures are the stored snapshots the canvas took; this
+    /// scheme never builds a page for it.
+    case mermaid, image, canvas, unsupported
 
     static func of(_ manifest: VisualManifest) -> VisualRenderer {
+        if CanvasCompFiles.isCanvas(manifest) { return .canvas }
         if manifest.provider == "fd.diagram.mermaid" || manifest.kind == "mermaid" || manifest.entry.hasSuffix(".mmd") { return .mermaid }
         let ext = (manifest.entry as NSString).pathExtension.lowercased()
         if ["svg", "png", "jpg", "jpeg"].contains(ext) { return .image }

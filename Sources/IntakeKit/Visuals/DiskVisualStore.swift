@@ -79,6 +79,12 @@ public struct DiskVisualStore: VisualStoreReading, Sendable {
         return VisualFileSlice(data: Data(data.prefix(got)), size: size)
     }
 
+    /// `r<n>/pins.json`, read as confined as every other file; nil when there is none.
+    public func pins(_ id: VisualID, r: Int) -> VisualPins? {
+        guard r >= 0, revision(id, r: r) != nil else { return nil }
+        return read(VisualPins.self, ["visuals", id.rawValue, "r\(r)", CanvasCompFiles.pins])
+    }
+
     // MARK: - Confined opening
 
     /// `r<n>` with a plain decimal `n`: not `r01`, `r-1` or `r1x`, which would be a second name

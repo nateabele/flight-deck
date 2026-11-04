@@ -20,6 +20,8 @@ struct IntakeThreadMessage: Codable, Equatable {
     var elementID: String
     var subjectRevision: String
     var messageID: String
+    /// The visual the comp's canvas was made for (its owner), so a thread the message opens is anchored to the block.
+    var visualID: String = ""
 }
 
 protocol IntakeThreadInbox {
@@ -29,4 +31,6 @@ protocol IntakeThreadInbox {
 }
 
 /// A refusal the thread itself gives (it is closed, or unknown), as opposed to a transient failure: not retried.
-enum IntakeThreadInboxError: Error, Equatable { case rejected(String) }
+/// `later`: the thread cannot take it right now (the intake is between states, or has no agent yet); the row stays queued
+/// and is delivered again on a later drain, without counting toward the uncertain limit.
+enum IntakeThreadInboxError: Error, Equatable { case rejected(String), later }

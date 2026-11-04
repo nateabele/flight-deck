@@ -10,7 +10,7 @@ carried forward on trust.
 Found during the P3-core build (2026-11-01). Nothing here blocks the core.
 
 - **Done in wave 2 (stream A):** `ProviderHost` reads `visualProviders.disabled.v2`, the bundled `fd.diagram.mermaid` and `fd.diagram.svg` ship, ThreadRunner and rounds call providers, and `provider check --sample` makes one visual per kind.
-- **`fd.comp.canvas` is deferred** until P2b lands the canvas (stream D implements `CanvasCompMaking`).
+- **`fd.comp.canvas` ships (P2b)** in `Resources/VisualProviders/fd.comp.canvas/`, bundled through the `Resources/VisualProviders` folder reference.
 - **Only claude makes visuals.** Grok is off until a live `write.scoped` probe; codex, gemini and OpenCode wait on stream C's sandbox as the write boundary (review ruling 4).
 - **Image reading is claude only.** Codex, grok, gemini and OpenCode reviewers get visual sources; a full-tier `image.read` cell that has each read a known PNG would settle which can see it.
 - **The Mac draws `svg`, `png` and Mermaid revisions only.** An `html` provider's page is not drawn on the Mac yet (the phone runs it); the Mac's content rules are already in place for it.
@@ -27,6 +27,13 @@ Found during the P3-core build (2026-11-01). Nothing here blocks the core.
 - **Manifest minors:** the contract is read only after the full TOML parse (so contract-2 syntax gives a parse error, not "needs a newer Flight Deck"); the root missing-key line number is cosmetic; a self-loop hop limit (`a`→`a`) is untested; the fallback `[` break also matches a multi-line array line.
 - **`provider check` minors:** line numbers for missing files come from a text search of `provider.toml`.
 - **Skill installer:** the sidecar write and `removeStaging` were fixed for links and live staging folders, but a refresh of a folder that has a `.git` never happens by design.
+
+## Canvas comps (P2b), deferred
+
+- **A failed comp edit is not shown on the block.** ThreadRunner records why in `threads/comp-edits/<visual>-r<n>.failed`; the block keeps the old revision and says nothing.
+- **Pins are mirrored only when the Mac asks** (a comment added in Comment mode, or entering it). A comment made in the canvas window itself reaches `pins.json` the next time the block enters Comment mode.
+- **No player script on the phone yet.** Comp pages are static until the canvas session adds a read-only player to `export-checkpoint` (spec, "Errata: wave 2 comps", lists what it must satisfy).
+- **Re-rendering an old checkpoint** after the kit moves on (`version_missing`) stays a follow-up (§18).
 
 ## Resolved (kept for the reasoning trail)
 

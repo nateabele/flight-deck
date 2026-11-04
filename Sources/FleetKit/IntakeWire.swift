@@ -132,6 +132,11 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
     /// would otherwise miss while the phone shows the review: a changed tag is the phone's cue to
     /// read `intake.review` again. nil outside review.
     public var reviewTag: String?
+    /// true from a Mac that stores canvas comps (P2b): a comp revision's `export/` pages, one per state
+    /// (`<screen>@<viewport>.html`), are fetched through `intake.visualFetch` like any revision file and
+    /// shown live. The phone's licence to open a comp's page for the chosen state and size. nil from an
+    /// older Mac, and the phone treats a comp like any other visual.
+    public var comps: Bool?
 
     public init(
         etag: String, project: UUID, summary: WireIntakeSummary, intent: String,
@@ -143,7 +148,7 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
         roundsMenu: WireRoundsMenu? = nil, roundsLock: WireRoundsLock? = nil,
         structuredQuestions: Bool? = nil, threads: Bool? = nil,
         visuals: Bool? = nil, halted: WireHalt? = nil, retry: Bool? = nil,
-        review: Bool? = nil, reviewTag: String? = nil
+        review: Bool? = nil, reviewTag: String? = nil, comps: Bool? = nil
     ) {
         self.etag = etag; self.project = project; self.summary = summary; self.intent = intent
         self.progress = progress; self.board = board; self.agents = agents; self.rounds = rounds
@@ -159,6 +164,7 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
         self.retry = retry
         self.review = review
         self.reviewTag = reviewTag
+        self.comps = comps
     }
 }
 

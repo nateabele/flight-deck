@@ -1,5 +1,6 @@
 import AppKit
 import IntakeKit
+import SwiftUI
 
 /// One `fd-visual` block in the plan (spec §8, option B of the approved render): a header, the
 /// body with the selected representation, and a filmstrip of every representation underneath.
@@ -71,6 +72,11 @@ final class VisualBlockView: NSView {
     private let addTile = VisualTile()
     private let placeholder = FlippedBox()
     private var web: VisualWebView?
+    /// A comp's live body (P2b): the canvas's attachment view, hosted. Nil while the block shows a picture.
+    private var compHost: NSView?
+    /// The comp body's mode, state and size, which the header drives.
+    let compState = CanvasCompBlockState()
+    private var modeControl: NSSegmentedControl?
     /// Web views that left live mode and are waiting for their picture to be taken.
     private var retiring: [VisualWebView] = []
 
@@ -172,6 +178,18 @@ final class VisualBlockView: NSView {
         sizesControl?.removeFromSuperview()
         statesControl = segmented(rep.revision.manifest.states, current: state, action: #selector(stateChosen(_:)), id: "visual-states", label: "State")
         sizesControl = segmented(rep.revision.manifest.sizes, current: size, action: #selector(sizeChosen(_:)), id: "visual-sizes", label: "Size")
+        modeControl?.removeFromSuperview()
+        modeControl = nil
+        if compHost != nil {
+            let control = NSSegmentedControl(labels: CanvasAttachmentMode.allModes.map(\.segmentTitle), trackingMode: .selectOne,
+                                             target: self, action: #selector(compModeChosen(_:)))
+            control.controlSize = .small
+            control.selectedSegment = CanvasAttachmentMode.allModes.firstIndex(of: compState.mode) ?? 0
+            control.setAccessibilityIdentifier("visual-comp-mode")
+            control.setAccessibilityLabel("Comp mode")
+            header.addSubview(control)
+            modeControl = control
+        }
         askButton?.removeFromSuperview()
         askButton = nil
         if onAsk != nil {
@@ -219,6 +237,7 @@ final class VisualBlockView: NSView {
         jobTiles.forEach { $0.removeFromSuperview() }
         jobTiles = []
         addTile.removeFromSuperview()
+        if model.hasStoryboard, let rep = shown { rebuildStoryboard(rep); return }
         guard model.showsFilmstrip else { return }
         for (i, rep) in model.representations.enumerated() {
             let tile = VisualTile()
@@ -338,6 +357,8 @@ final class VisualBlockView: NSView {
     }
 
     private func picture(_ rep: VisualBlockModel.Representation, into pane: VisualPane) {
+        // The live comp fills the body; no picture behind it.
+        if pane === mainPane, compHost != nil { return }
         pane.image = (pane === mainPane && !comparing && !hasStored(rep) ? fitted(rep) : nil) ?? storedOrCached(rep)
         // A picture already shown (the live view's fitted capture) stays: a full-size render of
         // the same revision would lay out differently and make the body jump (B-M2).
@@ -397,6 +418,7 @@ final class VisualBlockView: NSView {
     /// may have one). Not while comparing: both panes are pictures then.
     func goLive() {
         guard !isLive, !comparing, let rep = shown, let store else { return }
+        if VisualRenderer.of(rep.revision.manifest) == .canvas { return goLiveComp(rep, store: store) }
         let web = VisualWebView(store: store, frame: mainPane.contentFrame, fit: true)
         web.onStatus = { [weak self] status in self?.liveStatusChanged(status) }
         mainPane.attach(web.view)
@@ -415,6 +437,17 @@ final class VisualBlockView: NSView {
     /// in the cache as the block's picture. The picture is filed under the fitted key: the live view
     /// is scaled to the body, so it is not the full-size render the plain key stands for.
     func goSnapshot() {
+        if let host = compHost {
+            // A comp's picture is its stored snapshot, which the canvas took; nothing is captured from the live view.
+            isLive = false
+            drawState = "picture"
+            compHost = nil
+            compState.mode = .readOnly
+            mainPane.detachWeb(host)
+            VisualLivePool.shared.release(self)
+            rebuildHeader(); rebuildBody()
+            return
+        }
         guard isLive, let web else { return }
         isLive = false
         drawState = "picture"
@@ -500,6 +533,104 @@ final class VisualBlockView: NSView {
         }
     }
 
+    // MARK: - Comps (P2b)
+
+    /// Mounts the comp read-only at its revision's exact checkpoint, through the canvas. Without the app's canvas (or with
+    /// it off) the block keeps the stored picture, which is the canvas's own snapshot.
+    private func goLiveComp(_ rep: VisualBlockModel.Representation, store: any VisualStoreReading) {
+        guard let engine = CanvasCompHost.engine, CanvasCompHost.enabled(), let artifact = CanvasCompHost.artifact(rep.revision, store: store) else {
+            drawState = "picture, comp (Canvas is off)"
+            return
+        }
+        compState.mode = .readOnly
+        compState.screen = snapshotKey(rep).state
+        compState.viewport = snapshotKey(rep).size
+        let body = CanvasCompBlockBody(artifact: artifact, state: compState,
+            onSave: { [weak self] saved in
+                CanvasCompHost.onEdited?(saved)
+                self?.setCompMode(.readOnly)
+                self?.watchForRevision(saved.revision)
+            },
+            onComment: { Task { await CanvasCompHost.mirrorPins(artifact) } })
+            .environment(\.canvasAttachmentEngine, engine)
+        let host = NSHostingView(rootView: body)
+        host.setAccessibilityIdentifier("visual-comp-body")
+        // The hosted body is not opaque everywhere (its caption row): the picture must not show through behind it.
+        mainPane.image = nil
+        mainPane.message = nil
+        mainPane.attach(host)
+        compHost = host
+        isLive = true
+        drawState = "live, comp, read only"
+        rebuildHeader()
+    }
+
+    /// The comp body's mode: read only, the restricted text edit, or comments (D9).
+    func setCompMode(_ mode: CanvasAttachmentMode) {
+        guard compHost != nil else { return }
+        compState.mode = mode
+        modeControl?.selectedSegment = CanvasAttachmentMode.allModes.firstIndex(of: mode) ?? 0
+        drawState = "live, comp, " + (mode == .readOnly ? "read only" : mode == .edit ? "editing text" : "comments")
+        if mode == .annotate, let rep = shown, let store, let artifact = CanvasCompHost.artifact(rep.revision, store: store) {
+            Task { await CanvasCompHost.mirrorPins(artifact) }
+        }
+    }
+
+    @objc private func compModeChosen(_ sender: NSSegmentedControl) {
+        guard CanvasAttachmentMode.allModes.indices.contains(sender.selectedSegment) else { return }
+        setCompMode(CanvasAttachmentMode.allModes[sender.selectedSegment])
+    }
+
+    /// A flow's storyboard: one tile per screen, in step order, each the stored picture of that screen at the block's
+    /// size. Choosing a tile shows that screen.
+    private func rebuildStoryboard(_ rep: VisualBlockModel.Representation) {
+        let manifest = rep.revision.manifest
+        let current = snapshotKey(rep)
+        for (i, screen) in manifest.states.enumerated() {
+            let tile = VisualTile()
+            tile.label = "\(i + 1). \(screen)"
+            tile.isSelected = screen == current.state
+            tile.onClick = { [weak self] in self?.chooseState(screen) }
+            tile.setAccessibilityIdentifier("visual-storyboard-\(i)")
+            let key = VisualSnapshotKey(state: screen, size: current.size)
+            if manifest.files.contains(where: { $0.path == key.fileName }), let store,
+               let slice = store.read(rep.revision.id, r: rep.revision.r, name: key.fileName, offset: 0, limit: VisualStoreLimits.maxFileBytes) {
+                tile.image = NSImage(data: slice.data)
+            }
+            filmstrip.addSubview(tile)
+            tiles.append(tile)
+        }
+        needsLayout = true
+    }
+
+    /// Shows state `name` (a storyboard tile, or a test).
+    func chooseState(_ name: String) {
+        guard let rep = shown, rep.revision.manifest.states.contains(name) else { return }
+        state = name
+        rebuildHeader()
+        refreshAfterVariantChange()
+        if compHost == nil { rebuildBody() }
+    }
+
+    /// Asked to show the model again: a saved edit's revision has landed.
+    var onModelStale: (() -> Void)?
+    /// Watches the store for revision `r` of this block's visual after a save.
+    /// ThreadRunner makes the revision a moment after the save; until then the block shows the one it was made from.
+    func watchForRevision(_ r: Int, timeout: Duration = .seconds(120), interval: Duration = .milliseconds(500)) {
+        guard let id = VisualID(rawValue: model.id) else { return }
+        let deadline = ContinuousClock.now + timeout
+        Task { @MainActor [weak self] in
+            while ContinuousClock.now < deadline {
+                guard let self, let store = self.store else { return }
+                if store.revision(id, r: r) != nil { self.onModelStale?(); return }
+                try? await Task.sleep(for: interval)
+            }
+        }
+    }
+
+    /// Whether the comp body is mounted (tests).
+    var holdsComp: Bool { compHost != nil }
+
     // MARK: - Actions
 
     private func choose(_ index: Int) {
@@ -554,6 +685,12 @@ final class VisualBlockView: NSView {
     }
 
     private func refreshAfterVariantChange() {
+        if compHost != nil, let rep = shown {
+            compState.screen = snapshotKey(rep).state
+            compState.viewport = snapshotKey(rep).size
+            rebuildFilmstrip()
+            return
+        }
         if isLive, let rep = shown {
             liveStatus = .loading
             drawState = "live, loading"
@@ -597,6 +734,7 @@ final class VisualBlockView: NSView {
             right -= 8
         }
         placeRight(askButton)
+        placeRight(modeControl)
         placeRight(compareButton)
         placeRight(sizesControl)
         placeRight(statesControl)
@@ -624,10 +762,12 @@ final class VisualBlockView: NSView {
             mainPane.frame = body.bounds
         }
         filmstrip.frame = NSRect(x: 0, y: h + bodyHeight, width: w, height: filmstrip.isHidden ? 0 : VisualBlockLayout.filmstrip)
-        let count = CGFloat(tiles.count + jobTiles.count + 1)
+        // A storyboard has no "＋ Another view…" tile.
+        let strip = addTile.superview == nil ? tiles + jobTiles : tiles + jobTiles + [addTile]
+        let count = CGFloat(max(1, strip.count))
         let gap: CGFloat = 12
         let tileWidth = min(180, (w - 28 - gap * (count - 1)) / count)
-        for (i, tile) in (tiles + jobTiles + [addTile]).enumerated() {
+        for (i, tile) in strip.enumerated() {
             tile.frame = NSRect(x: 14 + CGFloat(i) * (tileWidth + gap), y: 12, width: tileWidth, height: VisualBlockLayout.filmstrip - 24)
         }
     }

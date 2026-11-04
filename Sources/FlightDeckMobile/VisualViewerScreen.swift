@@ -4,11 +4,18 @@ import SwiftUI
 import UIKit
 import WebKit
 
-/// Serves a revision's cached files to the viewer's web view as `fdvisual://<id>/r<n>/<path>`
-/// (V-R2). **The web view's only door to bytes**, so what it refuses is what a page cannot reach:
-/// a URL must name this visual and this revision, a file the ref lists, which is in the cache
-/// with the content the ref promised. Anything else, `..` and other schemes included, is refused.
-/// No request ever leaves the phone for it.
+/// Serves a revision to a visual's web view, in a card or the viewer (V-R2). **The web view's only
+/// door to bytes**, so what it refuses is what a page cannot reach:
+/// - `fdvisual://<id>/r<n>/<path>`: a file the ref lists, in the cache with the content the ref
+///   promised;
+/// - `fdvisual://<id>/r<n>/`, for a diagram only: the shared Mermaid page (`MermaidPageShell`),
+///   built here from the cached source;
+/// - `fdvisual://<id>/lib/mermaid.min.js` and `lib/fd-mermaid.js`, for a diagram only: the
+///   library from the app bundle, hash-checked against its manifest (`MermaidLibrary`), and the
+///   page's bootstrap. Never from the Mac, never from the network.
+///
+/// Anything else, `..`, another visual or revision and other schemes included, is refused. No
+/// request ever leaves the phone for it.
 final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
     static let scheme = "fdvisual"
 
@@ -21,12 +28,26 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
     private let visualID: String
     private let revision: Int
     private let files: [String: WireVisualFile]
+    /// The diagram source a page at the revision root is drawn from; nil for anything else.
+    private let diagram: WireVisualFile?
+    /// The vendored library by name; nil refuses it. The default is the bundled, hash-checked copy.
+    private let library: @Sendable (String) -> Data?
 
-    init(cache: VisualCache, visualID: String, revision: Int, files: [WireVisualFile]) {
+    init(cache: VisualCache, visualID: String, revision: Int, files: [WireVisualFile],
+         library: @escaping @Sendable (String) -> Data? = { VisualSchemeHandler.bundledLibrary($0) }) {
         self.cache = cache
         self.visualID = visualID
         self.revision = revision
         self.files = Dictionary(files.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        if case .diagram(let path) = VisualLiveEntry.of(files) { diagram = self.files[path] } else { diagram = nil }
+        self.library = library
+    }
+
+    /// `mermaid.min.js` from the app bundle when it passes its hash check, else nothing. The
+    /// manifest and the license beside it are never served.
+    static func bundledLibrary(_ name: String) -> Data? {
+        guard name == MermaidLibrary.fileName, case .success(let loaded) = MermaidLibrary.bundled else { return nil }
+        return loaded.data
     }
 
     /// The URL of one of a revision's files; `fragment` and `query` are the viewer's state and
@@ -43,14 +64,60 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
 
     /// The pure decision: bytes and type for `url`, or a refusal.
     func resolve(_ url: URL) -> Resolution {
-        guard url.scheme == Self.scheme, url.host == visualID else { return .refused }
-        let parts = url.path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count >= 3, parts[0].isEmpty, parts[1] == "r\(revision)" else { return .refused }
+        guard url.scheme == Self.scheme, url.host == visualID,
+              let c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return .refused }
+        // Segments are split on the raw path, so `lib`, `r<n>` and the root are matched as sent. The
+        // joined file path is then decoded, and must be a listed file and contain no `..`.
+        let parts = c.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 3, parts[0].isEmpty else { return .refused }
+        if parts[1] == "lib" {
+            guard diagram != nil, parts.count == 3 else { return .refused }
+            return libraryFile(parts[2])
+        }
+        guard parts[1] == "r\(revision)" else { return .refused }
         let path = parts.dropFirst(2).joined(separator: "/")
-        guard let file = files[path],
+        if path.isEmpty {
+            guard let diagram else { return .refused }
+            return diagramPage(diagram, size: c.queryItems?.first { $0.name == "size" }?.value)
+        }
+        guard let path = path.removingPercentEncoding, !path.split(separator: "/").contains(".."),
+              let file = files[path],
               let data = cache.data(for: VisualKey(visualID: visualID, revision: revision, path: path), sha256: file.sha256)
         else { return .refused }
         return .file(data, mime: Self.mime(path))
+    }
+
+    private func libraryFile(_ name: String) -> Resolution {
+        if name == MermaidPageShell.bootstrapName { return .file(Data(MermaidPageShell.bootstrap.utf8), mime: "text/javascript") }
+        guard name == MermaidLibrary.fileName, let data = library(name) else { return .refused }
+        return .file(data, mime: "text/javascript")
+    }
+
+    /// The Mac's page (`MermaidPageShell`), fitted to the view. The library is checked before the
+    /// source is handed over: a page that cannot draw safely says why instead.
+    private func diagramPage(_ source: WireVisualFile, size: String?) -> Resolution {
+        guard let data = cache.data(for: VisualKey(visualID: visualID, revision: revision, path: source.path), sha256: source.sha256),
+              let text = String(data: data, encoding: .utf8) else { return .refused }
+        func page(_ source: String?, error: String? = nil) -> Resolution {
+            let html = MermaidPageShell.html(source: source, state: nil, size: size, width: size.map(VisualSizeWidth.width), error: error,
+                                             libraryURL: Self.libraryURL(visualID: visualID, name: MermaidLibrary.fileName),
+                                             bootstrapURL: Self.libraryURL(visualID: visualID, name: MermaidPageShell.bootstrapName), fit: true)
+            return .file(Data(html.utf8), mime: "text/html")
+        }
+        guard library(MermaidLibrary.fileName) != nil else {
+            return page(nil, error: "The bundled Mermaid library failed its integrity check.")
+        }
+        return page(text)
+    }
+
+    /// `fdvisual://<id>/lib/<name>`: on the visual's own host, so the page and its script share an
+    /// origin; `lib` can never be a revision folder, which is always `r<n>`.
+    static func libraryURL(visualID: String, name: String) -> String {
+        var c = URLComponents()
+        c.scheme = scheme
+        c.host = visualID
+        c.path = "/lib/" + name
+        return c.url?.absoluteString ?? "about:blank"
     }
 
     /// The only navigations the viewer allows: its own scheme, and the blank page a web view
@@ -150,10 +217,15 @@ enum VisualWebConfig {
 
     static let ruleListIdentifier = "io.radify.flightdeck.visual-viewer.v1"
 
-    /// Compiles the rules. A failure is a failure to open the viewer, never a viewer without them.
+    @MainActor private static var compiled: WKContentRuleList?
+
+    /// Compiles the rules, once per launch: every card and the viewer share the one list. A failure
+    /// is a failure to open the view, never a view without them.
     @MainActor static func compileRules() async -> WKContentRuleList? {
-        try? await WKContentRuleListStore.default().compileContentRuleList(
+        if let compiled { return compiled }
+        compiled = try? await WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: ruleListIdentifier, encodedContentRuleList: contentRuleListJSON)
+        return compiled
     }
 
     /// Non-persistent store (nothing written to disk), our handler as the only source, script on
@@ -172,16 +244,16 @@ enum VisualWebConfig {
     }
 }
 
-/// The viewer's state: which of the revision's files it opens, and the state and size switches.
+/// The viewer's state: which page it opens, and the state and size switches.
 @MainActor
 @Observable
 final class VisualViewerModel {
     enum Phase: Equatable {
         case loading
-        /// The revision's html is cached; the web view can load `entryURL`.
+        /// The files the page runs from are cached; the web view can load `entryURL`.
         case live
-        /// No html to run (a diagram): the snapshot is the viewer.
-        case snapshot(Data?)
+        /// The revision has nothing the phone can run (no page, no diagram source).
+        case unsupported
         case failed
     }
 
@@ -189,40 +261,37 @@ final class VisualViewerModel {
     let ref: WireVisualRef
     var state: String?
     var size: String?
+    /// The Mac stores canvas comps (`comps`): a comp opens the export page of the chosen state and size.
+    var comps = false
     private(set) var phase: Phase = .loading
     private(set) var rules: WKContentRuleList?
     @ObservationIgnored private let loader: VisualLoader?
 
-    init(intake: UUID, ref: WireVisualRef, state: String?, loader: VisualLoader?) {
+    init(intake: UUID, ref: WireVisualRef, state: String?, size: String? = nil, loader: VisualLoader?) {
         self.intake = intake
         self.ref = ref
         self.state = state ?? VisualBlockStyle.state(for: ref)
-        self.size = VisualBlockStyle.size(for: ref)
+        self.size = size ?? VisualBlockStyle.size(for: ref)
         self.loader = loader
     }
 
-    /// The file the web view opens: the export's `index.html`, else the first html file under
-    /// `export/` by name, else the first html file by name; nil when the revision has none (a
-    /// diagram: its snapshot is the viewer).
+    /// A comp's page: the export's `index.html`, else the first html file under `export/` by name,
+    /// else the first html file by name; nil when the revision has none (a diagram is drawn from its
+    /// source instead, `VisualLiveEntry`).
     ///
-    /// This is the layout V1 and V2 write: a comp's `export/` folder with its `index.html`, and
-    /// snapshots named `snapshot@<state>-<size>.png`. Nothing writes a page per state, so a state is
-    /// never a file here, only the fragment on the one page.
+    /// This is the layout V1 and V2 write: a comp's `export/` folder with its `index.html`. Nothing
+    /// writes a page per state, so a state is never a file here, only the fragment on the one page.
     nonisolated static func entryPath(in files: [WireVisualFile]) -> String? {
         let pages = files.map(\.path).filter { $0.lowercased().hasSuffix(".html") }.sorted()
         if pages.contains("export/index.html") { return "export/index.html" }
         return pages.first { $0.hasPrefix("export/") } ?? pages.first
     }
 
-    var entryPath: String? { ref.files.flatMap { Self.entryPath(in: $0) } }
+    /// A canvas comp, on a Mac that stores them (`comps`): each state and size is its own page.
+    var isComp: Bool { comps && CompExportPage.isComp(ref.files) }
 
-    var entryURL: URL? {
-        guard let path = entryPath else { return nil }
-        // The state is a fragment on the page, which its CSS can key off (`:target`); the size is a
-        // query it may read. Neither changes the file served.
-        return VisualSchemeHandler.url(visualID: ref.id, revision: ref.revision, path: path, fragment: state,
-                                       query: size.map { "size=\($0)" })
-    }
+    /// The page with the current state and size; a switch changes this and the web view loads it.
+    var entryURL: URL? { VisualLiveEntry.url(for: ref, state: state, size: size, comps: comps) }
 
     /// How wide the page is held for `size`, or nil for the whole screen: a size name the Mac draws
     /// at 390 points (`phone`) is centred at 390 on a wider screen, and one as wide as the screen or
@@ -234,44 +303,35 @@ final class VisualViewerModel {
     }
 
     func handler() -> VisualSchemeHandler? {
-        guard let files = ref.files else { return nil }
-        return VisualSchemeHandler(cache: .shared, visualID: ref.id, revision: ref.revision, files: files)
+        guard let files = VisualLoader.liveFiles(ref) else { return nil }
+        return VisualSchemeHandler(cache: loader?.cache ?? .shared, visualID: ref.id, revision: ref.revision, files: files)
     }
 
-    /// Fetches the revision's files, so the page runs from bytes already on the phone. Falls back
-    /// to the snapshot when there is no html.
+    /// Fetches the files the page runs from, so it runs from bytes already on the phone.
     func load() async {
         phase = .loading
         guard let loader else { phase = .failed; return }
-        if entryPath != nil {
-            // Rules first, and fail closed: a web view that could load a subresource from the
-            // network is never shown.
-            rules = await VisualWebConfig.compileRules()
-            guard rules != nil else { phase = .failed; return }
-            phase = await loader.ensureAll(intake: intake, ref: ref) ? .live : .failed
-        } else {
-            let data = await loader.snapshot(intake: intake, ref: ref, state: state, size: size)
-            phase = data == nil ? .failed : .snapshot(data)
-        }
-    }
-
-    /// A state or size switch on the snapshot fallback fetches that snapshot.
-    func reloadSnapshot() async {
-        guard entryPath == nil, let loader else { return }
-        let data = await loader.snapshot(intake: intake, ref: ref, state: state, size: size)
-        phase = data == nil ? .failed : .snapshot(data)
+        guard entryURL != nil else { phase = .unsupported; return }
+        // Rules first, and fail closed: a web view that could load a subresource from the
+        // network is never shown.
+        rules = await VisualWebConfig.compileRules()
+        guard rules != nil else { phase = .failed; return }
+        phase = await loader.ensureLive(intake: intake, ref: ref) ? .live : .failed
     }
 }
 
-/// The full-screen viewer: the revision's page in a web view that can reach nothing but the
-/// bytes already on the phone, with state and size switches.
+/// The full-screen viewer: the revision live, a comp's page or a diagram, in a web view that can
+/// reach nothing but the bytes already on the phone, with state and size switches. A diagram is
+/// pinched and panned like any page.
 struct VisualViewerScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.visualLoader) private var loader
+    @Environment(\.visualComps) private var comps
     @State private var model: VisualViewerModel?
     let intake: UUID
     let ref: WireVisualRef
     let initialState: String?
+    var initialSize: String?
 
     var body: some View {
         NavigationStack {
@@ -288,7 +348,8 @@ struct VisualViewerScreen: View {
             }
         }
         .task {
-            let m = VisualViewerModel(intake: intake, ref: ref, state: initialState, loader: loader)
+            let m = VisualViewerModel(intake: intake, ref: ref, state: initialState, size: initialSize, loader: loader)
+            m.comps = comps
             model = m
             await m.load()
         }
@@ -303,10 +364,8 @@ struct VisualViewerScreen: View {
                 Text("Couldn't load this visual.").font(.subheadline).foregroundStyle(.secondary)
                 Button("Retry") { Task { await model.load() } }
             }
-        case .snapshot(let data):
-            if let data, let image = UIImage(data: data) {
-                ScrollView([.horizontal, .vertical]) { Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity) }
-            }
+        case .unsupported:
+            Text("This visual opens on the Mac.").font(.subheadline).foregroundStyle(.secondary)
         case .live:
             if let url = model.entryURL, let handler = model.handler() {
                 VisualWebView(url: url, handler: handler, rules: model.rules)
@@ -321,63 +380,16 @@ struct VisualViewerScreen: View {
         if ref.states.count > 1 || (ref.sizes ?? []).count > 1 {
             Menu {
                 if ref.states.count > 1 {
-                    Picker("State", selection: Binding(get: { model.state ?? "" }, set: { model.state = $0; Task { await model.reloadSnapshot() } })) {
+                    Picker("State", selection: Binding(get: { model.state ?? "" }, set: { model.state = $0 })) {
                         ForEach(ref.states, id: \.self) { Text($0).tag($0) }
                     }
                 }
                 if (ref.sizes ?? []).count > 1 {
-                    Picker("Size", selection: Binding(get: { model.size ?? "" }, set: { model.size = $0; Task { await model.reloadSnapshot() } })) {
+                    Picker("Size", selection: Binding(get: { model.size ?? "" }, set: { model.size = $0 })) {
                         ForEach(ref.sizes ?? [], id: \.self) { Text($0).tag($0) }
                     }
                 }
             } label: { Label("View", systemImage: "slider.horizontal.3") }
-        }
-    }
-}
-
-/// The web view. **Locked down on purpose**: a non-persistent store (nothing written to disk),
-/// the `fdvisual:` handler as its only source, the comp's script running behind
-/// `VisualWebConfig.lockdownScript`, every navigation to another scheme cancelled, new windows
-/// included, and the camera and microphone refused.
-private struct VisualWebView: UIViewRepresentable {
-    let url: URL
-    let handler: VisualSchemeHandler
-    let rules: WKContentRuleList?
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let config = VisualWebConfig.makeConfiguration(handler: handler, rules: rules)
-        let web = WKWebView(frame: .zero, configuration: config)
-        web.navigationDelegate = context.coordinator
-        web.uiDelegate = context.coordinator
-        web.isInspectable = false
-        context.coordinator.shown = url
-        web.load(URLRequest(url: url))
-        return web
-    }
-
-    func updateUIView(_ web: WKWebView, context: Context) {
-        guard context.coordinator.shown != url else { return }
-        context.coordinator.shown = url
-        web.load(URLRequest(url: url))
-    }
-
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        var shown: URL?
-
-        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-            decisionHandler(VisualSchemeHandler.allowsNavigation(to: navigationAction.request.url) ? .allow : .cancel)
-        }
-
-        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
-                     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
-
-        func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
-                     initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
-                     decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
-            decisionHandler(VisualWebConfig.mediaCaptureDecision)
         }
     }
 }

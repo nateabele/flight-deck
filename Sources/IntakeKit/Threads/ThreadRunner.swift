@@ -27,6 +27,9 @@ public struct ThreadRunner: Sendable {
     private let mergeRunner: CommandRunner
     private let hooks: Hooks
     private let visualHost: (any VisualProviderHosting)?
+    /// Makes a comp revision through the app's canvas (P2b); nil on a build or in a test without one, where a saved comp
+    /// edit fails with "comps aren't available".
+    private let compMaker: (any CanvasCompMaking)?
 
     /// Test seams, internal on purpose: the last instant before auto-accept takes the commands
     /// lock to compose and append, where a human edit lands just ahead of it. It runs outside
@@ -41,14 +44,15 @@ public struct ThreadRunner: Sendable {
     /// that asks for one is told so.
     public init(root: URL, intakeID: UUID, executor: any ThreadTurnExecuting, pollInterval: Duration = .seconds(1),
                 now: @escaping @Sendable () -> Date = Date.init, mergeRunner: CommandRunner = SystemCommandRunner(),
-                visualHost: (any VisualProviderHosting)? = nil) {
+                visualHost: (any VisualProviderHosting)? = nil, compMaker: (any CanvasCompMaking)? = nil) {
         self.init(root: root, intakeID: intakeID, executor: executor, pollInterval: pollInterval, now: now,
-                  mergeRunner: mergeRunner, hooks: Hooks(), visualHost: visualHost)
+                  mergeRunner: mergeRunner, hooks: Hooks(), visualHost: visualHost, compMaker: compMaker)
     }
 
     init(root: URL, intakeID: UUID, executor: any ThreadTurnExecuting, pollInterval: Duration,
          now: @escaping @Sendable () -> Date, mergeRunner: CommandRunner, hooks: Hooks,
-         visualHost: (any VisualProviderHosting)? = nil) {
+         visualHost: (any VisualProviderHosting)? = nil, compMaker: (any CanvasCompMaking)? = nil) {
+        self.compMaker = compMaker
         self.root = root
         self.intakeID = intakeID
         self.executor = executor
@@ -72,7 +76,7 @@ public struct ThreadRunner: Sendable {
         let keeper = ThreadKeeper(store: store, tapeStore: TapeStore(intakeDirectory: directory),
                                   commands: ThreadCommandStore(intakeDirectory: directory), now: now)
         let context = TurnContext(intake: intake, executor: executor, mergeRunner: mergeRunner, now: now, hooks: hooks,
-                                  visualHost: visualHost)
+                                  visualHost: visualHost, compMaker: compMaker)
         // Under the lock, so no other runner has a turn running: an `answering` thread now is
         // one a dead runner left behind.
         await keeper.settleStrandedThreads()
@@ -106,8 +110,12 @@ public struct ThreadRunner: Sendable {
                 while await keeper.runningCount < Self.concurrencyCap, let job = await keeper.claimJob() {
                     group.addTask { await context.runClaimedJob(job, keeper) }
                 }
+                // A saved comp edit becomes its revision beside the turns, one at a time (P2b).
+                if let job = await keeper.claimCompEdit() {
+                    group.addTask { await context.runCompEdit(job, keeper) }
+                }
                 // Nothing running and nothing left to start or fold: done.
-                if await keeper.runningCount == 0, await !keeper.hasWork() { break }
+                if await keeper.runningCount == 0, await !keeper.compEditRunning, await !keeper.hasWork() { break }
                 // Wake when a turn ends or at the next poll, whichever is first: a freed slot
                 // starts the next queued turn at once, and a new command waits one poll at most.
                 let poll = Task { [pollInterval] in
@@ -151,6 +159,27 @@ actor ThreadKeeper {
     }
 
     var runningCount: Int { running.count + runningJobs.count }
+    /// A saved comp edit is being made into its revision.
+    private(set) var compEditRunning = false
+
+    /// The oldest saved comp edit, when none is being made.
+    func claimCompEdit() -> CanvasCompEditJob? {
+        guard !compEditRunning, let job = store.pendingCompEdits().first else { return nil }
+        compEditRunning = true
+        return job
+    }
+
+    /// The job was interrupted, not finished: it stays in `threads/comp-edits/` and runs again.
+    func compEditStopped() {
+        compEditRunning = false
+        wake()
+    }
+
+    func compEditEnded(_ job: CanvasCompEditJob, failure: String?) {
+        store.finish(job, failure: failure)
+        compEditRunning = false
+        wake()
+    }
 
     /// A `stop` was folded (Trash, Discard).
     private(set) var stopRequested = false
@@ -200,6 +229,11 @@ actor ThreadKeeper {
         }
         switch envelope.command {
         case .stop, .makeSuggested, .makePrimary, .snapshots: return
+        case .pins(_, let visualID, let revision, let pins):
+            // The revision folder's one file that changes after it is final: never listed in its manifest (P2b).
+            try CanvasCompRevision.writePins(pins, intakeDirectory: tapeStore.intakeDirectory, visualID: visualID, revision: revision)
+        case .compEdited(_, let visualID, let revision):
+            try store.queue(CanvasCompEditJob(visualID: visualID, revision: revision))
         case .reopenDiff(_, let diffID, let afterSeq, let note):
             // N1: the human's typing took this accept back. Pending again, with the reason in
             // the thread, once per take-back (its tape seq names the note).
@@ -403,11 +437,32 @@ struct TurnContext: Sendable {
     let now: @Sendable () -> Date
     let hooks: ThreadRunner.Hooks
     let visualHost: (any VisualProviderHosting)?
+    let compMaker: (any CanvasCompMaking)?
 
     var project: URL { URL(fileURLWithPath: intake.projectPath, isDirectory: true) }
 
     /// The kinds the providers offer for this intake's repo; empty with no host.
     var offers: [VisualKindOffer] { visualHost?.kinds(repo: project) ?? [] }
+    /// Makes a saved comp edit its revision (`CanvasCompRevision.finalizeHumanEdit`); the job ends either way, its
+    /// failure recorded beside it, so a closed app never keeps the runner alive.
+    func runCompEdit(_ job: CanvasCompEditJob, _ keeper: ThreadKeeper) async {
+        var failure: String?
+        if let compMaker {
+            let tapes = keeper.tapeStore
+            do {
+                try await CanvasCompRevision.finalizeHumanEdit(intakeDirectory: tapes.intakeDirectory, intake: intake.id, visualID: job.visualID,
+                                                               revision: job.revision, maker: compMaker,
+                                                               madeOnCheckpoint: tapes.headPlanCheckpoint(in: tapes.loadTape()) ?? 0)
+            } catch is CancellationError {
+                // The runner is stopping (a signal, Trash): the job stays queued for the next runner, not failed.
+                await keeper.compEditStopped()
+                return
+            } catch { failure = String(describing: error) }
+        } else {
+            failure = "comps aren't available yet"
+        }
+        await keeper.compEditEnded(job, failure: failure)
+    }
 
     func run(_ claimed: (thread: ThreadID, seq: Int), _ keeper: ThreadKeeper) async {
         await runTurn(claimed.thread, seq: claimed.seq, keeper)

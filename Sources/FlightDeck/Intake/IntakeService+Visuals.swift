@@ -202,6 +202,8 @@ extension IntakeService {
             switch f {
             case .unreadable(let visual, let path): return "The visual \(visual)'s file \(path) could not be read for export."
             case .unsafePath(let p): return "A visual lists an unsafe path (\(p)), so the plan was not exported."
+            case .incompleteComp(let visual):
+                return "The comp \(visual) has no stored export or snapshots, so the plan was not exported. Make the comp again, then release."
             }
         default:
             return "The plan export failed: \(error)"

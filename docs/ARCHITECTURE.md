@@ -3213,6 +3213,8 @@ and its errata (V-R1–V-R6).
 | `visuals/<id>/jobs.json`, `visuals/<id>/draft-<n>/`, `visuals/<id>/.lock`, `visuals/.state/approved.json`, `visuals/.state/rounds.cursor` | ThreadRunner | visual jobs (wave 2) and their drafts; kinds approved for the intake; the last checkpoint whose requests became jobs |
 | `visual-snapshots/<id>/r<n>/` | app | snapshots `VisualRenderHost` drew, handed to ThreadRunner by `ThreadCommand.snapshots` |
 | `checkpoints/<n>/visual-requests.json` | IntakeRunner | a round's visual requests and alternates, what it refused and which seats read sources only |
+| `visuals/<id>/r<n>/pins.json` | ThreadRunner, from `ThreadCommand.pins` the app appends | a comp's canvas annotations on that revision; the one file of a final revision that changes, never in its manifest |
+| `threads/comp-edits/<id>-r<n>.json` / `.failed` | ThreadRunner, from `ThreadCommand.compEdited` | a saved comp text edit waiting to become revision n, or why it did not |
 | `checkpoints/<n>/visuals.json` | IntakeRunner | the block states the checkpoint saw (`CheckpointBlockStates`), so an old plan shows its visuals as they were |
 | `docs/plans/<slug>/` in the user's repo | release (`RepoCommitter`) | the exported plan and its visuals, committed by path |
 
@@ -3228,13 +3230,33 @@ are (V-R1), with Mermaid 12.2.0 vendored and hash-checked (V-R5) in a web view t
 but `fdvisual://` (V-R2). On the phone the plan projection lists each block's primary, kinds,
 alternates, states, sizes, aspect and files (`IntakeVisualProjection`), and the card fetches and
 hash-checks them into a cache keyed by `(visual, revision, path)`, which never needs to expire
-because a revision never changes.
+because a revision never changes. **The phone never shows a snapshot** (wave 2): a card runs the
+revision live in a locked-down web view (`VisualWebConfig`: non-persistent store, the content rule
+list, the CSP, `lockdownScript`) from a pool of four (`VisualLivePool`; off-screen cards give their
+view back), and is a placeholder with its title and a spinner until then. A comp runs its exported
+page; a diagram runs the Mac's own Mermaid page (`MermaidPageShell` and `MermaidLibrary`, in
+FleetKit so both apps share them), which the phone's `VisualSchemeHandler` builds at
+`fdvisual://<id>/r<n>/` from the cached `diagram.mmd`, with `mermaid.min.js` served at
+`fdvisual://<id>/lib/` from the app bundle and hash-checked against its manifest on load. The
+loader fetches only the files a page runs from (`VisualLoader.liveFiles`), never `snapshot@…png`.
 
 **Rounds and release.** Encode reads a visuals catalogue and may cite visuals on new tasks
 (`NewBead.visualRefs`); every change-set check refuses an id the plan does not have
 (`knownVisuals`). Release writes every plan to `docs/plans/<slug>/` through
 `PlanExporter` (pure) and `RepoCommitter`, which commits that folder only and refuses a folder with
 uncommitted changes, then writes the tasks, each citing its visuals' exported folder.
+
+**Comps (P2b).** A `comp.screen` or `comp.flow` revision is a canvas document (`CanvasCompFiles.isCanvas`): its folder holds
+`canvas.ref.json` (`CanvasCompRef`, the `CanvasArtifact` keys), the checkpoint's static `export/` and the canvas's snapshots.
+ThreadRunner makes one through `CanvasCompMaking` = `CanvasCompMaker` over `FlightdeckCanvasCLI`, the same `flightdeck` binary
+calling `canvas create --intake/stream/apply/export-checkpoint/snapshot` over the control socket as the intake's runner; exit 69
+is "open Flight Deck to make comps". On the Mac a comp block mounts `CanvasAttachmentView` read-only at its checkpoint (modes View,
+✎ Edit text, Comment in the header; `CanvasCompHost` is the app's seam), and its pictures are the stored snapshots, or
+`CanvasSnapshotter` over the stored export; a multi-screen flow has a storyboard strip. A saved edit is checkpoint `<id>-r<n+1>`
+plus `ThreadCommand.compEdited`; ThreadRunner finalizes it (`CanvasCompRevision.finalizeHumanEdit`) as made by you, in the block
+where its parent was. A comment sent from the canvas reaches the comp's thread through `IntakeCompInbox` (one log line per
+`messageID`). Release copies the stored export, snapshots and `pins.json`; it never asks the canvas. The phone opens
+`export/<state>@<size>.html` live when the detail says `comps`.
 
 ## Visual providers (`Packages/HostKit/.../Providers/`, `Sources/ProviderKit/`)
 
@@ -3429,9 +3451,9 @@ decision: the root's `screens`/`viewports` declaration is validated in `validate
 `engine/export.ts` and `renderer/static.ts` turn one retained checkpoint into script-less pages plus its pinned kit bytes (`checkpoint.export`), and
 `CanvasExportWriter`/`CanvasConfinedFolder` write that plan, confined to the caller's `--out` folder. `CanvasSnapshotter` rasterizes the exported pages in an
 offscreen WKWebView after `CanvasLayoutProof` shows layout final (no `requestAnimationFrame`). `CanvasAttachmentModel` (modes `.readOnly`, `.edit`,
-`.annotate`, limits enforced by `CanvasAttachmentPolicy` where commands are sent) sits under `CanvasAttachmentView`, the component Planning v2's `VisualBlockView`
-will embed. `CanvasProvider` is the default-off rollout seam with legacy fallback. An intake canvas's comments leave through the `intakeThread` outbox
-destination and `IntakeThreadInbox`, which IntakeKit's owner of `commands.jsonl` will implement; with none installed the click is refused `threads_unavailable`.
+`.annotate`, limits enforced by `CanvasAttachmentPolicy` where commands are sent) sits under `CanvasAttachmentView`, which `VisualBlockView` embeds for a
+comp revision (`CanvasCompBlock.swift`). `CanvasProvider` is the default-off rollout seam with legacy fallback. An intake canvas's comments leave through the
+`intakeThread` outbox destination and `IntakeThreadInbox`, which the app installs as `IntakeCompInbox` (planning v2 P2b; see "Visual blocks", Comps).
 See [CANVAS.md](CANVAS.md) "Flight Control v2 comps".
 
 ### Canvas acceptance gates and the measured limits of the engine

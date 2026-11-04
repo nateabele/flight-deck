@@ -133,13 +133,19 @@ if case .intakeRun(let id, let root) = invocation.command {
 if case .intakeThreads(let id, let root) = invocation.command {
     let environment = ProcessInfo.processInfo.environment
     // The visual providers (wave 2): this process links ProviderKit, so ThreadRunner gets the
-    // registry, the trust store and the sandbox through `ProviderHost`. No comp maker yet: canvas
-    // kinds list as "comps aren't available yet".
+    // registry, the trust store and the sandbox through `ProviderHost`. Comps (P2b) are made by
+    // the app's canvas, reached through this same binary's `canvas` verbs over the control socket,
+    // as this intake's runner (its token is in `environment`): for a canvas kind's job and for a
+    // saved comp edit alike.
+    let compMaker = Bundle.main.executableURL.map {
+        CanvasCompMaker(cli: FlightdeckCanvasCLI(executable: $0.resolvingSymlinksInPath(), environment: environment))
+    }
     let runner = ThreadRunner(
         root: URL(fileURLWithPath: root),
         intakeID: id,
         executor: ThreadTurnExecutor(runner: SystemCommandRunner(), environment: environment),
-        visualHost: ProviderHost.live()
+        visualHost: ProviderHost.live(canvas: compMaker),
+        compMaker: compMaker
     )
     final class TaskBox { var task: Task<Void, Never>? }
     let box = TaskBox()
