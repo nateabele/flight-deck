@@ -50,6 +50,23 @@ final class AgentSandboxTests: XCTestCase {
         }
     }
 
+    /// `/usr/bin/sqlite3` with stdin closed, killed after 10 s; its stdout.
+    private func sqlite(_ arguments: [String]) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        let out = Pipe()
+        process.standardOutput = out
+        try process.run()
+        let killer = DispatchWorkItem { process.terminate() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: killer)
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        killer.cancel()
+        return String(decoding: data, as: UTF8.self)
+    }
+
     private func profile(of launch: AgentLaunch) throws -> String {
         let i = try XCTUnwrap(launch.arguments.firstIndex(of: "-p"))
         return launch.arguments[i + 1]
@@ -315,6 +332,41 @@ final class AgentSandboxTests: XCTestCase {
         for path in [".gitconfig", ".gitattributes", ".config/git"] {
             XCTAssertFalse(granted.contains(home.appendingPathComponent(path).path), path)
         }
+    }
+
+    /// Review C-4: `br` takes locks in `.beads` even to read, and the sandbox refuses writes in
+    /// the repo, so every launch gets a throwaway copy of the project's `.beads` in its scratch
+    /// (the database snapshotted, the other files copied) with `BEADS_DIR`/`BEADS_DB` naming it.
+    /// Flight Deck stays the only writer of the real one, which the copy leaves untouched.
+    func testEachLaunchGetsAThrowawayCopyOfTheTaskDatabase() throws {
+        try tool(bin.appendingPathComponent("claude"))
+        let beads = repo.appendingPathComponent(".beads", isDirectory: true)
+        try FileManager.default.createDirectory(at: beads, withIntermediateDirectories: true)
+        try Data("prefix: p\n".utf8).write(to: beads.appendingPathComponent("config.yaml"))
+        try Data("{\"id\":\"p-1\"}\n".utf8).write(to: beads.appendingPathComponent("issues.jsonl"))
+        let db = beads.appendingPathComponent("beads.db").path
+        let made = try sqlite([db, "CREATE TABLE issues(id TEXT); INSERT INTO issues VALUES('p-1');"])
+        XCTAssertEqual(made, "")
+        let before = try FileManager.default.contentsOfDirectory(atPath: beads.path).sorted()
+        let dbBefore = try Data(contentsOf: URL(fileURLWithPath: db))
+
+        let launch = try sandbox().wrap(("claude", [], []), environment: ["PATH": bin.path], cwd: repo,
+                                        policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        let scratch = try XCTUnwrap(launch.scratch)
+        let copy = scratch.appendingPathComponent(".beads").path
+        XCTAssertEqual(launch.environment["BEADS_DIR"], copy)
+        XCTAssertEqual(launch.environment["BEADS_DB"], copy + "/beads.db")
+        XCTAssertEqual(try String(contentsOfFile: copy + "/config.yaml", encoding: .utf8), "prefix: p\n")
+        XCTAssertEqual(try sqlite([copy + "/beads.db", "SELECT id FROM issues;"]), "p-1\n")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: beads.path).sorted(), before)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: db)), dbBefore)
+
+        let none = try sandbox().wrap(("claude", [], []), environment: ["PATH": bin.path, "BEADS_DB": "/elsewhere"],
+                                      cwd: root, policy: AgentSandboxPolicy(readable: [root.appendingPathComponent("empty")]))
+        defer { none.cleanup() }
+        XCTAssertNil(none.environment["BEADS_DB"], "no project database, and never an inherited one")
+        XCTAssertNil(none.environment["BEADS_DIR"])
     }
 
     /// A linked worktree keeps its objects in the main checkout's `.git`: the common folder is

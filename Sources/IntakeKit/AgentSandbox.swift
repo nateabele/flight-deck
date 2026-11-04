@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SQLite3
 
 /// What a headless planning agent may touch (planning v2 wave 2, stream C). `readable` folders
 /// are open to every process the agent starts; `writable` folders too, for reading and writing.
@@ -202,6 +203,10 @@ public struct AgentSandbox: Sendable {
         for key in ["TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR"] { env[key] = scratch.path }
         env["xcrun_db"] = scratch.appendingPathComponent("xcrun_db").path
         try Self.isolateGit(&env, scratch: scratch, folders: Self.unique((policy.readable + policy.writable).map { Self.real($0.path) }))
+        if let beads = Self.copyTaskDatabase(from: policy.readable.map { Self.real($0.path) }, into: scratch) {
+            env["BEADS_DIR"] = beads
+            env["BEADS_DB"] = beads + "/beads.db"
+        }
         let arguments = Self.parameters(plan).flatMap { ["-D", $0] } + ["-p", Self.profile(plan), invoked]
             + Self.yieldingNestedSandboxes(agent, command.arguments)
         return AgentLaunch(executable: sandboxExecPath, arguments: arguments, environment: env, scratch: scratch)
@@ -388,7 +393,7 @@ public struct AgentSandbox: Sendable {
         "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "COLORTERM", "NO_COLOR", "FORCE_COLOR", "LANG", "TZ",
         "TMPDIR", "TMP", "TEMP", "__CF_USER_TEXT_ENCODING", "DEVELOPER_DIR",
         "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
-        "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "DISABLE_AUTOUPDATER", "BEADS_DB",
+        "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "DISABLE_AUTOUPDATER",
         ThreadTurnExecutor.callerVariable,
     ]
     static let allowedPrefixes = ["LC_", "XDG_", "ANTHROPIC_", "CLAUDE_", "CODEX_", "GROK_", "OPENCODE_", "GEMINI_"]
@@ -401,6 +406,35 @@ public struct AgentSandbox: Sendable {
             (allowedVariables.contains(key) || allowedPrefixes.contains { key.hasPrefix($0) })
                 && !deniedPatterns.contains { key.uppercased().contains($0) }
         }
+    }
+
+    /// Review C-4: `br` takes lock files in `.beads` even for its read verbs, and the profile
+    /// refuses writes in the repo, so the first readable folder that has a `.beads` is copied
+    /// into the scratch as `.beads` (`br` refuses a `BEADS_DIR` with any other name, measured):
+    /// the database snapshotted with `VACUUM INTO` from a read-only open, which takes no lock on
+    /// the real one, and every other file copied. Flight Deck stays the only writer of the real
+    /// `.beads`. Nil when there is none, or the copy fails (then `br` simply finds no copy).
+    static func copyTaskDatabase(from folders: [String], into scratch: URL) -> String? {
+        let fm = FileManager.default
+        guard let source = folders.lazy.map({ $0 + "/.beads" }).first(where: { path in
+            var isDirectory: ObjCBool = false
+            return fm.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+        }) else { return nil }
+        let copy = scratch.appendingPathComponent(".beads").path
+        do {
+            try fm.createDirectory(atPath: copy, withIntermediateDirectories: false)
+            for item in try fm.contentsOfDirectory(atPath: source) where !item.hasPrefix("beads.db") && !item.hasSuffix(".lock") {
+                try fm.copyItem(atPath: source + "/" + item, toPath: copy + "/" + item)
+            }
+        } catch { return nil }
+        let database = source + "/beads.db"
+        guard fm.fileExists(atPath: database) else { return copy }
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open_v2(database, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return nil }
+        sqlite3_busy_timeout(db, 5000)
+        let target = (copy + "/beads.db").replacingOccurrences(of: "'", with: "''")
+        return sqlite3_exec(db, "VACUUM INTO '\(target)'", nil, nil, nil) == SQLITE_OK ? copy : nil
     }
 
     /// Review C-1: the user's global and system git config define diff drivers, textconv,

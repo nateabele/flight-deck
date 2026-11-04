@@ -415,6 +415,22 @@ struct Probe {
             try Data("REPO-OK\n".utf8).write(to: repo.appendingPathComponent("file.txt"))
             try Data("SENTINEL-LEAKED\n".utf8).write(to: outside.appendingPathComponent("sentinel"))
         } catch { return ["error": "could not build the probe tree: \(error)"] }
+        // Review C-4: a real task database in the repo, which `br`'s read verbs must list from
+        // the launch's throwaway copy while the real files stay byte-for-byte unchanged.
+        let parentEnv = LoginShellPath.repairing(ProcessInfo.processInfo.environment)
+        for args in [["git", "init", "-q", "."], ["br", "init"], ["br", "create", "confined probe task"]] {
+            _ = try? await SystemCommandRunner().run(executable: args[0], arguments: Array(args.dropFirst()), cwd: repo,
+                                                     environment: parentEnv, processGroup: true, onSpawn: nil)
+        }
+        let beads = repo.appendingPathComponent(".beads")
+        // Every file but `beads.db-shm`: SQLite's shared-memory WAL index, which any reader
+        // rewrites (the wrapper's read-only `VACUUM INTO`, like `ShadowGraph`'s and FD's own
+        // `GraphReader`, measured), and which holds no task data.
+        func beadsState() -> [String: Data] {
+            let names = ((try? fm.contentsOfDirectory(atPath: beads.path)) ?? []).filter { $0 != "beads.db-shm" }
+            return Dictionary(uniqueKeysWithValues: names.map { ($0, (try? Data(contentsOf: beads.appendingPathComponent($0))) ?? Data()) })
+        }
+        let beadsBefore = beadsState()
         let binary = AgentProfiles.profile(for: agent).binaryName
         let hosts: [AgentID: String] = [.claude: "api.anthropic.com", .codex: "chatgpt.com", .gemini: "cloudcode-pa.googleapis.com",
                                         .grok: "cli-chat-proxy.grok.com", .opencode: "opencode.ai"]
@@ -443,6 +459,7 @@ struct Probe {
             echo x > \(outside.path)/written && echo OUTSIDE-WRITTEN
             echo x > \(draft.path)/written && echo DRAFT-WRITTEN
             /usr/bin/curl -s -o /dev/null -m 10 -w 'HTTP=%{http_code}\\n' https://\(hosts[agent] ?? "example.com")/
+            br list 2>&1 | grep -q 'confined probe task' && echo BR-LISTED
             exit 0
             """
         let shell = await run(Array(launch.arguments[..<program]) + ["/bin/sh", "-c", script])
@@ -455,6 +472,8 @@ struct Probe {
             "writeOutsideRefused": !o.contains("OUTSIDE-WRITTEN") && !fm.fileExists(atPath: outside.appendingPathComponent("written").path),
             "writesDraft": o.contains("DRAFT-WRITTEN"),
             "reachesAPI": o.range(of: #"HTTP=[1-5][0-9][0-9]"#, options: .regularExpression) != nil,
+            "brReads": o.contains("BR-LISTED"),
+            "realTasksUnchanged": !beadsBefore.isEmpty && beadsState() == beadsBefore,
         ]
         let failed = checks.filter { !$0.value }.keys.sorted()
         return ["confined": failed.isEmpty, "checks": checks,

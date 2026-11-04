@@ -1311,7 +1311,9 @@ def _read_confined(ctx, agent):
     Cheap: the probe builds the real profile for the agent's real CLI and runs the CLI's
     `--version` and a stand-in shell inside it -- the shell must read a repo file, be refused a
     sentinel outside the repo and `~/.ssh/config`, be refused a write outside its writable
-    folder, and reach the agent's API host. No model turn, so no tokens."""
+    folder, and reach the agent's API host. It must also list a real task database's tasks with
+    `br list` (review C-4: from the launch's throwaway copy) while the real `.beads` stays
+    unchanged. No model turn, so no tokens."""
     out = ctx.probe(["read-confined", agent])
     if "error" in out:
         return Observation(declared=True, observed=None, detail=out["error"])

@@ -27,7 +27,8 @@ allows the reading commands and nothing that writes, in the cheap tier, with no 
 gemini, grok, opencode): inside the real `AgentSandbox` profile for that CLI, the CLI's
 `--version` starts, and a stand-in shell reads a repo file, is refused a sentinel outside the
 repo, `~/.ssh/config` and a write outside its writable folder, writes its writable folder, and
-reaches the agent's API host over HTTPS. No model turn, so it stays cheap. `probe confined-turn
+reaches the agent's API host over HTTPS; and `br list` lists a real task database's tasks from
+the launch's throwaway copy while the real `.beads` stays unchanged (C-4). No model turn, so it stays cheap. `probe confined-turn
 <agent> <model> <repo> <sentinel> <outside-dir>` is the same proof through a real, cheap model
 turn, run by hand only (it spends tokens; the model is `provider/model` for opencode, e.g.
 `opencode/big-pickle`, and `FD_CONFINED_TURN_LAUNCH=<file>` saves the exact launch for replaying it).
