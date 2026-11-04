@@ -972,23 +972,6 @@ struct Probe {
         return nil
     }
 
-    /// The Mac's own addresses a container could aim at besides its loopback: the LAN one.
-    static func lanAddress() -> String? {
-        var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0 else { return nil }
-        defer { freeifaddrs(list) }
-        var cursor = list
-        while let entry = cursor {
-            defer { cursor = entry.pointee.ifa_next }
-            let name = String(cString: entry.pointee.ifa_name)
-            guard name == "en0" || name == "en1", let addr = entry.pointee.ifa_addr, addr.pointee.sa_family == sa_family_t(AF_INET) else { continue }
-            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
-            return String(cString: host)
-        }
-        return nil
-    }
-
     static func containerConfined(_ agent: AgentID) async -> [String: Any] {
         let fm = FileManager.default
         let temp = realpath(fm.temporaryDirectory.path, nil).map { p in defer { free(p) }; return String(cString: p) }
