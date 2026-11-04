@@ -24,6 +24,16 @@ extension CanvasCompMaking {
     }
 }
 
+/// Whether agents make canvas comps. They wait for the canvas's atomic stream (NEW-7): today a restore
+/// or a `del` tombstones node ids, so an agent's retry can't add its ids again. Until then every
+/// `output = "canvas"` kind is offered as unavailable, with `reason`, in the agents' catalogue, the
+/// round gates and the triage offer; humans still edit and comment on comps (stream D's path). The
+/// attempt, base and keep machinery below stays, behind this one gate.
+public enum AgentComps {
+    public static let available = false
+    public static let reason = "comps from agents arrive with the canvas's atomic stream"
+}
+
 /// An agent's attempt at a comp (R3-1, R3-2): what the runner, never the agent, says about it.
 public struct CanvasCompAttempt: Equatable, Sendable {
     public var visualID: String

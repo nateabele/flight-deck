@@ -871,13 +871,24 @@ The code and `docs/ARCHITECTURE.md` ("Visual providers") are the truth.
 - **W2A-16, fix round 6 (NEW-5, NEW-6).** Every agent comp attempt has a restorable base,
   `VisualJob.baseCheckpoint`, recorded before attempt 1: `<visual>-r<base>`, or with no comp in the
   block (a visual's first comp, a comp alternate of a Mermaid primary) the job's anchor
-  `<visual>-job-<job>-base`: the visual's empty document root (round 7), never what an earlier job
-  left as the head. It is made once (the head retained as `<anchor>-from`, read through its export,
-  and the root's declaration unset and every child deleted in one record) and reused by every later
-  attempt and by a rerun. Every attempt, and every settle round within one, goes back to it before it
+  `<visual>-job-<job>-base`, retained at the canvas head the first time and reused by every later
+  attempt and by a rerun. (Round 7 emptied the root for it with a `del` record; that was dropped
+  with W2A-17, since a `del` tombstones the ids it removes and the atomic stream leaves a failed
+  attempt nothing to empty.) Every attempt, and every settle round within one, goes back to it before it
   streams, so attempt k never builds on attempt k-1 and a partly committed stream leaves nothing
   behind. A create refused during keep (the head moved) goes back to the attempt and creates again,
   three times at most, without running the agent.
+- **W2A-17: agents make no canvas comps until the canvas's atomic stream (NEW-7 ruling).** On the
+  engine a restore and a `del` tombstone node ids, so an agent's retry, a resumed stream or a new job
+  over an earlier job's nodes can't add the same ids again. Until the engine stages a whole delta and
+  commits it only if it validates (a failed attempt then leaves no nodes and no tombstones), every
+  `output = "canvas"` kind is offered as unavailable with "comps from agents arrive with the canvas's
+  atomic stream" (`AgentComps`, read by `ProviderHost`), so the agents' catalogue, the round gates and
+  the triage offer leave it out and a job that asks anyway is refused before anything streams.
+  Diagrams are unaffected, and humans still edit and comment on comps (the P2b path). The attempt,
+  base and keep machinery (W2A-15, W2A-16) stays behind the gate; the TODO naming NEW-7 in
+  `CanvasCompMaker.makeAttempt` is where the atomic stream plugs in. Tests for the tombstone cases skip,
+  naming NEW-7, while they fail.
 
 ## Errata: wave 2 comps (P2b, 2026-11-03)
 

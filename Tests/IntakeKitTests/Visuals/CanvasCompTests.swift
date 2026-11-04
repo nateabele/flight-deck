@@ -216,17 +216,16 @@ final class CanvasCompMakerTests: XCTestCase {
         let cli = FakeCanvasCLI()
         let tried = attempt("settings-flow", base: nil)
         _ = try await maker(cli).makeAttempt(intake: intake, attempt: tried, draft: draft)
-        // The anchor: the head retained and read, already the empty root here, so retained as it is.
-        XCTAssertEqual(cli.verbs, ["create", "apply:checkpoint.list", "apply:checkpoint.create", "apply:checkpoint.list", "export-checkpoint",
-                                   "apply:checkpoint.create", "apply:checkpoint.list",
+        // The anchor: the untouched canvas's head, retained before anything streams (NEW-5).
+        XCTAssertEqual(cli.verbs, ["create", "apply:checkpoint.list", "apply:checkpoint.create", "apply:checkpoint.list",
                                    "stream", "apply:checkpoint.list", "apply:checkpoint.create",
                                    "apply:checkpoint.list", "export-checkpoint", "snapshot"])
         XCTAssertEqual(cli.log[0], ["create", "--intake", intake.uuidString, "--visual", "settings-flow"])
-        XCTAssertNotNil(cli.checkpoint("settings-flow-job-j-base"), "a first revision anchors on the empty root before it streams (NEW-5)")
+        XCTAssertNotNil(cli.checkpoint("settings-flow-job-j-base"), "a first revision anchors the head before it streams (NEW-5)")
         XCTAssertTrue(cli.streamed.first?.contains("r1-a") == true, "the agent's records were streamed, under the attempt's tag")
         XCTAssertNotNil(cli.checkpoint("settings-flow-job-j-a1"))
         XCTAssertNil(cli.checkpoint("settings-flow-r1"), "no revision before it validates")
-        XCTAssertEqual(cli.log[11], ["export-checkpoint", "c1", "settings-flow-job-j-a1", "--out", draft.appendingPathComponent("export").path])
+        XCTAssertEqual(cli.log[8], ["export-checkpoint", "c1", "settings-flow-job-j-a1", "--out", draft.appendingPathComponent("export").path])
         XCTAssertFalse(FileManager.default.fileExists(atPath: draft.appendingPathComponent("canvas.ref.json").path))
         let result = try await maker(cli).keep(intake: intake, attempt: tried, revision: 1, draft: draft)
         XCTAssertEqual(cli.checkpoint("settings-flow-r1")?.label, CanvasCompMaker.humanLabel("settings-flow-r1", staged: "settings-flow-job-j-a1"))
@@ -965,22 +964,6 @@ final class CanvasCompThreadTests: XCTestCase {
         XCTAssertTrue(made.contains("FIXED") && !made.contains("evil"), made)
     }
 
-    /// Round 7: a job with no comp to build on anchors on the canvas's empty root, never on a head an
-    /// earlier failed job left: the new job's r1 holds none of that job's nodes.
-    func testAJobWithNoCompAnchorsOnTheEmptyRootNotAnEarlierJobsHead() async throws {
-        let cli = FakeCanvasCLI()
-        cli.retain("pairing-job-old-a1", label: "pairing-job-old-a1", content: "OLDJOB", children: ["old-card", "old-title"])
-        try queueCompJob(alternate: false)
-        await runJobs(cli)
-        let job = try XCTUnwrap(firstJob)
-        XCTAssertEqual(job.state, .done, job.failure ?? "")
-        XCTAssertEqual(job.baseCheckpoint, "pairing-job-cp1-0-base")
-        XCTAssertEqual(cli.checkpoint("pairing-job-cp1-0-base")?.children, [], "the anchor is the empty root")
-        let made = try XCTUnwrap(page(1))
-        XCTAssertTrue(made.contains("AGENT") && !made.contains("OLDJOB"), made)
-        XCTAssertNotNil(cli.checkpoint("pairing-job-old-a1"), "the earlier job's attempt is kept")
-    }
-
     /// NEW-6: a comp alternate of a Mermaid primary has no comp to build on: it anchors, and is made.
     func testACompAlternateOfAMermaidPrimaryIsMade() async throws {
         let folder = tapes.revisionDirectory(vid, r: 1)
@@ -1072,7 +1055,7 @@ final class CanvasCompThreadTests: XCTestCase {
         try queueCompJob(alternate: false)
         await runJobs(cli, agent: AddingCompAgent(["Welcome"]))
         let job = try XCTUnwrap(firstJob)
-        try skipWhileNEW7(job, "NEW-7: the anchor's `del` tombstones the failed job's `home`, so the new job's `add home` is refused (identity); waits for the canvas session's answer")
+        try skipWhileNEW7(job, "NEW-7: a failed job leaves its `home` on the canvas the new job anchors on, so its `add home` is refused (identity); with the atomic stream a failed attempt leaves nothing")
         XCTAssertEqual(job.state, .done, job.failure ?? "")
         let made = try XCTUnwrap(page(1))
         XCTAssertTrue(made.contains("Welcome") && !made.contains("OLDJOB"), made)

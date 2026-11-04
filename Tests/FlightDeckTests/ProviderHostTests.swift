@@ -51,12 +51,12 @@ final class ProviderHostTests: XCTestCase {
         }
     }
 
-    private func host(disabled: Set<String> = [], canvas: (any CanvasCompMaking)? = nil) -> ProviderHost {
+    private func host(disabled: Set<String> = [], canvas: (any CanvasCompMaking)? = nil, agentComps: Bool = AgentComps.available) -> ProviderHost {
         let registry = ProviderRegistry(userRoot: user, bundledRoot: ProviderHost.bundledRoot(),
                                         trustStore: ProviderTrustStore(directory: tmp.appendingPathComponent("trust")))
         return ProviderHost(registry: registry, disabled: { disabled },
                             sandbox: ProviderSandbox(snapshotRoot: tmp.appendingPathComponent("runs"), killGrace: 0.5),
-                            canvas: canvas)
+                            canvas: canvas, agentComps: agentComps)
     }
 
     // MARK: - The catalogue
@@ -126,7 +126,7 @@ final class ProviderHostTests: XCTestCase {
                 CanvasCompResult(states: ["root"], sizes: ["desktop"], entry: "export/root@desktop.html")
             }
         }
-        let host = host(canvas: Maker())
+        let host = host(canvas: Maker(), agentComps: true)
         let offer = try XCTUnwrap(host.kinds(repo: repo).first { $0.kind == "comp.screen" })
         XCTAssertNil(offer.unavailable)
         let attempt = CanvasCompAttempt(visualID: "v", base: "v-job-j-base", anchors: true, staging: "v-job-j-a1", author: "round")
@@ -150,8 +150,47 @@ final class ProviderHostTests: XCTestCase {
             }
         }
         let attempt = CanvasCompAttempt(visualID: "v", base: "v-job-j-base", anchors: true, staging: "v-job-j-a1", author: "round")
-        let outcome = await host(canvas: Maker()).keepComp(intake: UUID(), attempt: attempt, revision: 2, draft: tmp)
+        let outcome = await host(canvas: Maker(), agentComps: true).keepComp(intake: UUID(), attempt: attempt, revision: 2, draft: tmp)
         XCTAssertEqual(outcome, .taken)
+    }
+
+    /// The ruling on NEW-7: agents make no canvas comps until the canvas's atomic stream. Every canvas
+    /// kind is unavailable with that reason, so the agents' catalogue, the round gates and the triage
+    /// offer (all of which read `unavailable`) leave it out, and a job that asks anyway is refused
+    /// before anything streams. Diagrams are unaffected; opening the gate offers comps again.
+    func testAgentCompsWaitForTheAtomicStreamAndDiagramsDoNot() async throws {
+        try provider(in: user, id: "acme.comps", kind: "comp.flow", output: "canvas", entry: "screen.ndjson")
+        struct Maker: CanvasCompMaking {
+            func makeComp(intake: UUID, visualID: String, revision: Int, draft: URL) async throws -> CanvasCompResult {
+                CanvasCompResult(states: ["root"], sizes: ["desktop"], entry: "export/root@desktop.html")
+            }
+            func makeAttempt(intake: UUID, attempt: CanvasCompAttempt, draft: URL) async throws -> CanvasCompResult {
+                CanvasCompResult(states: ["root"], sizes: ["desktop"], entry: "export/root@desktop.html")
+            }
+            func keep(intake: UUID, attempt: CanvasCompAttempt, revision: Int, draft: URL) async throws -> CanvasCompResult {
+                CanvasCompResult(states: ["root"], sizes: ["desktop"], entry: "export/root@desktop.html")
+            }
+        }
+        XCTAssertFalse(AgentComps.available)
+        let host = host(canvas: Maker())
+        let offers = host.kinds(repo: repo)
+        let comps = offers.filter { $0.output == "canvas" }
+        XCTAssertTrue(comps.contains { $0.providerID == CanvasCompFiles.provider }, "the bundled comp kinds: \(comps.map(\.kind))")
+        for comp in comps { XCTAssertEqual(comp.unavailable, AgentComps.reason, comp.kind) }
+        for diagram in offers where diagram.output != "canvas" && diagram.providerID.hasPrefix("fd.diagram.") {
+            XCTAssertNil(diagram.unavailable, diagram.kind)
+        }
+        XCTAssertNotNil(offers.first { $0.kind == "diagram.sequence" })
+        let markdown = VisualKindCatalogue.markdown(offers, agent: .claude)
+        XCTAssertTrue(markdown.contains(AgentComps.reason), markdown)
+        let offer = try XCTUnwrap(comps.first)
+        let attempt = CanvasCompAttempt(visualID: "v", base: "v-job-j-base", anchors: true, staging: "v-job-j-a1", author: "round")
+        let made = await host.generate(offer, draft: tmp, intake: UUID(), visualID: VisualID(rawValue: "v")!, revision: 1, attempt: attempt)
+        XCTAssertEqual(made, .failed(AgentComps.reason))
+        let kept = await host.keepComp(intake: UUID(), attempt: attempt, revision: 1, draft: tmp)
+        XCTAssertEqual(kept, .failed(AgentComps.reason))
+        let open = self.host(canvas: Maker(), agentComps: true).kinds(repo: repo).filter { $0.output == "canvas" }
+        XCTAssertTrue(open.allSatisfy { $0.unavailable == nil }, "\(open.map { ($0.kind, $0.unavailable) })")
     }
 
     // MARK: - Generating

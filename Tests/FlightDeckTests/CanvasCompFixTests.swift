@@ -290,25 +290,6 @@ final class CanvasCompFixTests: XCTestCase {
         XCTAssertEqual(ref.checkpointID, "pairing-r2")
     }
 
-    /// Round 7 on the real engine: a job with no comp to build on anchors on the visual's empty root,
-    /// not on the comp the canvas already holds.
-    func testAnAnchorOnACanvasThatHoldsACompIsTheEmptyRoot() async throws {
-        try await makeRevision(r: 1, ndjson: CanvasCompSpikeTests.ndjson)
-        let draft = root.appendingPathComponent("draft-new", isDirectory: true)
-        try FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
-        let fresh = #"{"id":"fresh","ops":[{"op":"add","to":"root","id":"fresh","type":"VStack","kids":[{"id":"fresh-title","type":"Text","props":{"text":"Fresh"}}]}]}"#
-            + "\n" + #"{"id":"fresh-declare","ops":[{"op":"set","id":"root","props":{"screens":[{"id":"fresh","label":"Fresh"}],"viewports":[{"id":"phone","profile":"iPhone 15","width":390,"height":844}],"defaultScreen":"fresh","defaultViewport":"phone"}}]}"# + "\n"
-        try Data(fresh.utf8).write(to: draft.appendingPathComponent(CanvasCompFiles.source))
-        let attempt = CanvasCompAttempt(visualID: "pairing", base: CanvasCompAttempt.anchorID(visualID: "pairing", job: "cp9-0"), anchors: true,
-                                        staging: CanvasCompAttempt.stagingID(visualID: "pairing", job: "cp9-0", attempt: 1), author: "round")
-        _ = try await maker.makeAttempt(intake: intake, attempt: attempt, draft: draft)
-        let document = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: draft.appendingPathComponent("export/checkpoint.json"))) as? [String: Any])
-        let nodes = try XCTUnwrap((document["document"] as? [String: Any])?["nodes"] as? [String: Any])
-        let rootNode = try XCTUnwrap(nodes["root"] as? [String: Any])
-        XCTAssertEqual(rootNode["children"] as? [String], ["fresh"], "only the new job's node: r1's are gone")
-        XCTAssertNil(nodes["home"], "r1's screen is not in the anchor")
-    }
-
     /// NEW-7 on the real engine: attempt 2 adds the same ids as attempt 1 (`home`, as the provider's
     /// instructions do). The restore to the base tombstones attempt 1's ids, so the engine refuses the
     /// re-add; skipped, with the engine's own words, until the canvas session's answer lands.

@@ -24,17 +24,21 @@ public final class ProviderHost: VisualProviderHosting, @unchecked Sendable {
     private let disabled: @Sendable () -> Set<String>
     private let sandbox: ProviderSandbox
     private let canvas: (any CanvasCompMaking)?
+    /// `AgentComps.available`; a test opens it to reach the agent-comp path behind it.
+    private let agentComps: Bool
     private let lock = NSLock()
     /// The provider each offered kind came from, by folder: `generate` runs exactly the provider
     /// the catalogue offered, with the trust it was resolved with.
     private var resolved: [String: ResolvedProvider] = [:]
 
     public init(registry: ProviderRegistry, disabled: @escaping @Sendable () -> Set<String> = ProviderHost.savedDisabled,
-                sandbox: ProviderSandbox = ProviderSandbox(), canvas: (any CanvasCompMaking)? = nil) {
+                sandbox: ProviderSandbox = ProviderSandbox(), canvas: (any CanvasCompMaking)? = nil,
+                agentComps: Bool = AgentComps.available) {
         self.registry = registry
         self.disabled = disabled
         self.sandbox = sandbox
         self.canvas = canvas
+        self.agentComps = agentComps
     }
 
     /// The registry the app and the `flightdeck` process use: the person's providers folder and the
@@ -93,6 +97,8 @@ public final class ProviderHost: VisualProviderHosting, @unchecked Sendable {
         return manifest.kinds.map { kind in
             var why = reason
             if why == nil, kind.output == .canvas, canvas == nil { why = Self.compsUnavailable }
+            // Agents make no canvas comps until the canvas's atomic stream (NEW-7 ruling).
+            if why == nil, kind.output == .canvas, !agentComps { why = AgentComps.reason }
             return VisualKindOffer(
                 kind: kind.id, providerID: manifest.id, providerVersion: manifest.version, providerName: manifest.name,
                 summary: kind.summary, output: kind.output.rawValue, entry: kind.entry, states: kind.states,
@@ -121,6 +127,7 @@ public final class ProviderHost: VisualProviderHosting, @unchecked Sendable {
 
     public func keepComp(intake: UUID, attempt: CanvasCompAttempt, revision: Int, draft: URL) async -> VisualGenerateOutcome {
         guard let canvas else { return .failed(Self.compsUnavailable) }
+        guard agentComps else { return .failed(AgentComps.reason) }
         return await Self.comp { try await canvas.keep(intake: intake, attempt: attempt, revision: revision, draft: draft) }
     }
 
@@ -138,6 +145,7 @@ public final class ProviderHost: VisualProviderHosting, @unchecked Sendable {
                          attempt: CanvasCompAttempt?) async -> VisualGenerateOutcome {
         if offer.output == ProviderKind.Output.canvas.rawValue {
             guard let canvas else { return .failed(Self.compsUnavailable) }
+            guard agentComps else { return .failed(AgentComps.reason) }
             guard let attempt else { return .failed("a comp is made by an attempt, which this job did not name") }
             return await Self.comp { try await canvas.makeAttempt(intake: intake, attempt: attempt, draft: draft) }
         }
