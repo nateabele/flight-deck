@@ -30,21 +30,29 @@ enum CanvasCompThread {
 
 /// `IntakeThreadInbox` for the app. Built on closures over `IntakeService`, so a test drives it on a folder.
 final class IntakeCompInbox: IntakeThreadInbox {
-    /// The intake's folder, when the intake exists and takes thread commands (it is shaping); nil refuses.
-    let directory: (UUID) -> URL?
+    /// Where an intake stands for comments: gone for good (unknown, released, discarded), not taking thread commands
+    /// for now (it is not shaping), or open, with its folder.
+    enum Target { case gone, waiting, open(URL) }
+    let target: (UUID) -> Target
     /// The agent a thread the comments open starts with: the intake's integrator, as a thread the phone opens.
     let integrator: (UUID) -> ModelChoice?
     let reader: (UUID) -> (any ThreadStoreReading)?
     /// Starts the intake's ThreadRunner if none is live.
     let kick: (UUID) -> Void
 
-    init(directory: @escaping (UUID) -> URL?, integrator: @escaping (UUID) -> ModelChoice?,
+    init(target: @escaping (UUID) -> Target, integrator: @escaping (UUID) -> ModelChoice?,
          reader: @escaping (UUID) -> (any ThreadStoreReading)?, kick: @escaping (UUID) -> Void) {
-        self.directory = directory; self.integrator = integrator; self.reader = reader; self.kick = kick
+        self.target = target; self.integrator = integrator; self.reader = reader; self.kick = kick
     }
 
     func deliver(_ m: IntakeThreadMessage) throws {
-        guard let folder = directory(m.intakeID) else { throw IntakeThreadInboxError.rejected("unknown_intake") }
+        let folder: URL
+        switch target(m.intakeID) {
+        case .gone: throw IntakeThreadInboxError.rejected("unknown_intake")
+        // Not a refusal: the canvas keeps the row and delivers it again later (D-M4).
+        case .waiting: throw IntakeThreadInboxError.later
+        case .open(let url): folder = url
+        }
         guard let uuid = UUID(uuidString: m.threadID), !m.messageID.isEmpty else { throw IntakeThreadInboxError.rejected("unknown_thread") }
         let thread = ThreadID(raw: uuid)
         let record = reader(m.intakeID)?.threads().first { $0.id == thread }
@@ -53,7 +61,7 @@ final class IntakeCompInbox: IntakeThreadInbox {
                                             subjectRevision: m.subjectRevision.isEmpty ? nil : m.subjectRevision)
         var commands: [ThreadCommand] = []
         if record == nil {
-            guard let agent = integrator(m.intakeID) else { throw IntakeThreadInboxError.rejected("no_agent") }
+            guard let agent = integrator(m.intakeID) else { throw IntakeThreadInboxError.later }
             commands.append(.open(thread, ThreadAnchor(visualID: m.visualID.isEmpty ? m.canvasVisualID : m.visualID, elementID: m.elementID.isEmpty ? nil : m.elementID),
                                   title: "Comments on the comp", agent: agent.agent, model: agent.model, effort: agent.effort))
         } else if record?.status == .resolved {

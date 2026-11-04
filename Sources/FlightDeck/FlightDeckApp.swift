@@ -320,9 +320,13 @@ struct FlightDeckApp: App {
         // Comps go live (P2b): a comment sent from an intake comp's canvas is a message in the comp's thread
         // (`IntakeCompInbox`), appended to `threads/commands.jsonl` with its outbox receipt.
         canvas.intakeInbox = IntakeCompInbox(
-            directory: { [weak store] id in
-                guard let service = store?.intakeService, service.intake(id) != nil, service.notShaping(id) == nil else { return nil }
-                return service.tapeStore(id).intakeDirectory
+            target: { [weak store] id in
+                guard let service = store?.intakeService, let intake = service.intake(id) else { return .gone }
+                switch intake.state {
+                case .released, .discarded: return .gone
+                case .shaping: return .open(service.tapeStore(id).intakeDirectory)
+                default: return .waiting
+                }
             },
             integrator: { [weak store] id in store?.intakeService.intake(id)?.roundConfig?.integrator },
             reader: { [weak store] id in store?.intakeService.threadReader(id) },

@@ -117,6 +117,8 @@ struct CanvasIntakeBinding {
         do { try inbox.deliver(message) }
         catch IntakeThreadInboxError.rejected {
             try storage.recordDelivery(descriptor.messageId, status: "failed", binding: binding); return
+        } catch IntakeThreadInboxError.later {
+            return
         } catch {
             let attempts = (inboxAttempts[descriptor.messageId] ?? 0) + 1
             inboxAttempts[descriptor.messageId] = attempts

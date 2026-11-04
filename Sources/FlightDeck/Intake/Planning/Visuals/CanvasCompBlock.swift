@@ -16,6 +16,8 @@ import SwiftUI
     static var onEdited: ((CanvasArtifact) -> Void)?
     /// The pins on a revision, as the canvas has them now.
     static var onPins: ((CanvasArtifact, [VisualPin]) -> Void)?
+    /// The pins last handed on, per revision, this launch.
+    private static var lastPins: [String: [VisualPin]] = [:]
 
     /// The revision's `canvas.ref.json`, read through the store like every other file of it, when it is consistent.
     static func artifact(_ revision: VisualRevision, store: any VisualStoreReading) -> CanvasArtifact? {
@@ -35,6 +37,10 @@ import SwiftUI
             guard let subject = inspected["checkpoint"]?["revision"]?.text else { return }
             let list = try await engine.send(canvasID: artifact.canvasID, json: #"{"kind":"annotation.list"}"#)
             guard let pins = VisualPins.fromAnnotationList(Data(list.utf8), revision: artifact.revision, subjectRevision: subject) else { return }
+            // Only a changed list is appended: every comment and every entry into Comment mode would otherwise add a line.
+            let key = "\(artifact.intakeID)|\(artifact.checkpointID)"
+            guard lastPins[key] != pins.pins else { return }
+            lastPins[key] = pins.pins
             onPins(artifact, pins.pins)
         } catch {}
     }
@@ -76,6 +82,11 @@ extension CanvasAttachmentMode {
 }
 
 extension VisualBlockModel {
+    /// The checkpoint whose recorded block states a plan view reads: none for the editable head plan, which shows the
+    /// visuals as they are now (`block.json`, so a saved comp edit shows as soon as ThreadRunner lands it), and the
+    /// checkpoint's own record for an older plan, which shows its visuals as they were then (§7).
+    static func blocksCheckpoint(shown: Int, editable: Bool) -> Int? { editable ? nil : shown }
+
     /// A single comp flow with several screens: its filmstrip slot shows a storyboard strip of the screens (spec §8).
     var hasStoryboard: Bool {
         let reps = representations

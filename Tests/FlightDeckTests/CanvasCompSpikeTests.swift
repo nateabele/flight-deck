@@ -316,7 +316,7 @@ final class IntakeCompInboxTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let intake = UUID()
         var kicks = 0
-        let inbox = IntakeCompInbox(directory: { $0 == intake ? self.dir : nil },
+        let inbox = IntakeCompInbox(target: { $0 == intake ? .open(self.dir) : .gone },
                                     integrator: { _ in ModelChoice(agent: .claude, model: "m", effort: "high") },
                                     reader: { _ in EmptyThreadStore() }, kick: { _ in kicks += 1 })
         let thread = CanvasCompThread.thread(intake: intake, visual: "pairing", reader: EmptyThreadStore())

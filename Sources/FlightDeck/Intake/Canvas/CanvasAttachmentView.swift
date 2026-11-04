@@ -109,10 +109,10 @@ private struct CanvasAttachmentWebView: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        let view = WKWebView(frame: .zero, configuration: configuration)
+        // The comp pages are agent-written: the planning rule list blocks every load but the export folder's files (§18).
+        let view = WKWebView(frame: .zero, configuration: CanvasAttachmentWebConfig.make(rules: CanvasAttachmentRules.cached))
         view.navigationDelegate = context.coordinator.picker
+        context.coordinator.hasRules = CanvasAttachmentRules.cached != nil
         return view
     }
     func updateNSView(_ view: WKWebView, context: Context) {
@@ -121,8 +121,19 @@ private struct CanvasAttachmentWebView: NSViewRepresentable {
         coordinator.picker.onPick = onPick
         let changed = coordinator.picker.configure(view, interactive: interactive)
         guard let page, let folder else { return }
+        // Fail closed: no page loads before the rule list is on the view.
+        guard coordinator.hasRules else {
+            Task { @MainActor in
+                guard let rules = await CanvasAttachmentRules.compile(), !coordinator.hasRules else { return }
+                view.configuration.userContentController.add(rules)
+                coordinator.hasRules = true
+                coordinator.loaded = page
+                view.loadFileURL(page, allowingReadAccessTo: folder)
+            }
+            return
+        }
         if coordinator.loaded != page { coordinator.loaded = page; view.loadFileURL(page, allowingReadAccessTo: folder) }
         else if changed { view.reload() }
     }
-    @MainActor final class Coordinator { let picker = CanvasAttachmentPicker(); var loaded: URL? }
+    @MainActor final class Coordinator { let picker = CanvasAttachmentPicker(); var loaded: URL?; var hasRules = false }
 }

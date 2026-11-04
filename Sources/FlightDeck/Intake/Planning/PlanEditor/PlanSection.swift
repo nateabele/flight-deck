@@ -371,7 +371,7 @@ struct PlanSectionBody: View {
                 .folds(hooks.folds)
                 .remembering(hooks.scroll)
                 .links(projectPath: hooks.projectPath)
-                .visuals(hooks.visuals, checkpoint: shown.checkpoint)
+                .visuals(hooks.visuals, checkpoint: VisualBlockModel.blocksCheckpoint(shown: shown.checkpoint, editable: shown.editable))
                 .churnLane(shown.editable ? churn : nil)
                 .annotating(notes)
                 .onChange(of: shown.checkpoint, initial: true) { _, checkpoint in notes?.checkpoint = checkpoint }

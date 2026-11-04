@@ -479,6 +479,7 @@ final class VisualBlockView: NSView {
             onSave: { [weak self] saved in
                 CanvasCompHost.onEdited?(saved)
                 self?.setCompMode(.readOnly)
+                self?.watchForRevision(saved.revision)
             },
             onComment: { Task { await CanvasCompHost.mirrorPins(artifact) } })
             .environment(\.canvasAttachmentEngine, engine)
@@ -539,6 +540,22 @@ final class VisualBlockView: NSView {
         rebuildHeader()
         refreshAfterVariantChange()
         if compHost == nil { rebuildBody() }
+    }
+
+    /// Asked to show the model again: a saved edit's revision has landed.
+    var onModelStale: (() -> Void)?
+    /// Watches the store for revision `r` of this block's visual after a save.
+    /// ThreadRunner makes the revision a moment after the save; until then the block shows the one it was made from.
+    func watchForRevision(_ r: Int, timeout: Duration = .seconds(120), interval: Duration = .milliseconds(500)) {
+        guard let id = VisualID(rawValue: model.id) else { return }
+        let deadline = ContinuousClock.now + timeout
+        Task { @MainActor [weak self] in
+            while ContinuousClock.now < deadline {
+                guard let self, let store = self.store else { return }
+                if store.revision(id, r: r) != nil { self.onModelStale?(); return }
+                try? await Task.sleep(for: interval)
+            }
+        }
     }
 
     /// Whether the comp body is mounted (tests).
