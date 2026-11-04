@@ -371,7 +371,10 @@ struct PlanSectionBody: View {
                 .folds(hooks.folds)
                 .remembering(hooks.scroll)
                 .links(projectPath: hooks.projectPath)
-                .visuals(hooks.visuals, checkpoint: shown.checkpoint)
+                // The head shows its visuals as `block.json` has them now (A2-2); an older version
+                // as its checkpoint recorded them.
+                .visuals(hooks.visuals, checkpoint: shown.checkpoint == PlanSection.planHead(tape: tape, loadFile: loadFile)
+                         ? nil : shown.checkpoint)
                 .churnLane(shown.editable ? churn : nil)
                 .annotating(notes)
                 .onChange(of: shown.checkpoint, initial: true) { _, checkpoint in notes?.checkpoint = checkpoint }

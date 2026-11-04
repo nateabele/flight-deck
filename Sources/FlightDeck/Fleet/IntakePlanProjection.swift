@@ -130,7 +130,10 @@ enum IntakePlanProjection {
         // Only while the gate is open, as for the detail's flag: a phone told nothing of visuals
         // gets a plan with nothing to fetch.
         if service.visualsAvailable {
-            wire.visuals = IntakeVisualProjection.refs(markdown: markdown, checkpoint: checkpointID, reader: service.visualReader(id))
+            // The head as `block.json` has it now (A2-2); an older checkpoint as it recorded it.
+            let head = PlanSection.planHead(tape: tape, loadFile: load)
+            wire.visuals = IntakeVisualProjection.refs(markdown: markdown, checkpoint: checkpointID == head ? nil : checkpointID,
+                                                       reader: service.visualReader(id))
         }
         return wire
     }

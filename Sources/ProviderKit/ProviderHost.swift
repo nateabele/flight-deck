@@ -68,29 +68,39 @@ public final class ProviderHost: VisualProviderHosting, @unchecked Sendable {
 
     public func kinds(repo: URL?) -> [VisualKindOffer] {
         let off = disabled()
-        let providers = registry.resolve(repo: repo)
-        let winners = Set(providers.filter { $0.trust != .unusable }.map(\.id))
-        var offers: [VisualKindOffer] = []
+        let resolvedProviders = registry.resolve(repo: repo)
+        let winners = Set(resolvedProviders.filter { $0.trust != .unusable }.map(\.id))
+        // Bundled and user providers first (A1-8): a kind id is the human's word for what they
+        // approved, so a repo provider of another id can't take one over. A repo provider of
+        // the SAME id still overrides, by the registry's own precedence.
+        let providers = resolvedProviders.filter { $0.source != .repo } + resolvedProviders.filter { $0.source == .repo }
+        var out: [VisualKindOffer] = []
         var seen = Set<String>()
         for provider in providers {
-            guard let manifest = provider.manifest else { continue }
             // A broken copy of a provider another source supplies is not offered twice.
             if provider.trust == .unusable, winners.contains(provider.id) { continue }
-            let reason = unavailable(provider, disabled: off)
-            if reason == nil { lock.withLock { resolved[provider.folder.standardizedFileURL.path] = provider } }
-            for kind in manifest.kinds where seen.insert(kind.id).inserted {
-                var why = reason
-                if why == nil, kind.output == .canvas, canvas == nil { why = Self.compsUnavailable }
-                offers.append(VisualKindOffer(
-                    kind: kind.id, providerID: manifest.id, providerVersion: manifest.version, providerName: manifest.name,
-                    summary: kind.summary, output: kind.output.rawValue, entry: kind.entry, states: kind.states,
-                    sizes: kind.sizes, pins: kind.pins?.rawValue, costSeconds: kind.cost?.seconds, costTokens: kind.cost?.tokens,
-                    instructions: provider.folder.appendingPathComponent(kind.instructions).path,
-                    providerFolder: provider.folder.path, assets: kind.assets, hasGenerator: manifest.generator != nil,
-                    unavailable: why))
-            }
+            for offer in offers(for: provider, disabled: off) where seen.insert(offer.kind).inserted { out.append(offer) }
         }
-        return offers
+        return out
+    }
+
+    /// One provider's kinds, each with the reason it can't be used, if any. A usable provider is
+    /// remembered, so `generate` runs exactly the provider this offered.
+    func offers(for provider: ResolvedProvider, disabled off: Set<String> = []) -> [VisualKindOffer] {
+        guard let manifest = provider.manifest else { return [] }
+        let reason = unavailable(provider, disabled: off)
+        if reason == nil { lock.withLock { resolved[provider.folder.standardizedFileURL.path] = provider } }
+        return manifest.kinds.map { kind in
+            var why = reason
+            if why == nil, kind.output == .canvas, canvas == nil { why = Self.compsUnavailable }
+            return VisualKindOffer(
+                kind: kind.id, providerID: manifest.id, providerVersion: manifest.version, providerName: manifest.name,
+                summary: kind.summary, output: kind.output.rawValue, entry: kind.entry, states: kind.states,
+                sizes: kind.sizes, pins: kind.pins?.rawValue, costSeconds: kind.cost?.seconds, costTokens: kind.cost?.tokens,
+                instructions: provider.folder.appendingPathComponent(kind.instructions).path,
+                providerFolder: provider.folder.path, assets: kind.assets, hasGenerator: manifest.generator != nil,
+                unavailable: why)
+        }
     }
 
     private func unavailable(_ p: ResolvedProvider, disabled: Set<String>) -> String? {

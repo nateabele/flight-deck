@@ -6,8 +6,8 @@ import XCTest
 /// the intake.
 final class VisualOfferTests: XCTestCase {
     private let kinds = [
-        VisualKindOffer(kind: "diagram.sequence", providerID: "fd.diagram.mermaid", summary: "Message order", output: "mermaid",
-                        entry: "diagram.mmd", costSeconds: 20, costTokens: 6000),
+        VisualKindOffer(kind: "diagram.sequence", providerID: "fd.diagram.mermaid", providerName: "Mermaid diagrams",
+                        summary: "Message order", output: "mermaid", entry: "diagram.mmd", costSeconds: 20, costTokens: 6000),
         VisualKindOffer(kind: "diagram.state", providerID: "fd.diagram.mermaid", summary: "States", output: "mermaid",
                         entry: "diagram.mmd", costSeconds: 20, costTokens: 6000),
         VisualKindOffer(kind: "comp.screen", providerID: "fd.comp.canvas", summary: "A screen", output: "canvas",
@@ -33,8 +33,8 @@ final class VisualOfferTests: XCTestCase {
         XCTAssertTrue(q.allowOther)
         XCTAssertEqual(q.options.map(\.id), ["diagram.sequence", "diagram.sequence#2"], "kinds that can't be made are dropped")
         XCTAssertEqual(q.options[0].cost, StructuredQuestion.Cost(seconds: 30, tokens: 9000), "opus thinks longer")
-        XCTAssertEqual(q.options[0].detail, "about 30 s, 9000 tokens")
-        XCTAssertEqual(q.options[1].detail, "the retry loop · about 30 s, 9000 tokens")
+        XCTAssertEqual(q.options[0].detail, "about 30 s, 9000 tokens with claude-opus-4 · Mermaid diagrams")
+        XCTAssertEqual(q.options[1].detail, "the retry loop · about 30 s, 9000 tokens with claude-opus-4 · Mermaid diagrams")
         XCTAssertEqual(q.recommended, ["diagram.sequence"])
         XCTAssertEqual(q.cost, StructuredQuestion.Cost(seconds: 60, tokens: 18000))
 

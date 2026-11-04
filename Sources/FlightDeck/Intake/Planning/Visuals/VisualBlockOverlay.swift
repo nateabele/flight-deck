@@ -143,7 +143,26 @@ final class VisualBlockOverlay {
     private var onScreen: Set<ObjectIdentifier> = []
     private var refreshQueued = false
 
-    init(view: PlanNSTextView) { self.view = view }
+    init(view: PlanNSTextView) {
+        self.view = view
+        // A job ended, a revision was made, a Make primary landed (A2-3): nothing in the plan's
+        // text changes, so the store says so, and the blocks read again.
+        changeObserver = NotificationCenter.default.addObserver(forName: .flightDeckVisualsChanged, object: nil, queue: nil) {
+            [weak self] note in
+            let path = note.object as? String
+            MainActor.assumeIsolated { self?.visualsChanged(path) }
+        }
+    }
+
+    private var changeObserver: NSObjectProtocol?
+    deinit { if let changeObserver { NotificationCenter.default.removeObserver(changeObserver) } }
+
+    private func visualsChanged(_ path: String?) {
+        guard let store, let path, VisualStoreIdentity.of(store) == path else { return }
+        reload()
+        onHeightsChanged?()
+        refresh()
+    }
 
     // MARK: - Models
 

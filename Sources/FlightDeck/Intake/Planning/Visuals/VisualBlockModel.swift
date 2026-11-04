@@ -56,7 +56,7 @@ struct VisualBlockModel: Equatable {
     var jobs: [Job] = []
 
     /// The job that stands in for a visual not made yet.
-    var placeholderJob: Job? { jobs.first { !$0.alternate } }
+    var placeholderJob: Job? { jobs.last { !$0.alternate } }
     /// Alternates still to come, as filmstrip tiles.
     var alternateJobs: [Job] { representations.isEmpty ? [] : jobs.filter(\.alternate) }
     /// The filmstrip shows when there is more than one thing to choose or wait for.

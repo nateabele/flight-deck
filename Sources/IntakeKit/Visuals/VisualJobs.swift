@@ -142,7 +142,16 @@ public struct VisualJobStore: Sendable {
             h.combine(FileStamp(checkpoints.appendingPathComponent(name).appendingPathComponent(RoundVisualRecord.fileName)))
         }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
-        for id in names.sorted().compactMap(VisualID.init(rawValue:)) { h.combine(FileStamp(jobsURL(id))) }
+        // Each visual's folder too: `block.json`, `jobs.json` and a new `r<n>` are all replaced or
+        // renamed into it, which moves its stamp (A2-3); a revision's own folder for its snapshots.
+        for id in names.sorted().compactMap(VisualID.init(rawValue:)) {
+            let folder = tape.visualsDirectory(id)
+            h.combine(FileStamp(folder))
+            h.combine(FileStamp(jobsURL(id)))
+            for entry in ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() where entry.hasPrefix("r") {
+                h.combine(FileStamp(folder.appendingPathComponent(entry)))
+            }
+        }
         return h.finalize()
     }
 

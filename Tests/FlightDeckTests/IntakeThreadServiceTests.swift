@@ -610,6 +610,18 @@ final class IntakeThreadServiceTests: XCTestCase {
         XCTAssertEqual(threadRunner.started.first, i.id, "the runner is started for them")
     }
 
+    /// A2-4: Make it works in review, where thread messages don't: the command is taken and the
+    /// runner started, so a suggestion made late doesn't block release.
+    func testMakeItInReviewStartsTheThreadRunner() async throws {
+        var i = try shapingIntake()
+        i.state = .review
+        try IntakeStore(root: root).save(i)
+        let svc = await makeService()
+        XCTAssertNil(svc.threadBinding(for: i.id).makeSuggestedVisual("flow", job: "cp3-0"))
+        XCTAssertEqual(threadCommands(i.id), [.makeSuggested(visualID: "flow", job: "cp3-0")])
+        XCTAssertEqual(threadRunner.started, [i.id])
+    }
+
     /// A round that lands with a visual request is ThreadRunner's work: the tick starts it.
     func testARoundsVisualRequestStartsTheThreadRunner() async throws {
         let i = try shapingIntake()

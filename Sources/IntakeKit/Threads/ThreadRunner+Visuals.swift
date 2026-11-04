@@ -160,7 +160,9 @@ public enum VisualOffer {
                     let cost = StructuredQuestion.Cost(seconds: Int((Double(base.seconds) * factor).rounded()),
                                                        tokens: Int((Double(base.tokens) * factor).rounded()))
                     o.cost = cost
-                    let text = "about \(cost.seconds) s, \(cost.tokens) tokens"
+                    // The model the estimate is for, and whose provider makes it (A2-10, A1-8).
+                    let text = "about \(cost.seconds) s, \(cost.tokens) tokens with \(model)"
+                        + (kind.providerName.isEmpty ? "" : " · \(kind.providerName)")
                     o.detail = o.detail.map { "\($0) · \(text)" } ?? text
                 }
                 return o

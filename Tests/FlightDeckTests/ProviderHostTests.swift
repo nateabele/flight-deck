@@ -102,6 +102,15 @@ final class ProviderHostTests: XCTestCase {
         XCTAssertTrue(claude.contains("- `chart.off` — acme.off is switched off"), claude)
     }
 
+    /// A1-8: a repo provider that needs no approval can't take over a bundled kind id by
+    /// declaring it under another provider id; the bundled kind stays.
+    func testARepoProviderCantTakeABundledKindId() throws {
+        let gate = repo.appendingPathComponent(ProviderRegistry.repoSubpath, isDirectory: true)
+        try provider(in: gate, id: "a.anything", kind: "diagram.sequence", output: "html", entry: "index.html")
+        let offers = host().kinds(repo: repo).filter { $0.kind == "diagram.sequence" }
+        XCTAssertEqual(offers.map(\.providerID), ["fd.diagram.mermaid"])
+    }
+
     /// A canvas kind with a comp maker is offered, and its job calls the maker.
     func testACanvasKindCallsTheInjectedCompMaker() async throws {
         try provider(in: user, id: "acme.comps", kind: "comp.screen", output: "canvas", entry: "screen.ndjson")
@@ -199,6 +208,26 @@ final class ProviderSampleTests: XCTestCase {
         XCTAssertTrue(agent.requests.allSatisfy { $0.writable != nil && $0.agent == .claude && $0.model == "haiku" })
     }
 
+    /// A1-13: the named folder is sampled even when a sibling has the same provider id, and a
+    /// provider with kinds that samples none fails.
+    func testTheNamedFolderIsSampledNotASibling() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ProviderSample-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let parent = tmp.appendingPathComponent("providers", isDirectory: true)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        let bundled = try XCTUnwrap(ProviderHost.bundledRoot()).appendingPathComponent("fd.diagram.svg")
+        try FileManager.default.copyItem(at: bundled, to: parent.appendingPathComponent("z-target"))
+        try FileManager.default.copyItem(at: bundled, to: parent.appendingPathComponent("a-sibling"))
+        let agent = Agent { draft, _ in
+            try? Data(#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>"#.utf8)
+                .write(to: draft.appendingPathComponent("diagram.svg"))
+            try? Data(#"{"title":"Sample"}"#.utf8).write(to: draft.appendingPathComponent("visual.json"))
+        }
+        let made = await ProviderSample.run(folder: parent.appendingPathComponent("z-target"), executor: agent, scratch: tmp)
+        XCTAssertEqual(made.passed, 1, made.lines.joined(separator: "\n"))
+        XCTAssertTrue(agent.requests.first?.writable?.path.contains("fd-provider-sample") ?? false)
+    }
+
     func testASampleThatKeepsFailingIsReportedAfterTwoRetries() async throws {
         let root = try XCTUnwrap(ProviderHost.bundledRoot())
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ProviderSample-\(UUID())")
@@ -210,6 +239,7 @@ final class ProviderSampleTests: XCTestCase {
         let made = await ProviderSample.run(folder: root.appendingPathComponent("fd.diagram.svg"), executor: agent, scratch: tmp)
         XCTAssertEqual(made.failed, 1)
         XCTAssertEqual(agent.requests.count, 3)
-        XCTAssertEqual(made.lines, ["error: sample diagram.svg: diagram.svg reaches outside the visual: https://x.example/a.png"])
+        XCTAssertEqual(made.lines, ["error: sample diagram.svg: diagram.svg reaches outside the visual: https://x.example/a.png "
+                                    + "diagram.svg has an href to https://x.example/a.png; a picture runs nothing and links nowhere."])
     }
 }

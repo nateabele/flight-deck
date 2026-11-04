@@ -85,7 +85,7 @@ extension PlanVisualFence {
     }
 
     /// The visual ids a change set may cite (`ChangeSetValidator`'s `knownVisuals`): each
-    /// non-pending block in `plan` with a block state (checkpoint `checkpoint`'s record first, then
+    /// block in `plan`, pending fence or not (wave 2, A2-1), with a block state (checkpoint `checkpoint`'s record first, then
     /// `block.json`) whose primary revision loads: exactly what release exports and `VisualCatalogue`
     /// lists, so a task never cites a folder that is not written. A pending placeholder has
     /// nothing to export, so a task cannot be built to match it yet. Empty, never nil, for a

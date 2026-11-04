@@ -38,6 +38,28 @@ final class VisualBlockJobTests: XCTestCase {
         XCTAssertEqual(view.testPlaceholderDetail.detail, "the entry file diagram.mmd is missing")
     }
 
+    /// A2-5: the placeholder shows the newest job for the visual, not an old failure.
+    func testThePlaceholderShowsTheNewestJob() throws {
+        try fixture.job("flow", "cp1-0", state: .failed, failure: "old")
+        try fixture.job("flow", "cp2-0", kind: "diagram.flow", state: .queued)
+        XCTAssertEqual(block("flow").testSnapshot.placeholder, "Generating… · Data flow")
+    }
+
+    /// A2-3: a mounted block reloads when its visual changes on disk: the placeholder becomes the
+    /// drawing without the plan's text changing.
+    func testAMountedBlockReloadsWhenItsVisualChanges() throws {
+        try fixture.job("flow", "t-1", kind: "diagram.flow", state: .running)
+        let textView = PlanNSTextView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let overlay = textView.visualBlocks
+        overlay.store = fixture.store
+        XCTAssertEqual(overlay.model(id: "flow", pending: true).content, .pending)
+        try fixture.revision("flow", r: 1, source: VisualFixture.flowchart, kind: "diagram.flow")
+        try fixture.block("flow", representations: [1], primary: 1)
+        XCTAssertEqual(overlay.model(id: "flow", pending: true).content, .pending, "cached until told")
+        NotificationCenter.default.post(name: .flightDeckVisualsChanged, object: fixture.root.standardizedFileURL.path)
+        XCTAssertEqual(overlay.model(id: "flow", pending: true).representations.count, 1)
+    }
+
     func testASuggestionShowsItsCostAndMakeItSendsTheJob() throws {
         try fixture.job("flow", "cp2-0", kind: "diagram.state", state: .suggested, reason: "It is a state machine")
         let view = block("flow")

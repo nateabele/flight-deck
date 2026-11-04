@@ -198,6 +198,8 @@ struct ReleaseReview {
     var exportRefusal: String?
     /// What validation dropped from the change set (a citation of a removed visual or state).
     var visualWarnings: [String] = []
+    /// Placeholder visuals with nothing made, which release must drop or keep as notes (A2-4).
+    var unmadePlaceholders: [String] = []
 
     /// What release will treat as op `i`'s precondition: the live state for a drifted op,
     /// the triage-time `pre` otherwise.
@@ -468,6 +470,8 @@ final class IntakeService: ObservableObject {
     /// `IntakeService+Visuals`' snapshot state (wave 2): the visuals' stamp at the last look, per
     /// intake, and the revisions drawn (or being drawn) this session, `<intake>/<visual>/<r>`.
     var snapshotStamps: [UUID: Int] = [:]
+    /// What release does with placeholders that were never made, as the human chose (A2-4).
+    var unmadeChoices: [UUID: UnmadePlaceholders] = [:]
     var snapshotsDrawn: Set<String> = []
     /// Draws a revision's snapshots into a folder; replaceable so a test needs no WebKit.
     var snapshotDrawer: @MainActor (any VisualStoreReading, VisualID, Int, URL) async -> Bool = { store, id, r, folder in
@@ -1939,8 +1943,11 @@ final class IntakeService: ObservableObject {
             if folded?.status == .reachedReview { finishShaping(id) }
             else if !(folded.map { sendBackFailed(id, tape: $0) } ?? false) { resumeIfStalled(id) }
         }
-        pollThreads(shaping)
-        pollVisualSnapshots(shaping)
+        // In review too (A2-4, A2-12): a Make it there needs a runner, and a revision made as the
+        // last round landed needs its snapshots before release.
+        let inReview = Set(intakes.lazy.filter { $0.state == .review }.map(\.id))
+        pollThreads(shaping.union(inReview))
+        pollVisualSnapshots(shaping.union(inReview))
         pollTriageActivity()
         settlePending()
         collectThreadStops()
@@ -2511,7 +2518,9 @@ final class IntakeService: ObservableObject {
         review.visualWarnings = v.warnings
         switch await releasePreview(latest) {
         case .success(let preview)?: review.export = preview
-        case .failure(let refusal)?: review.exportRefusal = refusal.message
+        case .failure(let refusal)?:
+            review.exportRefusal = refusal.message
+            review.unmadePlaceholders = refusal.unmade
         case nil: break
         }
         return review
@@ -2888,8 +2897,10 @@ final class IntakeService: ObservableObject {
         case .questions(let asked):
             // Triage's visual offer (spec §11, D11): each candidate carries its cost, and a kind
             // that can't be made here is not offered.
+            // Scaled for the agent that will make the visuals, the integrator, once there is one
+            // (A2-10); triage's own model before, and the option says which.
             let q = VisualOffer.decorate(asked, kinds: visualKinds(URL(fileURLWithPath: i.projectPath, isDirectory: true)),
-                                         model: session.model)
+                                         model: i.roundConfig?.integrator.model ?? session.model)
             i.exchanges.append(TriageExchange(questions: q.map(\.text), answers: nil, structured: q))
             i.state = .needsAnswers
         case .recommendation(let preset, let reason, let cs):

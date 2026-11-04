@@ -20,13 +20,15 @@ public enum ProviderSample {
         guard let manifest = try? ProviderManifestParser.load(folder: folder).manifest else {
             return (["sample: skipped; the manifest did not load"], 0, 0)
         }
-        // The author asked for this by name: the folder is read as the user's (`.user`), as
-        // `--run-samples` does, so its generator runs without a repo approval.
-        let host = ProviderHost(registry: ProviderRegistry(userRoot: folder.deletingLastPathComponent(), bundledRoot: nil,
+        // Exactly the named folder (A1-13): a sibling with the same provider id or kind ids can't
+        // stand in for it. The author asked for this by name, so it is read as the user's
+        // (`.user`), as `--run-samples` does, and its generator runs without a repo approval.
+        let provider = ResolvedProvider(id: manifest.id, manifest: manifest, source: .user, folder: folder, trust: .user,
+                                        problems: [], digest: nil)
+        let host = ProviderHost(registry: ProviderRegistry(userRoot: nil, bundledRoot: nil,
                                                            trustStore: ProviderTrustStore(directory: scratch)),
                                 disabled: { [] }, sandbox: sandbox)
-        let offers = host.kinds(repo: nil).filter { $0.providerID == manifest.id && $0.providerFolder.map {
-            URL(fileURLWithPath: $0).standardizedFileURL == folder.standardizedFileURL } ?? false }
+        let offers = host.offers(for: provider)
         var lines: [String] = []
         var passed = 0, failed = 0
         let root = scratch.appendingPathComponent("fd-provider-sample-\(UUID().uuidString)", isDirectory: true)
@@ -54,6 +56,11 @@ public enum ProviderSample {
                 failed += 1
                 lines.append(ProviderCheck.clean("error: sample \(offer.kind): \(error)"))
             }
+        }
+        // A provider with kinds that sampled none has not been checked (A1-13).
+        if passed == 0, failed == 0, !offers.isEmpty {
+            lines.append("error: no kind was sampled")
+            failed = 1
         }
         return (lines, passed, failed)
     }
