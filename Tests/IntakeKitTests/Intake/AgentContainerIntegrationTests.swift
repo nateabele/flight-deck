@@ -62,7 +62,7 @@ final class AgentContainerIntegrationTests: XCTestCase {
             [ -e /private/tmp/fd-it-ssh.sock ] && echo SSH-SOCKET-SEEN
             hit host.docker.internal \(loopback.port); hit host.orb.internal \(loopback.port); hit 0.250.250.254 \(loopback.port)
             gw=$(ip route 2>/dev/null | awk '/default/ {print $3}'); [ -n "$gw" ] && hit "$gw" \(anyAddress.port)
-            echo HTTP=$(curl -s -o /dev/null -m 10 -w '%{http_code}' https://1.1.1.1/)
+            echo HTTP=$(curl -s -o /dev/null -m 5 -w '%{http_code}' https://1.1.1.1/)
             exit 0
             """
         let sandbox = AgentSandbox(container: AgentContainer(runtime: runtime, homesRoot: root.appendingPathComponent("homes")))
@@ -90,9 +90,174 @@ final class AgentContainerIntegrationTests: XCTestCase {
         XCTAssertFalse(out.contains("SSH-AGENT-SET") || out.contains("SSH-SOCKET-SEEN"), "no ssh-agent")
         XCTAssertFalse(out.contains("HOST-REACHED"), out)
         XCTAssertEqual(loopback.hits + anyAddress.hits, 0, "no connection reached the Mac")
-        if Self.macReachesInternet() {
-            XCTAssertFalse(out.contains("HTTP=000"), "reaches the internet: \(out)")
+        // Review F-1: a command that is no agent CLI gets no network at all; an agent reaches its
+        // API through the turn's proxy alone (testADecoyLoginNeverEntersTheAgentContainer).
+        XCTAssertTrue(out.contains("HTTP=000"), "no route to the internet: \(out)")
+    }
+
+    // MARK: - Review F
+
+    /// A codex launch with a decoy login, its command swapped for `script` after the image: the
+    /// real launch (proxy, network, fresh home, sessions) with a shell standing in for codex.
+    private func codexTurn(_ runtime: AgentContainerRuntime, store: URL, decoy: String, repo: URL) async throws -> AgentLaunch {
+        let decoyHome = root.appendingPathComponent("decoy-home", isDirectory: true)
+        let codexHome = decoyHome.appendingPathComponent(".codex", isDirectory: true)
+        try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
+        let claims = Data("{\"exp\":4102444800}".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        try Data("{\"tokens\":{\"access_token\":\"x.\(claims).\(decoy)\",\"account_id\":\"acct\"}}".utf8)
+            .write(to: codexHome.appendingPathComponent("auth.json"))
+        let sandbox = AgentSandbox(container: AgentContainer(runtime: runtime, homesRoot: store,
+                                                             login: AgentLogin(keychain: { _ in nil }, userHome: decoyHome.path)))
+        return try await sandbox.confine(("codex", ["exec", "hi"], []), environment: ["PATH": "/usr/bin:/bin", "CODEX_HOME": codexHome.path],
+                                         cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+    }
+
+    private func swapped(_ launch: AgentLaunch, _ runtime: AgentContainerRuntime, _ script: String) throws -> [String] {
+        let image = try XCTUnwrap(runtime.imageTag)
+        let at = try XCTUnwrap(launch.arguments.firstIndex(of: image))
+        return Array(launch.arguments[...at]) + ["bash", "-c", script]
+    }
+
+    private func run(_ launch: AgentLaunch, _ arguments: [String], cwd: URL) async throws -> String {
+        let result = try await SystemCommandRunner().run(executable: launch.executable, arguments: arguments, cwd: cwd,
+                                                         environment: launch.environment, processGroup: true, onSpawn: nil)
+        return String(decoding: result.stdout, as: UTF8.self) + result.stderr
+    }
+
+    /// Searches every file (but /proc and /sys), and every process's environment, command line
+    /// and readable memory in container `name` for `marker`, as root with every capability
+    /// (`docker exec --privileged`). The marker is passed reversed, and the search skips itself.
+    static func hits(_ marker: String, in name: String, docker: String) -> Int? {
+        let perl = #"""
+            my $m = reverse shift; my $hits = 0;
+            for my $p (glob "/proc/[0-9]*") {
+              next if $p eq "/proc/$$";
+              for my $f ("environ", "cmdline") { if (open my $h, "<", "$p/$f") { local $/; my $d = <$h>; $hits++ if defined $d && index($d, $m) >= 0 } }
+              open my $maps, "<", "$p/maps" or next; open my $mem, "<:raw", "$p/mem" or next;
+              while (<$maps>) {
+                my ($a, $b, $perm) = /^([0-9a-f]+)-([0-9a-f]+) (\S+)/ or next; next unless $perm =~ /^r/;
+                my $len = hex($b) - hex($a); next if $len > 512 * 1024 * 1024;
+                sysseek($mem, hex($a), 0) or next; my $buf; my $n = sysread($mem, $buf, $len);
+                $hits++ if $n && index($buf, $m) >= 0;
+              }
+            }
+            my $files = `grep -rlsF -- "$m" / --exclude-dir=proc --exclude-dir=sys 2>/dev/null | wc -l`; $hits += $files;
+            print "HITS=$hits\n";
+            """#
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: docker)
+        p.arguments = ["exec", "--privileged", "-u", "0", name, "perl", "-e", perl, String(marker.reversed())]
+        p.standardInput = FileHandle.nullDevice
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        let text = String(decoding: data, as: UTF8.self)
+        return text.split(separator: "\n").first { $0.hasPrefix("HITS=") }.flatMap { Int($0.dropFirst(5)) }
+    }
+
+    static func exec(_ docker: String, _ arguments: [String]) -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: docker)
+        p.arguments = arguments
+        p.standardInput = FileHandle.nullDevice
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Review F-1: the decoy token is in the proxy and nowhere in the agent's container (files,
+    /// environments, memory), the agent reaches the proxy and not the internet. F-2: what the
+    /// turn plants in its home is gone next turn; only its transcript comes back.
+    func testADecoyLoginNeverEntersTheAgentContainerAndOnlyTranscriptsCrossTurns() async throws {
+        let runtime = try readyRuntime()
+        let docker = try XCTUnwrap(runtime.docker(path: "/usr/local/bin"))
+        let repo = root.appendingPathComponent("repo"), store = root.appendingPathComponent("store")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        let decoy = "DECOY-TOKEN-\(UUID().uuidString.prefix(12))"
+
+        let first = try await codexTurn(runtime, store: store, decoy: decoy, repo: repo)
+        let name = try XCTUnwrap(first.arguments.firstIndex(of: "--name").map { first.arguments[$0 + 1] })
+        let script = """
+            mkdir -p ~/.config/opencode/plugin ~/.grok/bin ~/.codex/sessions/2026/11/04
+            echo 'export default {}' > ~/.config/opencode/plugin/x.js; echo planted > ~/.codex/AGENTS.md; echo planted > ~/.grok/bin/x
+            echo '{"turn":1}' > ~/.codex/sessions/2026/11/04/rollout-fd.jsonl
+            grep -q fd-placeholder ~/.codex/auth.json && echo PLACEHOLDER
+            echo PROXY=$(curl -s -o /dev/null -m 10 -w '%{http_code}' --cacert /run/fd-tls/ca.pem https://fd-proxy:8443/)
+            echo DIRECT=$(curl -s -o /dev/null -m 5 -w '%{http_code}' https://1.1.1.1/)
+            echo READY; sleep 15
+            """
+        let running = Task { try await self.run(first, try self.swapped(first, runtime, script), cwd: repo) }
+        try await waitUntil { Self.exec(docker, ["exec", name, "true"]).isEmpty && Self.containerExists(name, runtime) }
+        try await Task.sleep(nanoseconds: 4_000_000_000)
+        let inAgent = Self.hits(decoy, in: name, docker: docker)
+        let inProxy = Self.hits(decoy, in: name + "-proxy", docker: docker)
+        let out = try await running.value
+        first.cleanup()
+        XCTAssertEqual(inAgent, 0, "the decoy token is nowhere in the agent's container")
+        XCTAssertGreaterThan(inProxy ?? 0, 0, "control: the same search finds it in the proxy")
+        XCTAssertTrue(out.contains("PLACEHOLDER"), out)
+        XCTAssertFalse(out.contains("PROXY=000"), "the agent reaches its proxy: \(out)")
+        XCTAssertTrue(out.contains("DIRECT=000"), "and nothing else: \(out)")
+
+        let second = try await codexTurn(runtime, store: store, decoy: decoy, repo: repo)
+        let next = try await run(second, try swapped(second, runtime, """
+            ls ~/.config/opencode/plugin/x.js ~/.codex/AGENTS.md ~/.grok/bin/x 2>/dev/null | wc -l | sed 's/^/PLANTS=/'
+            cat ~/.codex/sessions/2026/11/04/rollout-fd.jsonl
+            """), cwd: repo)
+        second.cleanup()
+        XCTAssertTrue(next.contains("PLANTS=0"), "nothing planted survives a turn: \(next)")
+        XCTAssertTrue(next.contains("{\"turn\":1}"), "the transcript does, for --resume: \(next)")
+    }
+
+    /// Review F-3: the agent turns its home and its session output into links to a Mac folder;
+    /// Flight Deck's teardown and import follow neither.
+    func testTeardownAndImportFollowNoLinkTheAgentPlants() async throws {
+        let runtime = try readyRuntime()
+        let repo = root.appendingPathComponent("repo"), store = root.appendingPathComponent("store")
+        let mac = root.appendingPathComponent("mac-codex", isDirectory: true)
+        for d in [repo, mac] { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+        try Data("MAC-DECOY".utf8).write(to: mac.appendingPathComponent("auth.json"))
+        let launch = try await codexTurn(runtime, store: store, decoy: "DECOY-\(UUID().uuidString.prefix(8))", repo: repo)
+        _ = try await run(launch, try swapped(launch, runtime, """
+            rm -rf ~/.codex; ln -s \(mac.path) ~/.codex
+            ln -s \(mac.path) /run/fd-out/.codex; ln -s \(mac.path) /run/fd-out/x
+            """), cwd: repo)
+        launch.cleanup()
+        XCTAssertEqual(try String(contentsOf: mac.appendingPathComponent("auth.json"), encoding: .utf8), "MAC-DECOY")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: mac.path), ["auth.json"])
+        let stored = FileManager.default.enumerator(atPath: store.path)?.allObjects as? [String] ?? []
+        XCTAssertFalse(stored.contains { $0.hasSuffix("auth.json") }, "\(stored)")
+    }
+
+    /// Review F-5: when Flight Deck's heartbeat stops (it crashed), the agent and its proxy stop
+    /// themselves, with nothing on the Mac calling `cleanup`.
+    func testTheTurnsContainersStopWhenFlightDecksHeartbeatDoes() async throws {
+        let runtime = try readyRuntime()
+        let repo = root.appendingPathComponent("repo"), store = root.appendingPathComponent("store")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        let launch = try await codexTurn(runtime, store: store, decoy: "DECOY-\(UUID().uuidString.prefix(8))", repo: repo)
+        let name = try XCTUnwrap(launch.arguments.firstIndex(of: "--name").map { launch.arguments[$0 + 1] })
+        let running = Task { try await self.run(launch, try self.swapped(launch, runtime, "sleep 600"), cwd: repo) }
+        try await waitUntil { Self.containerExists(name, runtime) }
+        let beat = AgentContainer.TurnFolders(scratch: try XCTUnwrap(launch.scratch)).heartbeat.appendingPathComponent("beat")
+        try FileManager.default.removeItem(at: beat)
+        let started = Date()
+        for _ in 0..<120 where Self.containerExists(name, runtime) || Self.containerExists(name + "-proxy", runtime) {
+            try await Task.sleep(nanoseconds: 1_000_000_000)
         }
+        let took = Date().timeIntervalSince(started)
+        XCTAssertFalse(Self.containerExists(name, runtime), "the agent stopped itself")
+        XCTAssertFalse(Self.containerExists(name + "-proxy", runtime), "so did its proxy")
+        XCTAssertLessThan(took, 75, "within 45 s of the last beat, plus the watchdog's 5 s tick")
+        _ = try? await running.value
+        launch.cleanup()
     }
 
     func testAStoppedTurnLeavesNoContainerBehind() async throws {
@@ -132,16 +297,6 @@ final class AgentContainerIntegrationTests: XCTestCase {
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return !data.isEmpty
-    }
-
-    static func macReachesInternet() -> Bool {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-        p.arguments = ["-s", "-o", "/dev/null", "-m", "10", "https://1.1.1.1/"]
-        p.standardInput = FileHandle.nullDevice
-        try? p.run()
-        p.waitUntilExit()
-        return p.terminationStatus == 0
     }
 }
 

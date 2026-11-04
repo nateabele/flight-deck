@@ -130,6 +130,57 @@ public struct AgentContainerRuntime: Sendable {
         return "Flight Deck is building its agent container image (starting): try again when it finishes"
     }
 
+    /// Where a build stands, for the app's thread panel (review F-7): written to `status.json` by
+    /// whichever Flight Deck process builds, read by every other.
+    public struct BuildStatus: Codable, Equatable, Sendable {
+        public enum State: String, Codable, Sendable { case building, failed, ready }
+        public var tag: String
+        public var state: State
+        /// Docker's `[N/M]` step, once it has printed one.
+        public var step: Int?
+        public var of: Int?
+        public var updated: Date
+
+        public init(tag: String, state: State, step: Int? = nil, of: Int? = nil, updated: Date) {
+            self.tag = tag; self.state = state; self.step = step; self.of = of; self.updated = updated
+        }
+
+        /// "Preparing the agent image… 40%", or nil when there is nothing to show.
+        public var label: String? {
+            switch state {
+            case .building:
+                guard let step, let of, of > 0 else { return "Preparing the agent image…" }
+                return "Preparing the agent image… \(Int((Double(step - 1) / Double(of) * 100).rounded()))%"
+            case .failed: return "The agent image could not be built"
+            case .ready: return nil
+            }
+        }
+    }
+
+    public var statusFile: URL { stateFolder.appendingPathComponent("status.json") }
+
+    /// The build status another process wrote, if it is about this build's tag and fresh (a
+    /// building status not updated for ten minutes is a build that died).
+    public func buildStatus(now: Date = Date()) -> BuildStatus? {
+        guard let data = try? Data(contentsOf: statusFile),
+              let status = try? JSONDecoder.withISODates.decode(BuildStatus.self, from: data), status.tag == imageTag else { return nil }
+        if status.state == .building, now.timeIntervalSince(status.updated) > 600 { return nil }
+        return status
+    }
+
+    static func write(_ status: BuildStatus, to file: URL) {
+        guard let data = try? JSONEncoder.withISODates.encode(status) else { return }
+        try? data.write(to: file, options: .atomic)
+    }
+
+    /// `[3/7] RUN …` → (3, 7).
+    static func step(in line: Substring) -> (Int, Int)? {
+        guard let open = line.firstIndex(of: "["), let close = line.firstIndex(of: "]") else { return nil }
+        let parts = line[line.index(after: open)..<close].split(separator: "/")
+        guard parts.count == 2, let n = Int(parts[0].trimmingCharacters(in: .whitespaces)), let m = Int(parts[1]) else { return nil }
+        return (n, m)
+    }
+
     /// One build, under `build.lock` so two Flight Deck processes never build at once. On
     /// success, older `flightdeck-agent` images are removed (only ours; one in use stays).
     private static func build(tag: String, dockerfile: Data, docker: String, folder: URL, log: URL, state: BuildState,
@@ -150,19 +201,23 @@ public struct AgentContainerRuntime: Sendable {
         let handle = try? FileHandle(forWritingTo: log)
         defer { try? handle?.close() }
         AgentContainer.log.info("building the agent image \(tag, privacy: .public)")
+        let statusFile = folder.appendingPathComponent("status.json")
+        write(BuildStatus(tag: tag, state: .building, updated: Date()), to: statusFile)
         let result = client.exec(["build", "--progress=plain", "--label", "\(AgentContainer.label)=1", "-t", tag, "-f", file.path,
                                   context.path], docker: docker, timeout: 1800, onOutput: { chunk in
             try? handle?.write(contentsOf: chunk)
             let text = String(decoding: chunk, as: UTF8.self)
             if let line = text.split(separator: "\n").last(where: { $0.contains("] RUN") || $0.contains("] COPY") || $0.contains("] FROM") }),
-               let open = line.firstIndex(of: "["), let close = line.firstIndex(of: "]") {
-                state.lock.lock(); state.step = "step " + line[line.index(after: open)..<close]; state.lock.unlock()
+               let (n, m) = step(in: line) {
+                state.lock.lock(); state.step = "step \(n)/\(m)"; state.lock.unlock()
+                write(BuildStatus(tag: tag, state: .building, step: n, of: m, updated: Date()), to: statusFile)
             }
         })
         try? FileManager.default.removeItem(at: context)
         guard let result, result.status == 0 else {
             let why = result.map { "docker build exited \($0.status); see \(log.path)" } ?? "docker build timed out"
             AgentContainer.log.error("agent image build failed: \(why, privacy: .public)")
+            write(BuildStatus(tag: tag, state: .failed, updated: Date()), to: statusFile)
             return why
         }
         if let images = client.exec(["image", "ls", "--filter", "reference=\(AgentContainer.imageName)", "--format",
@@ -171,6 +226,7 @@ public struct AgentContainerRuntime: Sendable {
                 _ = client.exec(["image", "rm", old], docker: docker, timeout: 30)
             }
         }
+        write(BuildStatus(tag: tag, state: .ready, updated: Date()), to: statusFile)
         return nil
     }
 
@@ -233,4 +289,12 @@ public struct AgentContainerRuntime: Sendable {
         func append(_ chunk: Data) { lock.lock(); stored.append(chunk); lock.unlock() }
         var data: Data { lock.lock(); defer { lock.unlock() }; return stored }
     }
+}
+
+extension JSONEncoder {
+    static var withISODates: JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }
+}
+
+extension JSONDecoder {
+    static var withISODates: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }
 }

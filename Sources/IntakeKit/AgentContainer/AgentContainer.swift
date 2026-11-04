@@ -329,6 +329,7 @@ public struct AgentContainer: Sendable {
         if let beads = environment["BEADS_DIR"] { env["BEADS_DIR"] = beads; env["BEADS_DB"] = beads + "/beads.db" }
         env.merge(plan?.environment ?? [:]) { _, new in new }
         if !roots.isEmpty { env["FD_SESSION_PATHS"] = roots.map(\.path).joined(separator: ":") }
+        if plan == nil { env["FD_NO_PROXY"] = "1" }
         let arguments = Self.runArguments(name: name, image: image, network: network, cwd: real(cwd), mounts: mounts, environment: env,
                                           runnerPID: getpid(), runnerStart: Self.processStart(getpid()) ?? 0,
                                           command: Self.command(command.executable, command.arguments, agent: agent,

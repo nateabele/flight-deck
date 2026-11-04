@@ -69,6 +69,8 @@ struct ThreadHeaderModel: Equatable {
     /// a container wasn't used as its help. Nil before any turn has run an agent.
     var confinement: AgentConfinement? = nil
     var confinementNote: String? = nil
+    /// "Preparing the agent image… 40%" while Flight Deck builds it on first use (review F-7).
+    var imageBuild: String? = nil
 }
 
 /// What the store held at one poll. Equatable so a poll that finds nothing new publishes nothing.
@@ -354,7 +356,13 @@ final class ThreadPanelModel: ObservableObject {
     /// How many views have asked for the polling and not yet let go of it.
     private var watchers = 0
 
+    /// The agent image build's progress, read on each poll (`AgentContainerRuntime.buildStatus`).
+    @Published private(set) var imageBuild: String?
+    var imageBuildStatus: @Sendable () -> String? = { AgentContainerRuntime.system.buildStatus()?.label }
+
     func refresh() {
+        let build = imageBuildStatus()
+        if build != imageBuild { imageBuild = build }
         let records = reader.threads()
         var next = ThreadSnapshot(threads: records)
         for record in records {
@@ -444,7 +452,8 @@ final class ThreadPanelModel: ObservableObject {
                                  follows: "on \(follows)", quote: quote?.isEmpty == false ? quote : nil,
                                  section: record.anchor.note?.section.map(Self.sectionLabel), status: record.status,
                                  readsFilesOnly: HeadlessCommand.threadReadsFilesOnly(record.agent),
-                                 confinement: ran?.confinement, confinementNote: ran?.confinementNote)
+                                 confinement: ran?.confinement, confinementNote: ran?.confinementNote,
+                                 imageBuild: imageBuild)
     }
 
     /// The agents and models the header menu offers.

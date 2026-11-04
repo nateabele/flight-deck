@@ -109,10 +109,13 @@ COPY --chmod=0755 <<'INIT' /opt/fd/bin/fd-agent-init
 set -euo pipefail
 fail() { echo "fd-agent-init: $*" >&2; exit 125; }
 ipt=/usr/sbin/iptables
-proxy=$(getent ahostsv4 fd-proxy | awk '{ print $1; exit }')
-[ -n "$proxy" ] || fail "the turn's proxy is not on this network"
 $ipt -A OUTPUT -o lo -j ACCEPT || fail "could not allow loopback"
-$ipt -A OUTPUT -d "$proxy" -p tcp -m multiport --dports 8080,8443 -j ACCEPT || fail "could not allow the proxy"
+# FD_NO_PROXY: a command that is no agent CLI (a test's stand-in) gets no network at all.
+if [ -z "${FD_NO_PROXY:-}" ]; then
+  proxy=$(getent ahostsv4 fd-proxy | awk '{ print $1; exit }')
+  [ -n "$proxy" ] || fail "the turn's proxy is not on this network"
+  $ipt -A OUTPUT -d "$proxy" -p tcp -m multiport --dports 8080,8443 -j ACCEPT || fail "could not allow the proxy"
+fi
 $ipt -P OUTPUT DROP || fail "could not close the network"
 if /usr/sbin/ip6tables -L >/dev/null 2>&1; then /usr/sbin/ip6tables -A OUTPUT -o lo -j ACCEPT && /usr/sbin/ip6tables -P OUTPUT DROP || fail "could not drop IPv6"; fi
 /opt/fd/bin/fd-watchdog &
@@ -128,12 +131,14 @@ while kill -0 "$child" 2>/dev/null; do wait "$child"; rc=$?; done
 set -e
 # The CLI is done: stop whatever it left running, then hand its sessions out.
 kill -KILL -1 2>/dev/null || true
+# As the agent: the home is the agent's (0700), and root here has no DAC override.
 if [ -d /run/fd-out ] && [ -n "${FD_SESSION_PATHS:-}" ]; then
-  IFS=: read -ra roots <<< "$FD_SESSION_PATHS"
-  for root in "${roots[@]}"; do
-    [[ "$root" != *..* && -e "/home/agent/$root" && ! -L "/home/agent/$root" ]] || continue
-    as_agent mkdir -p "/run/fd-out/$(dirname "$root")" && as_agent cp -R --no-dereference "/home/agent/$root" "/run/fd-out/$(dirname "$root")/" || true
-  done
+  as_agent /usr/bin/bash -c '
+    IFS=: read -ra roots <<< "$FD_SESSION_PATHS"
+    for root in "${roots[@]}"; do
+      [[ "$root" != *..* && -e "$HOME/$root" && ! -L "$HOME/$root" ]] || continue
+      mkdir -p "/run/fd-out/$(dirname "$root")" && cp -R --no-dereference "$HOME/$root" "/run/fd-out/$(dirname "$root")/" || true
+    done' || true
 fi
 exit "$rc"
 INIT
@@ -212,9 +217,9 @@ ns=$(echo $resolvers | awk '{ print $1 }')
 } > nginx.conf
 unset token
 rm -f /run/fd-login/upstream
-chown fd-proxy:fd-proxy /run/fd-proxy /run/fd-proxy/nginx.conf /run/fd-proxy/tls.pem /run/fd-proxy/tls.key || fail "could not hand the configuration to nginx"
+chown fd-proxy:fd-proxy /run/fd-proxy/nginx.conf /run/fd-proxy/tls.pem /run/fd-proxy/tls.key /run/fd-proxy || fail "could not hand the configuration to nginx"
 exec setpriv --reuid=fd-proxy --regid=fd-proxy --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs -- \
-  nginx -e stderr -c /run/fd-proxy/nginx.conf -g 'daemon off;'
+  /usr/sbin/nginx -e stderr -c /run/fd-proxy/nginx.conf -g 'daemon off;'
 PROXY
 
 ENV PATH=/opt/fd/bin:/usr/local/bin:/usr/bin:/bin HOME=/home/agent

@@ -276,6 +276,11 @@ private struct ThreadHeaderView: View {
                 // read files only (R1), and the header says so.
                 agentMenu
                 if header.readsFilesOnly { Text("reads files only").foregroundStyle(.secondary).font(.system(size: 11)) }
+                if let build = header.imageBuild {
+                    Text(build).foregroundStyle(.secondary).font(.system(size: 11))
+                        .help("Flight Deck is building the Linux container its planning agents run in. Agents wait for it.")
+                        .accessibilityIdentifier("thread-image-build")
+                }
                 if let confinement = header.confinement {
                     Text(confinement.label).foregroundStyle(.secondary).font(.system(size: 11))
                         .help(confinement == .container
