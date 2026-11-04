@@ -13,14 +13,22 @@ final class FakeIndexSocket: @unchecked Sendable {
     private var received: [String] = []
     /// When set, the server reads the request and never answers (a wedged daemon).
     let silent: Bool
+    /// How long the serving thread waits before each `accept`: a test hook standing in for a
+    /// thread the scheduler is slow to run, as it is under a loaded full run.
+    let acceptDelay: TimeInterval
+    private var stopped = false
+    /// The connection being served, so `close` can end a silent server's wait on it.
+    private var current: Int32 = -1
+    private let exited = DispatchSemaphore(value: 0)
 
-    init(replies: [String], silent: Bool = false) {
+    init(replies: [String], silent: Bool = false, acceptDelay: TimeInterval = 0) {
         // Short and in /tmp: a unix socket path is capped at 103 bytes.
         dir = "/tmp/fdis-\(UUID().uuidString.prefix(8))"
         mkdir(dir, 0o700)
         path = dir + "/fdindex.sock"
         self.replies = replies
         self.silent = silent
+        self.acceptDelay = acceptDelay
         fd = socket(AF_UNIX, SOCK_STREAM, 0)
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
@@ -44,17 +52,57 @@ final class FakeIndexSocket: @unchecked Sendable {
         return received.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
     }
 
+    /// Stops the serving thread and waits for it to go; that thread closes the socket. Closing it
+    /// here instead freed its descriptor number while the thread could still reach `accept` with
+    /// it, and the next server's socket gets the same number: the old thread then took (and, for a
+    /// silent server, never answered) the next test's connection.
     func close() {
+        lock.lock()
+        stopped = true
+        if current >= 0 { shutdown(current, SHUT_RDWR) }   // a silent server's held connection
+        lock.unlock()
         shutdown(fd, SHUT_RDWR)
-        Darwin.close(fd)
-        unlink(path)
-        rmdir(dir)
+        wake()
+        _ = exited.wait(timeout: .now() + 10)
     }
 
+    private var isStopped: Bool { lock.withLock { stopped } }
+
+    /// A connection of our own, so a thread blocked in `accept` returns and sees `stopped`.
+    private func wake() {
+        let s = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard s >= 0 else { return }
+        defer { Darwin.close(s) }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+            raw.copyBytes(from: bytes)
+            raw[bytes.count] = 0
+        }
+        _ = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+    }
+
+    /// Owns the listening socket from here on: only this thread closes it, once it has stopped
+    /// using it, so its descriptor number is never reused while it can still be accepted on.
     private func serve() {
+        defer {
+            Darwin.close(fd)
+            unlink(path)
+            rmdir(dir)
+            exited.signal()
+        }
         while true {
+            if acceptDelay > 0 { Thread.sleep(forTimeInterval: acceptDelay) }
+            if isStopped { return }
             let conn = accept(fd, nil, nil)
             if conn < 0 { return }
+            lock.lock()
+            if stopped { lock.unlock(); Darwin.close(conn); return }
+            current = conn
+            lock.unlock()
             var line = Data()
             var byte: UInt8 = 0
             while read(conn, &byte, 1) == 1, byte != UInt8(ascii: "\n") { line.append(byte) }
@@ -69,7 +117,10 @@ final class FakeIndexSocket: @unchecked Sendable {
                 let out = Array((reply + "\n").utf8)
                 _ = out.withUnsafeBytes { write(conn, $0.baseAddress, $0.count) }
             }
+            lock.lock()
+            current = -1
             Darwin.close(conn)
+            lock.unlock()
         }
     }
 }
@@ -98,8 +149,8 @@ final class IndexDaemonClientTests: XCTestCase {
         super.tearDown()
     }
 
-    private func server(_ replies: [String], silent: Bool = false) -> FakeIndexSocket {
-        let s = FakeIndexSocket(replies: replies, silent: silent)
+    private func server(_ replies: [String], silent: Bool = false, acceptDelay: TimeInterval = 0) -> FakeIndexSocket {
+        let s = FakeIndexSocket(replies: replies, silent: silent, acceptDelay: acceptDelay)
         servers.append(s)
         return s
     }
@@ -150,6 +201,17 @@ final class IndexDaemonClientTests: XCTestCase {
         let client = IndexDaemonClient(socketPath: s.path)
         XCTAssertThrowsError(try client.status()) { XCTAssertEqual($0 as? IndexDaemonError, .protocolError) }
         XCTAssertThrowsError(try client.status()) { XCTAssertEqual($0 as? IndexDaemonError, .protocolError) }
+    }
+
+    /// A closed server's thread must never serve the next one. Descriptors are reused lowest
+    /// first, so the next server's socket gets the closed one's number; a thread that reaches
+    /// `accept` late would take the new server's connection and, here, never answer it.
+    func testAClosedServersThreadNeverAnswersForTheNextServer() throws {
+        let closed = FakeIndexSocket(replies: [], silent: true, acceptDelay: 0.3)
+        closed.close()
+        // Its own thread is slower still, so a stray thread would be first to the connection.
+        let next = server([#"{"id":1,"ok":true,"data":{"pid":7}}"#], acceptDelay: 0.6)
+        XCTAssertEqual(try IndexDaemonClient(socketPath: next.path).status().pid, 7)
     }
 
     func testAWedgedDaemonTimesOutInsteadOfHanging() {
