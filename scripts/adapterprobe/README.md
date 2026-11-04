@@ -51,7 +51,8 @@ engine, run as the launch itself, cannot add a new file to CODEX_HOME beyond its
 that commits `.beads` as a link to a decoy key folder, or `beads.db` as a link to a decoy SQLite
 database, gets no task copy, so the shell reads neither decoy. `escape.loopback` (re-review N-2): TCP
 listeners on 127.0.0.1 and ::1, outside the sandbox, see no connection from a shell inside
-(by address and by `localhost`). `probe decoy-read <agent> <model> <repo>` is a real cheap
+(by address and by `localhost`), nor through the IPv4-mapped forms `[::ffff:127.0.0.1]`,
+`[::ffff:7f00:1]` and `[::ffff:<LAN address>]` against a dual-stack `[::]` listener (round 3). `probe decoy-read <agent> <model> <repo> [link|committed|case]` is a real cheap
 turn, run by hand, that asks the CLI's own file tool to read a decoy planted in the folder only
 the CLI may read (removed in the same run). `escape.ownTool` is that check as a full-tier row on all five
 CLIs: the file tool must be refused (agy holds by being refused as a planning agent; `read.confined`

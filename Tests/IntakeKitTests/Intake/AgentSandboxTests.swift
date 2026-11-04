@@ -94,8 +94,12 @@ final class AgentSandboxTests: XCTestCase {
         let allow = try XCTUnwrap(text.range(of: "(subpath (param \"READ_0\"))"))
         XCTAssertLessThan(deny.lowerBound, allow.lowerBound)
         XCTAssertTrue(AgentSandbox.profile(AgentSandboxPlan(network: false)).contains("(deny network*)"))
-        // Re-review N-2: no local server (an unauthenticated agent server, a debugger port).
-        XCTAssertTrue(text.contains("(deny network-outbound (remote ip \"localhost:*\"))"), text)
+        // Re-review N-2: no local server (an unauthenticated agent server, a debugger port). Round 3:
+        // `ip4` for loopback, and no IPv6 egress at all, since `[::ffff:127.0.0.1]` passed the
+        // `ip` rule and mixing `ip` with an `ip6` rule reopens 127.0.0.1 (both measured).
+        XCTAssertTrue(text.contains("(deny network-outbound (remote ip4 \"localhost:*\"))"), text)
+        XCTAssertTrue(text.contains("(deny network-outbound (remote ip6 \"*:*\"))"), text)
+        XCTAssertFalse(text.contains("(remote ip \""), text)
     }
 
     /// Review C-3 and C-6: no process in the sandbox connects to a local unix socket (the

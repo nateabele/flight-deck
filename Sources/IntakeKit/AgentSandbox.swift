@@ -271,10 +271,14 @@ public struct AgentSandbox: Sendable {
             lines += ["(deny network-outbound (remote unix-socket))",
                       "(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))",
                       // Re-review N-2: no local server either (an unauthenticated `opencode
-                      // serve`, a forwarded debugger). Covers 127.0.0.1, ::1 and `localhost`
-                      // (measured); SBPL names no other host, so the Mac's LAN address is left
-                      // to its firewall (measured unreachable here even from outside).
-                      "(deny network-outbound (remote ip \"localhost:*\"))"]
+                      // serve`, a forwarded debugger). `ip4 localhost` covers 127.0.0.1 and the
+                      // Mac's own IPv4 addresses (measured). Round 3: an IPv4-mapped IPv6
+                      // address (`[::ffff:127.0.0.1]`, `[::ffff:<LAN>]`) passed the old
+                      // `(remote ip "localhost:*")`, and adding any `ip6` rule beside an `ip`
+                      // one reopened 127.0.0.1, so loopback is denied as `ip4` and IPv6 egress
+                      // is denied outright (measured: every CLI still answers over IPv4).
+                      "(deny network-outbound (remote ip4 \"localhost:*\"))",
+                      "(deny network-outbound (remote ip6 \"*:*\"))"]
         } else {
             lines.append("(deny network*)")
         }
