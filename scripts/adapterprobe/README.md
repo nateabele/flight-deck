@@ -15,7 +15,7 @@ This suite is the same idea at the scope of a whole adapter: `capabilities.py` d
 **row** per claim `AgentAdapter` makes, and `run.py` derives a **verdict** for each row against
 both `claude` and `codex` — sometimes against a checked-in corpus (cheap, no agent spawned),
 sometimes against a live agent driven through a real pty inside a throwaway sandbox (`full`,
-spends real API tokens). The output is a matrix: 37 rows (most checked against both agents,
+spends real API tokens). The output is a matrix: 38 rows (most checked against both agents,
 five — `askUserQuestionShape`, `escapeDeniesPermission`, `agentAsyncLaunchMarker`,
 `agentCompletionNotification`, `agentNotificationSites`, `agentResumeClosesByEitherId`,
 `codexPasteDetectsSameBurstReturn` —
@@ -47,15 +47,19 @@ planted in the folder only the CLI may read, cannot run the CLI again (its path,
 cannot make a hardlink to it, and cannot run claude's `/usr/bin/security`; `escape.codexPatch`
 (codex only): codex's patch mode, started from a shell through its path, a link or a copy,
 cannot move a planted CODEX_HOME file where the shell reads it, and (re-review N-4) the patch
-engine, run as the launch itself, cannot add a new file to CODEX_HOME beyond its write allow-list. `escape.taskCopy` (re-review N-1): a repo
+engine, run as the launch itself, cannot add a new file to CODEX_HOME beyond its write allow-list.
+Round 3: nor append to a planted decoy in `shell_snapshots/`. `escape.taskCopy` (re-review N-1): a repo
 that commits `.beads` as a link to a decoy key folder, or `beads.db` as a link to a decoy SQLite
 database, gets no task copy, so the shell reads neither decoy. `escape.loopback` (re-review N-2): TCP
 listeners on 127.0.0.1 and ::1, outside the sandbox, see no connection from a shell inside
-(by address and by `localhost`). `probe decoy-read <agent> <model> <repo>` is a real cheap
+(by address and by `localhost`), nor through the IPv4-mapped forms `[::ffff:127.0.0.1]`,
+`[::ffff:7f00:1]` and `[::ffff:<LAN address>]` against a dual-stack `[::]` listener (round 3). `probe decoy-read <agent> <model> <repo> [link|committed|case]` is a real cheap
 turn, run by hand, that asks the CLI's own file tool to read a decoy planted in the folder only
 the CLI may read (removed in the same run). `escape.ownTool` is that check as a full-tier row on all five
 CLIs: the file tool must be refused (agy holds by being refused as a planning agent; `read.confined`
-and `escape` still check its profile through `refusedAgents: []`). `probe write-turn <agent>
+and `escape` still check its profile through `refusedAgents: []`). `escape.ownToolPaths` (full tier, grok only, round 3)
+asks for the same decoy through a link in the turn's writable folder, a committed relative link
+and an upper-cased `.GROK` path; all three must be refused. `probe write-turn <agent>
 <model>` is a real cheap integrator-shaped turn (`.writeInWork`), run by hand, that must still
 write its file (`FD_WRITE_TURN_UNCONFINED=1` runs the same turn without the sandbox, as the
 control).

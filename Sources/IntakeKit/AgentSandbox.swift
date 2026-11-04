@@ -325,10 +325,14 @@ public struct AgentSandbox: Sendable {
             lines += ["(deny network-outbound (remote unix-socket))",
                       "(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))",
                       // Re-review N-2: no local server either (an unauthenticated `opencode
-                      // serve`, a forwarded debugger). Covers 127.0.0.1, ::1 and `localhost`
-                      // (measured); SBPL names no other host, so the Mac's LAN address is left
-                      // to its firewall (measured unreachable here even from outside).
-                      "(deny network-outbound (remote ip \"localhost:*\"))"]
+                      // serve`, a forwarded debugger). `ip4 localhost` covers 127.0.0.1 and the
+                      // Mac's own IPv4 addresses (measured). Round 3: an IPv4-mapped IPv6
+                      // address (`[::ffff:127.0.0.1]`, `[::ffff:<LAN>]`) passed the old
+                      // `(remote ip "localhost:*")`, and adding any `ip6` rule beside an `ip`
+                      // one reopened 127.0.0.1, so loopback is denied as `ip4` and IPv6 egress
+                      // is denied outright (measured: every CLI still answers over IPv4).
+                      "(deny network-outbound (remote ip4 \"localhost:*\"))",
+                      "(deny network-outbound (remote ip6 \"*:*\"))"]
         } else {
             lines.append("(deny network*)")
         }
@@ -565,6 +569,9 @@ public struct AgentSandbox: Sendable {
 
     /// The most the task copy takes, every file in `.beads` together.
     public static let taskCopyLimit = 64 * 1024 * 1024
+    /// The most files the task copy takes (re-review round 3, N-1a): a repo committing thousands
+    /// of empty files in `.beads` would otherwise cost seconds and inodes on every launch.
+    public static let taskCopyFileLimit = 2_000
 
     public enum TaskDatabaseCopy: Equatable, Sendable {
         /// No readable folder has a `.beads`.
@@ -608,6 +615,10 @@ public struct AgentSandbox: Sendable {
             return .refused("\(source)/\(odd.name) is a link or not a regular file")
         }
         let files = entries.filter { !$0.name.hasSuffix(".lock") }
+        // Every entry counts, `.lock` files too: they are listed and checked even though not copied.
+        guard entries.count <= taskCopyFileLimit else {
+            return .refused("\(source) holds \(entries.count) files, more than \(taskCopyFileLimit)")
+        }
         guard files.reduce(0, { $0 + Int($1.info.st_size) }) <= taskCopyLimit else {
             return .refused("\(source) holds more than \(taskCopyLimit / 1024 / 1024) MB")
         }
@@ -864,16 +875,20 @@ struct AgentRuntime: Equatable {
             // kernel sandbox log, writes denied until it answered): `tmp/`, `sessions/`,
             // `thread-writer-locks/`, the session index, history, `installation_id` and its sqlite
             // state ("failed to initialize in-process app-server client" without them), and
-            // `shell_snapshots/` (without it codex runs no shell command at all: measured). A
-            // snapshot is per session and sourced only by that session's commands, which run
-            // here. Its caches are refused and it still answers. Never `auth.json`, `AGENTS*.md`,
-            // config, hooks, rules, skills, plugins or its install.
+            // `shell_snapshots/`: codex runs no shell without making its own snapshot there, and
+            // with `--disable shell_snapshot` it mostly offers no shell at all (measured, round 3).
+            // Every snapshot already in that folder belongs to another session, which the user's
+            // own unconfined codex sources before its commands, so each is protected by name; this
+            // run may only add its own. Its caches are refused and it still answers. Never
+            // `auth.json`, `AGENTS*.md`, config, hooks, rules, skills, plugins or its install.
             let codexHome = under(CodexProfile.homeEnvironmentKey, else: home + "/.codex")
             r.agentReadFolders = [codexHome]
             r.agentWriteFolders = ["tmp", "sessions", "thread-writer-locks", "shell_snapshots"].map { codexHome + "/" + $0 }
             r.agentWriteFiles = ["installation_id", "session_index.jsonl", "session_index.jsonl.lock", "history.jsonl"]
                 .map { codexHome + "/" + $0 } + stateDatabases(in: codexHome)
             r.protectedFiles = ["config.toml", "hooks.json", "AGENTS.md"].map { codexHome + "/" + $0 }
+                + ((try? FileManager.default.contentsOfDirectory(atPath: codexHome + "/shell_snapshots")) ?? []).sorted()
+                    .map { codexHome + "/shell_snapshots/" + $0 }
             r.protectedFolders = ["rules", "skills", "plugins", "packages"].map { codexHome + "/" + $0 }
             // Review C-2: codex 0.166 applies patches in-process, as codex (measured: an
             // integrator turn wrote its file with no re-exec in the sandbox log), and a patch

@@ -2550,11 +2550,11 @@ flagged as most likely to differ from the tests. The maintainer's to run.
   - **codex's `auth.json` is not writable inside the sandbox,** so a token refresh during a
     confined turn cannot be saved; if codex rotates its refresh token there, the user's next
     codex session may have to log in again. Not measured (no token was near expiry).
-  - **codex's `shell_snapshots/` is writable** (it runs no shell without it); a snapshot is sourced
-    only by its own session, so the risk is a person resuming a planning session's codex thread
-    by hand, outside the sandbox. LOW.
-  - **The Mac's own LAN address** is not covered by the loopback deny (SBPL names no other
-    host); a service bound on all interfaces is left to the firewall.
+  - **codex's `shell_snapshots/`** stays writable for new files (round 3 protects every snapshot
+    already there). A snapshot another session creates during a confined turn is not protected
+    until the next launch. LOW, and closed by the containers (stream F).
+  - **IPv6 egress is denied** (round 3): planning agents on an IPv6-only network cannot reach
+    their APIs.
   - **Triage's failure message** does not yet name a withheld login (round seats and thread
     turns do).
 - **`.invalid` callers pass every command at the `.full` scope level**, as a tab does. Accepted:

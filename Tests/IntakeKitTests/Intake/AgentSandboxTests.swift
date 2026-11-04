@@ -94,8 +94,12 @@ final class AgentSandboxTests: XCTestCase {
         let allow = try XCTUnwrap(text.range(of: "(subpath (param \"READ_0\"))"))
         XCTAssertLessThan(deny.lowerBound, allow.lowerBound)
         XCTAssertTrue(AgentSandbox.profile(AgentSandboxPlan(network: false)).contains("(deny network*)"))
-        // Re-review N-2: no local server (an unauthenticated agent server, a debugger port).
-        XCTAssertTrue(text.contains("(deny network-outbound (remote ip \"localhost:*\"))"), text)
+        // Re-review N-2: no local server (an unauthenticated agent server, a debugger port). Round 3:
+        // `ip4` for loopback, and no IPv6 egress at all, since `[::ffff:127.0.0.1]` passed the
+        // `ip` rule and mixing `ip` with an `ip6` rule reopens 127.0.0.1 (both measured).
+        XCTAssertTrue(text.contains("(deny network-outbound (remote ip4 \"localhost:*\"))"), text)
+        XCTAssertTrue(text.contains("(deny network-outbound (remote ip6 \"*:*\"))"), text)
+        XCTAssertFalse(text.contains("(remote ip \""), text)
     }
 
     /// Review C-3 and C-6: no process in the sandbox connects to a local unix socket (the
@@ -466,6 +470,32 @@ final class AgentSandboxTests: XCTestCase {
         }
     }
 
+    /// Re-review round 3, N-1a: the task copy is capped by file count as well as size. A repo
+    /// that commits thousands of empty files in `.beads` would otherwise cost seconds and as many
+    /// inodes on every launch (measured by the re-review: 100 000 files, 13.8 s). Over the cap:
+    /// no copy, and the reason; at the cap, the copy is made.
+    func testTheTaskCopyRefusesMoreFilesThanItsCap() throws {
+        let fm = FileManager.default
+        func workspace(_ name: String, files: Int) throws -> URL {
+            let dir = root.appendingPathComponent(name, isDirectory: true)
+            let beads = dir.appendingPathComponent(".beads", isDirectory: true)
+            try fm.createDirectory(at: beads, withIntermediateDirectories: true)
+            for i in 0..<files { XCTAssertTrue(fm.createFile(atPath: beads.appendingPathComponent("f\(i)").path, contents: nil)) }
+            return dir
+        }
+        let over = try workspace("over", files: AgentSandbox.taskCopyFileLimit + 1)
+        let overScratch = root.appendingPathComponent("scratch-over", isDirectory: true)
+        try fm.createDirectory(at: overScratch, withIntermediateDirectories: true)
+        guard case .refused(let why) = AgentSandbox.copyTaskDatabase(from: [over.path], into: overScratch) else { return XCTFail("copied") }
+        XCTAssertTrue(why.contains("\(AgentSandbox.taskCopyFileLimit)"), why)
+        XCTAssertFalse(fm.fileExists(atPath: overScratch.appendingPathComponent(".beads").path))
+
+        let at = try workspace("at", files: AgentSandbox.taskCopyFileLimit)
+        let atScratch = root.appendingPathComponent("scratch-at", isDirectory: true)
+        try fm.createDirectory(at: atScratch, withIntermediateDirectories: true)
+        guard case .copied = AgentSandbox.copyTaskDatabase(from: [at.path], into: atScratch) else { return XCTFail("refused at the cap") }
+    }
+
     /// `home`'s `.ssh`, as a path relative to `/` (for the `../../..` link case).
     private func secrets(of home: URL) -> String { String(home.appendingPathComponent(".ssh").path.dropFirst()) }
 
@@ -548,7 +578,7 @@ final class AgentSandboxTests: XCTestCase {
 
     /// Codex: `CODEX_HOME` is the CLI's to read; it may write only what a turn was measured to
     /// need (re-review N-4, codex 0.166): `tmp/`, `sessions/`, `thread-writer-locks/`,
-    /// `shell_snapshots/` (no shell command runs without it), its
+    /// `shell_snapshots/` minus every snapshot already there (round 3), its
     /// session index and history, `installation_id`, and each sqlite state file it already has.
     /// Never `auth.json`, `AGENTS*.md`, config, hooks, rules, skills, plugins or its install. Its own seatbelt cannot nest inside ours
     /// (`forbidden-sandbox-reinit`, measured), so the outer profile replaces it.
@@ -557,12 +587,19 @@ final class AgentSandboxTests: XCTestCase {
         try tool(bin.appendingPathComponent("codex"))
         try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
         try Data().write(to: codexHome.appendingPathComponent("state_5.sqlite"))
+        let snapshot = codexHome.appendingPathComponent("shell_snapshots/0000-live-session.123.sh")
+        try FileManager.default.createDirectory(at: snapshot.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("echo original\n".utf8).write(to: snapshot)
         let fresh = try sandbox().wrap(("codex", ["exec", "--json", "-s", "read-only", "p"], []),
                                        environment: ["PATH": bin.path], cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
         defer { fresh.cleanup() }
         XCTAssertEqual(Array(fresh.arguments.suffix(5)), ["exec", "--json", "-s", "danger-full-access", "p"])
         XCTAssertEqual(Set(values("AGENT_WRITE_", in: fresh.arguments)),
                        Set(["tmp", "sessions", "thread-writer-locks", "shell_snapshots"].map { codexHome.appendingPathComponent($0).path }))
+        // Round 3, N-4a: codex may create its own snapshot (it runs no shell without one), but every
+        // snapshot already there belongs to another session — one the user's unconfined codex
+        // sources — so each is protected by name.
+        XCTAssertTrue(values("PROTECTED_FILE_", in: fresh.arguments).contains(snapshot.path), "an existing snapshot")
         XCTAssertEqual(Set(values("AGENT_WRITE_FILE_", in: fresh.arguments)),
                        Set((["installation_id", "session_index.jsonl", "session_index.jsonl.lock", "history.jsonl"]
                             + ["", "-wal", "-shm", "-journal"].map { "state_5.sqlite" + $0 }).map { codexHome.appendingPathComponent($0).path }))
