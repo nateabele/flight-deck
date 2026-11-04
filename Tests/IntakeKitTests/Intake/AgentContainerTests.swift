@@ -275,16 +275,79 @@ final class AgentContainerTests: XCTestCase {
 
     // MARK: - Choosing
 
-    func testWithNoContainerRuntimeTheAgentRunsSandboxedAndTheLaunchSaysWhy() async throws {
-        let sandbox = AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"),
-                                   container: AgentContainer(runtime: AgentContainerRuntime(docker: root.appendingPathComponent("no-docker").path),
-                                                             homesRoot: root.appendingPathComponent("homes")))
-        let launch = try await sandbox.confine(("sh", ["-c", "true"], []), environment: ["PATH": "/bin:/usr/bin"], cwd: repo,
-                                               policy: AgentSandboxPolicy(readable: [repo]))
+    private func sandbox(_ runtime: AgentContainerRuntime) -> AgentSandbox {
+        AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"),
+                     container: AgentContainer(runtime: runtime, homesRoot: root.appendingPathComponent("homes")))
+    }
+
+    /// A stand-in `docker`: `version` exits `versionStatus`, `image inspect` fails (no image),
+    /// `build` waits on a file that never comes, so the build stays running for the test.
+    private func fakeDocker(versionStatus: Int) throws -> String {
+        let path = root.appendingPathComponent("docker").path
+        try Data("""
+            #!/bin/sh
+            case "$1" in
+              version) exit \(versionStatus) ;;
+              build) i=0; while [ $i -lt 100 ] && [ ! -f \(root.path)/never ]; do sleep 0.1; i=$((i+1)); done; exit 1 ;;
+              *) exit 1 ;;
+            esac
+            """.utf8).write(to: URL(fileURLWithPath: path))
+        chmod(path, 0o755)
+        return path
+    }
+
+    private func confined(_ sandbox: AgentSandbox) async throws -> AgentLaunch {
+        try await sandbox.confine(("sh", ["-c", "true"], []), environment: ["PATH": "/bin:/usr/bin"], cwd: repo,
+                                  policy: AgentSandboxPolicy(readable: [repo]))
+    }
+
+    /// Why `sandbox` refused to run the agent, or a failure if it ran it anywhere.
+    private func refusal(_ sandbox: AgentSandbox) async -> String {
+        do {
+            let launch = try await confined(sandbox)
+            launch.cleanup()
+            XCTFail("ran \(launch.confinement.label)")
+            return ""
+        } catch let error as AgentSandboxError {
+            guard case .containerUnavailable(let why) = error else { XCTFail("\(error)"); return "" }
+            return why
+        } catch { XCTFail("\(error)"); return "" }
+    }
+
+    /// No runtime installed (no docker command, no runtime socket): the sandbox, with the reason.
+    func testWithNoContainerRuntimeInstalledTheAgentRunsSandboxedAndTheLaunchSaysWhy() async throws {
+        let launch = try await confined(sandbox(AgentContainerRuntime(docker: root.appendingPathComponent("no-docker").path, sockets: [])))
         defer { launch.cleanup() }
         XCTAssertEqual(launch.confinement, .sandbox)
         XCTAssertEqual(launch.executable, AgentSandbox.defaultExecPath)
         XCTAssertEqual(launch.confinementNote, "no container runtime (docker or OrbStack) is installed")
+    }
+
+    /// Re-review 3 N-2b: a runtime that is installed but not answering refuses the agent; the
+    /// sandbox can't keep it off the runtime's bridge network.
+    func testAnInstalledRuntimeThatIsNotAnsweringRefusesTheAgent() async throws {
+        let runtime = AgentContainerRuntime(docker: try fakeDocker(versionStatus: 1), sockets: [])
+        let refusing = sandbox(runtime)
+        let whyStopped = await refusal(refusing)
+        XCTAssertTrue(whyStopped.contains("installed but not answering: start it"), whyStopped)
+        // Only its socket left, no docker command: still installed, still refused.
+        let socket = root.appendingPathComponent("docker.sock").path
+        FileManager.default.createFile(atPath: socket, contents: nil)
+        let socketOnly = sandbox(AgentContainerRuntime(docker: root.appendingPathComponent("no-docker").path, sockets: [socket]))
+        let whySocketOnly = await refusal(socketOnly)
+        XCTAssertTrue(whySocketOnly.contains("installed"), whySocketOnly)
+    }
+
+    /// The image missing (first use or a changed Dockerfile): its build starts, and the agent is
+    /// refused, with the build in the reason, until it is done. Never the sandbox.
+    func testWhileTheImageBuildsTheAgentIsRefusedWithTheBuildInTheReason() async throws {
+        let runtime = AgentContainerRuntime(docker: try fakeDocker(versionStatus: 0), dockerfile: Data("FROM x\n".utf8),
+                                            stateFolder: root.appendingPathComponent("image"), sockets: [])
+        let building = sandbox(runtime)
+        let whyBuilding = await refusal(building)
+        XCTAssertTrue(whyBuilding.contains("building its agent container image"), whyBuilding)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: root.appendingPathComponent("never").path, contents: nil)
     }
 
     // MARK: - The record

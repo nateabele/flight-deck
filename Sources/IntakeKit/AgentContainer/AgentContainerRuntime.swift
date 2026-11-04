@@ -16,11 +16,19 @@ public struct AgentContainerRuntime: Sendable {
     /// Where builds log their progress and the build lock lives.
     public let stateFolder: URL
     let builds: BuildState
+    /// The sockets an installed runtime leaves even when its CLI is missing from every PATH.
+    let sockets: [String]
+
+    /// Where Docker Desktop, OrbStack and a plain docker engine put their socket.
+    public static let knownSockets = ["/var/run/docker.sock", AgentSandbox.accountHome.path + "/.orbstack/run/docker.sock",
+                                      AgentSandbox.accountHome.path + "/.docker/run/docker.sock"]
 
     public init(docker: String? = nil, dockerfile: Data? = AgentContainer.dockerfile,
                 stateFolder: URL = AgentContainer.defaultHomesRoot.deletingLastPathComponent()
-                    .appendingPathComponent("agent-image", isDirectory: true)) {
+                    .appendingPathComponent("agent-image", isDirectory: true),
+                sockets: [String] = AgentContainerRuntime.knownSockets) {
         self.explicitDocker = docker; self.dockerfile = dockerfile; self.stateFolder = stateFolder
+        self.sockets = sockets
         self.builds = BuildState()
     }
 
@@ -45,23 +53,35 @@ public struct AgentContainerRuntime: Sendable {
         return env
     }
 
-    /// Ready to run a container now, or why not. Starts the image build when the image is
-    /// missing (one at a time, in the background); until it finishes, agents use the sandbox.
+    /// Ready to run a container now, or why not. Re-review 3 (N-2b): the sandbox cannot keep an
+    /// agent off a runtime's bridge network, so only a Mac with no runtime installed (`absent`)
+    /// may fall back to it; an installed runtime that doesn't answer, an image still building
+    /// or one that failed to build is `failing`, and the agent is refused. A missing image
+    /// starts its build (one at a time, in the background).
     public func availability(path: String) -> Availability {
-        guard let tag = imageTag else { return .unavailable("Flight Deck's agent image recipe is missing from this build") }
-        guard let docker = docker(path: path) else { return .unavailable("no container runtime (docker or OrbStack) is installed") }
+        let docker = docker(path: path)
+        guard docker != nil || sockets.contains(where: { FileManager.default.fileExists(atPath: $0) }) else {
+            return .absent("no container runtime (docker or OrbStack) is installed")
+        }
+        guard let docker else {
+            return .failing("Docker or OrbStack is installed but its docker command isn't on the PATH: reinstall its command-line tools")
+        }
+        guard let tag = imageTag else { return .failing("Flight Deck's agent image recipe is missing from this build") }
         guard let version = exec(["version", "--format", "{{.Server.Version}}"], docker: docker, timeout: 8), version.status == 0 else {
-            return .unavailable("the container runtime isn't running")
+            return .failing("Docker or OrbStack is installed but not answering: start it, then try again")
         }
         if let image = exec(["image", "inspect", "--format", "{{.Id}}", tag], docker: docker, timeout: 8), image.status == 0 {
             return .ready(docker: docker, image: tag)
         }
-        return .unavailable(startBuild(tag: tag, docker: docker))
+        return .failing(startBuild(tag: tag, docker: docker))
     }
 
     public enum Availability: Sendable, Equatable {
         case ready(docker: String, image: String)
-        case unavailable(String)
+        /// No runtime installed: the sandbox is the fallback.
+        case absent(String)
+        /// A runtime is installed but can't run this turn: the agent is refused.
+        case failing(String)
     }
 
     // MARK: - The image build
@@ -82,9 +102,11 @@ public struct AgentContainerRuntime: Sendable {
     func startBuild(tag: String, docker: String) -> String {
         builds.lock.lock()
         defer { builds.lock.unlock() }
-        if builds.running { return "the container image is being built (\(builds.step.isEmpty ? "starting" : builds.step))" }
+        if builds.running {
+            return "Flight Deck is building its agent container image (\(builds.step.isEmpty ? "starting" : builds.step)): try again when it finishes"
+        }
         if let failure = builds.lastFailure, Date().timeIntervalSince(failure.at) < 600 {
-            return "the container image could not be built: \(failure.why)"
+            return "Flight Deck's agent container image could not be built (\(failure.why)); it retries ten minutes after the failure"
         }
         guard let dockerfile else { return "Flight Deck's agent image recipe is missing" }
         builds.running = true
@@ -98,7 +120,7 @@ public struct AgentContainerRuntime: Sendable {
             state.lastFailure = why.map { (Date(), $0) }
             state.lock.unlock()
         }
-        return "the container image is being built (starting)"
+        return "Flight Deck is building its agent container image (starting): try again when it finishes"
     }
 
     /// One build, under `build.lock` so two Flight Deck processes never build at once. On

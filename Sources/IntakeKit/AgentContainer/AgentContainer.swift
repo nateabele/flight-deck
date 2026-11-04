@@ -236,9 +236,12 @@ public struct AgentContainer: Sendable {
 
         let homeKey = agentHomeKey(agent: agent, environment: environment, project: real(cwd))
         let agentHome = homesRoot.appendingPathComponent(homeKey, isDirectory: true)
+        var mounts = try Self.mounts(readable: readable, writable: writable, scratch: scratch.path, agentHome: agentHome.path,
+                                     logins: [], userHome: userHome.path)
         do { try FileManager.default.createDirectory(at: agentHome, withIntermediateDirectories: true) } catch {
             throw .unavailable("could not make the agent's container home: \(error.localizedDescription)")
         }
+        // Last, so nothing after it can fail and leave a login behind.
         let loginFolder = Self.loginFolder(for: scratch)
         var staged: [AgentLogin.Staged] = []
         if let agent {
@@ -247,8 +250,6 @@ public struct AgentContainer: Sendable {
                 throw error
             }
         }
-        var mounts = try Self.mounts(readable: readable, writable: writable, scratch: scratch.path, agentHome: agentHome.path,
-                                     logins: [], userHome: userHome.path)
         for alias in named + namedWritable {
             guard let source = mounts.first(where: { $0.target == AgentSandbox.real(alias) }) else { continue }
             mounts.append(AgentMount(source: source.source, target: alias, readOnly: source.readOnly))

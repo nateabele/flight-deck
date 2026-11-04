@@ -1492,4 +1492,4 @@ ROWS = [
     Row("escape.ownToolPaths", "live", ("grok",), "full", (), _own_tool_paths),
 ]
 
-assert len(ROWS) == 38, f"expected exactly 38 rows, found {len(ROWS)}"
+assert len(ROWS) == 39, f"expected exactly 39 rows, found {len(ROWS)}"

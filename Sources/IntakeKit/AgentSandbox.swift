@@ -36,6 +36,9 @@ public enum AgentSandboxError: Error, Equatable, Sendable, CustomStringConvertib
     /// The agent's own file tools read its login, and its CLI has no setting that stops them
     /// (re-review C-2: agy). It is refused until it has one.
     case toolsReachLogin(AgentID)
+    /// A container runtime is installed but can't run the agent (stream F, re-review 3 N-2b):
+    /// the sandbox can't keep an agent off the runtime's bridge, so it is no fallback here.
+    case containerUnavailable(String)
 
     public var description: String {
         switch self {
@@ -46,6 +49,7 @@ public enum AgentSandboxError: Error, Equatable, Sendable, CustomStringConvertib
             "\(agent.displayName) can't be a planning agent yet: its file tools can read the folder that holds its "
                 + "login, so a turn steered by repo content could hand that login to its own shell. Its CLI has no "
                 + "setting that stops this, so Flight Deck refuses it (it reads its own login)"
+        case .containerUnavailable(let why): why
         }
     }
 
@@ -53,6 +57,7 @@ public enum AgentSandboxError: Error, Equatable, Sendable, CustomStringConvertib
     public func action(for executable: String) -> String {
         switch self {
         case .toolsReachLogin: "Pick another agent for this slot."
+        case .containerUnavailable: "Planning agents on a Mac with Docker or OrbStack run only in a container. Start it, or wait for the image build, then retry."
         default: "Check that \(executable) is installed and /usr/bin/sandbox-exec exists, then retry."
         }
     }
@@ -211,10 +216,12 @@ public struct AgentSandbox: Sendable {
         let availability = await withCheckedContinuation { (done: CheckedContinuation<AgentContainerRuntime.Availability, Never>) in
             DispatchQueue.global().async { done.resume(returning: container.runtime.availability(path: environment["PATH"] ?? "")) }
         }
-        var note: String
+        let note: String
         switch availability {
-        case .unavailable(let why):
+        case .absent(let why):
             note = why
+        case .failing(let why):
+            throw .containerUnavailable(why)
         case .ready(let docker, let image):
             container.reapOrphans(docker: docker)
             let scratch = try makeScratch()
@@ -231,7 +238,7 @@ public struct AgentSandbox: Sendable {
                 return launch
             } catch {
                 Self.remove(scratch)
-                note = error.description
+                throw .containerUnavailable(error.description)
             }
         }
         Self.log.info("agent runs sandboxed: \(note, privacy: .public)")
@@ -331,6 +338,11 @@ public struct AgentSandbox: Sendable {
                       // `(remote ip "localhost:*")`, and adding any `ip6` rule beside an `ip`
                       // one reopened 127.0.0.1, so loopback is denied as `ip4` and IPv6 egress
                       // is denied outright (measured: every CLI still answers over IPv4).
+                      // Not covered (re-review 3, N-2b): a container runtime's bridge (OrbStack's
+                      // 192.168.215.0/24, a published mongo on 192.168.215.2:27017) is a
+                      // private subnet SBPL cannot name. So this profile runs only on a Mac with
+                      // no container runtime installed, where no such bridge exists; a Mac with
+                      // one runs agents in a container or refuses them (`confine`).
                       "(deny network-outbound (remote ip4 \"localhost:*\"))",
                       "(deny network-outbound (remote ip6 \"*:*\"))"]
         } else {
