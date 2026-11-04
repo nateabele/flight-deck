@@ -344,6 +344,26 @@
     "builtin.engine@canvas-engine-1+recovery-1.2.1": {
       "blobHash": "32bf6d8c98d8aad4789002d75a82ad1ae7848fef99fecc26c2cc0d12aff0615d",
       "dependencyHash": "bcd737c459fcb79c9c681bece71f880eaf6e1e9b91fc9bf564af1f75f9a94b07"
+    },
+    "builtin.kit.css@apple-kit-1.4.0": {
+      "blobHash": "b03e22e73ccf4411e3091e3279d8690deb68c7346d48bf7f2795d383ab23e82f",
+      "dependencyHash": "18ddf2da0a685ccb97779b7871d50ad40243790eb46fb8639a905b13fa5721bd"
+    },
+    "builtin.kit.catalog@apple-kit-1.4.0": {
+      "blobHash": "e3563f03bf1c8d651c64487cac67f3a234037d655e938953a68feeb2f90a15ab",
+      "dependencyHash": "fbca6b1c94f94b2bb1f3b718582e4cdea1042604010f6bd651e252e4da83e4fd"
+    },
+    "builtin.renderer@canvas-renderer-2.6.0": {
+      "blobHash": "d1968efef72e9bd3ca55b5aa94beb2f6e3bb040fc17db992cdfab036663c2bf3",
+      "dependencyHash": "87119e7272e471ca09212b0e78a7198f28728515c704dda35b2a255d5a2ceb2d"
+    },
+    "builtin.engine@canvas-engine-1+recovery-1.3.0": {
+      "blobHash": "441a634960ef0f6b221ac2ce9c0f1151fec48ccbfdfa1a5a8dece5a322cc3c80",
+      "dependencyHash": "afe2f7fcb09773d5aba5da44127f5ff9266c528cc810f20655051f8aaac79539"
+    },
+    "builtin.notices@apple-kit-1.4.0": {
+      "blobHash": "8873888ae340fcd4cdcb83e181b5898d0279e11100812994ada14aa7b05902ae",
+      "dependencyHash": "6c0a76990cc5da49333c6c75faaaed04b4a69810da534a023c045ecf70e3e89f"
     }
   }
 }

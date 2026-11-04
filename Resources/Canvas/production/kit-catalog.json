@@ -1,5 +1,5 @@
 {
-  "version": "apple-kit-1.3.0",
+  "version": "apple-kit-1.4.0",
   "aliases": {
     "NSButton": "Button",
     "NSTextField": "TextField",
@@ -90,7 +90,8 @@
           "cancel",
           "destructive",
           "normal"
-        ]
+        ],
+        "navigate": "id"
       },
       "upstream": "p-btn"
     },
@@ -248,7 +249,8 @@
       "props": {
         "value": "value",
         "defaultValue": "value",
-        "selected": "boolean"
+        "selected": "boolean",
+        "navigate": "id"
       },
       "parent": [
         "SegmentedControl"
@@ -329,7 +331,8 @@
       "props": {
         "value": "value",
         "defaultValue": "value",
-        "selected": "boolean"
+        "selected": "boolean",
+        "navigate": "id"
       },
       "parent": [
         "List"
@@ -355,7 +358,8 @@
       "props": {
         "value": "value",
         "defaultValue": "value",
-        "selected": "boolean"
+        "selected": "boolean",
+        "navigate": "id"
       },
       "parent": [
         "Table"
