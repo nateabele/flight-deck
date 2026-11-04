@@ -24,18 +24,20 @@ test('without the player option the export is byte-for-byte what it was: no play
   assert.equal('player' in out, false); assert.equal('player' in JSON.parse(out.checkpointJson), false);
 });
 
-test('with the player option the plan adds exactly player.html, player.js and document.json, and the static pages are all still there', async () => {
+test('with the player option the plan adds exactly index.html, player.html, player.js and document.json, and the static pages are all still there', async () => {
   const { engine } = await declared();
   const plain = await engine.exportCheckpoint('comp-r1'), out = await engine.exportCheckpoint('comp-r1', await playerOptions());
-  assert.deepEqual(out.html.map(p => p.path).sort(), [...plain.html.map(p => p.path), 'document.json', 'player.html', 'player.js'].sort());
+  assert.deepEqual(out.html.map(p => p.path).sort(), [...plain.html.map(p => p.path), 'document.json', 'index.html', 'player.html', 'player.js'].sort());
   for (const page of plain.html) assert.equal(out.html.find(p => p.path === page.path)!.html, page.html, `${page.path} is unchanged`);
   assert.deepEqual(out.assets, plain.assets, 'the kit stylesheet and assets are the same pinned ones');
-  assert.equal(out.entry, plain.entry, 'the static entry page is still the entry');
-  assert.equal(out.player, 'player.html');
+  // The phone viewer opens `index.html` before any other page, so a player export's entry is the player under that name: the same bytes as player.html.
+  assert.equal(out.entry, 'index.html'); assert.equal(plain.entry, 'home@phone.html'); assert.equal(out.player, 'player.html');
+  assert.equal(out.html.find(p => p.path === 'index.html')!.html, out.html.find(p => p.path === 'player.html')!.html, 'index.html is player.html byte for byte');
+  assert.equal(JSON.parse(out.checkpointJson).entry, 'home@phone.html', 'checkpoint.json still names the static default page');
   assert.equal(out.html.find(p => p.path === 'player.js')!.html, (await playerBundle()).js);
   const meta = JSON.parse(out.checkpointJson);
-  for (const name of ['player.html', 'player.js', 'document.json']) assert.equal(meta.hashes.files[name], hashBytes(new TextEncoder().encode(out.html.find(p => p.path === name)!.html)), `${name} is covered by the manifest hash map`);
-  assert.deepEqual(meta.player, { entry: 'player.html', script: 'player.js', document: 'document.json', format: PLAYER_FORMAT });
+  for (const name of ['index.html', 'player.html', 'player.js', 'document.json']) assert.equal(meta.hashes.files[name], hashBytes(new TextEncoder().encode(out.html.find(p => p.path === name)!.html)), `${name} is covered by the manifest hash map`);
+  assert.deepEqual(meta.player, { entry: 'player.html', index: 'index.html', script: 'player.js', document: 'document.json', format: PLAYER_FORMAT });
 });
 
 test('document.json has exactly the published shape', async () => {
