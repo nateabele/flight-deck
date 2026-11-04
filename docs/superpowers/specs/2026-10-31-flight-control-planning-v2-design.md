@@ -702,9 +702,11 @@ during the build.
   A document-start script in every frame removes WebRTC, sockets, server events, beacons,
   workers, camera, microphone and location, and an iframe hands out no window. Camera and
   microphone requests are denied without a prompt. Tests prove each route against a loopback
-  server, with a control that reaches it. The comp's page still cannot reach the app. Canvas
-  comps are live on the phone like any other comp: the phone shows no snapshot at all (Errata:
-  wave 2 phone). A comp from any provider that exports HTML with script runs.
+  server, with a control that reaches it. The comp's page still cannot reach the app. The phone
+  shows no snapshot (Errata: wave 2 phone). A canvas comp runs live once its revision lists its
+  exported page (stream D lands that), and until then the phone says it opens on the Mac; the
+  canvas session is adding an interactive player. A comp from any provider that exports HTML with
+  script runs.
 
 ## Errata: P3 core (2026-11-01)
 

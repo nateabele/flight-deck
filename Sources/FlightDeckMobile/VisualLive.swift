@@ -109,8 +109,12 @@ struct VisualWebView: UIViewRepresentable {
     let handler: VisualSchemeHandler
     let rules: WKContentRuleList?
     var interactive = true
-    /// Called once the page has loaded (or failed to), so a card can take its placeholder away.
+    /// Called once the page has loaded (or failed to), so a card can take its placeholder away;
+    /// for a diagram (`waitsForDrawing`), once Mermaid has drawn or said why not.
     var onLoad: (() -> Void)?
+    var waitsForDrawing = false
+    /// Called when the page is gone (its content process was killed) and is being loaded again.
+    var onReset: (() -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -132,6 +136,8 @@ struct VisualWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let web = Self.make(handler: handler, rules: rules, interactive: interactive, coordinator: context.coordinator)
         context.coordinator.onLoad = onLoad
+        context.coordinator.onReset = onReset
+        context.coordinator.waitsForDrawing = waitsForDrawing
         context.coordinator.shown = url
         web.load(URLRequest(url: url))
         return web
@@ -139,6 +145,8 @@ struct VisualWebView: UIViewRepresentable {
 
     func updateUIView(_ web: WKWebView, context: Context) {
         context.coordinator.onLoad = onLoad
+        context.coordinator.onReset = onReset
+        context.coordinator.waitsForDrawing = waitsForDrawing
         guard context.coordinator.shown != url else { return }
         context.coordinator.shown = url
         web.load(URLRequest(url: url))
@@ -147,25 +155,52 @@ struct VisualWebView: UIViewRepresentable {
     static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
         web.stopLoading()
         coordinator.onLoad = nil
+        coordinator.onReset = nil
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var shown: URL?
         var onLoad: (() -> Void)?
+        var onReset: (() -> Void)?
+        var waitsForDrawing = false
         private(set) var finished = false
+        /// Which load `loaded` belongs to, so a reload's poll never reports an older page.
+        private var generation = 0
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
             decisionHandler(VisualSchemeHandler.allowsNavigation(to: navigationAction.request.url) ? .allow : .cancel)
         }
 
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded() }
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { loaded() }
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { loaded() }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded(webView) }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { loaded(webView) }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { loaded(webView) }
 
-        private func loaded() {
+        /// iOS kills a web content process under memory pressure, leaving a blank view. The page is
+        /// loaded again, and the card shows its placeholder until it is back.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            generation += 1
+            finished = false
+            onReset?()
+            if let shown { webView.load(URLRequest(url: shown)) }
+        }
+
+        private func loaded(_ webView: WKWebView) {
             finished = true
-            onLoad?()
+            guard waitsForDrawing else { onLoad?(); return }
+            // Mermaid draws after the page loads: wait for the bootstrap's `rendered` or `error`, so
+            // the placeholder never lifts onto blank paper. Ten seconds at most.
+            let mine = generation
+            Task { @MainActor [weak self, weak webView] in
+                let until = Date().addingTimeInterval(10)
+                while Date() < until, let webView {
+                    let fd = try? await webView.evaluateJavaScript("document.body ? (document.body.dataset.fd || '') : ''") as? String
+                    if fd == "rendered" || fd == "error" { break }
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                guard let self, self.generation == mine else { return }
+                self.onLoad?()
+            }
         }
 
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,

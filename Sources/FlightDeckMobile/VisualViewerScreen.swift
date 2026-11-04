@@ -66,7 +66,8 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
     func resolve(_ url: URL) -> Resolution {
         guard url.scheme == Self.scheme, url.host == visualID,
               let c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return .refused }
-        // The raw path, so an encoded `/` or `..` is never decoded into something it was not.
+        // Segments are split on the raw path, so `lib`, `r<n>` and the root are matched as sent. The
+        // joined file path is then decoded, and must be a listed file and contain no `..`.
         let parts = c.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard parts.count >= 3, parts[0].isEmpty else { return .refused }
         if parts[1] == "lib" {

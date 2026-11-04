@@ -266,6 +266,44 @@ final class VisualScriptTests: XCTestCase {
         XCTAssertEqual(beacon.hits, 0)
     }
 
+    /// The same hostile diagram drawn by the real, bundled Mermaid: an `<img>` in a label and a
+    /// `click` link that name the beacon. Mermaid draws (or refuses) it, and nothing is fetched.
+    func testTheRealMermaidDrawingAHostileDiagramReachesNothing() async throws {
+        let beacon = try Beacon()
+        try await beacon.start()
+        defer { beacon.stop() }
+        let source = """
+            graph TD
+              A["<img src='http://127.0.0.1:\(beacon.port)/label.png'>"] --> B["<a href='http://127.0.0.1:\(beacon.port)/a'>x</a>"]
+              click A "http://127.0.0.1:\(beacon.port)/click"
+            """
+        let data = Data(source.utf8)
+        let cache = VisualCache(directory: temp(), budget: 1_000_000)
+        XCTAssertTrue(cache.store(data, for: VisualKey(visualID: "flow", revision: 1, path: "diagram.mmd"), sha256: VisualCache.sha256Hex(data)))
+        let handler = VisualSchemeHandler(cache: cache, visualID: "flow", revision: 1,
+                                          files: [WireVisualFile(path: "diagram.mmd", size: Int64(data.count), sha256: VisualCache.sha256Hex(data))])
+        let compiled = await VisualWebConfig.compileRules()
+        let config = VisualWebConfig.makeConfiguration(handler: handler, rules: try XCTUnwrap(compiled))
+        let finish = Finish()
+        finish.policy = VisualSchemeHandler.allowsNavigation(to:)
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 600), configuration: config)
+        web.navigationDelegate = finish
+        web.uiDelegate = finish
+        web.load(URLRequest(url: VisualSchemeHandler.url(visualID: "flow", revision: 1, path: "")))
+        await settle(finish, extra: 0)
+        var status = ""
+        let until = Date().addingTimeInterval(15)
+        while status != "rendered", status != "error", Date() < until {
+            status = (try? await eval(web, "document.body ? (document.body.dataset.fd || '') : ''")) ?? ""
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(status, "rendered", "the real library drew the diagram")
+        // Click the node too, in case the link survived as one.
+        _ = try? await eval(web, "(() => { const n = document.querySelector('#out svg .node'); if (n) n.dispatchEvent(new MouseEvent('click', {bubbles: true})); return 'ok'; })()")
+        try? await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(beacon.hits, 0)
+    }
+
     /// A card's pooled web view, made exactly as the card makes it, on a comp that tries every route.
     func testAnInlineCardsLiveViewReachesNothingByAnyRoute() async throws {
         let beacon = try Beacon()

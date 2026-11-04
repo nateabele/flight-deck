@@ -88,6 +88,14 @@ enum VisualBlockStyle {
         }
     }
 
+    /// Whether a card on screen holds a slot in the pool: only one that can run and has not
+    /// failed. A card waiting for its visual, one that opens on the Mac, or a failed one leaves the
+    /// slot to a card that will mount a web view.
+    static func wantsSlot(ref: WireVisualRef?, bytes: VisualBytes) -> Bool {
+        guard let ref, ref.files.flatMap(VisualLiveEntry.of) != nil else { return false }
+        return bytes != .failed
+    }
+
     /// The width a card lays a comp's page out at: the width its size names, never narrower than
     /// the card. The page is then scaled to the card, so a desktop comp is the desktop page in
     /// miniature and a phone page fills the card. A diagram's page fits its drawing to whatever box
@@ -130,6 +138,7 @@ struct VisualBlockCard: View {
     /// The page has loaded; until then the placeholder stays over it.
     @State private var drawn = false
     @State private var viewing = false
+    @State private var onScreen = false
 
     private static let chipHeight: CGFloat = 28
     private var pool: VisualLivePool { poolOverride ?? .shared }
@@ -156,12 +165,18 @@ struct VisualBlockCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .onAppear { if ref != nil { pool.request(card) } }
-        .onDisappear { pool.release(card) }
+        .onAppear { onScreen = true; syncSlot() }
+        .onDisappear { onScreen = false; syncSlot() }
+        // A visual that lands, or fails, while the card is showing: onAppear does not run again.
+        .onChange(of: VisualBlockStyle.wantsSlot(ref: shown, bytes: bytes)) { syncSlot() }
         .task(id: shown.map { "\($0.id)/\($0.revision)" }) { await load() }
         .fullScreenCover(isPresented: $viewing) {
             if let shown { VisualViewerScreen(intake: intake, ref: shown, initialState: state, initialSize: size) }
         }
+    }
+
+    private func syncSlot() {
+        if onScreen, VisualBlockStyle.wantsSlot(ref: shown, bytes: bytes) { pool.request(card) } else { pool.release(card) }
     }
 
     private func load() async {
@@ -211,7 +226,8 @@ struct VisualBlockCard: View {
                 let width = VisualBlockStyle.pageWidth(size: size, card: box.width, diagram: diagram)
                 let scale = box.width / width
                 VisualWebView(url: url, handler: VisualSchemeHandler(cache: loader.cache, visualID: shown.id, revision: shown.revision, files: files),
-                              rules: rules, interactive: false, onLoad: { drawn = true })
+                              rules: rules, interactive: false, onLoad: { drawn = true }, waitsForDrawing: diagram,
+                              onReset: { drawn = false })
                     // A new representation is another revision with another handler: a new view.
                     .id(shown.revision)
                     .frame(width: width, height: box.height / scale)
