@@ -41,6 +41,18 @@ public struct VisualKindOffer: Codable, Equatable, Sendable {
         self.assets = assets; self.hasGenerator = hasGenerator; self.unavailable = unavailable
     }
 
+    /// The kind's instructions text, read without following a link (A1-11): it is inlined into
+    /// the agent's prompt, which goes to the model's vendor. nil when the file is not a plain
+    /// file inside the provider folder.
+    public func readInstructions() -> String? {
+        guard let path = instructions, let folder = providerFolder else { return nil }
+        let root = URL(fileURLWithPath: folder).standardizedFileURL.path
+        let file = URL(fileURLWithPath: path).standardizedFileURL.path
+        guard file.hasPrefix(root + "/"), let parts = VisualDraft.safeComponents(String(file.dropFirst(root.count + 1))),
+              let data = ConfinedFile.read(root: root, parts: parts, limit: 1 << 20) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
     public var cost: StructuredQuestion.Cost? {
         guard costSeconds != nil || costTokens != nil else { return nil }
         return StructuredQuestion.Cost(seconds: costSeconds ?? 0, tokens: costTokens ?? 0)

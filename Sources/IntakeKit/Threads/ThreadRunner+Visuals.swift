@@ -272,12 +272,16 @@ extension ThreadKeeper {
             for (i, ask) in asks.enumerated() {
                 guard let id = VisualID(rawValue: ask.id) else { continue }
                 let jobID = VisualIDs.job(checkpoint: cp, index: i)
-                guard !jobStore.jobs(id).contains(where: { $0.id == jobID }) else { continue }
+                let existing = jobStore.jobs(id)
+                guard !existing.contains(where: { $0.id == jobID }) else { continue }
+                // A placeholder already asked for, by an earlier round or a thread, is not asked
+                // for again (A2-5): a second job would spend twice and finish as an alternate.
+                if !ask.alternate, existing.contains(where: { !$0.alternate && $0.state != .failed }) { continue }
                 let offer = offers.first { $0.kind == ask.kind }
                 var job = VisualJob(id: jobID, visualID: id, kind: ask.kind, brief: ask.brief, reason: ask.reason,
                                     alternate: ask.alternate, by: .round(label), checkpoint: cp,
                                     state: approved.contains(ask.kind) ? .queued : .suggested, cost: offer?.cost,
-                                    createdAt: now())
+                                    maker: record.maker, createdAt: now())
                 if offer == nil || offer?.unavailable != nil {
                     job.state = .failed
                     job.failure = offer?.unavailable ?? "there is no visual kind \(ask.kind)"
@@ -327,10 +331,15 @@ extension TurnContext {
         }
     }
 
+    /// The block's caption: the brief's first line, with no run of three backticks or tildes, which
+    /// would close the block's fence and swallow the rest of the plan (A1-10).
     static func caption(_ brief: String) -> String {
-        let line = brief.split(whereSeparator: \.isNewline).first.map(String.init) ?? brief
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        return trimmed.count > 120 ? String(trimmed.prefix(119)) + "…" : trimmed
+        let line = brief.split(whereSeparator: \.isNewline).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            .map(String.init) ?? ""
+        let safe = line.replacingOccurrences(of: "[`~]{3,}", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        let caption = safe.isEmpty ? "Visual" : safe
+        return caption.count > 120 ? String(caption.prefix(119)) + "…" : caption
     }
 
     /// The pending block, after the paragraph the thread is anchored in (the plan's last one for
@@ -423,6 +432,19 @@ extension TurnContext {
             job.endedAt = now()
             await keeper.saveJob(job)
         }
+        // A rerun after a crash: the revision this job reserved is already published. It is
+        // finished, never made again, and never replaced (A1-3, A2-6).
+        if let r = start.revision,
+           FileManager.default.fileExists(atPath: TapeStore(intakeDirectory: directory).revisionDirectory(job.visualID, r: r)
+               .appendingPathComponent("manifest.json").path) {
+            try? VisualRevisionWriter.list(job.visualID, r: r, kind: job.kind, job: job, intakeDirectory: directory)
+            job.state = .done
+            job.failure = nil
+            job.endedAt = now()
+            await keeper.saveJob(job)
+            await unmarkPending(job, keeper)
+            return
+        }
         guard let host = visualHost else { return await fail("visuals can't be made here") }
         guard let offer = offers.first(where: { $0.kind == job.kind }) else { return await fail("there is no visual kind \(job.kind)") }
         if let why = offer.unavailable { return await fail(why) }
@@ -435,24 +457,34 @@ extension TurnContext {
             choice = ModelChoice(agent: record.agent, model: record.model, effort: record.effort)
             session = record.sessionID
         } else {
-            guard let integrator = intake.roundConfig?.integrator else { return await fail("the intake has no integrator to make it") }
-            choice = integrator
+            guard let maker = job.maker ?? intake.roundConfig?.integrator else { return await fail("the intake has no integrator to make it") }
+            choice = maker
             session = job.sessionID
         }
         guard HeadlessCommand.threadConfinesWrites(choice.agent) else { return await fail(VisualKindCatalogue.agentCannotMakeVisuals) }
 
-        let r = job.revision ?? VisualDraft.nextRevision(job.visualID, in: directory)
-        job.revision = r
+        // The revision and its draft are chosen under the visual's lock (A1-4): one past every
+        // revision, draft and revision another job holds, so two jobs on one visual never share
+        // a number or a folder. A job keeps its own draft across a crash, and only its own.
+        let r: Int
         let draft: URL
         do {
-            // A retry after a crash keeps what the agent already wrote.
-            let existing = VisualJobStore(intakeDirectory: directory).draftDirectory(job.visualID, r: r)
-            draft = FileManager.default.fileExists(atPath: existing.path)
-                ? existing : try VisualDraft.prepare(job.visualID, r: r, offer: offer, intakeDirectory: directory)
+            (r, draft) = try VisualLock.with(job.visualID, intakeDirectory: directory) {
+                let jobs = VisualJobStore(intakeDirectory: directory)
+                if let reserved = start.revision {
+                    let mine = jobs.draftDirectory(job.visualID, r: reserved)
+                    if FileManager.default.fileExists(atPath: mine.path) { return (reserved, mine) }
+                    return (reserved, try VisualDraft.prepare(job.visualID, r: reserved, offer: offer, intakeDirectory: directory))
+                }
+                let held = jobs.jobs(job.visualID).filter { $0.id != job.id }.compactMap(\.revision)
+                let next = max(VisualDraft.nextRevision(job.visualID, in: directory), (held.max() ?? 0) + 1)
+                return (next, try VisualDraft.prepare(job.visualID, r: next, offer: offer, intakeDirectory: directory))
+            }
         } catch { return await fail("could not make its draft folder: \(error)") }
+        job.revision = r
         await keeper.saveJob(job)
 
-        let instructions = offer.instructions.flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
+        let instructions = offer.readInstructions()
         let account = RunnerAccounts.load(from: directory)?.entry(for: choice)
         var prompt = VisualPrompts.make(job, offer: offer, draft: draft, instructions: instructions, project: project,
                                         fresh: session == nil)
@@ -472,8 +504,15 @@ extension TurnContext {
                 readable: [TapeStore(intakeDirectory: directory).visualsRoot], prompt: prompt, resumeSessionID: session,
                 runDirectory: runs, activityURL: activity, account: account?.ref, accountID: account?.accountID, writable: draft)
             let outcome: ThreadTurnOutcome
-            do { outcome = try await executor.run(request) }
-            catch is CancellationError { job.attempts -= 1; await keeper.saveJob(job); return }
+            let overrun = Tripwire()
+            do { outcome = try await runCapped(request, draft: draft, overrun: overrun) }
+            catch is CancellationError {
+                if overrun.tripped {
+                    return await fail("the draft passed \(VisualDraftValidator.maxBytes) bytes or \(VisualDraftValidator.maxFiles) files "
+                                      + "while the agent was writing it, so the agent was stopped")
+                }
+                job.attempts -= 1; await keeper.saveJob(job); return
+            }
             catch { return await fail("couldn't run the agent: \(error)") }
             switch outcome {
             case .failed(let diagnosis, let s):
@@ -509,10 +548,68 @@ extension TurnContext {
                 job.failure = nil
                 job.endedAt = now()
                 await keeper.saveJob(job)
+                await unmarkPending(job, keeper)
                 return
             }
         }
         await fail(problems.joined(separator: " "))
+    }
+
+    /// The agent's run, stopped as soon as its draft passes the limits validation would refuse
+    /// (A1-14): a runaway agent can't fill the disk before the check at the end.
+    private func runCapped(_ request: ThreadTurnRequest, draft: URL, overrun: Tripwire) async throws -> ThreadTurnOutcome {
+        let run = Task { try await executor.run(request) }
+        let watch = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+                let used = VisualDraft.usage(draft)
+                if used.bytes > VisualDraftValidator.maxBytes || used.files > VisualDraftValidator.maxFiles {
+                    overrun.trip()
+                    run.cancel()
+                    return
+                }
+            }
+        }
+        defer { watch.cancel() }
+        return try await withTaskCancellationHandler { try await run.value } onCancel: { run.cancel() }
+    }
+
+    /// A thread's visual, once its first revision is made, takes `pending` off its fence through
+    /// the thread's own auto-accepted diff (ruling A2-1b). A round's fence keeps the word; a block
+    /// with a stored primary counts as made whatever its fence says (A2-1a).
+    private func unmarkPending(_ job: VisualJob, _ keeper: ThreadKeeper) async {
+        guard let thread = job.thread, !job.alternate else { return }
+        let tapeStore = keeper.tapeStore
+        guard let head = tapeStore.headPlanCheckpoint(in: tapeStore.loadTape()),
+              let plan = tapeStore.effectivePlan(checkpoint: head) else { return }
+        let latest = tapeStore.commands(after: tapeStore.loadTape().ackedCommandSeq).compactMap { envelope -> String? in
+            switch envelope.command {
+            case .editPlan(head, let md), .applyThreadDiff(_, _, head, let md): md
+            default: nil
+            }
+        }.last ?? plan
+        guard let (range, line) = Self.pendingFence(job.visualID, in: latest) else { return }
+        let unpended = line.replacingOccurrences(of: " pending", with: "")
+        let diff = ThreadDiff(id: ThreadIDs.stable("unpend\u{0}\(thread.raw.uuidString)\u{0}\(job.id)"), thread: thread,
+                              checkpoint: head, anchor: NoteAnchor(checkpoint: head, selecting: range, in: latest),
+                              old: line, new: unpended)
+        if let existing = await keeper.diffs(thread).first(where: { $0.id == diff.id }), existing.state != .pending { return }
+        await keeper.save(diff)
+        await keeper.save(await autoAcceptDiff(diff, keeper))
+    }
+
+    /// The `fd-visual id=<id> pending` opening line of `id`'s block, and where it is.
+    static func pendingFence(_ id: VisualID, in plan: String) -> (Range<String.Index>, String)? {
+        var start = plan.startIndex
+        while start < plan.endIndex {
+            let end = plan[start...].firstIndex(of: "\n") ?? plan.endIndex
+            let line = String(plan[start..<end])
+            if let open = PlanVisualFence.fenceOpen(line), let v = PlanVisualFence.parse(open.info), v.id == id.rawValue, v.pending {
+                return (start..<end, line)
+            }
+            start = end < plan.endIndex ? plan.index(after: end) : plan.endIndex
+        }
+        return nil
     }
 
     /// A thread job's session is the thread's, kept on the thread; a round job keeps its own.
@@ -520,4 +617,12 @@ extension TurnContext {
         guard let session else { return }
         if let thread = job.thread { await keeper.update(thread) { $0.sessionID = session } } else { job.sessionID = session }
     }
+}
+
+/// Set once, read from any task: that a job's agent was stopped for writing past the limits.
+final class Tripwire: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func trip() { lock.withLock { value = true } }
+    var tripped: Bool { lock.withLock { value } }
 }

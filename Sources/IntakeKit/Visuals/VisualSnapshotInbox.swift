@@ -34,6 +34,13 @@ public enum VisualSnapshotInbox {
     public static func accept(_ id: VisualID, r: Int, intakeDirectory: URL) throws {
         let inbox = directory(id, r: r, intakeDirectory: intakeDirectory)
         defer { try? FileManager.default.removeItem(at: inbox) }
+        // Under the visual's lock: the manifest is read, extended and written whole (A2-6).
+        try VisualLock.with(id, intakeDirectory: intakeDirectory) {
+            try acceptLocked(id, r: r, inbox: inbox, intakeDirectory: intakeDirectory)
+        }
+    }
+
+    private static func acceptLocked(_ id: VisualID, r: Int, inbox: URL, intakeDirectory: URL) throws {
         let store = DiskVisualStore(intakeDirectory: intakeDirectory)
         guard var revision = store.revision(id, r: r) else { return }
         let folder = TapeStore(intakeDirectory: intakeDirectory).revisionDirectory(id, r: r)
@@ -44,6 +51,13 @@ public enum VisualSnapshotInbox {
                   values.isRegularFile == true, values.isSymbolicLink != true,
                   let size = values.fileSize, size > 8, size <= VisualStoreLimits.maxFileBytes,
                   let data = try? Data(contentsOf: from), Array(data.prefix(8)) == pngSignature else { continue }
+            // Never past §18's limits for a revision (A2-11): the phone refuses a revision over 10 MB
+            // or 64 files, and one it had accepted must not become one it refuses.
+            let total = revision.manifest.files.reduce(Int64(0)) { $0 + $1.size } + Int64(data.count)
+            guard total <= Int64(VisualStoreLimits.maxFileBytes), revision.manifest.files.count < VisualDraftValidator.maxFiles else {
+                FileHandle.standardError.write(Data("snapshot \(key.fileName) of \(id.rawValue) r\(r) left out: over the revision limits\n".utf8))
+                continue
+            }
             try data.write(to: folder.appendingPathComponent(key.fileName), options: .atomic)
             revision.manifest.files.append(VisualFileEntry(path: key.fileName, size: Int64(data.count),
                                                            sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()))

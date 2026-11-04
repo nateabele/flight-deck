@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 /// `visual.json`, the small file the agent writes beside its source (spec §9 step 3): the block's
@@ -41,13 +42,39 @@ public enum VisualDraft {
             let root = URL(fileURLWithPath: folder, isDirectory: true)
             for asset in offer.assets {
                 guard let parts = safeComponents(asset) else { continue }
-                let from = parts.reduce(root) { $0.appendingPathComponent($1) }
+                // Read now, without following a link: the catalogue checked the folder earlier,
+                // and a `git pull` since could have swapped an asset for a link out of it (A1-11).
+                guard let data = ConfinedFile.read(root: root.path, parts: parts, limit: VisualStoreLimits.maxFileBytes) else {
+                    throw CocoaError(.fileReadNoPermission, userInfo: [NSFilePathErrorKey: asset])
+                }
                 let to = parts.reduce(draft) { $0.appendingPathComponent($1) }
                 try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try Data(contentsOf: from).write(to: to)
+                try data.write(to: to)
             }
         }
         return draft
+    }
+
+    /// The names Flight Deck writes into a revision, which an agent may not write (A1-6): a
+    /// snapshot it drew itself would stand in for the one the app draws from the source.
+    static func isReserved(_ path: String) -> Bool {
+        let name = path.lowercased()
+        return ["manifest.json", "block.json", "canvas.ref.json"].contains(name)
+            || (name.hasPrefix("snapshot@") && name.hasSuffix(".png") && !name.contains("/"))
+    }
+
+    /// Bytes on disk under `draft`, and how many files: what a job checks while its agent writes
+    /// (A1-14). Stops counting past the limits.
+    static func usage(_ draft: URL) -> (bytes: Int64, files: Int) {
+        var bytes: Int64 = 0, files = 0
+        let walker = FileManager.default.enumerator(at: draft, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])
+        while let url = walker?.nextObject() as? URL {
+            guard let v = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), v.isRegularFile == true else { continue }
+            bytes += Int64(v.fileSize ?? 0)
+            files += 1
+            if bytes > VisualDraftValidator.maxBytes || files > VisualDraftValidator.maxFiles { break }
+        }
+        return (bytes, files)
     }
 
     /// `/`-separated parts of a relative path, or nil when any part could leave its folder.
@@ -75,9 +102,6 @@ public struct ValidatedDraft: Equatable, Sendable {
 public enum VisualDraftValidator {
     public static let maxBytes = Int64(VisualStoreLimits.maxFileBytes)
     public static let maxFiles = 64
-    /// Text the URL scan reads; a PNG's bytes are not a reference to anything.
-    static let textExtensions: Set<String> = ["mmd", "svg", "html", "htm", "css", "js", "mjs", "json", "md", "txt", "xml",
-                                               "ndjson", "jsonl", "csv"]
 
     public static func validate(draft: URL, offer: VisualKindOffer, comp: CanvasCompResult? = nil)
         -> Result<ValidatedDraft, VisualProblems> {
@@ -116,6 +140,7 @@ public enum VisualDraftValidator {
             let size = Int64(values?.fileSize ?? 0)
             if size <= 0 { problems.append("\(rel) is empty."); continue }
             if VisualDraft.safeComponents(rel) == nil { problems.append("\(rel) is not a usable file name."); continue }
+            if comp == nil, VisualDraft.isReserved(rel) { problems.append("\(rel) is a name Flight Deck writes; don't write it."); continue }
             total += size
             files.append((rel, url, size))
         }
@@ -149,9 +174,14 @@ public enum VisualDraftValidator {
             }
         }
 
-        for file in files where textExtensions.contains((file.path as NSString).pathExtension.lowercased()) {
-            guard let text = try? String(contentsOf: file.url, encoding: .utf8) else { continue }
+        // Every file that reads as text, whatever its name (A1-9): a page can load a script from a
+        // file with no extension.
+        for file in files {
+            guard let text = textContent(file.url) else { continue }
             if let url = externalURL(in: text) { problems.append("\(file.path) reaches outside the visual: \(url)") }
+            if (file.path as NSString).pathExtension.lowercased() == "svg", let why = svgActive(text) {
+                problems.append("\(file.path) has \(why); a picture runs nothing and links nowhere.")
+            }
         }
 
         guard problems.isEmpty, let info else { return .failure(VisualProblems(problems)) }
@@ -164,11 +194,43 @@ public enum VisualDraftValidator {
         return .success(ValidatedDraft(info: info, entry: entry, states: states, sizes: sizes, files: entries))
     }
 
-    /// The first reference to something outside the folder: an `http(s)`, `ftp`, `ws(s)`, `file`
-    /// or `data:text/html` URL, or a protocol-relative `//host` in an attribute or `url()`. XML
-    /// namespace declarations (`xmlns="http://www.w3.org/2000/svg"`) are names, not loads.
-    static func externalURL(in text: String) -> String? {
+    /// A file's text when it is text: no NUL in its first 8 KB and valid UTF-8. Binary files
+    /// (PNGs) name nothing.
+    static func textContent(_ url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url), !data.prefix(8192).contains(0) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// What in an SVG would run or reach out if it were ever loaded as a document rather than an
+    /// image (A1-9): script, an event handler, a foreign object, or an `href` that is not a
+    /// fragment of the picture itself.
+    static func svgActive(_ text: String) -> String? {
         let lowered = text.lowercased()
+        if lowered.contains("<script") { return "<script" }
+        if lowered.range(of: #"\son[a-z]+\s*="#, options: .regularExpression) != nil { return "an on… handler" }
+        if lowered.contains("<foreignobject") { return "<foreignObject" }
+        let pattern = #"href\s*=\s*["']([^"']*)["']"#
+        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+            for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                guard let r = Range(match.range(at: 1), in: text) else { continue }
+                let value = String(text[r])
+                if !value.hasPrefix("#") && !value.lowercased().hasPrefix("data:image/") { return "an href to \(value)" }
+            }
+        }
+        return nil
+    }
+
+    /// The first reference to something outside the folder: an `http(s)`, `ftp`, `ws(s)` or `file`
+    /// URL, a `data:` URL of anything but an image, or a protocol-relative `//host` (a dotted name,
+    /// `localhost`, or any name with a port) in an attribute or `url()`. JavaScript's `\/` escape
+    /// is read as `/` first. XML namespace declarations (`xmlns="http://www.w3.org/2000/svg"`)
+    /// are names, not loads.
+    static func externalURL(in raw: String) -> String? {
+        let text = raw.replacingOccurrences(of: "\\/", with: "/")
+        let lowered = text.lowercased()
+        if let r = lowered.range(of: #"(?<![a-z0-9])data:(?!image/)[a-z]+/[a-z0-9.+-]+"#, options: .regularExpression) {
+            return String(text[r])
+        }
         let schemes = ["https://", "http://", "ftp://", "wss://", "ws://", "file:", "//"]
         var index = lowered.startIndex
         while index < lowered.endIndex {
@@ -183,8 +245,13 @@ public enum VisualDraftValidator {
                 // A `//` comment or the `//` inside an already-matched scheme is not one.
                 let prior = before.last
                 if prior == "\"" || prior == "'" || prior == "(" || prior == "=" {
-                    let host = lowered[range.upperBound...].prefix { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }
-                    if host.contains(".") { return "//" + host }
+                    let rest = lowered[range.upperBound...]
+                    let host = rest.prefix { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }
+                    let afterHost = rest.dropFirst(host.count)
+                    let port = afterHost.first == ":" ? afterHost.dropFirst().prefix(while: \.isNumber) : ""
+                    if !host.isEmpty, host.contains(".") || host == "localhost" || !port.isEmpty {
+                        return "//" + host + (port.isEmpty ? "" : ":" + port)
+                    }
                 }
             } else if !isNamespace {
                 let end = text[range.lowerBound...].firstIndex { $0.isWhitespace || $0 == "\"" || $0 == "'" || $0 == ")" || $0 == "<" }
@@ -208,56 +275,124 @@ public struct VisualProblems: Error, Equatable, Sendable {
 /// the immutable `r<n>`, and `block.json` names it — the primary for a visual's first revision,
 /// one more filmstrip entry (with its reason and maker) for an alternate. ThreadRunner only.
 public enum VisualRevisionWriter {
+    /// The draft becomes `r<r>`: its manifest written, the folder renamed, and the block naming it
+    /// (the primary for a visual's first revision, else an alternate with its reason and maker).
+    /// Under the visual's lock, so no other job's finalize or a Make primary loses this write
+    /// (A1-4). Throws `RevisionPublished` when `r<r>` already exists: a published revision is
+    /// never replaced (§7, A1-3).
     public static func finalize(_ validated: ValidatedDraft, draft: URL, id: VisualID, r: Int, offer: VisualKindOffer,
                                 job: VisualJob, intakeDirectory: URL) throws {
-        let tape = TapeStore(intakeDirectory: intakeDirectory)
-        let store = DiskVisualStore(intakeDirectory: intakeDirectory)
-        let existing = store.blockState(id)
-        let isPrimary = existing == nil
-        let manifest = VisualManifest(
-            provider: offer.providerID, providerVersion: offer.providerVersion, kind: offer.kind,
-            title: validated.info.title, entry: validated.entry, states: validated.states, sizes: validated.sizes,
-            pins: offer.pinScheme, madeOnCheckpoint: job.checkpoint, madeBy: job.by,
-            parent: existing?.primary.r, alternates: [], primary: isPrimary, files: validated.files)
-        try IntakeJSON.encoder.encode(manifest).write(to: draft.appendingPathComponent("manifest.json"), options: .atomic)
-        let final = tape.revisionDirectory(id, r: r)
-        if FileManager.default.fileExists(atPath: final.path) { try FileManager.default.removeItem(at: final) }
-        try FileManager.default.moveItem(at: draft, to: final)
+        try VisualLock.with(id, intakeDirectory: intakeDirectory) {
+            let tape = TapeStore(intakeDirectory: intakeDirectory)
+            let final = tape.revisionDirectory(id, r: r)
+            guard !FileManager.default.fileExists(atPath: final.path) else { throw RevisionPublished(id: id, r: r) }
+            let existing = DiskVisualStore(intakeDirectory: intakeDirectory).blockState(id)
+            let manifest = VisualManifest(
+                provider: offer.providerID, providerVersion: offer.providerVersion, kind: offer.kind,
+                title: validated.info.title, entry: validated.entry, states: validated.states, sizes: validated.sizes,
+                pins: offer.pinScheme, madeOnCheckpoint: job.checkpoint, madeBy: job.by,
+                parent: existing?.primary.r, alternates: [], primary: existing == nil, files: validated.files)
+            try IntakeJSON.encoder.encode(manifest).write(to: draft.appendingPathComponent("manifest.json"), options: .atomic)
+            try FileManager.default.moveItem(at: draft, to: final)
+            try listLocked(id, r: r, kind: offer.kind, job: job, intakeDirectory: intakeDirectory)
+        }
+    }
 
+    /// Makes sure the block names published revision `r` (a runner that died between the rename
+    /// and the block write finishes the job this way, A2-6). Nothing else changes.
+    public static func list(_ id: VisualID, r: Int, kind: String, job: VisualJob, intakeDirectory: URL) throws {
+        try VisualLock.with(id, intakeDirectory: intakeDirectory) {
+            try listLocked(id, r: r, kind: kind, job: job, intakeDirectory: intakeDirectory)
+        }
+    }
+
+    private static func listLocked(_ id: VisualID, r: Int, kind: String, job: VisualJob, intakeDirectory: URL) throws {
         let ref = RevisionRef(visualID: id, r: r)
+        let existing = DiskVisualStore(intakeDirectory: intakeDirectory).blockState(id)
+        if existing?.representations.contains(ref) == true { return }
         var state = existing ?? BlockState(representations: [], primary: ref)
-        if !state.representations.contains(ref) { state.representations.append(ref) }
-        if !isPrimary {
+        state.representations.append(ref)
+        if existing != nil {
             var alternates = state.alternates ?? []
             alternates.removeAll { $0.revision == r }
-            alternates.append(VisualAlternate(revision: r, kind: offer.kind, reason: job.reason, by: job.by))
+            alternates.append(VisualAlternate(revision: r, kind: kind, reason: job.reason, by: job.by))
             state.alternates = alternates
         }
         try write(state, id: id, intakeDirectory: intakeDirectory)
     }
 
     /// The human's "Make primary" (§8): `r` becomes the ★, the old primary stays in the
-    /// filmstrip. Refused for a revision the block does not show.
+    /// filmstrip. Refused for a revision the block does not show. Under the visual's lock.
     @discardableResult
     public static func makePrimary(_ id: VisualID, r: Int, intakeDirectory: URL) throws -> Bool {
-        guard var state = DiskVisualStore(intakeDirectory: intakeDirectory).blockState(id),
-              state.representations.contains(where: { $0.r == r }), state.primary.r != r else { return false }
-        let old = state.primary
-        state.primary = RevisionRef(visualID: id, r: r)
-        // The old primary is an alternate now; the new one is not.
-        var alternates = state.alternates ?? []
-        alternates.removeAll { $0.revision == r }
-        if !alternates.contains(where: { $0.revision == old.r }),
-           let kind = DiskVisualStore(intakeDirectory: intakeDirectory).revision(id, r: old.r)?.manifest.kind {
-            alternates.append(VisualAlternate(revision: old.r, kind: kind, reason: nil, by: .you))
+        try VisualLock.with(id, intakeDirectory: intakeDirectory) {
+            let store = DiskVisualStore(intakeDirectory: intakeDirectory)
+            guard var state = store.blockState(id), state.representations.contains(where: { $0.r == r }),
+                  state.primary.r != r else { return false }
+            let old = state.primary
+            state.primary = RevisionRef(visualID: id, r: r)
+            // The old primary is an alternate now; the new one is not.
+            var alternates = state.alternates ?? []
+            alternates.removeAll { $0.revision == r }
+            if !alternates.contains(where: { $0.revision == old.r }), let kind = store.revision(id, r: old.r)?.manifest.kind {
+                alternates.append(VisualAlternate(revision: old.r, kind: kind, reason: nil, by: .you))
+            }
+            state.alternates = alternates
+            try write(state, id: id, intakeDirectory: intakeDirectory)
+            return true
         }
-        state.alternates = alternates
-        try write(state, id: id, intakeDirectory: intakeDirectory)
-        return true
     }
 
     static func write(_ state: BlockState, id: VisualID, intakeDirectory: URL) throws {
         let url = TapeStore(intakeDirectory: intakeDirectory).visualsDirectory(id).appendingPathComponent("block.json")
         try IntakeJSON.encoder.encode(state).write(to: url, options: .atomic)
+    }
+}
+
+/// `finalize` found the revision already published.
+public struct RevisionPublished: Error, Equatable, Sendable {
+    public let id: VisualID
+    public let r: Int
+}
+
+/// One visual's lock, `visuals/<id>/.lock` (a name no revision or draft can have): an exclusive
+/// `flock` held while a revision number is chosen and its draft made, while a draft becomes
+/// `r<n>`, and around every read-modify-write of `block.json` or a manifest (A1-4, A2-6). Each
+/// holder opens its own descriptor, so two tasks in one process exclude each other as two
+/// processes would. Held for file operations only, never across an agent run.
+public enum VisualLock {
+    public static func with<T>(_ id: VisualID, intakeDirectory: URL, _ body: () throws -> T) throws -> T {
+        let folder = TapeStore(intakeDirectory: intakeDirectory).visualsDirectory(id)
+        try IntakeDirectory.create(folder, in: intakeDirectory)
+        let fd = open(folder.appendingPathComponent(".lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { close(fd) }
+        while flock(fd, LOCK_EX) != 0 { guard errno == EINTR else { throw CocoaError(.fileLocking) } }
+        defer { flock(fd, LOCK_UN) }
+        return try body()
+    }
+}
+
+/// Reads `root/<parts>` one component at a time with `O_NOFOLLOW` (A1-11): a provider file that
+/// became a link after the catalogue checked the folder is refused, never followed. nil for a
+/// link anywhere on the way, anything but a plain file, or more than `limit` bytes.
+public enum ConfinedFile {
+    public static func read(root: String, parts: [String], limit: Int) -> Data? {
+        guard !parts.isEmpty else { return nil }
+        var dir = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard dir >= 0 else { return nil }
+        for (i, part) in parts.enumerated() {
+            let last = i == parts.count - 1
+            let next = openat(dir, part, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (last ? 0 : O_DIRECTORY))
+            close(dir)
+            guard next >= 0 else { return nil }
+            dir = next
+        }
+        defer { close(dir) }
+        var st = stat()
+        guard fstat(dir, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size <= off_t(limit) else { return nil }
+        let handle = FileHandle(fileDescriptor: dir, closeOnDealloc: false)
+        guard let data = try? handle.read(upToCount: limit + 1), data.count <= limit else { return nil }
+        return data
     }
 }

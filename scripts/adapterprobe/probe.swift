@@ -353,6 +353,7 @@ struct Probe {
         switch raw {
         case "claude": .claude
         case "codex": .codex
+        case "grok": .grok
         default: nil
         }
     }

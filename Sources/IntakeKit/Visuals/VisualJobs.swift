@@ -9,8 +9,8 @@ import Foundation
 // ```
 // visuals/<id>/jobs.json      [VisualJob], oldest first, rewritten whole
 // visuals/<id>/draft-<n>/     the draft a job's agent writes into; renamed to r<n> when final
-// visuals/approved.json       the kinds approved for this intake beyond triage's (a "Make it")
-// visuals/rounds.cursor       the last checkpoint whose visual requests became jobs
+// visuals/.state/approved.json   the kinds approved for this intake beyond triage's (a "Make it")
+// visuals/.state/rounds.cursor   the last checkpoint whose visual requests became jobs
 // ```
 
 /// One visual to make.
@@ -51,17 +51,20 @@ public struct VisualJob: Codable, Equatable, Sendable {
     public var cost: StructuredQuestion.Cost?
     /// The session a round job's retries resume. A thread job resumes its thread's.
     public var sessionID: String?
+    /// Who makes a round's job: the integrator of the round that asked (A2-9). nil for a thread
+    /// job (its thread's agent) and on jobs written before it (the intake's integrator).
+    public var maker: ModelChoice?
     public var createdAt: Date
     public var endedAt: Date?
 
     public init(id: String, visualID: VisualID, kind: String, brief: String, reason: String? = nil, caption: String? = nil,
                 alternate: Bool = false, by: VisualMaker, thread: ThreadID? = nil, checkpoint: Int, state: State = .queued,
                 attempts: Int = 0, failure: String? = nil, revision: Int? = nil, cost: StructuredQuestion.Cost? = nil,
-                sessionID: String? = nil, createdAt: Date, endedAt: Date? = nil) {
+                sessionID: String? = nil, maker: ModelChoice? = nil, createdAt: Date, endedAt: Date? = nil) {
         self.id = id; self.visualID = visualID; self.kind = kind; self.brief = brief; self.reason = reason
         self.caption = caption; self.alternate = alternate; self.by = by; self.thread = thread
         self.checkpoint = checkpoint; self.state = state; self.attempts = attempts; self.failure = failure
-        self.revision = revision; self.cost = cost; self.sessionID = sessionID
+        self.revision = revision; self.cost = cost; self.sessionID = sessionID; self.maker = maker
         self.createdAt = threadMillisecondRounded(createdAt); self.endedAt = endedAt.map(threadMillisecondRounded)
     }
 
@@ -83,8 +86,11 @@ public struct VisualJobStore: Sendable {
 
     private var tape: TapeStore { TapeStore(intakeDirectory: intakeDirectory) }
     public var root: URL { tape.visualsRoot }
-    public var approvedURL: URL { root.appendingPathComponent("approved.json") }
-    public var roundsCursorURL: URL { root.appendingPathComponent("rounds.cursor") }
+    /// `visuals/.state/`: bookkeeping in a folder no visual id can name (ids never start with
+    /// `.`), so a visual called `rounds.cursor` can't take the cursor's place (A1-7).
+    public var stateDirectory: URL { root.appendingPathComponent(".state", isDirectory: true) }
+    public var approvedURL: URL { stateDirectory.appendingPathComponent("approved.json") }
+    public var roundsCursorURL: URL { stateDirectory.appendingPathComponent("rounds.cursor") }
     public func jobsURL(_ id: VisualID) -> URL { tape.visualsDirectory(id).appendingPathComponent("jobs.json") }
     public func draftDirectory(_ id: VisualID, r: Int) -> URL {
         tape.visualsDirectory(id).appendingPathComponent("draft-\(r)", isDirectory: true)
@@ -157,12 +163,12 @@ public struct VisualJobStore: Sendable {
     func approve(_ kind: String) throws {
         var kinds = approvedKinds()
         guard kinds.insert(kind).inserted else { return }
-        try IntakeDirectory.create(root, in: intakeDirectory)
+        try IntakeDirectory.create(stateDirectory, in: intakeDirectory)
         try IntakeJSON.encoder.encode(VisualApprovals(kinds: kinds.sorted())).write(to: approvedURL, options: .atomic)
     }
 
     func saveRoundsCursor(_ checkpoint: Int) throws {
-        try IntakeDirectory.create(root, in: intakeDirectory)
+        try IntakeDirectory.create(stateDirectory, in: intakeDirectory)
         try Data("\(checkpoint)\n".utf8).write(to: roundsCursorURL, options: .atomic)
     }
 }

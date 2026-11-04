@@ -41,28 +41,16 @@ final class HeadlessThreadWriteTests: XCTestCase {
         XCTAssertEqual(value(after: "--resume", in: args), "s", "the thread's own session")
     }
 
-    /// Grok: the integrator's edit tools, allowed only under the draft, and still no shell.
-    func testGrokMayEditOnlyUnderTheDraft() throws {
-        let args = try HeadlessCommand.build(req(.grok, .threadWrite(Self.draft)), home: Self.noHome).arguments
-        XCTAssertEqual(value(after: "--tools", in: args), HeadlessCommand.grokWriteTools)
-        XCTAssertEqual(value(after: "--allow", in: args), "Edit(/intake/visuals/flow/draft-1/**)")
-        XCTAssertEqual(args.filter { $0 == "--allow" }.count, 1)
-        let denies = args.indices.filter { args[$0] == "--deny" }.map { args[$0 + 1] }
-        XCTAssertTrue(denies.contains("Bash"))
-        XCTAssertEqual(value(after: "--permission-mode", in: args), "dontAsk")
-    }
-
     /// Codex, gemini and OpenCode can't confine a write to one folder by path in a thread turn,
     /// so they are refused rather than given a writable sandbox rooted at the user's repo.
     func testAgentsThatCantConfineWritesAreRefused() {
-        for agent in [AgentID.codex, .gemini, .opencode] {
+        for agent in [AgentID.codex, .gemini, .opencode, .grok] {
             XCTAssertFalse(HeadlessCommand.threadConfinesWrites(agent))
             XCTAssertThrowsError(try HeadlessCommand.build(req(agent, .threadWrite(Self.draft)), home: Self.noHome), "\(agent)") {
                 XCTAssertEqual($0 as? HeadlessCommand.HeadlessCommandError, .writesNotConfinable(agent))
             }
         }
         XCTAssertTrue(HeadlessCommand.threadConfinesWrites(.claude))
-        XCTAssertTrue(HeadlessCommand.threadConfinesWrites(.grok))
     }
 
     /// A thread turn that makes no visual is exactly `.threadRead`: a turn request with no
@@ -77,5 +65,34 @@ final class HeadlessThreadWriteTests: XCTestCase {
     func testOnlyClaudeReadsImages() {
         XCTAssertTrue(HeadlessCommand.readsImages(.claude))
         for agent in [AgentID.codex, .grok, .gemini, .opencode] { XCTAssertFalse(HeadlessCommand.readsImages(agent)) }
+    }
+
+    /// A1-1: grok is not offered visuals until a live probe shows its write is confined; when it
+    /// is, its job runs from the draft, so neither cwd approval nor a repo config reaches the repo.
+    func testGrokIsRefusedUntilProvenAndRunsFromTheDraft() {
+        XCTAssertFalse(HeadlessCommand.threadConfinesWrites(.grok))
+        XCTAssertThrowsError(try HeadlessCommand.build(req(.grok, .threadWrite(Self.draft)), home: Self.noHome))
+    }
+
+    /// A1-5: an empty effort is left out, as the grok and OpenCode arms already do: claude rejects
+    /// `--effort ""`, and Haiku takes no effort at all.
+    func testAnEmptyEffortIsLeftOut() throws {
+        var r = req(.claude, .threadWrite(Self.draft))
+        r.effort = ""
+        XCTAssertFalse(try HeadlessCommand.build(r, home: Self.noHome).arguments.contains("--effort"))
+        XCTAssertTrue(try HeadlessCommand.build(req(.claude, .threadWrite(Self.draft)), home: Self.noHome).arguments.contains("--effort"))
+    }
+
+    /// A1-12: a draft under a linked folder gets a rule for the resolved path as well.
+    func testTheDraftRuleNamesTheResolvedPathToo() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fd-draft-link-\(UUID().uuidString)")
+        let real = tmp.appendingPathComponent("real/draft-1", isDirectory: true)
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createSymbolicLink(at: tmp.appendingPathComponent("link"), withDestinationURL: tmp.appendingPathComponent("real"))
+        let rules = HeadlessCommand.claudeDraftWriteRules(tmp.appendingPathComponent("link/draft-1"))
+        XCTAssertTrue(rules.contains("Write(/\(tmp.path)/link/draft-1/**)"), "\(rules)")
+        XCTAssertTrue(rules.contains { $0.hasPrefix("Write(//private") && $0.hasSuffix("/real/draft-1/**)") }, "\(rules)")
+        XCTAssertEqual(rules.count, 4)
     }
 }

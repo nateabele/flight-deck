@@ -62,7 +62,8 @@ final class VisualDraftTests: XCTestCase {
         try write("chart.svg", #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><rect/></svg>"#)
         XCTAssertEqual(problems(), [])
         try write("chart.svg", #"<svg xmlns="http://www.w3.org/2000/svg"><image href="https://cdn.example.com/a.png"/></svg>"#)
-        XCTAssertEqual(problems(), ["chart.svg reaches outside the visual: https://cdn.example.com/a.png"])
+        XCTAssertEqual(problems(), ["chart.svg reaches outside the visual: https://cdn.example.com/a.png",
+                                    "chart.svg has an href to https://cdn.example.com/a.png; a picture runs nothing and links nowhere."])
         try write("chart.svg", #"<svg xmlns="http://www.w3.org/2000/svg"><style>@import url(//fonts.example.com/x.css);</style></svg>"#)
         XCTAssertEqual(problems(), ["chart.svg reaches outside the visual: //fonts.example.com"])
         try write("chart.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"><!-- a // comment --></svg>")
@@ -163,5 +164,70 @@ final class VisualDraftTests: XCTestCase {
         var withAlt = state
         withAlt.alternates = [VisualAlternate(revision: 2, kind: "k", reason: "r", by: .you)]
         XCTAssertEqual(try IntakeJSON.decoder.decode(BlockState.self, from: IntakeJSON.encoder.encode(withAlt)), withAlt)
+    }
+
+    // MARK: - Fix round 1
+
+    /// A1-6: the agent can't forge the names Flight Deck writes.
+    func testReservedNamesAreRefused() throws {
+        try info()
+        try write("diagram.mmd", "flowchart TD\n")
+        for name in ["snapshot@default-default.png", "manifest.json", "block.json", "canvas.ref.json"] {
+            try write(name, "x")
+            XCTAssertTrue(problems().contains("\(name) is a name Flight Deck writes; don't write it."), "\(name): \(problems())")
+            try FileManager.default.removeItem(at: draft.appendingPathComponent(name))
+        }
+        XCTAssertEqual(problems(), [])
+    }
+
+    /// A1-9: the scan's gaps are closed.
+    func testTheURLScanCatchesDataURLsLocalhostEscapesAndUnlistedExtensions() throws {
+        try info()
+        try write("diagram.mmd", "flowchart TD\n  a[metadata: ok] --> b[Data: fine]\n")
+        XCTAssertEqual(problems(), [], "a word ending in data: is not a URL")
+        for (name, text, url) in [("a.mmd", #"x <a href="data:text/html,<script>">"#, "data:text/html"),
+                                  ("b.mmd", #"<img src="//localhost:8080/x">"#, "//localhost:8080"),
+                                  ("c.js", #"fetch("https:\/\/evil.example\/x")"#, "https://evil.example/x"),
+                                  ("noext", "load http://evil.example/a", "http://evil.example/a"),
+                                  ("d.xhtml", "<a href='https://evil.example'>", "https://evil.example")] {
+            try write(name, text)
+            let found = problems()
+            XCTAssertTrue(found.contains { $0.hasPrefix("\(name) reaches outside the visual: \(url)") }, "\(name): \(found)")
+            try FileManager.default.removeItem(at: draft.appendingPathComponent(name))
+        }
+        try write("ok.svg", #"<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,AAAA"/></svg>"#)
+        XCTAssertEqual(problems(), [], "an inline image is no load")
+    }
+
+    /// A1-9: an SVG carries no script, no handler, no foreign object, no outside link.
+    func testAnSVGWithScriptIsRefused() throws {
+        try info()
+        try write("diagram.mmd", "flowchart TD\n")
+        for (bad, why) in [("<script>alert(1)</script>", "<script"), ("<rect onclick=\"x()\"/>", "an on… handler"),
+                           ("<foreignObject/>", "<foreignObject"), ("<a href=\"page.html\"/>", "an href to page.html")] {
+            try write("p.svg", #"<svg xmlns="http://www.w3.org/2000/svg">"# + bad + "</svg>")
+            XCTAssertTrue(problems().contains("p.svg has \(why); a picture runs nothing and links nowhere."), "\(bad): \(problems())")
+        }
+        try write("p.svg", ##"<svg xmlns="http://www.w3.org/2000/svg"><use href="#a"/></svg>"##)
+        XCTAssertEqual(problems(), [])
+    }
+
+    /// A1-11: an asset that became a link after the catalogue read it is not followed.
+    func testALinkedAssetIsNotCopied() throws {
+        let provider = intake.appendingPathComponent("provider", isDirectory: true)
+        try FileManager.default.createDirectory(at: provider, withIntermediateDirectories: true)
+        let secret = intake.appendingPathComponent("secret.txt")
+        try Data("secret".utf8).write(to: secret)
+        try FileManager.default.createSymbolicLink(at: provider.appendingPathComponent("kit.css"), withDestinationURL: secret)
+        try Data("Draw.".utf8).write(to: provider.appendingPathComponent("kind.md"))
+        try FileManager.default.createSymbolicLink(at: provider.appendingPathComponent("evil.md"), withDestinationURL: secret)
+        var offer = page
+        offer.providerFolder = provider.path
+        offer.assets = ["kit.css"]
+        XCTAssertThrowsError(try VisualDraft.prepare(id, r: 3, offer: offer, intakeDirectory: intake))
+        offer.instructions = provider.appendingPathComponent("evil.md").path
+        XCTAssertNil(offer.readInstructions())
+        offer.instructions = provider.appendingPathComponent("kind.md").path
+        XCTAssertEqual(offer.readInstructions(), "Draw.")
     }
 }

@@ -64,7 +64,7 @@ public enum ProviderSample {
                      executor: any ThreadTurnExecuting, choice: ModelChoice) async -> [String] {
         let job = VisualJob(id: "sample", visualID: id, kind: offer.kind, brief: "A small, typical example of: \(offer.summary)",
                             by: .you, checkpoint: 0, createdAt: Date())
-        let instructions = offer.instructions.flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
+        let instructions = offer.readInstructions()
         var prompt = VisualPrompts.make(job, offer: offer, draft: draft, instructions: instructions, project: intake, fresh: true)
         var session: String?
         var problems: [String] = []

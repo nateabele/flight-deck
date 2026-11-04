@@ -1406,7 +1406,8 @@ ROWS = [
     Row("thread.turn", "declarations", BOTH, "cheap", (), _thread_turn),
     # Planning v2 wave 2: a visual's draft is the one place a thread turn may write, and a round
     # seat reads a snapshot only where its adapter can open images. Both from argv, cheap tier.
-    Row("write.scoped", "declarations", BOTH, "cheap", (), _write_scoped),
+    # Grok too (review A1-1): it is declared unable to confine a write until a live probe shows it can.
+    Row("write.scoped", "declarations", BOTH + ("grok",), "cheap", (), _write_scoped),
     Row("image.read", "declarations", BOTH, "cheap", (), _image_read),
 ]
 

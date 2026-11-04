@@ -51,9 +51,13 @@ public struct RoundVisualRecord: Codable, Equatable, Sendable {
     /// "codex reviewer": seats whose adapter can't read images headless, so the round gave them
     /// each visual's source and no snapshot (§11).
     public var sourceOnly: [String]?
+    /// The agent that makes this round's requests: the round's own integrator, from its rotation
+    /// (A2-9). nil on a record written before it; the intake's integrator then.
+    public var maker: ModelChoice?
     public init(requests: [RoundVisualRequest] = [], alternates: [RoundAlternateProposal] = [], refused: [String] = [],
-                sourceOnly: [String]? = nil) {
+                sourceOnly: [String]? = nil, maker: ModelChoice? = nil) {
         self.requests = requests; self.alternates = alternates; self.refused = refused; self.sourceOnly = sourceOnly
+        self.maker = maker
     }
 
     public var isEmpty: Bool { requests.isEmpty && alternates.isEmpty && refused.isEmpty && (sourceOnly ?? []).isEmpty }
@@ -82,10 +86,12 @@ public enum RoundVisualRules {
         public var record: RoundVisualRecord
         /// Visual blocks the plan had before the round and does not have after it.
         public var deleted: [String]
+        /// `pending` placeholders the round added with no request kept for them (A2-4).
+        public var orphans: [String] = []
     }
 
     public static func check(before: String, after: String, requests: [RoundVisualRequest], alternates: [RoundAlternateProposal],
-                             made: Set<String>) -> Outcome {
+                             made: Set<String>, requested: Set<String> = []) -> Outcome {
         let old = PlanVisualFence.blocks(in: before)
         let new = PlanVisualFence.blocks(in: after)
         let newIDs = Set(new.map(\.id.rawValue))
@@ -101,6 +107,10 @@ public enum RoundVisualRules {
             guard VisualID.isValid(r.id) else { refused.append("visual request \"\(r.id)\": not a usable id ([a-z0-9._-])."); continue }
             guard !made.contains(r.id) else {
                 refused.append("visual request \(r.id): that visual already exists; a round can't replace it. Propose an alternate instead.")
+                continue
+            }
+            guard !requested.contains(r.id) else {
+                refused.append("visual request \(r.id): it is already asked for; a round asks once.")
                 continue
             }
             guard pendingAfter.contains(r.id) else {
@@ -124,7 +134,14 @@ public enum RoundVisualRules {
             }
             keptAlternates.append(a)
         }
+        let oldIDs = Set(old.map(\.id.rawValue))
+        let kept = Set(keptRequests.map(\.id))
+        var orphans: [String] = []
+        for block in new where block.pending && !oldIDs.contains(block.id.rawValue) && !kept.contains(block.id.rawValue)
+            && !made.contains(block.id.rawValue) && !requested.contains(block.id.rawValue) && !orphans.contains(block.id.rawValue) {
+            orphans.append(block.id.rawValue)
+        }
         return Outcome(record: RoundVisualRecord(requests: keptRequests, alternates: keptAlternates, refused: refused),
-                       deleted: deleted)
+                       deleted: deleted, orphans: orphans)
     }
 }

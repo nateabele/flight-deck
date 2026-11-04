@@ -26,6 +26,12 @@ private final class VisualAgent: ThreadTurnExecuting, @unchecked Sendable {
         let session = "sess-\(r.thread.raw.uuidString.prefix(8))"
         if let draft = r.writable {
             let word = lock.withLock { mode[r.thread] } ?? "DRAW"
+            if word == "DRAW_HUGE" {
+                // A runaway agent: it keeps writing past the limit and never answers on its own.
+                try Data(count: VisualStoreLimits.maxFileBytes + 1).write(to: draft.appendingPathComponent("huge.bin"))
+                try await Task.sleep(nanoseconds: 30_000_000_000)
+                return .answered(ThreadAnswer(reply: "never"), sessionID: session)
+            }
             let bad = word == "DRAW_BAD" || (word == "DRAW_BAD_ONCE" && attempt == 1)
             let source = bad ? "%% <script src=\"https://cdn.example.com/x.js\"></script>\nsequenceDiagram\n  A->>B: hi\n"
                 : "sequenceDiagram\n  Phone->>Mac: pair\n  Mac->>hostd: register\n"
@@ -35,15 +41,17 @@ private final class VisualAgent: ThreadTurnExecuting, @unchecked Sendable {
             return .answered(ThreadAnswer(reply: "Written."), sessionID: session)
         }
         let human = r.prompt.components(separatedBy: "The human says:").last ?? r.prompt
-        let word = ["DRAW_BAD_ONCE", "DRAW_BAD", "DRAW_GEN", "DRAW", "ALTERNATE", "FILL"].first { human.contains($0) }
+        let word = ["DRAW_BAD_ONCE", "DRAW_BAD", "DRAW_GEN", "DRAW_HUGE", "DRAW_FENCE", "DRAW", "ALTERNATE", "FILL"].first { human.contains($0) }
         lock.withLock { mode[r.thread] = word }
         let after = { (key: String) in
             human.components(separatedBy: key + " ").last?.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
         }
         let actions: [ThreadAction]
         switch word {
-        case "DRAW", "DRAW_BAD", "DRAW_BAD_ONCE":
+        case "DRAW", "DRAW_BAD", "DRAW_BAD_ONCE", "DRAW_HUGE":
             actions = [.makeVisual(VisualAsk(kind: "diagram.sequence", brief: "The pairing handshake between phone, Mac and hostd"))]
+        case "DRAW_FENCE":
+            actions = [.makeVisual(VisualAsk(kind: "diagram.sequence", brief: "```\nThe handshake"))]
         case "DRAW_GEN":
             actions = [.makeVisual(VisualAsk(kind: "diagram.rendered", brief: "Rendered handshake"))]
         case "ALTERNATE":
@@ -144,9 +152,10 @@ final class ThreadRunnerVisualTests: XCTestCase {
         return try XCTUnwrap(ids.first)
     }
 
-    private func queuedEdit() -> String? {
-        tapeStore.commands(after: 0).compactMap { if case .applyThreadDiff(_, _, _, let md) = $0.command { md } else { nil } }.last
+    private func queuedEdits() -> [String] {
+        tapeStore.commands(after: 0).compactMap { if case .applyThreadDiff(_, _, _, let md) = $0.command { md } else { nil } }
     }
+    private func queuedEdit() -> String? { queuedEdits().last }
 
     // MARK: - makeVisual that succeeds
 
@@ -185,7 +194,7 @@ final class ThreadRunnerVisualTests: XCTestCase {
                                                            primary: RevisionRef(visualID: id, r: 1)))
         XCTAssertFalse(FileManager.default.fileExists(atPath: jobs.draftDirectory(id, r: 1).path), "the draft became r1")
 
-        let edit = try XCTUnwrap(queuedEdit(), "the block reached the plan as an accepted thread edit")
+        let edit = try XCTUnwrap(queuedEdits().first, "the block reached the plan as an accepted thread edit")
         XCTAssertTrue(edit.contains("""
         The phone pairs with the Mac. Then the Mac registers with hostd.
 
@@ -397,5 +406,172 @@ final class ThreadRunnerVisualTests: XCTestCase {
         XCTAssertEqual(after.map(\.path).suffix(1), ["snapshot@default-default.png"])
         XCTAssertEqual(visuals.read(id, r: 1, name: "snapshot@default-default.png", offset: 0, limit: 100)?.data, png)
         XCTAssertFalse(FileManager.default.fileExists(atPath: inbox.path))
+    }
+
+    // MARK: - Fix round 1
+
+    /// A1-3, A2-6: a runner that died after `r1` was published but before the job said so finds
+    /// `r1` on the rerun and stops: no agent runs again and the published revision is untouched.
+    func testARerunFindsItsRevisionAlreadyPublishedAndStops() async throws {
+        let agent = VisualAgent()
+        try ask("DRAW the handshake")
+        await runner(agent).run()
+        let id = try onlyVisual()
+        let manifest = try Data(contentsOf: tapeStore.revisionDirectory(id, r: 1).appendingPathComponent("manifest.json"))
+        // The crash: the job is back to running with its revision reserved, as the store had it
+        // between the rename and the job's last save.
+        var job = try XCTUnwrap(jobs.jobs(id).first)
+        job.state = .running
+        job.endedAt = nil
+        try IntakeJSON.encoder.encode([job]).write(to: jobs.jobsURL(id))
+        let before = agent.jobRequests.count
+        await runner(agent).run()
+        XCTAssertEqual(agent.jobRequests.count, before, "no agent runs for a revision already published")
+        XCTAssertEqual(jobs.jobs(id).first?.state, .done)
+        XCTAssertEqual(try Data(contentsOf: tapeStore.revisionDirectory(id, r: 1).appendingPathComponent("manifest.json")), manifest)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: jobs.draftDirectory(id, r: 1).path))
+    }
+
+    /// A1-3: a published revision is never replaced, even when asked.
+    func testFinalizeRefusesToReplaceAPublishedRevision() async throws {
+        let agent = VisualAgent()
+        try ask("DRAW the handshake")
+        await runner(agent).run()
+        let id = try onlyVisual()
+        let offer = FakeHost().kinds(repo: nil)[0]
+        let draft = try VisualDraft.prepare(id, r: 1, offer: offer, intakeDirectory: directory)
+        try Data("sequenceDiagram\n  X->>Y: other\n".utf8).write(to: draft.appendingPathComponent("diagram.mmd"))
+        try Data(#"{"title":"Other"}"#.utf8).write(to: draft.appendingPathComponent("visual.json"))
+        guard case .success(let v) = VisualDraftValidator.validate(draft: draft, offer: offer) else { return XCTFail() }
+        let job = try XCTUnwrap(jobs.jobs(id).first)
+        XCTAssertThrowsError(try VisualRevisionWriter.finalize(v, draft: draft, id: id, r: 1, offer: offer, job: job,
+                                                               intakeDirectory: directory))
+        XCTAssertEqual(visuals.revision(id, r: 1)?.manifest.title, "Pairing handshake")
+    }
+
+    /// A1-4: two jobs on one visual at once get different revisions and different drafts, and
+    /// both land in the block.
+    func testTwoAlternatesAtOnceGetTheirOwnRevisions() async throws {
+        let agent = VisualAgent()
+        try ask("DRAW the handshake")
+        await runner(agent).run()
+        let id = try onlyVisual()
+        let tape = tapeStore.loadTape()
+        var t = tape
+        let record = RoundVisualRecord(alternates: [
+            RoundAlternateProposal(visualID: id.rawValue, kind: "diagram.flow", brief: "As a flow", reason: "The loop"),
+            RoundAlternateProposal(visualID: id.rawValue, kind: "diagram.sequence", brief: "Shorter", reason: "Less"),
+        ])
+        try tapeStore.writeCheckpoint(Checkpoint(id: 2, parent: 1, stage: .refine, round: 2, major: false, createdAt: created),
+                                      files: ["plan.md": Data(Self.plan.utf8),
+                                              RoundVisualRecord.fileName: try IntakeJSON.encoder.encode(record)], into: &t)
+        var intake = try IntakeStore(root: root).load(id: intakeID)
+        let offer = StructuredQuestion(id: VisualOffer.questionID, text: "?", kind: .multi,
+                                       options: [.init(id: "diagram.flow", label: "a"), .init(id: "diagram.sequence", label: "b")])
+        intake.exchanges = [TriageExchange(questions: ["?"], structured: [offer],
+                                           structuredAnswers: [StructuredAnswer(questionID: offer.id, selected: ["diagram.flow", "diagram.sequence"])])]
+        try IntakeStore(root: root).save(intake)
+        await runner(agent).run()
+        let state = try XCTUnwrap(visuals.blockState(id))
+        XCTAssertEqual(state.representations.map(\.r), [1, 2, 3])
+        XCTAssertEqual(Set(jobs.jobs(id).compactMap(\.revision)), [1, 2, 3])
+        XCTAssertEqual(Set(state.alternates?.map(\.revision) ?? []), [2, 3])
+    }
+
+    /// A1-14: an agent that writes past the limit is stopped while it writes, not after.
+    func testARunawayDraftIsStoppedWhileTheAgentWrites() async throws {
+        let agent = VisualAgent()
+        try ask("DRAW_HUGE it")
+        let started = Date()
+        await runner(agent).run()
+        XCTAssertLessThan(Date().timeIntervalSince(started), 20, "the agent was stopped, not waited for")
+        let id = try onlyVisual()
+        let job = try XCTUnwrap(jobs.jobs(id).first)
+        XCTAssertEqual(job.state, .failed)
+        XCTAssertTrue(job.failure?.contains("while the agent was writing") ?? false, job.failure ?? "")
+    }
+
+    /// A1-10: a brief whose first line is a fence marker can't break the block's fence.
+    func testABriefThatIsAFenceCantBreakThePlaceholder() async throws {
+        let agent = VisualAgent()
+        try ask("DRAW_FENCE")
+        await runner(agent).run()
+        let edit = try XCTUnwrap(queuedEdits().first)
+        let blocks = PlanVisualFence.blocks(in: edit)
+        XCTAssertEqual(blocks.count, 1)
+        XCTAssertFalse(edit.contains("pending\n```\n```"), edit)
+        XCTAssertTrue(edit.hasSuffix("The client syncs.") || edit.contains("## Sync"), "the plan after the block is intact")
+    }
+
+    /// A1-7: root bookkeeping lives where no visual id can reach it.
+    func testRootBookkeepingIsOutOfReachOfVisualIds() {
+        XCTAssertTrue(jobs.approvedURL.path.contains("/visuals/.state/"))
+        XCTAssertTrue(jobs.roundsCursorURL.path.contains("/visuals/.state/"))
+    }
+
+    /// A2-5: a placeholder already asked for is not asked for again by a later round, and the
+    /// block shows the newest job.
+    func testALaterRoundsRepeatRequestQueuesNoSecondJob() async throws {
+        try landRoundWithRequest(kind: "diagram.sequence")
+        let agent = VisualAgent()
+        await runner(agent).run()
+        var t = tapeStore.loadTape()
+        let plan = Self.plan + "\n\n```fd-visual id=handshake pending\nThe handshake\n```\n"
+        let again = RoundVisualRecord(requests: [RoundVisualRequest(id: "handshake", kind: "diagram.sequence", brief: "Again", reason: "r")])
+        try tapeStore.writeCheckpoint(Checkpoint(id: 3, parent: 2, stage: .refine, round: 3, major: false, createdAt: created),
+                                      files: ["plan.md": Data(plan.utf8), RoundVisualRecord.fileName: try IntakeJSON.encoder.encode(again)],
+                                      into: &t)
+        await runner(agent).run()
+        XCTAssertEqual(jobs.jobs(VisualID(rawValue: "handshake")!).count, 1)
+    }
+
+    /// A2-1(b): a thread job's first revision takes `pending` off its fence, through the thread's
+    /// own auto-accepted diff.
+    func testAThreadMadeVisualLosesPendingFromItsFence() async throws {
+        let agent = VisualAgent()
+        try ask("DRAW the handshake")
+        await runner(agent).run()
+        let id = try onlyVisual()
+        let edit = try XCTUnwrap(queuedEdit())
+        XCTAssertTrue(edit.contains("```fd-visual id=\(id.rawValue)\n"), edit)
+        XCTAssertFalse(edit.contains("pending"), edit)
+    }
+
+    /// A2-11: snapshots never take a revision past §18's limits.
+    func testSnapshotsStopAtTheLimits() async throws {
+        let agent = VisualAgent()
+        try ask("DRAW the handshake")
+        await runner(agent).run()
+        let id = try onlyVisual()
+        let dir = tapeStore.revisionDirectory(id, r: 1)
+        // Fill the revision to just under 10 MB through its manifest.
+        var rev = try XCTUnwrap(visuals.revision(id, r: 1))
+        let filler = Data(count: VisualStoreLimits.maxFileBytes - 100)
+        try filler.write(to: dir.appendingPathComponent("filler.bin"))
+        rev.manifest.files.append(VisualFileEntry(path: "filler.bin", size: Int64(filler.count), sha256: "x"))
+        try IntakeJSON.encoder.encode(rev.manifest).write(to: dir.appendingPathComponent("manifest.json"))
+        let inbox = VisualSnapshotInbox.directory(id, r: 1, intakeDirectory: directory)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        var png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        png.append(Data(count: 4096))
+        try png.write(to: inbox.appendingPathComponent("snapshot@default-default.png"))
+        try VisualSnapshotInbox.accept(id, r: 1, intakeDirectory: directory)
+        XCTAssertFalse(try XCTUnwrap(visuals.revision(id, r: 1)).manifest.files.contains { $0.path.hasPrefix("snapshot@") })
+    }
+
+    /// A2-9: a round's request is made by the agent the round recorded as its maker.
+    func testARoundsRequestIsMadeByTheRecordedMaker() async throws {
+        let plan = Self.plan + "\n\n```fd-visual id=handshake pending\nThe handshake\n```\n"
+        var tape = tapeStore.loadTape()
+        let record = RoundVisualRecord(requests: [RoundVisualRequest(id: "handshake", kind: "diagram.sequence", brief: "b", reason: "r")],
+                                       maker: ModelChoice(agent: .claude, model: "rotated", effort: "low"))
+        try tapeStore.writeCheckpoint(Checkpoint(id: 2, parent: 1, stage: .refine, round: 2, major: false, createdAt: created),
+                                      files: ["plan.md": Data(plan.utf8), RoundVisualRecord.fileName: try IntakeJSON.encoder.encode(record)],
+                                      into: &tape)
+        let agent = VisualAgent()
+        await runner(agent).run()
+        try commands.append(.makeSuggested(visualID: "handshake", job: "cp2-0"))
+        await runner(agent).run()
+        XCTAssertEqual(agent.jobRequests.first?.model, "rotated")
     }
 }

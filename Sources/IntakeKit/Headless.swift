@@ -169,18 +169,33 @@ public enum HeadlessCommand {
 
     /// Whether a thread turn on `agent` can be given Write confined to one folder by path
     /// (`HeadlessAccess.threadWrite`, spec §5): claude by an absolute-path `Edit`/`Write` allow
-    /// rule under `dontAsk`, which denies every write no rule allows; grok by the `Edit(<dir>/**)`
-    /// allow its integrator already runs with. Codex's and gemini's writable sandboxes are rooted
-    /// at the working directory, which for a thread is the user's repo, and OpenCode's edit rule
-    /// is unprobed outside a work dir — so those three make no visuals ("this agent can't make
-    /// visuals") until a `write.scoped` probe shows a path-scoped grant that holds.
-    public static func threadConfinesWrites(_ agent: AgentID) -> Bool { agent == .claude || agent == .grok }
+    /// rule under `dontAsk`, which denies every write no rule allows. Grok's `Edit(<dir>/**)` allow
+    /// was only ever seen holding with the cwd the folder it may write, so a cwd auto-approval
+    /// could not be told apart from the rule (review A1-1); it is off until a live `write.scoped`
+    /// probe shows it. Codex's and gemini's writable sandboxes are rooted at the working
+    /// directory, which for a thread is the user's repo, and OpenCode's edit rule is unprobed
+    /// outside a work dir — so those make no visuals ("this agent can't make visuals").
+    public static func threadConfinesWrites(_ agent: AgentID) -> Bool { agent == .claude }
 
     /// Claude's allow rules for a draft folder. `//` makes the path absolute in claude's rule
     /// grammar; a single `/` would be relative to a settings file, and match nothing here.
+    /// Both the path as given and its resolved form when they differ (A1-12): a support folder
+    /// on a linked volume would otherwise match no rule, and every write would fail closed.
     public static func claudeDraftWriteRules(_ draft: URL) -> [String] {
         let path = draft.standardizedFileURL.path
-        return ["Write(/\(path)/**)", "Edit(/\(path)/**)"]
+        var paths = [path]
+        if let resolved = realpath(path, nil) {
+            let real = String(cString: resolved)
+            free(resolved)
+            if real != path { paths.append(real) }
+        }
+        return paths.flatMap { ["Write(/\($0)/**)", "Edit(/\($0)/**)"] }
+    }
+
+    /// `-p <prompt> --model <m>` and `--effort <e>` when an effort is set (A1-5): claude refuses
+    /// `--effort ""`, and a model with no effort setting (Haiku) has none to give.
+    static func claudeHead(_ r: HeadlessRequest) -> [String] {
+        ["-p", r.prompt, "--model", r.model] + (r.effort.isEmpty ? [] : ["--effort", r.effort])
     }
 
     /// Whether a headless run of `agent` can open a PNG with its read tool (spec §11, `image.read`):
@@ -301,7 +316,7 @@ public enum HeadlessCommand {
             var args: [String]
             switch r.access {
             case .readOnly:
-                args = ["-p", r.prompt, "--model", r.model, "--effort", r.effort] + claudeStreaming + [
+                args = claudeHead(r) + claudeStreaming + [
                         "--json-schema", r.schemaJSON, "--permission-mode", "dontAsk",
                         "--tools", claudeReadOnlyBuiltins, "--allowedTools", claudeReadOnlyTools, "--disallowedTools", claudeDeniedTools]
                 for d in r.readableDirs { args += ["--add-dir", d.path] }
@@ -309,7 +324,7 @@ public enum HeadlessCommand {
                 // The read-only seat's shape, with the read commands allowed instead of `br`'s:
                 // a thread reads the graph from its workspace, and the repo through git and rg.
                 // `--add-dir` is safe here as it is for a reviewer: no edit tool exists to use it.
-                args = ["-p", r.prompt, "--model", r.model, "--effort", r.effort] + claudeStreaming + [
+                args = claudeHead(r) + claudeStreaming + [
                         "--json-schema", r.schemaJSON, "--permission-mode", "dontAsk",
                         "--tools", claudeReadOnlyBuiltins, "--allowedTools", claudeThreadReadTools,
                         "--disallowedTools", claudeThreadDeniedTools]
@@ -319,7 +334,7 @@ public enum HeadlessCommand {
                 // under the draft. `dontAsk` denies every write no rule allows, the repo's
                 // included, so `--add-dir` (needed for `--restricted` to let the tools reach the
                 // draft at all) widens nothing: the allow rules are the boundary.
-                args = ["-p", r.prompt, "--model", r.model, "--effort", r.effort] + claudeStreaming + [
+                args = claudeHead(r) + claudeStreaming + [
                         "--json-schema", r.schemaJSON, "--permission-mode", "dontAsk",
                         "--tools", claudeReadOnlyBuiltins + " Write Edit",
                         "--allowedTools", ([claudeThreadReadTools] + claudeDraftWriteRules(draft)).joined(separator: " "),
@@ -331,7 +346,7 @@ public enum HeadlessCommand {
                 // Edit/Write, not just read access, so adding the intake root (the integrator's
                 // one readableDir) would let it write outside its own work dir — the integrator
                 // only ever needs to read plan.md/changes.json, which already live under `dir`.
-                args = ["-p", r.prompt, "--model", r.model, "--effort", r.effort] + claudeStreaming + [
+                args = claudeHead(r) + claudeStreaming + [
                         "--json-schema", r.schemaJSON, "--permission-mode", "acceptEdits",
                         // `--tools` makes Read/Edit/Write the ONLY tools that exist, not just
                         // the only pre-approved ones (probed: the init event lists exactly
@@ -361,7 +376,11 @@ public enum HeadlessCommand {
                 for rule in grokDeniedRules { args += ["--deny", rule] }
             // The integrator's confinement, on the draft: edits allowed under it only, and
             // `dontAsk` refuses any other. Still no shell.
+            // From the draft, not the repo (A1-1): a cwd auto-approval and any project-level
+            // config then come from a folder Flight Deck made. Its reads aren't path-confined, so
+            // the repo stays readable by the path the prompt gives.
             case .threadWrite(let draft):
+                if let i = args.firstIndex(of: "--cwd") { args[i + 1] = draft.path }
                 args += ["--tools", grokWriteTools, "--allow", "Edit(\(draft.path)/**)"]
                 for rule in grokWriteDeniedRules { args += ["--deny", rule] }
             case .writeInWork(let dir):

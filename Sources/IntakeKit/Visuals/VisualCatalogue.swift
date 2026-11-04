@@ -33,7 +33,8 @@ public enum VisualCatalogue {
                                checkpoint: Int? = nil) -> [VisualCatalogueEntry] {
         var seen = Set<VisualID>()
         var out: [VisualCatalogueEntry] = []
-        for block in PlanVisualFence.blocks(in: plan) where !block.pending && seen.insert(block.id).inserted {
+        // Pending or not (A2-1): a block whose primary is stored is made.
+        for block in PlanVisualFence.blocks(in: plan) where seen.insert(block.id).inserted {
             let state = checkpoint.flatMap { store.blockState(block.id, checkpoint: $0) } ?? store.blockState(block.id)
             guard let r = state?.primary.r, let rev = store.revision(block.id, r: r) else { continue }
             let m = rev.manifest

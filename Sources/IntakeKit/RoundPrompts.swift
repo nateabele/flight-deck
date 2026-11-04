@@ -640,9 +640,13 @@ public enum RoundPrompts {
 
     /// What the integrator may do with visuals (spec §11, D16): ask for one with a placeholder,
     /// propose an alternate, and never replace a primary, delete a block or edit a revision.
-    public static func integrateVisuals(kinds: String, visuals: [VisualCatalogueEntry]) -> String {
-        let existing = visuals.isEmpty ? "The plan has no visuals yet." :
+    public static func integrateVisuals(kinds: String, visuals: [VisualCatalogueEntry], requested: [String] = []) -> String {
+        var existing = visuals.isEmpty ? "The plan has no visuals yet." :
             "Visuals the plan has: " + visuals.map { "`\($0.id)` (\($0.kind))" }.joined(separator: ", ") + "."
+        if !requested.isEmpty {
+            existing += " Already asked for: " + requested.map { "`\($0)`" }.joined(separator: ", ")
+                + " (leave their placeholders as they are, and don't ask again)."
+        }
         return """
 
 

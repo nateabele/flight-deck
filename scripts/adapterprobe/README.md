@@ -19,7 +19,7 @@ spends real API tokens). The output is a matrix: 31 rows (most checked against b
 five — `askUserQuestionShape`, `escapeDeniesPermission`, `agentAsyncLaunchMarker`,
 `agentCompletionNotification`, `agentNotificationSites`, `agentResumeClosesByEitherId`,
 `codexPasteDetectsSameBurstReturn` —
-checked against only the one they claim something about) = 55 cells, refreshed on demand rather
+checked against only the one they claim something about) = 56 cells, refreshed on demand rather
 than trusted forever. Three rows are about headless planning rather than an `AgentAdapter` claim, all in the cheap
 tier from argv, with no agent spawned: `thread.turn` checks the argv an ask-thread turn would run
 (`HeadlessAccess.threadRead`) allows the reading commands and nothing that writes; `write.scoped`

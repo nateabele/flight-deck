@@ -176,7 +176,7 @@ public struct RoundExecutor: Sendable {
         let base = try currentPlan(inputs)
         let work = inputs.store.workDirectory()
         let ctx = context(inputs, graphFile: work.appendingPathComponent("graph.json"), observedAt: inputs.now())
-        let visuals = roundVisuals(inputs, plan: base)
+        let visuals = roundVisuals(inputs, plan: base, planned: planned)
         let prompt = RoundPrompts.synthesis(ctx, ownDraft: base.path, otherDrafts: drafts.dropFirst().map(\.path))
             + (visuals?.review(synthesizer.choice.agent) ?? "")
         let review = try await seat(ReviewOutput.self, planned, "synthesizer", persona: synthesizer.persona,
@@ -198,7 +198,7 @@ public struct RoundExecutor: Sendable {
         let plan = try currentPlan(inputs)
         let work = inputs.store.workDirectory()
         let ctx = context(inputs, graphFile: work.appendingPathComponent("graph.json"), observedAt: inputs.now())
-        let visuals = roundVisuals(inputs, plan: plan)
+        let visuals = roundVisuals(inputs, plan: plan, planned: planned)
         let review = try await seat(ReviewOutput.self, planned, "reviewer", reviewer.choice,
                                     prompt: RoundPrompts.review(ctx, planFile: plan.path, round: planned.round)
                                         + (visuals?.review(reviewer.choice.agent) ?? ""),
@@ -219,7 +219,7 @@ public struct RoundExecutor: Sendable {
         let plan = try currentPlan(inputs)
         let work = inputs.store.workDirectory()
         let ctx = context(inputs, graphFile: work.appendingPathComponent("graph.json"), observedAt: inputs.now())
-        let visuals = roundVisuals(inputs, plan: plan)
+        let visuals = roundVisuals(inputs, plan: plan, planned: planned)
         let prompt = RoundPrompts.review(ctx, planFile: plan.path, round: planned.round)
         let readable = [plan.deletingLastPathComponent(), work] + (visuals?.readable(inputs) ?? [])
         @Sendable func review(_ choice: ModelChoice, _ name: String) async throws -> Attempt<ReviewOutput> {
@@ -377,7 +377,7 @@ public struct RoundExecutor: Sendable {
             let outcome = RoundVisualRules.check(before: String(decoding: before, as: UTF8.self),
                                                  after: String(decoding: after, as: UTF8.self),
                                                  requests: integrated.visualRequests ?? [], alternates: integrated.alternates ?? [],
-                                                 made: visuals.made)
+                                                 made: visuals.made, requested: visuals.requested)
             if !outcome.deleted.isEmpty {
                 record.slots[record.slots.count - 1].status = .failed
                 let diagnosis = Diagnosis(category: .invalidOutput,
@@ -387,6 +387,15 @@ public struct RoundExecutor: Sendable {
                 throw Pause(diagnosis: diagnosis)
             }
             var visualRecord = outcome.record
+            visualRecord.maker = visualRecord.requests.isEmpty && visualRecord.alternates.isEmpty ? nil : visuals.maker
+            // A placeholder this round added with no request kept would wait forever and block
+            // release (A2-4): it comes out of the plan, and the note says so.
+            if !outcome.orphans.isEmpty {
+                files["plan.md"] = Data(PlanVisualFence.removingBlocks(outcome.orphans, from: String(decoding: after, as: UTF8.self)).utf8)
+                record.note = ([record.note].compactMap { $0 }.filter { !$0.isEmpty }
+                               + outcome.orphans.map { "Took out the placeholder \($0): nothing was asked for it." })
+                    .joined(separator: "\n\n")
+            }
             if !visuals.entries.isEmpty {
                 let sourceOnly = record.slots.filter { ["reviewer", "crossReviewer", "synthesizer"].contains($0.role) }
                     .filter { !HeadlessCommand.readsImages($0.used.agent) }.map { "\($0.used.agent.displayName) \($0.role)" }
@@ -1064,12 +1073,12 @@ public struct RoundExecutor: Sendable {
     /// (Sketch) — the first surviving draft. Only the head counts: an edit to an older
     /// checkpoint is kept on disk but feeds nothing. Encode, polish, fresh-eyes and dedup copy
     /// this file into their own checkpoint's `plan.md`, so the edits carry forward as plan.
-    /// The visual ids a change set may cite: the head plan's stored, non-pending visuals. `Set()`,
-    /// never nil, for a plan with none, so a `visualRefs` entry there is always dropped.
+    /// The visual ids a change set may cite: the head plan's stored visuals, pending fence or not
+    /// (A2-1), as `block.json` has them now (A2-2: a Make primary after the head checkpoint is the
+    /// human's current choice). `Set()`, never nil, for a plan with none.
     private func knownVisuals(_ inputs: RoundInputs) -> (Set<String>, [String: Set<String>]) {
         let text = (try? currentPlan(inputs)).flatMap { try? Data(contentsOf: $0) }.map { String(decoding: $0, as: UTF8.self) }
-        let states = PlanVisualFence.knownVisualStates(plan: text, store: DiskVisualStore(tape: inputs.store),
-                                                       checkpoint: inputs.store.headPlanCheckpoint(in: inputs.tape))
+        let states = PlanVisualFence.knownVisualStates(plan: text, store: DiskVisualStore(tape: inputs.store))
         return (Set(states.keys), states)
     }
 
@@ -1082,29 +1091,38 @@ public struct RoundExecutor: Sendable {
     /// What a planning round is offered about visuals (spec §11, wave 2): the plan's visuals with
     /// their files, and the kinds the integrator may ask for. nil when there is neither, so a
     /// round on a plan with no visuals and no providers runs exactly as it always did.
-    private func roundVisuals(_ inputs: RoundInputs, plan: URL) -> RoundVisuals? {
+    /// Gated on this round's own integrator, from its rotation (A2-9), which is also recorded as
+    /// the agent that makes the round's requests.
+    private func roundVisuals(_ inputs: RoundInputs, plan: URL, planned: PlannedRound) -> RoundVisuals? {
         let entries = visualCatalogue(inputs, plan: plan)
         let kinds = visualKinds(inputs.project)
-        let integrator = inputs.config.integrator.agent
-        guard !entries.isEmpty || kinds.contains(where: { VisualKindCatalogue.unavailable($0, agent: integrator) == nil }) else { return nil }
+        let integrator = inputs.config.integrator(rotation: planned.rotation)
+        let usable = kinds.filter { VisualKindCatalogue.unavailable($0, agent: integrator.agent) == nil }
+        guard !entries.isEmpty || !usable.isEmpty else { return nil }
         let text = (try? Data(contentsOf: plan)).map { String(decoding: $0, as: UTF8.self) } ?? ""
         let store = DiskVisualStore(tape: inputs.store)
-        let made = Set(PlanVisualFence.blocks(in: text).map(\.id).filter { store.blockState($0) != nil }.map(\.rawValue))
-        let usable = kinds.filter { VisualKindCatalogue.unavailable($0, agent: integrator) == nil }
+        let jobs = VisualJobStore(intakeDirectory: inputs.store.intakeDirectory)
+        let blocks = PlanVisualFence.blocks(in: text).map(\.id)
+        let made = Set(blocks.filter { store.blockState($0) != nil }.map(\.rawValue))
+        // Placeholders a job is already making or offering (A2-5): asked for once, never twice.
+        let requested = Set(blocks.filter { id in
+            jobs.jobs(id).contains { !$0.alternate && $0.state != .failed }
+        }.map(\.rawValue)).subtracting(made)
         let catalogue = usable.isEmpty ? "No visual kinds can be made for this intake, so ask for none."
             : "Kinds you may ask for:\n" + usable.map { o in
                 "- `\(o.kind)` — \(o.summary)" + (o.cost.map { " (about \($0.seconds) s and \($0.tokens) tokens)" } ?? "")
             }.joined(separator: "\n")
-        return RoundVisuals(entries: entries, made: made,
-                            integrate: RoundPrompts.integrateVisuals(kinds: catalogue, visuals: entries))
+        return RoundVisuals(entries: entries, made: made, requested: requested,
+                            maker: usable.isEmpty ? nil : integrator,
+                            integrate: RoundPrompts.integrateVisuals(kinds: catalogue, visuals: entries,
+                                                                     requested: requested.sorted()))
     }
 
-    /// The visuals catalogue (spec §12) for the plan at `plan`, as the head plan checkpoint
-    /// recorded its block states: the same rule as `knownVisuals` and release.
+    /// The visuals catalogue (spec §12) for the plan at `plan`, as `block.json` has each visual
+    /// now (A2-2): the same rule as `knownVisuals` and release.
     private func visualCatalogue(_ inputs: RoundInputs, plan: URL) -> [VisualCatalogueEntry] {
         let text = (try? Data(contentsOf: plan)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        return VisualCatalogue.entries(plan: text, store: DiskVisualStore(tape: inputs.store), tape: inputs.store,
-                                       checkpoint: inputs.store.headPlanCheckpoint(in: inputs.tape))
+        return VisualCatalogue.entries(plan: text, store: DiskVisualStore(tape: inputs.store), tape: inputs.store)
     }
 
     private func currentPlan(_ inputs: RoundInputs) throws -> URL {
@@ -1161,10 +1179,15 @@ struct RoundVisuals: Sendable {
     let entries: [VisualCatalogueEntry]
     /// The visuals with a block state: a round's request for one of these is refused (D16).
     let made: Set<String>
+    /// Placeholders a job is already making or offering: refused as a second request (A2-5).
+    let requested: Set<String>
+    /// The agent that makes this round's requests; nil when no kind is offered.
+    let maker: ModelChoice?
     /// The integrator's instructions (`RoundPrompts.integrateVisuals`).
     let integrate: String
 
-    var reviewSchema: String { RoundSchemas.reviewVisual }
+    /// The visual schema only when the plan has a visual to aim an issue at (A2-7).
+    var reviewSchema: String { entries.isEmpty ? RoundSchemas.review : RoundSchemas.reviewVisual }
 
     /// What a reviewing seat on `agent` reads: sources, and snapshots only when it can open images.
     func review(_ agent: AgentID) -> String {

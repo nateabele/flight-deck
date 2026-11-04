@@ -47,7 +47,8 @@
     "codex.thread.turn": "ok",
     "codex.timelineItems": "ok",
     "codex.titleFromTranscript": "ok",
-    "codex.write.scoped": "by-design"
+    "codex.write.scoped": "by-design",
+    "grok.write.scoped": "by-design"
   },
   "details": {
     "claude.homeMarkerFile": ".claude.json",
@@ -112,7 +113,8 @@
     "codex.thread.turn": "cheap",
     "codex.timelineItems": "cheap",
     "codex.titleFromTranscript": "cheap",
-    "codex.write.scoped": "cheap"
+    "codex.write.scoped": "cheap",
+    "grok.write.scoped": "cheap"
   },
   "versions": {
     "claude": "2.1.259 (Claude Code)",
