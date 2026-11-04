@@ -67,12 +67,15 @@ final class CompExportViewerTests: XCTestCase {
         XCTAssertFalse(model.isComp, "without the comps flag a comp is any other visual")
         model.comps = true
         XCTAssertTrue(model.isComp)
-        XCTAssertEqual(model.entryPath, "export/settings@phone.html")
+        XCTAssertEqual(model.entryURL?.path, "/r1/export/settings@phone.html")
         XCTAssertEqual(model.entryURL?.absoluteString, "fdvisual://comp/r1/export/settings@phone.html")
         model.size = "desktop"
-        XCTAssertEqual(model.entryPath, "export/settings@desktop.html")
+        XCTAssertEqual(model.entryURL?.path, "/r1/export/settings@desktop.html")
         model.state = "nope"
-        XCTAssertEqual(model.entryPath, "export/home@desktop.html", "an unknown state falls back to the default screen at the chosen size")
+        XCTAssertEqual(model.entryURL?.path, "/r1/export/home@desktop.html", "an unknown state falls back to the default screen at the chosen size")
+        // The inline card goes live through the same entry, the state's own page, never a snapshot file.
+        XCTAssertEqual(VisualLiveEntry.url(for: ref, state: "settings", size: "phone", comps: true)?.absoluteString, "fdvisual://comp/r1/export/settings@phone.html")
+        XCTAssertFalse(VisualLoader.liveFiles(ref)?.contains { $0.path.hasPrefix("snapshot") } ?? true, "the card fetches no picture")
         XCTAssertTrue(CompExportPage.allowed(detail: WireIntakeDetail(etag: "", project: UUID(), summary: .init(id: UUID(), title: "", state: "", needsAttention: false, createdAt: Date()),
                                                                       intent: "", servedAt: Date(), comps: true)))
         XCTAssertFalse(CompExportPage.allowed(detail: nil))

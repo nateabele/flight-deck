@@ -1,3 +1,4 @@
+import FleetKit
 import IntakeKit
 import WebKit
 import XCTest

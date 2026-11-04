@@ -81,7 +81,10 @@ alternate files) are merged and listed below with the rest.
 
 ### Phone
 
-- [ ] Unverified. A plan's visual block is a card the right shape before its picture arrives, then shows the snapshot with a filmstrip of states.
+- [ ] Unverified. A plan's visual block is a card the right shape before anything arrives, shows a placeholder with its title and a spinner, then runs live: a diagram drawn by Mermaid, a comp's page. No card ever shows a still picture.
+- [ ] Unverified. The card's state and size chips change the live card; picking an alternate in the filmstrip runs it in the card.
+- [ ] Unverified. In the full-screen viewer a diagram pinches up to 8× and pans.
+- [ ] Unverified. Scrolling a plan with eight visuals is smooth on a real phone, and a card that comes back on screen goes live again.
 - [ ] Unverified. Tapping the card opens the full-screen viewer; switching state and size works with the phone offline from the internet.
 - [ ] Unverified. A comp whose export has JavaScript (buttons, tabs, a clickable flow) responds to taps in the phone viewer, and a comp that tries to load anything from the internet shows without it.
 - [ ] Unverified. A second open of the same visual draws from the cache at once.

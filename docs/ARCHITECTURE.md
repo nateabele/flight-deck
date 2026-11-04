@@ -3227,7 +3227,15 @@ are (V-R1), with Mermaid 12.2.0 vendored and hash-checked (V-R5) in a web view t
 but `fdvisual://` (V-R2). On the phone the plan projection lists each block's primary, kinds,
 alternates, states, sizes, aspect and files (`IntakeVisualProjection`), and the card fetches and
 hash-checks them into a cache keyed by `(visual, revision, path)`, which never needs to expire
-because a revision never changes.
+because a revision never changes. **The phone never shows a snapshot** (wave 2): a card runs the
+revision live in a locked-down web view (`VisualWebConfig`: non-persistent store, the content rule
+list, the CSP, `lockdownScript`) from a pool of four (`VisualLivePool`; off-screen cards give their
+view back), and is a placeholder with its title and a spinner until then. A comp runs its exported
+page; a diagram runs the Mac's own Mermaid page (`MermaidPageShell` and `MermaidLibrary`, in
+FleetKit so both apps share them), which the phone's `VisualSchemeHandler` builds at
+`fdvisual://<id>/r<n>/` from the cached `diagram.mmd`, with `mermaid.min.js` served at
+`fdvisual://<id>/lib/` from the app bundle and hash-checked against its manifest on load. The
+loader fetches only the files a page runs from (`VisualLoader.liveFiles`), never `snapshot@…png`.
 
 **Rounds and release.** Encode reads a visuals catalogue and may cite visuals on new tasks
 (`NewBead.visualRefs`); every change-set check refuses an id the plan does not have
