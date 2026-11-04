@@ -1240,11 +1240,12 @@ Each item was reproduced RED with decoys against the shipped image first
 - **F-R16, the proxy passes inference paths only (NEW-2).** Each CLI has an allow-list measured
   from a real turn. Everything else, including codex's `wham/*` (cloud tasks, remote control,
   credits) and claude's `/v1/code/*`, gets a 403 at the proxy and is logged by path.
-- **F-R18, codex is refused in containers.** Measured on codex 0.166.0: a turn answers only once
-  `GET /backend-api/wham/accounts/check` ("workspace routing discovery") goes through. `wham/*`
-  stays refused, so codex can't be a planning agent on a Mac with a container runtime, the same
-  as agy. Letting that one read-only path through would bring codex back, and that is the maintainer's
-  call.
+- **F-R18, codex's routing check, by the maintainer's ruling.** Measured on codex 0.166.0: a turn answers
+  only once `GET /backend-api/wham/accounts/check` ("workspace routing discovery") goes through.
+  codex's proxy passes exactly that: GET only, the exact path, no query string, the response
+  unchanged. Every other `wham` path, and POST, HEAD, a query or a suffix on that one, gets a 403
+  at the proxy. Cost if wrong: an agent can read the user's ChatGPT workspace routing information
+  through that GET.
 - **F-R17, the watchdog can't be starved (F-5).** Its loop forks nothing and fails closed. The
   heartbeat is a counter, so the Mac's and the VM's clocks need not agree. Flight Deck also reaps
   orphans when it starts.
