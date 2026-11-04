@@ -186,7 +186,10 @@ final class CanvasCompSpikeTests: XCTestCase {
         let cliPath = Self.repo.appendingPathComponent("DerivedData/Build/Products/Debug/Flight Deck.app/Contents/MacOS/flightdeck")
         try XCTSkipUnless(FileManager.default.fileExists(atPath: cliPath.path), "no built flightdeck")
         var env = ProcessInfo.processInfo.environment
-        env["FLIGHT_DECK_CONTROL_SOCKET"] = root.appendingPathComponent("nobody.sock").path
+        // Short on purpose: a unix socket path over 103 bytes is refused before it ever tests "nobody listens".
+        let nobody = "/tmp/fd-\(UUID().uuidString.prefix(8)).sock"
+        defer { try? FileManager.default.removeItem(atPath: nobody) }
+        env["FLIGHT_DECK_CONTROL_SOCKET"] = nobody
         do { _ = try await CanvasCompMaker(cli: FlightdeckCanvasCLI(executable: cliPath, environment: env)).makeComp(intake: intake, visualID: "x", revision: 1, draft: draft); XCTFail() }
         catch { XCTAssertEqual(error as? CanvasCompError, .appNotRunning) }
     }
