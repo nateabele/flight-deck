@@ -29,7 +29,8 @@ Found during the P3-core build (2026-11-01). Nothing here blocks the core.
 
 - **A failed comp edit is not shown on the block.** ThreadRunner records why in `threads/comp-edits/<visual>-r<n>.failed`; the block keeps the old revision and says nothing.
 - **Pins are mirrored only when the Mac asks** (a comment added in Comment mode, or entering it). A comment made in the canvas window itself reaches `pins.json` the next time the block enters Comment mode.
-- **No player script on the phone yet.** Comp pages are static until the canvas session adds a read-only player to `export-checkpoint` (spec, "Errata: wave 2 comps", lists what it must satisfy).
+- **A player export near its 64-file cap would not open on the phone.** The phone refuses a revision of more than 64 files (`VisualLoader.maxFiles`), and a comp revision adds its snapshots and `canvas.ref.json` to the export. Raise the phone's cap for comp revisions, or have the export count them (spec, "Errata: wave 2 player").
+- **Closed declarative shadow roots are not watched** by the viewer's frame refusal. A frame in one still cannot load a URL or reach the network, but `sandbox="allow-scripts" srcdoc` there would run its script (spec, "Errata: wave 2 player", Residual).
 - **Re-rendering an old checkpoint** after the kit moves on (`version_missing`) stays a follow-up (§18).
 
 ## Resolved (kept for the reasoning trail)

@@ -703,10 +703,9 @@ during the build.
   workers, camera, microphone and location, and an iframe hands out no window. Camera and
   microphone requests are denied without a prompt. Tests prove each route against a loopback
   server, with a control that reaches it. The comp's page still cannot reach the app. The phone
-  shows no snapshot (Errata: wave 2 phone). A canvas comp runs live once its revision lists its
-  exported page (stream D lands that), and until then the phone says it opens on the Mac; the
-  canvas session is adding an interactive player. A comp from any provider that exports HTML with
-  script runs.
+  shows no snapshot (Errata: wave 2 phone). A canvas comp runs live from its exported page (stream
+  D), and interactive through the canvas player when its revision carries it (Errata: wave 2
+  player). A comp from any provider that exports HTML with script runs.
 
 ## Errata: P3 core (2026-11-01)
 
@@ -794,7 +793,7 @@ What was built differs from §7–§8, §10 and §12 in these ways. These bind o
   discarded) refuses.
 - **Bounds.** Each `flightdeck canvas` run has a deadline (180 s; the run is cancelled, which ends the process); pins are
   appended only when the list changed.
-- **The phone and a future player script.** The export pages carry no script today. For a read-only player in `export-checkpoint`
+- **The phone and a future player script.** Superseded by "Errata: wave 2 player", which records how the player landed. As written for D: the export pages carry no script today. For a read-only player in `export-checkpoint`
   to run on the phone it must: be a file of the export (served by `fdvisual:`, so `script-src fdvisual:` allows it) or inline; use no
   `eval`; not need `frame-src` (the viewer's CSP is `frame-src 'none'` and `lockdownScript` removes `contentWindow`/`contentDocument`
   from frames, so ManagedHTML's sandboxed `srcdoc` previews are expected to be blocked there; not measured); fetch only revision files; and ship its
@@ -810,3 +809,38 @@ The maintainer: "I DO NOT WANT SNAPSHOTS ON THE PHONE, I WANT INTERACTIVE COMPS.
 - **Live cards and the pool.** `VisualBlockCard` runs the revision in a web view built from the same `VisualWebConfig` as the viewer, without touches of its own (a tap opens the viewer). `VisualLivePool` keeps at most four mounted, app-wide; a card asks on appear and gives the slot back on disappear, and the longest waiter gets it. A comp's page is laid out at its size's width and scaled to the card; a diagram is laid out at the card's width, because its page fits the drawing itself. Measured on the iPhone simulator: a diagram view mounts in 0.4–0.6 s (1.0 s for the first, cold) and costs 43–54 MB of web content footprint; a comp view 0.26–0.37 s and about 14 MB; the app's own footprint does not grow. Scrolling an 8-visual plan kept 4 live at most and laid out each 40 pt step in under 5 ms.
 - **State, size and filmstrip on the card.** The state is the page's fragment, the size its query (and a diagram's drawing width), as in the viewer. The filmstrip is a row of chips, ★ on the primary and amber on an alternate, and picking one runs it in the card. An alternate with no files listed is a dimmed chip.
 - **No new capability flag.** Nothing new is asked of the Mac: the same `intake.visualFetch`, fewer parts. The `visuals` flag still gates every visual.
+
+## Errata: wave 2 player (stream E, 2026-11-03)
+
+The maintainer: "I DO NOT WANT SNAPSHOTS ON THE PHONE, I WANT INTERACTIVE COMPS." A canvas comp on the phone is now the canvas player,
+not a static page, whenever its revision carries the player. These bind over §8, §10, §18 and the wave 2 comps errata.
+
+- **Export.** `CanvasCompMaker` passes `export-checkpoint … --player` when `flightdeck canvas --help` lists the flag, so a build
+  without the canvas player still makes static comps. `canvas.ref.json` gains an optional `player` (`export/player.html`),
+  written only when the export's `checkpoint.json` declares `player:{entry,script,document,format}` and the entry and script are
+  files of the export. The manifest's `entry` stays the static `export/<screen>@<viewport>.html` that release and the Mac read.
+- **Phone entry.** With the `comps` flag, a comp revision whose files list `export/player.html` and `export/player.js` opens
+  `export/player.html?size=<size>#<state>` in the card and the viewer (the defaults when unset). The state and size switches change
+  the hash and query; a state switch is a hash change in the running page, not a reload. A revision without the player opens its
+  static page per state and size, still live. No new capability flag: the player is files of the revision the Mac already serves,
+  and an older Mac never lists them.
+- **Frames.** The navigation rule now looks at the frame. The top frame may load `fdvisual:` or `about:blank`; a subframe may load
+  only `about:srcdoc` (the player's ManagedHTML frame) or `about:blank`; a navigation with no target frame (a new window) is
+  refused. A frame with `src` never loads, even on `fdvisual:`. `lockdownScript` also removes, as it is added or changed (`src`,
+  `sandbox`, `srcdoc`, `data`), every `iframe` but `<iframe sandbox="" srcdoc>` (no `src`, an empty token list) and every
+  `frame`, `object` and `embed`, in the document and in each shadow root the page attaches.
+- **CSP.** `frame-src` stays `'none'`. Measured on the iOS simulator: WebKit draws an `<iframe sandbox="" srcdoc>` under a
+  response policy of `frame-src 'none'` (srcdoc is not a fetch), so no wider source is needed. `script-src fdvisual:` (response
+  header) and the player page's own `script-src 'self'` both admit `player.js` from the revision; the page fetches nothing (its
+  document is inline).
+- **The lockdown and the srcdoc frame.** The lockdown is still installed for every frame (`forMainFrameOnly: false`), but WebKit
+  runs no page-world script in a `sandbox=""` frame, the lockdown included ("Cannot execute JavaScript in this document"). Nothing
+  else runs there either, so there is nothing for it to lock down; the frame's loads are stopped by the rule list, the inherited
+  CSP and the navigation rule. Every frame shape that could run script is removed by the lockdown in the parent.
+- **Size.** `player.js` is about 500 KB; `VisualLoader` fetches it in two `FileLimits.textChunk` chunks, hash-checks it whole and
+  the cache keeps it under the 128 MB budget. A player export can hold up to 64 files, and the phone refuses a revision of more
+  than 64 (`VisualLoader.maxFiles`); a revision adds its snapshots and `canvas.ref.json` to the export, so an export near the
+  player's cap would not open on the phone (follow-up).
+- **Residual.** A closed declarative shadow root written in the page's own HTML is not observed. A frame in it still cannot load
+  a URL (navigation rule) or reach the network (rule list, CSP), but one with `sandbox="allow-scripts" srcdoc` would run its script
+  there, under the same lockdown script and policy as the page.

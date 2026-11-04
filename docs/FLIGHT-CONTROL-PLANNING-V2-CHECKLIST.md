@@ -111,6 +111,18 @@ Needs a real Mac with Canvas on (Settings → Devices), an intake with a comp ma
 
 - [ ] Unverified. Tapping a comp opens its page live (not a picture); switching state and size opens that screen at that size, offline from the internet.
 
+### Phone: interactive comps (wave 2 player)
+
+Needs a build that has the canvas player (`flightdeck canvas --help` lists `--player`) and a comp made after it, with at least two screens joined by a `navigate` control.
+
+- [ ] Unverified. The comp's card shows the comp at its first screen, live, and a tap on the card opens the viewer (the card's own controls do not respond).
+- [ ] Unverified. In the viewer, tapping a button, list row or segment that names another screen switches to that screen at once, with no reload flash.
+- [ ] Unverified. A text field in the viewer takes typing from the phone's keyboard, and a toggle flips; reopening the comp resets them.
+- [ ] Unverified. The View menu's state switch moves the running comp to that screen; the size switch redraws it at that size (desktop is the full width).
+- [ ] Unverified. A comp with an HTML block (ManagedHTML) shows that block's content in the viewer.
+- [ ] Unverified. A comp made before the player still opens its static page live, and its state and size switches still work.
+- [ ] Unverified. All of the above work with the phone offline from the internet, after the comp has opened once.
+
 ## P3 core: visual providers
 
 Needs a real Mac. Settings → Flight Control → Providers, a repo with `.flightdeck/visual-providers/`, a terminal and Codex.
