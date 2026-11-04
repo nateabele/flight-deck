@@ -800,3 +800,31 @@ Stream C: planning agents' reads are confined to the repo and the workspace. The
   `BEADS_DIR`/`BEADS_DB` to it. `br` read verbs work; FD stays the only writer of the real one.
 - **C-R12, the sign-in check is confined too (review C-5).** A gemini seat's `agy models` preflight
   runs inside the sandbox, with nothing writable.
+
+### Fix round 2 (security re-review C, 2026-11-04)
+
+- **C-R13, the task copy follows no link (N-1).** `copyTaskDatabase` opens the readable folder
+  component by component with `O_NOFOLLOW`; `.beads` must be a real folder of regular files
+  (64 MB at most), each opened `O_NOFOLLOW` and checked to be the inode it was listed as;
+  `beads.db` is opened with `SQLITE_OPEN_NOFOLLOW`, its and `.beads`' device and inode checked
+  before and after `VACUUM INTO`. A link, a folder (except `br`'s own `.br_history/`, left
+  behind) or too much data gives the agent no copy, and the reason is logged.
+- **C-R14, no loopback (N-2).** `(deny network-outbound (remote ip "localhost:*"))` covers
+  127.0.0.1, ::1 and `localhost` (measured). SBPL names no other host, so the Mac's own LAN
+  address is left to its firewall (measured unreachable here even from outside). No CLI needed
+  a loopback port (a real turn on all five, measured).
+- **C-R15, no bare repository (C-1).** `safe.bareRepository=explicit` joins the git overrides.
+- **C-R16, no CLI's own file tool reads its login (C-2, open item 2).** Measured with a decoy in
+  each CLI's login folder: agy and grok read it; claude (`--restricted`), opencode
+  (`external_directory`) and codex (no in-process read tool) did not. grok now denies its file
+  tools its home (`Read(<grok home>/**)`, `Read(**/.grok/**)`; `Read(~/**)` does not work).
+  agy has no setting that confines its file tools, so it is refused as a planning agent
+  (`AgentSandboxError.toolsReachLogin`, "Pick another agent for this slot.") until it has one.
+- **C-R17, the CLI's writable home is an allow-list (N-4),** measured per CLI by replaying a
+  real turn with home writes refused until it answered and ran its shell. See
+  ARCHITECTURE.md, "Agent confinement", for the lists.
+- **C-R18, a withheld login is named (N-5).** An `authExpired` pause on a round seat or thread
+  turn names the API key, Bedrock or Vertex variables the allow-list withheld (names only) and
+  says to use the CLI's own login.
+- **N-3 (other processes' environments readable through `KERN_PROCARGS2`)** is waiting on
+  The maintainer's decision; seatbelt cannot close it (the re-review measured every rule).

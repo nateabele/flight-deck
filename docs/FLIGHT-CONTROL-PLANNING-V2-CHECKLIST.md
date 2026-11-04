@@ -135,4 +135,5 @@ Needs a real Mac. Settings → Flight Control → Providers, a repo with `.fligh
 - [ ] Unverified. `git init` inside the installed folder freezes it.
 - [ ] Unverified. `delegate` and `peer-messaging` still install and work as before.
 - [ ] Unverified. A Claude session loads `visual-provider` from the bundled plugin.
-
+- [ ] Unverified. A gemini round seat or thread turn shows "can't be a planning agent yet" with "Pick another agent for this slot.", and a gemini triage agent shows the same reason.
+- [ ] Unverified. A seat whose account signs in only with an API key pauses naming the key (never its value) and the CLI's own login.

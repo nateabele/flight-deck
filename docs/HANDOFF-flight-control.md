@@ -356,6 +356,10 @@ Spec §5, §6, §10, §11, with the plan's rulings R1–R9 and the ledger's ruli
   (no agent sockets or tokens), git that reads no user or system config, a CLI binary only the
   launch may start (so no child reaches its login), and a throwaway copy of `.beads` per launch
   so `br` read verbs work. The `agy models` sign-in check is confined too.
+  Round 2: the task copy follows no link, loopback is denied, git refuses bare repositories,
+  no CLI's own file tool reads its login (grok denies its home; agy is refused as a planning
+  agent until it can be confined), each CLI writes only a measured allow-list of its home, and
+  a sign-in that failed for a withheld key says so.
   Grok (`run_terminal_cmd`) and OpenCode (`bash`) threads have a shell under it;
   `threadReadsFilesOnly` is false for all. See ARCHITECTURE.md, "Agent confinement".
   At most 2 turns run at once per intake (R3). Actions are validated (R6) and retried twice.

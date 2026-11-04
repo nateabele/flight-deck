@@ -2540,11 +2540,23 @@ flagged as most likely to differ from the tests. The maintainer's to run.
   Still open beside it: the rule compiler and the capability-index refresh spawn agents
   unwrapped (not planning agents). Grok's integrator-shaped write turn writes nothing, with or
   without the sandbox (measured 2026-11-04: it ends "cancelled"), so it predates the sandbox.
-  A CLI that reads its credentials in-process can still show them to its own model through an
-  in-process read tool, if it has one that reaches its own folder; the sandbox cannot tell the
-  CLI's tools from the CLI. claude's file tools are confined by `--restricted` and opencode's by
-  its `external_directory` rule (measured: it refused a file outside the repo); codex, agy and
-  grok were not probed for this, since doing so puts a real login in a model transcript.
+  The re-review's round 2 (2026-11-04) closed the task copy's link following, loopback, bare
+  repositories, in-process login reads and the CLIs' writable homes (spec C-R13 to C-R18).
+  Still open:
+  - **agy is refused as a planning agent** until its file tools can be kept out of `~/.gemini`
+    (measured: they read a decoy there; it has no flag or per-run policy that confines them).
+  - **N-3: any process reads other same-uid processes' environments** (`KERN_PROCARGS2`);
+    seatbelt cannot close it. Waiting on the maintainer: a separate macOS user, or accepted and documented.
+  - **codex's `auth.json` is not writable inside the sandbox,** so a token refresh during a
+    confined turn cannot be saved; if codex rotates its refresh token there, the user's next
+    codex session may have to log in again. Not measured (no token was near expiry).
+  - **codex's `shell_snapshots/` is writable** (it runs no shell without it); a snapshot is sourced
+    only by its own session, so the risk is a person resuming a planning session's codex thread
+    by hand, outside the sandbox. LOW.
+  - **The Mac's own LAN address** is not covered by the loopback deny (SBPL names no other
+    host); a service bound on all interfaces is left to the firewall.
+  - **Triage's failure message** does not yet name a withheld login (round seats and thread
+    turns do).
 - **`.invalid` callers pass every command at the `.full` scope level**, as a tab does. Accepted:
   `.full` is the user's explicit grant to all callers. A thread agent and a round seat carry
   `thread-agent:none` (`.invalid`), so under `.full` they reach what any tab reaches.

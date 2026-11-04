@@ -3237,6 +3237,27 @@ The project's `.beads` is copied into the scratch (database by `VACUUM INTO` fro
 open) with `BEADS_DIR`/`BEADS_DB` naming the copy, so `br` read verbs work and FD stays the only
 writer of the real one. A gemini seat's `agy models` sign-in check runs inside the sandbox too.
 
+*Round 2 (security re-review, 2026-11-04).* The task copy follows no link: the folder is opened
+component by component with `O_NOFOLLOW`, `.beads` must hold only regular files (64 MB at most;
+`br`'s `.br_history/` is left behind), and `beads.db` is opened `SQLITE_OPEN_NOFOLLOW` with its
+inode checked before and after the snapshot; anything else gives no copy, logged. Loopback is
+denied (`localhost:*`: 127.0.0.1, ::1). git refuses bare repositories by discovery
+(`safe.bareRepository=explicit`). No CLI's own file tool reads its login: grok denies its file
+tools its home by absolute path, claude (`--restricted`), opencode (`external_directory`) and
+codex (no in-process read tool) were measured refusing a decoy, and agy, whose tools have no
+confining setting, is refused as a planning agent (`AgentSandbox.refusedAgents`,
+`toolsReachLogin`) until it has one. Each CLI writes only a measured allow-list of its home:
+
+| Agent | Writable (the CLI process only) |
+|---|---|
+| claude | `projects/<this repo>` (made before launch), never its `memory/` |
+| codex | `tmp/`, `sessions/`, `thread-writer-locks/`, `shell_snapshots/` (no shell command runs without it), `installation_id`, `session_index.jsonl(.lock)`, `history.jsonl`, each existing `*.sqlite` and its sidecars |
+| grok | `logs/`, `sessions/`, `active_sessions.lock`, `agent_id`, `managed_config.lock`, each existing `*.db`/`*.sqlite` and its sidecars |
+| opencode | data `log/`, `snapshot/`, `tool-output/`, `opencode.db` and sidecars; state `locks/`; its cache, never `cache/bin` |
+
+A failed sign-in whose login the environment allow-list withheld (an API key, Bedrock or Vertex)
+says so by name (`AgentLaunch.withheldLogins`, `FailureDiagnosis.explainingWithheldLogins`).
+
 *Per adapter* (`AgentRuntime.paths`; measured 2026-11-03 with `sandbox-exec` probes and the
 kernel's sandbox log on claude 2.1.318, codex-cli 0.166.0, agy, grok 1.0.30, opencode 1.18.34):
 
@@ -3256,7 +3277,9 @@ is refused a sentinel, `~/.ssh/config` and a write outside, writes its writable 
 reaches the API host, and `br list` reads the throwaway task database). The `escape.git`,
 `escape.sockets`, `escape.credentials` and `escape.codexPatch` rows try the security review's
 escapes from a shell in the same profile (`probe escape <agent>`). Cost: 11–18 ms per launch,
-plus up to 0.8 s for a turn's first cold `git`.
+plus up to 0.8 s for a turn's first cold `git`. `escape.taskCopy`, `escape.loopback` and the full-tier
+`escape.ownTool` (a decoy in the CLI's login folder, asked for through its own file tool) cover
+round 2.
 
 ### Visual blocks (planning v2 P2a, `Sources/IntakeKit/Visuals/`, `Intake/Planning/Visuals/`)
 
