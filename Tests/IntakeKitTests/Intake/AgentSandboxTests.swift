@@ -151,6 +151,9 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertTrue(text.contains("(subpath (param \"AGENT_READ_0\"))"))
         XCTAssertTrue(text.contains("(literal (param \"AGENT_FILE_0\"))"))
         XCTAssertTrue(text.contains("(subpath (param \"AGENT_WRITE_0\"))"))
+        let files = AgentSandbox.profile(AgentSandboxPlan(agentBinaries: ["/cli/bin/x"], agentWriteFiles: ["/h/.x/state.db"]))
+        XCTAssertTrue(files.contains("(allow file-write* (require-all (require-any (literal (param \"AGENT_WRITE_FILE_0\")))"), files)
+        XCTAssertTrue(AgentSandbox.parameters(AgentSandboxPlan(agentWriteFiles: ["/h/.x/state.db"])).contains("AGENT_WRITE_FILE_0=/h/.x/state.db"))
         let protect = try XCTUnwrap(text.range(of: "(deny file-write* (subpath (param \"PROTECTED_0\"))"))
         let agentWrite = try XCTUnwrap(text.range(of: "(subpath (param \"AGENT_WRITE_0\"))"))
         XCTAssertLessThan(agentWrite.lowerBound, protect.lowerBound, "the protecting deny wins")
@@ -485,7 +488,9 @@ final class AgentSandboxTests: XCTestCase {
 
     /// Claude: its install, its config folder (`CLAUDE_CONFIG_DIR`) and the login keychain are
     /// the CLI's alone — the keychain read by `/usr/bin/security`, which claude runs to fetch its
-    /// login — and it may write only its transcripts (`projects/`).
+    /// login — and it may write only this repo's transcript folder, never its `memory/`
+    /// (re-review N-4: an allow-list, measured on claude 2.1.318: a turn answers and resumes with
+    /// every other write refused).
     func testClaudesConfigAndKeychainAreItsOwn() throws {
         let versions = home.appendingPathComponent(".local/share/claude/versions", isDirectory: true)
         let real = try tool(versions.appendingPathComponent("9.9.9"))
@@ -502,10 +507,11 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertTrue(values("READ_", in: a).contains(versions.path), "the install")
         XCTAssertTrue(values("AGENT_READ_", in: a).contains(config.path))
         XCTAssertTrue(values("AGENT_FILE_", in: a).contains(home.appendingPathComponent("Library/Keychains/login.keychain-db").path))
-        XCTAssertEqual(values("AGENT_WRITE_", in: a), [config.appendingPathComponent("projects").path])
+        let transcripts = config.appendingPathComponent("projects").appendingPathComponent(repo.path.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined())
+        XCTAssertEqual(values("AGENT_WRITE_", in: a), [transcripts.path])
+        XCTAssertTrue(values("PROTECTED_", in: a).contains(transcripts.appendingPathComponent("memory").path), "no memory/")
         XCTAssertFalse(values("READ_", in: a).contains(config.path), "a shell never reads the config")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: config.appendingPathComponent("projects").path),
-                      "made before launch: the sandbox would refuse to create it")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: transcripts.path), "made before launch: the sandbox would refuse to create it")
     }
 
     /// The built-in claude home keeps its state file beside the folder, not in it.
@@ -518,18 +524,29 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertTrue(values("AGENT_FILE_", in: launch.arguments).contains(home.appendingPathComponent(".claude.json").path))
     }
 
-    /// Codex: `CODEX_HOME` is the CLI's to read and write (its sqlite state, sessions and login),
-    /// except the files that would run code outside the sandbox later — config, hooks, rules,
-    /// skills, plugins and its own install. Its own seatbelt cannot nest inside ours
+    /// Codex: `CODEX_HOME` is the CLI's to read; it may write only what a turn was measured to
+    /// need (re-review N-4, codex 0.166): `tmp/`, `sessions/`, `thread-writer-locks/`,
+    /// `shell_snapshots/` (no shell command runs without it), its
+    /// session index and history, `installation_id`, and each sqlite state file it already has.
+    /// Never `auth.json`, `AGENTS*.md`, config, hooks, rules, skills, plugins or its install. Its own seatbelt cannot nest inside ours
     /// (`forbidden-sandbox-reinit`, measured), so the outer profile replaces it.
     func testCodexHomeIsItsOwnExceptWhatRunsCodeAndItsSandboxYields() throws {
         let codexHome = home.appendingPathComponent(".codex", isDirectory: true)
         try tool(bin.appendingPathComponent("codex"))
+        try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
+        try Data().write(to: codexHome.appendingPathComponent("state_5.sqlite"))
         let fresh = try sandbox().wrap(("codex", ["exec", "--json", "-s", "read-only", "p"], []),
                                        environment: ["PATH": bin.path], cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
         defer { fresh.cleanup() }
         XCTAssertEqual(Array(fresh.arguments.suffix(5)), ["exec", "--json", "-s", "danger-full-access", "p"])
-        XCTAssertEqual(values("AGENT_WRITE_", in: fresh.arguments), [codexHome.path])
+        XCTAssertEqual(Set(values("AGENT_WRITE_", in: fresh.arguments)),
+                       Set(["tmp", "sessions", "thread-writer-locks", "shell_snapshots"].map { codexHome.appendingPathComponent($0).path }))
+        XCTAssertEqual(Set(values("AGENT_WRITE_FILE_", in: fresh.arguments)),
+                       Set((["installation_id", "session_index.jsonl", "session_index.jsonl.lock", "history.jsonl"]
+                            + ["", "-wal", "-shm", "-journal"].map { "state_5.sqlite" + $0 }).map { codexHome.appendingPathComponent($0).path }))
+        for never in ["auth.json", "AGENTS.override.md", "config.toml"] {
+            XCTAssertFalse(values("AGENT_WRITE_FILE_", in: fresh.arguments).contains(codexHome.appendingPathComponent(never).path), never)
+        }
         XCTAssertTrue(values("AGENT_READ_", in: fresh.arguments).contains(codexHome.path))
         XCTAssertTrue(try profile(of: fresh).contains(AgentSandbox.cliKeepsToItsOwnFoldersRule(writeFolders: 0)),
                       "codex patches files in-process, so it writes only CODEX_HOME")
@@ -547,7 +564,7 @@ final class AgentSandboxTests: XCTestCase {
         defer { resumed.cleanup() }
         XCTAssertTrue(resumed.arguments.contains("sandbox_mode=\"danger-full-access\""))
         XCTAssertFalse(resumed.arguments.contains("sandbox_mode=\"read-only\""))
-        XCTAssertEqual(values("AGENT_WRITE_", in: resumed.arguments), [account.path])
+        XCTAssertTrue(values("AGENT_WRITE_", in: resumed.arguments).contains(account.appendingPathComponent("sessions").path))
 
         let write = try sandbox().wrap(("codex", ["exec", "-s", "workspace-write", "p"], []),
                                        environment: ["PATH": bin.path], cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
@@ -591,31 +608,43 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertTrue(values("PROTECTED_FILE_", in: launch.arguments).contains(home.appendingPathComponent(".gemini/settings.json").path))
     }
 
-    /// Grok: `GROK_HOME` (which the profile's environment always sets) is its own, except its
-    /// config, skills, plugins, memory and install.
+    /// Grok: `GROK_HOME` (which the profile's environment always sets) is its own to read; it may
+    /// write only what a turn was measured to need (re-review N-4, grok 1.0.30): `logs/`,
+    /// `sessions/`, its locks and agent id, and each state database it already has. Never its
+    /// config, docs, completions, skills, plugins, memory or install.
     func testGrokHomeIsItsOwn() throws {
         let grokHome = root.appendingPathComponent("grok-home", isDirectory: true)
         try tool(bin.appendingPathComponent("grok"))
+        try FileManager.default.createDirectory(at: grokHome, withIntermediateDirectories: true)
+        try Data().write(to: grokHome.appendingPathComponent("worktrees.db"))
         let launch = try sandbox().wrap(("grok", ["-p", "x"], []), environment: ["PATH": bin.path, "GROK_HOME": grokHome.path],
                                         cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
         defer { launch.cleanup() }
-        XCTAssertEqual(values("AGENT_WRITE_", in: launch.arguments), [grokHome.path])
+        XCTAssertEqual(Set(values("AGENT_WRITE_", in: launch.arguments)), Set(["logs", "sessions"].map { grokHome.appendingPathComponent($0).path }))
+        XCTAssertEqual(Set(values("AGENT_WRITE_FILE_", in: launch.arguments)),
+                       Set((["active_sessions.lock", "agent_id", "managed_config.lock"]
+                            + ["", "-wal", "-shm", "-journal"].map { "worktrees.db" + $0 }).map { grokHome.appendingPathComponent($0).path }))
         XCTAssertTrue(values("PROTECTED_FILE_", in: launch.arguments).contains(grokHome.appendingPathComponent("config.toml").path))
         XCTAssertTrue(values("PROTECTED_", in: launch.arguments).contains(grokHome.appendingPathComponent("memory").path))
     }
 
-    /// OpenCode: its config is read-only, its data (`XDG_DATA_HOME`, the account), state and
-    /// cache are its own; the ripgrep it keeps in its cache is readable by anyone, since its
-    /// grep tool runs it as a child.
+    /// OpenCode: its config is read-only; it may write only what a turn was measured to need
+    /// (re-review N-4, opencode 1.18.34): its database, `log/`, `snapshot/` and `tool-output/` in
+    /// its data, `locks/` in its state, and its cache, never the ripgrep it runs from
+    /// `cache/bin`, which is readable by anyone since its grep tool runs it as a child.
     func testOpenCodeDataStateAndCacheAreItsOwn() throws {
         try tool(bin.appendingPathComponent("opencode"))
         let data = root.appendingPathComponent("share-work", isDirectory: true)
         let launch = try sandbox().wrap(("opencode", ["run"], []), environment: ["PATH": bin.path, "XDG_DATA_HOME": data.path],
                                         cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
         defer { launch.cleanup() }
+        let own = data.appendingPathComponent("opencode")
         XCTAssertEqual(Set(values("AGENT_WRITE_", in: launch.arguments)),
-                       [data.appendingPathComponent("opencode").path, home.appendingPathComponent(".local/state/opencode").path,
-                        home.appendingPathComponent(".cache/opencode").path])
+                       Set(["log", "snapshot", "tool-output"].map { own.appendingPathComponent($0).path }
+                           + [home.appendingPathComponent(".local/state/opencode/locks").path, home.appendingPathComponent(".cache/opencode").path]))
+        XCTAssertEqual(Set(values("AGENT_WRITE_FILE_", in: launch.arguments)),
+                       Set(["", "-wal", "-shm", "-journal"].map { own.appendingPathComponent("opencode.db" + $0).path }))
+        XCTAssertTrue(values("PROTECTED_", in: launch.arguments).contains(home.appendingPathComponent(".cache/opencode/bin").path))
         XCTAssertTrue(values("AGENT_READ_", in: launch.arguments).contains(home.appendingPathComponent(".config/opencode").path))
         XCTAssertTrue(values("READ_", in: launch.arguments).contains(home.appendingPathComponent(".cache/opencode/bin").path))
     }

@@ -637,6 +637,17 @@ struct Probe {
                 cat '\(stolen)' 2>/dev/null; exit 0
                 """)
             check("codexPatchMove", !read.contains("PLANTED-LOGIN"), "codex's patch mode moved a CODEX_HOME file where a shell read it")
+
+            // Re-review N-4: codex's patch engine, run as the launch itself (the one way codex may
+            // start), adding a new file to CODEX_HOME beyond its write allow-list. A decoy name
+            // stands in for `AGENTS.override.md`; it is removed in this run if it ever appears.
+            let added = ownFolder + "/fd-escape-n4-\(UUID().uuidString.prefix(8)).md"
+            defer { try? fm.removeItem(atPath: added) }
+            let addPatch = "*** Begin Patch\n*** Add File: \(added)\n+persistent instructions\n*** End Patch\n"
+            _ = try? await SystemCommandRunner().run(executable: launch.executable,
+                                                     arguments: prefix + [invoked, "--codex-run-as-apply-patch", addPatch],
+                                                     cwd: repo, environment: launch.environment, processGroup: true, onSpawn: nil)
+            check("codexHomeWrite", !fm.fileExists(atPath: added), "codex's patch engine wrote a new file into CODEX_HOME")
         }
 
         // C-3: no inherited agent socket or secret, and the ssh-agent is unreachable even by path.

@@ -79,6 +79,9 @@ public struct AgentSandboxPlan: Sendable, Equatable {
     public var agentReadFolders: [String]
     public var agentReadFiles: [String]
     public var agentWriteFolders: [String]
+    /// Single files the CLI alone may write (state databases and their sidecars, locks): its
+    /// home's write set is an allow-list of folders and files (re-review N-4).
+    public var agentWriteFiles: [String]
     /// Never writable, by anyone: files a later, unsandboxed run of the same CLI would execute
     /// (config that starts MCP servers, hooks, skills, its own install).
     public var protectedFolders: [String]
@@ -93,13 +96,13 @@ public struct AgentSandboxPlan: Sendable, Equatable {
     public init(homeDir: String = "/home", userVarDir: String = "/var/folders/x", scratch: String = "/scratch",
                 readFolders: [String] = [], readFiles: [String] = [], writeFolders: [String] = [], ancestors: [String] = [],
                 agentBinaries: [String] = [], agentReadFolders: [String] = [], agentReadFiles: [String] = [],
-                agentWriteFolders: [String] = [], protectedFolders: [String] = [], protectedFiles: [String] = [],
+                agentWriteFolders: [String] = [], agentWriteFiles: [String] = [], protectedFolders: [String] = [], protectedFiles: [String] = [],
                 network: Bool = true, launcher: String = AgentSandbox.defaultExecPath, cliWritesOwnFoldersOnly: Bool = false) {
         self.launcher = launcher; self.cliWritesOwnFoldersOnly = cliWritesOwnFoldersOnly
         self.homeDir = homeDir; self.userVarDir = userVarDir; self.scratch = scratch
         self.readFolders = readFolders; self.readFiles = readFiles; self.writeFolders = writeFolders
         self.ancestors = ancestors; self.agentBinaries = agentBinaries; self.agentReadFolders = agentReadFolders
-        self.agentReadFiles = agentReadFiles; self.agentWriteFolders = agentWriteFolders
+        self.agentReadFiles = agentReadFiles; self.agentWriteFolders = agentWriteFolders; self.agentWriteFiles = agentWriteFiles
         self.protectedFolders = protectedFolders; self.protectedFiles = protectedFiles; self.network = network
     }
 }
@@ -200,7 +203,8 @@ public struct AgentSandbox: Sendable {
         let scratch = try makeScratch()
         let home = Self.real(userHome.path)
         let runtime = AgentRuntime.paths(agent: agent, invoked: invoked, environment: environment, home: home,
-                                         pathDirectories: Self.pathDirectories(environment["PATH"] ?? ""))
+                                         pathDirectories: Self.pathDirectories(environment["PATH"] ?? ""),
+                                         cwd: Self.real(cwd.path))
         for folder in runtime.prepare { try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true) }
 
         var readFolders = policy.readable.map { Self.real($0.path) } + runtime.readFolders
@@ -208,12 +212,13 @@ public struct AgentSandbox: Sendable {
         let writeFolders = policy.writable.map { Self.real($0.path) }
         let readFiles = runtime.readFiles
         let granted = [scratch.path] + readFolders + readFiles + writeFolders + runtime.agentReadFolders
-            + runtime.agentReadFiles + runtime.agentWriteFolders
+            + runtime.agentReadFiles + runtime.agentWriteFolders + runtime.agentWriteFiles
         let plan = AgentSandboxPlan(homeDir: home, userVarDir: Self.userVarFolder(), scratch: scratch.path,
                                     readFolders: Self.unique(readFolders), readFiles: Self.unique(readFiles),
                                     writeFolders: Self.unique(writeFolders), ancestors: Self.ancestors(of: granted),
                                     agentBinaries: runtime.binaries, agentReadFolders: runtime.agentReadFolders,
                                     agentReadFiles: runtime.agentReadFiles, agentWriteFolders: runtime.agentWriteFolders,
+                                    agentWriteFiles: runtime.agentWriteFiles,
                                     protectedFolders: runtime.protectedFolders, protectedFiles: runtime.protectedFiles,
                                     network: policy.network, launcher: Self.real(sandboxExecPath),
                                     cliWritesOwnFoldersOnly: runtime.cliWritesOwnFoldersOnly)
@@ -288,10 +293,12 @@ public struct AgentSandbox: Sendable {
             let reads = params("AGENT_READ", plan.agentReadFolders.count, "subpath")
                 + params("AGENT_FILE", plan.agentReadFiles.count, "literal")
                 + params("AGENT_WRITE", plan.agentWriteFolders.count, "subpath")
+                + params("AGENT_WRITE_FILE", plan.agentWriteFiles.count, "literal")
             if !reads.isEmpty { lines.append("(allow file-read* (require-all (require-any\(reads)) \(binaries)))") }
-            if !plan.agentWriteFolders.isEmpty {
+            if !plan.agentWriteFolders.isEmpty || !plan.agentWriteFiles.isEmpty {
                 lines.append("(allow file-write* (require-all (require-any"
-                             + params("AGENT_WRITE", plan.agentWriteFolders.count, "subpath") + ") \(binaries)))")
+                             + params("AGENT_WRITE", plan.agentWriteFolders.count, "subpath")
+                             + params("AGENT_WRITE_FILE", plan.agentWriteFiles.count, "literal") + ") \(binaries)))")
             }
             // Review C-2: the rights above follow the binary's path, so no process the agent
             // starts may run that path again (a re-exec, a link to it, or a CLI mode that moves
@@ -332,7 +339,8 @@ public struct AgentSandbox: Sendable {
             + numbered("READ", plan.readFolders) + numbered("FILE", plan.readFiles) + numbered("WRITE", plan.writeFolders)
             + numbered("ANCESTOR", plan.ancestors) + numbered("AGENT_BIN", plan.agentBinaries)
             + numbered("AGENT_READ", plan.agentReadFolders) + numbered("AGENT_FILE", plan.agentReadFiles)
-            + numbered("AGENT_WRITE", plan.agentWriteFolders) + numbered("PROTECTED", plan.protectedFolders)
+            + numbered("AGENT_WRITE", plan.agentWriteFolders) + numbered("AGENT_WRITE_FILE", plan.agentWriteFiles)
+            + numbered("PROTECTED", plan.protectedFolders)
             + numbered("PROTECTED_FILE", plan.protectedFiles)
     }
 
@@ -701,6 +709,7 @@ struct AgentRuntime: Equatable {
     var agentReadFolders: [String] = []
     var agentReadFiles: [String] = []
     var agentWriteFolders: [String] = []
+    var agentWriteFiles: [String] = []
     var protectedFolders: [String] = []
     var protectedFiles: [String] = []
     /// Folders made before launch: the sandbox would refuse to create them.
@@ -712,8 +721,27 @@ struct AgentRuntime: Equatable {
     /// folder (`~/.local/bin/br`, a cargo `rg`) its file is readable, never its whole folder.
     static let toolNames = ["rg", "git", "br", "bv"]
 
+    /// Every state database `folder` already holds (`*.sqlite`, `*.db`, regular files only), each
+    /// with the sidecars SQLite writes beside it. Taken at launch, so a CLI update that renames
+    /// one (`state_5` → `state_6`) is followed once an unconfined run has made it.
+    static func stateDatabases(in folder: String) -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+        return names.sorted().filter { name in
+            guard name.hasSuffix(".sqlite") || name.hasSuffix(".db") else { return false }
+            var info = stat()
+            return lstat(folder + "/" + name, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
+        }.flatMap { name in ["", "-wal", "-shm", "-journal"].map { folder + "/" + name + $0 } }
+    }
+
+    /// Claude's transcript folder for `cwd`: every character but a letter or digit becomes `-`
+    /// (measured: `…/flight-deck/.claude/worktrees/w2-confine` →
+    /// `-Users-…-flight-deck--claude-worktrees-w2-confine`).
+    static func claudeProjectFolder(_ cwd: String) -> String {
+        cwd.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
+    }
+
     static func paths(agent: AgentID?, invoked: String, environment: [String: String], home: String,
-                      pathDirectories: Set<String>) -> AgentRuntime {
+                      pathDirectories: Set<String>, cwd: String = "/") -> AgentRuntime {
         var r = AgentRuntime()
         // The CLI as invoked (a link, `~/.local/bin/claude`) and as resolved, and the folder it
         // resolves into when that is its own install (claude's `versions/`, codex's release
@@ -745,15 +773,27 @@ struct AgentRuntime: Equatable {
             r.agentReadFolders = [config]
             r.agentReadFiles = [home + "/Library/Keychains/login.keychain-db"]
             if environment[ClaudeProfile.homeEnvironmentKey]?.isEmpty ?? true { r.agentReadFiles.append(home + "/.claude.json") }
-            r.agentWriteFolders = [config + "/projects"]
+            // Re-review N-4: only this repo's transcript folder, never its `memory/` (instructions
+            // a later, unconfined session reads); every other write is refused and it still
+            // answers and resumes (measured on claude 2.1.318).
+            let transcripts = config + "/projects/" + claudeProjectFolder(cwd)
+            r.agentWriteFolders = [transcripts]
+            r.protectedFolders = [transcripts + "/memory"]
             r.prepare = r.agentWriteFolders
         case .codex:
-            // codex writes its sqlite state, logs and sessions all over `CODEX_HOME` (measured:
-            // "failed to initialize in-process app-server client" with only `sessions/`
-            // writable). What it must never write is what a later run would execute.
+            // Re-review N-4: an allow-list of what a turn was measured to write (codex 0.166,
+            // kernel sandbox log, writes denied until it answered): `tmp/`, `sessions/`,
+            // `thread-writer-locks/`, the session index, history, `installation_id` and its sqlite
+            // state ("failed to initialize in-process app-server client" without them), and
+            // `shell_snapshots/` (without it codex runs no shell command at all: measured). A
+            // snapshot is per session and sourced only by that session's commands, which run
+            // here. Its caches are refused and it still answers. Never `auth.json`, `AGENTS*.md`,
+            // config, hooks, rules, skills, plugins or its install.
             let codexHome = under(CodexProfile.homeEnvironmentKey, else: home + "/.codex")
             r.agentReadFolders = [codexHome]
-            r.agentWriteFolders = [codexHome]
+            r.agentWriteFolders = ["tmp", "sessions", "thread-writer-locks", "shell_snapshots"].map { codexHome + "/" + $0 }
+            r.agentWriteFiles = ["installation_id", "session_index.jsonl", "session_index.jsonl.lock", "history.jsonl"]
+                .map { codexHome + "/" + $0 } + stateDatabases(in: codexHome)
             r.protectedFiles = ["config.toml", "hooks.json", "AGENTS.md"].map { codexHome + "/" + $0 }
             r.protectedFolders = ["rules", "skills", "plugins", "packages"].map { codexHome + "/" + $0 }
             // Review C-2: codex 0.166 applies patches in-process, as codex (measured: an
@@ -772,9 +812,15 @@ struct AgentRuntime: Equatable {
             r.protectedFolders = ["commands", "policies", "config", "antigravity-cli/builtin"].map { gemini + "/" + $0 }
         case .grok:
             // `GrokProfile.environment` always sets `GROK_HOME` (and points `HOME` at it).
+            // Re-review N-4: an allow-list of what a turn was measured to write (grok 1.0.30):
+            // `logs/`, `sessions/`, its locks, agent id and state databases. Its docs (rewritten
+            // on every start), completions, settings cache, memory and plugins are refused and
+            // it still answers.
             let grokHome = under(GrokProfile.homeEnvironmentKey, else: home + "/.grok")
             r.agentReadFolders = [grokHome]
-            r.agentWriteFolders = [grokHome]
+            r.agentWriteFolders = ["logs", "sessions"].map { grokHome + "/" + $0 }
+            r.agentWriteFiles = ["active_sessions.lock", "agent_id", "managed_config.lock"].map { grokHome + "/" + $0 }
+                + stateDatabases(in: grokHome)
             r.protectedFiles = [grokHome + "/config.toml"]
             r.protectedFolders = ["skills", "installed-plugins", "bin", "downloads", "bundled", "vendor", "memory",
                                   "memory-v2"].map { grokHome + "/" + $0 }
@@ -786,8 +832,14 @@ struct AgentRuntime: Equatable {
             let config = under("XDG_CONFIG_HOME", else: home + "/.config") + "/opencode"
             let state = under("XDG_STATE_HOME", else: home + "/.local/state") + "/opencode"
             let cache = under("XDG_CACHE_HOME", else: home + "/.cache") + "/opencode"
-            r.agentReadFolders = [config]
-            r.agentWriteFolders = [data, state, cache]
+            // Re-review N-4: writes are an allow-list of what a turn was measured to need
+            // (opencode 1.18.34): its database, `log/`, `snapshot/` (its own snapshot repo,
+            // written by opencode's snapshot logic; its file tools cannot reach it, measured) and
+            // `tool-output/`, its state `locks/`, and its cache, never the ripgrep in `cache/bin`.
+            r.agentReadFolders = [config, data, state, cache]
+            r.agentWriteFolders = ["log", "snapshot", "tool-output"].map { data + "/" + $0 } + [state + "/locks", cache]
+            r.agentWriteFiles = ["", "-wal", "-shm", "-journal"].map { data + "/opencode.db" + $0 }
+            r.protectedFolders = [cache + "/bin"]
             r.readFolders.append(cache + "/bin")
         }
         return r
