@@ -436,6 +436,10 @@ final class InfraHarness {
     /// wedged tool from a working one; here every tool is a shell script, and on a loaded full run
     /// starting one took longer than those limits, which read as "missing" or "not running".
     nonisolated static let processTimeout: TimeInterval = 60
+    /// How long a test waits for something that runs in its own task (a timer-driven pass, a
+    /// streamed reply). A deadline, so it costs nothing when the thing happens; generous, because
+    /// on a loaded full run a pass that takes milliseconds alone took seconds.
+    nonisolated static let waitDeadline: TimeInterval = 60
 
     lazy var service: InfraService = InfraService(registry: registry, ledger: ledger, budgets: budgets, provenance: provenance,
                                                   hosts: hosts, env: environment())
