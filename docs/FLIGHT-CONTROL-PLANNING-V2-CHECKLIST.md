@@ -87,6 +87,27 @@ alternate files) are merged and listed below with the rest.
 - [ ] Unverified. A second open of the same visual draws from the cache at once.
 - [ ] Unverified. Against a Mac without visuals, the block reads as plain text and nothing is fetched.
 
+## P2b: canvas comps
+
+Needs a real Mac with Canvas on (Settings → Devices), an intake with a comp made by a thread or a round, and a paired phone.
+
+### Mac
+
+- [ ] Unverified. A comp block shows the comp's picture, then, on screen, the live comp read-only at its revision, with View / ✎ Edit text / Comment in the header.
+- [ ] Unverified. The block's state and size switches change the live comp's screen and viewport, with no engine command in read-only.
+- [ ] Unverified. ✎ Edit text: clicking an element and Replace changes only its text; "Save as <visual>-r<n+1>" saves, and a moment later the block shows the new revision as ★, made by you.
+- [ ] Unverified. A saved edit with Flight Deck's canvas then turned off leaves the block on the old revision (the job records why).
+- [ ] Unverified. Comment: clicking an element and Comment adds a canvas comment; the revision's `pins.json` in the intake folder lists it.
+- [ ] Unverified. "Send comments" from the comp's canvas appears in the comp's thread as one message, opening a thread on the visual when it has none; sending again after a restart adds nothing.
+- [ ] Unverified. A comp flow with several screens shows a storyboard strip, one tile per screen in order; a tile shows that screen.
+- [ ] Unverified. With Canvas off, a comp block shows its stored snapshots and never mounts.
+- [ ] Unverified. Release of a plan with a comp commits `visuals/<id>/export/` (open the entry page in a browser), the snapshots and `pins.json`, with the canvas off.
+- [ ] Unverified. A thread making a comp while Flight Deck is closed fails with "open Flight Deck to make comps".
+
+### Phone
+
+- [ ] Unverified. Tapping a comp opens its page live (not a picture); switching state and size opens that screen at that size, offline from the internet.
+
 ## P3 core: visual providers
 
 Needs a real Mac. Settings → Flight Control → Providers, a repo with `.flightdeck/visual-providers/`, a terminal and Codex.

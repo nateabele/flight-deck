@@ -724,3 +724,55 @@ What was built differs from §9 in these ways. The code and `docs/ARCHITECTURE.m
 - **K-R6, `provider check`.** It is local, intercepted before the transport. `entry` is checked for path safety only, never existence, because the agent writes it in the draft (§9 step 5). A generator runs only with an explicit **`--run-samples`**, and the argv is printed first, against `samples/<kind>/`. It does not make a sample visual with a cheap model (§9, last bullet): that step needs ProviderHost and is deferred. Exit codes are 0 valid, 1 problems, 2 usage.
 - **Deferred from §9:** `ProviderHost` (providers are not called by planning yet), the bundled provider folder and `fd.comp.canvas`.
 
+
+## Errata: wave 2 comps (P2b, 2026-11-03)
+
+What was built differs from §7–§8, §10 and §12 in these ways. These bind over the sections above.
+
+- **The spike (§8, items 1–4) passed on master's canvas.** (1) A comp is created and streamed headlessly as the intake's runner
+  (`ControlCaller.intakeRunner`), with no tab. (2) A revision mounts read-only at its exact checkpoint (`CanvasAttachmentModel.mount`
+  reads the checkpoint's verified export) while a newer checkpoint is the head, and the head does not move. (3) A text-only edit keeps
+  every element id (the r1 and r2 exports' `document.nodes` have the same keys). (4) An `export-checkpoint` bundle renders offline on
+  iOS in the phone's real `VisualWebConfig` web view, through `fdvisual:` and the hash-checked cache, with the pinned kit stylesheet
+  applied under both the page's own CSP and the viewer's. So §8's "the phone shows only snapshots for comps" no longer holds: the phone
+  opens the comp's export page for the chosen state and size, live.
+- **`CanvasCompMaking` is `CanvasCompMaker` over the `flightdeck canvas` verbs.** ThreadRunner runs the same binary it is
+  (`FlightdeckCanvasCLI`): `create --intake --visual`, `stream` (the draft's `comp.ndjson` on stdin), `apply checkpoint.list` /
+  `checkpoint.create <visual>-r<n>` (event id names the head, so a retry is the same command), `export-checkpoint --out <draft>/export`,
+  `snapshot --out <draft>` (the default set, which is `VisualSnapshotPlan`'s). Exit 69 (no socket) is `appNotRunning`, "open Flight
+  Deck to make comps"; `canvas_disabled` is `canvasDisabled`. A retry finds its checkpoint retained and streams nothing again. States
+  and sizes are the export's screens and viewports with the defaults first.
+- **`canvas.ref.json`** has exactly the `CanvasArtifact` keys (`CanvasCompRef` in IntakeKit). `createdBy` comes from the draft's
+  `visual.json` `createdBy`, else `thread`.
+- **A comp revision is recognized** by provider `fd.comp.canvas`, a `comp.*` kind, or a listed `canvas.ref.json`
+  (`CanvasCompFiles.isCanvas`). Its entry is `export/<defaultScreen>@<defaultViewport>.html`.
+- **Pins (§7).** `pins.json` is the one file of a final revision that changes, and it is never in the manifest's file list (so the
+  web views are never served it). The app reads `annotation.list` (on a comment, and on entering comment mode), keeps the
+  annotations made on the revision's checkpoint revision, and appends `ThreadCommand.pins`; ThreadRunner writes `r<n>/pins.json`.
+  `VisualStoreReading.pins` reads it, confined like every other file; release exports it.
+- **A human's restricted edit (D9)** is saved by the app as checkpoint `<visual>-r<n+1>` (`CanvasAttachmentModel.save`), then
+  `ThreadCommand.compEdited` asks ThreadRunner to make revision n+1: a job in `threads/comp-edits/`, run beside the turns, which calls
+  `CanvasCompMaking` on a draft with no NDJSON (export and snapshots only), writes the manifest (`madeBy: you`, `parent: n`) and puts the
+  revision where n was in `block.json` (the ★ follows it). A job that fails leaves `<visual>-r<n>.failed` with the reason and ends,
+  so a closed app never keeps the runner alive.
+- **Comments (R9).** `IntakeCompInbox` is the app's `IntakeThreadInbox`. The comp's thread is the newest unresolved thread anchored to
+  the visual, else a fixed name-based id per (intake, visual) that the first comment opens (on the integrator, anchored to the visual
+  and the element). A comment to a resolved thread reopens it. Every command is checked against the whole log under its lock
+  (`ThreadCommandStore.append(_:unlessPresent:)`), so one `messageID` is one line however often the canvas delivers it.
+- **The Mac body (§8).** A comp block mounts `CanvasAttachmentView` (pickers hidden; the block header drives state and size) when the
+  app's canvas is on; otherwise it shows the stored snapshots. The header gains a mode control, View / ✎ Edit text / Comment, while
+  live. "Pins (n)" is not a separate button: Comment mode shows them. A `comp.flow` with more than one screen has a storyboard strip
+  in its filmstrip slot: one tile per screen in order, each the stored picture at the block's size; a tile shows that screen.
+- **Snapshots (§8).** `VisualRenderHost` never builds a page for a comp: it uses the stored snapshot the canvas took, and for a state
+  and size the canvas did not take, `CanvasSnapshotter` over a copy of the stored export (layout proved final by measurement, since
+  rAF does not run offscreen).
+- **`comps` flag (§10)** rides on `visuals` (`WireIntakeDetail.comps`). With it the phone's viewer opens
+  `export/<state>@<size>.html`, falling back to the defaults; without it a comp is any other visual.
+- **Release (§12, §18).** Unchanged code path: `PlanExporter` copies the manifest's files, which for a comp are the stored `export/`
+  and snapshots, plus `pins.json`; the comp README names the entry page. Nothing asks the canvas at release.
+- **The phone and a future player script.** The export pages carry no script today. For a read-only player in `export-checkpoint`
+  to run on the phone it must: be a file of the export (served by `fdvisual:`, so `script-src fdvisual:` allows it) or inline; use no
+  `eval`; not need `frame-src` (the viewer's CSP is `frame-src 'none'` and `lockdownScript` removes `contentWindow`/`contentDocument`
+  from frames, so ManagedHTML's sandboxed `srcdoc` previews are expected to be blocked there; not measured); fetch only revision files; and ship its
+  navigation between screens as same-document state or as links to sibling `export/*.html` pages (navigation to `fdvisual:` is
+  allowed). The export page's own CSP (`script-src 'none'`) must change for that page too.

@@ -893,6 +893,31 @@ P3-integration must.
 whole. A folder that holds a `.git` counts as edited by the user and is left frozen, so it never
 auto-upgrades.
 
+### 5.6 Canvas comps (P2b)
+
+`fd.comp.canvas` (`Resources/VisualProviders/fd.comp.canvas/`, kinds `comp.screen` and `comp.flow`, `output = "canvas"`) is
+the bundled comp provider. Its instructions teach the agent the canvas's compact NDJSON records and kit; the agent writes
+`comp.ndjson` into the draft and never runs a command.
+
+**Making a comp.** ProviderHost hands the draft to `CanvasCompMaking` (`Sources/IntakeKit/Visuals/CanvasCompMaker.swift`).
+The live one, wired in `Sources/FlightDeckTool/main.swift`, runs this binary's own `canvas` verbs over the control socket as
+the intake's runner: create the intake's canvas for the visual, stream, retain checkpoint `<visual>-r<n>`, export it into
+`draft/export/`, snapshot it into the draft, write `canvas.ref.json`. The app closed is `appNotRunning` and the job says "open
+Flight Deck to make comps"; Canvas off is `canvasDisabled`. Nothing waits.
+
+**On the Mac.** A comp block mounts the canvas's `CanvasAttachmentView` read-only at the revision's checkpoint
+(`Sources/FlightDeck/Intake/Planning/Visuals/CanvasCompBlock.swift`). The header's mode control switches to ✎ Edit text
+(replace an element's text; state and size are the header's switches) or Comment (canvas annotations, mirrored into
+`pins.json`). Save makes canvas checkpoint `<visual>-r<n+1>` and appends `ThreadCommand.compEdited`; ThreadRunner turns it into
+revision n+1 made by you (`CanvasCompRevision.finalizeHumanEdit`), so later turns and rounds read it as a human edit. A failed
+job leaves `threads/comp-edits/<visual>-r<n>.failed`; the block does not show that reason yet (`docs/FOLLOWUPS.md`).
+
+**Comments.** "Send comments" on an intake comp is delivered by `IntakeCompInbox` into the comp's thread (the newest
+unresolved thread on the visual, else a fixed one the first comment opens on the integrator).
+
+**Phone.** With `comps` in the detail, the viewer opens `export/<state>@<size>.html` from the cache, live. The pages carry no
+script until the canvas session's player script lands (spec, "Errata: wave 2 comps", says what it must look like).
+
 ---
 
 ## 6. Plan notes
