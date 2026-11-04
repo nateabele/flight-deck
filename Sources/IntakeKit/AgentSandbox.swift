@@ -118,8 +118,16 @@ public struct AgentLaunch: Sendable {
     /// The login families the environment allow-list withheld (re-review N-5), by variable
     /// name, never by value: what a failed sign-in's diagnosis names.
     public var withheldLogins: [String] = []
+    /// Where it runs: a container when a runtime works, else the sandbox (stream F).
+    public var confinement: AgentConfinement = .sandbox
+    /// Why a turn that could have run in a container did not (no runtime, the image still
+    /// building, a login that can't be handed over); nil otherwise.
+    public var confinementNote: String?
+    /// The container's own cleanup: removes it if it is still there, and its login folder.
+    var teardown: (@Sendable () -> Void)?
 
     public func cleanup() {
+        teardown?()
         guard let scratch else { return }
         AgentSandbox.remove(scratch)
     }
@@ -150,7 +158,7 @@ public struct AgentSandbox: Sendable {
     public static let defaultExecPath = "/usr/bin/sandbox-exec"
     static let log = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "AgentSandbox")
     /// What every production launch uses.
-    public static let system = AgentSandbox()
+    public static let system = AgentSandbox(container: .system)
     /// Tests only: passes the command through unchanged, for a scripted `CommandRunner` that
     /// matches on the CLI's own argv. No production caller may use it.
     public static let disabled = AgentSandbox(mode: .disabled)
@@ -167,16 +175,22 @@ public struct AgentSandbox: Sendable {
     /// test that checks the profile itself passes `[]`; no production caller may.
     public let refusedAgents: Set<AgentID>
     public static let unconfinableAgents: Set<AgentID> = [.gemini]
+    /// Stream F: runs each agent in a container first when one works (`confine`); nil runs
+    /// every agent in the sandbox. Only `.system` and a test that runs real containers set it.
+    public let container: AgentContainer?
 
     public init(sandboxExecPath: String = AgentSandbox.defaultExecPath, userHome: URL = AgentSandbox.accountHome,
-                tempRoot: URL = FileManager.default.temporaryDirectory, refusedAgents: Set<AgentID> = AgentSandbox.unconfinableAgents) {
-        self.init(mode: .confined, sandboxExecPath: sandboxExecPath, userHome: userHome, tempRoot: tempRoot, refusedAgents: refusedAgents)
+                tempRoot: URL = FileManager.default.temporaryDirectory, refusedAgents: Set<AgentID> = AgentSandbox.unconfinableAgents,
+                container: AgentContainer? = nil) {
+        self.init(mode: .confined, sandboxExecPath: sandboxExecPath, userHome: userHome, tempRoot: tempRoot, refusedAgents: refusedAgents,
+                  container: container)
     }
 
     init(mode: Mode, sandboxExecPath: String = AgentSandbox.defaultExecPath, userHome: URL = AgentSandbox.accountHome,
-         tempRoot: URL = FileManager.default.temporaryDirectory, refusedAgents: Set<AgentID> = AgentSandbox.unconfinableAgents) {
+         tempRoot: URL = FileManager.default.temporaryDirectory, refusedAgents: Set<AgentID> = AgentSandbox.unconfinableAgents,
+         container: AgentContainer? = nil) {
         self.mode = mode; self.sandboxExecPath = sandboxExecPath; self.userHome = userHome; self.tempRoot = tempRoot
-        self.refusedAgents = refusedAgents
+        self.refusedAgents = refusedAgents; self.container = container
     }
 
     public static var accountHome: URL {
@@ -184,6 +198,46 @@ public struct AgentSandbox: Sendable {
             return URL(fileURLWithPath: String(cString: dir), isDirectory: true)
         }
         return FileManager.default.homeDirectoryForCurrentUser
+    }
+
+    /// Stream F: `command` in a fresh container when a runtime works and the image is built,
+    /// else in the sandbox (`wrap`), with the reason on the launch. The container gets the
+    /// same scratch and task copy the sandbox makes. An agent the sandbox refuses
+    /// (`refusedAgents`) runs only in a container, where its login is gone before its tools run.
+    public func confine(_ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
+                        environment: [String: String], cwd: URL,
+                        policy: AgentSandboxPolicy) async throws(AgentSandboxError) -> AgentLaunch {
+        guard mode == .confined, let container else { return try wrap(command, environment: environment, cwd: cwd, policy: policy) }
+        let availability = await withCheckedContinuation { (done: CheckedContinuation<AgentContainerRuntime.Availability, Never>) in
+            DispatchQueue.global().async { done.resume(returning: container.runtime.availability(path: environment["PATH"] ?? "")) }
+        }
+        var note: String
+        switch availability {
+        case .unavailable(let why):
+            note = why
+        case .ready(let docker, let image):
+            container.reapOrphans(docker: docker)
+            let scratch = try makeScratch()
+            var env = environment
+            if case .copied(let beads) = Self.copyTaskDatabase(from: policy.readable.map { Self.real($0.path) }, into: scratch) {
+                env["BEADS_DIR"] = beads
+            } else {
+                env["BEADS_DIR"] = nil
+            }
+            do {
+                var launch = try container.launch(command, environment: env, cwd: cwd, policy: policy, image: image, docker: docker,
+                                                  scratch: scratch, userHome: userHome)
+                launch.withheldLogins = Self.withheldLogins(environment)
+                return launch
+            } catch {
+                Self.remove(scratch)
+                note = error.description
+            }
+        }
+        Self.log.info("agent runs sandboxed: \(note, privacy: .public)")
+        var launch = try wrap(command, environment: environment, cwd: cwd, policy: policy)
+        launch.confinementNote = note
+        return launch
     }
 
     /// `command` as `HeadlessCommand.build` made it, `environment` as `HeadlessCommand.environment`
@@ -698,7 +752,7 @@ public struct AgentSandbox: Sendable {
     }
 
     /// `mkdtemp`: an unpredictable name made 0700 in one step, inside the resolved temp root.
-    private func makeScratch() throws(AgentSandboxError) -> URL {
+    func makeScratch() throws(AgentSandboxError) -> URL {
         do { try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true) } catch {
             throw .scratchFailed(error.localizedDescription)
         }

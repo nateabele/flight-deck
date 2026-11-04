@@ -1,0 +1,204 @@
+import Darwin
+import Foundation
+import os
+
+/// The container runtime's CLI: `docker`, which OrbStack and Docker Desktop both provide. Every
+/// call has a timeout and reads no stdin. Apple's `container` CLI is not supported yet (not
+/// installed on the Mac this was measured on): with no `docker`, agents run in the sandbox.
+public struct AgentContainerRuntime: Sendable {
+    /// Where `docker` is looked for after the caller's PATH: OrbStack's link, its own folder,
+    /// Homebrew's.
+    static let fallbackFolders = ["/usr/local/bin", "/opt/homebrew/bin", AgentSandbox.accountHome.path + "/.orbstack/bin",
+                                  "/Applications/Docker.app/Contents/Resources/bin"]
+    /// The Dockerfile the image is built from; nil only if IntakeKit's bundle lacks it.
+    public let dockerfile: Data?
+    let explicitDocker: String?
+    /// Where builds log their progress and the build lock lives.
+    public let stateFolder: URL
+    let builds: BuildState
+
+    public init(docker: String? = nil, dockerfile: Data? = AgentContainer.dockerfile,
+                stateFolder: URL = AgentContainer.defaultHomesRoot.deletingLastPathComponent()
+                    .appendingPathComponent("agent-image", isDirectory: true)) {
+        self.explicitDocker = docker; self.dockerfile = dockerfile; self.stateFolder = stateFolder
+        self.builds = BuildState()
+    }
+
+    public static let system = AgentContainerRuntime()
+
+    public var imageTag: String? { dockerfile.map(AgentContainer.imageTag) }
+
+    /// `docker`: the explicit path, else the first on `path`, else a known install folder.
+    public func docker(path: String) -> String? {
+        if let explicitDocker { return FileManager.default.isExecutableFile(atPath: explicitDocker) ? explicitDocker : nil }
+        let folders = path.split(separator: ":").map(String.init) + Self.fallbackFolders
+        return folders.lazy.map { ($0 as NSString).appendingPathComponent("docker") }
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// What the `docker` client itself runs with: its config (the OrbStack context lives in
+    /// `~/.docker`) and the daemon's address, nothing else of the runner's.
+    func clientEnvironment(_ environment: [String: String]) -> [String: String] {
+        var env = environment.filter { key, _ in key.hasPrefix("DOCKER_") }
+        env["HOME"] = AgentSandbox.accountHome.path
+        env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        return env
+    }
+
+    /// Ready to run a container now, or why not. Starts the image build when the image is
+    /// missing (one at a time, in the background); until it finishes, agents use the sandbox.
+    public func availability(path: String) -> Availability {
+        guard let tag = imageTag else { return .unavailable("Flight Deck's agent image recipe is missing from this build") }
+        guard let docker = docker(path: path) else { return .unavailable("no container runtime (docker or OrbStack) is installed") }
+        guard let version = exec(["version", "--format", "{{.Server.Version}}"], docker: docker, timeout: 8), version.status == 0 else {
+            return .unavailable("the container runtime isn't running")
+        }
+        if let image = exec(["image", "inspect", "--format", "{{.Id}}", tag], docker: docker, timeout: 8), image.status == 0 {
+            return .ready(docker: docker, image: tag)
+        }
+        return .unavailable(startBuild(tag: tag, docker: docker))
+    }
+
+    public enum Availability: Sendable, Equatable {
+        case ready(docker: String, image: String)
+        case unavailable(String)
+    }
+
+    // MARK: - The image build
+
+    final class BuildState: @unchecked Sendable {
+        let lock = NSLock()
+        var running = false
+        var lastFailure: (at: Date, why: String)?
+        var step = ""
+    }
+
+    /// The build log, which `docker build --progress=plain` writes step by step.
+    public var buildLog: URL { stateFolder.appendingPathComponent("build.log") }
+
+    /// Starts a build of `tag` unless one is running (here, or in another Flight Deck process:
+    /// the lock file) or the last one failed under ten minutes ago. Returns what a turn's
+    /// record says about it.
+    func startBuild(tag: String, docker: String) -> String {
+        builds.lock.lock()
+        defer { builds.lock.unlock() }
+        if builds.running { return "the container image is being built (\(builds.step.isEmpty ? "starting" : builds.step))" }
+        if let failure = builds.lastFailure, Date().timeIntervalSince(failure.at) < 600 {
+            return "the container image could not be built: \(failure.why)"
+        }
+        guard let dockerfile else { return "Flight Deck's agent image recipe is missing" }
+        builds.running = true
+        builds.step = ""
+        let state = builds, folder = stateFolder, log = buildLog
+        Thread.detachNewThread {
+            let why = Self.build(tag: tag, dockerfile: dockerfile, docker: docker, folder: folder, log: log, state: state,
+                                 client: self)
+            state.lock.lock()
+            state.running = false
+            state.lastFailure = why.map { (Date(), $0) }
+            state.lock.unlock()
+        }
+        return "the container image is being built (starting)"
+    }
+
+    /// One build, under `build.lock` so two Flight Deck processes never build at once. On
+    /// success, older `flightdeck-agent` images are removed (only ours; one in use stays).
+    private static func build(tag: String, dockerfile: Data, docker: String, folder: URL, log: URL, state: BuildState,
+                              client: AgentContainerRuntime) -> String? {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let lockFD = open(folder.appendingPathComponent("build.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard lockFD >= 0 else { return "could not open the build lock" }
+        defer { close(lockFD) }
+        guard flock(lockFD, LOCK_EX | LOCK_NB) == 0 else { return nil }
+        defer { flock(lockFD, LOCK_UN) }
+        // Built from a context holding the Dockerfile alone.
+        let context = folder.appendingPathComponent("context", isDirectory: true)
+        try? FileManager.default.removeItem(at: context)
+        try? FileManager.default.createDirectory(at: context, withIntermediateDirectories: true)
+        let file = context.appendingPathComponent("Dockerfile")
+        guard (try? dockerfile.write(to: file)) != nil else { return "could not write the Dockerfile" }
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        let handle = try? FileHandle(forWritingTo: log)
+        defer { try? handle?.close() }
+        AgentContainer.log.info("building the agent image \(tag, privacy: .public)")
+        let result = client.exec(["build", "--progress=plain", "--label", "\(AgentContainer.label)=1", "-t", tag, "-f", file.path,
+                                  context.path], docker: docker, timeout: 1800, onOutput: { chunk in
+            try? handle?.write(contentsOf: chunk)
+            let text = String(decoding: chunk, as: UTF8.self)
+            if let line = text.split(separator: "\n").last(where: { $0.contains("] RUN") || $0.contains("] COPY") || $0.contains("] FROM") }),
+               let open = line.firstIndex(of: "["), let close = line.firstIndex(of: "]") {
+                state.lock.lock(); state.step = "step " + line[line.index(after: open)..<close]; state.lock.unlock()
+            }
+        })
+        try? FileManager.default.removeItem(at: context)
+        guard let result, result.status == 0 else {
+            let why = result.map { "docker build exited \($0.status); see \(log.path)" } ?? "docker build timed out"
+            AgentContainer.log.error("agent image build failed: \(why, privacy: .public)")
+            return why
+        }
+        if let images = client.exec(["image", "ls", "--filter", "reference=\(AgentContainer.imageName)", "--format",
+                                     "{{.Repository}}:{{.Tag}}"], docker: docker, timeout: 10) {
+            for old in images.stdout.split(separator: "\n").map(String.init) where old != tag && old.hasPrefix(AgentContainer.imageName + ":") {
+                _ = client.exec(["image", "rm", old], docker: docker, timeout: 30)
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Running docker
+
+    public struct Output: Sendable {
+        public var status: Int32
+        public var stdout: String
+    }
+
+    /// `docker <arguments>` with stdin closed, killed after `timeout` seconds (nil then).
+    /// stderr joins stdout when `onOutput` streams it (a build's progress), else it is dropped.
+    func exec(_ arguments: [String], docker: String, timeout: TimeInterval,
+              onOutput: (@Sendable (Data) -> Void)? = nil) -> Output? {
+        Self.bounded(docker, arguments, environment: clientEnvironment(ProcessInfo.processInfo.environment), timeout: timeout,
+                     onOutput: onOutput)
+    }
+
+    /// Runs `executable` with stdin closed and kills it after `timeout` seconds (nil then).
+    static func bounded(_ executable: String, _ arguments: [String], environment: [String: String]?, timeout: TimeInterval,
+                        onOutput: (@Sendable (Data) -> Void)? = nil) -> Output? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        if let environment { process.environment = environment }
+        process.standardInput = FileHandle.nullDevice
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = onOutput == nil ? FileHandle.nullDevice : out
+        let collected = Collected()
+        let drained = DispatchSemaphore(value: 0)
+        let reader = out.fileHandleForReading
+        do { try process.run() } catch { return nil }
+        try? out.fileHandleForWriting.close()
+        Thread.detachNewThread {
+            while true {
+                let chunk = reader.availableData
+                if chunk.isEmpty { break }
+                if let onOutput { onOutput(chunk) } else { collected.append(chunk) }
+            }
+            drained.signal()
+        }
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async { process.waitUntilExit(); done.signal() }
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            kill(process.processIdentifier, SIGKILL)
+            _ = done.wait(timeout: .now() + 5)
+            return nil
+        }
+        _ = drained.wait(timeout: .now() + 5)
+        return Output(status: process.terminationStatus, stdout: String(decoding: collected.data, as: UTF8.self))
+    }
+
+    final class Collected: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored = Data()
+        func append(_ chunk: Data) { lock.lock(); stored.append(chunk); lock.unlock() }
+        var data: Data { lock.lock(); defer { lock.unlock() }; return stored }
+    }
+}

@@ -24,23 +24,26 @@ RUN apt-get update \
 #   agy       1.5.0    Antigravity's release manifest (vendor publishes sha512; sha256 here)
 #   br        0.6.0    github.com/Dicklesworthstone/beads_rust (vendor .sha256)
 #   rg        15.2.0   github.com/BurntSushi/ripgrep
+# The five CLIs are execute-only (0711, root's): Linux marks a process started from a file it
+# cannot read as non-dumpable, so the agent's own shell, the same uid, cannot open the CLI's
+# /proc/<pid>/environ, fd/ or mem, where its login lives once read (measured: root-owned 0400).
 RUN set -eu; mkdir -p /opt/fd/bin /tmp/fd; cd /tmp/fd; \
     fetch() { curl -fsSL --retry 3 -o "$1" "$2"; echo "$3  $1" | sha256sum -c -; }; \
     fetch claude https://downloads.claude.ai/claude-code-releases/2.1.318/linux-arm64/claude \
       53a0d7e219d7b0804ecba5dbc002745e89f786cc946d2de85a6470d5b2d1fb06; \
-    install -m 0755 claude /opt/fd/bin/claude; \
+    install -m 0711 claude /opt/fd/bin/claude; \
     fetch codex.tgz https://github.com/openai/codex/releases/download/rust-v0.166.0/codex-aarch64-unknown-linux-musl.tar.gz \
       94eb707605ec2646b2e05b7edf7c4e7b3ccf02b16237c34ae9beb8cfb7f810a9; \
-    tar xzf codex.tgz; install -m 0755 codex-aarch64-unknown-linux-musl /opt/fd/bin/codex; \
+    tar xzf codex.tgz; install -m 0711 codex-aarch64-unknown-linux-musl /opt/fd/bin/codex; \
     fetch grok https://x.ai/cli/grok-1.0.30-linux-aarch64 \
       aad8c3c8a8b294c21377df60d368507f4bcd3530c6c30af10ee02a54cec188cc; \
-    install -m 0755 grok /opt/fd/bin/grok; \
+    install -m 0711 grok /opt/fd/bin/grok; \
     fetch opencode.tgz https://github.com/anomalyco/opencode/releases/download/v1.18.34/opencode-linux-arm64.tar.gz \
       bbdb3f00c2c51e42e315525233151309724226a8776da8e9145e3b0fa3d5310f; \
-    tar xzf opencode.tgz; install -m 0755 opencode /opt/fd/bin/opencode; \
+    tar xzf opencode.tgz; install -m 0711 opencode /opt/fd/bin/opencode; \
     fetch agy.tgz https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.0-5269980577660928/linux-arm/cli_linux_arm64.tar.gz \
       87e73a5ab4ecb3a9668660d259dafd13f5443149da0113664d59129a21a62ba4; \
-    tar xzf agy.tgz; install -m 0755 antigravity /opt/fd/bin/agy; \
+    tar xzf agy.tgz; install -m 0711 antigravity /opt/fd/bin/agy; \
     fetch br.tgz https://github.com/Dicklesworthstone/beads_rust/releases/download/v0.6.0/br-0.6.0-linux_arm64.tar.gz \
       dd865e02f05a5efa84aca25e70c4f054b358cb71e42580af97cf41fda52b46f5; \
     tar xzf br.tgz; install -m 0755 br /opt/fd/bin/br; \
@@ -85,6 +88,32 @@ gateway=$(awk '$2 == "00000000" { printf "%d.%d.%d.%d\n", "0x" substr($3,7,2), "
 [ -n "$gateway" ] && { /usr/sbin/iptables -A OUTPUT -d "$gateway" -j DROP || fail "could not drop the gateway"; }
 if [ -x /usr/sbin/ip6tables ] && /usr/sbin/ip6tables -L >/dev/null 2>&1; then
   /usr/sbin/ip6tables -A OUTPUT -o lo -j ACCEPT && /usr/sbin/ip6tables -A OUTPUT -j DROP || fail "could not drop IPv6"
+fi
+# The turn's login (`AgentLogin`): Flight Deck mounts a folder at /run/fd-login holding the
+# files and a `manifest` of `<name> TAB <path in the agent's home>`. Each file moves to a root-owned
+# tmpfs folder (and off the Mac), its path in the home becomes a link to it, and a root watcher
+# removes every one the moment the CLI has first read any (its atime moves), or after 120 s. The
+# CLI reads its login before it asks the model anything, so no tool the model runs can find it.
+as_agent() { setpriv --reuid=agent --regid=agent --init-groups -- "$@"; }
+if [ -f /run/fd-login/manifest ]; then
+  mkdir -m 0755 /run/fd-live
+  while IFS=$'\t' read -r name target; do
+    [[ "$name" =~ ^[A-Za-z0-9._-]+$ && "$target" == /home/agent/* && "$target" != *..* ]] || fail "bad login entry"
+    install -m 0444 "/run/fd-login/$name" "/run/fd-live/$name" || fail "could not hand over the login"
+    touch -a -d '2000-01-01' "/run/fd-live/$name"
+    rm -f "/run/fd-login/$name"
+    as_agent mkdir -p "$(dirname "$target")" && as_agent ln -sfn "/run/fd-live/$name" "$target" || fail "could not place the login"
+  done < /run/fd-login/manifest
+  rm -f /run/fd-login/manifest
+  (
+    exec </dev/null >/dev/null
+    for _ in $(seq 12000); do
+      for f in /run/fd-live/*; do [ "$(stat -c %x "$f")" != "2000-01-01 00:00:00.000000000 +0000" ] && break 2; done
+      sleep 0.01
+    done
+    rm -f /run/fd-live/*
+    echo "fd-agent-init: login read and removed" >&2
+  ) &
 fi
 exec setpriv --reuid=agent --regid=agent --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs -- "$@"
 INIT

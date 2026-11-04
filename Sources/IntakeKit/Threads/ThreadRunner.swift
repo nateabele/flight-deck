@@ -468,6 +468,13 @@ private struct TurnContext: Sendable {
                 return
             }
 
+            if let ran = ThreadTurnConfinement.read(request.runDirectory) {
+                await keeper.updateTurns(id) { turns in
+                    guard let i = turns.firstIndex(where: { $0.seq == seq }) else { return }
+                    turns[i].confinement = ran.confinement
+                    turns[i].confinementNote = ran.note
+                }
+            }
             switch outcome {
             case .failed(let diagnosis, let sessionID):
                 if let sessionID { await keeper.update(id) { $0.sessionID = sessionID } }

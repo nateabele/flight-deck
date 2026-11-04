@@ -42,6 +42,21 @@ public enum ThreadTurnOutcome: Equatable, Sendable {
     case failed(Diagnosis, sessionID: String?)
 }
 
+/// Where a turn's agent ran, written into its run folder by `ThreadTurnExecutor` and copied
+/// onto the turn by `ThreadRunner`, which owns the turn file.
+public struct ThreadTurnConfinement: Codable, Equatable, Sendable {
+    public var confinement: AgentConfinement
+    public var note: String?
+
+    public init(confinement: AgentConfinement, note: String?) { self.confinement = confinement; self.note = note }
+
+    public static func file(in runDirectory: URL) -> URL { runDirectory.appendingPathComponent("confinement.json") }
+
+    public static func read(_ runDirectory: URL) -> ThreadTurnConfinement? {
+        (try? Data(contentsOf: file(in: runDirectory))).flatMap { try? IntakeJSON.decoder.decode(Self.self, from: $0) }
+    }
+}
+
 /// What ThreadRunner runs a turn through: the real CLI (`ThreadTurnExecutor`), or a scripted
 /// agent in tests, which never spend real tokens. Throws only `CancellationError`.
 public protocol ThreadTurnExecuting: Sendable {
@@ -106,13 +121,16 @@ public struct ThreadTurnExecutor: ThreadTurnExecuting {
         let env = HeadlessCommand.environment(for: command, base: base, home: userHome, account: r.account,
                                               readable: r.readable)
         let launch: AgentLaunch
-        do { launch = try sandbox.wrap(command, environment: env, cwd: r.project, policy: AgentSandboxPolicy(request)) }
+        do { launch = try await sandbox.confine(command, environment: env, cwd: r.project, policy: AgentSandboxPolicy(request)) }
         catch {
             return .failed(Diagnosis(category: .harnessError, detail: "\(r.agent.displayName) can't run a thread turn: \(error)",
                                      action: error.action(for: command.executable)),
                            sessionID: nil)
         }
         defer { launch.cleanup() }
+        // Where it runs, for the thread's turn (`ThreadRunner` reads it back).
+        try? IntakeJSON.encoder.encode(ThreadTurnConfinement(confinement: launch.confinement, note: launch.confinementNote))
+            .write(to: ThreadTurnConfinement.file(in: r.runDirectory), options: .atomic)
 
         let stdoutFile = r.runDirectory.appendingPathComponent("stdout")
         guard fm.createFile(atPath: stdoutFile.path, contents: nil) else {

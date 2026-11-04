@@ -41,9 +41,23 @@ public struct RunRecord: Codable, Equatable, Sendable {
     public var started: Date
     public var finished: Date?
     public var exitCode: Int32?
-    public init(pid: Int32? = nil, sessionID: String? = nil, started: Date, finished: Date? = nil, exitCode: Int32? = nil) {
+    /// Where the seat ran (stream F); nil on records written before containers.
+    public var confinement: AgentConfinement?
+    /// Why it ran sandboxed when a container was wanted.
+    public var confinementNote: String?
+    public init(pid: Int32? = nil, sessionID: String? = nil, started: Date, finished: Date? = nil, exitCode: Int32? = nil,
+                confinement: AgentConfinement? = nil, confinementNote: String? = nil) {
         self.pid = pid; self.sessionID = sessionID; self.started = started
         self.finished = finished; self.exitCode = exitCode
+        self.confinement = confinement; self.confinementNote = confinementNote
+    }
+
+    /// This record with where `launch` runs.
+    func confined(_ launch: AgentLaunch) -> RunRecord {
+        var record = self
+        record.confinement = launch.confinement
+        record.confinementNote = launch.confinementNote
+        return record
     }
 }
 
@@ -811,7 +825,7 @@ public struct RoundExecutor: Sendable {
             return .failed(signedOut, sessionID: nil)
         }
         let launch: AgentLaunch
-        do { launch = try sandbox.wrap(command, environment: environment, cwd: cwd, policy: AgentSandboxPolicy(request)) }
+        do { launch = try await sandbox.confine(command, environment: environment, cwd: cwd, policy: AgentSandboxPolicy(request)) }
         catch {
             return .failed(Diagnosis(category: .harnessError, detail: "\(choice.agent.displayName) can't run: \(error)",
                                      action: error.action(for: command.executable)),
@@ -836,25 +850,25 @@ public struct RoundExecutor: Sendable {
         let runFile = dir.appendingPathComponent("run.json")
         let started = inputs.now()
         let pid = PIDBox()
-        try Self.write(RunRecord(started: started), to: runFile)
+        try Self.write(RunRecord(started: started).confined(launch), to: runFile)
         let result: CommandResult
         do {
             result = try await runner.run(executable: launch.executable, arguments: launch.arguments, cwd: cwd,
                                           environment: launch.environment, processGroup: true,
                                           onSpawn: { spawned in
                                               pid.set(spawned)
-                                              try? Self.write(RunRecord(pid: spawned, started: started), to: runFile)
+                                              try? Self.write(RunRecord(pid: spawned, started: started).confined(launch), to: runFile)
                                           },
                                           onStdout: { chunk in
                                               try? stream.write(contentsOf: chunk)
                                               activity.feed(chunk)
                                           })
         } catch is CancellationError {
-            try? Self.write(RunRecord(pid: pid.value, started: started, finished: inputs.now()), to: runFile)
+            try? Self.write(RunRecord(pid: pid.value, started: started, finished: inputs.now()).confined(launch), to: runFile)
             activity.finish(exitCode: nil)
             throw CancellationError()
         } catch {
-            try? Self.write(RunRecord(pid: pid.value, started: started, finished: inputs.now()), to: runFile)
+            try? Self.write(RunRecord(pid: pid.value, started: started, finished: inputs.now()).confined(launch), to: runFile)
             activity.finish(exitCode: nil, error: "Could not run \(command.executable)")
             return .failed(Diagnosis(category: .harnessError, detail: "Could not run \(command.executable): \(error)",
                                      action: "Check that \(command.executable) is installed, then retry."), sessionID: nil)
@@ -886,7 +900,7 @@ public struct RoundExecutor: Sendable {
         // leave a pid with no `finished`, which a restart's reaper reads as a child still
         // alive — and might signal whatever process has since reused that pid.
         try Self.write(RunRecord(pid: pid.value, sessionID: session, started: started, finished: inputs.now(),
-                                 exitCode: result.exitCode), to: runFile)
+                                 exitCode: result.exitCode).confined(launch), to: runFile)
         try Data(result.stderr.utf8).write(to: dir.appendingPathComponent("stderr"), options: .atomic)
         // The schema-repair hook (spec §3.4): a harness without a native schema flag gets ONE
         // resumed retry of an answer that failed to validate. `SchemaRepair.retry` decides
@@ -914,7 +928,7 @@ public struct RoundExecutor: Sendable {
     /// (the real run's wrap then refuses with the reason).
     private func signedOutDiagnosis(_ profile: any AgentProfile, cwd: URL, environment: [String: String]) async -> Diagnosis? {
         let check = profile.signInCheck
-        guard let launch = try? sandbox.wrap((profile.binaryName, check.arguments, []), environment: environment, cwd: cwd,
+        guard let launch = try? await sandbox.confine((profile.binaryName, check.arguments, []), environment: environment, cwd: cwd,
                                              policy: AgentSandboxPolicy(readable: [cwd])) else { return nil }
         defer { launch.cleanup() }
         guard let result = try? await runner.run(executable: launch.executable, arguments: launch.arguments,

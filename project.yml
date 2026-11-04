@@ -454,7 +454,14 @@ targets:
   IntakeKit:
     type: framework
     platform: macOS
-    sources: [Sources/IntakeKit]
+    sources:
+      - path: Sources/IntakeKit
+        excludes: [AgentContainer/Dockerfile]
+      # The planning agents' container image (`AgentContainerImage`): read from this
+      # framework's bundle and hashed for the image tag, so the app, the runner and the tests
+      # all build from the committed file.
+      - path: Sources/IntakeKit/AgentContainer/Dockerfile
+        buildPhase: resources
     settings:
       base:
         SWIFT_VERSION: "6.0"

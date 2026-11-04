@@ -111,7 +111,7 @@ struct SystemHeadlessRunner: HeadlessRunner {
         var base = LoginShellPath.repairing(ProcessInfo.processInfo.environment)
         base[ThreadTurnExecutor.callerVariable] = ThreadTurnExecutor.agentCaller
         let environment = HeadlessCommand.environment(for: command, base: base, account: account)
-        let launch = try sandbox.wrap(command, environment: environment, cwd: cwd, policy: confinement)
+        let launch = try await sandbox.confine(command, environment: environment, cwd: cwd, policy: confinement)
         defer { launch.cleanup() }
         // Its own process group, as a round seat's: whatever the sandboxed CLI forks is reached
         // by cancellation, and the scratch is not removed under a child still writing it.
