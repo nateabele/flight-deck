@@ -130,7 +130,7 @@ export const engineQuerySchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('history.preview'), request: historyRequestSchema }),
   z.strictObject({ kind: z.literal('checkpoint.list') }),
   z.strictObject({ kind: z.literal('checkpoint.inspect'), checkpointId: id }),
-  z.strictObject({ kind: z.literal('checkpoint.export'), checkpointId: id }),
+  z.strictObject({ kind: z.literal('checkpoint.export'), checkpointId: id, player: z.boolean().optional() }),
   z.strictObject({ kind: z.literal('render.static'), screen: id, viewport: id }),
   z.strictObject({ kind: z.literal('scope.inspect'), scopeId: id }),
   z.strictObject({ kind: z.literal('restore.preview'), request: restoreRequestSchema }),

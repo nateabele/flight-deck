@@ -26,6 +26,7 @@ const origin = location.protocol === 'canvas:' ? 'canvas://app' : location.origi
 let nonce: string | undefined;
 function publishRevision() { parent.postMessage({ channel: 'canvas-preview-1', nonce, kind: 'preview.applied', revision: renderer.appliedRevision }, '*'); }
 const elements = new ElementChannel(renderer, (selection, picked) => parent.postMessage({ ...selection, kind: selection ? (picked ? 'selection.changed' : 'selection.geometry') : 'selection.cleared', channel: 'canvas-preview-1', nonce }, '*'));
+let wantsSelection = false;
 const comparison = document.createElement('section'); comparison.id = 'history-comparison'; document.body.append(comparison);
 function endComparison() { comparison.replaceChildren(); renderer.container.hidden = false; elements.paint(); }
 function compare(before: DocumentState, after: DocumentState, scopeId: string) {
@@ -45,12 +46,18 @@ window.addEventListener('message', event => {
     elements.paint();
     parent.postMessage({ channel: 'canvas-preview-1', kind: 'loaded', nonce }, '*'); return;
   }
-  if (!['render', 'capture', 'restore-preview', 'restore-state', 'revision', 'render-updates', 'selection-mode', 'highlight', 'comparison', 'comparison-end'].includes(event.data.kind) || !nonce || event.data.nonce !== nonce) return;
+  if (!['play', 'render', 'capture', 'restore-preview', 'restore-state', 'revision', 'render-updates', 'selection-mode', 'highlight', 'comparison', 'comparison-end'].includes(event.data.kind) || !nonce || event.data.nonce !== nonce) return;
   let result: unknown;
   try {
     if (event.data.kind === 'comparison') { compare(event.data.before, event.data.after, event.data.scopeId); result = { comparisonRevision: event.data.after.revision, revision: renderer.appliedRevision }; }
     else if (event.data.kind === 'comparison-end') { endComparison(); result = { revision: renderer.appliedRevision }; }
-    else if (event.data.kind === 'selection-mode') { elements.selecting = event.data.enabled === true; result = { enabled: elements.selecting }; }
+    else if (event.data.kind === 'selection-mode') { wantsSelection = event.data.enabled === true; elements.selecting = wantsSelection && !renderer.playing; result = { enabled: elements.selecting }; }
+    // Play mode is a view of the preview alone. While it is on, clicks play the comp instead of picking elements for comments.
+    else if (event.data.kind === 'play') {
+      if (event.data.enabled === true) renderer.play(); else renderer.stop();
+      elements.selecting = wantsSelection && !renderer.playing;
+      result = { playing: renderer.playing, screen: renderer.currentScreen ?? null, revision: renderer.appliedRevision };
+    }
     else if (event.data.kind === 'highlight') result = elements.highlight(typeof event.data.nodeId === 'string' ? event.data.nodeId : null);
     else if (event.data.kind === 'revision') result = { revision: renderer.appliedRevision };
     else if (event.data.kind === 'render-updates') {

@@ -22,6 +22,7 @@ import type { HistoryPlan } from './branches.ts';
 import { captureKitResources, validateKitManifest } from '../kit/resources.ts';
 import { declarationOf } from './screens.ts';
 import { buildCheckpointExport, STATIC_STYLESHEET } from './export.ts';
+import type { PlayerBundle } from './export.ts';
 import { renderStaticPage } from '../renderer/static.ts';
 import { createRenderPlan } from '../renderer/plan.ts';
 
@@ -193,12 +194,12 @@ export class CanvasEngine {
       html: renderStaticPage(state, { screenId: screen.id, viewport, title: `${screen.label} (${viewport.id})`, stylesheet: STATIC_STYLESHEET }, createRenderPlan(state)) };
   }
   /** Read-only: pages, assets and checkpoint.json of one retained checkpoint. Never touches the head, a branch or the journal. */
-  exportCheckpoint(id: string) {
+  exportCheckpoint(id: string, options: { player?: PlayerBundle } = {}) {
     return this.serialize(async () => {
       await this.verified();
       const checkpoint = this.checkpointIndex.get(id);
       if (!checkpoint) fail('checkpoint_missing', `no checkpoint named ${id}`);
-      return buildCheckpointExport(checkpoint, hash => this.host.getBlob(this.canvasId, hash), this.canvasId);
+      return buildCheckpointExport(checkpoint, hash => this.host.getBlob(this.canvasId, hash), this.canvasId, options);
     });
   }
   private projection() { return this.replayer.projector; }
