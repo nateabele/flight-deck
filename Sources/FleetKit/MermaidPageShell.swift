@@ -74,8 +74,8 @@ public enum MermaidPageShell {
     public static let bootstrapName = "fd-mermaid.js"
 
     /// The page. `width` is the width `size` names (the drawing is laid out no wider); `fit` scales
-    /// the drawing to the page's height as well (a card, a viewer); `error` draws that message
-    /// instead of a diagram.
+    /// the drawing to the page's height as well and lets the page pan when zoomed (the phone's card
+    /// and viewer); `error` draws that message instead of a diagram.
     public static func html(source: String?, state: String?, size: String?, width: Int?, error: String? = nil,
                             libraryURL: String, bootstrapURL: String, fit: Bool = false) -> String {
         var config: [String: Any] = ["source": source ?? ""]
@@ -137,7 +137,9 @@ public enum MermaidPageShell {
       }
       var config = {};
       try { config = JSON.parse(document.getElementById('fd-config').textContent); } catch (e) { return fail('The page was built wrong: ' + e); }
-      if (config.fit) { document.documentElement.classList.add('fd-fit'); }
+      // A page asked to fit (the phone's) is also one a person pinches: iOS WebKit turns off the
+      // web view's panning for a body with `overflow: hidden`, so a zoomed diagram could not move.
+      if (config.fit) { document.documentElement.classList.add('fd-fit'); document.body.style.overflow = 'visible'; }
       if (config.error) { return fail(config.error); }
       if (typeof mermaid === 'undefined') { return fail('The diagram library did not load.'); }
       if (config.state) { document.body.dataset.state = config.state; }

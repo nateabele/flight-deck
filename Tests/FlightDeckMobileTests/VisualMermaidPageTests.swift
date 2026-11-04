@@ -116,8 +116,11 @@ final class VisualMermaidPageTests: XCTestCase {
         let coordinator = VisualWebView.Coordinator()
         let web = VisualWebView.make(handler: h, rules: rules, interactive: true, coordinator: coordinator)
         web.frame = frame
-        // In a window, as the viewer is: a web view out of one does not lay out or zoom.
-        let window = UIWindow(frame: frame)
+        // In a window of the app's scene, as the viewer is: a web view outside one does not draw,
+        // lay out or zoom.
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: frame)
+        window.frame = frame
         let host = UIViewController()
         host.view.addSubview(web)
         window.rootViewController = host
@@ -147,6 +150,9 @@ final class VisualMermaidPageTests: XCTestCase {
         XCTAssertEqual(status, "rendered", "Mermaid drew the diagram from the bundled library")
         let labels = try await web.evaluateJavaScript("document.querySelector('#out svg') ? document.querySelector('#out svg').textContent : ''") as? String
         XCTAssertTrue(labels?.contains("pair (code)") == true, labels ?? "no svg")
+        // WebKit applies the page's viewport limits on its next commit after the page draws.
+        let until = Date().addingTimeInterval(5)
+        while web.scrollView.maximumZoomScale <= 1, Date() < until { try? await Task.sleep(for: .milliseconds(50)) }
         XCTAssertGreaterThan(web.scrollView.maximumZoomScale, 1, "the diagram can be pinched bigger")
         XCTAssertTrue(web.scrollView.isScrollEnabled)
         web.scrollView.setZoomScale(3, animated: false)
