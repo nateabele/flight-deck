@@ -17,6 +17,8 @@ public struct CanvasCommand: Equatable {
     /// `read`: where the page starts (after this sequence) and how many events at most. `export`: `out` is the archive folder.
     public var after: Int?
     public var limit: Int?
+    /// `export-checkpoint --player`.
+    public var player = false
     public init(operation: String, canvasId: String?, session: String?, json: String?, intake: UUID? = nil, visual: String? = nil,
                 checkpointId: String? = nil, out: String? = nil, screens: [String] = [], viewports: [String] = [], after: Int? = nil, limit: Int? = nil) {
         self.operation = operation; self.canvasId = canvasId; self.session = session; self.json = json; self.intake = intake; self.visual = visual
@@ -32,8 +34,9 @@ enum CanvasArguments {
       create [--session self|ID]   register a canvas; boot without opening a window
       create --intake UUID --visual ID
                                   the canvas an intake owns for one visual (the same one every time)
-      export-checkpoint ID CHECKPOINT --out DIR
-                                  static pages, assets/ and checkpoint.json of one retained checkpoint
+      export-checkpoint ID CHECKPOINT --out DIR [--player]
+                                  static pages, assets/ and checkpoint.json of one retained checkpoint;
+                                  --player adds player.html, player.js and document.json (clickable flows)
       snapshot ID CHECKPOINT --out DIR [--screen ID]... [--viewport ID]...
                                   snapshot@SCREEN-VIEWPORT.png per page (default: every screen at the default
                                   viewport, plus the default screen at every viewport)
@@ -78,6 +81,7 @@ enum CanvasArguments {
                 command.intake = uuid
             case ("create", "--visual") where command.visual == nil: command.visual = try cursor.require(after: flag)
             case ("export-checkpoint", "--out"), ("snapshot", "--out"): guard command.out == nil else { throw CLIUsageError("canvas \(op): --out given twice") }; command.out = try cursor.require(after: flag)
+            case ("export-checkpoint", "--player") where !command.player: command.player = true
             case ("export", "--out"): guard command.out == nil else { throw CLIUsageError("canvas export: --out given twice") }; command.out = try cursor.require(after: flag)
             case ("read", "--after") where command.after == nil: command.after = try Self.number(try cursor.require(after: flag), flag, minimum: 0)
             case ("read", "--limit") where command.limit == nil: command.limit = try Self.number(try cursor.require(after: flag), flag, minimum: 1)
@@ -204,7 +208,7 @@ final class CanvasCommandRunner {
         let origin = command.operation == "create" && command.intake == nil ? session : nil
         let requestCID = hooks.send(.canvas(WireCanvasRequest(operation: command.operation, canvasId: command.canvasId, session: origin, json: json,
             intake: command.intake, visual: command.visual, checkpointId: command.checkpointId, out: command.out,
-            screens: command.screens.isEmpty ? nil : command.screens, viewports: command.viewports.isEmpty ? nil : command.viewports, after: command.after, limit: command.limit)))
+            screens: command.screens.isEmpty ? nil : command.screens, viewports: command.viewports.isEmpty ? nil : command.viewports, after: command.after, limit: command.limit, player: command.player ? true : nil)))
         pendingCID = requestCID
         hooks.expect(requestCID) { frame in
             guard !self.finished, self.pendingCID == requestCID else { return }

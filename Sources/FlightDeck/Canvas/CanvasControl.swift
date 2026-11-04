@@ -210,13 +210,13 @@ enum CanvasPreferences {
         return metadata(registration, coordinator: coordinator).json
     }
     // Both write only into a folder the caller named, and only after TypeScript produced the plan from the retained checkpoint.
-    private func exportPlan(_ registration: Registration, checkpointId: String) async throws -> CanvasCheckpointExportPlan {
+    private func exportPlan(_ registration: Registration, checkpointId: String, player: Bool = false) async throws -> CanvasCheckpointExportPlan {
         let coordinator = try coordinator(for: registration)
-        let query = CanvasJSON.object([("kind", .string("checkpoint.export")), ("checkpointId", .string(checkpointId))]).json
-        return try CanvasCheckpointExportPlan(reply: try await coordinator.apply(query), canvas: registration.canvasId, document: registration.documentId)
+        let query = CanvasJSON.object([("kind", .string("checkpoint.export")), ("checkpointId", .string(checkpointId))] + (player ? [("player", .bool(true))] : [])).json
+        return try CanvasCheckpointExportPlan(reply: try await coordinator.apply(query), canvas: registration.canvasId, document: registration.documentId, player: player)
     }
     private func exportCheckpoint(_ registration: Registration, _ request: WireCanvasRequest) async throws -> String {
-        let plan = try await exportPlan(registration, checkpointId: request.checkpointId!)
+        let plan = try await exportPlan(registration, checkpointId: request.checkpointId!, player: request.player == true)
         let store = try storage(for: registration)
         let files = try CanvasExportWriter.write(plan, to: request.out!) { try store.getBlob($0, canvasId: registration.canvasId) }
         return CanvasJSON.object([("entry", .string(plan.entry)), ("files", .array(files.map(CanvasJSON.string))), ("checkpointId", .string(plan.checkpointId)), ("treeHash", .string(plan.treeHash))]).json
