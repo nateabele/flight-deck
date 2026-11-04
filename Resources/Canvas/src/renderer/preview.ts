@@ -49,12 +49,15 @@ window.addEventListener('message', event => {
   if (!['play', 'render', 'capture', 'restore-preview', 'restore-state', 'revision', 'render-updates', 'selection-mode', 'highlight', 'comparison', 'comparison-end'].includes(event.data.kind) || !nonce || event.data.nonce !== nonce) return;
   let result: unknown;
   try {
-    if (event.data.kind === 'comparison') { compare(event.data.before, event.data.after, event.data.scopeId); result = { comparisonRevision: event.data.after.revision, revision: renderer.appliedRevision }; }
+    // Play shows the live canvas: a comparison that answers after Play was entered is not drawn (the panel is told, and drops its plan).
+    if (event.data.kind === 'comparison' && renderer.playing) result = { ignored: 'playing', revision: renderer.appliedRevision };
+    else if (event.data.kind === 'comparison') { compare(event.data.before, event.data.after, event.data.scopeId); result = { comparisonRevision: event.data.after.revision, revision: renderer.appliedRevision }; }
     else if (event.data.kind === 'comparison-end') { endComparison(); result = { revision: renderer.appliedRevision }; }
     else if (event.data.kind === 'selection-mode') { wantsSelection = event.data.enabled === true; elements.selecting = wantsSelection && !renderer.playing; result = { enabled: elements.selecting }; }
     // Play mode is a view of the preview alone. While it is on, clicks play the comp instead of picking elements for comments.
     else if (event.data.kind === 'play') {
-      if (event.data.enabled === true) renderer.play(); else renderer.stop();
+      // An open comparison hides the live canvas: end it first. The live DOM keeps its local control values.
+      if (event.data.enabled === true) { endComparison(); renderer.play(); } else renderer.stop();
       elements.selecting = wantsSelection && !renderer.playing;
       result = { playing: renderer.playing, screen: renderer.currentScreen ?? null, revision: renderer.appliedRevision };
     }

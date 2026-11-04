@@ -142,7 +142,13 @@ export class HistoryPanel {
     this.message.textContent = (stale ? 'Previous Apply refused. Fresh comparison: review and click Apply again. ' : 'Read-only comparison. ') + (this.plan.conflicts.map(c => c.explanation).join('; ') || 'Apply commits only the selected scope.');
     this.detail.textContent = JSON.stringify({ sourceCheckpoint: this.plan.sourceCheckpointId, beforeHash: this.plan.beforeHash, afterHash: this.plan.afterHash,
       conflicts: this.plan.conflicts, discardedState: this.plan.restore?.discardedState ?? [], dependencyResolution: this.plan.restore?.dependencyResolution ?? null }, null, 2);
-    if (result.comparison?.after) await this.preview({ kind: 'comparison', ...result.comparison, scopeId: this.scope.value });
+    if (result.comparison?.after) {
+      // The preview declines to draw it while Play is on: then there is no comparison on screen to apply.
+      const shown = await this.preview({ kind: 'comparison', ...result.comparison, scopeId: this.scope.value }) as { ignored?: string } | undefined;
+      if (shown?.ignored) { this.invalidateComparison(); this.message.textContent = 'Comparison not shown: Play is on. Leave Play, then compare again.'; }
+    }
   }
+  /** The preview ended the comparison (entering Play): nothing is shown, so nothing is left to Apply. */
+  markComparisonEnded() { this.plan = null; this.applyButton.disabled = true; }
   private async leave() { this.plan = null; this.applyButton.disabled = true; await this.preview({ kind: 'comparison-end' }); }
 }

@@ -70,7 +70,10 @@ frame.addEventListener('load', () => frame.contentWindow!.postMessage({ channel:
 frame.src = 'preview.html';
 // Play mode is a view of the preview. Its controller holds the preview channel and nothing else: it cannot submit to the engine.
 const playButton = document.querySelector<HTMLButtonElement>('#play')!;
-const playMode = new PlayMode(message => previewCall(message), enabled => { document.body.toggleAttribute('data-play', enabled); playButton.setAttribute('aria-pressed', String(enabled)); });
+const playMode = new PlayMode(message => previewCall(message), enabled => {
+  // Entering Play drops any open history comparison (the preview has already ended it), so no Apply is left pointing at a comparison nobody sees.
+  if (enabled) historyPanel?.markComparisonEnded();
+  document.body.toggleAttribute('data-play', enabled); playButton.setAttribute('aria-pressed', String(enabled)); });
 playButton.addEventListener('click', () => {
   if (isolatedPreview) { status.textContent = 'Play is not available while a project adapter is shown.'; return; }
   void playMode.toggle().catch(error => { status.textContent = `Play refused: ${error instanceof Error ? error.message : String(error)}`; });
