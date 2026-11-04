@@ -21,6 +21,14 @@ final class CLIArgumentsProviderTests: XCTestCase {
         XCTAssertTrue(CLIHelp.text(for: "provider check").contains("--run-samples"))
     }
 
+    /// `--sample` makes one visual per kind with a cheap model; it is off unless named.
+    func testProviderCheckSampleFlag() throws {
+        XCTAssertEqual(try parse("provider", "check", "x", "--sample").command,
+                       .providerCheck(dir: "x", runSamples: false, sample: true))
+        XCTAssertEqual(try parse("provider", "check", "x").command, .providerCheck(dir: "x", runSamples: false, sample: false))
+        XCTAssertTrue(CLIHelp.text(for: "provider check").contains("--sample"))
+    }
+
     func testProviderCheckWithoutAFolderIsUsageError() {
         XCTAssertThrowsError(try parse("provider", "check")) {
             XCTAssertTrue(($0 as? CLIUsageError)?.message.contains("provider check") == true)

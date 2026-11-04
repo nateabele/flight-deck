@@ -1,0 +1,102 @@
+import Foundation
+import HostKit
+import IntakeKit
+
+/// `flightdeck provider check DIR --sample` (spec §9's last bullet, deferred by K-R6): makes one
+/// sample visual per kind with a cheap model, through the same steps planning takes — a draft
+/// folder with the kind's assets, the agent writing into it with Write confined there, the
+/// generator in the sandbox, and `VisualDraftValidator` — with the same two retries. It spends
+/// tokens, so it runs only when asked.
+public enum ProviderSample {
+    /// The cheap model a sample is made with: claude's Haiku, whose Write can be confined to the
+    /// draft (`HeadlessCommand.threadConfinesWrites`).
+    public static let defaultChoice = ModelChoice(agent: .claude, model: "haiku", effort: "")
+
+    /// One line per kind, and how many passed. `executor` is the agent (`ThreadTurnExecutor` for
+    /// the real CLI, a scripted one in tests); `sandbox` runs a generator.
+    public static func run(folder: URL, executor: any ThreadTurnExecuting, choice: ModelChoice = defaultChoice,
+                           sandbox: ProviderSandbox = ProviderSandbox(),
+                           scratch: URL = FileManager.default.temporaryDirectory) async -> (lines: [String], passed: Int, failed: Int) {
+        guard let manifest = try? ProviderManifestParser.load(folder: folder).manifest else {
+            return (["sample: skipped; the manifest did not load"], 0, 0)
+        }
+        // The author asked for this by name: the folder is read as the user's (`.user`), as
+        // `--run-samples` does, so its generator runs without a repo approval.
+        let host = ProviderHost(registry: ProviderRegistry(userRoot: folder.deletingLastPathComponent(), bundledRoot: nil,
+                                                           trustStore: ProviderTrustStore(directory: scratch)),
+                                disabled: { [] }, sandbox: sandbox)
+        let offers = host.kinds(repo: nil).filter { $0.providerID == manifest.id && $0.providerFolder.map {
+            URL(fileURLWithPath: $0).standardizedFileURL == folder.standardizedFileURL } ?? false }
+        var lines: [String] = []
+        var passed = 0, failed = 0
+        let root = scratch.appendingPathComponent("fd-provider-sample-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for offer in offers {
+            if let why = offer.unavailable {
+                lines.append("sample \(offer.kind): skipped; \(why)")
+                continue
+            }
+            let id = VisualID(rawValue: "sample") ?? VisualID(rawValue: "s")!
+            let intake = root.appendingPathComponent(offer.kind, isDirectory: true)
+            do {
+                try FileManager.default.createDirectory(at: intake, withIntermediateDirectories: true)
+                let draft = try VisualDraft.prepare(id, r: 1, offer: offer, intakeDirectory: intake)
+                let problems = await make(offer, draft: draft, id: id, intake: intake, host: host, executor: executor, choice: choice)
+                if problems.isEmpty {
+                    passed += 1
+                    let files = ((try? FileManager.default.contentsOfDirectory(atPath: draft.path)) ?? []).sorted()
+                    lines.append(ProviderCheck.clean("sample \(offer.kind): ok, made \(files.joined(separator: ", ")) with \(choice.model)"))
+                } else {
+                    failed += 1
+                    lines.append(ProviderCheck.clean("error: sample \(offer.kind): \(problems.joined(separator: " "))"))
+                }
+            } catch {
+                failed += 1
+                lines.append(ProviderCheck.clean("error: sample \(offer.kind): \(error)"))
+            }
+        }
+        return (lines, passed, failed)
+    }
+
+    /// The agent, then the generator, then validation, as `ThreadRunner` makes a round's visual:
+    /// a fresh session, then up to two retries on it with the problems. Empty when it passed.
+    static func make(_ offer: VisualKindOffer, draft: URL, id: VisualID, intake: URL, host: ProviderHost,
+                     executor: any ThreadTurnExecuting, choice: ModelChoice) async -> [String] {
+        let job = VisualJob(id: "sample", visualID: id, kind: offer.kind, brief: "A small, typical example of: \(offer.summary)",
+                            by: .you, checkpoint: 0, createdAt: Date())
+        let instructions = offer.instructions.flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
+        var prompt = VisualPrompts.make(job, offer: offer, draft: draft, instructions: instructions, project: intake, fresh: true)
+        var session: String?
+        var problems: [String] = []
+        for attempt in 1...(1 + ThreadRunner.retries) {
+            let runs = intake.appendingPathComponent("runs", isDirectory: true).appendingPathComponent("\(attempt)")
+            let request = ThreadTurnRequest(thread: ThreadID(), agent: choice.agent, model: choice.model, effort: choice.effort,
+                                            project: intake, readable: [], prompt: prompt, resumeSessionID: session,
+                                            runDirectory: runs, activityURL: intake.appendingPathComponent("activity.json"),
+                                            writable: draft)
+            let outcome: ThreadTurnOutcome
+            do { outcome = try await executor.run(request) } catch { return ["the agent didn't run: \(error)"] }
+            switch outcome {
+            case .failed(let diagnosis, _): return ["the agent failed: \(diagnosis.detail)"]
+            case .malformed(_, let s): session = s ?? session
+            case .answered(_, let s): session = s
+            }
+            var comp: CanvasCompResult?
+            switch await host.generate(offer, draft: draft, intake: UUID(), visualID: id, revision: 1) {
+            case .nothingToRun, .generated: break
+            case .comp(let made): comp = made
+            case .failed(let why):
+                problems = [why]
+                prompt = VisualPrompts.retry(problems, draft: draft)
+                continue
+            }
+            switch VisualDraftValidator.validate(draft: draft, offer: offer, comp: comp) {
+            case .success: return []
+            case .failure(let found):
+                problems = found.problems
+                prompt = VisualPrompts.retry(problems, draft: draft)
+            }
+        }
+        return problems
+    }
+}

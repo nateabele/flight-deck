@@ -57,7 +57,8 @@ public enum CLICommand: Equatable {
     /// `provider check DIR`: validates a visual provider's folder. Local like `intakeRun`:
     /// `main.swift` runs it before any transport exists, since it reads files and never asks
     /// Flight Deck anything.
-    case providerCheck(dir: String, runSamples: Bool)
+    /// `sample`: make one sample visual per kind with a cheap model (`--sample`, spends tokens).
+    case providerCheck(dir: String, runSamples: Bool, sample: Bool = false)
     /// `intake threads`: the detached ThreadRunner for one intake's ask threads, intercepted in
     /// `main.swift` exactly as `intakeRun` is.
     case intakeThreads(id: UUID, root: String)
@@ -479,14 +480,16 @@ public enum CLIArguments {
         case "check":
             let dir = try c.requirePositional("provider check: missing the provider folder")
             var runSamples = false
+            var sample = false
             while let flag = c.nextFlag() {
                 switch flag {
                 case "--run-samples": runSamples = true
+                case "--sample": sample = true
                 default: throw Cursor.unknownFlag(flag, in: "provider check")
                 }
             }
             try c.end(verb: "provider check")
-            return .providerCheck(dir: dir, runSamples: runSamples)
+            return .providerCheck(dir: dir, runSamples: runSamples, sample: sample)
         default:
             throw CLIUsageError("provider: unknown subcommand \"\(sub)\"")
         }

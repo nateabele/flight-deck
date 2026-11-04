@@ -167,3 +167,49 @@ final class ProviderHostTests: XCTestCase {
         }
     }
 }
+
+/// `provider check --sample`: one visual per kind, made and validated as planning does, with a
+/// scripted agent (no tokens).
+final class ProviderSampleTests: XCTestCase {
+    private final class Agent: ThreadTurnExecuting, @unchecked Sendable {
+        let lock = NSLock()
+        var requests: [ThreadTurnRequest] = []
+        let write: @Sendable (URL, Int) -> Void
+        init(write: @escaping @Sendable (URL, Int) -> Void) { self.write = write }
+        func run(_ r: ThreadTurnRequest) async throws -> ThreadTurnOutcome {
+            let n = lock.withLock { requests.append(r); return requests.count }
+            if let draft = r.writable { write(draft, n) }
+            return .answered(ThreadAnswer(reply: "ok"), sessionID: "s")
+        }
+    }
+
+    func testEachKindIsMadeInADraftAndValidated() async throws {
+        let root = try XCTUnwrap(ProviderHost.bundledRoot())
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ProviderSample-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let agent = Agent { draft, _ in
+            try? Data("flowchart TD\n  a --> b\n".utf8).write(to: draft.appendingPathComponent("diagram.mmd"))
+            try? Data(#"{"title":"Sample"}"#.utf8).write(to: draft.appendingPathComponent("visual.json"))
+        }
+        let made = await ProviderSample.run(folder: root.appendingPathComponent("fd.diagram.mermaid"), executor: agent,
+                                            scratch: tmp)
+        XCTAssertEqual(made.passed, 5, made.lines.joined(separator: "\n"))
+        XCTAssertEqual(made.failed, 0)
+        XCTAssertTrue(made.lines.contains("sample diagram.sequence: ok, made diagram.mmd, visual.json with haiku"), made.lines.joined(separator: "\n"))
+        XCTAssertTrue(agent.requests.allSatisfy { $0.writable != nil && $0.agent == .claude && $0.model == "haiku" })
+    }
+
+    func testASampleThatKeepsFailingIsReportedAfterTwoRetries() async throws {
+        let root = try XCTUnwrap(ProviderHost.bundledRoot())
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ProviderSample-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let agent = Agent { draft, _ in
+            try? Data("<svg><image href=\"https://x.example/a.png\"/></svg>".utf8).write(to: draft.appendingPathComponent("diagram.svg"))
+            try? Data(#"{"title":"Sample"}"#.utf8).write(to: draft.appendingPathComponent("visual.json"))
+        }
+        let made = await ProviderSample.run(folder: root.appendingPathComponent("fd.diagram.svg"), executor: agent, scratch: tmp)
+        XCTAssertEqual(made.failed, 1)
+        XCTAssertEqual(agent.requests.count, 3)
+        XCTAssertEqual(made.lines, ["error: sample diagram.svg: diagram.svg reaches outside the visual: https://x.example/a.png"])
+    }
+}

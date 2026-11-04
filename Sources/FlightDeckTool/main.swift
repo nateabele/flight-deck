@@ -54,13 +54,23 @@ if case .index(let args) = invocation.command {
 // `provider check` reads a folder and runs a sandboxed sample; it asks Flight Deck nothing, so it
 // is intercepted here, before the socket setup, and works with the app closed. Exit 0 valid,
 // 1 problems, 2 usage error (above).
-if case .providerCheck(let dir, let runSamples) = invocation.command {
+if case .providerCheck(let dir, let runSamples, let sample) = invocation.command {
     let folder = URL(fileURLWithPath: dir, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
     Task {
         let report = await ProviderCheck.run(folder: folder.standardizedFileURL, runSamples: runSamples)
         print(report.text)
+        var code = report.exitCode
+        // `--sample` (spends tokens): one visual per kind, made and checked as planning does.
+        // Only for a provider that passed; a broken one is never partly sampled.
+        if sample, code == 0 {
+            let made = await ProviderSample.run(folder: folder.standardizedFileURL,
+                                                executor: ThreadTurnExecutor(runner: SystemCommandRunner(), environment: env))
+            made.lines.forEach { print($0) }
+            print("samples: \(made.passed) made, \(made.failed) failed")
+            if made.failed > 0 { code = 1 }
+        }
         fflush(stdout)
-        exit(report.exitCode)
+        exit(code)
     }
     dispatchMain()
 }
