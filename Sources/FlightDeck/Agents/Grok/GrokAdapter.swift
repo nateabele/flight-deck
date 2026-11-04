@@ -59,8 +59,15 @@ struct GrokAdapter: AgentAdapter {
 
     /// Control characters only, the shared half (`AgentTitle.sanitized`): the name is typed into
     /// grok's composer behind the same injection gate claude's is, and a pty is not a shell.
+    ///
+    /// **Capped at 100, grok's own limit, not the sidebar's 120.** Live-probed (1.0.30): `/rename`
+    /// with a 119-character name leaves `summary.json` on the PREVIOUS title, silently, while a
+    /// 100-character one lands. A longer cap here would put a name in the sidebar that grok
+    /// never took, and the two would disagree until the tab was renamed again.
+    nonisolated static let maxTitleLength = 100
+
     nonisolated static func sanitizedTitle(_ raw: String) -> String? {
-        AgentTitle.sanitized(raw, removing: CharacterSet())
+        AgentTitle.sanitized(raw, removing: CharacterSet(), maxLength: maxTitleLength)
     }
 
     /// grok's own title lives in `summary.json` beside the transcript, not in it: the auto

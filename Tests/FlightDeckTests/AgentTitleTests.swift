@@ -96,4 +96,12 @@ final class AgentTitleTests: XCTestCase {
         XCTAssertEqual(AgentID.claude.identity(fromHomeData: claudeFile)?.email, "a@b.c")
         XCTAssertNil(AgentID.codex.identity(fromHomeData: claudeFile))
     }
+
+    /// grok silently ignores a `/rename` longer than 100 characters (live-probed, 1.0.30), so
+    /// the sidebar title must be capped there or it shows a name grok never took.
+    func testGrokCapsTitlesAtItsOwnHundredCharacterLimit() {
+        XCTAssertEqual(AgentID.grok.sanitizedTitle(String(repeating: "x", count: 200))?.count, 100)
+        XCTAssertEqual(AgentID.grok.sanitizedTitle(String(repeating: "x", count: 100))?.count, 100)
+        XCTAssertEqual(AgentID.claude.sanitizedTitle(String(repeating: "x", count: 200))?.count, 120)
+    }
 }
