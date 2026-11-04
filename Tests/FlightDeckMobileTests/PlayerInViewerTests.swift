@@ -5,8 +5,8 @@ import XCTest
 
 /// The exported canvas player, inside the phone viewer's own pieces on a real iOS WKWebView: `VisualSchemeHandler` (resolve, and the CSP it
 /// sends on every response), `VisualWebConfig.makeConfiguration` (the non-persistent store, the document-start lockdown script, the content rule
-/// list) and `VisualSchemeHandler.allowsNavigation`. The viewer's navigation delegate is a private type inside `VisualWebView`, so this test
-/// implements the same one-line decision (`allowsNavigation ? .allow : .cancel`, no new windows) and logs what it was asked.
+/// list) and `VisualWebConfig.decide(_:in:_:)`. The viewer's navigation delegate is a private type inside `VisualWebView`, so this test's delegate
+/// calls the very same `decide` (the rule plus the child-frame presence check) and logs what it was asked and answered; no new windows.
 ///
 /// The revision is opened the way the viewer opens it: `VisualViewerModel.entryPath(in:)` and `entryURL` choose the page from the revision's file
 /// list (the export sits under `export/`, as V1/V2 write it), and the state and size switches are the URL's fragment and query.
@@ -28,16 +28,16 @@ final class PlayerInViewerTests: XCTestCase {
         var done: CheckedContinuation<Void, Error>?
         /// Every navigation decision the viewer's rule was asked for: URL, whether it is the main frame, and the answer.
         var decisions: [String] = []
-        /// THE one place this test asks the viewer's navigation rule. Master's rule takes the URL only; the branch that admits `about:srcdoc` for the
-        /// player's frame shape takes `allowsNavigation(to: url, targetIsMainFrame: navigationAction.targetFrame?.isMainFrame)`: change this line only.
-        static func viewerAllows(_ navigationAction: WKNavigationAction) -> Bool { VisualSchemeHandler.allowsNavigation(to: navigationAction.request.url) }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done?.resume(); done = nil }
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { done?.resume(throwing: error); done = nil }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { done?.resume(throwing: error); done = nil }
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-            let url = navigationAction.request.url, allowed = Self.viewerAllows(navigationAction)
-            decisions.append("\(navigationAction.targetFrame?.isMainFrame == false ? "subframe" : "main") \(url?.absoluteString.prefix(60) ?? "nil") -> \(allowed ? "allow" : "cancel")")
-            decisionHandler(allowed ? .allow : .cancel)
+            // Exactly the app's decision: the navigation rule, and for a child frame the isolated-world presence check (any error cancels it).
+            let url = navigationAction.request.url, kind = navigationAction.targetFrame?.isMainFrame == false ? "subframe" : "main"
+            VisualWebConfig.decide(navigationAction, in: webView) { [weak self] allowed in
+                self?.decisions.append("\(kind) \(url?.absoluteString.prefix(60) ?? "nil") -> \(allowed ? "allow" : "cancel")")
+                decisionHandler(allowed ? .allow : .cancel)
+            }
         }
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
     }
@@ -56,7 +56,8 @@ final class PlayerInViewerTests: XCTestCase {
         // The viewer's own entry choice, not a hand-written player URL.
         let model = VisualViewerModel(intake: UUID(), ref: WireVisualRef(id: id, revision: revision, files: files), state: fragment, loader: nil)
         model.state = fragment; model.size = query?.replacingOccurrences(of: "size=", with: "")
-        XCTAssertEqual(model.entryPath, "export/index.html", "the viewer opens the player, not the first page by name (\(paths.filter { $0.hasSuffix(".html") }.joined(separator: ", ")))")
+        XCTAssertEqual(model.entryURL?.path, "/r7/export/index.html", "the model's own entry URL names the player page")
+        XCTAssertEqual(VisualViewerModel.entryPath(in: files), "export/index.html", "the viewer opens the player, not the first page by name (\(paths.filter { $0.hasSuffix(".html") }.joined(separator: ", ")))")
         XCTAssertEqual(paths.filter { $0.hasSuffix(".html") }.sorted().first, "export/about@desktop.html", "without index.html the first page by name would have been a static screen")
         let handler = VisualSchemeHandler(cache: cache, visualID: id, revision: revision, files: files)
         let rules = await VisualWebConfig.compileRules()
@@ -166,6 +167,8 @@ final class PlayerInViewerTests: XCTestCase {
         XCTAssertEqual(contentWindow, "undefined", "the lockdown removed contentWindow, and the player never touches it")
         try await Task.sleep(nanoseconds: 700_000_000)
         let subframe = delegate.decisions.filter { $0.hasPrefix("subframe") }
+        XCTAssertFalse(subframe.isEmpty, "the child frame's load was decided")
+        XCTAssertTrue(subframe.allSatisfy { $0.hasPrefix("subframe about:srcdoc -> allow") }, "the srcdoc frame is admitted as a subframe: \(subframe)")
         note("navigation decisions for subframes: \(subframe.isEmpty ? "none asked" : subframe.joined(separator: " | "))")
         let height = try await string(view, "document.querySelector('iframe').getBoundingClientRect().height")
         note("ManagedHTML frame box height: \(height ?? "nil")")
@@ -179,6 +182,7 @@ final class PlayerInViewerTests: XCTestCase {
         let b = (backBox ?? "").split(separator: ",").compactMap { Double($0) }
         let control = try await colourCount(view, CGRect(x: b[0], y: b[1], width: b[2], height: b[3]))
         XCTAssertGreaterThan(control, 1, "the pixel probe can see drawn content")
+        XCTAssertGreaterThan(colours, 1, "the ManagedHTML content draws inside the admitted frame (a blank frame is one colour)")
         note("ManagedHTML frame pixels: \(colours) distinct colours (1 = blank, more = drawn); control (Back button) \(control)")
         let errorsAfterFrame = try await string(view, "JSON.stringify(window.__errors)"); XCTAssertEqual(errorsAfterFrame, "[]")
         // The player itself is still alive after the frame was decided.
