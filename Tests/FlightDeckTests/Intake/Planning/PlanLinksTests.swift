@@ -246,6 +246,55 @@ final class PlanLinksTests: XCTestCase {
         XCTAssertEqual(recorder.opened, [URL(fileURLWithPath: "/Users/me/larkOS/docs/x.md")])
     }
 
+    /// AppKit keeps `NSApp.currentEvent` as the last event the app took until it takes another,
+    /// so a press that arrives with no event of its own (VoiceOver's) can find an old plain click
+    /// there: one another window handled, or one this window handled seconds ago. Neither is this
+    /// press, and it opens. A plain click this window is handling now still places the caret.
+    @MainActor
+    func testAnAccessibilityPressAfterAnOldPlainClickStillOpens() {
+        let text = "Read [the doc](docs/x.md)."
+        let (coordinator, view, window, recorder) = editor(text)
+        defer { coordinator.timer?.invalidate(); window.close(); Self.take(Self.harmless()) }
+        let at = (text as NSString).range(of: "the doc").location
+        let target = URL(fileURLWithPath: "/Users/me/larkOS/docs/x.md")
+        let now = ProcessInfo.processInfo.systemUptime
+
+        Self.take(Self.plainUp(window: 0, at: now))
+        XCTAssertEqual(NSApp.currentEvent?.type, .leftMouseUp, "AppKit keeps the event it last took")
+        view.clicked(onLink: "docs/x.md", at: at + 1)
+        XCTAssertEqual(recorder.opened, [target], "another window's click is not this press")
+
+        recorder.opened = []
+        Self.take(Self.plainUp(window: window.windowNumber, at: now - 5))
+        view.clicked(onLink: "docs/x.md", at: at + 1)
+        XCTAssertEqual(recorder.opened, [target], "this window's click from five seconds ago is not this press")
+
+        recorder.opened = []
+        Self.take(Self.plainUp(window: window.windowNumber, at: ProcessInfo.processInfo.systemUptime))
+        view.clicked(onLink: "docs/x.md", at: at + 1)
+        XCTAssertEqual(recorder.opened, [], "the plain click being handled places the caret and opens nothing")
+    }
+
+    @MainActor
+    private static func plainUp(window: Int, at timestamp: TimeInterval) -> NSEvent {
+        NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: [], timestamp: timestamp, windowNumber: window,
+                           context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!
+    }
+
+    @MainActor
+    private static func harmless() -> NSEvent {
+        NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0)!
+    }
+
+    /// Posts `event` and takes it from the queue, as the run loop would: it is then `NSApp.currentEvent`.
+    @MainActor
+    private static func take(_ event: NSEvent) {
+        NSApp.postEvent(event, atStart: false)
+        _ = NSApp.nextEvent(matching: NSEvent.EventTypeMask(type: event.type), until: Date(timeIntervalSinceNow: 1),
+                            inMode: .default, dequeue: true)
+    }
+
     /// ⌘ over a link underlines it and shows where it goes; releasing ⌘ (or leaving the link)
     /// takes both away. The underline is drawn over the text: the stored plan never changes.
     @MainActor

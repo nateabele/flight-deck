@@ -73,6 +73,19 @@ final class CardPlacementTests: XCTestCase {
         XCTAssertFalse(SplitFlapText.isKeyboardFocus(focused: false, event: .keyDown))
     }
 
+    /// `NSApp.currentEvent` is the last event the app took, kept until the next one: a keystroke
+    /// from seconds ago is not what moved focus now (VoiceOver, or code, did), so no card opens.
+    @MainActor
+    func testAKeystrokeFromEarlierIsNotKeyboardFocusNow() {
+        func key(at timestamp: TimeInterval) -> NSEvent? {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: timestamp, windowNumber: 0,
+                             context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        XCTAssertTrue(SplitFlapText.isKeyboardFocus(focused: true, current: key(at: now)), "the Tab being handled")
+        XCTAssertFalse(SplitFlapText.isKeyboardFocus(focused: true, current: key(at: now - 5)), "a Tab from five seconds ago")
+    }
+
     // MARK: - Trailing
 
     /// `.trailing`: beside the anchor, a gap off its trailing edge, top edges aligned.

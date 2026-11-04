@@ -262,7 +262,7 @@ struct DeparturesBoard: View {
                 // every second, and the tape catches up the moment a new round takes off.
                 .onAppear { if let id = followID { proxy.scrollTo(id, anchor: .center) } }
                 .onChange(of: focusedSlot) { _, id in
-                    keyboardSlot = SplitFlapText.isKeyboardFocus(focused: id != nil, event: NSApp.currentEvent?.type) ? id : nil
+                    keyboardSlot = SplitFlapText.isKeyboardFocus(focused: id != nil, current: NSApp.currentEvent) ? id : nil
                 }
                 .onChange(of: followID) { _, id in
                     guard let id else { return }

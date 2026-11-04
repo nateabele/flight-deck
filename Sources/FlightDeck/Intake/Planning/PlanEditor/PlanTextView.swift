@@ -1916,8 +1916,12 @@ class PlanNSTextView: NSTextView {
     /// AppKit's link click — a click on a `.link` run, or VoiceOver's press on the AXLink.
     /// A plain click in an editor places the caret, it never navigates; anything else (the
     /// accessibility press has no mouse event) opens the link.
+    /// AppKit's click on a link and VoiceOver's press both land here. Only a click brings an event
+    /// of its own; a press finds whatever event the app took last, so that one counts only when it
+    /// is this window's and current (`HandledEvent`), or a press after an old plain click (here or
+    /// in another window) would place the caret instead of opening.
     override func clicked(onLink link: Any, at charIndex: Int) {
-        linkClicked(at: charIndex, event: NSApp.currentEvent)
+        linkClicked(at: charIndex, event: HandledEvent.current(NSApp.currentEvent, for: window))
     }
 
     /// `clicked(onLink:at:)` with the event that caused it passed in, for tests.
