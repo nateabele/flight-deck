@@ -770,6 +770,28 @@ What was built differs from §7–§8, §10 and §12 in these ways. These bind o
   `export/<state>@<size>.html`, falling back to the defaults; without it a comp is any other visual.
 - **Release (§12, §18).** Unchanged code path: `PlanExporter` copies the manifest's files, which for a comp are the stored `export/`
   and snapshots, plus `pins.json`; the comp README names the entry page. Nothing asks the canvas at release.
+- **One canvas, two writers (review D, round 1).** An agent's revision n is a delta against n−1, so the maker first
+  restores the head to checkpoint `<visual>-r<n-1>` (`restore.preview`/`restore.apply`, `preserve-compatible`, a new
+  branch) when an unsaved edit or an older revision opened in edit mode moved it, and only then streams and
+  checkpoints. A retained `<visual>-r<n>` counts as this path's own retry only by its label: an agent's checkpoint is
+  labelled `<visual>-r<n> · agent`, a human save `<visual>-r<n>`; any other is "already taken by another edit". The
+  human-edit path never creates a checkpoint ("not a saved edit"), and an `r<n>` on disk not made by this saved edit is
+  a failure, never passed off as it. ThreadRunner still takes the human edit's n from the app (max + 1 is a follow-up).
+- **The head plan shows block states as they are now** (`block.json`); an older plan shows its checkpoint's record.
+  So a saved comp edit shows as soon as ThreadRunner lands it (the block watches for it), and the next save is n+2.
+- **Staging (D-M1).** The app's canvas writes a human edit's export and snapshots into
+  `threads/comp-edits/<visual>-r<n>.draft/`, a folder ThreadRunner names outside `visuals/`; ThreadRunner writes the
+  manifest and moves it into `visuals/<id>/r<n>/`. A stop (cancellation) keeps the job queued; any failure removes the draft.
+- **Release refuses an incomplete comp** (`PlanExporter.Failure.incompleteComp`): an entry page under `export/` and
+  at least one snapshot must be stored. It never re-exports.
+- **The Mac comp web view carries a content rule list** (`CanvasAttachmentRules`): the phone's shape, block every load
+  and un-block the one source the view reads. That source is `file:` on the Mac (the verified export folder, read through
+  `loadFileURL`), where the phone's is `fdvisual:`. No page loads before the list is on the view.
+- **Comments in a transient state wait.** `IntakeThreadInboxError.later` (intake not shaping, or no integrator yet)
+  keeps the canvas row queued without counting toward its uncertain limit; only a gone intake (unknown, released,
+  discarded) refuses.
+- **Bounds.** Each `flightdeck canvas` run has a deadline (180 s; the run is cancelled, which ends the process); pins are
+  appended only when the list changed.
 - **The phone and a future player script.** The export pages carry no script today. For a read-only player in `export-checkpoint`
   to run on the phone it must: be a file of the export (served by `fdvisual:`, so `script-src fdvisual:` allows it) or inline; use no
   `eval`; not need `frame-src` (the viewer's CSP is `frame-src 'none'` and `lockdownScript` removes `contentWindow`/`contentDocument`
