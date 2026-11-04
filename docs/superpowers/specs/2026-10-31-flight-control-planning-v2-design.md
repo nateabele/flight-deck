@@ -856,12 +856,18 @@ confinement") are the truth. The spike's numbers are in
 
 - **F-R1, containers first.** Round seats, thread turns, triage and the sign-in check call
   `AgentSandbox.confine`. With `docker` running (OrbStack or Docker Desktop) and the image built,
-  the agent runs in a fresh container. Otherwise it runs in stream C's sandbox, which is
-  unchanged, and the launch records why. Apple's `container` CLI is not supported (it is not
+  the agent runs in a fresh container. On a Mac with no runtime installed (no `docker` command and
+  no runtime socket), it runs in stream C's sandbox, and the launch records why. **On a Mac with
+  a runtime installed, it never falls back** (the maintainer's ruling on re-review 3, N-2b: the sandbox
+  cannot keep an agent off the runtime's bridge, where an unauthenticated container service was
+  reachable). A runtime that doesn't answer, an image still building or failed, or a login that
+  can't be handed over refuses the agent with the reason
+  (`AgentSandboxError.containerUnavailable`), for example "Docker or OrbStack is installed but
+  not answering: start it, then try again". Apple's `container` CLI is not supported (it is not
   installed on the Mac this was measured on).
 - **F-R2, the image** is built by Flight Deck from the committed Dockerfile. Every input is pinned.
   The tag is `flightdeck-agent:<hash>`. The build runs in the background on first use and after
-  any change, and turns run sandboxed meanwhile with the build step as their note.
+  any change. Until it is done, agents are refused with the build step in the reason.
 - **F-R3, nothing of the Mac's but the mounts.** The repo and the workspace are read-only (a
   worktree's main `.git` too). The writable folders (A's draft) and the scratch are read-write.
   The agent also gets its own persistent home, one per agent, account and project, and the
@@ -877,7 +883,7 @@ confinement") are the truth. The spike's numbers are in
   the Mac into root-owned memory in the container as the container starts. Every shell, `rg` and
   `git` the CLI starts runs under Landlock with no access to it. The CLIs are execute-only, so
   their `/proc` entries are closed to their own shells. A login that expires within 30 minutes is
-  not handed over: that turn runs sandboxed.
+  not handed over, and the agent is refused until its CLI has refreshed it on the Mac.
 - **F-R6, agy stays refused.** Its in-process `view_file` has no confining setting, and the agy
   process must read its login, so a container does not change C's ruling.
 - **F-R7, records.** `RunRecord` and `ThreadTurn` gain optional `confinement` and
@@ -886,4 +892,5 @@ confinement") are the truth. The spike's numbers are in
   `docker rm -f` on cleanup). A stopped turn's container is removed by name. A container whose
   runner has gone is removed at the next launch. Each CLI runs under a 3-hour ceiling.
 - **N-3** is closed for every agent that runs in a container. It stays open for the sandbox
-  fallback (a Mac with no container runtime).
+  fallback, which now runs only on a Mac with no container runtime installed. N-2b cannot arise
+  there.

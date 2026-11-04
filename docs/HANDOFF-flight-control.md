@@ -364,8 +364,10 @@ Spec §5, §6, §10, §11, with the plan's rulings R1–R9 and the ledger's ruli
   `threadReadsFilesOnly` is false for all. See ARCHITECTURE.md, "Agent confinement".
   Wave 2 stream F: with docker or OrbStack running, every planning agent runs in a fresh Linux
   container instead (`AgentSandbox.confine` → `AgentContainer`). The image is built from
-  `Sources/IntakeKit/AgentContainer/Dockerfile` on first use, with turns sandboxed until it is
-  ready. The container sees only the repo, the workspace, the writable folders and its own home,
+  `Sources/IntakeKit/AgentContainer/Dockerfile` on first use. A Mac with no runtime installed
+  falls back to the sandbox. On a Mac with one installed, an agent that can't run in a container
+  (daemon stopped, image building or failed) is refused with the reason, never sandboxed
+  (re-review 3, N-2b). The container sees only the repo, the workspace, the writable folders and its own home,
   and reaches the internet but nothing on the Mac. Its CLI's login has no refresh token and is
   unreadable to its shells (Landlock). agy stays refused. Each turn records where it ran, and
   the thread header says "in a container" or "sandboxed".

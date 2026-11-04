@@ -3200,9 +3200,13 @@ and sends `intake.thread.*` and `intake.diff.decide` only while the detail's `th
 
 *Containers first (stream F, 2026-11-04).* Every caller below goes through
 `AgentSandbox.confine`, not `wrap`. When `docker` answers (OrbStack or Docker Desktop) and the
-agent image is built, the agent runs in a fresh Linux container (`AgentContainer`). Otherwise it
-runs in the `sandbox-exec` profile described after this, and the launch carries the reason
-(`AgentLaunch.confinementNote`). The Mac sandbox cannot close one hole: any same-user process
+agent image is built, the agent runs in a fresh Linux container (`AgentContainer`). Only on a Mac
+with no runtime installed (`Availability.absent`: no `docker` command and no runtime socket) does
+it run in the `sandbox-exec` profile described after this, with the reason on the launch
+(`AgentLaunch.confinementNote`). An installed runtime that can't run the turn (`.failing`) refuses
+the agent with `AgentSandboxError.containerUnavailable`. That covers a stopped daemon, an image
+still building or failed, and a login that can't be handed over. The reason is re-review 3 N-2b:
+the sandbox cannot deny the runtime's bridge subnet, where container services are reachable. The Mac sandbox cannot close one hole: any same-user process
 reads every other's environment through `KERN_PROCARGS2` (re-review C, N-3). A container sees
 none of the Mac's processes.
 
@@ -3211,9 +3215,9 @@ none of the Mac's processes.
   helpers by version and sha256. The tag is `flightdeck-agent:<first 16 hex of the file's
   sha256>`, never `latest`. When the image is missing, `AgentContainerRuntime.availability`
   starts one background `docker build` (one at a time, `build.lock`, progress in
-  `~/Library/Application Support/Flight Deck/agent-image/build.log`). Turns run sandboxed until
-  the build finishes, with "the container image is being built (step N/M)" as their note. A
-  failed build is retried after ten minutes. A good build removes older `flightdeck-agent` tags.
+  `~/Library/Application Support/Flight Deck/agent-image/build.log`). Until the build finishes,
+  agents are refused with "Flight Deck is building its agent container image (step N/M): try
+  again when it finishes". A failed build is retried after ten minutes. A good build removes older `flightdeck-agent` tags.
 - **Run.** `docker run --rm --init --pull never --network bridge --cap-drop ALL` (plus
   `NET_ADMIN`, `SETUID`, `SETGID`, `SETPCAP` for the init alone), `no-new-privileges`, a
   read-only root, tmpfs `/tmp` and `/run`, IPv6 off, and `--pids-limit 2048`. The labels are
@@ -3238,8 +3242,8 @@ none of the Mac's processes.
   variable and `XDG_*` moved into the container. git gets `safe.directory=*` plus the sandbox's
   command-disabling overrides.
 - **Login** (`AgentLogin`): only the turn's CLI's, refresh token removed (codex's emptied: with no
-  field it sends no bearer), refused if it expires within 30 minutes (the turn runs sandboxed,
-  where the CLI can refresh). claude's comes from its keychain item, the others from their
+  field it sends no bearer). A login that expires within 30 minutes is refused, and so is the
+  agent, until its CLI refreshes it on the Mac. claude's comes from its keychain item, the others from their
   files, and opencode's is narrowed to the model's provider. It is written 0600 into a 0700
   folder beside the scratch, with a `manifest`. The init moves each file into root-owned
   `/run/fd-live`, which removes it from the Mac at once, and links it from the CLI's path. Every
@@ -3257,7 +3261,7 @@ none of the Mac's processes.
   `git log -200`: 176 ms. The research note is
   `docs/superpowers/research/2026-11-04-agent-containers.md`.
 
-The sandbox, unchanged, is the fallback:
+The sandbox, unchanged, is the fallback on a Mac with no container runtime:
 
 
 Every headless planning agent — round seats (`RoundExecutor.attempt`), thread turns
