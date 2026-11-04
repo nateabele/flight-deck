@@ -177,7 +177,9 @@ let runner = CLIRunner(
     finish: { code in
         // CLIRunner itself never prints for 69 or 77 — the comment on `disconnected(_:)` says
         // the path is main's to supply, so this is the only place either message is printed.
-        if code == 69 {
+        if code == 69, socketPath.utf8.count > FleetSocketError.maxLocalPathBytes {
+            writeStderr("flightdeck: the control socket path is \(socketPath.utf8.count) bytes; macOS allows at most \(FleetSocketError.maxLocalPathBytes)")
+        } else if code == 69 {
             writeStderr("flightdeck: cannot reach Flight Deck at \(socketPath)")
         } else if code == 77 {
             writeStderr("flightdeck: the agent's sandbox blocked the control socket at \(socketPath)")
