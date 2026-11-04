@@ -276,6 +276,13 @@ private struct ThreadHeaderView: View {
                 // read files only (R1), and the header says so.
                 agentMenu
                 if header.readsFilesOnly { Text("reads files only").foregroundStyle(.secondary).font(.system(size: 11)) }
+                if let confinement = header.confinement {
+                    Text(confinement.label).foregroundStyle(.secondary).font(.system(size: 11))
+                        .help(confinement == .container
+                              ? "The agent ran in a Linux container: it can't see this Mac's other files, apps or keychain."
+                              : "The agent ran in this Mac's sandbox" + (header.confinementNote.map { ": \($0)" } ?? "."))
+                        .accessibilityIdentifier("thread-confinement")
+                }
                 Toggle("Auto-accept diffs", isOn: Binding(get: { model.autoAccept(id) }, set: { model.setAutoAccept(id, $0) }))
                     .toggleStyle(.switch)
                     .controlSize(.mini)

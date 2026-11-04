@@ -233,7 +233,7 @@ public struct AgentContainer: Sendable {
         do { try FileManager.default.createDirectory(at: agentHome, withIntermediateDirectories: true) } catch {
             throw .unavailable("could not make the agent's container home: \(error.localizedDescription)")
         }
-        let loginFolder = scratch.deletingLastPathComponent().appendingPathComponent(scratch.lastPathComponent + "-login", isDirectory: true)
+        let loginFolder = Self.loginFolder(for: scratch)
         var staged: [AgentLogin.Staged] = []
         if let agent {
             do { staged = try login.stage(agent, environment: environment, arguments: command.arguments, into: loginFolder) } catch {
@@ -272,6 +272,12 @@ public struct AgentContainer: Sendable {
             for target in targets { unlink(target) }
         }
         return launch
+    }
+
+    /// The turn's login folder, beside its scratch (never inside it: the scratch is mounted
+    /// where the agent reads it).
+    public static func loginFolder(for scratch: URL) -> URL {
+        scratch.deletingLastPathComponent().appendingPathComponent(scratch.lastPathComponent + "-login", isDirectory: true)
     }
 
     /// One persistent home per agent, account and project: sessions survive for `--resume`,

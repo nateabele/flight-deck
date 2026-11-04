@@ -65,6 +65,10 @@ struct ThreadHeaderModel: Equatable {
     let status: ThreadStatus
     /// The agent answers from the files alone (Grok, OpenCode): said in the header.
     let readsFilesOnly: Bool
+    /// Where the latest turn's agent ran (stream F): "in a container" or "sandboxed", with why
+    /// a container wasn't used as its help. Nil before any turn has run an agent.
+    var confinement: AgentConfinement? = nil
+    var confinementNote: String? = nil
 }
 
 /// What the store held at one poll. Equatable so a poll that finds nothing new publishes nothing.
@@ -435,10 +439,12 @@ final class ThreadPanelModel: ObservableObject {
         guard let record = record(id) else { return nil }
         let follows = versionLabel(record.followsCheckpoint) ?? "checkpoint \(record.followsCheckpoint)"
         let quote = record.anchor.note?.quote
+        let ran = turns(id).last { $0.confinement != nil }
         return ThreadHeaderModel(title: record.title, agent: "\(record.agent.rawValue) · \(record.model) · \(record.effort)",
                                  follows: "on \(follows)", quote: quote?.isEmpty == false ? quote : nil,
                                  section: record.anchor.note?.section.map(Self.sectionLabel), status: record.status,
-                                 readsFilesOnly: HeadlessCommand.threadReadsFilesOnly(record.agent))
+                                 readsFilesOnly: HeadlessCommand.threadReadsFilesOnly(record.agent),
+                                 confinement: ran?.confinement, confinementNote: ran?.confinementNote)
     }
 
     /// The agents and models the header menu offers.

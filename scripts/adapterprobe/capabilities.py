@@ -1320,6 +1320,21 @@ def _read_confined(ctx, agent):
     return Observation(declared=True, observed=bool(out.get("confined")), detail=out.get("detail", ""))
 
 
+def _container_confined(ctx, agent):
+    """Planning v2 wave 2, stream F: with docker or OrbStack present, every headless planning
+    agent runs in a fresh Linux container (`AgentContainer`). Cheap: the probe makes the real
+    container launch for the agent's real CLI with a decoy login, runs its `--version`, then a
+    stand-in shell in the same container. The shell must read the repo and not write it, write
+    the draft, be refused a sentinel outside, see no Mac home, run folder, process or secret
+    variable, reach none of the Mac's loopback, LAN or OrbStack host addresses (beacons on the
+    Mac count connections), reach the agent's API host, list tasks with `br`, find its decoy
+    login on first read and gone after it, and find the CLI execute-only. No model turn."""
+    out = ctx.probe(["container-confined", agent])
+    if "error" in out:
+        return Observation(declared=True, observed=None, detail=out["error"])
+    return Observation(declared=True, observed=bool(out.get("confined")), detail=out.get("detail", ""))
+
+
 def _escape(keys):
     """Stream C fix round 1: one of the security review's HIGH escapes (C-1, C-2, C-3), tried
     from a shell inside the real `AgentSandbox` profile for the agent's real CLI. `probe escape`
@@ -1448,6 +1463,7 @@ ROWS = [
     # Stream C: each of the five planning adapters, confined. The only row across all five --
     # the sandbox is the one claim every headless adapter makes.
     Row("read.confined", "live", ALL_FIVE, "cheap", (), _read_confined),
+    Row("container.confined", "live", ALL_FIVE, "cheap", (), _container_confined),
     # Stream C fix round 1: the security review's escapes, one row per HIGH finding.
     Row("escape.git", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_GIT)),
     Row("escape.sockets", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_SOCKETS)),

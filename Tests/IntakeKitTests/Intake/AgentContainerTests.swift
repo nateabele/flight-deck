@@ -269,7 +269,34 @@ final class AgentContainerTests: XCTestCase {
                                              arguments: [], into: root.appendingPathComponent("l2", isDirectory: true)))
     }
 
+    // MARK: - Choosing
+
+    func testWithNoContainerRuntimeTheAgentRunsSandboxedAndTheLaunchSaysWhy() async throws {
+        let sandbox = AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"),
+                                   container: AgentContainer(runtime: AgentContainerRuntime(docker: root.appendingPathComponent("no-docker").path),
+                                                             homesRoot: root.appendingPathComponent("homes")))
+        let launch = try await sandbox.confine(("sh", ["-c", "true"], []), environment: ["PATH": "/bin:/usr/bin"], cwd: repo,
+                                               policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        XCTAssertEqual(launch.confinement, .sandbox)
+        XCTAssertEqual(launch.executable, AgentSandbox.defaultExecPath)
+        XCTAssertEqual(launch.confinementNote, "no container runtime (docker or OrbStack) is installed")
+    }
+
     // MARK: - The record
+
+    func testRecordsWrittenBeforeContainersStillLoad() throws {
+        let turn = try IntakeJSON.decoder.decode(ThreadTurn.self, from: Data("""
+            {"seq":1,"messageID":"m","actions":[],"errors":[],"checkpoint":1,"startedAt":"2026-11-01T00:00:00Z"}
+            """.utf8))
+        XCTAssertNil(turn.confinement)
+        let run = try IntakeJSON.decoder.decode(RunRecord.self, from: Data(#"{"started":"2026-11-01T00:00:00Z"}"#.utf8))
+        XCTAssertNil(run.confinement)
+        var ran = turn
+        ran.confinement = .sandbox
+        ran.confinementNote = "no container runtime (docker or OrbStack) is installed"
+        XCTAssertEqual(try IntakeJSON.decoder.decode(ThreadTurn.self, from: IntakeJSON.encoder.encode(ran)), ran)
+    }
 
     func testTheConfinementReadsAsTheHeaderSaysIt() throws {
         XCTAssertEqual(AgentConfinement.container.label, "in a container")

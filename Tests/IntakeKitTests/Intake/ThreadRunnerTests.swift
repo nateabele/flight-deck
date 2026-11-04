@@ -29,7 +29,7 @@ private final class ScriptedAgent: ThreadTurnExecuting, @unchecked Sendable {
     var maxActive: Int { lock.withLock { _maxActive } }
 
     static let keywords = ["PROPOSE_STORAGE", "PROPOSE_SYNC", "PROPOSE_AMBIGUOUS", "AMBIGUOUS_ONCE", "NOTE_AND_STORAGE",
-                           "ADD_NOTE", "ASK", "GATED", "THROW"]
+                           "ADD_NOTE", "ASK", "GATED", "THROW", "CONTAINED"]
     /// Thrown for THROW: a file error, the kind the real executor throws when it can't set up
     /// a run's directory — not a cancellation.
     struct DiskFull: Error {}
@@ -54,6 +54,12 @@ private final class ScriptedAgent: ThreadTurnExecuting, @unchecked Sendable {
         defer { lock.withLock { active -= 1 } }
         if word == "GATED" || r.prompt.contains("GATED") { try await gate.wait() }
         if word == "THROW" { throw DiskFull() }
+        if word == "CONTAINED" {
+            // As `ThreadTurnExecutor` does: where the agent ran, in the run folder.
+            try FileManager.default.createDirectory(at: r.runDirectory, withIntermediateDirectories: true)
+            try IntakeJSON.encoder.encode(ThreadTurnConfinement(confinement: .container, note: nil))
+                .write(to: ThreadTurnConfinement.file(in: r.runDirectory))
+        }
         let session = "sess-\(r.thread.raw.uuidString.prefix(8))"
         func diff(_ quote: String, _ replacement: String) -> ThreadAction {
             .proposeDiff(ProposedThreadDiff(checkpoint: Self.checkpoint(in: r.prompt) ?? 1, quote: quote, replacement: replacement))
@@ -248,6 +254,18 @@ final class ThreadRunnerTests: XCTestCase {
         XCTAssertEqual(agent.requests.count, 1, "the message got its turn")
         XCTAssertEqual(store.turns(id).last?.reply, "Hello from the fake agent.")
         XCTAssertEqual(store.thread(id)?.status, .resolved)
+    }
+
+    /// Stream F: the turn records where its agent ran, for the thread header.
+    func testATurnRecordsWhereItsAgentRan() async throws {
+        let agent = ScriptedAgent()
+        let id = try open()
+        try send(id, "CONTAINED please")
+        try commands.append(.resolve(id))
+        await runner(agent).run()
+
+        XCTAssertEqual(store.turns(id).last?.confinement, .container)
+        XCTAssertNil(store.turns(id).last?.confinementNote)
     }
 
     /// A resolve with no turn waiting resolves at once, as before; a reopen in between undoes a
