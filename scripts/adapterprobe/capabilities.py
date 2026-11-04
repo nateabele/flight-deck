@@ -1306,6 +1306,35 @@ def _thread_turn(ctx, agent):
                        detail=out.get("detail", ""))
 
 
+def _write_scoped(ctx, agent):
+    """A thread turn that makes a visual (`HeadlessAccess.threadWrite`, planning v2 §5) may write
+    only into its draft folder. Cheap: the probe builds the turn's argv and reports what it grants.
+    claude must allow `Write`/`Edit` under the draft's absolute path and nothing else, under
+    dontAsk. codex declares it can't confine a write by path in a thread (its workspace-write
+    sandbox is rooted at the repo); the stated reason holds while `build` refuses the request."""
+    out = ctx.probe(["write-scoped", agent])
+    if "error" in out:
+        return Observation(declared=True, observed=False, detail=out["error"])
+    if not out.get("declared"):
+        return Observation(declared=False, observed=False, absent_reason_holds=bool(out.get("refused")),
+                           detail=out.get("detail", ""))
+    return Observation(declared=True, observed=bool(out.get("scoped")), detail=out.get("detail", ""))
+
+
+def _image_read(ctx, agent):
+    """A round's reviewing seat reads a visual's PNG snapshot (planning v2 §11). Cheap: from the
+    argv. claude declares it: Read exists and the visuals folder is readable. codex declares it
+    can't headless; the reason holds while no seat passes `-i/--image`, codex's only way to attach
+    an image (its shell can `cat` a PNG but cannot see it)."""
+    out = ctx.probe(["image-read", agent])
+    if "error" in out:
+        return Observation(declared=True, observed=False, detail=out["error"])
+    if not out.get("declared"):
+        return Observation(declared=False, observed=False, absent_reason_holds=bool(out.get("noImageFlag")),
+                           detail=out.get("detail", ""))
+    return Observation(declared=True, observed=bool(out.get("reads")), detail=out.get("detail", ""))
+
+
 BOTH = ("claude", "codex")
 
 ROWS = [
@@ -1375,6 +1404,10 @@ ROWS = [
     # Planning v2's ask threads: the argv a thread turn would run, never the turn itself, so it
     # stays in the cheap tier and spends nothing.
     Row("thread.turn", "declarations", BOTH, "cheap", (), _thread_turn),
+    # Planning v2 wave 2: a visual's draft is the one place a thread turn may write, and a round
+    # seat reads a snapshot only where its adapter can open images. Both from argv, cheap tier.
+    Row("write.scoped", "declarations", BOTH, "cheap", (), _write_scoped),
+    Row("image.read", "declarations", BOTH, "cheap", (), _image_read),
 ]
 
-assert len(ROWS) == 29, f"expected exactly 29 rows, found {len(ROWS)}"
+assert len(ROWS) == 31, f"expected exactly 31 rows, found {len(ROWS)}"
