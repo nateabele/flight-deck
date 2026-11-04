@@ -11,15 +11,20 @@ FROM debian:trixie-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1de
 # Review F-4: Debian packages from snapshot.debian.org at one fixed timestamp, so a security
 # update that leaves the live mirror can never make this file unbuildable. Plain http: apt checks
 # every index against Debian's signing keys, already in the base image. Slow (measured: about
-# 5 minutes for the index, once), hence the long timeouts.
+# 5 minutes for the index, once) and rate-limited (measured: "503 TooManyRequests" on a clean
+# build), hence the long timeouts and the retries; packages already fetched stay in apt's cache.
 RUN rm -f /etc/apt/sources.list.d/debian.sources \
  && printf '%s\n' \
       'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261101T000000Z trixie main' \
       'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20261101T000000Z trixie-security main' \
       > /etc/apt/sources.list \
- && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=120 update \
- && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=120 install -y --no-install-recommends \
-      ca-certificates curl git iptables nginx openssl \
+ && for try in 1 2 3 4 5 6; do \
+      apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=120 update \
+      && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=120 install -y --no-install-recommends \
+           ca-certificates curl git iptables nginx openssl \
+      && break; \
+      [ "$try" = 6 ] && exit 1; sleep $((try * 30)); \
+    done \
  && rm -rf /var/lib/apt/lists/*
 
 # name, url, sha256: each CLI as its vendor ships it for linux/arm64.
