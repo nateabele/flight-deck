@@ -1,0 +1,386 @@
+import FleetKit
+import WebKit
+import XCTest
+@testable import FlightDeckMobile
+
+/// Wave 2 stream E: a canvas comp is interactive on the phone. Its revision carries the canvas player
+/// (`export-checkpoint --player`: `player.html`, `player.js`, `document.json`), and the viewer runs it from the
+/// hash-checked cache through `fdvisual:`, in the web view `VisualWebConfig` builds, under the viewer's own
+/// navigation rule. The export is the checked-in sample the real engine made
+/// (`Tests/CanvasWebKit/player-export-sample`, README there), its hashes pinned by `SHA256SUMS`.
+///
+/// The player's one frame shape, `<iframe sandbox="" srcdoc>`, renders; every other frame shape is refused before
+/// it loads; and nothing, the srcdoc frame included, reaches the loopback beacon.
+@MainActor
+final class CompPlayerViewerTests: XCTestCase {
+    private let sample = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("CanvasWebKit/player-export-sample", isDirectory: true)
+    private var dirs: [URL] = []
+    override func tearDown() async throws { for d in dirs { try? FileManager.default.removeItem(at: d) }; dirs = [] }
+
+    /// The viewer's navigation rule exactly as `VisualWebView.Coordinator` applies it, with a record of what it decided.
+    private final class Viewer: NSObject, WKNavigationDelegate, WKUIDelegate {
+        var done = false
+        var cancelled: [String] = []
+        var allowedSubframes: [String] = []
+        var srcdocFrames: [WKFrameInfo] = []
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done = true }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { done = true }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { done = true }
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+            let url = navigationAction.request.url, main = navigationAction.targetFrame?.isMainFrame
+            let allowed = VisualSchemeHandler.allowsNavigation(to: url, targetIsMainFrame: main)
+            let name = (url?.absoluteString ?? "nil") + (main == true ? " (main)" : main == false ? " (frame)" : " (window)")
+            if !allowed { cancelled.append(name) }
+            if allowed, main == false { allowedSubframes.append(url?.absoluteString ?? "nil") }
+            if allowed, main == false, url?.absoluteString == "about:srcdoc", let frame = navigationAction.targetFrame { srcdocFrames.append(frame) }
+            decisionHandler(allowed ? .allow : .cancel)
+        }
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
+    }
+
+    /// The sample's files, as a comp revision lists them under `export/`, plus `extra` (path → bytes, replacing a sample file
+    /// of the same path), stored in a fresh cache. `served` hears every URL the handler answers.
+    private func handler(extra: [String: Data] = [:], served: ((URL) -> Void)? = nil) throws -> (VisualSchemeHandler, [WireVisualFile]) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("comp-player-\(UUID())", isDirectory: true)
+        dirs.append(dir)
+        let cache = VisualCache(directory: dir)
+        var bytes: [String: Data] = [:]
+        for path in try sampleFiles() { bytes[path] = try Data(contentsOf: sample.appendingPathComponent(path)) }
+        bytes["canvas.ref.json"] = Data("{}".utf8)
+        bytes.merge(extra) { _, new in new }
+        var files: [WireVisualFile] = []
+        for (path, data) in bytes.sorted(by: { $0.key < $1.key }) {
+            let sha = VisualCache.sha256Hex(data)
+            XCTAssertTrue(cache.store(data, for: VisualKey(visualID: "comp", revision: 1, path: path), sha256: sha), path)
+            files.append(WireVisualFile(path: path, size: Int64(data.count), sha256: sha))
+        }
+        let handler = VisualSchemeHandler(cache: cache, visualID: "comp", revision: 1, files: files)
+        handler.served = served
+        return (handler, files)
+    }
+
+    private func sampleFiles() throws -> [String] {
+        try String(contentsOf: sample.appendingPathComponent("FILES"), encoding: .utf8).split(separator: "\n").map(String.init)
+    }
+
+    private func open(_ url: URL, _ handler: VisualSchemeHandler, size: CGSize = CGSize(width: 390, height: 844)) async throws -> (WKWebView, Viewer) {
+        let compiled = await VisualWebConfig.compileRules()
+        let web = WKWebView(frame: CGRect(origin: .zero, size: size),
+                            configuration: VisualWebConfig.makeConfiguration(handler: handler, rules: try XCTUnwrap(compiled, "never opens without its rules")))
+        let viewer = Viewer()
+        web.navigationDelegate = viewer
+        web.uiDelegate = viewer
+        web.load(URLRequest(url: url))
+        let until = Date().addingTimeInterval(15)
+        while !viewer.done, Date() < until { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(viewer.done, "the page finished loading")
+        return (web, viewer)
+    }
+
+    /// Script in an isolated world: it reads the page's DOM without touching the page's own globals.
+    private func js(_ web: WKWebView, _ script: String, in frame: WKFrameInfo? = nil) async throws -> Any? {
+        try await web.callAsyncJavaScript(script, arguments: [:], in: frame, contentWorld: .defaultClient)
+    }
+    private func text(_ web: WKWebView, _ script: String, in frame: WKFrameInfo? = nil) async throws -> String? {
+        try await js(web, script, in: frame).map { String(describing: $0) }
+    }
+
+    /// Polls `script` until it returns `expected`, for at most five seconds.
+    private func eventually(_ web: WKWebView, _ script: String, _ expected: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+        var last: String?
+        let until = Date().addingTimeInterval(5)
+        repeat {
+            last = try await text(web, script)
+            if last == expected { return }
+            try await Task.sleep(for: .milliseconds(50))
+        } while Date() < until
+        XCTAssertEqual(last, expected, script, file: file, line: line)
+    }
+
+    private func playerURL(state: String, size: String = "phone") -> URL {
+        VisualSchemeHandler.url(visualID: "comp", revision: 1, path: CompExportPage.playerEntry, fragment: state, query: "size=\(size)")
+    }
+
+    private static let visible = "(id) => { const e = document.querySelector(`[data-node-id=\"${id}\"]`); return e ? String(!e.closest('[data-fd-off]') && e.getClientRects().length > 0) : 'missing'; }"
+    private func shown(_ web: WKWebView, _ id: String) async throws -> String? {
+        try await text(web, "return (\(Self.visible))('\(id)')")
+    }
+
+    /// `TEST_RUNNER_RENDER_PLAYER=/abs/dir` keeps the phone renders this test takes.
+    private func render(_ web: WKWebView, _ name: String) async throws {
+        let image = try await web.takeSnapshot(configuration: WKSnapshotConfiguration())
+        let png = try XCTUnwrap(image.pngData())
+        XCTAssertGreaterThan(png.count, 5_000, "a blank page compresses to far less")
+        if let dir = ProcessInfo.processInfo.environment["RENDER_PLAYER"], dir.hasPrefix("/") {
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+        }
+    }
+
+    // MARK: - The fixture
+
+    func testTheSampleIsTheRealPlayerExportWithItsPinnedHashes() throws {
+        let sums = try String(contentsOf: sample.appendingPathComponent("SHA256SUMS"), encoding: .utf8)
+        let pinned = Dictionary(uniqueKeysWithValues: sums.split(separator: "\n").map { line -> (String, String) in
+            let parts = line.split(separator: " ", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
+            return (parts[1], parts[0])
+        })
+        let files = try sampleFiles()
+        XCTAssertEqual(Set(pinned.keys), Set(files))
+        for path in files {
+            XCTAssertEqual(VisualCache.sha256Hex(try Data(contentsOf: sample.appendingPathComponent(path))), pinned[path], path)
+        }
+        let checkpoint = try JSONSerialization.jsonObject(with: Data(contentsOf: sample.appendingPathComponent("export/checkpoint.json"))) as? [String: Any]
+        let player = checkpoint?["player"] as? [String: String]
+        XCTAssertEqual(player, ["entry": "player.html", "script": "player.js", "document": "document.json", "format": "fd-canvas-player-1"])
+        XCTAssertGreaterThan(try Data(contentsOf: sample.appendingPathComponent("export/player.js")).count, 400_000, "the real ~500 KB player")
+    }
+
+    // MARK: - Which page opens
+
+    func testAPlayerRevisionOpensThePlayerWithTheStateAsTheHashAndTheSizeAsTheQuery() throws {
+        let (_, files) = try handler()
+        let ref = WireVisualRef(id: "comp", revision: 1, kinds: ["comp.screen"], states: ["home", "settings", "about"], sizes: ["phone", "desktop"], files: files)
+        XCTAssertTrue(CompExportPage.hasPlayer(files))
+        let model = VisualViewerModel(intake: UUID(), ref: ref, state: "settings", loader: nil)
+        model.comps = true
+        XCTAssertEqual(model.entryURL?.absoluteString, "fdvisual://comp/r1/export/player.html?size=phone#settings")
+        model.size = "desktop"
+        XCTAssertEqual(model.entryURL?.absoluteString, "fdvisual://comp/r1/export/player.html?size=desktop#settings")
+        model.state = "about"
+        XCTAssertEqual(model.entryURL?.absoluteString, "fdvisual://comp/r1/export/player.html?size=desktop#about")
+        // The inline card runs the same player at the same state, never a snapshot.
+        XCTAssertEqual(VisualLiveEntry.url(for: ref, state: nil, size: nil, comps: true)?.absoluteString,
+                       "fdvisual://comp/r1/export/player.html?size=phone#home")
+
+        // A revision made before the player keeps its static page per state and size.
+        let noPlayer = files.filter { !["export/player.html", "export/player.js", "export/document.json"].contains($0.path) }
+        XCTAssertFalse(CompExportPage.hasPlayer(noPlayer))
+        let old = WireVisualRef(id: "comp", revision: 1, kinds: ["comp.screen"], states: ["home", "settings"], sizes: ["phone", "desktop"], files: noPlayer)
+        XCTAssertEqual(VisualLiveEntry.url(for: old, state: "settings", size: "desktop", comps: true)?.absoluteString,
+                       "fdvisual://comp/r1/export/settings@desktop.html")
+        // A page named player.html without its script is not a player.
+        XCTAssertFalse(CompExportPage.hasPlayer(files.filter { $0.path != "export/player.js" }))
+    }
+
+    // MARK: - The player runs
+
+    func testThePlayerRunsOfflineAndATapOnANavigateControlSwitchesTheScreen() async throws {
+        var served: [String] = []
+        let (handler, _) = try handler(served: { served.append($0.path) })
+        let (web, viewer) = try await open(playerURL(state: "home"), handler)
+        try await eventually(web, "return document.body.dataset.fdScreen", "home")
+        let homeGo = try await shown(web, "home-go"), settingsName = try await shown(web, "settings-name")
+        XCTAssertEqual(homeGo, "true")
+        XCTAssertEqual(settingsName, "false")
+        let width = try await text(web, "return String(document.body.getBoundingClientRect().width)")
+        XCTAssertEqual(width, "390")
+        try await render(web, "player-home-before-tap")
+
+        // A tap at the centre of the Continue button.
+        let centre = try await js(web, "const r = document.querySelector('[data-node-id=\"home-go\"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]")
+        let rect = try XCTUnwrap(centre as? [Double])
+        try await tap(web, at: CGPoint(x: rect[0], y: rect[1]))
+        try await eventually(web, "return document.body.dataset.fdScreen", "settings")
+        let hash = try await text(web, "return location.hash")
+        XCTAssertEqual(hash, "#settings")
+        let afterGo = try await shown(web, "home-go"), afterName = try await shown(web, "settings-name")
+        XCTAssertEqual(afterGo, "false")
+        XCTAssertEqual(afterName, "true")
+        try await render(web, "player-settings-after-tap")
+
+        // The state switch drives the same document through the hash: no reload, so a mark the page holds survives.
+        _ = try await web.evaluateJavaScript("window.fdSameDocument = 'yes'")
+        web.load(URLRequest(url: playerURL(state: "about")))
+        try await eventually(web, "return document.body.dataset.fdScreen", "about")
+        let same = try await web.evaluateJavaScript("String(window.fdSameDocument)") as? String
+        XCTAssertEqual(same, "yes", "a state switch is a hash change, not a new page")
+
+        XCTAssertEqual(viewer.cancelled, [], "nothing the player does is refused")
+        XCTAssertTrue(served.allSatisfy { $0.hasPrefix("/r1/export/") }, "\(served)")
+        XCTAssertTrue(served.contains("/r1/export/player.js"))
+        XCTAssertFalse(served.contains("/r1/export/document.json"), "the document is inline; the player fetches nothing")
+    }
+
+    func testAnInputRespondsToTypingAndCapturedValuesAreSeeded() async throws {
+        let (handler, _) = try handler()
+        let (web, _) = try await open(playerURL(state: "home"), handler)
+        try await eventually(web, "return document.body.dataset.fdScreen", "home")
+        let typed = try await text(web, """
+            const field = document.querySelector('[data-node-id="home-name"]');
+            const input = field.matches('input, textarea') ? field : field.querySelector('input, textarea');
+            let events = 0; input.addEventListener('input', () => { events += 1; });
+            input.focus();
+            document.execCommand('insertText', false, 'ada@example.com');
+            return input.value + '|' + events + '|' + (document.activeElement === input);
+            """)
+        XCTAssertEqual(typed, "ada@example.com|1|true")
+        let toggled = try await text(web, """
+            const t = document.querySelector('[data-node-id="home-check"]');
+            const box = t.matches('input') ? t : t.querySelector('input');
+            const before = box.checked; box.click(); return before + '>' + box.checked;
+            """)
+        XCTAssertEqual(toggled, "false>true")
+        web.load(URLRequest(url: playerURL(state: "settings")))
+        try await eventually(web, "return document.body.dataset.fdScreen", "settings")
+        let seeded = try await text(web, """
+            const f = document.querySelector('[data-node-id="settings-name"]');
+            return (f.matches('input') ? f : f.querySelector('input')).value;
+            """)
+        XCTAssertEqual(seeded, "Grace", "the checkpoint's captured value, not the prop's 'Ada'")
+    }
+
+    /// The player's ManagedHTML frame: `<iframe sandbox="" srcdoc>`. Its navigation is `about:srcdoc` in a subframe,
+    /// which the rule admits, and WebKit draws it under the viewer's `frame-src 'none'` (srcdoc is not a fetch).
+    func testTheManagedHTMLSrcdocFrameRendersUnderTheViewersPolicy() async throws {
+        XCTAssertTrue(VisualWebConfig.contentSecurityPolicy.contains("frame-src 'none'"), "the narrowest frame-src, and srcdoc still draws")
+        let (handler, _) = try handler()
+        let (web, viewer) = try await open(playerURL(state: "about"), handler)
+        try await eventually(web, "return document.body.dataset.fdScreen", "about")
+        let shape = try await text(web, """
+            const f = [...document.querySelectorAll('iframe')];
+            return f.length + ':' + f.map(e => [e.getAttribute('sandbox'), e.hasAttribute('src'), e.hasAttribute('srcdoc')].join(',')).join(';');
+            """)
+        XCTAssertEqual(shape, "1:,false,true", "exactly the player's frame shape")
+        let until = Date().addingTimeInterval(5)
+        while viewer.srcdocFrames.isEmpty, Date() < until { try await Task.sleep(for: .milliseconds(50)) }
+        let frame = try XCTUnwrap(viewer.srcdocFrames.last, "the srcdoc frame was let through: \(viewer.cancelled)")
+        var body: String?
+        while Date() < until {
+            body = try? await text(web, "return document.body ? document.body.innerText : ''", in: frame)
+            if body?.contains("managed content") == true { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(body?.trimmingCharacters(in: .whitespacesAndNewlines), "managed content")
+        XCTAssertEqual(viewer.cancelled, [])
+        try await render(web, "player-about-managed-frame")
+    }
+
+    // MARK: - Nothing reaches out
+
+    /// The player page itself also runs every attempt (`try.js`, allowed by its own `script-src 'self'`), and the
+    /// ManagedHTML frame's markup names the beacon every way markup can.
+    func testThePlayerAndItsSrcdocFrameReachNothing() async throws {
+        let beacon = try VisualScriptTests.Beacon()
+        try await beacon.start()
+        defer { beacon.stop() }
+        let u = "http://127.0.0.1:\(beacon.port)"
+        let hostile = """
+            <img src="\(u)/img"><link rel="stylesheet" href="\(u)/css"><style>@import url("\(u)/import"); p{background:url("\(u)/bg")}</style>\
+            <p>hostile</p><iframe src="\(u)/nested"></iframe><iframe src="fdvisual://comp/r1/export/home@phone.html"></iframe>\
+            <meta http-equiv="refresh" content="0;url=\(u)/refresh"><video src="\(u)/video" autoplay></video><a ping="\(u)/ping" href="\(u)/a">a</a>\
+            <form action="\(u)/form" method="post"><input name="x"></form><script>fetch('\(u)/script')</script>
+            """
+        var player = try String(contentsOf: sample.appendingPathComponent("export/player.html"), encoding: .utf8)
+        // The player's data block writes `<` as the six characters backslash, u, 0, 0, 3, c.
+        let lt = String(Character(UnicodeScalar(UInt8(92)))) + "u003c"
+        let original = lt + #"p id=\"managed\">managed content"# + lt + "/p>"
+        XCTAssertTrue(player.contains(original), "the sample's ManagedHTML markup is where this test expects it")
+        let encoded = String(decoding: try JSONSerialization.data(withJSONObject: [hostile], options: [.withoutEscapingSlashes]), as: UTF8.self)
+            .dropFirst(2).dropLast(2).replacingOccurrences(of: "<", with: lt)
+        player = player.replacingOccurrences(of: original, with: encoded)
+            .replacingOccurrences(of: #"<script src="player.js"></script>"#, with: #"<script src="player.js"></script><script src="try.js"></script>"#)
+        var served: [String] = []
+        let (handler, _) = try handler(extra: ["export/player.html": Data(player.utf8), "export/try.js": Data(VisualScriptTests.attempts(port: beacon.port).utf8)],
+                                       served: { served.append($0.path) })
+        let (web, viewer) = try await open(playerURL(state: "about"), handler)
+        try await eventually(web, "return document.body.dataset.fdScreen", "about")
+        try await Task.sleep(for: .seconds(3))
+        let ran = try await text(web, "return String(document.querySelectorAll('form').length)")
+        XCTAssertEqual(ran, "1", "the attempts script ran in the player page (it made its form)")
+        let frame = try XCTUnwrap(viewer.srcdocFrames.last)
+        let inside = try await text(web, "return document.body ? document.body.innerText : ''", in: frame)
+        XCTAssertTrue(inside?.contains("hostile") == true, "the hostile markup was drawn: \(inside ?? "nil")")
+        XCTAssertEqual(beacon.hits, 0)
+        XCTAssertFalse(served.contains("/r1/export/home@phone.html"), "a frame inside the srcdoc frame loads nothing: \(served)")
+        // The attempts script's own `<iframe></iframe>` starts on about:blank, which is inert; the lockdown then removes it.
+        XCTAssertTrue(Set(viewer.allowedSubframes).isSubset(of: ["about:srcdoc", "about:blank"]), "\(viewer.allowedSubframes)")
+        XCTAssertTrue(viewer.allowedSubframes.contains("about:srcdoc"))
+        let frames = try await text(web, "return [...document.querySelectorAll('iframe')].map(f => f.dataset.nodeId || 'other').join(',')")
+        XCTAssertEqual(frames, "about-frame", "the attempts script's unsandboxed frame was removed; the player's stays")
+    }
+
+    /// Every frame shape but the player's, written into the page and made by script, before and after insertion and
+    /// inside a shadow root. Each is removed before it loads: none is left in the page, the handler never serves the
+    /// page they name, and the beacon hears nothing. The player's shape, alone, stays.
+    func testEveryFrameShapeButThePlayersIsRefused() async throws {
+        let beacon = try VisualScriptTests.Beacon()
+        try await beacon.start()
+        defer { beacon.stop() }
+        let u = "http://127.0.0.1:\(beacon.port)"
+        let evil = "fdvisual://comp/r1/export/evil.html"
+        let page = """
+            <!doctype html><html><body>
+            <iframe id="a" src="\(u)/a"></iframe>
+            <iframe id="b" sandbox="" src="\(evil)"></iframe>
+            <iframe id="c" src="\(evil)"></iframe>
+            <iframe id="d" sandbox="allow-scripts" srcdoc="<script>fetch('\(u)/d')</script>"></iframe>
+            <iframe id="e" srcdoc="<img src='\(u)/e'>"></iframe>
+            <iframe id="good" sandbox="" srcdoc="<p>ok</p>"></iframe>
+            <iframe id="spaced" sandbox="  " srcdoc="<p>ok</p>"></iframe>
+            <object id="o" data="\(evil)"></object><embed id="m" src="\(evil)">
+            <script src="frames.js"></script>
+            </body></html>
+            """
+        let script = """
+            const add = (html) => { document.body.insertAdjacentHTML('beforeend', html); };
+            add(`<iframe id="f" sandbox="allow-same-origin allow-scripts" srcdoc="<script>fetch('\(u)/f')<\\/script>"></iframe>`);
+            const h = document.createElement('iframe'); h.id = 'h'; h.setAttribute('sandbox', ''); h.srcdoc = '<p>h</p>'; document.body.append(h);
+            setTimeout(() => { h.setAttribute('sandbox', 'allow-scripts'); h.srcdoc = "<script>fetch('\(u)/h')<\\/script>"; }, 50);
+            const i = document.createElement('iframe'); i.id = 'i'; i.setAttribute('sandbox', ''); i.srcdoc = '<p>i</p>'; document.body.append(i);
+            setTimeout(() => { i.src = '\(evil)'; }, 50);
+            const host = document.createElement('div'); document.body.append(host);
+            window.fdShadow = host.attachShadow({ mode: 'closed' });
+            window.fdShadow.innerHTML = `<iframe id="j" src="\(evil)"></iframe><iframe id="k" srcdoc="<img src='\(u)/k'>"></iframe>`;
+            """
+        let evilPage = "<html><body><img src=\"\(u)/evil\"><script>fetch('\(u)/evil-script')</script></body></html>"
+        var served: [String] = []
+        let (handler, _) = try handler(extra: ["export/index.html": Data(page.utf8), "export/frames.js": Data(script.utf8), "export/evil.html": Data(evilPage.utf8)],
+                                       served: { served.append($0.path) })
+        let (web, viewer) = try await open(VisualSchemeHandler.url(visualID: "comp", revision: 1, path: "export/index.html"), handler)
+        try await Task.sleep(for: .seconds(3))
+        let left = try await web.evaluateJavaScript("""
+            [...document.querySelectorAll('iframe, object, embed')].map(e => e.id).concat([...window.fdShadow.querySelectorAll('iframe')].map(e => 'shadow:' + e.id)).join(',')
+            """) as? String
+        XCTAssertEqual(left, "good,spaced", "only the player's shape is left")
+        XCTAssertFalse(served.contains("/r1/export/evil.html"), "no refused frame ever loaded its page: \(served)")
+        XCTAssertEqual(beacon.hits, 0)
+        XCTAssertEqual(Set(viewer.allowedSubframes), ["about:srcdoc"], "\(viewer.allowedSubframes)")
+    }
+
+    /// The rule the coordinator applies, decision by decision.
+    func testTheNavigationRuleAdmitsSrcdocOnlyInAFrameAndOurSchemeOnlyAtTheTop() {
+        func ok(_ s: String?, _ main: Bool?) -> Bool { VisualSchemeHandler.allowsNavigation(to: s.flatMap(URL.init(string:)), targetIsMainFrame: main) }
+        XCTAssertTrue(ok("fdvisual://comp/r1/export/player.html?size=phone#home", true))
+        XCTAssertTrue(ok("about:blank", true))
+        XCTAssertTrue(ok("about:srcdoc", false))
+        XCTAssertTrue(ok("about:blank", false))
+        XCTAssertFalse(ok("about:srcdoc", true), "the top frame never becomes a srcdoc")
+        XCTAssertFalse(ok("fdvisual://comp/r1/export/home@phone.html", false), "a frame with src, even our own scheme")
+        XCTAssertFalse(ok("about:srcdoc", nil), "a new window")
+        XCTAssertFalse(ok("fdvisual://comp/r1/export/player.html", nil))
+        for bad in ["http://127.0.0.1/x", "https://example.com", "data:text/html,hi", "javascript:alert(1)", "file:///etc/passwd", "about:srcdoc#x", "about:other"] {
+            XCTAssertFalse(ok(bad, true), bad)
+            XCTAssertFalse(ok(bad, false), bad)
+        }
+        XCTAssertFalse(ok(nil, true))
+        XCTAssertFalse(ok(nil, false))
+    }
+
+    /// A tap at `point` in the page: whatever the page hit-tests there (not an element handle) gets the pointer, mouse and
+    /// click sequence a touch produces. A unit test cannot synthesize a UITouch, so this is as close as it gets.
+    private func tap(_ web: WKWebView, at point: CGPoint) async throws {
+        let clicked = try await text(web, """
+            const el = document.elementFromPoint(\(point.x), \(point.y));
+            if (!el) return 'nothing';
+            for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
+              el.dispatchEvent(new (type.startsWith('pointer') ? PointerEvent : MouseEvent)(type, { bubbles: true, cancelable: true, clientX: \(point.x), clientY: \(point.y) }));
+            el.click();
+            return el.closest('[data-node-id]')?.dataset.nodeId ?? el.tagName;
+            """)
+        XCTAssertEqual(clicked, "home-go", "the point is on the control")
+    }
+}

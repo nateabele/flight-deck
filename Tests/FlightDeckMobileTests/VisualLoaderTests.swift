@@ -173,6 +173,32 @@ final class VisualLoaderTests: XCTestCase {
         XCTAssertTrue(ok)
         XCTAssertEqual(fetcher.requests.map(\.part), ["file:diagram.mmd"])
     }
+
+    /// Wave 2 stream E: the canvas player export as the app fetches it, with the app's chunk size and cache budget. Its
+    /// `player.js` (about 500 KB) arrives in two chunks, is hash-checked whole and is served from the cache after.
+    func testThePlayerExportArrivesInChunksAtTheAppsSizesAndStaysCached() async throws {
+        let sample = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("CanvasWebKit/player-export-sample", isDirectory: true)
+        let paths = try String(contentsOf: sample.appendingPathComponent("FILES"), encoding: .utf8).split(separator: "\n").map(String.init)
+        var bytes: [String: Data] = [:]
+        for path in paths { bytes[path] = try Data(contentsOf: sample.appendingPathComponent(path)) }
+        let script = try XCTUnwrap(bytes["export/player.js"])
+        XCTAssertGreaterThan(script.count, FileLimits.textChunk, "more than one chunk")
+        let fetcher = FakeFetcher(files: bytes, chunk: FileLimits.textChunk)
+        let cache = VisualCache(directory: dir)
+        let loader = VisualLoader(fetcher: fetcher, cache: cache)
+        let ref = WireVisualRef(id: "comp", revision: 1, files: bytes.sorted { $0.key < $1.key }.map { wire($0.key, $0.value) })
+        XCTAssertNotNil(VisualLoader.validFiles(ref), "within the file count and byte caps")
+        let ok = await loader.ensureLive(intake: intake, ref: ref)
+        XCTAssertTrue(ok)
+        let scriptOffsets = fetcher.requests.filter { $0.part == "file:export/player.js" }.map(\.offset)
+        XCTAssertEqual(scriptOffsets, [0, Int64(FileLimits.textChunk)])
+        XCTAssertEqual(cache.data(for: VisualKey(visualID: "comp", revision: 1, path: "export/player.js"), sha256: VisualCache.sha256Hex(script)), script)
+        let count = fetcher.requests.count
+        let again = await loader.ensureLive(intake: intake, ref: ref)
+        XCTAssertTrue(again)
+        XCTAssertEqual(fetcher.requests.count, count, "the second open is the cache")
+    }
 }
 
 @MainActor

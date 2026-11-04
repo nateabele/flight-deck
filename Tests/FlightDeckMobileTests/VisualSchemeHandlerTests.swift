@@ -62,13 +62,13 @@ final class VisualSchemeHandlerTests: XCTestCase {
     }
 
     func testOnlyOurSchemeCanBeNavigatedTo() {
-        XCTAssertTrue(VisualSchemeHandler.allowsNavigation(to: url("fdvisual://flow/r2/export/index.html")))
-        XCTAssertTrue(VisualSchemeHandler.allowsNavigation(to: url("about:blank")))
+        XCTAssertTrue(VisualSchemeHandler.allowsNavigation(to: url("fdvisual://flow/r2/export/index.html"), targetIsMainFrame: true))
+        XCTAssertTrue(VisualSchemeHandler.allowsNavigation(to: url("about:blank"), targetIsMainFrame: true))
         for bad in ["https://example.com", "http://example.com", "file:///etc/passwd", "data:text/html,hi",
                     "javascript:alert(1)", "tel:5551212", "mailto:a@b.c"] {
-            XCTAssertFalse(VisualSchemeHandler.allowsNavigation(to: url(bad)), bad)
+            XCTAssertFalse(VisualSchemeHandler.allowsNavigation(to: url(bad), targetIsMainFrame: true), bad)
         }
-        XCTAssertFalse(VisualSchemeHandler.allowsNavigation(to: nil))
+        XCTAssertFalse(VisualSchemeHandler.allowsNavigation(to: nil, targetIsMainFrame: true))
     }
 
     /// V1 and V2 write `snapshot@<state>-<size>.png` and a comp's `export/` folder with an

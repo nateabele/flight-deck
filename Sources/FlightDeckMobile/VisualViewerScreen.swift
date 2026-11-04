@@ -32,6 +32,8 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
     private let diagram: WireVisualFile?
     /// The vendored library by name; nil refuses it. The default is the bundled, hash-checked copy.
     private let library: @Sendable (String) -> Data?
+    /// Hears every URL this handler answers with bytes; a test's ear, nil in the app.
+    var served: ((URL) -> Void)?
 
     init(cache: VisualCache, visualID: String, revision: Int, files: [WireVisualFile],
          library: @escaping @Sendable (String) -> Data? = { VisualSchemeHandler.bundledLibrary($0) }) {
@@ -120,12 +122,16 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
         return c.url?.absoluteString ?? "about:blank"
     }
 
-    /// The only navigations the viewer allows: its own scheme, and the blank page a web view
-    /// starts on. Every other scheme (http, file, data, javascript, tel, ...) is cancelled, which is what
-    /// turns the network off for the page.
-    static func allowsNavigation(to url: URL?) -> Bool {
-        guard let url else { return false }
-        return url.scheme == scheme || url.absoluteString == "about:blank"
+    /// The only navigations the viewer allows. The page itself: its own scheme, and the blank page a
+    /// web view starts on. A frame: `about:srcdoc`, the canvas player's one frame shape (ManagedHTML's
+    /// `<iframe sandbox="" srcdoc>`), and `about:blank`; never a URL, not even our own scheme, so a frame
+    /// with `src` never loads. `targetIsMainFrame` nil is a new window, which is refused. Every other
+    /// scheme (http, file, data, javascript, tel, ...) is cancelled, which is what turns the network
+    /// off for the page.
+    static func allowsNavigation(to url: URL?, targetIsMainFrame: Bool?) -> Bool {
+        guard let url, let targetIsMainFrame else { return false }
+        if targetIsMainFrame { return url.scheme == scheme || url.absoluteString == "about:blank" }
+        return url.absoluteString == "about:srcdoc" || url.absoluteString == "about:blank"
     }
 
     static func mime(_ path: String) -> String {
@@ -154,6 +160,7 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
             urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
             return
         }
+        served?(url)
         // A policy on every response too: script, styles, fonts and fetches only from this scheme.
         let headers = [
             "Content-Type": mime,
@@ -191,6 +198,12 @@ enum VisualWebConfig {
     /// sees), sockets, server events and beacons (also blocked by the rules; removed so a comp
     /// fails fast), workers, the camera, microphone and location, and the window of a child
     /// frame, whose fresh globals would otherwise bring all of these back.
+    ///
+    /// It also refuses every frame but the canvas player's one shape, `<iframe sandbox="" srcdoc>`
+    /// (no `src`, an empty sandbox token list): any other `iframe`, and every `frame`, `object` and
+    /// `embed`, is removed as it is added or changed, in the page and in each shadow root the page
+    /// attaches, before its load can start. The navigation rule refuses a frame's `src` on its own;
+    /// this keeps a frame from loading with scripts or another origin's rights at all.
     static let lockdownScript = """
     (() => {
       const gone = (o, k) => { try { Object.defineProperty(o, k, { value: undefined, writable: false, configurable: false }); } catch (e) {} };
@@ -201,6 +214,30 @@ enum VisualWebConfig {
       for (const p of [HTMLIFrameElement.prototype, HTMLFrameElement.prototype, HTMLObjectElement.prototype, HTMLEmbedElement.prototype]) {
         gone(p, 'contentWindow'); gone(p, 'contentDocument'); gone(p, 'getSVGDocument');
       }
+      const frames = 'iframe, frame, object, embed';
+      const allowed = (e) => e.localName === 'iframe' && !e.hasAttribute('src') && e.hasAttribute('sandbox') && e.getAttribute('sandbox').trim() === '';
+      const refuse = (e) => { if (e.matches && e.matches(frames) && !allowed(e)) e.remove(); };
+      const options = { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'sandbox', 'srcdoc', 'data'] };
+      const watch = (root) => {
+        observer.observe(root, options);
+        if (root.querySelectorAll) for (const e of root.querySelectorAll(frames)) refuse(e);
+      };
+      const sweep = (n) => {
+        if (n.nodeType !== 1) return;
+        refuse(n);
+        for (const e of n.querySelectorAll(frames)) refuse(e);
+        for (const e of [n, ...n.querySelectorAll('*')]) if (e.shadowRoot) watch(e.shadowRoot);
+      };
+      const observer = new MutationObserver((records) => {
+        for (const r of records) {
+          if (r.type === 'attributes') refuse(r.target);
+          else for (const n of r.addedNodes) sweep(n);
+        }
+      });
+      observer.observe(document, options);
+      const attach = Element.prototype.attachShadow;
+      Object.defineProperty(Element.prototype, 'attachShadow', { writable: false, configurable: false,
+        value: function (init) { const root = attach.call(this, init); watch(root); return root; } });
     })();
     """
 

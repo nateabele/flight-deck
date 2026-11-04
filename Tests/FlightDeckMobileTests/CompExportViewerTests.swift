@@ -22,7 +22,7 @@ final class CompExportViewerTests: XCTestCase {
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { done?.resume(throwing: error); done = nil }
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-            let allowed = VisualSchemeHandler.allowsNavigation(to: navigationAction.request.url)
+            let allowed = VisualSchemeHandler.allowsNavigation(to: navigationAction.request.url, targetIsMainFrame: navigationAction.targetFrame?.isMainFrame)
             if !allowed, let url = navigationAction.request.url { cancelled.append(url) }
             decisionHandler(allowed ? .allow : .cancel)
         }

@@ -1,12 +1,30 @@
 import FleetKit
 import SwiftUI
 
-// A canvas comp on the phone (spec §8, §10 `comps`, P2b). Its revision holds the canvas's static export: one page per state
-// and size, `export/<screen>@<viewport>.html`, beside the pinned kit stylesheet. The viewer opens the page of the chosen state
-// and size live, from the hash-checked cache through `fdvisual:`, never a snapshot. The pages carry no script today; when the
-// canvas session adds a read-only player script to `export-checkpoint`, it runs under the viewer's existing policy.
+// A canvas comp on the phone (spec §8, §10 `comps`, P2b; wave 2 stream E). Its revision holds the canvas's export: one static
+// page per state and size, `export/<screen>@<viewport>.html`, beside the pinned kit stylesheet, and, from a canvas that has it,
+// the read-only player (`export-checkpoint --player`: `player.html`, `player.js`, `document.json`). The phone runs the player
+// when the revision has it, so the comp is interactive: its controls work and a `navigate` control changes the screen. A
+// revision without it opens the static page of the chosen state and size. Either way it is live, from the hash-checked cache
+// through `fdvisual:`, never a snapshot.
 enum CompExportPage {
     static let refFile = "canvas.ref.json"
+    /// The player's entry page and script, as the export names them (`checkpoint.json` `player.entry` and `player.script`).
+    static let playerEntry = "export/player.html"
+    static let playerScript = "export/player.js"
+
+    /// The revision carries the canvas player: its page and the script the page runs.
+    static func hasPlayer(_ files: [WireVisualFile]?) -> Bool {
+        let paths = Set(files?.map(\.path) ?? [])
+        return paths.contains(playerEntry) && paths.contains(playerScript)
+    }
+
+    /// The player at `state` and `size`: `player.html?size=<size>#<state>`, the defaults when either is unset. The player
+    /// shows its entry screen and default viewport for a name it does not know, so a stale state still opens the comp.
+    static func playerURL(visualID: String, revision: Int, state: String?, size: String?, states: [String], sizes: [String]) -> URL {
+        VisualSchemeHandler.url(visualID: visualID, revision: revision, path: playerEntry, fragment: state ?? states.first,
+                                query: (size ?? sizes.first).map { "size=\($0)" })
+    }
 
     /// A revision the canvas made: its files include the canvas reference.
     static func isComp(_ files: [WireVisualFile]?) -> Bool { files?.contains { $0.path == refFile } == true }
