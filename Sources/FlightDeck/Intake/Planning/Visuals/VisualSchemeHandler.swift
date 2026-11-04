@@ -1,4 +1,5 @@
 import AppKit
+import FleetKit
 import IntakeKit
 import WebKit
 

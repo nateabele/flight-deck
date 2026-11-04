@@ -1,6 +1,25 @@
 import FleetKit
 import SwiftUI
 import UIKit
+import WebKit
+
+/// Whether a card's files are on the phone yet.
+enum VisualBytes {
+    case loading, ready, failed
+}
+
+/// What a card shows. Never a picture: a card is the revision live, or a neutral placeholder at its
+/// shape while it waits (wave 2 stream B).
+enum VisualCardState {
+    /// The plan names a visual the Mac's list does not carry yet.
+    case waiting
+    /// Waiting for a web view from the pool, or for its bytes: the title and a spinner.
+    case placeholder
+    case live
+    case failed
+    /// The revision has nothing the phone can run.
+    case unsupported
+}
 
 /// What a visual card decides before any bytes arrive, apart from SwiftUI so it can be tested.
 enum VisualBlockStyle {
@@ -12,19 +31,19 @@ enum VisualBlockStyle {
     static let maxAspect: Double = 4.0
 
     /// The card's width over height, from `aspect`, so its frame is the right size before the
-    /// snapshot arrives and nothing below it moves when it does.
+    /// page draws and nothing below it moves when it does.
     static func aspect(for ref: WireVisualRef?) -> Double {
         guard let a = ref?.aspect, a.isFinite, a > 0 else { return defaultAspect }
         return min(max(a, minAspect), maxAspect)
     }
 
-    /// Sizes a phone is drawn at, best first: the Mac's names for a phone-width picture
+    /// Sizes a phone is drawn at, best first: the Mac's names for a phone-width page
     /// (`VisualSize`), and `narrow`, which an agent may write.
     static let phoneSizes = ["phone", "compact", "narrow"]
 
-    /// A phone shows the narrow snapshot when there is one: the wide one is drawn for a desktop
-    /// and would be a thumbnail here. A phone-width name if the visual has one, else the narrowest
-    /// of the sizes it lists (by the width the Mac draws that name at), the first on a tie.
+    /// A phone opens the narrow size when there is one: the wide one is laid out for a desktop. A
+    /// phone-width name if the visual has one, else the narrowest of the sizes it lists (by the
+    /// width the Mac draws that name at), the first on a tie.
     static func size(for ref: WireVisualRef) -> String? {
         let sizes = ref.sizes ?? []
         if let named = phoneSizes.first(where: sizes.contains) { return named }
@@ -34,30 +53,13 @@ enum VisualBlockStyle {
         }?.element
     }
 
-    /// The snapshot file for `state` that the ref lists, as near `size` as the Mac drew it.
-    ///
-    /// The Mac draws every state at the first size and only the first state at the others
-    /// (`VisualSnapshotPlan`), so a later state has no picture at the phone's size: its picture is the
-    /// one at the size it was drawn. Preference: `size`, then the ref's sizes in order, then any.
-    static func snapshotFile(in files: [WireVisualFile], ref: WireVisualRef, state: String, size: String?)
-        -> (file: WireVisualFile, size: String)? {
-        let prefix = "snapshot@\(state)-", suffix = ".png"
-        var drawn: [String: WireVisualFile] = [:]
-        var order: [String] = []
-        for file in files where file.path.hasPrefix(prefix) && file.path.hasSuffix(suffix) && file.path.count > prefix.count + suffix.count {
-            let z = String(file.path.dropFirst(prefix.count).dropLast(suffix.count))
-            if drawn[z] == nil { drawn[z] = file; order.append(z) }
-        }
-        let preferred = (size.map { [$0] } ?? []) + (ref.sizes ?? []) + order
-        guard let z = preferred.first(where: { drawn[$0] != nil }), let file = drawn[z] else { return nil }
-        return (file, z)
-    }
-
-    /// An alternate as a ref the viewer opens, when the Mac listed its files; nil for a chip that
-    /// has nothing to fetch. Its states and sizes are those of the primary that it has pictures of.
+    /// An alternate as a ref the card and viewer can run, when the Mac listed its files; nil for a
+    /// chip that has nothing to fetch. The wire does not carry an alternate's states and sizes, so
+    /// they are those of the primary that its snapshot names say it was drawn at; nothing shows
+    /// the snapshots themselves.
     static func ref(opening alternate: WireVisualAlternate, of ref: WireVisualRef) -> WireVisualRef? {
         guard let files = alternate.files, !files.isEmpty else { return nil }
-        // Which (state, size) pairs have a picture: the file name is matched against the known names,
+        // Which (state, size) pairs were drawn: the file name is matched against the known names,
         // never split at a hyphen or matched by suffix, since a state or size may contain one.
         let names = Set(files.map(\.path))
         // A manifest that lists none draws as `default` (`VisualSnapshotPlan`).
@@ -74,15 +76,39 @@ enum VisualBlockStyle {
 
     /// The first state is the default (the manifest's own rule).
     static func state(for ref: WireVisualRef) -> String? { ref.states.first }
+
+    /// What the card shows for `ref`, its bytes and whether the pool gave it a web view.
+    static func cardState(ref: WireVisualRef?, bytes: VisualBytes, granted: Bool) -> VisualCardState {
+        guard let ref else { return .waiting }
+        guard ref.files.flatMap(VisualLiveEntry.of) != nil else { return .unsupported }
+        switch bytes {
+        case .failed: return .failed
+        case .loading: return .placeholder
+        case .ready: return granted ? .live : .placeholder
+        }
+    }
+
+    /// The width a card lays a comp's page out at: the width its size names, never narrower than
+    /// the card. The page is then scaled to the card, so a desktop comp is the desktop page in
+    /// miniature and a phone page fills the card. A diagram's page fits its drawing to whatever box
+    /// it is given (its size only caps the drawing's width), so it is laid out at the card's own
+    /// width: shrinking a 1280-point page to a card drew a wide flowchart unreadably small.
+    static func pageWidth(size: String?, card: CGFloat, diagram: Bool = false) -> CGFloat {
+        diagram ? card : max(card, CGFloat(VisualSizeWidth.width(size ?? "default")))
+    }
 }
 
-/// A plan's `fd-visual` block, inline in the reader: the snapshot, a filmstrip of its other
-/// states, and the caption. Tapping opens the live viewer.
+/// A plan's `fd-visual` block, inline in the reader: the revision live in a web view from the
+/// shared pool, its state and size switches, a filmstrip of its representations, and the caption.
+/// Tapping opens the full-screen viewer on what the card shows.
 ///
-/// **The frame is laid out from `ref.aspect` alone.** The picture, the thumbnails and the viewer
-/// arrive later, and every one lands in space that was already reserved, so the reader does not
-/// jump under a thumb. The filmstrip row is there from the first layout whenever the ref says
-/// there is more than one state or any alternate, for the same reason.
+/// **The frame is laid out from `ref.aspect` alone.** The page arrives later and lands in space
+/// that was already reserved, so the reader does not jump under a thumb. The switch and filmstrip
+/// rows are there from the first layout whenever the ref says there is more than one state, size
+/// or representation, for the same reason.
+///
+/// **Never a picture.** Until its view and bytes are ready, the card is a neutral placeholder with
+/// the title and a spinner (`VisualCardState`).
 struct VisualBlockCard: View {
     let intake: UUID
     let id: String
@@ -92,112 +118,201 @@ struct VisualBlockCard: View {
     let ref: WireVisualRef?
 
     @Environment(\.visualLoader) private var loader
-    @State private var selected: String?
-    @State private var images: [String: UIImage] = [:]
+    @Environment(\.visualLivePool) private var poolOverride
+    /// This card's place in the pool.
+    @State private var card = UUID()
+    /// 0 is the primary; n is the n-th alternate.
+    @State private var representation = 0
+    @State private var selectedState: String?
+    @State private var selectedSize: String?
+    @State private var bytes: VisualBytes = .loading
+    @State private var rules: WKContentRuleList?
+    /// The page has loaded; until then the placeholder stays over it.
+    @State private var drawn = false
     @State private var viewing = false
-    /// The alternate whose viewer is open, if one is.
-    @State private var viewingAlternate: WireVisualRef?
 
-    private static let thumbHeight: CGFloat = 52
+    private static let chipHeight: CGFloat = 28
+    private var pool: VisualLivePool { poolOverride ?? .shared }
+
+    /// What the card runs: the primary, or the alternate the filmstrip picked.
+    private var shown: WireVisualRef? {
+        guard let ref else { return nil }
+        guard representation > 0, representation <= ref.alternates.count else { return ref }
+        return VisualBlockStyle.ref(opening: ref.alternates[representation - 1], of: ref) ?? ref
+    }
+
+    private var state: String? { selectedState ?? shown.flatMap(VisualBlockStyle.state) }
+    private var size: String? { selectedSize ?? shown.flatMap(VisualBlockStyle.size) }
+    private var title: String { caption.isEmpty ? id : caption }
+    private var cardState: VisualCardState { VisualBlockStyle.cardState(ref: shown, bytes: bytes, granted: pool.isLive(card)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             frame
-            if let ref, hasFilmstrip(ref) { filmstrip(ref) }
+            if let ref, let shown, hasSwitches(ref) { switches(shown) }
+            if let ref, !ref.alternates.isEmpty { filmstrip(ref) }
             if !caption.isEmpty {
                 Text(caption).font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .task(id: ref?.revision) { await loadSnapshots() }
+        .onAppear { if ref != nil { pool.request(card) } }
+        .onDisappear { pool.release(card) }
+        .task(id: shown.map { "\($0.id)/\($0.revision)" }) { await load() }
         .fullScreenCover(isPresented: $viewing) {
-            if let ref { VisualViewerScreen(intake: intake, ref: ref, initialState: current(ref)) }
-        }
-        .fullScreenCover(item: $viewingAlternate) { alternate in
-            VisualViewerScreen(intake: intake, ref: alternate, initialState: VisualBlockStyle.state(for: alternate))
+            if let shown { VisualViewerScreen(intake: intake, ref: shown, initialState: state, initialSize: size) }
         }
     }
 
-    private func current(_ ref: WireVisualRef) -> String? { selected ?? VisualBlockStyle.state(for: ref) }
+    private func load() async {
+        drawn = false
+        bytes = .loading
+        guard let shown, let loader else { return }
+        rules = await VisualWebConfig.compileRules()
+        let ok = await loader.ensureLive(intake: intake, ref: shown)
+        bytes = ok && rules != nil ? .ready : .failed
+    }
 
     private var frame: some View {
-        let aspect = VisualBlockStyle.aspect(for: ref)
-        return Color(.secondarySystemBackground)
-            .aspectRatio(aspect, contentMode: .fit)
+        Color(.secondarySystemBackground)
+            .aspectRatio(VisualBlockStyle.aspect(for: ref), contentMode: .fit)
             .frame(maxWidth: .infinity)
-            .overlay {
-                if let ref, let image = images[current(ref) ?? ""] {
-                    Image(uiImage: image).resizable().scaledToFit()
-                } else if ref != nil {
-                    ProgressView()
-                } else {
-                    VStack(spacing: 4) {
-                        Image(systemName: "hourglass").imageScale(.large)
-                        Text("Waiting for \(id)").font(.footnote)
-                    }
-                    .foregroundStyle(.secondary)
-                }
-            }
+            .overlay { GeometryReader { geo in content(in: geo.size) } }
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25), lineWidth: 1))
             .contentShape(Rectangle())
-            .onTapGesture { if ref != nil { viewing = true } }
+            .onTapGesture {
+                switch cardState {
+                case .failed: Task { await load() }
+                case .waiting: break
+                default: viewing = true
+                }
+            }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(caption.isEmpty ? "Visual \(id)" : caption)
             .accessibilityHint(ref == nil ? "Not available yet" : "Opens the visual full screen")
             .accessibilityAddTraits(ref == nil ? [] : .isButton)
     }
 
-    private func hasFilmstrip(_ ref: WireVisualRef) -> Bool { ref.states.count > 1 || !ref.alternates.isEmpty }
-
-    private func filmstrip(_ ref: WireVisualRef) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(ref.states, id: \.self) { state in
-                    let on = current(ref) == state
-                    Button { selected = state } label: {
-                        Color(.secondarySystemBackground)
-                            .frame(width: Self.thumbHeight * VisualBlockStyle.aspect(for: ref), height: Self.thumbHeight)
-                            .overlay {
-                                if let image = images[state] { Image(uiImage: image).resizable().scaledToFit() }
-                            }
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(on ? Color.accentColor : Color.secondary.opacity(0.25),
-                                                                               lineWidth: on ? 2 : 1))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("State \(state)")
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                }
-                // Alternates are other revisions. One whose files the Mac listed opens in the viewer;
-                // one without is only named.
-                ForEach(Array(ref.alternates.enumerated()), id: \.offset) { _, alt in
-                    let opens = VisualBlockStyle.ref(opening: alt, of: ref)
-                    Button { if let opens { viewingAlternate = opens } } label: {
-                        Text(alt.kind).font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8).frame(height: Self.thumbHeight)
-                            .background(RoundedRectangle(cornerRadius: 4).fill(Color.orange.opacity(0.15)))
-                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.orange.opacity(0.6), lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Alternate: \(alt.kind)\(alt.reason.map { ", \($0)" } ?? "")")
-                    .accessibilityHint(opens == nil ? "Not available yet" : "Opens this view full screen")
-                }
+    @ViewBuilder private func content(in box: CGSize) -> some View {
+        switch cardState {
+        case .waiting:
+            notice("hourglass", "Waiting for \(id)")
+        case .placeholder:
+            placeholder
+        case .failed:
+            notice("exclamationmark.triangle", "Couldn't load this visual. Tap to retry.")
+        case .unsupported:
+            notice("macwindow", "This visual opens on the Mac.")
+        case .live:
+            if let shown, let loader, let url = VisualLiveEntry.url(for: shown, state: state, size: size),
+               let files = VisualLoader.liveFiles(shown), box.width > 0 {
+                let diagram = if case .diagram = VisualLiveEntry.of(files) { true } else { false }
+                let width = VisualBlockStyle.pageWidth(size: size, card: box.width, diagram: diagram)
+                let scale = box.width / width
+                VisualWebView(url: url, handler: VisualSchemeHandler(cache: loader.cache, visualID: shown.id, revision: shown.revision, files: files),
+                              rules: rules, interactive: false, onLoad: { drawn = true })
+                    // A new representation is another revision with another handler: a new view.
+                    .id(shown.revision)
+                    .frame(width: width, height: box.height / scale)
+                    .scaleEffect(scale, anchor: .topLeading)
+                    .frame(width: box.width, height: box.height, alignment: .topLeading)
+                    .overlay { if !drawn { placeholder } }
             }
         }
-        .frame(height: Self.thumbHeight + 4)
     }
 
-    /// The default state's snapshot first, so the card fills as soon as the one picture does,
-    /// then the rest of the filmstrip.
-    private func loadSnapshots() async {
-        guard let ref, let loader else { return }
-        let size = VisualBlockStyle.size(for: ref)
-        let states: [String?] = ref.states.isEmpty ? [nil] : ref.states.map { Optional($0) }
-        for state in states {
-            guard let data = await loader.snapshot(intake: intake, ref: ref, state: state, size: size),
-                  let image = UIImage(data: data) else { continue }
-            images[state ?? ""] = image
+    private var placeholder: some View {
+        VStack(spacing: 8) {
+            ProgressView()
+            Text(title).font(.footnote).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.center)
         }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(.secondarySystemBackground))
+    }
+
+    private func notice(_ symbol: String, _ text: String) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: symbol).imageScale(.large)
+            Text(text).font(.footnote).multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 12)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Switches and filmstrip
+
+    private func hasSwitches(_ ref: WireVisualRef) -> Bool { ref.states.count > 1 || (ref.sizes ?? []).count > 1 }
+
+    /// The states and sizes drive the live page, as the viewer's do: the state is the page's
+    /// fragment and the size its query and layout width.
+    private func switches(_ shown: WireVisualRef) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                if shown.states.count > 1 {
+                    ForEach(shown.states, id: \.self) { s in
+                        chip(s, on: state == s) { selectedState = s }
+                            .accessibilityLabel("State \(s)")
+                    }
+                }
+                if shown.states.count > 1, (shown.sizes ?? []).count > 1 {
+                    Divider().frame(height: Self.chipHeight - 8)
+                }
+                if (shown.sizes ?? []).count > 1 {
+                    ForEach(shown.sizes ?? [], id: \.self) { z in
+                        chip(z, symbol: "arrow.left.and.right", on: size == z) { selectedSize = z }
+                            .accessibilityLabel("Size \(z)")
+                    }
+                }
+            }
+            .padding(1)
+        }
+        .frame(height: Self.chipHeight + 2)
+    }
+
+    /// Every representation, the primary first with ★, an alternate in amber. Picking one runs it
+    /// in this card; an alternate whose files the Mac did not list is only named.
+    private func filmstrip(_ ref: WireVisualRef) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                chip("★ " + (ref.kinds.first ?? "primary"), on: representation == 0) { pick(0) }
+                    .accessibilityLabel("Primary: \(ref.kinds.first ?? id)")
+                ForEach(Array(ref.alternates.enumerated()), id: \.offset) { i, alt in
+                    let opens = VisualBlockStyle.ref(opening: alt, of: ref) != nil
+                    chip(alt.kind, amber: true, on: representation == i + 1) { if opens { pick(i + 1) } }
+                        .opacity(opens ? 1 : 0.5)
+                        .accessibilityLabel("Alternate: \(alt.kind)\(alt.reason.map { ", \($0)" } ?? "")")
+                        .accessibilityHint(opens ? "Shows this view in the card" : "Not available yet")
+                }
+            }
+            .padding(1)
+        }
+        .frame(height: Self.chipHeight + 2)
+    }
+
+    private func pick(_ index: Int) {
+        guard index != representation else { return }
+        representation = index
+        selectedState = nil
+        selectedSize = nil
+    }
+
+    private func chip(_ text: String, symbol: String? = nil, amber: Bool = false, on: Bool,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                if let symbol { Image(systemName: symbol).imageScale(.small) }
+                Text(text)
+            }
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 8).frame(height: Self.chipHeight)
+            .background(RoundedRectangle(cornerRadius: 4).fill(amber ? Color.orange.opacity(0.15) : Color(.secondarySystemBackground)))
+            .overlay(RoundedRectangle(cornerRadius: 4)
+                .stroke(on ? Color.accentColor : (amber ? Color.orange.opacity(0.6) : Color.secondary.opacity(0.25)), lineWidth: on ? 2 : 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

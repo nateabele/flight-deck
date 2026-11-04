@@ -657,6 +657,12 @@ targets:
         buildPhase: resources
       - path: Sources/FlightDeck/GhosttyThemeLight.conf
         buildPhase: resources
+      # The vendored Mermaid the plan reader draws diagrams with, live (wave 2 stream B): the same
+      # folder reference as the Mac's, so `MermaidLibrary` finds `Visuals/mermaid/` in the app and
+      # checks `mermaid.min.js` against `manifest.json` every time it loads it.
+      - path: Resources/Visuals
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: FleetKitiOS
         embed: true
