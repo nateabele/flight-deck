@@ -240,6 +240,35 @@ final class GrokStatusTests: XCTestCase {
         XCTAssertEqual(events.last, .lifecycle(.absent))
     }
 
+    /// grok writes its last lines as it quits, in the same poll that sees it leave the registry.
+    /// Measured live (2026-11-04): those lines brought the tab straight back to live and idle.
+    func testLinesWrittenOnTheWayOutDoNotReviveAQuitSession() throws {
+        let id = UUID()
+        let directory = root.appendingPathComponent("sessions/%2Ftmp%2Fproj/\(id.uuidString.lowercased())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let registry = root.appendingPathComponent("active_sessions.json")
+        let events = directory.appendingPathComponent("events.jsonl")
+        let runtime = GrokRuntime()
+        var seen: [AgentEvent] = []
+        _ = runtime.attach(AgentBinding(conversationID: id, transcriptURL: directory.appendingPathComponent("updates.jsonl")),
+                           for: UUID()) { seen.append($0) }
+        let entry = #"[{"session_id":"\#(id.uuidString.lowercased())","pid":1,"cwd":"/tmp/proj","opened_at":"x"}]"#
+        try Data(entry.utf8).write(to: registry)
+        try Data().write(to: events)
+        runtime.drainForTesting()
+        XCTAssertEqual(seen.last, .activity(.idle))
+
+        try Data("[]".utf8).write(to: registry)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: registry.path)
+        try Data(#"{"type":"turn_ended","outcome":"completed"}"#.utf8 + Data("\n".utf8)).write(to: events)
+        let before = seen.count
+        runtime.drainForTesting()
+        let after = Array(seen[before...])
+        XCTAssertEqual(after.first, .lifecycle(.absent))
+        XCTAssertFalse(after.contains(.lifecycle(.live)), "the exit's own lines are not a relaunch")
+        XCTAssertFalse(after.contains { if case .activity = $0 { true } else { false } }, "no status after the exit")
+    }
+
     /// `grok -r` reopens a session in the cwd it was born in, so the directory the binding
     /// guessed may not be the one grok writes.
     func testTheRuntimeFollowsASessionFoundUnderAnotherCwd() throws {

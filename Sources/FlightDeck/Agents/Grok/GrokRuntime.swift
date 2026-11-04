@@ -206,7 +206,12 @@ final class GrokSessionWatcher {
         // Any line at all is grok up and writing: the analogue of codex's first rollout line
         // (`CodexRolloutWatcher.apply`), and the same gate — a file that predates the watcher
         // is read from its end, so a restored session stays `.unknown` until grok writes.
-        if scan.sawLines && !announcedLive {
+        //
+        // **Not after the registry has dropped it.** grok writes its last lines as it quits, in the
+        // same poll that sees it leave the registry; reading those as "up and writing" brought a
+        // quit tab straight back to idle (measured live, 2026-11-04). A relaunch re-registers.
+        let exited = registered == false
+        if scan.sawLines && !announcedLive && !exited {
             announcedLive = true
             onEvent(.lifecycle(.live))
         }
@@ -223,10 +228,10 @@ final class GrokSessionWatcher {
             // a pass reads both and a per-line report would announce a card that was never up:
             // the phone would notify, and `send --wait` (which ends on `waiting`) would return
             // mid-turn. A real card is still unresolved when the pass ends, and is reported then.
-            if fold.activity != .waiting { report() }
+            if fold.activity != .waiting, !exited { report() }
             discrete.forEach(onEvent)
         }
-        if announcedLive || !scan.steps.isEmpty { report() }
+        if (announcedLive || !scan.steps.isEmpty) && !exited { report() }
         reportSubagentCount(scan.children.count)
         if !scan.messages.isEmpty {
             onMessages(scan.directory.appendingPathComponent(GrokSessionFiles.transcriptName), scan.messages)
