@@ -420,7 +420,7 @@ public struct AgentContainer: Sendable {
 
     /// Turn folders (`fd-agent-*-login`, `-seed`, `-out`, `-tls`, `-hb`) older than ten minutes: a
     /// live turn's login folder is emptied by its proxy within seconds of the launch.
-    static func removeStaleTurnFolders(in tempRoot: URL, olderThan age: TimeInterval = 600, now: Date = Date()) {
+    public static func removeStaleTurnFolders(in tempRoot: URL, olderThan age: TimeInterval = 600, now: Date = Date()) {
         let root = AgentSandbox.real(tempRoot.path)
         let fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { return }

@@ -328,6 +328,46 @@ final class AgentContainerTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: mac.appendingPathComponent("rollout-2.jsonl"), encoding: .utf8), "MAC-DECOY")
     }
 
+    /// Review F-5: a login a crash left staged is removed at the next launch; a live turn's isn't.
+    func testALoginACrashLeftBehindIsRemovedAtTheNextLaunch() throws {
+        let temp = root.appendingPathComponent("tmp", isDirectory: true)
+        let stale = temp.appendingPathComponent("fd-agent-AAAA-login", isDirectory: true)
+        let live = temp.appendingPathComponent("fd-agent-BBBB-login", isDirectory: true)
+        let other = temp.appendingPathComponent("someone-elses-login", isDirectory: true)
+        for folder in [stale, live, other] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("DECOY-TOKEN".utf8).write(to: folder.appendingPathComponent("token"))
+        }
+        let old = Date().addingTimeInterval(-1200)
+        for folder in [stale, other] { try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: folder.path) }
+        AgentContainer.removeStaleTurnFolders(in: temp)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: live.path), "a live turn's folder stays")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path), "nothing that isn't Flight Deck's")
+    }
+
+    /// Review F-7: what the thread header shows while the image builds, read from the status
+    /// another Flight Deck process writes.
+    func testTheBuildStatusReadsAsProgress() throws {
+        typealias Status = AgentContainerRuntime.BuildStatus
+        XCTAssertEqual(Status(tag: "t", state: .building, updated: Date()).label, "Preparing the agent image…")
+        XCTAssertEqual(Status(tag: "t", state: .building, step: 5, of: 9, updated: Date()).label, "Preparing the agent image… 44%")
+        XCTAssertEqual(Status(tag: "t", state: .failed, updated: Date()).label, "The agent image could not be built")
+        XCTAssertNil(Status(tag: "t", state: .ready, updated: Date()).label)
+
+        let runtime = AgentContainerRuntime(docker: "/nonexistent", dockerfile: Data("FROM x\n".utf8),
+                                            stateFolder: root.appendingPathComponent("image"), sockets: [])
+        try FileManager.default.createDirectory(at: runtime.stateFolder, withIntermediateDirectories: true)
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        func put(_ status: Status) throws { try encoder.encode(status).write(to: runtime.statusFile) }
+        try put(Status(tag: try XCTUnwrap(runtime.imageTag), state: .building, step: 3, of: 7, updated: Date()))
+        XCTAssertEqual(runtime.buildStatus()?.label, "Preparing the agent image… 29%")
+        try put(Status(tag: "flightdeck-agent:another", state: .building, updated: Date()))
+        XCTAssertNil(runtime.buildStatus(), "another build's status is not this one's")
+        try put(Status(tag: try XCTUnwrap(runtime.imageTag), state: .building, updated: Date().addingTimeInterval(-900)))
+        XCTAssertNil(runtime.buildStatus(), "a build that stopped reporting ten minutes ago died")
+    }
+
     // MARK: - Choosing
 
     private func sandbox(_ runtime: AgentContainerRuntime) -> AgentSandbox {

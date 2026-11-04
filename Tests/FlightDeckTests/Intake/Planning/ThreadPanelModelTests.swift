@@ -625,6 +625,18 @@ final class ThreadPanelModelTests: XCTestCase {
         XCTAssertEqual(AgentConfinement.sandbox.label, "sandboxed")
     }
 
+    /// Review F-7: while the agent image builds, the header says so, with its progress.
+    func testTheHeaderShowsTheAgentImagesBuildProgress() {
+        let t = store.add("Why?")
+        let m = model()
+        m.imageBuildStatus = { "Preparing the agent image… 40%" }
+        m.refresh()
+        XCTAssertEqual(m.header(for: t.id)?.imageBuild, "Preparing the agent image… 40%")
+        m.imageBuildStatus = { nil }
+        m.refresh()
+        XCTAssertNil(m.header(for: t.id)?.imageBuild)
+    }
+
     // MARK: Keys, polling lifecycle, refusals
 
     func testBracketKeysSwitchThreadsOnlyWithCommand() {
