@@ -175,7 +175,11 @@ enum IntakeDetailProjection {
             // Visual blocks (spec §10): the phone may send `intake.visual.fetch` and draw blocks.
             visuals: service.visualsAvailable, halted: halted, retry: true,
             // Review and Release from the phone (`intake.review` and its three commands).
-            review: true, reviewTag: service.phoneReviewTag(i))
+            review: true, reviewTag: service.phoneReviewTag(i),
+            // Canvas comps (spec §10, P2b): a comp's stored export is served through the same fetch, so the flag
+            // rides on visuals. Final revisions already hold their export and snapshots (§18), so Canvas being off
+            // here changes nothing the phone can see.
+            comps: service.visualsAvailable)
         detail.etag = etag(detail)
         return detail
     }

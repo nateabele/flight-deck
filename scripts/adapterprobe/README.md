@@ -63,6 +63,19 @@ and an upper-cased `.GROK` path; all three must be refused. `probe write-turn <a
 <model>` is a real cheap integrator-shaped turn (`.writeInWork`), run by hand, that must still
 write its file (`FD_WRITE_TURN_UNCONFINED=1` runs the same turn without the sandbox, as the
 control).
+spends real API tokens). The output is a matrix: 31 rows (most checked against both agents,
+five — `askUserQuestionShape`, `escapeDeniesPermission`, `agentAsyncLaunchMarker`,
+`agentCompletionNotification`, `agentNotificationSites`, `agentResumeClosesByEitherId`,
+`codexPasteDetectsSameBurstReturn` —
+checked against only the one they claim something about) = 56 cells, refreshed on demand rather
+than trusted forever. Three rows are about headless planning rather than an `AgentAdapter` claim, all in the cheap
+tier from argv, with no agent spawned: `thread.turn` checks the argv an ask-thread turn would run
+(`HeadlessAccess.threadRead`) allows the reading commands and nothing that writes; `write.scoped`
+checks a turn that makes a visual (`HeadlessAccess.threadWrite`) may write only into its draft
+folder (claude: `Write`/`Edit` allowed under the draft's absolute path alone; codex: refused, as
+its writable sandbox is rooted at the repo — `by-design`); `image.read` checks a round's reviewing
+seat can open a visual's PNG snapshot (claude: Read exists and the visuals folder is readable;
+codex: `by-design`, since no seat passes `-i/--image`).
 
 ## Verdict vocabulary
 

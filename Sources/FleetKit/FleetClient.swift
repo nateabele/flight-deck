@@ -105,6 +105,14 @@ public final class FleetClient: @unchecked Sendable {
         guard case .local = transport else {
             preconditionFailure("a paired FleetClient dials connect(to:)")
         }
+        // `sockaddr_un.sun_path` holds 103 bytes and a NUL; Network.framework traps on a longer
+        // path instead of failing. Reported as a disconnect, which `flightdeck` exits 69 on.
+        guard path.utf8.count <= FleetSocketError.maxLocalPathBytes else {
+            disconnect()
+            hasEnded = false
+            queue.async { [self] in end(FleetSocketError.pathTooLong(path.utf8.count)) }
+            return
+        }
         open(NWConnection(to: .unix(path: path), using: FleetSocket.lineParameters()), lastSeq: lastSeq)
     }
 

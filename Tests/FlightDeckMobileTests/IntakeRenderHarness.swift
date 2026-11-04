@@ -363,37 +363,56 @@ final class IntakeRenderHarness: XCTestCase {
         }
     }
 
-    /// The reader with a diagram card (P2a V3): the snapshot, its filmstrip of three states and an
-    /// alternate, the caption, and a visual that has not landed ("Waiting for ..."), between
-    /// ordinary prose. The snapshots are drawn here and served through the real `VisualLoader`
-    /// and `VisualCache`, so the picture on the card has been fetched in chunks and hash-checked.
+    /// The reader with two live diagrams (wave 2 stream B): a sequence diagram with its state and
+    /// size switches and an alternate, and a flowchart, each drawn by Mermaid in a pooled web view
+    /// from its `diagram.mmd`, fetched in chunks and hash-checked through the real `VisualLoader`.
+    /// No snapshot is served at all, so nothing on the card can be one. A visual that has not
+    /// landed ("Waiting for ...") sits between them. Then the full-screen viewer on the first.
     func testDrawReaderWithVisuals() throws {
         try begin()
         var detail = Fixture.running
         detail.visuals = true
         let id = detail.summary.id
-        let names = ["Pair", "Confirm", "Done"]
-        var served: [String: Data] = [:]
-        var files: [WireVisualFile] = []
-        for (i, name) in names.enumerated() {
-            let png = Self.snapshotPNG(title: name, step: i)
-            let path = "snapshot@\(name.lowercased())-narrow.png"
-            served[path] = png
-            files.append(WireVisualFile(path: path, size: Int64(png.count), sha256: VisualCache.sha256Hex(png)))
+        let sequence = """
+        sequenceDiagram
+          participant P as Phone
+          participant H as hostd
+          participant M as Mac
+          P->>H: pairing code
+          H->>M: forward (SPAKE2)
+          M-->>P: device key
+          P->>M: hello (signed)
+        """
+        let flowchart = """
+        flowchart LR
+          A[Plan approved] --> B{Tests green?}
+          B -- yes --> C[Release]
+          B -- no --> D[Rollback]
+          D --> A
+        """
+        func file(_ text: String) -> (Data, WireVisualFile) {
+            let data = Data(text.utf8)
+            return (data, WireVisualFile(path: "diagram.mmd", size: Int64(data.count), sha256: VisualCache.sha256Hex(data)))
         }
+        let (seqData, seqFile) = file(sequence)
+        let (flowData, flowFile) = file(flowchart)
         let markdown = """
         ## Pairing
 
-        The phone and the Mac meet through hostd. The diagram shows the three steps the maintainer sees.
+        The phone and the Mac meet through hostd. The diagram shows the steps the maintainer sees.
 
         ```fd-visual id=pairing-handshake
         Pairing handshake: phone, Mac and hostd
         ```
 
-        After the handshake the phone keeps the key. A second visual is still being drawn:
+        A second visual is still being drawn:
 
         ```fd-visual id=rollback-flow pending
         Rollback flow
+        ```
+
+        ```fd-visual id=release-gate
+        Release gate
         ```
 
         Nothing below this line depends on either.
@@ -403,15 +422,19 @@ final class IntakeRenderHarness: XCTestCase {
         plan.notes = []
         plan.added = nil
         plan.removed = nil
-        plan.visuals = [WireVisualRef(
-            id: "pairing-handshake", revision: 2, kinds: ["diagram"],
-            alternates: [WireVisualAlternate(revision: 3, kind: "sequence", reason: "ordering is clearer")],
-            states: names.map { $0.lowercased() }, sizes: ["wide", "narrow"], aspect: 1.6, files: files)]
+        let handshake = WireVisualRef(
+            id: "pairing-handshake", revision: 2, kinds: ["sequence"],
+            alternates: [WireVisualAlternate(revision: 3, kind: "flowchart", reason: "ordering is clearer", files: [flowFile])],
+            states: ["pair", "confirm"], sizes: ["wide", "phone"], aspect: 1.6, files: [seqFile])
+        plan.visuals = [handshake,
+                        WireVisualRef(id: "release-gate", revision: 1, kinds: ["flowchart"], states: ["default"], sizes: ["wide"],
+                                      aspect: 2.4, files: [flowFile])]
         let fetcher = stub(detail)
         fetcher.plan = plan
         let cacheDir = outputDirectory.appendingPathComponent("visual-cache-\(UUID())", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: cacheDir) }
-        let visualFetcher = RenderVisualFetcher(files: served)
+        let visualFetcher = RenderVisualFetcher(files: ["pairing-handshake/2/diagram.mmd": seqData, "pairing-handshake/3/diagram.mmd": flowData,
+                                                        "release-gate/1/diagram.mmd": flowData])
         visualFetchers.append(visualFetcher)
         let loader = VisualLoader(fetcher: visualFetcher, cache: VisualCache(directory: cacheDir, budget: 50_000_000), chunkSize: 4_096)
         for style in [UIUserInterfaceStyle.light, .dark] {
@@ -421,9 +444,13 @@ final class IntakeRenderHarness: XCTestCase {
                 PlanReaderScreen(intake: id, checkpoint: nil, startBlock: nil, changes: false, flightControl: flightControl)
             }
             .environment(\.visualLoader, loader)
-            try write(screenImage(of: reader, style: style, size: nil, height: 1100),
+            .environment(\.visualLivePool, VisualLivePool(limit: VisualLivePool.defaultLimit))
+            try write(screenImage(of: reader, style: style, size: nil, height: 1300, settle: 4),
                       to: "reader-visuals-\(Self.styleName(style)).png")
         }
+        let viewer = VisualViewerScreen(intake: id, ref: handshake, initialState: "pair", initialSize: "phone")
+            .environment(\.visualLoader, loader)
+        try write(screenImage(of: viewer, style: .light, size: nil, settle: 4), to: "viewer-diagram-light.png")
         // The gate shut: the same plan from a Mac that does not say it serves visuals shows the
         // fence as the plain code block old plans always had.
         var ungated = detail
@@ -437,30 +464,6 @@ final class IntakeRenderHarness: XCTestCase {
         }
         .environment(\.visualLoader, loader)
         try write(screenImage(of: reader, style: .light, size: nil, height: 1100), to: "reader-visuals-gate-shut.png")
-    }
-
-    /// A stand-in diagram: three boxes and arrows with the current step filled.
-    private static func snapshotPNG(title: String, step: Int) -> Data {
-        let size = CGSize(width: 640, height: 400)
-        let image = UIGraphicsImageRenderer(size: size).image { ctx in
-            UIColor.white.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
-            let labels = ["Phone", "hostd", "Mac"]
-            for (i, label) in labels.enumerated() {
-                let box = CGRect(x: 40 + CGFloat(i) * 210, y: 150, width: 150, height: 90)
-                (i == step ? UIColor.systemBlue : UIColor(white: 0.9, alpha: 1)).setFill()
-                UIBezierPath(roundedRect: box, cornerRadius: 12).fill()
-                UIColor.black.setStroke(); UIBezierPath(roundedRect: box, cornerRadius: 12).stroke()
-                let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 28),
-                                                            .foregroundColor: i == step ? UIColor.white : UIColor.black]
-                label.draw(at: CGPoint(x: box.minX + 20, y: box.midY - 17), withAttributes: attrs)
-                if i < 2 {
-                    let arrow = UIBezierPath(); arrow.move(to: CGPoint(x: box.maxX, y: box.midY))
-                    arrow.addLine(to: CGPoint(x: box.maxX + 60, y: box.midY)); arrow.lineWidth = 3; UIColor.black.setStroke(); arrow.stroke()
-                }
-            }
-            title.draw(at: CGPoint(x: 40, y: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 36, weight: .semibold)])
-        }
-        return image.pngData() ?? Data()
     }
 
     /// The reader at Refine 1 with notes written on earlier versions: in a block of this plan
@@ -619,11 +622,37 @@ final class IntakeRenderHarness: XCTestCase {
         }
     }
 
+    /// The review's wave map (`ReviewWaveMapView`) on the mockup's three-wave plan: Store open on
+    /// wave 2, then Menu items, then Document on wave 3; a dropped row with Undo; and the List
+    /// one tap away. Scrolled so the map is on screen, as it is once the summary is read.
+    func testDrawWaveMap() throws {
+        try begin()
+        let map = try XCTUnwrap(ReviewWaveMap(WaveMapFixture.review))
+        let cases: [(String, WireReleaseReview, String, ReviewTaskView)] = [
+            ("store", WaveMapFixture.review, WaveMapFixture.store, .map),
+            ("menu", WaveMapFixture.review, WaveMapFixture.menu, .map),
+            ("document", WaveMapFixture.review, WaveMapFixture.document, .map),
+            ("settings", WaveMapFixture.review, WaveMapFixture.settings, .map),
+            ("dropped", WaveMapFixture.withDrop, WaveMapFixture.surface, .map),
+            ("list", WaveMapFixture.review, WaveMapFixture.store, .list),
+        ]
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            for (name, review, focus, view) in cases {
+                try drawReview(Fixture.reviewDetail, review, style: style, to: "wavemap-\(name)-\(Self.styleName(style)).png",
+                               scrolledBy: 160) { model in
+                    model.taskView = view
+                    model.hop(to: focus, in: map)
+                }
+            }
+        }
+    }
+
     // MARK: - Drawing
 
     private func drawReview(_ detail: WireIntakeDetail, _ review: WireReleaseReview, style: UIUserInterfaceStyle,
                             to name: String, size: DynamicTypeSize? = nil, height: CGFloat = screenHeight,
-                            confirming: Bool = false, only: Bool = true) throws {
+                            confirming: Bool = false, only: Bool = true, scrolledBy offset: CGFloat = 0,
+                            prepare: (IntakeReviewModel) -> Void = { _ in }) throws {
         guard only else { return }
         let fleet = FleetModel(store: InMemoryPairedMacStore())
         let model = IntakeDetailModel(id: detail.summary.id, fetcher: stub(detail))
@@ -631,8 +660,9 @@ final class IntakeRenderHarness: XCTestCase {
         let reviewModel = fleet.flightControl.reviewModel(for: detail.summary.id)
         reviewModel.load(review)
         reviewModel.confirmingRelease = confirming
+        prepare(reviewModel)
         let view = NavigationStack { IntakeScreen(id: detail.summary.id, model: model, fleet: fleet) }
-        try write(screenImage(of: view, style: style, size: size, height: height), to: name)
+        try write(screenImage(of: view, style: style, size: size, height: height, scrolledBy: offset), to: name)
     }
 
     private func draw(intake detail: WireIntakeDetail, style: UIUserInterfaceStyle, size: DynamicTypeSize?,
@@ -647,20 +677,28 @@ final class IntakeRenderHarness: XCTestCase {
     /// A phone-sized screen: fixed size, one window, and a short run-loop spin so `.task` loads
     /// and the `List`'s cells exist before `drawHierarchy`.
     private func screenImage(of view: some View, style: UIUserInterfaceStyle, size: DynamicTypeSize?,
-                             height: CGFloat = screenHeight, scrolledBy offset: CGFloat = 0) -> UIImage {
+                             height: CGFloat = screenHeight, scrolledBy offset: CGFloat = 0, settle: TimeInterval = 0.6) -> UIImage {
         let frame = CGRect(x: 0, y: 0, width: Self.width, height: height)
         let controller = UIHostingController(rootView: AnyView(sized(view, size)))
         controller.overrideUserInterfaceStyle = style
         controller.view.backgroundColor = .systemBackground
         controller.view.frame = frame
-        let window = UIWindow(frame: frame)
+        // A live visual (a longer settle) gets a window in the app's scene: a card's web view in a
+        // lazy stack draws only there. Every other render keeps the plain window it always had.
+        let scene = settle > 0.6 ? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first : nil
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: frame)
+        window.frame = frame
         window.rootViewController = controller
         window.overrideUserInterfaceStyle = style
         if size != nil { window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge }
         window.isHidden = false
         window.layoutIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
-        window.layoutIfNeeded()
+        // A live visual's web view draws out of process, a beat after the layout.
+        let until = Date().addingTimeInterval(settle)
+        while Date() < until {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            window.layoutIfNeeded()
+        }
         // A list longer than the screen, seen a screen at a time: the list's own scroll view,
         // moved before the draw.
         if offset > 0, let list = Self.scrollView(in: controller.view) {
@@ -668,6 +706,7 @@ final class IntakeRenderHarness: XCTestCase {
             window.layoutIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.4))
         }
+        defer { window.isHidden = true }
         return UIGraphicsImageRenderer(size: frame.size).image { _ in
             controller.view.drawHierarchy(in: controller.view.bounds, afterScreenUpdates: true)
         }
@@ -776,7 +815,8 @@ private final class StubFetcher: IntakeFetching, ThreadFetching, ReviewFetching 
     }
 }
 
-/// Serves the render's snapshots by `part`, a chunk at a time, as the Mac would.
+/// Serves the render's visual files by `<visual>/<revision>/<path>`, a chunk at a time, as the Mac
+/// would. Only `file:` parts: nothing on the phone asks for a snapshot.
 @MainActor
 private final class RenderVisualFetcher: VisualFetching {
     let files: [String: Data]
@@ -784,8 +824,9 @@ private final class RenderVisualFetcher: VisualFetching {
 
     func fetchVisual(intake: UUID, visualID: String, revision: Int, part: String, offset: Int64, limit: Int,
                      then completion: @escaping (Result<WireFileChunk, FleetRequestError>) -> Void) -> () -> Void {
-        let path = part.hasPrefix("snapshot@") ? part + ".png" : (WireVisualPart.filePath(in: part) ?? "")
-        guard let bytes = files[path] else { completion(.failure(.server(code: "unknown_file"))); return {} }
+        guard let path = WireVisualPart.filePath(in: part), let bytes = files["\(visualID)/\(revision)/\(path)"] else {
+            completion(.failure(.server(code: "unknown_file"))); return {}
+        }
         let start = min(Int(offset), bytes.count)
         let end = min(bytes.count, start + limit)
         completion(.success(WireFileChunk(path: path, size: Int64(bytes.count), offset: offset, data: bytes.subdata(in: start..<end))))

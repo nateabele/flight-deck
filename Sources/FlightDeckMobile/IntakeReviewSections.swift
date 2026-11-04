@@ -64,16 +64,31 @@ struct IntakeReviewSections: View {
                 }
             }
         }
-        if !layout.tasks.isEmpty {
+        // The map holds every task, a drifted one too, so its lines have both ends; the list
+        // keeps the rows the sections above have not already shown.
+        let map = ReviewWaveMap(review)
+        if let map, model.taskView == .map {
             Section {
+                taskViewPicker
+                ReviewWaveMapView(map: map, review: review, intake: intake, model: model, commands: commands, live: live,
+                                  drop: requestDrop, undo: undo)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            } header: {
+                Text("Tasks · \(review.tasks.count)")
+            } footer: {
+                tasksFooter(review)
+            }
+        } else if !layout.tasks.isEmpty || map != nil {
+            // With a map the section stays even with no rows left for it, so the picker back is.
+            Section {
+                if map != nil { taskViewPicker }
                 ForEach(layout.tasks) { taskRow($0) }
             } header: {
                 Text("Tasks · \(layout.tasks.count)")
             } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(review.visualWarnings, id: \.self) { Text($0) }
-                    Text("Edit tasks and links on your Mac.")
-                }
+                tasksFooter(review)
             }
         }
         if review.canSendBack {
@@ -81,6 +96,24 @@ struct IntakeReviewSections: View {
                 Button { model.showingSendBack = true } label: { Text("Send Back…").font(.subheadline) }
                     .disabled(!live)
             }
+        }
+    }
+
+    /// Map | List, offered only where the Mac sent what the map needs.
+    private var taskViewPicker: some View {
+        Picker("Show tasks as", selection: Bindable(model).taskView) {
+            ForEach(ReviewTaskView.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    private func tasksFooter(_ review: WireReleaseReview) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(review.visualWarnings, id: \.self) { Text($0) }
+            Text("Edit tasks and links on your Mac.")
         }
     }
 
@@ -126,11 +159,10 @@ struct IntakeReviewSections: View {
                 }
                 .foregroundStyle(.secondary)
                 Spacer()
-                let undo = task.undoOp ?? task.op
-                Button("Undo") { commands.reviewOp(undo, "restore", onAck: refresh) }
+                Button("Undo") { undo(task) }
                     .font(.subheadline)
                     .buttonStyle(.borderless)
-                    .disabled(!live || commands.inFlight.contains(.reviewOp(undo, "restore")))
+                    .disabled(!live || commands.inFlight.contains(.reviewOp(task.undoOp ?? task.op, "restore")))
             }
         } else {
             NavigationLink(value: IntakeRoute.reviewTask(intake: intake, task: task.id)) {
@@ -151,6 +183,11 @@ struct IntakeReviewSections: View {
                     .disabled(!live)
             }
         }
+    }
+
+    /// Brings a dropped row back through the drop that took it.
+    private func undo(_ task: WireReviewTask) {
+        commands.reviewOp(task.undoOp ?? task.op, "restore", onAck: refresh)
     }
 
     /// A drop that takes linked items with it asks first; one that takes nothing goes.

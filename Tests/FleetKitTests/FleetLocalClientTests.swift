@@ -36,4 +36,21 @@ final class FleetLocalClientTests: XCTestCase {
         client.connect(toLocal: "/tmp/fd-nothing-\(UUID().uuidString.prefix(8)).sock", lastSeq: 0)
         await fulfillment(of: [ended], timeout: 5)
     }
+
+    func testAPathLongerThanSunPathIsRefusedRatherThanTrapping() async {
+        // Network.framework traps on a unix path over 103 bytes; the client must report a
+        // disconnect, which `flightdeck` turns into exit 69.
+        let path = "/tmp/" + String(repeating: "x", count: 115)
+        XCTAssertEqual(path.utf8.count, 120)
+        let client = FleetClient(localCaller: nil)
+        var reason: Error?
+        let ended = expectation(description: "disconnect")
+        client.onDisconnect = { reason = $0; ended.fulfill() }
+        client.connect(toLocal: path, lastSeq: 0)
+        await fulfillment(of: [ended], timeout: 5)
+        guard case .pathTooLong(let count)? = reason as? FleetSocketError else {
+            return XCTFail("expected pathTooLong, got \(String(describing: reason))")
+        }
+        XCTAssertEqual(count, 120)
+    }
 }

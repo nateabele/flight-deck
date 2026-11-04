@@ -447,6 +447,18 @@ private struct TurnView: View {
             }
         case .askQuestion(let question):
             QuestionBox(model: model, thread: thread, question: question, live: isLast && !answered, projectPath: projectPath)
+        case .makeVisual(let ask):
+            ActionBox {
+                ThreadPillView(VisualKindLabel.label(ask.kind))
+                Text("“\(ask.brief)”").font(.system(size: 12)).lineLimit(2)
+                Spacer(minLength: 0)
+            }
+        case .addAlternate(let ask):
+            ActionBox {
+                ThreadPillView("alternate · " + VisualKindLabel.label(ask.kind))
+                Text("“\(ask.brief)” · \(ask.reason)").font(.system(size: 12)).lineLimit(2)
+                Spacer(minLength: 0)
+            }
         }
     }
 

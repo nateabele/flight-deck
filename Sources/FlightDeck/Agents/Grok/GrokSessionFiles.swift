@@ -98,6 +98,40 @@ enum GrokSessionFiles {
         return entries.contains { ($0["session_id"] as? String)?.lowercased() == id }
     }
 
+    /// One registry row. `openedAt` is kept as grok wrote it (ISO-8601, UTC, `Z`): rows of one
+    /// pid are only ever compared with each other, and equal-length fractions sort correctly.
+    struct RegistryEntry: Equatable, Sendable {
+        let sessionID: String
+        let pid: pid_t
+        let openedAt: String
+    }
+
+    static func registryEntries(fromData data: Data) -> [RegistryEntry] {
+        guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+        return rows.compactMap { row in
+            guard let id = row["session_id"] as? String, let pid = row["pid"] as? Int else { return nil }
+            return RegistryEntry(sessionID: id.lowercased(), pid: pid_t(pid), openedAt: row["opened_at"] as? String ?? "")
+        }
+    }
+
+    /// The session a running grok has MOVED TO, or nil when it is still on `current`.
+    ///
+    /// One grok process can change session without exiting (probed on 1.0.30, 2026-11-04):
+    /// `/new` and `/clear` replace the process's registry row with a fresh session id; `/fork`
+    /// and `/resume` of a session from disk ADD a row and make it the foreground, leaving the old
+    /// one listed. `/rename`, prompts and every file the adapter reads then belong to the newest
+    /// row of the pid. `pids` are the processes this tab owns; a row of any other pid is somebody
+    /// else's session.
+    ///
+    /// Not seen: `/resume` back to a session the pager still holds in memory changes nothing in
+    /// the registry, so it cannot be followed from here.
+    static func successor(of current: UUID, among entries: [RegistryEntry], ownedPIDs pids: Set<pid_t>) -> UUID? {
+        let id = current.uuidString.lowercased()
+        let mine = entries.filter { pids.contains($0.pid) }
+        guard let newest = mine.max(by: { $0.openedAt < $1.openedAt }), newest.sessionID != id else { return nil }
+        return UUID(uuidString: newest.sessionID)
+    }
+
     static func defaultListing(_ path: String) -> [String] {
         (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []
     }

@@ -54,10 +54,23 @@ public enum ThreadPrompts {
         replacement is the new text. The human accepts or rejects it.
           - addNote: a note for the next round, of kind comment, mustChange, delete or replace, anchored on a \
         quote of checkpoint \(workspace.checkpoint) or with a null anchor for the whole plan.
-          - askQuestion: a question for the human to answer by choosing; ids must be unique.
+          - askQuestion: a question for the human to answer by choosing; ids must be unique.\(visualOps(workspace))
 
         The human says:
         \(message)
+        """
+    }
+
+    /// The two visual ops, when the workspace has a visuals catalogue to choose kinds from.
+    static func visualOps(_ workspace: ThreadWorkspace) -> String {
+        guard workspace.files.contains("visuals.md") else { return "" }
+        return """
+
+          - makeVisual: ask for a diagram or another visual, of a kind listed in \(workspace.directory.path)/visuals.md \
+        (visualKind), with a brief saying what it shows. visualID is null for a new visual, or the id of a \
+        `pending` placeholder already in the plan. You will be asked to write it next, into a folder of its own.
+          - addAlternate: another way to show a visual the plan already has: visualID, visualKind, brief, and the \
+        reason it is worth comparing.
         """
     }
 

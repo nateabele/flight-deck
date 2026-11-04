@@ -21,6 +21,8 @@ public struct AgentSandboxPolicy: Sendable, Equatable {
     public init(_ request: HeadlessRequest) {
         var writable = request.writable
         if case .writeInWork(let dir) = request.access { writable.append(dir) }
+        // A visual job's draft (spec §5): the one folder its thread turn writes.
+        if case .threadWrite(let dir) = request.access { writable.append(dir) }
         self.init(readable: [request.cwd] + request.readableDirs, writable: writable)
     }
 }

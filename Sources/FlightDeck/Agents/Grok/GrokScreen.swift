@@ -1,3 +1,4 @@
+import FleetKit
 import Foundation
 
 /// grok's screen grammar, read from plain text — the only thing `readViewport()` returns.
@@ -232,6 +233,72 @@ enum GrokScreen {
         guard inner.count == 2, let index = Int(inner[0]), let count = Int(inner[1]),
               index >= 1, index <= count else { return nil }
         return .init(index: index, count: count)
+    }
+
+    // MARK: Folder trust
+
+    static let folderTrustHeader = "Do you trust the contents of this directory?"
+    static let folderTrustAcceptLabel = "Yes, proceed"
+    static let folderTrustDeclineLabel = "No, quit"
+
+    /// grok's folder-trust screen, captured from 1.0.30 (`Fixtures/Grok/folder-trust.captured.txt`):
+    /// ```text
+    ///               Do you trust the contents of this directory?
+    ///                             /Users/me/gt-a
+    ///
+    ///        Grok Build may run or modify contents in this directory,
+    ///                       posing security risks.
+    ///
+    ///                      Yes, proceed                 y
+    ///                      No, quit                     n
+    /// ```
+    /// Shown before grok creates its session, for a folder with project config (AGENTS.md,
+    /// hooks, MCP) it has no recorded decision for. **No cursor is drawn**: both rows are styled
+    /// alike in the raw capture, and arrows+Return trusted the folder even after a Down (probed),
+    /// so the only reliable answer is the key each row prints: `y` trusts and goes on to create
+    /// the session, `n` quits grok. `focused` is therefore a fiction (the default, Yes), kept
+    /// only because the shared `WorkspaceTrust` has the field.
+    ///
+    /// Read as strictly as claude's: the header, then the folder as the first line under it,
+    /// then exactly the two known labels, once each and adjacent, each followed by a distinct
+    /// single-character key, with no composer box below that would make this scrollback.
+    static func folderTrust(inViewport viewport: String) -> ScreenPromptReader.WorkspaceTrust? {
+        let lines = viewport.components(separatedBy: "\n")
+        guard let header = lines.lastIndex(where: { trimmed($0) == folderTrustHeader }) else { return nil }
+
+        var next = header + 1
+        while next < lines.count, trimmed(lines[next]).isEmpty { next += 1 }
+        guard next < lines.count else { return nil }
+        let folder = trimmed(lines[next])
+        guard folder.hasPrefix("/") || folder.hasPrefix("~") else { return nil }
+
+        var rows: [(label: String, key: Character, line: Int)] = []
+        for index in (next + 1)..<lines.count {
+            let words = trimmed(lines[index]).split(whereSeparator: \.isWhitespace)
+            guard words.count >= 2, let last = words.last, last.count == 1, let key = last.first,
+                  key.isLowercase
+            else { continue }
+            let label = words.dropLast().joined(separator: " ")
+            if label == folderTrustAcceptLabel || label == folderTrustDeclineLabel {
+                rows.append((label, key, index))
+            }
+        }
+        guard rows.count == 2, Set(rows.map(\.label)) == [folderTrustAcceptLabel, folderTrustDeclineLabel],
+              rows[0].key != rows[1].key, rows[1].line == rows[0].line + 1,
+              !lines[(rows[1].line + 1)...].contains(where: { trimmedLeading($0).hasPrefix(composerMarker) })
+        else { return nil }
+
+        let labels = rows.map(\.label)
+        let text = "Trust \(folder)? Grok Build may run or modify contents in this directory, posing security risks."
+        let question = PromptQuestion(
+            question: text, options: labels.map { PromptQuestion.Option(label: $0) }
+        )
+        return ScreenPromptReader.WorkspaceTrust(
+            folder: folder, rows: labels, focused: 0,
+            prompt: .question(callID: ScreenPromptID.menu(prompt: text, labels: labels), [question]),
+            keys: rows.map(\.key),
+            declineRow: labels.firstIndex(of: folderTrustDeclineLabel)
+        )
     }
 
     private static func contentOfRow(_ line: String, dropping prefix: String) -> String {

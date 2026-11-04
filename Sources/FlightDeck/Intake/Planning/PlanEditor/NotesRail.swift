@@ -598,6 +598,37 @@ final class PlanNotesController: ObservableObject {
         showRail()
     }
 
+    /// The block's thread (the newest open one anchored to the visual), else a new thread on it,
+    /// with `prefill` in the composer when given: ✦ Ask on a block, and "＋ Another view…".
+    func askAboutVisual(_ visualID: String, prefill: String?) {
+        guard let panel = threadPanel else { return }
+        let reader = threads?.reader
+        if let thread = reader?.threads().last(where: { $0.anchor.visualID == visualID && $0.status != .resolved }) {
+            panel.open(thread.id)
+        } else {
+            panel.beginThread(on: ThreadAnchor(visualID: visualID))
+        }
+        if let prefill { panel.composer = prefill }
+        showRail()
+    }
+
+    /// What "＋ Another view…" puts in the composer: a `makeVisual` request the human finishes.
+    static func anotherViewRequest(_ visualID: String) -> String {
+        "Make another view of the visual \(visualID) (addAlternate), showing "
+    }
+
+    func makeVisualPrimary(_ visualID: String, revision: Int) {
+        if let refusal = threads?.makeVisualPrimary(visualID, revision: revision) {
+            PlanNotesController.logger.error("make primary refused: \(refusal.code, privacy: .public)")
+        }
+    }
+
+    func makeSuggestedVisual(_ visualID: String, job: String) {
+        if let refusal = threads?.makeSuggestedVisual(visualID, job: job) {
+            PlanNotesController.logger.error("make it refused: \(refusal.code, privacy: .public)")
+        }
+    }
+
     /// Scrolls the plan to a thread's quote and flashes it: choosing a thread in the index.
     func reveal(thread record: ThreadRecord) {
         guard let anchor = record.anchor.note else { return }

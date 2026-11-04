@@ -604,7 +604,7 @@ public enum CLIHelp {
             pages: [
                 Page(
                     name: "provider check", summary: "validate a visual provider's folder",
-                    usage: ["flightdeck provider check DIR [--run-samples]"],
+                    usage: ["flightdeck provider check DIR [--run-samples] [--sample]"],
                     about: """
                     Reads DIR/provider.toml and reports every problem with its line number: the \
                     contract version, the kinds, and whether each kind's entry, instructions and \
@@ -617,11 +617,18 @@ public enum CLIHelp {
                     says the generator was not run. This works on this Mac only, with Flight \
                     Deck closed.
 
+                    --sample makes one sample visual per kind the way planning makes one: the \
+                    kind's instructions go to claude's Haiku, which writes into a private draft \
+                    folder and nowhere else, the generator runs in the sandbox, and the draft is \
+                    checked exactly as planning checks it, with two retries. It spends tokens, so \
+                    it runs only when you ask.
+
                     Exit status: 0 valid (warnings may print) · 1 problems found, or a sample \
                     failed · 2 usage error.
                     """,
                     arguments: [("DIR", "the provider's folder, the one holding provider.toml")],
-                    options: [("--run-samples", "run the generator on samples/KIND/ in the sandbox")],
+                    options: [("--run-samples", "run the generator on samples/KIND/ in the sandbox"),
+                              ("--sample", "make one sample visual per kind with a cheap model (spends tokens)")],
                     examples: ["flightdeck provider check .flightdeck/visual-providers/my-charts"]
                 ),
             ]

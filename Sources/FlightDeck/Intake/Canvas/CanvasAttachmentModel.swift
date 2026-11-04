@@ -181,7 +181,12 @@ enum CanvasAttachmentPolicy {
     @discardableResult
     func save() async throws -> CanvasArtifact {
         guard mode == .edit, editing, let head else { throw Self.refuse("mode_refused", "Nothing is being edited.") }
-        guard nextCheckpointID == CanvasArtifact.checkpointID(visualID: artifact.visualID, revision: artifact.revision + 1) else { throw Self.refuse("artifact_invalid", "nextCheckpointID is not the next revision of this visual.") }
+        // A staging id (NEW-1): the edit's revision is given later, by ThreadRunner. The next
+        // revision's own id is still taken, from a caller that knows it is free.
+        let staged = CanvasArtifact.isStaging(nextCheckpointID, visualID: artifact.visualID, parent: artifact.revision)
+        guard staged || nextCheckpointID == CanvasArtifact.checkpointID(visualID: artifact.visualID, revision: artifact.revision + 1) else {
+            throw Self.refuse("artifact_invalid", "nextCheckpointID is not a staging id or the next revision of this visual.")
+        }
         let identity = CanvasBlobStore.hash(Data("\(head.branch)|\(head.revision)".utf8)).prefix(16)
         let eventId = "save-\(nextCheckpointID)-\(identity)"
         try await send(CanvasJSON.object([("kind", .string("checkpoint.create")), ("eventId", .string(eventId)), ("actorId", .string("you")), ("checkpointId", .string(nextCheckpointID)),
@@ -193,7 +198,7 @@ enum CanvasAttachmentPolicy {
         }
         let saved = CanvasArtifact(canvasID: artifact.canvasID, documentID: artifact.documentID, branchID: branch, checkpointID: nextCheckpointID,
             screens: entry["screens"]?.list?.compactMap { $0["id"]?.text } ?? artifact.screens, viewports: entry["viewports"]?.list?.compactMap { $0["id"]?.text } ?? artifact.viewports,
-            createdBy: "you", intakeID: artifact.intakeID, visualID: artifact.visualID, revision: artifact.revision + 1)
+            createdBy: "you", intakeID: artifact.intakeID, visualID: artifact.visualID, revision: staged ? artifact.revision : artifact.revision + 1)
         try saved.validate()
         onSave(saved)
         return saved

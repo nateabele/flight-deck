@@ -20,12 +20,13 @@ public struct ThreadTurnRequest: Equatable, Sendable {
     /// The account the run bills; nil is the CLI's built-in home.
     public var account: AgentAccountRef?
     public var accountID: UUID?
-    /// Folders the turn's agent may write besides its scratch (a draft visual's folder).
-    public var writable: [URL]
+    /// A visual job's draft folder: the one place this run may write (`HeadlessAccess.threadWrite`,
+    /// spec §5). nil for an ordinary turn, which writes nothing.
+    public var writable: URL?
 
     public init(thread: ThreadID, agent: AgentID, model: String, effort: String, project: URL, readable: [URL],
                 prompt: String, resumeSessionID: String?, runDirectory: URL, activityURL: URL,
-                account: AgentAccountRef? = nil, accountID: UUID? = nil, writable: [URL] = []) {
+                account: AgentAccountRef? = nil, accountID: UUID? = nil, writable: URL? = nil) {
         self.thread = thread; self.agent = agent; self.model = model; self.effort = effort
         self.project = project; self.readable = readable; self.prompt = prompt
         self.resumeSessionID = resumeSessionID; self.runDirectory = runDirectory; self.activityURL = activityURL
@@ -109,7 +110,7 @@ public struct ThreadTurnExecutor: ThreadTurnExecuting {
         let request = HeadlessRequest(agent: r.agent, model: r.model, effort: r.effort, cwd: r.project,
                                       readableDirs: r.readable, prompt: r.prompt, schemaFile: schemaFile,
                                       schemaJSON: ThreadActions.schemaJSON, resumeSessionID: r.resumeSessionID,
-                                      access: .threadRead, account: r.account, writable: r.writable)
+                                      access: r.writable.map(HeadlessAccess.threadWrite) ?? .threadRead, account: r.account)
         let command: (executable: String, arguments: [String], unsetEnvironment: [String])
         do { command = try HeadlessCommand.build(request, home: userHome) }
         catch {

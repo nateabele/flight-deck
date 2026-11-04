@@ -1,0 +1,18 @@
+# The hand-written SVG fallback (planning v2 §8, §9): for a picture no Mermaid kind fits. Data
+# only: the agent writes the SVG itself. It is shown as an image, so no script in it ever runs.
+id = "fd.diagram.svg"
+name = "Hand-drawn SVG"
+version = "1.0.0"
+contract = 1
+
+[[kind]]
+id = "diagram.svg"
+summary = "A hand-written SVG picture, for a layout no Mermaid kind fits (a screen sketch, a timeline, a map)"
+output = "svg"
+entry = "diagram.svg"
+pins = "xy"
+states = []
+sizes = ["default"]
+cost = { seconds = 45, tokens = 12000 }
+instructions = "kinds/diagram.svg.md"
+assets = []

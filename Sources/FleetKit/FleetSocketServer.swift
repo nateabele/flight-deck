@@ -342,7 +342,7 @@ public final class FleetSocketServer: @unchecked Sendable {
     public func startLocal(path: String) async throws {
         // `sockaddr_un.sun_path` is 104 bytes including the NUL, and `bind` fails rather than
         // truncating. Refused here by name rather than surfacing as EINVAL.
-        guard path.utf8.count <= 103 else { throw FleetSocketError.pathTooLong(path.utf8.count) }
+        guard path.utf8.count <= FleetSocketError.maxLocalPathBytes else { throw FleetSocketError.pathTooLong(path.utf8.count) }
         // Probe before unlinking. A crash leaves a dead file that must be cleared, but a live one
         // belongs to another instance on the same state directory, and unlinking it would
         // silently orphan every client that instance has.
@@ -1083,6 +1083,9 @@ public enum FleetSocketError: Error {
     /// Something is already answering on the local socket path — another instance on the same
     /// state directory, whose clients would be orphaned if this one unlinked it.
     case inUse
+
+    /// The longest unix-domain path macOS accepts: `sun_path` is 104 bytes including the NUL.
+    public static let maxLocalPathBytes = 103
 }
 
 public extension ServerFrame {

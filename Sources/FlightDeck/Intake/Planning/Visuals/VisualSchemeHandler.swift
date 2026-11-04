@@ -1,4 +1,5 @@
 import AppKit
+import FleetKit
 import IntakeKit
 import WebKit
 
@@ -45,6 +46,7 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
             return .ok(slice.data, mime: Self.mime(path))
         case .library(_, let name):
             if name == MermaidPage.bootstrapName { return .ok(Data(MermaidPage.bootstrap.utf8), mime: "text/javascript") }
+            if name == ImagePage.bootstrapName { return .ok(Data(ImagePage.bootstrap.utf8), mime: "text/javascript") }
             guard let data = library(name) else { return .refused("no library \(name)") }
             return .ok(data, mime: "text/javascript")
         case .page(let id, let r, let state, let size):
@@ -57,6 +59,9 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
     /// page rather than failing blank.
     private func page(_ revision: VisualRevision, state: String?, size: String?) -> String {
         let manifest = revision.manifest
+        if VisualRenderer.of(manifest) == .image {
+            return ImagePage.html(id: revision.id, r: revision.r, entry: manifest.entry)
+        }
         guard VisualRenderer.of(manifest) == .mermaid else {
             return MermaidPage.html(id: revision.id, source: nil, state: state, size: size,
                                     error: "Flight Deck cannot draw a \(manifest.kind) visual yet.")
@@ -109,11 +114,45 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
 
 /// What draws a revision.
 enum VisualRenderer: Equatable {
-    case mermaid, unsupported
+    /// `image`: a picture the provider wrote (`fd.diagram.svg`, an `svg` or `png` entry), shown
+    /// as an `<img>` so nothing in it runs. `canvas`: a comp (P2b). The app's canvas draws it
+    /// (`CanvasAttachmentView`) and its pictures are the stored snapshots the canvas took; this
+    /// scheme never builds a page for it.
+    case mermaid, image, canvas, unsupported
 
     static func of(_ manifest: VisualManifest) -> VisualRenderer {
+        if CanvasCompFiles.isCanvas(manifest) { return .canvas }
         if manifest.provider == "fd.diagram.mermaid" || manifest.kind == "mermaid" || manifest.entry.hasSuffix(".mmd") { return .mermaid }
+        let ext = (manifest.entry as NSString).pathExtension.lowercased()
+        if ["svg", "png", "jpg", "jpeg"].contains(ext) { return .image }
         return .unsupported
+    }
+}
+
+/// The content-blocker rules every visual web view on the Mac loads with (spec §18, last
+/// bullets): block every URL, then let `fdvisual:` through. The navigation policy only sees
+/// navigations; an `<img>`, a stylesheet, a font or an `@import` in a page an agent wrote is
+/// stopped here. The same rules as the phone's viewer (`VisualWebConfig.contentRuleListJSON`).
+@MainActor
+enum VisualContentRules {
+    static let json = """
+    [{"trigger":{"url-filter":".*"},"action":{"type":"block"}},\
+    {"trigger":{"url-filter":"^fdvisual:"},"action":{"type":"ignore-previous-rules"}}]
+    """
+    static let identifier = "io.radify.flightdeck.visual-mac.v1"
+    /// Compiled once per process; nil until `prepare()` has run, or if compiling failed.
+    private(set) static var list: WKContentRuleList?
+    private static var compiling: Task<WKContentRuleList?, Never>?
+
+    static func prepare() async -> WKContentRuleList? {
+        if let list { return list }
+        let task = compiling ?? Task { @MainActor in
+            try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: identifier,
+                                                                               encodedContentRuleList: json)
+        }
+        compiling = task
+        list = await task.value
+        return list
     }
 }
 
@@ -172,10 +211,29 @@ final class VisualWebView: NSObject, WKNavigationDelegate {
         relay.owner = self
     }
 
+    /// Loads the revision's page, never before the content rules are on the view: a page loaded
+    /// without them could fetch a subresource the navigation policy never sees. Compiling them
+    /// failing is a load failure, never a page without them (fail closed).
     func show(_ id: VisualID, r: Int, state: String?, size: String?) {
         status = .loading
-        view.load(URLRequest(url: VisualScheme.url(.page(id, r: r, state: state, size: size))))
+        let request = URLRequest(url: VisualScheme.url(.page(id, r: r, state: state, size: size)))
+        if rulesAdded { view.load(request); return }
+        Task { @MainActor [weak self] in
+            let rules = await VisualContentRules.prepare()
+            guard let self, !self.stopped else { return }
+            guard let rules else {
+                self.status = .failed(message: "The visual's content rules could not be compiled.", height: 0)
+                self.onStatus?(self.status)
+                return
+            }
+            if !self.rulesAdded {
+                self.view.configuration.userContentController.add(rules)
+                self.rulesAdded = true
+            }
+            self.view.load(request)
+        }
     }
+    private var rulesAdded = false
 
     /// Detaches the status relay, so the web view (which retains it) holds nothing of the block.
     func stop() {

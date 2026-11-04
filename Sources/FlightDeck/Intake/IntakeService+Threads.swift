@@ -219,6 +219,17 @@ extension IntakeService {
 
     /// Appends `commands` to the intake's thread log, in order, and makes sure a ThreadRunner
     /// will fold them.
+    /// A visual command (Make primary, Make it, snapshots): taken in review too (A2-4), where
+    /// thread messages are not, since a visual still to make must not block release for good.
+    func appendVisualCommand(_ id: UUID, _ command: ThreadCommand) -> ThreadRefusal? {
+        guard let i = intake(id) else { return ThreadRefusal(code: "unknown_intake") }
+        guard i.state == .shaping || i.state == .review else { return ThreadRefusal(code: "intake_moved_on") }
+        do { try ThreadCommandStore(intakeDirectory: tapeStore(id).intakeDirectory).append(command) }
+        catch { return ThreadRefusal(code: "write_failed") }
+        kickThreads(id)
+        return nil
+    }
+
     func appendThread(_ id: UUID, _ commands: [ThreadCommand]) -> ThreadRefusal? {
         if let code = notShaping(id) { return ThreadRefusal(code: code) }
         let log = ThreadCommandStore(intakeDirectory: tapeStore(id).intakeDirectory)
@@ -289,7 +300,7 @@ extension IntakeService {
     /// Starts `id`'s ThreadRunner unless one is live. ThreadRunner holds `threads/runner.lock`,
     /// so a second one started in a race exits at once without touching anything.
     func kickThreads(_ id: UUID) {
-        guard let threadRunner, intake(id)?.state == .shaping else { return }
+        guard let threadRunner, intake(id)?.state == .shaping || intake(id)?.state == .review else { return }
         threadSockets.insert(id)
         guard !threadRunner.isRunning(id, tape: nil) else { return }
         _ = threadRunner.ensureRunning(id)
@@ -323,23 +334,30 @@ extension IntakeService {
 
     private func hasThreadWork(_ id: UUID) -> Bool {
         let threads = threadStore(id)
+        let jobs = VisualJobStore(intakeDirectory: threads.intakeDirectory)
         let stamp = ThreadWorkStamp(
             threads: threads.fingerprint(),
             commands: TranscriptStamp(of: ThreadCommandStore(intakeDirectory: threads.intakeDirectory).commandsURL),
-            cursor: TranscriptStamp(of: threads.cursorURL))
-        if let memo = threadWorkMemo[id], memo.stamp == stamp { return memo.pending }
-        let pending = threads.hasPendingWork()
-        threadWorkMemo[id] = (stamp, pending)
+            cursor: TranscriptStamp(of: threads.cursorURL),
+            visuals: jobs.fingerprint())
+        let turns = intake(id).map { ThreadStore.takesTurns($0.state) } ?? true
+        if let memo = threadWorkMemo[id], memo.stamp == stamp, memo.turns == turns { return memo.pending }
+        // A visual job to run, or a round's visual requests not yet read, is ThreadRunner's work
+        // too (wave 2): a round that lands with a request starts the runner on the next tick. In
+        // review a queued turn is not (NEW-4): the runner would run none, and exit at once.
+        let pending = threads.hasPendingWork(turns: turns) || jobs.hasPendingWork()
+        threadWorkMemo[id] = (stamp, pending, turns)
         return pending
     }
 }
 
 /// What `hasThreadWork`'s answer is a function of: every thread file's stamp, the command log's
-/// and the cursor's.
+/// and the cursor's, and the visual jobs' and checkpoints' (`VisualJobStore.fingerprint`).
 struct ThreadWorkStamp: Equatable {
     var threads: Int
     var commands: TranscriptStamp?
     var cursor: TranscriptStamp?
+    var visuals: Int = 0
 }
 
 /// One entry of the thread header's agent menu.
@@ -444,5 +462,17 @@ struct IntakeThreadBinding {
     func repropose(_ thread: ThreadID, diff: UUID) -> ThreadRefusal? {
         guard let service else { return IntakeService.unavailable }
         return service.reproposeDiff(intakeID, thread: thread, diff: diff)
+    }
+
+    /// The human's Make primary on a block (spec §8): a command; ThreadRunner writes `block.json`.
+    func makeVisualPrimary(_ visualID: String, revision: Int) -> ThreadRefusal? {
+        guard let service else { return IntakeService.unavailable }
+        return service.appendVisualCommand(intakeID, .makePrimary(visualID: visualID, revision: revision))
+    }
+
+    /// "Make it" on a round's suggested visual (§11): runs its job, and approves its kind for the intake.
+    func makeSuggestedVisual(_ visualID: String, job: String) -> ThreadRefusal? {
+        guard let service else { return IntakeService.unavailable }
+        return service.appendVisualCommand(intakeID, .makeSuggested(visualID: visualID, job: job))
     }
 }

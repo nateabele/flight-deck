@@ -311,12 +311,44 @@ struct FlightDeckApp: App {
             ownerProject: { [weak store] session in store?.repos.first(where: { $0.sessions.contains(where: { $0.id == session }) })?.id })
         canvas.projectRoot = { [weak store] id in store?.repos.first(where: { $0.id == id })?.url }
         canvas.adapterPrompter = CanvasAdapterAlertPrompter()
-        // An intake's project, for canvases an intake owns. Inbox and thread lookup stay unset until Planning v2 installs them,
-        // so comments from an intake canvas refuse with `threads_unavailable` rather than queue.
+        // An intake's project, for canvases an intake owns.
         canvas.intakeProject = { [weak store] id in
             guard let store, let intake = store.intakeService.intakes.first(where: { $0.id == id }) else { return nil }
             let key = IntakeService.projectKey(intake.projectPath)
             return store.repos.first(where: { IntakeService.projectKey($0.url.path) == key })?.id
+        }
+        // Comps go live (P2b): a comment sent from an intake comp's canvas is a message in the comp's thread
+        // (`IntakeCompInbox`), appended to `threads/commands.jsonl` with its outbox receipt.
+        canvas.intakeInbox = IntakeCompInbox(
+            target: { [weak store] id in
+                guard let service = store?.intakeService, let intake = service.intake(id) else { return .gone }
+                switch intake.state {
+                case .released, .discarded: return .gone
+                case .shaping: return .open(service.tapeStore(id).intakeDirectory)
+                default: return .waiting
+                }
+            },
+            integrator: { [weak store] id in store?.intakeService.intake(id)?.roundConfig?.integrator },
+            reader: { [weak store] id in store?.intakeService.threadReader(id) },
+            kick: { [weak store] id in store?.intakeService.kickThreads(id) })
+        canvas.intakeThread = { [weak store] intake, visual in
+            guard let reader = store?.intakeService.threadReader(intake) else { return nil }
+            return CanvasCompThread.thread(intake: intake, visual: visual, reader: reader).raw.uuidString
+        }
+        // A comp in a plan's visual block is drawn by this canvas; a saved text edit and the pins go to ThreadRunner as commands.
+        CanvasCompHost.engine = canvas
+        CanvasCompHost.onEdited = { [weak store] artifact in
+            guard let service = store?.intakeService, let reader = service.threadReader(artifact.intakeID) else { return }
+            let thread = CanvasCompThread.thread(intake: artifact.intakeID, visual: artifact.visualID, reader: reader)
+            _ = service.appendThread(artifact.intakeID, [CanvasCompHost.editedCommand(artifact, thread: thread)])
+        }
+        CanvasCompHost.onDiscard = { [weak store] intake, visual, staged in
+            _ = store?.intakeService.appendVisualCommand(intake, .discardEdit(visualID: visual, staged: staged))
+        }
+        CanvasCompHost.onPins = { [weak store] artifact, pins in
+            guard let service = store?.intakeService, let reader = service.threadReader(artifact.intakeID) else { return }
+            let thread = CanvasCompThread.thread(intake: artifact.intakeID, visual: artifact.visualID, reader: reader)
+            _ = service.appendThread(artifact.intakeID, [.pins(thread, visualID: artifact.visualID, revision: artifact.revision, pins: pins)])
         }
         if !isResettingState {
             canvas.setPreference = { value in

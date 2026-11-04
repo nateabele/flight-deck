@@ -2,7 +2,7 @@ import FleetKit
 import Foundation
 import SwiftUI
 
-/// What the loader needs from the fleet: one chunk of a revision's file or snapshot, or why not
+/// What the loader needs from the fleet: one chunk of a revision's file, or why not
 /// (`intake.visual.fetch`). `FleetModel` is the real one.
 @MainActor
 protocol VisualFetching: AnyObject {
@@ -34,11 +34,12 @@ extension EnvironmentValues {
 @MainActor
 final class VisualLoader {
     private weak var fetcher: VisualFetching?
-    private let cache: VisualCache
+    /// Where the files land, and so where a web view's handler reads them from.
+    let cache: VisualCache
     private let chunkSize: Int
     private let chunkDeadline: Duration
     /// Most files a revision may list; a hostile manifest cannot ask for a thousand fetches.
-    static let maxFiles = 64
+    nonisolated static let maxFiles = 64
     private var inFlight: [VisualKey: Task<Data?, Never>] = [:]
 
     init(fetcher: VisualFetching, cache: VisualCache = .shared, chunkSize: Int = FileLimits.textChunk,
@@ -52,7 +53,7 @@ final class VisualLoader {
     /// The ref's file list if it is one the phone will fetch: present, non-empty, at most
     /// `maxFiles`, no negative size, and the sizes (added with overflow checked) within
     /// `VisualLimits.maxBytes`. Nothing is requested for a ref that fails.
-    static func validFiles(_ ref: WireVisualRef) -> [WireVisualFile]? {
+    nonisolated static func validFiles(_ ref: WireVisualRef) -> [WireVisualFile]? {
         guard let files = ref.files, !files.isEmpty, files.count <= maxFiles else { return nil }
         var total: Int64 = 0
         for file in files {
@@ -69,16 +70,15 @@ final class VisualLoader {
         cache.data(for: VisualKey(visualID: visualID, revision: revision, path: file.path), sha256: file.sha256)
     }
 
-    /// The listed file's bytes: from the cache, else fetched by `part` (`file:<path>` unless a
-    /// snapshot part is given) and checked.
-    func data(intake: UUID, visualID: String, revision: Int, file: WireVisualFile, part: String? = nil) async -> Data? {
+    /// The listed file's bytes: from the cache, else fetched as `file:<path>` and checked.
+    func data(intake: UUID, visualID: String, revision: Int, file: WireVisualFile) async -> Data? {
         if let hit = cached(visualID: visualID, revision: revision, file: file) { return hit }
         let key = VisualKey(visualID: visualID, revision: revision, path: file.path)
         if let running = inFlight[key] { return await running.value }
         let task = Task { @MainActor [weak self] () -> Data? in
             guard let self else { return nil }
             let data = await self.fetch(intake: intake, visualID: visualID, revision: revision, file: file,
-                                        part: part ?? WireVisualPart.file(file.path))
+                                        part: WireVisualPart.file(file.path))
             self.inFlight[key] = nil
             return data
         }
@@ -86,30 +86,21 @@ final class VisualLoader {
         return await task.value
     }
 
-    /// A snapshot at `state` and `size` (the ref's first of each when nil). The size is the one asked
-    /// for when the Mac drew it, else the size it drew that state at (`VisualBlockStyle.snapshotFile`).
-    /// nil when the ref does not list a picture of that state at all.
-    func snapshot(intake: UUID, ref: WireVisualRef, state: String?, size: String?) async -> Data? {
-        guard let files = Self.validFiles(ref) else { return nil }
-        let file: WireVisualFile
-        let part: String
-        if let state {
-            guard let pick = VisualBlockStyle.snapshotFile(in: files, ref: ref, state: state, size: size) else { return nil }
-            file = pick.file
-            part = WireVisualPart.snapshot(state: state, size: pick.size)
-        } else if let first = files.first(where: { $0.path.hasPrefix("snapshot") }) {
-            file = first
-            part = WireVisualPart.snapshot
-        } else {
-            return nil
-        }
-        return await data(intake: intake, visualID: ref.id, revision: ref.revision, file: file, part: part)
+    /// The files a revision's live page runs from: every listed file but its snapshots, which
+    /// nothing on the phone shows (wave 2 stream B). nil when the ref fails `validFiles`.
+    nonisolated static func liveFiles(_ ref: WireVisualRef) -> [WireVisualFile]? {
+        validFiles(ref)?.filter { !isSnapshot($0.path) }
     }
 
-    /// Every listed file of the revision, so the live viewer can run with the network off.
-    /// False if the ref lists none or any one fails.
-    func ensureAll(intake: UUID, ref: WireVisualRef) async -> Bool {
-        guard let files = Self.validFiles(ref) else { return false }
+    /// `snapshot.png` or `snapshot@<state>-<size>.png` at the revision's top level.
+    nonisolated static func isSnapshot(_ path: String) -> Bool {
+        path == "snapshot.png" || (path.hasPrefix("snapshot@") && path.hasSuffix(".png") && !path.contains("/"))
+    }
+
+    /// Every file the live page runs from (`liveFiles`), so it runs with the network off. False if
+    /// the ref lists none or any one fails. A diagram's library is the app's own, never fetched.
+    func ensureLive(intake: UUID, ref: WireVisualRef) async -> Bool {
+        guard let files = Self.liveFiles(ref), !files.isEmpty else { return false }
         for file in files {
             if await data(intake: intake, visualID: ref.id, revision: ref.revision, file: file) == nil { return false }
         }
@@ -119,6 +110,22 @@ final class VisualLoader {
             cache.contains(VisualKey(visualID: ref.id, revision: ref.revision, path: $0.path), sha256: $0.sha256)
         }
     }
+
+    /// The canvas player page of a comp revision (`CompExportPage.playerPage`), chosen once per revision from its
+    /// `checkpoint.json` and kept: the file is read and parsed off the main thread, and a card's body or the viewer's URL
+    /// only ever reads the kept answer. Call it once the revision's files are on the phone (`ensureLive`).
+    func playerPage(for ref: WireVisualRef) async -> String? {
+        let key = "\(ref.id)/r\(ref.revision)"
+        if let known = playerPages[key] { return known }
+        let files = ref.files ?? [], cache = self.cache, id = ref.id, revision = ref.revision
+        let page = await Task.detached(priority: .userInitiated) {
+            CompExportPage.playerPage(files: files, checkpoint: CompExportPage.checkpoint(files: files, visualID: id, revision: revision, cache: cache))
+        }.value
+        playerPages[key] = page
+        return page
+    }
+    /// `playerPage`'s answers, by `<visual>/r<n>`; a revision never changes, so neither does its answer.
+    private var playerPages: [String: String?] = [:]
 
     private func fetch(intake: UUID, visualID: String, revision: Int, file: WireVisualFile, part: String) async -> Data? {
         guard file.size >= 0, file.size <= Int64(VisualLimits.maxBytes) else { return nil }

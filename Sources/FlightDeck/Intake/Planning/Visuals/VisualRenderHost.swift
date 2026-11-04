@@ -83,8 +83,12 @@ final class VisualRenderHost {
         return try await draw(id, r: r, key: key, store: override ?? store)
     }
 
+    /// Draws a comp's page when its revision has no stored picture for a key (P2b). Tests stand in a double.
+    var compSnapshotter: CanvasSnapshotRendering = CanvasSnapshotter()
+
     private func draw(_ id: VisualID, r: Int, key: VisualSnapshotKey, store: any VisualStoreReading) async throws -> Snapshot {
-        guard store.revision(id, r: r) != nil else { throw Failure.noRevision }
+        guard let revision = store.revision(id, r: r) else { throw Failure.noRevision }
+        if VisualRenderer.of(revision.manifest) == .canvas { return try await drawComp(revision, key: key, store: store) }
         let width = CGFloat(VisualSize.width(key.size))
         let web = VisualWebView(store: store, frame: NSRect(x: 0, y: 0, width: width, height: 400), library: library)
         // In a window, never shown on screen: WebKit paints a view only while it is in one, and
@@ -118,6 +122,34 @@ final class VisualRenderHost {
         guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
               let png = rep.representation(using: .png, properties: [:]) else { throw Failure.noImage }
         return Snapshot(key: key, status: status, png: png, pixelSize: CGSize(width: rep.pixelsWide, height: rep.pixelsHigh))
+    }
+
+    /// A comp's picture comes from the canvas, never from a page this host builds (spec §8): the snapshot the canvas took
+    /// when the revision became final, or, for a state and size it did not take, the canvas's snapshotter over the stored
+    /// export. The snapshotter proves layout final by measurement before it captures, because an offscreen web view runs
+    /// no `requestAnimationFrame`. The export is copied out of the store (which hands out bytes, never paths) first.
+    private func drawComp(_ revision: VisualRevision, key: VisualSnapshotKey, store: any VisualStoreReading) async throws -> Snapshot {
+        let files = revision.manifest.files
+        if files.contains(where: { $0.path == key.fileName }),
+           let slice = store.read(revision.id, r: revision.r, name: key.fileName, offset: 0, limit: VisualStoreLimits.maxFileBytes),
+           let image = NSImage(data: slice.data), let rep = image.representations.first {
+            return Snapshot(key: key, status: .rendered(width: image.size.width, height: image.size.height), png: slice.data,
+                            pixelSize: CGSize(width: rep.pixelsWide, height: rep.pixelsHigh))
+        }
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("fd-comp-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+        let export = work.appendingPathComponent("export", isDirectory: true), out = work.appendingPathComponent("out", isDirectory: true)
+        for file in files where file.path.hasPrefix(CanvasCompFiles.export + "/") {
+            guard let slice = store.read(revision.id, r: revision.r, name: file.path, offset: 0, limit: VisualStoreLimits.maxFileBytes) else { throw Failure.noImage }
+            let target = work.appendingPathComponent(file.path)
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try slice.data.write(to: target)
+        }
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let shots = try await compSnapshotter.render(folder: export, screens: [key.state], viewports: [key.size], to: out)
+        guard let shot = shots.first, let png = try? Data(contentsOf: out.appendingPathComponent(shot.file)) else { throw Failure.noImage }
+        return Snapshot(key: key, status: .rendered(width: CGFloat(shot.width), height: CGFloat(shot.height)), png: png,
+                        pixelSize: CGSize(width: shot.pixelWidth, height: shot.pixelHeight))
     }
 
     private func waitForStatus(_ web: VisualWebView, start: () -> Void) async throws -> VisualRenderStatus {

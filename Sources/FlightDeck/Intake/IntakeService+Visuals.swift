@@ -26,6 +26,57 @@ extension IntakeService {
     }
 }
 
+/// What release does with placeholder visuals that were never made (A2-4).
+enum UnmadePlaceholders: Equatable, Sendable { case drop, keep }
+
+extension Notification.Name {
+    /// An intake's visuals changed on disk; `object` is its folder's standardized path.
+    static let flightDeckVisualsChanged = Notification.Name("FlightDeckVisualsChanged")
+}
+
+extension IntakeService {
+    /// The human's answer to release's refusal over unmade placeholders (A2-4): drop them from the
+    /// exported plan, or keep a note in their place. For this session.
+    func chooseUnmadePlaceholders(_ id: UUID, _ choice: UnmadePlaceholders) {
+        unmadeChoices[id] = choice
+    }
+}
+
+// MARK: - Snapshots (spec §8, wave 2)
+
+extension IntakeService {
+    /// Each tick, for the shaping intakes: every final revision whose manifest lacks the snapshots
+    /// its plan calls for is drawn by `VisualRenderHost` into the app's inbox
+    /// (`VisualSnapshotInbox`), and `ThreadCommand.snapshots` hands them to ThreadRunner, the only
+    /// writer of `visuals/`. A revision made while the app was closed is drawn on the first tick
+    /// after it opens. Each revision is tried once a session, so one that will not draw does not
+    /// put every other block behind it again; the stamp keeps an idle tick to a `stat` per file.
+    func pollVisualSnapshots(_ shaping: Set<UUID>) {
+        for id in shaping {
+            let directory = tapeStore(id).intakeDirectory
+            let stamp = VisualJobStore(intakeDirectory: directory).fingerprint()
+            guard snapshotStamps[id] != stamp else { continue }
+            // Not on the first look: nothing on screen read an older state yet.
+            if snapshotStamps[id] != nil {
+                NotificationCenter.default.post(name: .flightDeckVisualsChanged, object: directory.standardizedFileURL.path)
+            }
+            snapshotStamps[id] = stamp
+            let store = DiskVisualStore(intakeDirectory: directory)
+            for visual in store.visuals() {
+                for r in store.revisions(visual) {
+                    guard let revision = store.revision(visual, r: r), !VisualSnapshotInbox.missing(revision).isEmpty,
+                          snapshotsDrawn.insert("\(id.uuidString)/\(visual.rawValue)/\(r)").inserted else { continue }
+                    let inbox = VisualSnapshotInbox.directory(visual, r: r, intakeDirectory: directory)
+                    Task { @MainActor [weak self] in
+                        guard let self, await self.snapshotDrawer(store, visual, r, inbox) else { return }
+                        _ = self.appendVisualCommand(id, .snapshots(visualID: visual.rawValue, revision: r))
+                    }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Release export (spec §12, V-R4)
 
 /// The plan release exports, read from disk off the main actor: the head plan checkpoint's
@@ -57,7 +108,9 @@ extension IntakeService {
         let (tapes, cached, reader) = releaseSources(id)
         return await Task.detached {
             guard let plan = ReleasePlan.read(tapes, cached: cached) else { return [String: Set<String>]() }
-            return PlanVisualFence.knownVisualStates(plan: plan.markdown, store: reader, checkpoint: plan.checkpoint)
+            // As `block.json` has them now (A2-2): what release exports, so a citation is checked
+            // against the states of the revision that ships.
+            return PlanVisualFence.knownVisualStates(plan: plan.markdown, store: reader)
         }.value
     }
 
@@ -76,20 +129,33 @@ extension IntakeService {
         let repo = URL(fileURLWithPath: i.projectPath, isDirectory: true)
         let intakeID = i.id.uuidString
         let title = IntakeTitle(intent: i.intent).title
+        let choice = unmadeChoices[i.id]
         return await Task.detached { () -> Result<PlanExport, ReleaseExportRefusal>? in
             guard let plan = ReleasePlan.read(tapes, cached: cached) else { return nil }
-            var states: [VisualID: BlockState] = [:]
-            for block in PlanVisualFence.blocks(in: plan.markdown) {
-                states[block.id] = reader.blockState(block.id, checkpoint: plan.checkpoint)
+            // The visuals as `block.json` has them now (A2-2): a Make primary after the last round
+            // is the human's choice, and release ships it.
+            func states(_ markdown: String) -> [VisualID: BlockState] {
+                var out: [VisualID: BlockState] = [:]
+                for block in PlanVisualFence.blocks(in: markdown) { out[block.id] = reader.blockState(block.id) }
+                return out
             }
             let slug = PlanExporter.resolveSlug(title: title, intakeID: intakeID) { RepoCommitter.owner(of: $0, repo: repo) }
             do {
-                let export = try PlanExporter.export(plan: plan.markdown, slug: slug, intakeID: intakeID, store: reader,
-                                                     blockStates: states)
-                guard export.missing.isEmpty else {
+                var export = try PlanExporter.export(plan: plan.markdown, slug: slug, intakeID: intakeID, store: reader,
+                                                     blockStates: states(plan.markdown))
+                // A placeholder never made (A2-4): the human drops it from the export or keeps the
+                // note in its place; until they choose, release says what to do.
+                if !export.missing.isEmpty, choice == .drop {
+                    let markdown = PlanVisualFence.removingBlocks(export.missing, from: plan.markdown)
+                    export = try PlanExporter.export(plan: markdown, slug: slug, intakeID: intakeID, store: reader,
+                                                     blockStates: states(markdown))
+                }
+                guard export.missing.isEmpty || choice == .keep else {
                     let ids = export.missing.map { "`\($0)`" }.joined(separator: ", ")
-                    return .failure(ReleaseExportRefusal(message: "The plan names visuals with nothing stored (\(ids)). "
-                        + "Release would leave tasks citing folders it cannot write; make or remove them, then release again."))
+                    return .failure(ReleaseExportRefusal(
+                        message: "The plan names visuals that were never made (\(ids)). Make them (Make it on the block), "
+                            + "or choose Release without them or Keep them as notes.",
+                        unmade: export.missing))
                 }
                 return .success(export)
             } catch {
@@ -138,6 +204,8 @@ extension IntakeService {
             switch f {
             case .unreadable(let visual, let path): return "The visual \(visual)'s file \(path) could not be read for export."
             case .unsafePath(let p): return "A visual lists an unsafe path (\(p)), so the plan was not exported."
+            case .incompleteComp(let visual):
+                return "The comp \(visual) has no stored export or snapshots, so the plan was not exported. Make the comp again, then release."
             }
         default:
             return "The plan export failed: \(error)"
@@ -148,4 +216,6 @@ extension IntakeService {
 /// Why release would not export the plan, in the human's words.
 struct ReleaseExportRefusal: Error, Equatable, Sendable {
     let message: String
+    /// Placeholders with nothing made, which the human can drop or keep as notes (A2-4).
+    var unmade: [String] = []
 }

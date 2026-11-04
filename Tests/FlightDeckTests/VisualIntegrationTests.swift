@@ -133,6 +133,8 @@ final class VisualIntegrationTests: XCTestCase {
         let both = BlockState(representations: [RevisionRef(visualID: id, r: 1), RevisionRef(visualID: id, r: 2)],
                               primary: RevisionRef(visualID: id, r: 1))
         try IntakeJSON.encoder.encode(CheckpointBlockStates(states: [id: both])).write(to: t.checkpointVisualsURL(1))
+        // Checkpoint 1 is an old one: a later round landed. The head shows `block.json` (A2-2).
+        try plan(i.id, markdown: visualPlan, checkpoint: 2)
         let svc = await makeService()
         let ref = try XCTUnwrap(IntakePlanProjection.plan(i.id, checkpoint: 1, changes: false, service: svc)?.visuals?.first)
         XCTAssertEqual(ref.revision, 1, "checkpoint 1 recorded r1 as primary; block.json now says r2")
@@ -142,6 +144,8 @@ final class VisualIntegrationTests: XCTestCase {
         let r2 = try XCTUnwrap(DiskVisualStore(tape: t).revision(id, r: 2)).manifest
         XCTAssertEqual(ref.alternates.first?.files, r2.files.map { WireVisualFile(path: $0.path, size: $0.size, sha256: $0.sha256) },
                        "an alternate lists its own files, so the phone can open it")
+        let head = try XCTUnwrap(IntakePlanProjection.plan(i.id, checkpoint: nil, changes: false, service: svc)?.visuals?.first)
+        XCTAssertEqual(head.revision, 2, "the head shows the visual as block.json has it now")
     }
 
     /// The store hook V1 reads through is always a disk store, so the editor's hooks never go

@@ -235,6 +235,16 @@ struct ReviewBar: View {
                 Text(refusal).font(.caption).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("review-bar-export-refusal")
+                // Placeholders never made (A2-4): the way on, without editing the plan.
+                if !(review?.unmadePlaceholders.isEmpty ?? true) {
+                    HStack(spacing: 8) {
+                        Button("Release without them") { service.chooseUnmadePlaceholders(intake.id, .drop); onRetry() }
+                            .accessibilityIdentifier("review-bar-unmade-drop")
+                        Button("Keep them as notes") { service.chooseUnmadePlaceholders(intake.id, .keep); onRetry() }
+                            .accessibilityIdentifier("review-bar-unmade-keep")
+                    }
+                    .controlSize(.small)
+                }
             }
             ForEach(review?.visualWarnings ?? [], id: \.self) { warning in
                 Text(warning).font(.caption2).foregroundStyle(.orange)

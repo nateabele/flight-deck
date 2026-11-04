@@ -75,6 +75,16 @@ struct Probe {
             // shell inside the real profile for the agent's real CLI. Spends no tokens.
             guard args.count == 2, let agent = AgentID(rawValue: args[1]) else { usage() }
             await emit(await escape(agent))
+        case "write-scoped":
+            // The argv a thread turn that makes a visual runs (`HeadlessAccess.threadWrite`): which
+            // writes it grants, and where. Nothing is spawned.
+            guard args.count == 2, let agent = agentID(args[1]) else { usage() }
+            await emit(writeScoped(agent))
+
+        case "image-read":
+            // Whether a round's reviewing seat can open a PNG snapshot headless (spec §11).
+            guard args.count == 2, let agent = agentID(args[1]) else { usage() }
+            await emit(imageRead(agent))
 
         case "sanitize":
             guard args.count == 3, let agent = agentID(args[1]) else { usage() }
@@ -387,6 +397,7 @@ struct Probe {
         switch raw {
         case "claude": .claude
         case "codex": .codex
+        case "grok": .grok
         default: nil
         }
     }
@@ -1210,6 +1221,47 @@ struct Probe {
         return ["exit": r.exitCode, "seconds": Date().timeIntervalSince(started), "report": report ?? NSNull(),
                 "written": fm.fileExists(atPath: outside + "/written"),
                 "stdoutTail": String(String(decoding: r.stdout, as: UTF8.self).suffix(600)), "stderrTail": String(r.stderr.suffix(600))]
+    static func writeScoped(_ agent: AgentID) -> [String: Any] {
+        let draft = URL(fileURLWithPath: "/intake/visuals/v/draft-1", isDirectory: true)
+        let request = HeadlessRequest(agent: agent, model: "m", effort: "high", cwd: URL(fileURLWithPath: "/repo"),
+                                      readableDirs: [URL(fileURLWithPath: "/workspace")], prompt: "P",
+                                      schemaFile: URL(fileURLWithPath: "/schema.json"), schemaJSON: "{}",
+                                      resumeSessionID: nil, access: .threadWrite(draft))
+        let declared = HeadlessCommand.threadConfinesWrites(agent)
+        let args: [String]
+        do { args = try HeadlessCommand.build(request, home: URL(fileURLWithPath: "/nonexistent-fd-home")).arguments }
+        catch HeadlessCommand.HeadlessCommandError.writesNotConfinable {
+            return ["declared": declared, "refused": true, "detail": "build refuses .threadWrite: no path-scoped write"]
+        } catch { return ["error": "\(error)"] }
+        func value(_ flag: String) -> String? {
+            args.firstIndex(of: flag).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+        }
+        let allowed = value("--allowedTools") ?? ""
+        let writeRules = HeadlessCommand.claudeDraftWriteRules(draft)
+        let others = ["Write", "Edit", "Write(", "Edit("].filter { word in
+            allowed.components(separatedBy: " ").contains { $0 == word || ($0.hasPrefix(word) && !writeRules.contains($0)) }
+        }
+        let scoped = writeRules.allSatisfy(allowed.contains) && others.isEmpty && value("--permission-mode") == "dontAsk"
+        return ["declared": declared, "scoped": scoped, "refused": false,
+                "detail": "write rules \(writeRules.filter(allowed.contains)), other grants \(others)"]
+    }
+
+    static func imageRead(_ agent: AgentID) -> [String: Any] {
+        let request = HeadlessRequest(agent: agent, model: "m", effort: "high", cwd: URL(fileURLWithPath: "/repo"),
+                                      readableDirs: [URL(fileURLWithPath: "/intake/visuals")], prompt: "P",
+                                      schemaFile: URL(fileURLWithPath: "/schema.json"), schemaJSON: "{}",
+                                      resumeSessionID: nil, access: .readOnly)
+        let args: [String]
+        do { args = try HeadlessCommand.build(request, home: URL(fileURLWithPath: "/nonexistent-fd-home")).arguments }
+        catch { return ["error": "\(error)"] }
+        let tools = args.firstIndex(of: "--tools").map { args[$0 + 1] } ?? ""
+        let visualsReadable = args.joined(separator: " ").contains("/intake/visuals")
+        // claude's Read renders a PNG; a seat reads one when Read exists and the visuals are a
+        // readable directory. codex attaches images only with `-i/--image`, which no seat passes.
+        return ["declared": HeadlessCommand.readsImages(agent),
+                "reads": tools.split(separator: " ").contains("Read") && visualsReadable,
+                "noImageFlag": !args.contains("-i") && !args.contains("--image"),
+                "detail": "tools \(tools.isEmpty ? "none" : tools), visuals readable \(visualsReadable)"]
     }
 
     static func emit(_ object: [String: Any], exit code: Int32 = 0) -> Never {

@@ -329,6 +329,11 @@ protocol AgentAdapter {
     /// No default, for `searchCorpus`'s reason: `nil` is a real answer most agents give, and an
     /// agent added later should have to say which side of it it is on.
     static var promptResponder: AgentPromptResponder? { get }
+
+    /// **How this agent's folder-trust screen is read off the terminal — or `nil`, the agent
+    /// has none this build can read.** See `AgentTrustScreen`. Defaulted to `nil` below: an
+    /// agent opts in by stating its grammar.
+    static var trustScreen: AgentTrustScreen? { get }
 }
 
 /// **Who a channel is acting for.** The adapter instance that owns the tab's agent (its account,
@@ -777,6 +782,8 @@ extension AgentAdapter {
     /// comment). An agent that does not — grok — states its own.
     static var interruptKey: AgentInterruptKey { .escape }
 
+    static var trustScreen: AgentTrustScreen? { nil }
+
     /// Nothing beyond the account binding, for an agent that reports no lifecycle of its own.
     /// Codex takes this default: its readiness comes from rollout evidence on disk, which
     /// needs no variable in the child's environment.
@@ -938,6 +945,17 @@ extension AgentID {
         case .grok: GrokAdapter.promptResponder
         case .gemini: GeminiAdapter.promptResponder
         case .opencode: OpenCodeAdapter.promptResponder
+        }
+    }
+
+    /// See `AgentAdapter.trustScreen`. Consulted by `SessionStore.trustScreen(for:)`.
+    var trustScreen: AgentTrustScreen? {
+        switch self {
+        case .claude: ClaudeAdapter.trustScreen
+        case .codex: CodexAdapter.trustScreen
+        case .grok: GrokAdapter.trustScreen
+        case .gemini: GeminiAdapter.trustScreen
+        case .opencode: OpenCodeAdapter.trustScreen
         }
     }
 

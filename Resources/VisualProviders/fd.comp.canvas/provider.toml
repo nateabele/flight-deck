@@ -1,0 +1,32 @@
+# The bundled canvas comp provider (spec §8 "Comps", §9 bundled set). Data only: the agent writes canvas NDJSON into
+# the draft, and ThreadRunner streams it to the app's canvas (`CanvasCompMaking`), retains checkpoint
+# `<visual>-r<n>`, exports it and snapshots it. States are the comp's screens; sizes are its viewport profiles,
+# both declared by the comp itself in the root's props, so neither is fixed here.
+id = "fd.comp.canvas"
+name = "Canvas comps"
+version = "1.0.0"
+contract = 1
+
+[[kind]]
+id = "comp.screen"
+summary = "An interactive mockup of one screen, with its states (empty, error, filled) as screens and phone and desktop sizes"
+output = "canvas"
+entry = "comp.ndjson"
+pins = "canvas"
+states = []
+sizes = []
+cost = { seconds = 90, tokens = 20000 }
+instructions = "kinds/comp.screen.md"
+assets = ["kinds/canvas-ops.md"]
+
+[[kind]]
+id = "comp.flow"
+summary = "A clickable flow across several screens, shown as a storyboard; each step is one screen"
+output = "canvas"
+entry = "comp.ndjson"
+pins = "canvas"
+states = []
+sizes = []
+cost = { seconds = 180, tokens = 40000 }
+instructions = "kinds/comp.flow.md"
+assets = ["kinds/canvas-ops.md"]

@@ -88,11 +88,47 @@ alternate files) are merged and listed below with the rest.
 
 ### Phone
 
-- [ ] Unverified. A plan's visual block is a card the right shape before its picture arrives, then shows the snapshot with a filmstrip of states.
+- [ ] Unverified. A plan's visual block is a card the right shape before anything arrives, shows a placeholder with its title and a spinner, then runs live: a diagram drawn by Mermaid, a comp's page. No card ever shows a still picture.
+- [ ] Unverified. The card's state and size chips change the live card; picking an alternate in the filmstrip runs it in the card.
+- [ ] Unverified. In the full-screen viewer a diagram pinches up to 8× and pans.
+- [ ] Unverified. Scrolling a plan with eight visuals is smooth on a real phone, and a card that comes back on screen goes live again.
 - [ ] Unverified. Tapping the card opens the full-screen viewer; switching state and size works with the phone offline from the internet.
 - [ ] Unverified. A comp whose export has JavaScript (buttons, tabs, a clickable flow) responds to taps in the phone viewer, and a comp that tries to load anything from the internet shows without it.
 - [ ] Unverified. A second open of the same visual draws from the cache at once.
 - [ ] Unverified. Against a Mac without visuals, the block reads as plain text and nothing is fetched.
+
+## P2b: canvas comps
+
+Needs a real Mac with Canvas on (Settings → Devices), an intake with a comp made by a thread or a round, and a paired phone.
+
+### Mac
+
+- [ ] Unverified. A comp block shows the comp's picture, then, on screen, the live comp read-only at its revision, with View / ✎ Edit text / Comment in the header.
+- [ ] Unverified. The block's state and size switches change the live comp's screen and viewport, with no engine command in read-only.
+- [ ] Unverified. ✎ Edit text: clicking an element and Replace changes only its text; "Save as <visual>-r<n+1>" saves, and a moment later the block shows the new revision as ★, made by you.
+- [ ] Unverified. A saved edit with Flight Deck's canvas then turned off leaves the block on the old revision (the job records why).
+- [ ] Unverified. Comment: clicking an element and Comment adds a canvas comment; the revision's `pins.json` in the intake folder lists it.
+- [ ] Unverified. "Send comments" from the comp's canvas appears in the comp's thread as one message, opening a thread on the visual when it has none; sending again after a restart adds nothing.
+- [ ] Unverified. A comp flow with several screens shows a storyboard strip, one tile per screen in order; a tile shows that screen.
+- [ ] Unverified. With Canvas off, a comp block shows its stored snapshots and never mounts.
+- [ ] Unverified. Release of a plan with a comp commits `visuals/<id>/export/` (open the entry page in a browser), the snapshots and `pins.json`, with the canvas off.
+- [ ] Unverified. A thread making a comp while Flight Deck is closed fails with "open Flight Deck to make comps".
+
+### Phone
+
+- [ ] Unverified. Tapping a comp opens its page live (not a picture); switching state and size opens that screen at that size, offline from the internet.
+
+### Phone: interactive comps (wave 2 player)
+
+Needs a build that has the canvas player (`flightdeck canvas --help` lists `--player`) and a comp made after it, with at least two screens joined by a `navigate` control.
+
+- [ ] Unverified. The comp's card shows the comp at its first screen, live, and a tap on the card opens the viewer (the card's own controls do not respond).
+- [ ] Unverified. In the viewer, tapping a button, list row or segment that names another screen switches to that screen at once, with no reload flash.
+- [ ] Unverified. A text field in the viewer takes typing from the phone's keyboard, and a toggle flips; reopening the comp resets them.
+- [ ] Unverified. The View menu's state switch moves the running comp to that screen; the size switch redraws it at that size (desktop is the full width).
+- [ ] Unverified. A comp with an HTML block (ManagedHTML) shows that block's content in the viewer.
+- [ ] Unverified. A comp made before the player still opens its static page live, and its state and size switches still work.
+- [ ] Unverified. All of the above work with the phone offline from the internet, after the comp has opened once.
 
 ## P3 core: visual providers
 
@@ -142,3 +178,42 @@ Needs a real Mac. Settings → Flight Control → Providers, a repo with `.fligh
 - [ ] Unverified. A Claude session loads `visual-provider` from the bundled plugin.
 - [ ] Unverified. A gemini round seat or thread turn shows "can't be a planning agent yet" with "Pick another agent for this slot.", and a gemini triage agent shows the same reason.
 - [ ] Unverified. A seat whose account signs in only with an API key pauses naming the key (never its value) and the CLI's own login.
+
+
+## Wave 2, stream A: agents make visuals
+
+Needs a real Mac with claude signed in, a shaping intake on a repo, and the phone paired. Each item is unverified until checked in the GUI.
+
+### Thread visuals (Mac)
+
+- [ ] Unverified. In an ask thread on a claude agent, "draw the pairing handshake as a sequence diagram" ends the turn with a `makeVisual` row, and a dashed "Generating… · Sequence" block appears in the plan after the anchored paragraph.
+- [ ] Unverified. Within about a minute the block becomes the diagram, with its title, ★ Sequence chip and the source the agent wrote in `visuals/<id>/r1/diagram.mmd`.
+- [ ] Unverified. The same request in a thread on a codex, gemini or OpenCode agent is refused in the thread: "this agent can't make visuals". No block appears.
+- [ ] Unverified. An agent that writes a diagram loading a CDN is told why, retries twice, and then the block says "Couldn't make this visual" in red with the reason.
+- [ ] Unverified. ✦ Ask on a block opens the block's thread (or a new one anchored to the visual).
+- [ ] Unverified. "＋ Another view…" opens the block's thread with "Make another view of the visual <id> (addAlternate), showing " in the composer; sending it adds a dashed "Generating…" tile to the filmstrip, then the new representation.
+- [ ] Unverified. Compare on a block with an alternate, then Make primary: the ★ moves to it after a moment, the old primary stays in the filmstrip, and a relaunch keeps it.
+- [ ] Unverified. A hand-written SVG visual (`diagram.svg`) shows as a picture in the block, and its snapshot appears on the phone.
+- [ ] Unverified. A newly made revision gets `snapshot@default-default.png` within a few seconds while the app is open; quit the app, make one from a round, reopen: the snapshot appears on the first tick.
+
+### Round visuals (Mac)
+
+- [ ] Unverified. Triage on an intent with a flow and a protocol asks "Which visuals should Flight Control make?" with checkboxes, each saying "about N s, N tokens", and an Other… field.
+- [ ] Unverified. A kind ticked in triage, then requested by a round's integrator, is made with no click: the placeholder shows "Generating…" and then the diagram.
+- [ ] Unverified. A kind not ticked shows "Suggested visual · <kind> · about N s · Nk tokens" with Make it; nothing runs until Make it is clicked, and then it is made.
+- [ ] Unverified. A round-proposed alternate appears in the filmstrip with the amber outline and its reason.
+- [ ] Unverified. A round whose integrator removes a visual block pauses with "the integrator removed the visual block <id>; a round may not delete a visual".
+- [ ] Unverified. The round card's note lists any visual request it refused, and "Read the visuals as source only" for a codex reviewer.
+
+### Phone
+
+- [ ] Unverified. A diagram made in a Mac thread shows on the phone's plan reader as its snapshot, and opens full screen.
+
+### `provider check`
+
+- [ ] Unverified. `flightdeck provider check` on `Contents/Resources/VisualProviders/fd.diagram.mermaid` and `fd.diagram.svg` exits 0.
+- [ ] Unverified. `flightdeck provider check DIR --sample` makes one sample per kind with Haiku, prints "sample <kind>: ok, made …" for each and "samples: N made, 0 failed", and exits 0.
+- [ ] Unverified. In review, a plan with a placeholder never made shows the refusal naming it, with "Release without them" and "Keep them as notes"; each releases.
+- [ ] Unverified. Make it in review makes the visual (the block goes to "Generating…", then the diagram) without leaving review.
+- [ ] Unverified. A block on screen turns from "Generating…" to the diagram when its job ends, with no click.
+- [ ] Unverified. Make primary after the last round moves the ★ on the Mac and the phone, and release exports that revision.

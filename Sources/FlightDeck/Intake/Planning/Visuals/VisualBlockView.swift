@@ -1,5 +1,6 @@
 import AppKit
 import IntakeKit
+import SwiftUI
 
 /// One `fd-visual` block in the plan (spec §8, option B of the approved render): a header, the
 /// body with the selected representation, and a filmstrip of every representation underneath.
@@ -11,7 +12,11 @@ import IntakeKit
 ///   snapshot: the revision's stored `snapshot@<state>-<size>.png` if its manifest lists one, or a
 ///   picture `VisualRenderHost` drew in memory.
 /// - **Filmstrip:** a thumbnail per representation, ★ on the primary, an amber outline and the
-///   reason on an alternate a round proposed, and "＋ Another view…".
+///   reason on an alternate a round proposed, a dashed tile per alternate still to come
+///   ("Generating…", "Couldn't make", or a round's suggestion with "Make it"), and
+///   "＋ Another view…".
+/// - **Placeholder:** a visual not made yet says where its job stands: "Generating…", "Couldn't
+///   make this visual" with the reason, or a suggested visual with its cost and "Make it" (wave 2).
 /// - **Compare** splits the body two-up, the primary on the left and another on the right with
 ///   "Make primary", and collapses back on Done. Both panes are pictures: a compare never takes a
 ///   second live web view.
@@ -31,6 +36,8 @@ final class VisualBlockView: NSView {
     var onAnotherView: (() -> Void)? { didSet { rebuildFilmstrip() } }
     /// Ask about this visual in its thread. Nil hides the button.
     var onAsk: (() -> Void)? { didSet { rebuildHeader() } }
+    /// "Make it" on a round's suggested visual, by job id. Nil disables it.
+    var onMakeIt: ((String) -> Void)? { didSet { apply() } }
     /// The live page drew a revision that has no stored snapshot: its shape, width over height,
     /// so the overlay can size the block's body to it (final review B-M1).
     var onDrawnAspect: ((_ id: VisualID, _ r: Int, _ aspect: Double) -> Void)?
@@ -60,9 +67,16 @@ final class VisualBlockView: NSView {
     private let otherPane = VisualPane()
     private let filmstrip = NSView()
     private var tiles: [VisualTile] = []
+    /// The alternates still to come: dashed, with no picture.
+    private var jobTiles: [VisualTile] = []
     private let addTile = VisualTile()
     private let placeholder = FlippedBox()
     private var web: VisualWebView?
+    /// A comp's live body (P2b): the canvas's attachment view, hosted. Nil while the block shows a picture.
+    private var compHost: NSView?
+    /// The comp body's mode, state and size, which the header drives.
+    let compState = CanvasCompBlockState()
+    private var modeControl: NSSegmentedControl?
     /// Web views that left live mode and are waiting for their picture to be taken.
     private var retiring: [VisualWebView] = []
 
@@ -131,7 +145,7 @@ final class VisualBlockView: NSView {
         let ready = !model.representations.isEmpty
         header.isHidden = !ready
         body.isHidden = !ready
-        filmstrip.isHidden = model.representations.count < 2
+        filmstrip.isHidden = !model.showsFilmstrip
         placeholder.isHidden = ready
         if ready { rebuildHeader(); rebuildBody(); rebuildFilmstrip() } else { rebuildPlaceholder() }
         setAccessibilityLabel(accessibilitySummary)
@@ -142,7 +156,7 @@ final class VisualBlockView: NSView {
     private var accessibilitySummary: String {
         switch model.content {
         case .missing: "Missing visual \(model.id)"
-        case .pending: "Visual \(model.id) requested, not made yet"
+        case .pending: placeholderLines.0
         case .ready(let reps): "Visual: \(model.title ?? caption), \(reps[selected].label)"
         }
     }
@@ -164,6 +178,18 @@ final class VisualBlockView: NSView {
         sizesControl?.removeFromSuperview()
         statesControl = segmented(rep.revision.manifest.states, current: state, action: #selector(stateChosen(_:)), id: "visual-states", label: "State")
         sizesControl = segmented(rep.revision.manifest.sizes, current: size, action: #selector(sizeChosen(_:)), id: "visual-sizes", label: "Size")
+        modeControl?.removeFromSuperview()
+        modeControl = nil
+        if compHost != nil {
+            let control = NSSegmentedControl(labels: CanvasAttachmentMode.allModes.map(\.segmentTitle), trackingMode: .selectOne,
+                                             target: self, action: #selector(compModeChosen(_:)))
+            control.controlSize = .small
+            control.selectedSegment = CanvasAttachmentMode.allModes.firstIndex(of: compState.mode) ?? 0
+            control.setAccessibilityIdentifier("visual-comp-mode")
+            control.setAccessibilityLabel("Comp mode")
+            header.addSubview(control)
+            modeControl = control
+        }
         askButton?.removeFromSuperview()
         askButton = nil
         if onAsk != nil {
@@ -208,8 +234,11 @@ final class VisualBlockView: NSView {
     private func rebuildFilmstrip() {
         tiles.forEach { $0.removeFromSuperview() }
         tiles = []
+        jobTiles.forEach { $0.removeFromSuperview() }
+        jobTiles = []
         addTile.removeFromSuperview()
-        guard model.representations.count > 1 else { return }
+        if model.hasStoryboard, let rep = shown { rebuildStoryboard(rep); return }
+        guard model.showsFilmstrip else { return }
         for (i, rep) in model.representations.enumerated() {
             let tile = VisualTile()
             tile.label = rep.isPrimary ? "\(rep.label) ★" : rep.label
@@ -222,6 +251,49 @@ final class VisualBlockView: NSView {
             tiles.append(tile)
             picture(rep, thumbnail: tile)
         }
+        for job in model.alternateJobs {
+            // Two short lines a tile can hold: the kind, then where its job stands; the whole
+            // story (the round's reason, the cost, why it failed) is the tile's tooltip.
+            let tile = VisualTile()
+            tile.isPending = true
+            tile.proposed = job.byRound
+            let detail: String
+            switch job.phase {
+            case .generating:
+                tile.label = job.label
+                tile.reason = "Generating…"
+                detail = job.reason ?? job.brief
+            case .failed(let why) where job.editParent != nil:
+                // The human's edit is kept in the canvas under its staging checkpoint (R2-6).
+                tile.label = "\(job.label) · Try again"
+                tile.reason = "Couldn't save it"
+                detail = why
+                tile.onClick = { [weak self] in self?.retryEdit(job.id, parent: job.editParent ?? 0) }
+                // Or dismissed: the tile goes and the staging checkpoint stays in the canvas.
+                let menu = NSMenu()
+                for (title, action) in [("Try again", #selector(editMenuTryAgain(_:))), ("Discard edit", #selector(editMenuDiscard(_:)))] {
+                    let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = [job.id, String(job.editParent ?? 0)]
+                    menu.addItem(item)
+                }
+                tile.menu = menu
+            case .failed(let why):
+                tile.label = job.label
+                tile.reason = "Couldn't make it"
+                detail = why
+            case .suggested(let cost):
+                tile.label = "\(job.label) · Make it"
+                tile.reason = "Suggested" + (VisualBlockModel.costText(cost).map { " · \($0)" } ?? "")
+                detail = job.reason ?? job.brief
+                tile.onClick = { [weak self] in self?.onMakeIt?(job.id) }
+                tile.isEnabled = onMakeIt != nil
+            }
+            tile.toolTip = [tile.reason, detail].compactMap { $0 }.joined(separator: ": ")
+            tile.setAccessibilityIdentifier(job.editParent == nil ? "visual-job-\(job.id)" : "visual-edit-\(job.id)")
+            filmstrip.addSubview(tile)
+            jobTiles.append(tile)
+        }
         addTile.label = "＋ Another view…"
         addTile.isEnabled = onAnotherView != nil
         filmstrip.addSubview(addTile)
@@ -232,21 +304,53 @@ final class VisualBlockView: NSView {
         selected == model.primaryIndex ? (model.primaryIndex + 1) % model.representations.count : selected
     }
 
+    /// What the placeholder says, in two lines: where the visual's job stands when it has one.
+    private var placeholderLines: (String, String) {
+        let missing = model.content == .missing
+        guard let job = model.placeholderJob else {
+            return (missing ? "Missing visual · \(model.id)" : "Visual requested · \(model.id)",
+                    caption.isEmpty ? (missing ? "No revision of it is on disk." : "It shows here once it is made.") : caption)
+        }
+        switch job.phase {
+        case .generating:
+            return ("Generating… · \(job.label)", caption.isEmpty ? job.brief : caption)
+        case .failed(let why):
+            return ("Couldn't make this visual · \(model.id)", why)
+        case .suggested(let cost):
+            return ("Suggested visual · \(job.label)" + (VisualBlockModel.costText(cost).map { " · \($0)" } ?? ""),
+                    [job.reason ?? (caption.isEmpty ? job.brief : caption), "Nothing is spent until you make it."]
+                        .joined(separator: " · "))
+        }
+    }
+
     private func rebuildPlaceholder() {
         placeholder.subviews.forEach { $0.removeFromSuperview() }
-        let missing = model.content == .missing
-        let line1 = NSTextField(labelWithString: missing ? "Missing visual · \(model.id)" : "Visual requested · \(model.id)")
+        let (first, second) = placeholderLines
+        let line1 = NSTextField(labelWithString: first)
         line1.font = .systemFont(ofSize: 13, weight: .medium)
         line1.textColor = .secondaryLabelColor
-        let line2 = NSTextField(labelWithString: caption.isEmpty
-                                ? (missing ? "No revision of it is on disk." : "It shows here once it is made.")
-                                : caption)
+        line1.lineBreakMode = .byTruncatingTail
+        let line2 = NSTextField(labelWithString: second)
         line2.font = .systemFont(ofSize: 12)
         line2.textColor = .tertiaryLabelColor
         line2.lineBreakMode = .byTruncatingTail
+        if case .failed? = model.placeholderJob?.phase { line1.textColor = .systemRed }
         [line1, line2].forEach(placeholder.addSubview)
+        if let job = model.placeholderJob, case .suggested = job.phase {
+            let make = NSButton(title: "Make it", target: self, action: #selector(makeItTapped))
+            make.bezelStyle = .rounded
+            make.controlSize = .small
+            make.isEnabled = onMakeIt != nil
+            make.setAccessibilityIdentifier("visual-make-it")
+            placeholder.addSubview(make)
+        }
         placeholder.setAccessibilityIdentifier("visual-placeholder")
         needsLayout = true
+    }
+
+    @objc private func makeItTapped() {
+        guard let job = model.placeholderJob else { return }
+        onMakeIt?(job.id)
     }
 
     // MARK: - Pictures
@@ -268,6 +372,8 @@ final class VisualBlockView: NSView {
     }
 
     private func picture(_ rep: VisualBlockModel.Representation, into pane: VisualPane) {
+        // The live comp fills the body; no picture behind it.
+        if pane === mainPane, compHost != nil { return }
         pane.image = (pane === mainPane && !comparing && !hasStored(rep) ? fitted(rep) : nil) ?? storedOrCached(rep)
         // A picture already shown (the live view's fitted capture) stays: a full-size render of
         // the same revision would lay out differently and make the body jump (B-M2).
@@ -327,6 +433,7 @@ final class VisualBlockView: NSView {
     /// may have one). Not while comparing: both panes are pictures then.
     func goLive() {
         guard !isLive, !comparing, let rep = shown, let store else { return }
+        if VisualRenderer.of(rep.revision.manifest) == .canvas { return goLiveComp(rep, store: store) }
         let web = VisualWebView(store: store, frame: mainPane.contentFrame, fit: true)
         web.onStatus = { [weak self] status in self?.liveStatusChanged(status) }
         mainPane.attach(web.view)
@@ -345,6 +452,17 @@ final class VisualBlockView: NSView {
     /// in the cache as the block's picture. The picture is filed under the fitted key: the live view
     /// is scaled to the body, so it is not the full-size render the plain key stands for.
     func goSnapshot() {
+        if let host = compHost {
+            // A comp's picture is its stored snapshot, which the canvas took; nothing is captured from the live view.
+            isLive = false
+            drawState = "picture"
+            compHost = nil
+            compState.mode = .readOnly
+            mainPane.detachWeb(host)
+            VisualLivePool.shared.release(self)
+            rebuildHeader(); rebuildBody()
+            return
+        }
         guard isLive, let web else { return }
         isLive = false
         drawState = "picture"
@@ -430,6 +548,153 @@ final class VisualBlockView: NSView {
         }
     }
 
+    // MARK: - Comps (P2b)
+
+    /// Mounts the comp read-only at its revision's exact checkpoint, through the canvas. Without the app's canvas (or with
+    /// it off) the block keeps the stored picture, which is the canvas's own snapshot.
+    private func goLiveComp(_ rep: VisualBlockModel.Representation, store: any VisualStoreReading) {
+        guard let engine = CanvasCompHost.engine, CanvasCompHost.enabled(), let artifact = CanvasCompHost.artifact(rep.revision, store: store) else {
+            drawState = "picture, comp (Canvas is off)"
+            return
+        }
+        compState.mode = .readOnly
+        compState.screen = snapshotKey(rep).state
+        compState.viewport = snapshotKey(rep).size
+        let body = CanvasCompBlockBody(artifact: artifact, state: compState,
+            onSave: { [weak self] saved in
+                CanvasCompHost.onEdited?(saved)
+                self?.setCompMode(.readOnly)
+                self?.watchForEdit(saved)
+            },
+            onComment: { Task { await CanvasCompHost.mirrorPins(artifact) } })
+            .environment(\.canvasAttachmentEngine, engine)
+        let host = NSHostingView(rootView: body)
+        host.setAccessibilityIdentifier("visual-comp-body")
+        // The hosted body is not opaque everywhere (its caption row): the picture must not show through behind it.
+        mainPane.image = nil
+        mainPane.message = nil
+        mainPane.attach(host)
+        compHost = host
+        isLive = true
+        drawState = "live, comp, read only"
+        rebuildHeader()
+    }
+
+    /// The comp body's mode: read only, the restricted text edit, or comments (D9).
+    func setCompMode(_ mode: CanvasAttachmentMode) {
+        guard compHost != nil else { return }
+        compState.mode = mode
+        modeControl?.selectedSegment = CanvasAttachmentMode.allModes.firstIndex(of: mode) ?? 0
+        drawState = "live, comp, " + (mode == .readOnly ? "read only" : mode == .edit ? "editing text" : "comments")
+        if mode == .annotate, let rep = shown, let store, let artifact = CanvasCompHost.artifact(rep.revision, store: store) {
+            Task { await CanvasCompHost.mirrorPins(artifact) }
+        }
+    }
+
+    @objc private func compModeChosen(_ sender: NSSegmentedControl) {
+        guard CanvasAttachmentMode.allModes.indices.contains(sender.selectedSegment) else { return }
+        setCompMode(CanvasAttachmentMode.allModes[sender.selectedSegment])
+    }
+
+    /// A flow's storyboard: one tile per screen, in step order, each the stored picture of that screen at the block's
+    /// size. Choosing a tile shows that screen.
+    private func rebuildStoryboard(_ rep: VisualBlockModel.Representation) {
+        let manifest = rep.revision.manifest
+        let current = snapshotKey(rep)
+        for (i, screen) in manifest.states.enumerated() {
+            let tile = VisualTile()
+            tile.label = "\(i + 1). \(screen)"
+            tile.isSelected = screen == current.state
+            tile.onClick = { [weak self] in self?.chooseState(screen) }
+            tile.setAccessibilityIdentifier("visual-storyboard-\(i)")
+            let key = VisualSnapshotKey(state: screen, size: current.size)
+            if manifest.files.contains(where: { $0.path == key.fileName }), let store,
+               let slice = store.read(rep.revision.id, r: rep.revision.r, name: key.fileName, offset: 0, limit: VisualStoreLimits.maxFileBytes) {
+                tile.image = NSImage(data: slice.data)
+            }
+            filmstrip.addSubview(tile)
+            tiles.append(tile)
+        }
+        needsLayout = true
+    }
+
+    /// Shows state `name` (a storyboard tile, or a test).
+    func chooseState(_ name: String) {
+        guard let rep = shown, rep.revision.manifest.states.contains(name) else { return }
+        state = name
+        rebuildHeader()
+        refreshAfterVariantChange()
+        if compHost == nil { rebuildBody() }
+    }
+
+    /// Asked to show the model again: a saved edit's revision has landed, or the edit failed.
+    var onModelStale: (() -> Void)?
+    /// Watches the store after a save until the edit lands: a revision in the block whose manifest
+    /// names the edit, whatever number ThreadRunner gave it, never the revision it was made from
+    /// (R2-5). A failure recorded after the watch began ends it too, so the block shows it (R2-6).
+    func watchForEdit(_ saved: CanvasArtifact, timeout: Duration = .seconds(120), interval: Duration = .milliseconds(500)) {
+        guard let id = VisualID(rawValue: model.id) else { return }
+        let staged = CanvasArtifact.isStaging(saved.checkpointID, visualID: saved.visualID, parent: saved.revision)
+        let job = CanvasCompEditJob(visualID: saved.visualID, revision: saved.revision, staged: staged ? saved.checkpointID : nil)
+        let failedAt = { [weak self] () -> Date? in
+            (self?.store as? DiskVisualStore).flatMap { ThreadStore(intakeDirectory: $0.intakeDirectory).compEditFailedAt(job) }
+        }
+        // A failure already recorded (an earlier try of this edit) is not this one's: only a newer one counts.
+        let before = failedAt()
+        watch(timeout: timeout, interval: interval) { store in
+            let landed = store.blockState(id)?.representations.contains { store.revision(id, r: $0.r)?.manifest.job == job.key } == true
+            let failed = failedAt().map { at in before.map { at > $0 } ?? true } == true
+            return landed || failed
+        }
+    }
+
+    /// Calls `onModelStale` once `changed` holds, polling the store until the deadline.
+    private func watch(timeout: Duration, interval: Duration, _ changed: @escaping @MainActor (any VisualStoreReading) -> Bool) {
+        let deadline = ContinuousClock.now + timeout
+        Task { @MainActor [weak self] in
+            while ContinuousClock.now < deadline {
+                guard let self, let store = self.store else { return }
+                if changed(store) { self.onModelStale?(); return }
+                try? await Task.sleep(for: interval)
+            }
+        }
+    }
+
+    @objc private func editMenuTryAgain(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? [String], pair.count == 2, let parent = Int(pair[1]) else { return }
+        retryEdit(pair[0], parent: parent)
+    }
+
+    @objc private func editMenuDiscard(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? [String], let staged = pair.first else { return }
+        discardEdit(staged)
+    }
+
+    /// "Discard edit" on a failed edit: ThreadRunner drops its failure, and the block reloads without the
+    /// tile once it has. The staging checkpoint stays in the canvas.
+    private func discardEdit(_ staged: String) {
+        guard let store, let rep = model.representations.first, let artifact = CanvasCompHost.artifact(rep.revision, store: store) else { return }
+        CanvasCompHost.onDiscard?(artifact.intakeID, artifact.visualID, staged)
+        let job = CanvasCompEditJob(visualID: artifact.visualID, revision: 0, staged: staged)
+        watch(timeout: .seconds(120), interval: .milliseconds(500)) { store in
+            (store as? DiskVisualStore).map { ThreadStore(intakeDirectory: $0.intakeDirectory).compEditFailedAt(job) == nil } ?? true
+        }
+    }
+
+    /// Try again on a failed edit (R2-6): the same staging checkpoint, sent against the revision it was made from.
+    private func retryEdit(_ staged: String, parent: Int) {
+        guard let store, let rep = model.representations.first(where: { $0.revision.r == parent }) ?? model.representations.first,
+              var artifact = CanvasCompHost.artifact(rep.revision, store: store) else { return }
+        artifact.checkpointID = staged
+        artifact.revision = parent
+        artifact.createdBy = "you"
+        CanvasCompHost.onEdited?(artifact)
+        watchForEdit(artifact)
+    }
+
+    /// Whether the comp body is mounted (tests).
+    var holdsComp: Bool { compHost != nil }
+
     // MARK: - Actions
 
     private func choose(_ index: Int) {
@@ -484,6 +749,12 @@ final class VisualBlockView: NSView {
     }
 
     private func refreshAfterVariantChange() {
+        if compHost != nil, let rep = shown {
+            compState.screen = snapshotKey(rep).state
+            compState.viewport = snapshotKey(rep).size
+            rebuildFilmstrip()
+            return
+        }
         if isLive, let rep = shown {
             liveStatus = .loading
             drawState = "live, loading"
@@ -503,10 +774,16 @@ final class VisualBlockView: NSView {
         let w = bounds.width
         if !placeholder.isHidden {
             placeholder.frame = bounds
-            let labels = placeholder.subviews
-            if labels.count == 2 {
-                labels[0].frame = NSRect(x: 16, y: bounds.midY - 20, width: w - 32, height: 18)
-                labels[1].frame = NSRect(x: 16, y: bounds.midY + 2, width: w - 32, height: 16)
+            let views = placeholder.subviews
+            var textWidth = w - 32
+            if views.count == 3 {
+                let b = views[2].fittingSize
+                views[2].frame = NSRect(x: w - 16 - b.width, y: bounds.midY - b.height / 2, width: b.width, height: b.height)
+                textWidth -= b.width + 12
+            }
+            if views.count >= 2 {
+                views[0].frame = NSRect(x: 16, y: bounds.midY - 20, width: textWidth, height: 18)
+                views[1].frame = NSRect(x: 16, y: bounds.midY + 2, width: textWidth, height: 16)
             }
             return
         }
@@ -521,6 +798,7 @@ final class VisualBlockView: NSView {
             right -= 8
         }
         placeRight(askButton)
+        placeRight(modeControl)
         placeRight(compareButton)
         placeRight(sizesControl)
         placeRight(statesControl)
@@ -548,10 +826,12 @@ final class VisualBlockView: NSView {
             mainPane.frame = body.bounds
         }
         filmstrip.frame = NSRect(x: 0, y: h + bodyHeight, width: w, height: filmstrip.isHidden ? 0 : VisualBlockLayout.filmstrip)
-        let count = CGFloat(tiles.count + 1)
+        // A storyboard has no "＋ Another view…" tile.
+        let strip = addTile.superview == nil ? tiles + jobTiles : tiles + jobTiles + [addTile]
+        let count = CGFloat(max(1, strip.count))
         let gap: CGFloat = 12
         let tileWidth = min(180, (w - 28 - gap * (count - 1)) / count)
-        for (i, tile) in (tiles + [addTile]).enumerated() {
+        for (i, tile) in strip.enumerated() {
             tile.frame = NSRect(x: 14 + CGFloat(i) * (tileWidth + gap), y: 12, width: tileWidth, height: VisualBlockLayout.filmstrip - 24)
         }
     }
@@ -614,8 +894,15 @@ final class VisualBlockView: NSView {
     }
 
     var testSnapshot: (comparing: Bool, selected: Int, tiles: [String], chip: String, compareTitle: String, placeholder: String?) {
-        (comparing, selected, tiles.map(\.label), chip.stringValue, compareButton.title,
+        (comparing, selected, (tiles + jobTiles).map(\.label), chip.stringValue, compareButton.title,
          placeholder.isHidden ? nil : (placeholder.subviews.first as? NSTextField)?.stringValue)
+    }
+
+    /// The placeholder's second line and whether it offers Make it (tests).
+    var testPlaceholderDetail: (detail: String?, makeIt: Bool) {
+        let fields = placeholder.subviews.compactMap { $0 as? NSTextField }
+        return (placeholder.isHidden ? nil : fields.dropFirst().first?.stringValue,
+                placeholder.subviews.contains { ($0 as? NSButton)?.title == "Make it" })
     }
 }
 
@@ -738,9 +1025,11 @@ final class VisualTile: NSView {
     var image: NSImage? { didSet { imageView.image = image } }
     var label = "" { didSet { labelField.stringValue = label; setAccessibilityLabel(label) } }
     var reason: String? { didSet { reasonField.stringValue = reason ?? ""; reasonField.isHidden = reason == nil; toolTip = reason } }
-    var proposed = false { didSet { needsDisplay = true } }
+    var proposed = false { didSet { reasonField.textColor = proposed ? .systemOrange : .secondaryLabelColor; needsDisplay = true } }
     var isSelected = false { didSet { needsDisplay = true } }
     var isAdd = false { didSet { imageView.isHidden = isAdd; needsDisplay = true } }
+    /// An alternate still to come: dashed like the add tile, no picture, its label and reason.
+    var isPending = false { didSet { imageView.isHidden = isPending; needsDisplay = true } }
     var isEnabled = true { didSet { alphaValue = isEnabled ? 1 : 0.5 } }
     var onClick: (() -> Void)?
     private let imageView = NSImageView()
@@ -782,6 +1071,11 @@ final class VisualTile: NSView {
             labelField.frame = NSRect(x: 4, y: (bounds.height - labelHeight) / 2, width: bounds.width - 8, height: labelHeight)
             return
         }
+        if isPending {
+            labelField.frame = NSRect(x: 6, y: bounds.height / 2 - labelHeight - 2, width: bounds.width - 12, height: labelHeight)
+            reasonField.frame = NSRect(x: 6, y: bounds.height / 2 + 2, width: bounds.width - 12, height: 13)
+            return
+        }
         imageView.frame = NSRect(x: 6, y: 6, width: bounds.width - 12, height: bounds.height - 12 - labelHeight - reasonHeight)
         labelField.frame = NSRect(x: 4, y: bounds.height - 4 - labelHeight - reasonHeight, width: bounds.width - 8, height: labelHeight)
         reasonField.frame = NSRect(x: 4, y: bounds.height - 4 - reasonHeight, width: bounds.width - 8, height: reasonHeight)
@@ -790,7 +1084,7 @@ final class VisualTile: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let rect = bounds.insetBy(dx: isSelected || proposed ? 1 : 0.5, dy: isSelected || proposed ? 1 : 0.5)
         let path = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
-        if isAdd { path.setLineDash([4, 3], count: 2, phase: 0) }
+        if isAdd || isPending { path.setLineDash([4, 3], count: 2, phase: 0) }
         path.lineWidth = isSelected || proposed ? 2 : 1
         (isSelected ? NSColor.controlAccentColor : proposed ? NSColor.systemOrange : PlanTheme.wash(dark: 0.25, light: 0.22)).setStroke()
         path.stroke()

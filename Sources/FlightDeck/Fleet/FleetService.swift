@@ -195,6 +195,14 @@ final class FleetService: ObservableObject {
             else { return nil }
             return ClaudeOpenPlanGate.Stamp(of: url)
         }
+        planGates.grokTranscript = { [weak store] session in
+            guard let store, case .file(.grok, let url) = store.timelineSource(of: session) else { return nil }
+            return url
+        }
+        planGates.grokDrive = { [weak store] session, action in
+            guard let injector = store?.planInjector(for: session) else { return .failure("unknown_session") }
+            return await GrokPlanDriver(injector: injector).perform(action)
+        }
         self.planGates = planGates
         self.replicator = FleetReplicator { [weak store] in
             guard let store else { return .empty }

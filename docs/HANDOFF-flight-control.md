@@ -682,7 +682,7 @@ fidelity". Several working plans get a line each.
 | Round detail | `RoundDetailScreen.swift`, `RoundFacts.swift` | One landed round: facts, agents, sections changed (each links to the reader's changes), notes consumed |
 | Plan outline | `PlanOutlineScreen.swift` | Sections with churn and note counts |
 | Plan reader | `PlanReaderScreen.swift`, `PlanTableView.swift` (shared grid renderer) | Blocks from `PlanBlocks.split`, tables as grids, a Changes toggle, notes, other-version groups |
-| Visual blocks | `VisualBlockCard.swift`, `VisualViewerScreen.swift`, `VisualCache.swift`, `VisualLoader.swift` | An `fd-visual` block is a card: the snapshot, a filmstrip of states and alternates, the caption, sized from `WireVisualRef.aspect` before its bytes arrive. Tapping opens a full-screen live viewer built from the cached, hash-checked files, with networking off. Only when the detail's `visuals` flag is true; otherwise the block is plan text. |
+| Visual blocks | `VisualBlockCard.swift`, `VisualViewerScreen.swift`, `VisualCache.swift`, `VisualLoader.swift` | An `fd-visual` block is a card that runs the revision live (`VisualLive.swift`: a pooled, locked-down web view, at most four mounted), with state and size switches, a filmstrip that switches representations in place, and the caption, sized from `WireVisualRef.aspect` before its bytes arrive; while it waits it is a placeholder with the title and a spinner, never a snapshot. A diagram is the Mac's Mermaid page (`MermaidPageShell`, FleetKit) with the bundled, hash-checked `mermaid.min.js`. Tapping opens the full-screen viewer, where a diagram pinches and pans, with networking off. Only when the detail's `visuals` flag is true; otherwise the block is plan text. |
 | Note sheet | `NoteSheet.swift`, `NoteComposer.swift` (`NoteComposer`, `NoteOutbox`) | Quote, kind chips, text. The outbox keeps sent notes visible until the plan shows them. |
 | Clarifications | `ClarificationsScreen.swift` | Answered Q&A, read-only |
 | Model | `FlightControlModel.swift`, `IntakeCommands.swift` | Banners, one detail and one command model per intake, a plan cache of 4. Commands time out after 10 s and reuse their token within 60 s. |
@@ -859,8 +859,7 @@ the edit. Requests are safe, because an unknown request gets an error reply.
 
 A visual provider is a folder with a `provider.toml` that tells Flight Control which kinds of
 picture it can make. P3 core ships the loader, the trust gate, the sandbox, the checker, the
-Settings list and the authoring skill. Nothing in planning calls a provider yet (see
-`docs/FOLLOWUPS.md`, "Visual providers").
+Settings list and the authoring skill. Planning calls providers since wave 2 (§5.6).
 
 **Where the code lives:**
 - `Packages/HostKit/Sources/HostKit/Providers/`: `ProviderManifest` and `ProviderManifestParser`.
@@ -907,13 +906,87 @@ sample, 2 usage error.
 **The disabled switch.** The on/off switch is stored in `UserDefaults` under
 `visualProviders.disabled.v2`. Each entry is `<source>:<id>`, with source `repo`, `user` or
 `bundled`. A bundled switch must not reach a repo override of the same id. The old key
-`visualProviders.disabled.v1` (ids only) is migrated on first read. Nothing reads the key yet:
-P3-integration must.
+`visualProviders.disabled.v1` (ids only) is migrated on first read. `ProviderHost.savedDisabled`
+reads it (from the app's defaults domain, so the CLI sees the same switches).
 
 **Skill installs.** Codex gets the skill folder under `~/.codex/skills/` with a
 `.flightdeck-managed` digest sidecar. The installer never follows a link and swaps a refresh in
 whole. A folder that holds a `.git` counts as edited by the user and is left frozen, so it never
 auto-upgrades.
+
+### 5.6 Making visuals (wave 2, stream A)
+
+Agents now make diagrams. The spec's errata section "Errata: wave 2 A (visuals)" has every ruling.
+
+**The path.** A thread's `makeVisual` / `addAlternate`, or a round's `visualRequest` / alternate
+(recorded in `checkpoints/<n>/visual-requests.json`), becomes a `VisualJob` in
+`visuals/<id>/jobs.json`. ThreadRunner (`ThreadRunner+Visuals.swift`) runs it: the thread's own
+session (or the integrator, fresh, for a round), Write confined to `visuals/<id>/draft-<n>/`,
+then `ProviderHost.generate` (the generator in `ProviderSandbox`, or `CanvasCompMaking` for a
+canvas kind), then `VisualDraftValidator`. Two retries, then the job fails with the reason. A
+passing draft gets its manifest and is renamed to `r<n>`; `block.json` names it.
+
+**Where the code lives:**
+- `Sources/IntakeKit/Visuals/`: `VisualJobs` (jobs, approvals, the rounds cursor), `VisualKinds`
+  (`VisualKindOffer`, the `VisualProviderHosting` seam, the agent's catalogue), `VisualDraft`
+  (draft folder, validator, `VisualRevisionWriter`), `VisualRounds` (round schema types,
+  `RoundVisualRules`), `VisualSnapshotInbox`, and `CanvasCompMaking` (stream D implements it).
+- `Sources/ProviderKit/ProviderHost.swift` and `ProviderSample.swift`, linked by the CLI (which
+  hands `ProviderHost.live()` to ThreadRunner and `RoundExecutor`) and by the app (triage's offer).
+- `Resources/VisualProviders/fd.diagram.mermaid/` and `fd.diagram.svg/`, bundled.
+
+**Which agents can make visuals.** Only claude (`HeadlessCommand.threadConfinesWrites`), whose
+Write is limited to the draft by path. Grok is off until a live probe proves its confinement;
+codex, gemini and OpenCode see every kind as "this agent can't make visuals".
+`scripts/test-adapters.sh`'s `write.scoped` row pins the argv for claude, codex and grok.
+
+**Made means stored.** Every reader counts a block with a stored primary as made, pending fence
+or not; the head reads `block.json`, an older checkpoint its `visuals.json`. A revision is never
+replaced: numbers, drafts and every `block.json` write go through `visuals/<id>/.lock`.
+
+**Snapshots.** The app draws them (`IntakeService.pollVisualSnapshots`, each tick for the shaping
+intakes) into `visual-snapshots/<id>/r<n>/` and appends `ThreadCommand.snapshots`; ThreadRunner
+adds them to the revision. The detached runner never runs WebKit.
+
+**Rounds.** Offered visuals only when the plan has some or the round's integrator can use a kind;
+with the bundled providers every round on a claude integrator gains the visual paragraph, and a
+reviewer gets the visual schema only when the plan has a visual. A placeholder with no request
+comes out of the round's plan; release offers to drop or keep any that were never made. Claude reviewers get snapshot paths
+(`HeadlessCommand.readsImages`); others get sources, and the round record names them.
+
+**Triage.** With kinds available, triage may ask one `visual-offer` multi question; each option
+carries its manifest cost scaled by the model family (`VisualOffer.scale`, no money). The ticked
+kinds are approved for the intake; "Make it" approves a kind too (`visuals/.state/approved.json`).
+
+### 5.7 Canvas comps (P2b)
+
+`fd.comp.canvas` (`Resources/VisualProviders/fd.comp.canvas/`, kinds `comp.screen` and `comp.flow`, `output = "canvas"`) is
+the bundled comp provider. Its instructions teach the agent the canvas's compact NDJSON records and kit; the agent writes
+`comp.ndjson` into the draft and never runs a command.
+
+**Making a comp.** ProviderHost hands the draft to `CanvasCompMaking` (`Sources/IntakeKit/Visuals/CanvasCompMaker.swift`).
+The live one, wired in `Sources/FlightDeckTool/main.swift`, runs this binary's own `canvas` verbs over the control socket as
+the intake's runner: create the intake's canvas for the visual, stream, retain checkpoint `<visual>-r<n>`, export it into
+`draft/export/`, snapshot it into the draft, write `canvas.ref.json`. The app closed is `appNotRunning` and the job says "open
+Flight Deck to make comps"; Canvas off is `canvasDisabled`. Nothing waits.
+
+**On the Mac.** A comp block mounts the canvas's `CanvasAttachmentView` read-only at the revision's checkpoint
+(`Sources/FlightDeck/Intake/Planning/Visuals/CanvasCompBlock.swift`). The header's mode control switches to ✎ Edit text
+(replace an element's text; state and size are the header's switches) or Comment (canvas annotations, mirrored into
+`pins.json`). Save makes canvas checkpoint `<visual>-r<n+1>` and appends `ThreadCommand.compEdited`; ThreadRunner turns it into
+revision n+1 made by you (`CanvasCompRevision.finalizeHumanEdit`), so later turns and rounds read it as a human edit. A failed
+job leaves `threads/comp-edits/<visual>-r<n>.failed`; the block does not show that reason yet (`docs/FOLLOWUPS.md`).
+
+**Comments.** "Send comments" on an intake comp is delivered by `IntakeCompInbox` into the comp's thread (the newest
+unresolved thread on the visual, else a fixed one the first comment opens on the integrator).
+
+**Phone.** With `comps` in the detail, a revision with the canvas player opens it in the card and the viewer at
+`<page>?size=<size>#<state>`, where `<page>` is the player entry `export/checkpoint.json` records, else `export/player.html`,
+else `export/index.html` (`CompExportPage.playerPage`): the comp is interactive, and the
+state switch is a hash change in the running page. `CanvasCompMaker` exports the player when `flightdeck canvas --help` lists
+`--player`, and records it as `canvas.ref.json` `player`. A revision without the player opens `export/<state>@<size>.html`,
+live. The viewer's navigation rule admits `about:srcdoc` in a subframe only, and only for a frame still in the page;
+`frameRefusalScript` (its own `WKContentWorld`) removes every frame but `<iframe sandbox="" srcdoc>`. Spec, "Errata: wave 2 player", has the details and what was measured.
 
 ---
 

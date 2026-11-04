@@ -15,10 +15,14 @@ public struct ProposedChange: Codable, Equatable, Sendable {
     public var section: String
     public var rationale: String
     public var edit: String
-    public init(section: String, rationale: String, edit: String) {
+    /// A reviewer's issue aimed at a visual (spec §11, wave 2): which visual, and the node or
+    /// element on it. nil for an ordinary change, and on every change stored before visuals.
+    public var visual: VisualIssueTarget?
+    public init(section: String, rationale: String, edit: String, visual: VisualIssueTarget? = nil) {
         self.section = section
         self.rationale = rationale
         self.edit = edit
+        self.visual = visual
     }
 }
 
@@ -51,14 +55,22 @@ public struct IntegrateOutput: Codable, Sendable {
     /// integrator (or stored output) that predates cross-check. Read through
     /// `clusters(forChanges:)`, never directly — this is the raw, uncleaned reply.
     public var clusters: [[Int]]?
+    /// Visuals the integrator asks for (spec §11, wave 2): each with the `pending` placeholder it
+    /// wrote into the plan. nil from an integrator that was offered no visuals.
+    public var visualRequests: [RoundVisualRequest]?
+    /// Alternates it proposes for visuals that already exist; never a new primary (D16).
+    public var alternates: [RoundAlternateProposal]?
     public init(agree: Int, somewhat: Int, disagree: Int, notes: String, verdicts: [ChangeVerdict]? = nil,
-                clusters: [[Int]]? = nil) {
+                clusters: [[Int]]? = nil, visualRequests: [RoundVisualRequest]? = nil,
+                alternates: [RoundAlternateProposal]? = nil) {
         self.agree = agree
         self.somewhat = somewhat
         self.disagree = disagree
         self.notes = notes
         self.verdicts = verdicts
         self.clusters = clusters
+        self.visualRequests = visualRequests
+        self.alternates = alternates
     }
 
     /// The verdict list cleaned against a round of `count` changes: indices outside it are
@@ -155,6 +167,56 @@ public enum RoundSchemas {
                    "verdicts":{"type":"array","items":\(changeVerdict)},
                    "clusters":{"type":"array","items":{"type":"array","items":{"type":"integer"}}}}}
     """
+
+    // MARK: Visual rounds (spec §11, wave 2)
+    //
+    // Separate schemas, used only when a round is offered visuals, so a round on a plan with
+    // none sends exactly the schema it always did.
+
+    private static let visualTarget = """
+    {"type":["object","null"],"additionalProperties":false,"required":["visualID","target"],
+     "properties":{"visualID":{"type":"string"},"target":{"type":["string","null"]}}}
+    """
+
+    private static let proposedChangeOnVisual = """
+    {"type":"object","additionalProperties":false,"required":["section","rationale","edit","visual"],
+     "properties":{"section":{"type":"string"},"rationale":{"type":"string"},"edit":{"type":"string"},
+                   "visual":\(visualTarget)}}
+    """
+
+    /// `review` with each change's optional `visual`: an issue aimed at a visual and a pin target.
+    public static let reviewVisual = """
+    {"type":"object","additionalProperties":false,"required":["changes","summary"],
+     "properties":{"changes":{"type":"array","items":\(proposedChangeOnVisual)},"summary":{"type":"string"}}}
+    """
+
+    private static let visualRequest = """
+    {"type":"object","additionalProperties":false,"required":["id","kind","brief","reason"],
+     "properties":{"id":{"type":"string"},"kind":{"type":"string"},"brief":{"type":"string"},"reason":{"type":"string"}}}
+    """
+
+    private static let alternateProposal = """
+    {"type":"object","additionalProperties":false,"required":["visualID","kind","brief","reason"],
+     "properties":{"visualID":{"type":"string"},"kind":{"type":"string"},"brief":{"type":"string"},"reason":{"type":"string"}}}
+    """
+
+    /// The integrate schema, plain or clustered, with `visualRequests` and `alternates` when the
+    /// round is offered visuals.
+    public static func integrateSchema(clustered: Bool, visuals: Bool) -> String {
+        let base = clustered ? integrateClustered : integrate
+        guard visuals else { return base }
+        // The top-level object's `required` and `properties` come first in the text; the nested
+        // verdict object's must not gain the two fields.
+        let marker = #""properties":{"#
+        let required = #""required":["#
+        var out = base
+        guard let r = out.range(of: required) else { return base }
+        out.replaceSubrange(r, with: required + #""visualRequests","alternates","#)
+        guard let range = out.range(of: marker) else { return base }
+        out.replaceSubrange(range, with: marker + #""visualRequests":{"type":"array","items":"# + visualRequest + "},"
+                            + #""alternates":{"type":"array","items":"# + alternateProposal + "},")
+        return out
+    }
 
     /// Embeds `Triage.changeSetSchemaFragment` exactly, rather than a hand-copied twin that
     /// could drift from it — encode hands back the same `{graphObservedAt, ops}` shape triage
@@ -524,7 +586,7 @@ public enum RoundPrompts {
     /// `clustered` existed, since a normal round's integrator sees no sign a cross-check is
     /// even possible.
     public static func integrate(planFile: String, changesFile: String, humanEdits: String? = nil,
-                                  clustered: Bool = false) -> String {
+                                  clustered: Bool = false, visuals: String = "") -> String {
         let clusterBlock = clustered ? """
 
 
@@ -546,10 +608,57 @@ public enum RoundPrompts {
         disagreed-with change is NOT applied). Report your verdict on every change in \
         `verdicts`, one entry per change, where `index` is the change's 0-based position in \
         \(changesFile). Also report the counts, which must match those verdicts, and a \
-        one-line `notes` on what you did and why anything was left out.\(clusterBlock)
+        one-line `notes` on what you did and why anything was left out.\(clusterBlock)\(visuals)
 
         Return only JSON matching the provided schema: \(example).
         """)
+    }
+
+    /// What a reviewer or synthesizer reads about the plan's visuals (spec §11): each block's id,
+    /// kind, section, the primary's source and, for an agent that can open images headless, its
+    /// default snapshot; and how to aim an issue at one. Empty with no visuals.
+    public static func visualsForReview(_ visuals: [VisualCatalogueEntry], readsImages: Bool) -> String {
+        guard !visuals.isEmpty else { return "" }
+        let list = visuals.map { v in
+            var line = "- `\(v.id)` (\(v.kind)) \(v.title)"
+            if let section = v.section { line += " under “\(section)”" }
+            line += "\n  Source: \(v.sourcePath)"
+            if readsImages, let snap = v.snapshotPath { line += "\n  Snapshot (open it to see the picture): \(snap)" }
+            return line
+        }.joined(separator: "\n")
+        return """
+
+
+        The plan's visuals (diagrams inline as ```fd-visual id=…``` blocks):
+        \(list)
+
+        To raise an issue with a visual, give the change a `visual`: {"visualID": "<id>", "target": "<node or \
+        element id, or null>"}, and say in `rationale` and `edit` what should change in it. A round never edits a \
+        visual itself; leave `visual` null for every other change.\(readsImages ? "" : " You are given each visual's source, not its picture.")
+        """
+    }
+
+    /// What the integrator may do with visuals (spec §11, D16): ask for one with a placeholder,
+    /// propose an alternate, and never replace a primary, delete a block or edit a revision.
+    public static func integrateVisuals(kinds: String, visuals: [VisualCatalogueEntry], requested: [String] = []) -> String {
+        var existing = visuals.isEmpty ? "The plan has no visuals yet." :
+            "Visuals the plan has: " + visuals.map { "`\($0.id)` (\($0.kind))" }.joined(separator: ", ") + "."
+        if !requested.isEmpty {
+            existing += " Already asked for: " + requested.map { "`\($0)`" }.joined(separator: ", ")
+                + " (leave their placeholders as they are, and don't ask again)."
+        }
+        return """
+
+
+        Visuals. \(existing)
+        \(kinds)
+        Where a diagram would make the plan clearer, you may ask for one: write a placeholder block \
+        ```fd-visual id=<new-id> pending``` with a one-line caption where it belongs, and add \
+        {"id": "<new-id>", "kind": "<a kind above>", "brief": "<what it shows>", "reason": "<why>"} to `visualRequests`. \
+        Ids are lowercase letters, digits, `-`, `.` and `_`. You may propose another way to show an existing visual in \
+        `alternates` ({"visualID", "kind", "brief", "reason"}). Never remove or rename an existing ```fd-visual``` block: \
+        a round can't delete a visual, replace one, or change which is primary. Send empty lists when you ask for nothing.
+        """
     }
 
     public static func encode(_ c: RoundContext, planFile: String) -> String {

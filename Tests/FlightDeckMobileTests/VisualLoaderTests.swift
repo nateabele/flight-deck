@@ -56,22 +56,6 @@ final class VisualLoaderTests: XCTestCase {
         XCTAssertNil(short)
     }
 
-    func testASnapshotAsksForItsStateAndSize() async {
-        let png = Data([1, 2, 3])
-        let fetcher = FakeFetcher(files: ["snapshot@checkout-narrow.png": png], chunk: 100)
-        let loader = VisualLoader(fetcher: fetcher, cache: VisualCache(directory: dir, budget: 1_000), chunkSize: 100)
-        let ref = WireVisualRef(id: "flow", revision: 3, states: ["default", "checkout"], sizes: ["wide", "narrow"],
-                                files: [wire("snapshot@checkout-narrow.png", png)])
-        let got = await loader.snapshot(intake: intake, ref: ref, state: "checkout", size: "narrow")
-        XCTAssertEqual(got, png)
-        XCTAssertEqual(fetcher.requests.first?.part, "snapshot@checkout-narrow")
-        XCTAssertEqual(fetcher.requests.first?.revision, 3)
-        // A snapshot the ref's file list does not carry cannot be checked, so it is not fetched.
-        let none = await loader.snapshot(intake: intake, ref: ref, state: "ghost", size: "narrow")
-        XCTAssertNil(none)
-        XCTAssertEqual(fetcher.requests.count, 1)
-    }
-
     // MARK: - Review 1
 
     private func loader(_ fetcher: FakeFetcher, budget: Int64 = 1_000_000, chunk: Int = 100,
@@ -93,22 +77,20 @@ final class VisualLoaderTests: XCTestCase {
         ]
         for (name, files) in cases {
             let ref = WireVisualRef(id: "flow", revision: 1, states: ["s"], sizes: ["narrow"], files: files)
-            let all = await l.ensureAll(intake: intake, ref: ref)
+            let all = await l.ensureLive(intake: intake, ref: ref)
             XCTAssertFalse(all, name)
-            let snap = await l.snapshot(intake: intake, ref: ref, state: nil, size: nil)
-            XCTAssertNil(snap, name)
         }
         XCTAssertTrue(fetcher.requests.isEmpty)
     }
 
     /// The cache evicts its own revision's earlier file to fit the later one; success is not
     /// claimed for a file that is gone.
-    func testEnsureAllFailsWhenTheCacheHasEvictedAFileOfTheRevision() async {
+    func testEnsureLiveFailsWhenTheCacheHasEvictedAFileOfTheRevision() async {
         let a = Data("aa".utf8), b = Data("bb".utf8)
         let fetcher = FakeFetcher(files: ["export/a.html": a, "export/b.css": b], chunk: 100)
         let l = loader(fetcher, budget: 3)
         let ref = WireVisualRef(id: "flow", revision: 1, files: [wire("export/a.html", a), wire("export/b.css", b)])
-        let ok = await l.ensureAll(intake: intake, ref: ref)
+        let ok = await l.ensureLive(intake: intake, ref: ref)
         XCTAssertFalse(ok)
     }
 
@@ -163,35 +145,81 @@ final class VisualLoaderTests: XCTestCase {
         XCTAssertEqual(fetcher.cancelled, 1)
     }
 
-    /// The Mac draws every state at the first size, and the first state at the others
-    /// (`VisualSnapshotPlan`), so a phone-sized picture of a later state does not exist.
-    func testASnapshotOfALaterStateFallsBackToTheSizeTheMacDrewIt() async {
-        let idlePhone = Data([1]), failedWide = Data([2]), idleWide = Data([3])
-        let fetcher = FakeFetcher(files: ["snapshot@idle-phone.png": idlePhone, "snapshot@failed-wide.png": failedWide,
-                                          "snapshot@idle-wide.png": idleWide], chunk: 100)
-        let l = loader(fetcher)
-        let ref = WireVisualRef(id: "flow", revision: 1, states: ["idle", "failed"], sizes: ["wide", "phone"],
-                                files: [wire("snapshot@idle-wide.png", idleWide), wire("snapshot@failed-wide.png", failedWide),
-                                        wire("snapshot@idle-phone.png", idlePhone)])
-        let exact = await l.snapshot(intake: intake, ref: ref, state: "idle", size: "phone")
-        XCTAssertEqual(exact, idlePhone)
-        let fallback = await l.snapshot(intake: intake, ref: ref, state: "failed", size: "phone")
-        XCTAssertEqual(fallback, failedWide, "failed was only drawn at the first size")
-        XCTAssertEqual(fetcher.requests.last?.part, "snapshot@failed-wide")
-        let none = await l.snapshot(intake: intake, ref: ref, state: "ghost", size: "phone")
-        XCTAssertNil(none, "a state with no picture at any size")
-    }
-
-    func testEnsureAllFetchesEveryListedFileOnce() async {
-        let a = Data("a".utf8), b = Data("bb".utf8)
-        let fetcher = FakeFetcher(files: ["export/a.html": a, "export/b.css": b], chunk: 100)
+    /// Every file the page runs from, once each, and never a snapshot: nothing on the phone shows
+    /// one, so nothing fetches one.
+    func testEnsureLiveFetchesEveryFileThePageRunsFromOnceAndNoSnapshot() async {
+        let a = Data("a".utf8), b = Data("bb".utf8), png = Data([1, 2, 3])
+        let fetcher = FakeFetcher(files: ["export/a.html": a, "export/b.css": b, "snapshot@default-phone.png": png], chunk: 100)
         let loader = VisualLoader(fetcher: fetcher, cache: VisualCache(directory: dir, budget: 1_000), chunkSize: 100)
-        let ref = WireVisualRef(id: "flow", revision: 1, files: [wire("export/a.html", a), wire("export/b.css", b)])
-        let ok = await loader.ensureAll(intake: intake, ref: ref)
+        let ref = WireVisualRef(id: "flow", revision: 1, states: ["default"], sizes: ["phone"],
+                                files: [wire("export/a.html", a), wire("export/b.css", b), wire("snapshot@default-phone.png", png)])
+        let ok = await loader.ensureLive(intake: intake, ref: ref)
         XCTAssertTrue(ok)
         XCTAssertEqual(Set(fetcher.requests.map(\.part)), ["file:export/a.html", "file:export/b.css"])
-        let fail = await loader.ensureAll(intake: intake, ref: WireVisualRef(id: "flow", revision: 1, files: nil))
+        let again = await loader.ensureLive(intake: intake, ref: ref)
+        XCTAssertTrue(again)
+        XCTAssertEqual(fetcher.requests.count, 2, "a revision never changes: the second time is the cache")
+        let fail = await loader.ensureLive(intake: intake, ref: WireVisualRef(id: "flow", revision: 1, files: nil))
         XCTAssertFalse(fail, "no file list, nothing to check against")
+    }
+
+    /// A diagram's page is built on the phone from its source; the library is the app's own.
+    func testADiagramFetchesOnlyItsSource() async {
+        let mmd = Data("graph TD; A-->B".utf8), png = Data([9])
+        let fetcher = FakeFetcher(files: ["diagram.mmd": mmd, "snapshot@default-wide.png": png], chunk: 100)
+        let loader = VisualLoader(fetcher: fetcher, cache: VisualCache(directory: dir, budget: 1_000), chunkSize: 100)
+        let ref = WireVisualRef(id: "flow", revision: 4, files: [wire("diagram.mmd", mmd), wire("snapshot@default-wide.png", png)])
+        let ok = await loader.ensureLive(intake: intake, ref: ref)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(fetcher.requests.map(\.part), ["file:diagram.mmd"])
+    }
+
+    /// Wave 2 stream E: the canvas player export as the app fetches it, with the app's chunk size and cache budget. Its
+    /// `player.js` (about 500 KB) arrives in two chunks, is hash-checked whole and is served from the cache after.
+    func testThePlayerExportArrivesInChunksAtTheAppsSizesAndStaysCached() async throws {
+        let sample = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("CanvasWebKit/player-export-sample", isDirectory: true)
+        let paths = try String(contentsOf: sample.appendingPathComponent("FILES"), encoding: .utf8).split(separator: "\n").map(String.init)
+        var bytes: [String: Data] = [:]
+        for path in paths { bytes[path] = try Data(contentsOf: sample.appendingPathComponent(path)) }
+        let script = try XCTUnwrap(bytes["export/player.js"])
+        XCTAssertGreaterThan(script.count, FileLimits.textChunk, "more than one chunk")
+        let fetcher = FakeFetcher(files: bytes, chunk: FileLimits.textChunk)
+        let cache = VisualCache(directory: dir)
+        let loader = VisualLoader(fetcher: fetcher, cache: cache)
+        let ref = WireVisualRef(id: "comp", revision: 1, files: bytes.sorted { $0.key < $1.key }.map { wire($0.key, $0.value) })
+        XCTAssertNotNil(VisualLoader.validFiles(ref), "within the file count and byte caps")
+        let ok = await loader.ensureLive(intake: intake, ref: ref)
+        XCTAssertTrue(ok)
+        let scriptOffsets = fetcher.requests.filter { $0.part == "file:export/player.js" }.map(\.offset)
+        XCTAssertEqual(scriptOffsets, [0, Int64(FileLimits.textChunk)])
+        XCTAssertEqual(cache.data(for: VisualKey(visualID: "comp", revision: 1, path: "export/player.js"), sha256: VisualCache.sha256Hex(script)), script)
+        let count = fetcher.requests.count
+        let again = await loader.ensureLive(intake: intake, ref: ref)
+        XCTAssertTrue(again)
+        XCTAssertEqual(fetcher.requests.count, count, "the second open is the cache")
+    }
+
+    /// Review E-5: the player page is chosen once per revision, from `checkpoint.json` read off the main thread, and kept;
+    /// a card's body or the viewer's URL never reads the cache again.
+    func testThePlayerPageIsResolvedOncePerRevisionAndKept() async throws {
+        let player = Data("<html>player</html>".utf8), script = Data("js".utf8)
+        let checkpoint = Data(#"{"player":{"entry":"index.html","script":"player.js","document":"document.json","format":"fd-canvas-player-1"}}"#.utf8)
+        let bytes = ["export/player.html": player, "export/index.html": player, "export/player.js": script,
+                     "export/checkpoint.json": checkpoint, "canvas.ref.json": Data("{}".utf8)]
+        let fetcher = FakeFetcher(files: bytes, chunk: 1_000)
+        let loader = VisualLoader(fetcher: fetcher, cache: VisualCache(directory: dir), chunkSize: 1_000)
+        let ref = WireVisualRef(id: "comp", revision: 1, files: bytes.sorted { $0.key < $1.key }.map { wire($0.key, $0.value) })
+        let live = await loader.ensureLive(intake: intake, ref: ref)
+        XCTAssertTrue(live)
+        let first = await loader.playerPage(for: ref)
+        XCTAssertEqual(first, "export/index.html", "the entry checkpoint.json records")
+        try FileManager.default.removeItem(at: dir)
+        let again = await loader.playerPage(for: ref)
+        XCTAssertEqual(again, "export/index.html", "kept: the cache is not read a second time")
+        let other = WireVisualRef(id: "comp", revision: 2, files: ref.files)
+        let unread = await loader.playerPage(for: other)
+        XCTAssertEqual(unread, "export/player.html", "another revision is its own; with no checkpoint.json cached, player.html")
     }
 }
 

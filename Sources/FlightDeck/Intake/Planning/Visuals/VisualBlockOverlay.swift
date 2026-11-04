@@ -114,15 +114,26 @@ final class VisualBlockOverlay {
     /// Off, no block goes live and every block shows its picture: a render's, since a web view's
     /// content is not in its layer and would draw blank.
     var allowsLive = true
-    /// Make a block's alternate its primary — see `VisualBlockView.onMakePrimary`. Nil (as in
-    /// P2a, where nothing here may write `block.json`) leaves "Make primary" disabled.
-    var onMakePrimary: ((String, Int) -> Void)? {
-        didSet {
-            for (key, block) in blocks {
-                let id = String(key[..<(key.lastIndex(of: "#") ?? key.endIndex)])
-                block.onMakePrimary = onMakePrimary.map { action in { r in action(id, r) } }
-            }
-        }
+    /// The block's actions, each by visual id (wave 2), bound by the notes bridge to the
+    /// intake's thread commands. Nil leaves the control disabled or hidden.
+    /// - `onMakePrimary`: Compare's "Make primary" — a command; ThreadRunner writes `block.json`.
+    /// - `onMakeIt`: "Make it" on a round's suggested visual, by job id.
+    /// - `onAnotherView`: "＋ Another view…", the block's thread with a `makeVisual` request filled in.
+    /// - `onAsk`: ✦ Ask, the block's thread.
+    var onMakePrimary: ((String, Int) -> Void)? { didSet { rewire() } }
+    var onMakeIt: ((String, String) -> Void)? { didSet { rewire() } }
+    var onAnotherView: ((String) -> Void)? { didSet { rewire() } }
+    var onAsk: ((String) -> Void)? { didSet { rewire() } }
+
+    private func rewire() {
+        for (key, block) in blocks { wire(block, id: String(key[..<(key.lastIndex(of: "#") ?? key.endIndex)])) }
+    }
+
+    private func wire(_ block: VisualBlockView, id: String) {
+        block.onMakePrimary = onMakePrimary.map { action in { r in action(id, r) } }
+        block.onMakeIt = onMakeIt.map { action in { job in action(id, job) } }
+        block.onAnotherView = onAnotherView.map { action in { action(id) } }
+        block.onAsk = onAsk.map { action in { action(id) } }
     }
 
     private var models: [String: VisualBlockModel] = [:]
@@ -132,7 +143,26 @@ final class VisualBlockOverlay {
     private var onScreen: Set<ObjectIdentifier> = []
     private var refreshQueued = false
 
-    init(view: PlanNSTextView) { self.view = view }
+    init(view: PlanNSTextView) {
+        self.view = view
+        // A job ended, a revision was made, a Make primary landed (A2-3): nothing in the plan's
+        // text changes, so the store says so, and the blocks read again.
+        changeObserver = NotificationCenter.default.addObserver(forName: .flightDeckVisualsChanged, object: nil, queue: nil) {
+            [weak self] note in
+            let path = note.object as? String
+            MainActor.assumeIsolated { self?.visualsChanged(path) }
+        }
+    }
+
+    private var changeObserver: NSObjectProtocol?
+    deinit { if let changeObserver { NotificationCenter.default.removeObserver(changeObserver) } }
+
+    private func visualsChanged(_ path: String?) {
+        guard let store, let path, VisualStoreIdentity.of(store) == path else { return }
+        reload()
+        onHeightsChanged?()
+        refresh()
+    }
 
     // MARK: - Models
 
@@ -254,11 +284,15 @@ final class VisualBlockOverlay {
                 block.update(model: model, caption: ref.caption)
             } else {
                 block = VisualBlockView(model: model, caption: ref.caption, store: store)
+                block.onModelStale = { [weak self] in
+                    self?.reload()
+                    self?.refresh()
+                }
                 block.onNeedsLive = { [weak self] block in
                     self?.onScreen.remove(ObjectIdentifier(block))
                     self?.updateLiveness()
                 }
-                block.onMakePrimary = onMakePrimary.map { action in { r in action(ref.id, r) } }
+                wire(block, id: ref.id)
                 block.onDrawnAspect = { [weak self] id, r, aspect in self?.drawn(id, r: r, aspect: aspect) }
                 view.addSubview(block)
                 blocks[key] = block

@@ -198,6 +198,8 @@ struct ReleaseReview {
     var exportRefusal: String?
     /// What validation dropped from the change set (a citation of a removed visual or state).
     var visualWarnings: [String] = []
+    /// Placeholder visuals with nothing made, which release must drop or keep as notes (A2-4).
+    var unmadePlaceholders: [String] = []
 
     /// What release will treat as op `i`'s precondition: the live state for a drifted op,
     /// the triage-time `pre` otherwise.
@@ -463,8 +465,21 @@ final class IntakeService: ObservableObject {
     /// `IntakeService+Threads`' state: one `ThreadStore` per intake (its read cache must outlive
     /// a poll), the thread-work memo, and the intakes whose thread daemon may need collecting.
     var threadStores: [UUID: ThreadStore] = [:]
-    var threadWorkMemo: [UUID: (stamp: ThreadWorkStamp, pending: Bool)] = [:]
+    var threadWorkMemo: [UUID: (stamp: ThreadWorkStamp, pending: Bool, turns: Bool)] = [:]
     var threadSockets: Set<UUID> = []
+    /// `IntakeService+Visuals`' snapshot state (wave 2): the visuals' stamp at the last look, per
+    /// intake, and the revisions drawn (or being drawn) this session, `<intake>/<visual>/<r>`.
+    var snapshotStamps: [UUID: Int] = [:]
+    /// What release does with placeholders that were never made, as the human chose (A2-4).
+    var unmadeChoices: [UUID: UnmadePlaceholders] = [:]
+    var snapshotsDrawn: Set<String> = []
+    /// Draws a revision's snapshots into a folder; replaceable so a test needs no WebKit.
+    var snapshotDrawer: @MainActor (any VisualStoreReading, VisualID, Int, URL) async -> Bool = { store, id, r, folder in
+        (try? await VisualRenderHost(store: store).writeSnapshots(id, r: r, to: folder)) != nil
+    }
+    /// The visual kinds the providers offer a project (triage's visual offer). None until the app
+    /// binds `ProviderHost` (`SessionStore`), so a service a test builds offers none.
+    var visualKinds: (URL) -> [VisualKindOffer] = { _ in [] }
     /// `tape.json`'s modification date at the last read, per intake, so an idle tick costs one
     /// stat per shaping intake rather than a decode.
     private var tapeDates: [UUID: Date] = [:]
@@ -1928,7 +1943,11 @@ final class IntakeService: ObservableObject {
             if folded?.status == .reachedReview { finishShaping(id) }
             else if !(folded.map { sendBackFailed(id, tape: $0) } ?? false) { resumeIfStalled(id) }
         }
-        pollThreads(shaping)
+        // In review too (A2-4, A2-12): a Make it there needs a runner, and a revision made as the
+        // last round landed needs its snapshots before release.
+        let inReview = Set(intakes.lazy.filter { $0.state == .review }.map(\.id))
+        pollThreads(shaping.union(inReview))
+        pollVisualSnapshots(shaping.union(inReview))
         pollTriageActivity()
         settlePending()
         collectThreadStops()
@@ -2499,7 +2518,9 @@ final class IntakeService: ObservableObject {
         review.visualWarnings = v.warnings
         switch await releasePreview(latest) {
         case .success(let preview)?: review.export = preview
-        case .failure(let refusal)?: review.exportRefusal = refusal.message
+        case .failure(let refusal)?:
+            review.exportRefusal = refusal.message
+            review.unmadePlaceholders = refusal.unmade
         case nil: break
         }
         return review
@@ -2873,7 +2894,13 @@ final class IntakeService: ObservableObject {
         }
 
         switch result.triage {
-        case .questions(let q):
+        case .questions(let asked):
+            // Triage's visual offer (spec §11, D11): each candidate carries its cost, and a kind
+            // that can't be made here is not offered.
+            // Scaled for the agent that will make the visuals, the integrator, once there is one
+            // (A2-10); triage's own model before, and the option says which.
+            let q = VisualOffer.decorate(asked, kinds: visualKinds(URL(fileURLWithPath: i.projectPath, isDirectory: true)),
+                                         model: i.roundConfig?.integrator.model ?? session.model)
             i.exchanges.append(TriageExchange(questions: q.map(\.text), answers: nil, structured: q))
             i.state = .needsAnswers
         case .recommendation(let preset, let reason, let cs):
@@ -2994,7 +3021,8 @@ final class IntakeService: ObservableObject {
         return Triage.initialPrompt(
             intent: i.intent, graphFile: files.graph.path, triageFile: files.bv.path,
             agentsFile: existing("AGENTS.md"), readmeFile: existing("README.md"), observedAt: observedAt,
-            kinds: KindRegistryStore.promptKinds(project: URL(fileURLWithPath: i.projectPath, isDirectory: true)))
+            kinds: KindRegistryStore.promptKinds(project: URL(fileURLWithPath: i.projectPath, isDirectory: true)),
+            visualKinds: visualKinds(URL(fileURLWithPath: i.projectPath, isDirectory: true)))
     }
 
     // MARK: - Plumbing

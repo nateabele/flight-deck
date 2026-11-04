@@ -19,11 +19,20 @@ final class GrokRuntime: AgentRuntime {
     private let searchIndex: () -> SearchIndex?
     private let projectPath: (UUID) -> String?
     private let workingDirectory: (UUID) -> String?
+    /// The processes a conversation's tab owns (its daemon and its shell), whose descendants are
+    /// the tab's grok. Keyed by conversation, like the closures above, and re-read on every pass:
+    /// `GeminiRuntime`'s `roots`.
+    private let roots: (UUID) -> [pid_t]
+    private let inspector: ProcessInspecting
 
     init(clock: WatchClock? = nil,
          searchIndex: @escaping () -> SearchIndex? = { nil },
          projectPath: @escaping (UUID) -> String? = { _ in nil },
-         workingDirectory: @escaping (UUID) -> String? = { _ in nil }) {
+         workingDirectory: @escaping (UUID) -> String? = { _ in nil },
+         roots: @escaping (UUID) -> [pid_t] = { _ in [] },
+         inspector: ProcessInspecting = ProcessTree()) {
+        self.roots = roots
+        self.inspector = inspector
         self.clock = clock
         self.searchIndex = searchIndex
         self.projectPath = projectPath
@@ -43,6 +52,7 @@ final class GrokRuntime: AgentRuntime {
         subscribers.add(token, onEvent)
         let watcher = binding.transcriptURL.map {
             GrokSessionWatcher(transcript: $0, conversationID: id, clock: clock,
+                               roots: { [weak self] in self?.roots(id) ?? [] }, inspector: inspector,
                                onEvent: { subscribers.emit($0) },
                                // Passed unconditionally, for `ClaudeRuntime.attach`'s reason: a
                                // session attached before search is wired would otherwise never
@@ -114,14 +124,24 @@ final class GrokSessionWatcher {
     private var registered: Bool?
     private var fold = GrokStatusFold()
     private var reported: SessionActivity?
+    private var reportedSubagents: Int?
     private var announcedLive = false
     private var lastManualTitle: String?
     private var isPolling = false
+    /// The pid grok's registry last listed this session under: the tab's process when no tree
+    /// walk can name it (a tab restored with no live surface, a test).
+    private var pid: pid_t?
+    private var successor: UUID?
+    private let roots: () -> [pid_t]
+    private let inspector: ProcessInspecting
 
     init(transcript: URL, conversationID: UUID, clock: WatchClock? = nil,
+         roots: @escaping () -> [pid_t] = { [] }, inspector: ProcessInspecting = ProcessTree(),
          onEvent: @escaping (AgentEvent) -> Void,
          onMessages: @escaping (URL, [IndexedMessage]) -> Void = { _, _ in }) {
         self.onMessages = onMessages
+        self.roots = roots
+        self.inspector = inspector
         directory = transcript.deletingLastPathComponent()
         sessionsRoot = GrokSessionFiles.sessionsRoot(ofTranscript: transcript)
         self.conversationID = conversationID
@@ -151,7 +171,7 @@ final class GrokSessionWatcher {
         GrokScan.Input(directory: directory, sessionsRoot: sessionsRoot, conversationID: conversationID,
                        events: events, updates: updates, summaryStamp: summaryStamp,
                        registryStamp: registryStamp, children: children,
-                       finishedChildren: finishedChildren)
+                       finishedChildren: finishedChildren, roots: roots(), inspector: inspector, pid: pid)
     }
 
     private func apply(_ scan: GrokScan) {
@@ -162,6 +182,7 @@ final class GrokSessionWatcher {
         registryStamp = scan.registryStamp
         children = scan.children
         finishedChildren = scan.finishedChildren
+        pid = scan.pid
 
         // grok's process registry (`active_sessions.json`) lists a session from launch to exit
         // (probed, SIGHUP included), so it is the liveness signal for a session that has not
@@ -176,13 +197,21 @@ final class GrokSessionWatcher {
             } else if !listed, wasListed {
                 // The TUI exited and the tab is back at its shell: nothing to type into.
                 announcedLive = false
+                // The store drops the status of a tab whose grok is gone; forgetting what was
+                // reported is what lets a relaunch in the same tab report idle again.
+                reported = nil
                 onEvent(.lifecycle(.absent))
             }
         }
         // Any line at all is grok up and writing: the analogue of codex's first rollout line
         // (`CodexRolloutWatcher.apply`), and the same gate — a file that predates the watcher
         // is read from its end, so a restored session stays `.unknown` until grok writes.
-        if scan.sawLines && !announcedLive {
+        //
+        // **Not after the registry has dropped it.** grok writes its last lines as it quits, in the
+        // same poll that sees it leave the registry; reading those as "up and writing" brought a
+        // quit tab straight back to idle (measured live, 2026-11-04). A relaunch re-registers.
+        let exited = registered == false
+        if scan.sawLines && !announcedLive && !exited {
             announcedLive = true
             onEvent(.lifecycle(.live))
         }
@@ -194,10 +223,16 @@ final class GrokSessionWatcher {
             case .signals(let signals): discrete = [.outputSignals(signals)]
             case .childPermissions(let count): fold.apply(childPermissions: count)
             }
-            report()
+            // `waiting` is held back until the whole pass is folded. An auto-allowed tool writes
+            // its `permission_requested` / `permission_resolved` pair in the same millisecond, so
+            // a pass reads both and a per-line report would announce a card that was never up:
+            // the phone would notify, and `send --wait` (which ends on `waiting`) would return
+            // mid-turn. A real card is still unresolved when the pass ends, and is reported then.
+            if fold.activity != .waiting, !exited { report() }
             discrete.forEach(onEvent)
         }
-        if announcedLive { report() }
+        if (announcedLive || !scan.steps.isEmpty) && !exited { report() }
+        reportSubagentCount(scan.children.count)
         if !scan.messages.isEmpty {
             onMessages(scan.directory.appendingPathComponent(GrokSessionFiles.transcriptName), scan.messages)
         }
@@ -205,6 +240,28 @@ final class GrokSessionWatcher {
             lastManualTitle = summary.title
             onEvent(.title(summary.title))
         }
+        // Last: the store answers by detaching this watcher. See `GrokSessionFiles.successor`.
+        if let moved = scan.successor, moved != successor {
+            successor = moved
+            onEvent(.rebound(AgentBinding(conversationID: moved, transcriptURL: transcript(of: moved))))
+        }
+    }
+
+    /// Where the session grok moved to keeps its files: beside this one's, unless it is already
+    /// on disk elsewhere.
+    private func transcript(of id: UUID) -> URL {
+        let directory = GrokSessionFiles.existingSessionDirectory(root: sessionsRoot, conversationID: id)
+            ?? self.directory.deletingLastPathComponent()
+                .appendingPathComponent(id.uuidString.lowercased(), isDirectory: true)
+        return directory.appendingPathComponent(GrokSessionFiles.transcriptName)
+    }
+
+    /// The running subagents (`scan.children` holds only those), on change only. Their permission
+    /// cards are `GrokSubagents`' business; this is the count the sidebar and the phone show.
+    private func reportSubagentCount(_ count: Int) {
+        guard count != (reportedSubagents ?? 0) else { return }
+        reportedSubagents = count
+        onEvent(.subagentCount(count))
     }
 
     /// Activity is reported on change only, idle included: the first line after attach
@@ -235,6 +292,11 @@ struct GrokScan: Sendable {
         var registryStamp: Date? = nil
         var children: [String: Child] = [:]
         var finishedChildren: Set<String> = []
+        /// The tab's process roots and the pid the registry last listed this session under: the
+        /// processes whose registry rows are this tab's own.
+        var roots: [pid_t] = []
+        var inspector: ProcessInspecting = ProcessTree()
+        var pid: pid_t? = nil
     }
 
     /// One running subagent, as the last poll left it. Its `events.jsonl` is re-read only when
@@ -265,6 +327,9 @@ struct GrokScan: Sendable {
     var registryStamp: Date?
     /// Whether `active_sessions.json` lists this session; nil when the file did not change.
     var registered: Bool?
+    var pid: pid_t?
+    /// The session this tab's grok moved to, when the registry says it has.
+    var successor: UUID?
     var children: [String: Child] = [:]
     var finishedChildren: Set<String> = []
     var steps: [Step] = []
@@ -287,6 +352,7 @@ struct GrokScan: Sendable {
 
         var scan = GrokScan(directory: directory, events: input.events, updates: input.updates,
                             summaryStamp: input.summaryStamp, registryStamp: input.registryStamp)
+        scan.pid = input.pid
         scan.finishedChildren = input.finishedChildren
 
         let registry = GrokSessionFiles.registryURL(sessionsRoot: input.sessionsRoot)
@@ -294,8 +360,14 @@ struct GrokScan: Sendable {
             .contentModificationDate
         if registryStamp != input.registryStamp {
             scan.registryStamp = registryStamp
-            scan.registered = GrokSessionFiles.isRegistered(
-                input.conversationID, registryData: (try? Data(contentsOf: registry)) ?? Data("[]".utf8))
+            let data = (try? Data(contentsOf: registry)) ?? Data("[]".utf8)
+            scan.registered = GrokSessionFiles.isRegistered(input.conversationID, registryData: data)
+            let entries = GrokSessionFiles.registryEntries(fromData: data)
+            let id = input.conversationID.uuidString.lowercased()
+            scan.pid = entries.first { $0.sessionID == id }?.pid ?? input.pid
+            var owned = Set(input.roots.filter { $0 > 0 }.flatMap { [$0] + input.inspector.descendants(of: $0).map(\.pid) })
+            if let pid = scan.pid { owned.insert(pid) }
+            scan.successor = GrokSessionFiles.successor(of: input.conversationID, among: entries, ownedPIDs: owned)
         }
 
         let eventTail = TailReader.read(url: eventsURL(), offset: input.events.offset,

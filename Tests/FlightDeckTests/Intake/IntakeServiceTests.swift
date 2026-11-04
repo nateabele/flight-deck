@@ -836,6 +836,86 @@ final class IntakeServiceTests: XCTestCase {
         XCTAssertEqual(try git(repo, "log", "--format=%s"), "init\n")
     }
 
+    /// A2-4: an unmade placeholder doesn't block release for good. The refusal names it and the
+    /// way on; "Release without them" drops it from the exported plan, "Keep them as notes"
+    /// releases with a note in its place.
+    func testUnmadePlaceholdersCanBeDroppedOrKeptAtRelease() async throws {
+        let repo = try repo()
+        let plan = "# Pair the phone\n\n```fd-visual id=gone pending\nGone\n```\n\nAfter.\n"
+        let id = try reviewIntake(project: repo, cites: nil, plan: plan, installVisual: false)
+        let svc = makeService(headless: FakeHeadlessRunner([]), br: releaseBr)
+        let firstRead = await svc.reviewModel(id)
+        let refused = try XCTUnwrap(firstRead)
+        XCTAssertEqual(refused.unmadePlaceholders, ["gone"])
+        XCTAssertTrue(refused.exportRefusal?.contains("Release without them") == true, refused.exportRefusal ?? "nil")
+        svc.chooseUnmadePlaceholders(id, .drop)
+        let secondRead = await svc.reviewModel(id)
+        let dropped = try XCTUnwrap(secondRead)
+        XCTAssertNil(dropped.exportRefusal)
+        await svc.release(id)
+        XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).failure ?? "")
+        let exported = try String(contentsOf: repo.appendingPathComponent("docs/plans/pair-the-phone/plan.md"), encoding: .utf8)
+        XCTAssertFalse(exported.contains("gone"), exported)
+        XCTAssertTrue(exported.contains("After."))
+    }
+
+    func testUnmadePlaceholdersKeptAsNotes() async throws {
+        let repo = try repo()
+        let id = try reviewIntake(project: repo, cites: nil, plan: "# Pair the phone\n\n```fd-visual id=gone pending\nGone\n```\n",
+                                  installVisual: false)
+        let svc = makeService(headless: FakeHeadlessRunner([]), br: releaseBr)
+        svc.chooseUnmadePlaceholders(id, .keep)
+        await svc.release(id)
+        XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).failure ?? "")
+        let exported = try String(contentsOf: repo.appendingPathComponent("docs/plans/pair-the-phone/plan.md"), encoding: .utf8)
+        XCTAssertTrue(exported.contains("Visual `gone` was not available"), exported)
+    }
+
+    /// A2-2 (remainder): the release review checks a change set's visual citations against the
+    /// visual as `block.json` has it now: a state only the old primary had is dropped with a warning.
+    func testTheReleaseReviewChecksCitationsAgainstTheCurrentPrimary() async throws {
+        let repo = try repo()
+        let id = try reviewIntake(project: repo, cites: nil, installVisual: false)
+        let tapes = TapeStore(intakeDirectory: IntakeStore(root: root).directory(for: id))
+        let vid = try VisualDiskFixture.install(tapes, id: "pairing", r: 1, states: ["default", "loading"], blockState: false)
+        try VisualDiskFixture.install(tapes, id: "pairing", r: 2, kind: "component", states: ["default"], blockState: false)
+        let r1 = BlockState(representations: [RevisionRef(visualID: vid, r: 1)], primary: RevisionRef(visualID: vid, r: 1))
+        try IntakeJSON.encoder.encode(CheckpointBlockStates(states: [vid: r1])).write(to: tapes.checkpointVisualsURL(1))
+        let now = BlockState(representations: [RevisionRef(visualID: vid, r: 1), RevisionRef(visualID: vid, r: 2)],
+                             primary: RevisionRef(visualID: vid, r: 2))
+        try IntakeJSON.encoder.encode(now).write(to: tapes.visualsDirectory(vid).appendingPathComponent("block.json"))
+        var i = try IntakeStore(root: root).load(id: id)
+        i.changeSet = ChangeSet(graphObservedAt: Date(timeIntervalSince1970: 1_800_000_000), ops: [
+            .createBead(NewBead(tempId: "n1", title: "Note", description: "d", visualRefs: [VisualRef(visualID: "pairing", states: ["loading"])])),
+        ])
+        try IntakeStore(root: root).save(i)
+        let svc = makeService(headless: FakeHeadlessRunner([]), br: releaseBr)
+        let loaded = await svc.reviewModel(id)
+        let review = try XCTUnwrap(loaded)
+        XCTAssertTrue(review.visualWarnings.contains { $0.contains("loading") }, "\(review.visualWarnings)")
+    }
+
+    /// A2-2: release exports the visual `block.json` names now, not the one the plan checkpoint
+    /// recorded: a Make primary after the last round ships the human's choice.
+    func testReleaseExportsTheCurrentPrimaryNotTheCheckpointsRecord() async throws {
+        let repo = try repo()
+        let id = try reviewIntake(project: repo, cites: nil)
+        let tapes = TapeStore(intakeDirectory: IntakeStore(root: root).directory(for: id))
+        let vid = VisualID(rawValue: "pairing")!
+        try VisualDiskFixture.install(tapes, id: "pairing", r: 2, kind: "component",
+                                      files: ["diagram.mmd": Data("flowchart LR\n  a --> b\n".utf8)], blockState: false)
+        let r1 = BlockState(representations: [RevisionRef(visualID: vid, r: 1)], primary: RevisionRef(visualID: vid, r: 1))
+        try IntakeJSON.encoder.encode(CheckpointBlockStates(states: [vid: r1])).write(to: tapes.checkpointVisualsURL(1))
+        let now = BlockState(representations: [RevisionRef(visualID: vid, r: 1), RevisionRef(visualID: vid, r: 2)],
+                             primary: RevisionRef(visualID: vid, r: 2))
+        try IntakeJSON.encoder.encode(now).write(to: tapes.visualsDirectory(vid).appendingPathComponent("block.json"))
+        let svc = makeService(headless: FakeHeadlessRunner([]), br: releaseBr)
+        await svc.release(id)
+        XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).failure ?? "")
+        let source = try String(contentsOf: repo.appendingPathComponent("docs/plans/pair-the-phone/visuals/pairing/diagram.mmd"), encoding: .utf8)
+        XCTAssertTrue(source.hasPrefix("flowchart LR"), source)
+    }
+
     func testConfirmedDriftReleasesAgainstTheCurrentHolder() async {
         let br = MutableRunner(Self.brReplies(Self.openGraph))
         let svc = makeService(headless: FakeHeadlessRunner([Self.codex(Self.beadRec(Self.editB1))]), br: br,

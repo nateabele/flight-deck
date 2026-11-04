@@ -17,9 +17,21 @@ import Foundation
 ///   `applyThreadDiff` on the tape; this is how the diff's own state (`threads/`, written only
 ///   by ThreadRunner) learns of either answer.
 /// - `repropose` runs one turn against the newest checkpoint for a stale diff.
+/// - `pins` (P2b) mirrors a comp revision's canvas annotations into `visuals/<id>/r<n>/pins.json`,
+///   so rounds and release read them without the canvas engine. The app reads them from the canvas
+///   (`annotation.list`) and appends this; ThreadRunner, the one writer of `visuals/`, writes the
+///   file. Addressed to the comp's thread (`CanvasCompThread.id`), which need not exist yet.
+/// - `compEdited` (P2b): the human saved a restricted edit of a comp as canvas checkpoint
+///   `<visualID>-r<revision>`; ThreadRunner makes it revision `revision` (export, snapshots,
+///   manifest) and puts it in the block where the revision it was made from was, as a human edit.
 /// - `stop` addresses no thread: the intake is being trashed or discarded, so ThreadRunner
 ///   cancels its running turns, runs no more, and exits (A-I1). The app follows it with SIGTERM
 ///   after a grace period, so an older runner that drops the line still stops.
+/// - The visual commands address a visual, not a thread (wave 2): `makeSuggested` is "Make it" on
+///   a round's suggested visual (it runs the job and approves its kind for the intake);
+///   `makePrimary` is the human's "Make primary" (ThreadRunner writes `block.json`); `snapshots`
+///   says the app has drawn a final revision's snapshots into `visual-snapshots/<id>/r<n>/`, for
+///   ThreadRunner to check and add to the revision.
 public enum ThreadCommand: Codable, Equatable, Sendable {
     case open(ThreadID, ThreadAnchor, title: String, agent: AgentID, model: String, effort: String)
     case message(ThreadID, text: String, messageID: String, source: String?, elementID: String?, subjectRevision: String?)
@@ -34,38 +46,69 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
     /// back to pending with `note` in the thread; an `applyThreadDiff` for it at or before
     /// `afterSeq` (a tape seq) no longer counts as its accept.
     case reopenDiff(ThreadID, diff: UUID, afterSeq: Int, note: String)
+    case pins(ThreadID, visualID: String, revision: Int, pins: [VisualPin])
+    /// `staged` (wave 2 fix, NEW-1): the edit was saved under that staging checkpoint, `revision` is
+    /// the revision it was made from, and ThreadRunner gives it the next free number. nil on a line
+    /// written before it: `revision` is then the number the app chose.
+    case compEdited(ThreadID, visualID: String, revision: Int, staged: String? = nil)
     case stop
+    case makeSuggested(visualID: String, job: String)
+    case makePrimary(visualID: String, revision: Int)
+    case snapshots(visualID: String, revision: Int)
+    /// "Discard edit" on a staged comp edit that failed (round 5): its failure is dropped, so its tile
+    /// goes; the staging checkpoint stays in the canvas.
+    case discardEdit(visualID: String, staged: String)
 
     /// The `messageID` of the first message in a thread the phone opened with `token` (see
     /// `ThreadID.opened(byToken:)`): the token's string, so a retried send runs no second turn.
     public static func firstMessageID(token: UUID) -> String { token.uuidString }
 
-    /// The thread the command addresses; nil for `stop`, which is the whole runner's.
+    /// The thread the command addresses; nil for `stop`, which is the whole runner's, and for the
+    /// visual commands.
     public var thread: ThreadID? {
         switch self {
         case .open(let t, _, _, _, _, _), .message(let t, _, _, _, _, _), .answer(let t, _, _), .setAutoAccept(let t, _),
              .setAgent(let t, _, _, _), .resolve(let t), .reopen(let t), .repropose(let t, _), .decideDiff(let t, _, _),
-             .reopenDiff(let t, _, _, _):
+             .reopenDiff(let t, _, _, _), .pins(let t, _, _, _), .compEdited(let t, _, _, _):
             t
-        case .stop: nil
+        case .stop, .makeSuggested, .makePrimary, .snapshots, .discardEdit: nil
         }
     }
 
     private enum Kind: String, Codable {
         case open, message, answer, setAutoAccept, setAgent, resolve, reopen, repropose, decideDiff, stop, reopenDiff
+        case pins, compEdited
+        case makeSuggested, makePrimary, snapshots, discardEdit
     }
     private enum CodingKeys: String, CodingKey {
         case kind, thread, anchor, title, agent, model, effort, text, messageID, source, elementID, subjectRevision
         case answers, on, diff, accept, afterSeq
+        case visual, revision, pins
+        case visualID, job, staged
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let kind = try c.decode(Kind.self, forKey: .kind)
-        if kind == .stop { self = .stop; return }
+        switch kind {
+        case .stop: self = .stop; return
+        case .makeSuggested:
+            self = .makeSuggested(visualID: try c.decode(String.self, forKey: .visualID), job: try c.decode(String.self, forKey: .job))
+            return
+        case .makePrimary:
+            self = .makePrimary(visualID: try c.decode(String.self, forKey: .visualID), revision: try c.decode(Int.self, forKey: .revision))
+            return
+        case .snapshots:
+            self = .snapshots(visualID: try c.decode(String.self, forKey: .visualID), revision: try c.decode(Int.self, forKey: .revision))
+            return
+        case .discardEdit:
+            self = .discardEdit(visualID: try c.decode(String.self, forKey: .visualID), staged: try c.decode(String.self, forKey: .staged))
+            return
+        default: break
+        }
         let thread = try c.decode(ThreadID.self, forKey: .thread)
         switch kind {
-        case .stop: self = .stop
+        case .stop, .makeSuggested, .makePrimary, .snapshots, .discardEdit: throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "handled above")
         case .open:
             self = .open(thread, try c.decodeIfPresent(ThreadAnchor.self, forKey: .anchor) ?? .wholePlan,
                          title: try c.decode(String.self, forKey: .title), agent: try c.decode(AgentID.self, forKey: .agent),
@@ -92,6 +135,12 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
         case .reopenDiff:
             self = .reopenDiff(thread, diff: try c.decode(UUID.self, forKey: .diff), afterSeq: try c.decode(Int.self, forKey: .afterSeq),
                                note: try c.decode(String.self, forKey: .text))
+        case .pins:
+            self = .pins(thread, visualID: try c.decode(String.self, forKey: .visual), revision: try c.decode(Int.self, forKey: .revision),
+                         pins: try c.decode([VisualPin].self, forKey: .pins))
+        case .compEdited:
+            self = .compEdited(thread, visualID: try c.decode(String.self, forKey: .visual), revision: try c.decode(Int.self, forKey: .revision),
+                               staged: try c.decodeIfPresent(String.self, forKey: .staged))
         }
     }
 
@@ -101,6 +150,22 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
         switch self {
         case .stop:
             try c.encode(Kind.stop, forKey: .kind)
+        case .makeSuggested(let visualID, let job):
+            try c.encode(Kind.makeSuggested, forKey: .kind)
+            try c.encode(visualID, forKey: .visualID)
+            try c.encode(job, forKey: .job)
+        case .makePrimary(let visualID, let revision):
+            try c.encode(Kind.makePrimary, forKey: .kind)
+            try c.encode(visualID, forKey: .visualID)
+            try c.encode(revision, forKey: .revision)
+        case .snapshots(let visualID, let revision):
+            try c.encode(Kind.snapshots, forKey: .kind)
+            try c.encode(visualID, forKey: .visualID)
+            try c.encode(revision, forKey: .revision)
+        case .discardEdit(let visualID, let staged):
+            try c.encode(Kind.discardEdit, forKey: .kind)
+            try c.encode(visualID, forKey: .visualID)
+            try c.encode(staged, forKey: .staged)
         case .open(_, let anchor, let title, let agent, let model, let effort):
             try c.encode(Kind.open, forKey: .kind)
             try c.encode(anchor, forKey: .anchor)
@@ -143,6 +208,16 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
             try c.encode(diff, forKey: .diff)
             try c.encode(afterSeq, forKey: .afterSeq)
             try c.encode(note, forKey: .text)
+        case .pins(_, let visual, let revision, let pins):
+            try c.encode(Kind.pins, forKey: .kind)
+            try c.encode(visual, forKey: .visual)
+            try c.encode(revision, forKey: .revision)
+            try c.encode(pins, forKey: .pins)
+        case .compEdited(_, let visual, let revision, let staged):
+            try c.encode(Kind.compEdited, forKey: .kind)
+            try c.encode(visual, forKey: .visual)
+            try c.encode(revision, forKey: .revision)
+            try c.encodeIfPresent(staged, forKey: .staged)
         }
     }
 }

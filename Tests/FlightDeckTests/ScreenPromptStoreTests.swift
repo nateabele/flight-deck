@@ -562,8 +562,10 @@ final class ScreenPromptStoreTests: XCTestCase {
         XCTAssertEqual(spy.events, [])
     }
 
+    /// gemini: an agent with no screen grammar at all. grok has one now (its folder-trust screen,
+    /// `GrokFolderTrustTests`), so it is refused for a menu by reading the screen, not before.
     func testAnotherAgentsTabIsRefusedBeforeTheScreenIsRead() throws {
-        let (store, spy, id) = makeStore(agent: .grok)
+        let (store, spy, id) = makeStore(agent: .gemini)
         spy.showOptions(["Pro", "Console"], selected: 0)
         store.applyRegistryForTesting([id: SessionStatus(activity: .waiting)])
         let call = ScreenPromptID.menu(prompt: "Do you want to proceed?", labels: ["Pro", "Console"])

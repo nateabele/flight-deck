@@ -70,6 +70,8 @@ public enum PlanExporter {
         case unreadable(visual: String, path: String)
         /// A manifest path that is absolute, has `..`, or would land on a name the export owns.
         case unsafePath(String)
+        /// A canvas comp revision without its stored export entry page or a snapshot (§18).
+        case incompleteComp(visual: String)
     }
 
     // MARK: Slug
@@ -186,11 +188,28 @@ public enum PlanExporter {
                               store: VisualStoreReading) throws -> [ExportedFile] {
         let base = "visuals/\(id.rawValue)"
         var out: [ExportedFile] = []
+        // A comp revision is final only with its stored export and snapshots (§18). One without them is refused here,
+        // and never exported again from the canvas.
+        if CanvasCompFiles.isCanvas(rev.manifest) {
+            let listed = Set(rev.manifest.files.map(\.path))
+            guard rev.manifest.entry.hasPrefix(CanvasCompFiles.export + "/"), listed.contains(rev.manifest.entry),
+                  listed.contains(where: { $0.hasPrefix("snapshot@") && $0.hasSuffix(".png") }) else {
+                throw Failure.incompleteComp(visual: id.rawValue)
+            }
+        }
         var seen = Set<String>()
         for entry in rev.manifest.files {
             guard isSafe(entry.path) else { throw Failure.unsafePath(entry.path) }
             guard seen.insert(entry.path).inserted else { continue }
             out.append(ExportedFile(path: "\(base)/\(entry.path)", data: try readAll(store, id, rev.r, entry.path, sha256: entry.sha256)))
+        }
+        // A comp's pins (P2b): mirrored after the revision was final, so read beside the manifest's files. The
+        // export and its snapshots above are the stored ones; release never asks the canvas to export again (§18).
+        let pinsPath = "\(base)/\(CanvasCompFiles.pins)"
+        if let pins = store.pins(id, r: rev.r), !pins.pins.isEmpty, !out.contains(where: { $0.path == pinsPath }) {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+            out.append(ExportedFile(path: pinsPath, data: try encoder.encode(pins)))
         }
         let readmePath = "\(base)/README.md"
         if out.contains(where: { $0.path == readmePath }) { throw Failure.unsafePath("README.md") }
@@ -257,7 +276,10 @@ public enum PlanExporter {
         s += "Snapshots (`snapshot@<state>-<size>.png`) show each state. "
         s += "Open them in any image viewer. The entry file is `\(m.entry)`"
         s += m.provider == "mermaid" ? "; it is Mermaid source, which any Mermaid renderer opens." : "."
-        if m.files.contains(where: { $0.path.hasPrefix("export/") }) {
+        if CanvasCompFiles.isCanvas(m) {
+            s += " The `export/` folder is the comp's offline bundle, one static page per state and size: open `\(m.entry)` in a browser,"
+            s += " and `export/<state>@<size>.html` for the others. `pins.json` holds the comments pinned to its elements."
+        } else if m.files.contains(where: { $0.path.hasPrefix("export/") }) {
             s += " The `export/` folder is an offline bundle: open `export/index.html` in a browser if it has one."
         }
         s += "\n\n`_unused-alternates/` holds options that were not chosen.\n"
