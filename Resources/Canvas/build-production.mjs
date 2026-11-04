@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { catalogMetadata, KIT_VERSION, RENDERER_VERSION, PROFILE_IDS } from './src/kit/catalog.ts';
 import { profiles } from './src/kit/profiles.ts';
-import { buildPlayerBundle } from './player-bundle.ts';
+import { playerModulePlugin } from './player-bundle.ts';
 import { resourceDependencyHash, validateKitManifest, bundledResourceDefinitions } from './src/kit/resources.ts';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const output = `${root}production`;
@@ -12,8 +12,7 @@ const output = `${root}production`;
 // cannot mint different implementation bytes under an already frozen version.
 await rm(output, { recursive: true, force: true }); await mkdir(output, { recursive: true });
 // The exported player is built first and embedded in the engine bundle as text, so the engine can write it into an export without fetching code.
-const player=await buildPlayerBundle();
-const playerModule={ name:'player-js', setup(b){ b.onResolve({ filter:/^virtual:player-js$/ }, ()=>({ path:'player-js', namespace:'fd-player' })); b.onLoad({ filter:/.*/, namespace:'fd-player' }, ()=>({ contents:`export default ${JSON.stringify(player.js)};`, loader:'js' })); } };
+const playerModule=await playerModulePlugin();
 const runtime=await build({ absWorkingDir:root, plugins:[playerModule], metafile:true, entryPoints: { shell: `${root}src/shell.ts`, preview: `${root}src/renderer/preview.ts` }, outdir: output, bundle: true, format: 'iife', target: 'safari17', minify: true, legalComments: 'inline' });
 if(Object.keys(runtime.metafile.inputs).some(path=>/node_modules\/(vue|@vue|@macvue)\//.test(path))) throw new Error('Comparison-only framework in runtime bundle');
 const provenance=JSON.parse(await readFile(`${root}third-party/Puppertino/provenance.json`,'utf8'));
