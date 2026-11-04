@@ -118,6 +118,22 @@ final class GrokStatusTests: XCTestCase {
         XCTAssertEqual(state.activity, .idle)
     }
 
+    /// The plan-review overlay (`exit_plan_mode`) is auto-allowed too, then waits for a/s/c/q:
+    /// without this the tab read `busy` for as long as the plan sat unreviewed.
+    func testAnOpenPlanReviewIsWaitingAndItsResultClosesIt() {
+        var state = GrokStatusFold()
+        _ = state.apply(eventType: "turn_started", outcome: nil)
+        let opened = #"{"params":{"update":{"sessionUpdate":"tool_call","toolCallId":"call-p","title":"exit_plan_mode","rawInput":{},"_meta":{"x.ai/tool":{"name":"exit_plan_mode"}}}}}"#
+        let closed = #"{"params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"call-p","status":"completed"}}}"#
+        func record(_ line: String) -> [String: Any] {
+            (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]
+        }
+        state.apply(updateRecord: record(opened))
+        XCTAssertEqual(state.activity, .waiting)
+        state.apply(updateRecord: record(closed))
+        XCTAssertEqual(state.activity, .busy)
+    }
+
     func testMidTurnWorkIsBusyEvenWithoutTheTurnStart() {
         var state = GrokStatusFold()
         _ = state.apply(eventType: "mcp_server_connected", outcome: nil)

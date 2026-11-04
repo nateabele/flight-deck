@@ -43,10 +43,15 @@ struct GrokDialogDriver: AgentKeyedQuestionDriver, AgentQuestionDismisser {
 
     func deny(_ injector: TextInjecting) { injector.sendControlKey("c") }
 
-    /// The one row whose label is exactly `Yes`. Exactly one, so a card this build misreads —
+    /// A card's plain, one-time allow label: an edit card prints `Yes`, a command card
+    /// (run_terminal_command, seen live on 1.0.30) prints `Yes, proceed`. Neither outlives the
+    /// call, unlike `Yes, and don't ask again…` or `Yes, allow all edits…`.
+    private static let plainYes: Set<String> = ["Yes", "Yes, proceed"]
+
+    /// The one row whose label is a plain allow. Exactly one, so a card this build misreads —
     /// two such rows, or none — refuses rather than guesses.
     func allowKey(inViewport viewport: String) -> Character? {
-        let yes = GrokScreen.cardRows(inViewport: viewport).filter { $0.label == "Yes" }
+        let yes = GrokScreen.cardRows(inViewport: viewport).filter { Self.plainYes.contains($0.label) }
         guard yes.count == 1, yes[0].key.isNumber else { return nil }
         return yes[0].key
     }

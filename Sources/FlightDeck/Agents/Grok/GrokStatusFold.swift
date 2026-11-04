@@ -18,9 +18,9 @@ import Foundation
 /// - everything else inside a turn (`phase_changed`, `tool_started`, `first_token`, …) is proof
 ///   the turn is running, which matters for a tab attached mid-turn that never saw its start.
 ///
-/// The one blocking surface `events.jsonl` does NOT mark is a question card: `ask_user_question`
-/// is auto-allowed and then simply runs until answered. That comes from `updates.jsonl` — an
-/// `ask_user_question` `tool_call` with no terminal `tool_call_update`.
+/// The blocking surfaces `events.jsonl` does NOT mark are a question card and a plan review:
+/// `ask_user_question` and `exit_plan_mode` are auto-allowed and then simply run until answered.
+/// That comes from `updates.jsonl` — such a `tool_call` with no terminal `tool_call_update`.
 struct GrokStatusFold: Equatable {
     private(set) var turnActive = false
     private(set) var pendingPermissions = 0
@@ -89,6 +89,12 @@ struct GrokStatusFold: Equatable {
         case turnCompleted
     }
 
+    /// The tools that hold the turn on the user without a permission record: a question card, and
+    /// the plan-review overlay `exit_plan_mode` raises (probed, 1.0.30: `permission_requested`
+    /// and `permission_resolved allow` land in the same millisecond, then the overlay waits
+    /// for a/s/c/q until the tool's `tool_call_update` closes the call).
+    private static let blockingTools: Set<String> = [GrokTimelineMapper.questionTool, "exit_plan_mode"]
+
     static func questionSignal(inUpdateRecord record: [String: Any]) -> QuestionSignal? {
         guard let params = record["params"] as? [String: Any],
               let update = params["update"] as? [String: Any],
@@ -96,7 +102,7 @@ struct GrokStatusFold: Equatable {
         else { return nil }
         switch kind {
         case "tool_call":
-            guard GrokTimelineMapper.toolName(update) == GrokTimelineMapper.questionTool,
+            guard let tool = GrokTimelineMapper.toolName(update), blockingTools.contains(tool),
                   let id = update["toolCallId"] as? String else { return nil }
             return .opened(id)
         case "tool_call_update":
