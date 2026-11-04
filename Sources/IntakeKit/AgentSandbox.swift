@@ -237,7 +237,12 @@ public struct AgentSandbox: Sendable {
             // control socket) but the one DNS resolves through (measured: without it `curl`
             // cannot resolve a host).
             lines += ["(deny network-outbound (remote unix-socket))",
-                      "(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))"]
+                      "(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))",
+                      // Re-review N-2: no local server either (an unauthenticated `opencode
+                      // serve`, a forwarded debugger). Covers 127.0.0.1, ::1 and `localhost`
+                      // (measured); SBPL names no other host, so the Mac's LAN address is left
+                      // to its firewall (measured unreachable here even from outside).
+                      "(deny network-outbound (remote ip \"localhost:*\"))"]
         } else {
             lines.append("(deny network*)")
         }

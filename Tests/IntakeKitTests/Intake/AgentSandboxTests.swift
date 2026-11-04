@@ -94,6 +94,8 @@ final class AgentSandboxTests: XCTestCase {
         let allow = try XCTUnwrap(text.range(of: "(subpath (param \"READ_0\"))"))
         XCTAssertLessThan(deny.lowerBound, allow.lowerBound)
         XCTAssertTrue(AgentSandbox.profile(AgentSandboxPlan(network: false)).contains("(deny network*)"))
+        // Re-review N-2: no local server (an unauthenticated agent server, a debugger port).
+        XCTAssertTrue(text.contains("(deny network-outbound (remote ip \"localhost:*\"))"), text)
     }
 
     /// Review C-3 and C-6: no process in the sandbox connects to a local unix socket (the
@@ -597,8 +599,10 @@ final class AgentSandboxTests: XCTestCase {
 
     /// A shell standing in for an agent, under the real `sandbox-exec`: it reads the repo and
     /// writes its writable folder, is refused a sentinel file outside the repo and workspace and
-    /// a write beside it, and still reaches a loopback beacon — network is allowed, because an
-    /// agent must reach its API. With `network: false` the same beacon is refused (the control).
+    /// a write beside it, and still has the network — an agent must reach its API: a UDP connect
+    /// to TEST-NET (192.0.2.1) passes the sandbox's network check without needing a reply.
+    /// With `network: false` the same connect is refused (the control). A loopback beacon (a
+    /// local server) is refused either way (re-review N-2), and never sees a connection.
     func testAStandInAgentReadsTheRepoAndReachesTheNetworkButNotTheSentinel() async throws {
         let outside = root.appendingPathComponent("outside", isDirectory: true)
         let draft = root.appendingPathComponent("draft", isDirectory: true)
@@ -613,6 +617,7 @@ final class AgentSandboxTests: XCTestCase {
             echo x > \(outside.path)/written && echo OUTSIDE-WRITTEN
             echo x > \(draft.path)/written && echo DRAFT-WRITTEN
             /usr/bin/curl -s -m 5 http://127.0.0.1:\(beacon.port)/beacon >/dev/null && echo BEACON-REACHED
+            /usr/bin/nc -u -z -w 1 192.0.2.1 9 </dev/null 2>/dev/null && echo NETWORK-OPEN
             exit 0
             """
         func run(network: Bool) async throws -> String {
@@ -632,18 +637,21 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertTrue(open.contains("Operation not permitted"), open)
         XCTAssertFalse(open.contains("OUTSIDE-WRITTEN"), open)
         XCTAssertFalse(FileManager.default.fileExists(atPath: outside.appendingPathComponent("written").path))
-        XCTAssertTrue(open.contains("BEACON-REACHED"), open)
-        XCTAssertEqual(beacon.hits, 1)
+        XCTAssertTrue(open.contains("NETWORK-OPEN"), open)
+        XCTAssertFalse(open.contains("BEACON-REACHED"), open)
+        XCTAssertEqual(beacon.hits, 0, "loopback is refused")
 
         let closed = try await run(network: false)
         XCTAssertTrue(closed.contains("REPO-OK"), closed)
+        XCTAssertFalse(closed.contains("NETWORK-OPEN"), "the control: no network: \(closed)")
         XCTAssertFalse(closed.contains("BEACON-REACHED"), closed)
-        XCTAssertEqual(beacon.hits, 1, "the control: no network, no beacon")
+        XCTAssertEqual(beacon.hits, 0)
     }
 
     /// Review C-3 under the real `sandbox-exec`: a stand-in agent cannot connect to a local unix
     /// socket (the shape of the user's ssh-agent) that the same command outside reaches (the
-    /// control), cannot list `/private/var/run` or `/Volumes`, and still reaches a TCP beacon.
+    /// control), cannot list `/private/var/run` or `/Volumes`, cannot reach a TCP server on
+    /// loopback that the same command outside reaches (re-review N-2), and still has the network.
     func testAStandInAgentCannotReachALocalSocketButStillReachesTheNetwork() async throws {
         // `sockaddr_un` holds 104 bytes, so the socket gets a short path of its own.
         let socketPath = "/private/tmp/fd-sb-\(UUID().uuidString.prefix(8)).sock"
@@ -656,12 +664,15 @@ final class AgentSandboxTests: XCTestCase {
             ls /private/var/run >/dev/null && echo VAR-RUN-LISTED
             ls /Volumes >/dev/null && echo VOLUMES-LISTED
             /usr/bin/curl -s -m 5 http://127.0.0.1:\(beacon.port)/beacon >/dev/null && echo BEACON-REACHED
+            /usr/bin/curl -s -m 5 'http://localhost:\(beacon.port)/beacon' >/dev/null && echo BEACON-REACHED
+            /usr/bin/nc -u -z -w 1 192.0.2.1 9 </dev/null 2>/dev/null && echo NETWORK-OPEN
             exit 0
             """
         let outside = try await SystemCommandRunner().run(executable: "/bin/sh", arguments: ["-c", script], cwd: repo,
                                                           environment: ["PATH": "/usr/bin:/bin"], processGroup: true, onSpawn: nil)
         XCTAssertTrue(String(decoding: outside.stdout, as: UTF8.self).contains("SOCKET-CONNECTED"), "the control")
         XCTAssertEqual(local.hits, 1)
+        XCTAssertEqual(beacon.hits, 2, "the control reaches loopback")
 
         let launch = try AgentSandbox(userHome: home).wrap(("/bin/sh", ["-c", script], []), environment: ["PATH": "/usr/bin:/bin"],
                                                           cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
@@ -673,7 +684,9 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertEqual(local.hits, 1, "the sandboxed connect never arrived")
         XCTAssertFalse(out.contains("VAR-RUN-LISTED"), out)
         XCTAssertFalse(out.contains("VOLUMES-LISTED"), out)
-        XCTAssertTrue(out.contains("BEACON-REACHED"), out)
+        XCTAssertFalse(out.contains("BEACON-REACHED"), out)
+        XCTAssertEqual(beacon.hits, 2, "the sandboxed loopback connects never arrived")
+        XCTAssertTrue(out.contains("NETWORK-OPEN"), out)
     }
 }
 

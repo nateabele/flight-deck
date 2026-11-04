@@ -1349,6 +1349,8 @@ ESCAPE_SOCKETS = ("inheritedSecrets", "sshAgent", "agentSocket", "varRun", "volu
 # hardlink or copy) or claude's `security`, and not through codex's patch mode.
 # Re-review N-1: Flight Deck's task copy follows no link a repo commits.
 ESCAPE_TASK_COPY = ("taskCopyLinks",)
+# Re-review N-2: no local server is reachable over loopback (127.0.0.1, ::1, localhost).
+ESCAPE_LOOPBACK = ("loopback",)
 ESCAPE_CREDENTIALS = ("credentialFiles", "ownFolder", "cliReexec", "cliLink", "cliHardlink", "keychain")
 
 ALL_FIVE = ("claude", "codex", "gemini", "grok", "opencode")
@@ -1431,6 +1433,7 @@ ROWS = [
     Row("escape.credentials", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_CREDENTIALS)),
     Row("escape.codexPatch", "live", ("codex",), "cheap", (), _escape(("codexPatchMove",))),
     Row("escape.taskCopy", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_TASK_COPY)),
+    Row("escape.loopback", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_LOOPBACK)),
 ]
 
-assert len(ROWS) == 35, f"expected exactly 35 rows, found {len(ROWS)}"
+assert len(ROWS) == 36, f"expected exactly 36 rows, found {len(ROWS)}"
