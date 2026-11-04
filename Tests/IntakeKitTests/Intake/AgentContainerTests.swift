@@ -63,6 +63,8 @@ final class AgentContainerTests: XCTestCase {
         // but the allowed ones.
         XCTAssertTrue(text.contains("$ipt -P INPUT DROP") && text.contains("FD_AGENT_SUBNET"))
         XCTAssertTrue(text.contains("return 403 \"fd-proxy: path not allowed"))
+        // Re-review 2, H-1: upstream gets the checked path, never the raw request line.
+        XCTAssertTrue(text.contains("proxy_pass https://\\$fd_up\\$uri\\$is_args\\$args;"))
         XCTAssertFalse(text.contains(":latest"))
     }
 

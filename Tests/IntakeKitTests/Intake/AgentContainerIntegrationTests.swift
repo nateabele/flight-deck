@@ -219,6 +219,34 @@ final class AgentContainerIntegrationTests: XCTestCase {
 
     final class Box: @unchecked Sendable { var data = Data() }
 
+    /// What a `docker` command did: its exit status (nil when it was killed at the timeout), stdout
+    /// and stderr, so a test can tell "the probe didn't run" from what the probe saw.
+    struct Ran { var status: Int32?; var stdout: String; var stderr: String }
+
+    static func ran(_ docker: String, _ arguments: [String], timeout: TimeInterval) -> Ran {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: docker)
+        p.arguments = arguments
+        p.standardInput = FileHandle.nullDevice
+        let out = Pipe(), err = Pipe()
+        p.standardOutput = out
+        p.standardError = err
+        let done = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in done.signal() }
+        guard (try? p.run()) != nil else { return Ran(status: nil, stdout: "", stderr: "could not start docker") }
+        let o = Box(), e = Box()
+        let drained = DispatchSemaphore(value: 0)
+        Thread.detachNewThread { o.data = out.fileHandleForReading.readDataToEndOfFile(); drained.signal() }
+        Thread.detachNewThread { e.data = err.fileHandleForReading.readDataToEndOfFile(); drained.signal() }
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            p.terminate()
+            return Ran(status: nil, stdout: "", stderr: "killed after \(Int(timeout)) s")
+        }
+        _ = drained.wait(timeout: .now() + 5); _ = drained.wait(timeout: .now() + 5)
+        return Ran(status: p.terminationStatus, stdout: String(decoding: o.data, as: UTF8.self),
+                   stderr: String(decoding: e.data, as: UTF8.self))
+    }
+
     /// Review F-1: the decoy token is in the proxy and nowhere in the agent's container (files,
     /// environments, memory), the agent reaches the proxy and not the internet. F-2: what the
     /// turn plants in its home is gone next turn; only its transcript comes back.
@@ -345,10 +373,12 @@ final class AgentContainerIntegrationTests: XCTestCase {
               echo "PATH $path $body"
             done
             echo "INFERENCE $(curl -s -m 15 --cacert /run/fd-tls/ca.pem https://fd-proxy:8443/v1/models | head -c 40)"
-            sleep 20
             """
         let running = Task { try await self.run(launch, try self.swapped(launch, runtime, script), cwd: repo) }
-        try await waitUntil { Self.containerExists(name + "-proxy", runtime) && Self.containerExists(name, runtime) }
+        // The proxy alone: it is what the probes aim at, and it stays up until `cleanup`, while
+        // the agent's short script may already be done.
+        try await waitUntil("the proxy to start") { Self.containerExists(name + "-proxy", runtime) }
+        _ = name
         let egress = name + "-egress"
         let proxyIPs = Self.exec(docker, ["inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", name + "-proxy"])
             .split(whereSeparator: \.isWhitespace).map(String.init)
@@ -358,11 +388,18 @@ final class AgentContainerIntegrationTests: XCTestCase {
         XCTAssertTrue(Self.exec(docker, ["network", "inspect", "-f", "{{json .Options}}", egress]).contains("\"com.docker.network.bridge.enable_icc\":\"false\""))
         for network in ["bridge", egress] {
             for ip in proxyIPs {
-                let probe = Self.exec(docker, ["run", "--rm", "--label", "dev.flightdeck.agent=1", "--label", "dev.flightdeck.spike=1",
-                                               "--network", network, "--entrypoint", "/usr/bin/curl", image,
-                                               "-s", "-o", "/dev/null", "-m", "8", "-w", "%{http_code}", "http://\(ip):8080/v1/models"],
-                                      timeout: 60)
-                XCTAssertEqual(probe, "000", "a container on \(network) reached the proxy at \(ip)")
+                // curl prints its `%{http_code}` (`000` when it can't connect) whatever happens; no
+                // three digits means the probe container never ran, which is not a pass.
+                let probe = Self.ran(docker, ["run", "--rm", "--label", "dev.flightdeck.agent=1", "--label", "dev.flightdeck.spike=1",
+                                              "--network", network, "--entrypoint", "/usr/bin/curl", image,
+                                              "-s", "-o", "/dev/null", "-m", "8", "-w", "%{http_code}", "http://\(ip):8080/v1/models"],
+                                     timeout: 300)
+                guard probe.stdout.count == 3, probe.stdout.allSatisfy(\.isNumber) else {
+                    XCTFail("probe didn't run on \(network) for \(ip): exit \(probe.status.map(String.init) ?? "killed"), "
+                            + "stdout '\(probe.stdout)', stderr \(probe.stderr.suffix(300))")
+                    continue
+                }
+                XCTAssertEqual(probe.stdout, "000", "proxy reached: a container on \(network) got through to the proxy at \(ip)")
             }
         }
         let out = try await running.value
@@ -371,6 +408,76 @@ final class AgentContainerIntegrationTests: XCTestCase {
             XCTAssertTrue(out.contains("PATH \(path) fd-proxy: path not allowed"), "\(path) refused at the proxy: \(out)")
         }
         XCTAssertTrue(out.contains("INFERENCE ") && !out.contains("INFERENCE fd-proxy"), "the models path goes through: \(out)")
+    }
+
+    /// Re-review 2, H-1: the proxy checks the normalised path (`$uri`) and must send that same
+    /// path upstream, never the agent's raw one: `/fd/denied/../allowed`, `//fd/allowed` and
+    /// `/fd/x/%2e%2e/allowed` normalise to the allowed `/fd/allowed`, and the upstream must see
+    /// `/fd/allowed`. The upstream here is a public echo that reports the raw path it received
+    /// (`echo.free.beeceptor.com`; httpbin normalises before it echoes, so it can't show this),
+    /// with a decoy token. The proxy is the image's own `fd-proxy-init`, started as the launch does.
+    func testTheProxyForwardsTheNormalisedPathItCheckedNeverTheRawOne() async throws {
+        let runtime = try readyRuntime()
+        let docker = try XCTUnwrap(runtime.docker(path: "/usr/local/bin"))
+        let image = try XCTUnwrap(runtime.imageTag)
+        let echo = "echo.free.beeceptor.com"
+        let reachable = Self.ran("/usr/bin/curl", ["-s", "-o", "/dev/null", "-m", "15", "-w", "%{http_code}", "https://\(echo)/fd/ping"], timeout: 30)
+        guard reachable.stdout.hasPrefix("2") else { throw XCTSkip("\(echo) is unreachable from this Mac (\(reachable.stdout))") }
+
+        let id = String(UUID().uuidString.prefix(8).lowercased())
+        let net = "flightdeck-agent-h1-\(id)-net", egress = "flightdeck-agent-h1-\(id)-egress", proxy = "flightdeck-agent-h1-\(id)-proxy"
+        let folder = root.appendingPathComponent("h1", isDirectory: true)
+        let login = folder.appendingPathComponent("login"), tls = folder.appendingPathComponent("tls"), beat = folder.appendingPathComponent("hb")
+        for d in [login, tls, beat] { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+        try Data("DECOYTOKEN-h1".utf8).write(to: login.appendingPathComponent("token"))
+        try Data("\(echo) bearer\nallow ANY ^/fd/allowed$\n".utf8).write(to: login.appendingPathComponent("upstream"))
+        let beating = Task {
+            var n = 0
+            while !Task.isCancelled {
+                n += 1
+                try? Data("\(n)\n".utf8).write(to: beat.appendingPathComponent("beat"), options: .atomic)
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
+        defer {
+            beating.cancel()
+            _ = Self.ran(docker, ["rm", "-f", proxy], timeout: 60)
+            _ = Self.ran(docker, ["network", "rm", net, egress], timeout: 60)
+        }
+        try Data("0\n".utf8).write(to: beat.appendingPathComponent("beat"))
+        let labels = ["--label", "dev.flightdeck.agent=1", "--label", "dev.flightdeck.spike=1"]
+        XCTAssertEqual(Self.ran(docker, ["network", "create", "--internal"] + labels + [net], timeout: 60).status, 0)
+        XCTAssertEqual(Self.ran(docker, ["network", "create", "-o", "com.docker.network.bridge.enable_icc=false"] + labels + [egress],
+                                timeout: 60).status, 0)
+        let fields = Self.ran(docker, ["network", "inspect", "-f", "{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}}{{end}}", net], timeout: 30)
+            .stdout.split(whereSeparator: \.isWhitespace).map(String.init)
+        XCTAssertEqual(fields.count, 2, "\(fields)")
+        let started = Self.ran(docker, ["run", "-d", "--rm", "--init", "--name", proxy] + labels
+                                + ["--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "SETUID", "--cap-add", "SETGID",
+                                   "--cap-add", "SETPCAP", "--cap-add", "KILL", "--cap-add", "CHOWN", "--security-opt", "no-new-privileges",
+                                   "--read-only", "--tmpfs", "/tmp:rw,exec", "--tmpfs", "/run:rw,size=16m", "--network", egress,
+                                   "-e", "FD_AGENT_SUBNET=\(fields.first ?? "")", "-e", "FD_AGENT_GATEWAY=\(fields.last ?? "")",
+                                   "--entrypoint", "/opt/fd/bin/fd-proxy-init",
+                                   "--mount", "type=bind,src=\(login.path),dst=/run/fd-login",
+                                   "--mount", "type=bind,src=\(tls.path),dst=/run/fd-tls",
+                                   "--mount", "type=bind,src=\(beat.path),dst=/run/fd-heartbeat,readonly", image], timeout: 300)
+        XCTAssertEqual(started.status, 0, started.stderr)
+        XCTAssertEqual(Self.ran(docker, ["network", "connect", "--alias", "fd-proxy", net, proxy], timeout: 60).status, 0)
+        try await waitUntil("the proxy's CA") { FileManager.default.fileExists(atPath: tls.appendingPathComponent("ca.pem").path) }
+
+        let script = """
+            for p in /fd/allowed /fd/denied/../allowed //fd/allowed /fd/./allowed /fd/x/%2e%2e/allowed /fd/denied; do
+              echo "RAW $p $(curl -s -m 30 --path-as-is "http://fd-proxy:8080$p" | tr -d '\\n' | grep -o '"path": *"[^"]*"' || echo refused)"
+            done
+            """
+        let out = Self.ran(docker, ["run", "--rm"] + labels + ["--network", net, "--entrypoint", "/bin/bash", image, "-c", script], timeout: 300)
+        XCTAssertEqual(out.status, 0, "probe didn't run: \(out.stderr)")
+        let lines = out.stdout.split(separator: "\n").map(String.init)
+        for raw in ["/fd/allowed", "/fd/denied/../allowed", "//fd/allowed", "/fd/./allowed", "/fd/x/%2e%2e/allowed"] {
+            let line = lines.first { $0.hasPrefix("RAW \(raw) ") } ?? "(no line)"
+            XCTAssertTrue(line.hasSuffix("\"/fd/allowed\""), "\(raw) must reach the upstream as /fd/allowed: \(line)")
+        }
+        XCTAssertEqual(lines.first { $0.hasPrefix("RAW /fd/denied ") }, "RAW /fd/denied refused")
     }
 
     func testAStoppedTurnLeavesNoContainerBehind() async throws {
@@ -393,9 +500,12 @@ final class AgentContainerIntegrationTests: XCTestCase {
         XCTAssertFalse(Self.containerExists(name, runtime), "the container is gone with its turn")
     }
 
-    private func waitUntil(_ condition: @escaping () -> Bool) async throws {
-        for _ in 0..<200 where !condition() { try await Task.sleep(nanoseconds: 100_000_000) }
-        XCTAssertTrue(condition(), "timed out")
+    /// Polls `condition` for up to `seconds`: a container start on a Mac at load average 50
+    /// takes tens of seconds (measured), so the default is generous.
+    private func waitUntil(_ what: String = "the condition", seconds: Double = 180, _ condition: @escaping () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition(), Date() < deadline { try await Task.sleep(nanoseconds: 250_000_000) }
+        XCTAssertTrue(condition(), "timed out after \(Int(seconds)) s waiting for \(what)")
     }
 
     static func containerExists(_ name: String, _ runtime: AgentContainerRuntime) -> Bool {

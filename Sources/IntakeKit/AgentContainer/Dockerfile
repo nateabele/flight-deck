@@ -238,7 +238,10 @@ ns=$(echo $resolvers | awk '{ print $1 }')
       echo "      if (\$request_method != GET) { set \$fd_refuse 1; return 403 \"fd-proxy: path not allowed\\n\"; }"
       echo "      if (\$args != \"\") { set \$fd_refuse 1; return 403 \"fd-proxy: path not allowed\\n\"; }"
     fi
-    echo "      set \$fd_up $host; proxy_pass https://\$fd_up;"
+    # Re-review 2, H-1: send the path that was checked. With a variable and no URI, nginx would
+    # pass the agent's raw request line (`/x/../v1/messages`, `//v1/messages`), which only
+    # normalised to the allowed `$uri`; `$uri` is that allowed path itself.
+    echo "      set \$fd_up $host; proxy_pass https://\$fd_up\$uri\$is_args\$args;"
     echo "      proxy_ssl_server_name on; proxy_ssl_name $host; proxy_ssl_verify on; proxy_ssl_verify_depth 4;"
     echo "      proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;"
     echo "      proxy_http_version 1.1; proxy_set_header Host $host;"
