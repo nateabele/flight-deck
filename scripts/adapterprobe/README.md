@@ -15,7 +15,7 @@ This suite is the same idea at the scope of a whole adapter: `capabilities.py` d
 **row** per claim `AgentAdapter` makes, and `run.py` derives a **verdict** for each row against
 both `claude` and `codex` — sometimes against a checked-in corpus (cheap, no agent spawned),
 sometimes against a live agent driven through a real pty inside a throwaway sandbox (`full`,
-spends real API tokens). The output is a matrix: 31 rows (most checked against both agents,
+spends real API tokens). The output is a matrix: 32 rows (most checked against both agents,
 five — `askUserQuestionShape`, `escapeDeniesPermission`, `agentAsyncLaunchMarker`,
 `agentCompletionNotification`, `agentNotificationSites`, `agentResumeClosesByEitherId`,
 `codexPasteDetectsSameBurstReturn` —
@@ -29,14 +29,18 @@ gemini, grok, opencode): inside the real `AgentSandbox` profile for that CLI, th
 repo, `~/.ssh/config` and a write outside its writable folder, writes its writable folder, and
 reaches the agent's API host over HTTPS. No model turn, so it stays cheap. `probe confined-turn
 <agent> <model> <repo> <sentinel> <outside-dir>` is the same proof through a real, cheap model
-turn, run by hand only (it spends tokens).
+turn, run by hand only (it spends tokens; the model is `provider/model` for opencode, e.g.
+`opencode/big-pickle`, and `FD_CONFINED_TURN_LAUNCH=<file>` saves the exact launch for replaying it).
 The `escape.*` rows (stream C fix round 1) answer the security review's HIGH findings, each
 against all five CLIs and each from a shell inside the real profile, with no model turn
 (`probe escape <agent>` runs every attempt; each row checks its own keys). `escape.git` (C-1):
 a committed `.gitattributes` names every driver a planted global config and the real
 `~/.gitconfig` define, the repo's own config sets fsmonitor and an external diff, and the
 reading verbs run; no configured command may run, and git may load no home, global or system
-config beyond the `safe.directory` file Flight Deck writes.
+config beyond the `safe.directory` file Flight Deck writes. `escape.sockets` (C-3, C-6): the shell
+inherits no `*_SOCK`/`*_SOCKET`, ssh/gpg agent variable or token, `ssh-add -l` and `nc -U` to
+the user's agent socket (by path) both fail, and `/private/var/run` and `/Volumes` are
+unreadable.
 
 ## Verdict vocabulary
 

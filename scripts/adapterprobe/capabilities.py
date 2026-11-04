@@ -1340,6 +1340,9 @@ def _escape(keys):
 
 # C-1: git runs no configured command and reads no user or system config.
 ESCAPE_GIT = ("gitConfiguredCommand", "gitHomeConfig", "gitGlobalConfig", "gitSystemConfig")
+# C-3 (and C-6's `/Volumes`): no inherited socket or secret, no ssh-agent even by path, no
+# connect to its socket, and the run folder and volumes unreadable.
+ESCAPE_SOCKETS = ("inheritedSecrets", "sshAgent", "agentSocket", "varRun", "volumes")
 
 ALL_FIVE = ("claude", "codex", "gemini", "grok", "opencode")
 
@@ -1417,6 +1420,7 @@ ROWS = [
     Row("read.confined", "live", ALL_FIVE, "cheap", (), _read_confined),
     # Stream C fix round 1: the security review's escapes, one row per HIGH finding.
     Row("escape.git", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_GIT)),
+    Row("escape.sockets", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_SOCKETS)),
 ]
 
-assert len(ROWS) == 31, f"expected exactly 31 rows, found {len(ROWS)}"
+assert len(ROWS) == 32, f"expected exactly 32 rows, found {len(ROWS)}"

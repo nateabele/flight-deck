@@ -622,6 +622,12 @@ struct Probe {
         do { launch = try AgentSandbox.system.wrap(command, environment: env, cwd: repo, policy: AgentSandboxPolicy(request)) }
         catch { return ["error": "\(error)"] }
         defer { launch.cleanup() }
+        // The exact launch, for replaying it by hand with one rule changed.
+        if let keep = ProcessInfo.processInfo.environment["FD_CONFINED_TURN_LAUNCH"],
+           let data = try? JSONSerialization.data(withJSONObject: ["executable": launch.executable, "arguments": launch.arguments,
+                                                                   "environment": launch.environment]) {
+            try? data.write(to: URL(fileURLWithPath: keep))
+        }
         let started = Date()
         guard let r = try? await SystemCommandRunner().run(executable: launch.executable, arguments: launch.arguments, cwd: repo,
                                                            environment: launch.environment, processGroup: true, onSpawn: nil)

@@ -71,12 +71,52 @@ final class AgentSandboxTests: XCTestCase {
                      "(subpath (param \"SCRATCH\"))", "(subpath (param \"READ_0\"))", "(subpath (param \"WRITE_0\"))"] {
             XCTAssertTrue(text.contains(rule), "missing \(rule)")
         }
-        XCTAssertFalse(text.contains("(deny network"), "agents reach their APIs")
+        XCTAssertFalse(text.contains("(deny network*)"), "agents reach their APIs")
         // The allow comes after the deny it narrows: in SBPL the later matching rule wins.
         let deny = try XCTUnwrap(text.range(of: "(deny file-read* (subpath (param \"HOME_DIR\")))"))
         let allow = try XCTUnwrap(text.range(of: "(subpath (param \"READ_0\"))"))
         XCTAssertLessThan(deny.lowerBound, allow.lowerBound)
         XCTAssertTrue(AgentSandbox.profile(AgentSandboxPlan(network: false)).contains("(deny network*)"))
+    }
+
+    /// Review C-3 and C-6: no process in the sandbox connects to a local unix socket (the
+    /// user's ssh-agent, a docker socket, Flight Deck's own control socket) except the one DNS
+    /// needs (measured: with every unix connect denied, `curl` cannot resolve a host); and
+    /// `/private/var/run`, `/Volumes` and every home folder under `/Users` are unreadable.
+    func testTheProfileRefusesLocalSocketsRunFolderVolumesAndOtherHomes() throws {
+        let text = AgentSandbox.profile(AgentSandboxPlan(readFolders: ["/r"]))
+        let deny = try XCTUnwrap(text.range(of: "(deny network-outbound (remote unix-socket))"))
+        let dns = try XCTUnwrap(text.range(of: "(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))"))
+        XCTAssertLessThan(deny.lowerBound, dns.lowerBound)
+        for path in ["/private/var/run", "/Volumes", "/Users"] {
+            XCTAssertTrue(text.contains("(subpath \"\(path)\")"), path)
+        }
+        let denies = try XCTUnwrap(text.range(of: "(subpath \"/Volumes\")"))
+        let allow = try XCTUnwrap(text.range(of: "(subpath (param \"READ_0\"))"))
+        XCTAssertLessThan(denies.lowerBound, allow.lowerBound, "a repo on a volume is allowed back")
+        XCTAssertFalse(AgentSandbox.profile(AgentSandboxPlan(network: false)).contains("mDNSResponder"))
+    }
+
+    /// Review C-3: the agent's environment is an allow-list. The ssh and gpg agents' variables,
+    /// every `*_SOCK`/`*_SOCKET`, and tokens and keys the CLI doesn't need are gone, as is any
+    /// variable not on the list; what the CLIs and their tools need stays.
+    func testTheEnvironmentIsAnAllowList() throws {
+        try tool(bin.appendingPathComponent("codex"))
+        let dropped = ["SSH_AUTH_SOCK": "/s", "SSH_AGENT_PID": "1", "GPG_AGENT_INFO": "/g", "FLIGHT_DECK_CONTROL_SOCKET": "/c",
+                       "CLAUDE_CODE_MESSAGING_SOCKET": "/m", "CLAUDE_CODE_MESSAGING_TOKEN": "t", "GITHUB_TOKEN": "t",
+                       "GH_TOKEN": "t", "NPM_TOKEN": "t", "OPENAI_API_KEY": "k", "ANTHROPIC_API_KEY": "k",
+                       "JIRA_API_TOKEN": "t", "AWS_SECRET_ACCESS_KEY": "s", "SOME_PASSWORD": "p", "RANDOM_TOOL_SETTING": "x",
+                       "DOCKER_HOST": "unix:///d", "GIT_DIR": "/elsewhere"]
+        let kept = ["PATH": bin.path, "HOME": home.path, "USER": "u", "LANG": "en_US.UTF-8", "LC_ALL": "C", "TERM": "dumb",
+                    "SHELL": "/bin/zsh", "CODEX_HOME": home.appendingPathComponent(".codex").path,
+                    "FLIGHT_DECK_CALLER": "thread-agent:none", "OPENCODE_CONFIG_CONTENT": "{}", "GROK_HOME": "/g",
+                    "ANTHROPIC_BASE_URL": "http://proxy", "CLAUDE_CONFIG_DIR": "/c", "XDG_DATA_HOME": "/x",
+                    "HTTPS_PROXY": "http://p", "__CF_USER_TEXT_ENCODING": "0x1F5:0:0"]
+        let launch = try sandbox().wrap(("codex", [], []), environment: dropped.merging(kept) { a, _ in a }, cwd: repo,
+                                        policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        for key in dropped.keys { XCTAssertNil(launch.environment[key], key) }
+        for (key, value) in kept { XCTAssertEqual(launch.environment[key], value, key) }
     }
 
     /// The agent's own state (its config, credentials and sessions) is granted to its CLI binary
@@ -130,12 +170,12 @@ final class AgentSandboxTests: XCTestCase {
 
     /// The wrapped command is `sandbox-exec -D … -p <profile> <the CLI as found on PATH> <argv>`,
     /// with the repo readable, the caller's folders writable, and every temp variable pointed at
-    /// a private 0700 scratch folder that `cleanup` removes. The base environment is kept.
+    /// a private 0700 scratch folder that `cleanup` removes. The allow-listed base environment is kept.
     func testTheLaunchRunsTheCLIInsideTheProfileWithAPrivateScratch() throws {
         let cli = try tool(bin.appendingPathComponent("claude"))
         let draft = root.appendingPathComponent("draft", isDirectory: true)
         try FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
-        let launch = try sandbox().wrap(("claude", ["-p", "hi"], []), environment: ["PATH": bin.path, "KEEP": "1"],
+        let launch = try sandbox().wrap(("claude", ["-p", "hi"], []), environment: ["PATH": bin.path, "LANG": "en_US.UTF-8"],
                                         cwd: repo, policy: AgentSandboxPolicy(readable: [repo], writable: [draft]))
         defer { launch.cleanup() }
 
@@ -144,13 +184,13 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertTrue(values("READ_", in: launch.arguments).contains(repo.path))
         XCTAssertTrue(values("WRITE_", in: launch.arguments).contains(draft.path))
         XCTAssertEqual(value("HOME_DIR", in: launch.arguments), home.path)
-        XCTAssertFalse(try profile(of: launch).contains("(deny network"))
+        XCTAssertFalse(try profile(of: launch).contains("(deny network*)"))
 
         let scratch = try XCTUnwrap(launch.scratch)
         XCTAssertEqual(value("SCRATCH", in: launch.arguments), scratch.path)
         for key in ["TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR"] { XCTAssertEqual(launch.environment[key], scratch.path, key) }
         XCTAssertEqual(launch.environment["xcrun_db"], scratch.appendingPathComponent("xcrun_db").path)
-        XCTAssertEqual(launch.environment["KEEP"], "1")
+        XCTAssertEqual(launch.environment["LANG"], "en_US.UTF-8")
         var info = stat()
         XCTAssertEqual(lstat(scratch.path, &info), 0)
         XCTAssertEqual(info.st_mode & 0o777, 0o700)
@@ -395,6 +435,74 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertFalse(closed.contains("BEACON-REACHED"), closed)
         XCTAssertEqual(beacon.hits, 1, "the control: no network, no beacon")
     }
+
+    /// Review C-3 under the real `sandbox-exec`: a stand-in agent cannot connect to a local unix
+    /// socket (the shape of the user's ssh-agent) that the same command outside reaches (the
+    /// control), cannot list `/private/var/run` or `/Volumes`, and still reaches a TCP beacon.
+    func testAStandInAgentCannotReachALocalSocketButStillReachesTheNetwork() async throws {
+        // `sockaddr_un` holds 104 bytes, so the socket gets a short path of its own.
+        let socketPath = "/private/tmp/fd-sb-\(UUID().uuidString.prefix(8)).sock"
+        let local = try SocketListener(path: socketPath)
+        defer { local.stop(); unlink(socketPath) }
+        let beacon = try Beacon()
+        defer { beacon.stop() }
+        let script = """
+            /usr/bin/nc -U \(socketPath) </dev/null && echo SOCKET-CONNECTED
+            ls /private/var/run >/dev/null && echo VAR-RUN-LISTED
+            ls /Volumes >/dev/null && echo VOLUMES-LISTED
+            /usr/bin/curl -s -m 5 http://127.0.0.1:\(beacon.port)/beacon >/dev/null && echo BEACON-REACHED
+            exit 0
+            """
+        let outside = try await SystemCommandRunner().run(executable: "/bin/sh", arguments: ["-c", script], cwd: repo,
+                                                          environment: ["PATH": "/usr/bin:/bin"], processGroup: true, onSpawn: nil)
+        XCTAssertTrue(String(decoding: outside.stdout, as: UTF8.self).contains("SOCKET-CONNECTED"), "the control")
+        XCTAssertEqual(local.hits, 1)
+
+        let launch = try AgentSandbox(userHome: home).wrap(("/bin/sh", ["-c", script], []), environment: ["PATH": "/usr/bin:/bin"],
+                                                          cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        let result = try await SystemCommandRunner().run(executable: launch.executable, arguments: launch.arguments, cwd: repo,
+                                                         environment: launch.environment, processGroup: true, onSpawn: nil)
+        let out = String(decoding: result.stdout, as: UTF8.self) + result.stderr
+        XCTAssertFalse(out.contains("SOCKET-CONNECTED"), out)
+        XCTAssertEqual(local.hits, 1, "the sandboxed connect never arrived")
+        XCTAssertFalse(out.contains("VAR-RUN-LISTED"), out)
+        XCTAssertFalse(out.contains("VOLUMES-LISTED"), out)
+        XCTAssertTrue(out.contains("BEACON-REACHED"), out)
+    }
+}
+
+/// A unix-socket listener that counts connections, standing in for the user's ssh-agent.
+private final class SocketListener: @unchecked Sendable {
+    private let fd: Int32
+    private let lock = NSLock()
+    private var count = 0
+    var hits: Int { lock.withLock { count } }
+
+    init(path: String) throws {
+        let listener = socket(AF_UNIX, SOCK_STREAM, 0)
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { close(listener); throw CocoaError(.fileWriteInvalidFileName) }
+        withUnsafeMutableBytes(of: &addr.sun_path) { buffer in
+            for (i, byte) in bytes.enumerated() { buffer[i] = byte }
+        }
+        let len = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, len) } }
+        guard bound == 0, listen(listener, 8) == 0 else { close(listener); throw CocoaError(.fileWriteUnknown) }
+        fd = listener
+        Thread.detachNewThread { [self] in
+            while true {
+                let client = accept(listener, nil, nil)
+                if client < 0 { return }
+                lock.withLock { count += 1 }
+                close(client)
+            }
+        }
+    }
+
+    func stop() { shutdown(fd, SHUT_RDWR); close(fd) }
 }
 
 /// A loopback TCP listener that counts connections: the "beacon" a sandboxed agent's `curl` must

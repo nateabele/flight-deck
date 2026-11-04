@@ -99,15 +99,17 @@ public struct AgentLaunch: Sendable {
 /// `sandbox-exec` profile (planning v2 wave 2, stream C). The threat: a turn that reads hostile
 /// repo content, run by an agent with network access, could otherwise read any file the user can
 /// and send it anywhere. The profile:
-/// - **reads:** denied in the home folder and shared scratch (`/private/tmp`, the per-user
-///   `/var/folders` area, `/private/var/tmp`, `/Users/Shared`), then allowed back in the repo,
-///   the workspace, the writable folders, the CLI's install and the reading tools agents run
-///   (git reads no user or system config: `isolateGit`); the CLI's own config, credentials and sessions are readable by the CLI binary
-///   ALONE (`process-path`), so a shell it starts cannot `cat` its login;
+/// - **reads:** denied in the home folder, every folder under `/Users`, shared scratch
+///   (`/private/tmp`, the per-user `/var/folders` area, `/private/var/tmp`), `/private/var/run`
+///   and `/Volumes`, then allowed back in the repo, the workspace, the writable folders, the
+///   CLI's install and the reading tools agents run (git reads no user or system config:
+///   `isolateGit`); the CLI's own config, credentials and sessions are readable by the CLI
+///   binary ALONE (`process-path`);
 /// - **writes:** only the private scratch folder, the caller's writable folders, the pty and
 ///   null devices, and the CLI's own session/state folders (again for the CLI binary alone),
 ///   never the files that would run code in a later unsandboxed run (`protected…`);
-/// - **network:** allowed;
+/// - **network:** allowed, but no local unix socket except DNS's;
+/// - **environment:** an allow-list (`allowListed`): no inherited socket, agent or token;
 /// - **refused besides:** `lsopen` and `appleevent-send` (both start work outside the sandbox),
 ///   the pasteboard, and signals to processes outside it.
 /// Measured on this Mac on 2026-11-03 — see `AgentRuntime` for each adapter's paths.
@@ -182,7 +184,7 @@ public struct AgentSandbox: Sendable {
                                     protectedFolders: runtime.protectedFolders, protectedFiles: runtime.protectedFiles,
                                     network: policy.network)
 
-        var env = environment
+        var env = Self.allowListed(environment)
         // Every temp variable a CLI or its tools honour: claude puts its own under
         // `CLAUDE_CODE_TMPDIR` (else a hard-coded `/tmp/claude-<uid>`, which the profile denies),
         // and xcrun's shims (`/usr/bin/git`) cache their lookups in `xcrun_db`, defaulting to the
@@ -209,15 +211,25 @@ public struct AgentSandbox: Sendable {
         }
         let binaries = "(require-any" + params("AGENT_BIN", plan.agentBinaries.count, "process-path") + ")"
         var lines = ["(version 1)", "(allow default)"]
-        if !plan.network { lines.append("(deny network*)") }
+        if plan.network {
+            // Review C-3: no local unix socket (the user's ssh-agent, docker, Flight Deck's
+            // control socket) but the one DNS resolves through (measured: without it `curl`
+            // cannot resolve a host).
+            lines += ["(deny network-outbound (remote unix-socket))",
+                      "(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))"]
+        } else {
+            lines.append("(deny network*)")
+        }
         lines += [
             "(deny file-write*)",
             "(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/ptmx\")"
                 + " (literal \"/dev/dtracehelper\") (regex #\"^/dev/ttys[0-9]+$\") (subpath (param \"SCRATCH\"))"
                 + params("WRITE", plan.writeFolders.count, "subpath") + ")",
             "(deny file-read* (subpath (param \"HOME_DIR\")))",
+            // Shared scratch, every home folder (other users' and `/Users/Shared`), the run
+            // folder (the ssh-agent's launchd folder, `docker.sock`) and mounted volumes (C-6).
             "(deny file-read* (subpath (param \"USER_VAR_DIR\")) (subpath \"/private/tmp\") (subpath \"/private/var/tmp\")"
-                + " (subpath \"/Users/Shared\"))",
+                + " (subpath \"/Users\") (subpath \"/private/var/run\") (subpath \"/Volumes\"))",
             "(allow file-read* (subpath (param \"SCRATCH\"))" + params("READ", plan.readFolders.count, "subpath")
                 + params("FILE", plan.readFiles.count, "literal") + params("WRITE", plan.writeFolders.count, "subpath") + ")",
         ]
@@ -336,6 +348,31 @@ public struct AgentSandbox: Sendable {
             if part == ".." { _ = parts.popLast() } else { parts.append(part) }
         }
         return "/" + parts.joined(separator: "/")
+    }
+
+    /// Review C-3: the variables an agent keeps. Everything else the runner inherited (the
+    /// ssh and gpg agents' sockets, Flight Deck's control socket, the human's tokens) is
+    /// dropped. The prefixes are the CLIs' own settings (`ANTHROPIC_`/`CLAUDE_` include the
+    /// claude settings `env` block `ClaudeUserEnv` re-applies; `CODEX_`, `GROK_`, `OPENCODE_`
+    /// the profiles' homes and isolation). Inherited `GIT_` variables go too: `isolateGit` sets
+    /// the ones git gets.
+    static let allowedVariables: Set<String> = [
+        "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "COLORTERM", "NO_COLOR", "FORCE_COLOR", "LANG", "TZ",
+        "TMPDIR", "TMP", "TEMP", "__CF_USER_TEXT_ENCODING", "DEVELOPER_DIR",
+        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+        "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "DISABLE_AUTOUPDATER", "BEADS_DB",
+        ThreadTurnExecutor.callerVariable,
+    ]
+    static let allowedPrefixes = ["LC_", "XDG_", "ANTHROPIC_", "CLAUDE_", "CODEX_", "GROK_", "OPENCODE_", "GEMINI_"]
+    /// Dropped even under an allowed prefix: sockets, and secrets the CLI does not log in with
+    /// (each measured CLI logs in from a file or the keychain).
+    static let deniedPatterns = ["_SOCK", "_SOCKET", "TOKEN", "API_KEY", "SECRET", "PASSWORD"]
+
+    static func allowListed(_ environment: [String: String]) -> [String: String] {
+        environment.filter { key, _ in
+            (allowedVariables.contains(key) || allowedPrefixes.contains { key.hasPrefix($0) })
+                && !deniedPatterns.contains { key.uppercased().contains($0) }
+        }
     }
 
     /// Review C-1: the user's global and system git config define diff drivers, textconv,
