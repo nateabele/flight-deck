@@ -1038,7 +1038,11 @@ final class SystemHeadlessRunnerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: base) }
         try Data("PROJECT-OK".utf8).write(to: project.appendingPathComponent("f"))
         try Data("SECRET".utf8).write(to: outside.appendingPathComponent("sentinel"))
-        let out = try await SystemHeadlessRunner().run(
+        // The sandbox profile itself (no container runtime): a Mac with one would run it in a
+        // container, or refuse it while the image builds (stream F).
+        var runner = SystemHeadlessRunner()
+        runner.sandbox = AgentSandbox()
+        let out = try await runner.run(
             (executable: "sh", arguments: ["-c", "cat f; cat ../outside/sentinel; printf \" caller=$FLIGHT_DECK_CALLER\""],
              unsetEnvironment: []),
             cwd: project, account: nil, confinement: AgentSandboxPolicy(readable: [project]), onStdout: nil)

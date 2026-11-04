@@ -49,7 +49,10 @@ public struct AgentContainerRuntime: Sendable {
     func clientEnvironment(_ environment: [String: String]) -> [String: String] {
         var env = environment.filter { key, _ in key.hasPrefix("DOCKER_") }
         env["HOME"] = AgentSandbox.accountHome.path
-        env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        // Its own folder and the install folders: docker runs its credential helper
+        // (`docker-credential-osxkeychain`) from the PATH even to pull a public base image
+        // (measured: a build with only /usr/bin failed "executable file not found").
+        env["PATH"] = Self.fallbackFolders.joined(separator: ":") + ":/usr/bin:/bin:/usr/sbin:/sbin"
         return env
     }
 
