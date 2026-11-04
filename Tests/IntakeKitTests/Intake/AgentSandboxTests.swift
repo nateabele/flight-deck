@@ -469,6 +469,28 @@ final class AgentSandboxTests: XCTestCase {
     /// `home`'s `.ssh`, as a path relative to `/` (for the `../../..` link case).
     private func secrets(of home: URL) -> String { String(home.appendingPathComponent(".ssh").path.dropFirst()) }
 
+    /// Re-review N-5: the launch says which login families the allow-list withheld, by
+    /// variable name, never by value, so a failed sign-in can say why.
+    func testTheLaunchNamesTheLoginsItWithheld() throws {
+        try tool(bin.appendingPathComponent("claude"))
+        let launch = try sandbox().wrap(("claude", [], []),
+                                        environment: ["PATH": bin.path, "ANTHROPIC_API_KEY": "sk-secret-value", "AWS_ACCESS_KEY_ID": "AKIAVALUE",
+                                                      "CLAUDE_CODE_USE_VERTEX": "1", "GOOGLE_APPLICATION_CREDENTIALS": "/x/creds.json",
+                                                      "NPM_TOKEN": "npm-value"],
+                                        cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        let withheld = launch.withheldLogins.joined(separator: " | ")
+        XCTAssertTrue(withheld.contains("ANTHROPIC_API_KEY"), withheld)
+        XCTAssertTrue(withheld.contains("Bedrock"), withheld)
+        XCTAssertTrue(withheld.contains("Vertex"), withheld)
+        XCTAssertFalse(withheld.contains("NPM_TOKEN"), "not a login a CLI uses: \(withheld)")
+        for value in ["sk-secret-value", "AKIAVALUE", "/x/creds.json"] { XCTAssertFalse(withheld.contains(value), value) }
+
+        let plain = try sandbox().wrap(("claude", [], []), environment: ["PATH": bin.path], cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+        defer { plain.cleanup() }
+        XCTAssertEqual(plain.withheldLogins, [])
+    }
+
     /// A linked worktree keeps its objects in the main checkout's `.git`: the common folder is
     /// readable, or `git log` in the worktree fails.
     func testALinkedWorktreesCommonGitFolderIsReadable() throws {

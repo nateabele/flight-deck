@@ -160,6 +160,24 @@ final class RoundExecutorTests: XCTestCase {
         XCTAssertTrue(runner.calls.filter { $0.executable != "br" && $0.executable != "bv" }.isEmpty, "\(runner.calls.map(\.arguments))")
     }
 
+    /// Re-review N-5: a seat whose account logs in with an API key fails to authenticate inside
+    /// the sandbox (the key is withheld), and its pause names the key and the CLI's own login.
+    func testASeatThatFailsToSignInNamesTheWithheldKey() async throws {
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n".utf8).write(to: bin.appendingPathComponent("claude"))
+        chmod(bin.appendingPathComponent("claude").path, 0o755)
+        let runner = ScriptedHarnessRunner { _ in CommandResult(stdout: Data(), stderr: "Invalid API key · Please run /login", exitCode: 1) }
+        var i = inputs(config(drafters: [Slot(claudeB)]))
+        i.environment["PATH"] = bin.path
+        i.environment["ANTHROPIC_API_KEY"] = "sk-value"
+        let sandbox = AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"))
+        let result = try await executor(runner, sandbox: sandbox).run(PlannedRound(stage: .draft, round: 0, major: true), i)
+        XCTAssertTrue("\(result)".contains("ANTHROPIC_API_KEY"), "\(result)")
+        XCTAssertTrue("\(result)".contains("own login"), "\(result)")
+        XCTAssertFalse("\(result)".contains("sk-value"), "never the value")
+    }
+
     /// Review C-5: the sign-in check a gemini seat runs first (`agy models`) is a launch of the
     /// agent's CLI in the repo too, so it runs inside the sandbox, with nothing writable.
     func testTheSignInPreflightRunsInsideTheSandboxToo() async throws {

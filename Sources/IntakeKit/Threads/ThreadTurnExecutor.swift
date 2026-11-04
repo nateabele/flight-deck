@@ -144,6 +144,11 @@ public struct ThreadTurnExecutor: ThreadTurnExecuting {
         }
         activity.finish(exitCode: result.exitCode)
         try? Data(result.stderr.utf8).write(to: r.runDirectory.appendingPathComponent("stderr"), options: .atomic)
+        // Re-review N-5: a sign-in that fails because a login was withheld says so.
+        if case .failed(let diagnosis, let session) = Self.outcome(agent: r.agent, result: result) {
+            return .failed(FailureDiagnosis.explainingWithheldLogins(diagnosis, withheld: launch.withheldLogins, agent: r.agent),
+                           sessionID: session)
+        }
         return Self.outcome(agent: r.agent, result: result)
     }
 

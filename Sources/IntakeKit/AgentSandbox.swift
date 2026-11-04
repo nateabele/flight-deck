@@ -115,6 +115,9 @@ public struct AgentLaunch: Sendable {
     public let environment: [String: String]
     /// The private temp folder (`TMPDIR` and friends); nil for a disabled sandbox.
     public let scratch: URL?
+    /// The login families the environment allow-list withheld (re-review N-5), by variable
+    /// name, never by value: what a failed sign-in's diagnosis names.
+    public var withheldLogins: [String] = []
 
     public func cleanup() {
         guard let scratch else { return }
@@ -243,7 +246,9 @@ public struct AgentSandbox: Sendable {
         }
         let arguments = Self.parameters(plan).flatMap { ["-D", $0] } + ["-p", Self.profile(plan), invoked]
             + Self.yieldingNestedSandboxes(agent, command.arguments)
-        return AgentLaunch(executable: sandboxExecPath, arguments: arguments, environment: env, scratch: scratch)
+        var launch = AgentLaunch(executable: sandboxExecPath, arguments: arguments, environment: env, scratch: scratch)
+        launch.withheldLogins = Self.withheldLogins(environment)
+        return launch
     }
 
     // MARK: - The profile
@@ -442,6 +447,26 @@ public struct AgentSandbox: Sendable {
     /// Dropped even under an allowed prefix: sockets, and secrets the CLI does not log in with
     /// (each measured CLI logs in from a file or the keychain).
     static let deniedPatterns = ["_SOCK", "_SOCKET", "TOKEN", "API_KEY", "SECRET", "PASSWORD"]
+
+    /// The login families `environment` holds that `allowListed` drops, by name: an API key or
+    /// auth token a CLI could log in with, Bedrock (`AWS_`), Vertex (`GOOGLE_APPLICATION_CREDENTIALS`,
+    /// `CLOUD_ML_`, `CLAUDE_CODE_USE_VERTEX`). Values never appear.
+    static func withheldLogins(_ environment: [String: String]) -> [String] {
+        let kept = allowListed(environment)
+        let dropped = environment.keys.filter { kept[$0] == nil }.sorted()
+        let loginPrefixes = ["ANTHROPIC_", "CLAUDE_", "OPENAI_", "CODEX_", "XAI_", "GROK_", "GEMINI_", "GOOGLE_", "OPENCODE_"]
+        var families = dropped.filter { key in
+            (key.contains("API_KEY") || key.contains("AUTH_TOKEN")) && loginPrefixes.contains { key.hasPrefix($0) }
+        }.map { "an API key (\($0))" }
+        if dropped.contains(where: { $0.hasPrefix("AWS_") }) || environment["CLAUDE_CODE_USE_BEDROCK"] != nil {
+            families.append("Bedrock (AWS_ variables)")
+        }
+        if dropped.contains(where: { $0 == "GOOGLE_APPLICATION_CREDENTIALS" || $0.hasPrefix("CLOUD_ML_") })
+            || environment["CLAUDE_CODE_USE_VERTEX"] != nil {
+            families.append("Vertex (GOOGLE_APPLICATION_CREDENTIALS, CLOUD_ML_ variables)")
+        }
+        return families
+    }
 
     static func allowListed(_ environment: [String: String]) -> [String: String] {
         environment.filter { key, _ in

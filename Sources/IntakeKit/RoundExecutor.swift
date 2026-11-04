@@ -877,8 +877,9 @@ public struct RoundExecutor: Sendable {
         } catch {
             // agy reports its conversation even on a turn that produced no answer, and that
             // turn is resumable (`SchemaRepair`); every other harness still reports none here.
-            outcome = .failed(FailureDiagnosis.classify(exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr,
-                                                        parseError: error is NonZeroExit ? nil : error, agent: choice.agent),
+            let diagnosis = FailureDiagnosis.classify(exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr,
+                                                      parseError: error is NonZeroExit ? nil : error, agent: choice.agent)
+            outcome = .failed(FailureDiagnosis.explainingWithheldLogins(diagnosis, withheld: launch.withheldLogins, agent: choice.agent),
                               sessionID: error is NonZeroExit ? nil : HeadlessOutput.reportedSession(choice.agent, stdout: result.stdout))
         }
         // The finished record goes down BEFORE stderr: a write that fails would otherwise
