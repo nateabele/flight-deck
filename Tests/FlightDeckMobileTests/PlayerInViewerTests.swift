@@ -8,8 +8,11 @@ import XCTest
 /// list) and `VisualSchemeHandler.allowsNavigation`. The viewer's navigation delegate is a private type inside `VisualWebView`, so this test
 /// implements the same one-line decision (`allowsNavigation ? .allow : .cancel`, no new windows) and logs what it was asked.
 ///
-/// The export is `Fixtures/player-export`, written by the real exporter (`engine.exportCheckpoint(id, { player })`, engine
-/// canvas-engine-1+recovery-1.3.0) from the comp in `Resources/Canvas/browser/player-fixture.ts`: screens home (entry), settings, about; viewports
+/// The revision is opened the way the viewer opens it: `VisualViewerModel.entryPath(in:)` and `entryURL` choose the page from the revision's file
+/// list (the export sits under `export/`, as V1/V2 write it), and the state and size switches are the URL's fragment and query.
+///
+/// The export is `Fixtures/player-export/export`, written by the real exporter (`engine.exportCheckpoint(id, { player })`, engine
+/// canvas-engine-1+recovery-1.3.1; static pages, player files, `index.html` and assets) from the comp in `Resources/Canvas/browser/player-fixture.ts`: screens home (entry), settings, about; viewports
 /// phone (default) and desktop; a Button with `navigate`; a TextField whose captured value is "Grace"; and a ManagedHTML node on `about`.
 /// This is an evidence test: it ran green when written, there was no RED.
 @MainActor
@@ -39,7 +42,7 @@ final class PlayerInViewerTests: XCTestCase {
     /// Writes the export into a `VisualCache` as the phone holds it, and opens `url` in a web view built the way the viewer builds it.
     private func open(query: String?, fragment: String?, size: CGSize = CGSize(width: 390, height: 844)) async throws -> (WKWebView, Delegate) {
         let source = repo.appendingPathComponent("Tests/FlightDeckMobileTests/Fixtures/player-export")
-        let paths = ["player.html", "player.js", "document.json", "assets/kit.css"]
+        let paths = try FileManager.default.subpathsOfDirectory(atPath: source.path).filter { var dir: ObjCBool = false; FileManager.default.fileExists(atPath: source.appendingPathComponent($0).path, isDirectory: &dir); return !dir.boolValue }.sorted()
         let cache = VisualCache(directory: cacheDir)
         var files: [WireVisualFile] = []
         for path in paths {
@@ -47,6 +50,11 @@ final class PlayerInViewerTests: XCTestCase {
             XCTAssertTrue(cache.store(data, for: VisualKey(visualID: id, revision: revision, path: path), sha256: sha), path)
             files.append(WireVisualFile(path: path, size: Int64(data.count), sha256: sha))
         }
+        // The viewer's own entry choice, not a hand-written player URL.
+        let model = VisualViewerModel(intake: UUID(), ref: WireVisualRef(id: id, revision: revision, files: files), state: fragment, loader: nil)
+        model.state = fragment; model.size = query?.replacingOccurrences(of: "size=", with: "")
+        XCTAssertEqual(model.entryPath, "export/index.html", "the viewer opens the player, not the first page by name (\(paths.filter { $0.hasSuffix(".html") }.joined(separator: ", ")))")
+        XCTAssertEqual(paths.filter { $0.hasSuffix(".html") }.sorted().first, "export/about@desktop.html", "without index.html the first page by name would have been a static screen")
         let handler = VisualSchemeHandler(cache: cache, visualID: id, revision: revision, files: files)
         let rules = await VisualWebConfig.compileRules()
         XCTAssertNotNil(rules, "the viewer fails closed without its content rules")
@@ -59,13 +67,21 @@ final class PlayerInViewerTests: XCTestCase {
             """, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         let view = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: config)
         let delegate = Delegate(); view.navigationDelegate = delegate; view.uiDelegate = delegate
-        let url = VisualSchemeHandler.url(visualID: id, revision: revision, path: "player.html", fragment: fragment, query: query)
-        XCTAssertEqual(url.absoluteString, "fdvisual://flow/r7/player.html" + (query.map { "?" + $0 } ?? "") + (fragment.map { "#" + $0 } ?? ""))
+        let url = try XCTUnwrap(model.entryURL)
+        XCTAssertEqual(url.absoluteString, "fdvisual://flow/r7/export/index.html" + (query.map { "?" + $0 } ?? "") + (fragment.map { "#" + $0 } ?? ""))
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in delegate.done = c; view.load(URLRequest(url: url)) }
         return (view, delegate)
     }
     private func js(_ view: WKWebView, _ script: String) async throws -> Any? { try await view.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) }
     private func string(_ view: WKWebView, _ expression: String) async throws -> String? { try await js(view, "return String(" + expression + ")") as? String }
+    private func colourCount(_ view: WKWebView, _ rect: CGRect) async throws -> Int {
+        let config = WKSnapshotConfiguration(); config.rect = rect
+        let image = try await view.takeSnapshot(configuration: config)
+        guard let cg = image.cgImage, let data = cg.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return -1 }
+        var seen = Set<UInt32>(); let bpp = cg.bitsPerPixel / 8
+        for y in 0..<cg.height { for x in 0..<cg.width { let o = y * cg.bytesPerRow + x * bpp; seen.insert(UInt32(bytes[o]) << 16 | UInt32(bytes[o + 1]) << 8 | UInt32(bytes[o + 2])) } }
+        return seen.count
+    }
     private func waitFor(_ view: WKWebView, _ condition: String, _ message: String, line: UInt = #line) async throws {
         for _ in 0..<100 { if (try await js(view, "return !!(" + condition + ")") as? Bool) == true { return }; try await Task.sleep(nanoseconds: 50_000_000) }
         XCTFail("never became true: \(message) [\(condition)]", line: line)
@@ -81,16 +97,19 @@ final class PlayerInViewerTests: XCTestCase {
         let screen = try await string(view, "document.body.dataset.fdScreen"), viewport = try await string(view, "document.body.dataset.fdViewport")
         let width = try await string(view, "document.body.getBoundingClientRect().width")
         XCTAssertEqual(screen, "settings"); XCTAssertEqual(viewport, "desktop"); XCTAssertEqual(width, "1000")
-        note("opened fdvisual://flow/r7/player.html?size=desktop#settings -> screen=\(screen ?? "nil") viewport=\(viewport ?? "nil") body width=\(width ?? "nil")")
+        note("viewer entry fdvisual://flow/r7/export/index.html?size=desktop#settings -> screen=\(screen ?? "nil") viewport=\(viewport ?? "nil") body width=\(width ?? "nil")")
         let hidden = try await string(view, "getComputedStyle(document.querySelector('[data-node-id=home-go]')).display")
         XCTAssertEqual(hidden, "none", "the entry screen is not shown")
         let title = try await string(view, "document.title"); XCTAssertEqual(title, "Settings (desktop)")
 
         // 2. The pinned kit stylesheet and the player script both came through the scheme handler.
-        let sheets = try await string(view, "[...document.styleSheets].filter(s => s.href && s.href.startsWith('fdvisual://flow/r7/assets/kit.css')).length")
+        let sheets = try await string(view, "[...document.styleSheets].filter(s => s.href && s.href.startsWith('fdvisual://flow/r7/export/assets/kit.css')).length")
         XCTAssertEqual(sheets, "1", "kit.css applied from fdvisual")
         let radius = try await string(view, "parseFloat(getComputedStyle(document.querySelector('[data-node-id=settings-back]')).borderTopLeftRadius) > 0")
         XCTAssertEqual(radius, "true")
+        // The comp is in the top frame, on screen and hit-testable: the element at the Back button's centre is the button.
+        let top = try await string(view, "(() => { const b = document.querySelector('[data-node-id=settings-back]'), r = b.getBoundingClientRect(); const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return window === window.top && r.width > 10 && r.height > 10 && (hit === b || b.contains(hit)); })()")
+        XCTAssertEqual(top, "true", "the comp's controls are drawn and hit-testable in the top frame")
 
         // 3. The captured TextField value is shown, and typing is local.
         let field = "document.querySelector('[data-node-id=settings-name]')"
@@ -118,6 +137,19 @@ final class PlayerInViewerTests: XCTestCase {
         try await waitFor(view, "document.body.dataset.fdScreen === 'home'", "unknown screen -> entry")
         note("#nope -> screen=home (entry)")
 
+        // 6b. A reload resets the typed value to the captured one: nothing was kept anywhere.
+        _ = try await js(view, "location.hash='#settings'; return 1")
+        try await waitFor(view, "document.body.dataset.fdScreen === 'settings'", "settings again")
+        let beforeReload = try await string(view, field + ".value"); XCTAssertEqual(beforeReload, "Hopper")
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in delegate.done = c; view.reload() }
+        try await waitFor(view, "document.body.dataset.fdScreen === 'settings'", "reloaded on the same screen")
+        let afterReload = try await string(view, field + ".value"); XCTAssertEqual(afterReload, "Grace", "a reload resets the input to the captured value")
+        let storage = try await string(view, "localStorage.length + ':' + sessionStorage.length + ':' + document.cookie.length")
+        XCTAssertEqual(storage, "0:0:0")
+        note("reload: typed \(beforeReload ?? "nil") -> \(afterReload ?? "nil"); storage entries local:session:cookie = \(storage ?? "nil")")
+        _ = try await js(view, "location.hash='#home'; return 1")
+        try await waitFor(view, "document.body.dataset.fdScreen === 'home'", "home again")
+
         // 7. Frames: look at every screen, then the one with the ManagedHTML node.
         _ = try await js(view, "location.hash='#about'; return 1")
         try await waitFor(view, "document.body.dataset.fdScreen === 'about'", "about shown")
@@ -134,6 +166,17 @@ final class PlayerInViewerTests: XCTestCase {
         note("navigation decisions for subframes: \(subframe.isEmpty ? "none asked" : subframe.joined(separator: " | "))")
         let height = try await string(view, "document.querySelector('iframe').getBoundingClientRect().height")
         note("ManagedHTML frame box height: \(height ?? "nil")")
+        // Did the managed markup ("managed content") draw? The lockdown hides the frame's document, so look at its pixels: more than one colour in the
+        // frame's box means text was drawn; one colour is a blank frame.
+        let box = try await string(view, "(() => { const r = document.querySelector('iframe').getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(','); })()")
+        let q = (box ?? "").split(separator: ",").compactMap { Double($0) }
+        let colours = try await colourCount(view, CGRect(x: q[0], y: q[1], width: q[2], height: q[3]))
+        // Control: the same measurement on a control that certainly drew (the Back button) must see more than one colour.
+        let backBox = try await string(view, "(() => { const r = document.querySelector('[data-node-id=about-back]').getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(','); })()")
+        let b = (backBox ?? "").split(separator: ",").compactMap { Double($0) }
+        let control = try await colourCount(view, CGRect(x: b[0], y: b[1], width: b[2], height: b[3]))
+        XCTAssertGreaterThan(control, 1, "the pixel probe can see drawn content")
+        note("ManagedHTML frame pixels: \(colours) distinct colours (1 = blank, more = drawn); control (Back button) \(control)")
         let errorsAfterFrame = try await string(view, "JSON.stringify(window.__errors)"); XCTAssertEqual(errorsAfterFrame, "[]")
         // The player itself is still alive after the frame was decided.
         _ = try await js(view, "document.querySelector('[data-node-id=about-back]').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true})); return 1")

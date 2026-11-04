@@ -137,7 +137,7 @@ checkpoint `<visualID>-r<n>`; `checkpoint.list` and `checkpoint.inspect` return 
 
 ```sh
 flightdeck canvas export-checkpoint CANVAS_ID pairing-r2 --out DIR          # home@phone.html ..., assets/, checkpoint.json
-flightdeck canvas export-checkpoint CANVAS_ID pairing-r2 --out DIR --player # the same, plus player.html, player.js, document.json
+flightdeck canvas export-checkpoint CANVAS_ID pairing-r2 --out DIR --player # the same, plus index.html (= player.html), player.html, player.js, document.json
 flightdeck canvas snapshot CANVAS_ID pairing-r2 --out DIR [--screen ID]... [--viewport ID]...
 ```
 
@@ -148,7 +148,7 @@ this build draws (the current kit is never substituted), `checkpoint_missing` fo
 ### Clickable flows and the player
 
 Give activatable controls a `navigate` prop (kit.md, Flows) to link screens. `--player` adds an interactive, read-only player to the export:
-open `player.html` (`#SCREEN_ID` picks the screen, `?size=VIEWPORT_ID` the viewport; an unknown one is the entry screen and the first viewport).
+open `player.html` or its copy `index.html` (the entry the phone viewer opens first; the reply's `entry` is `index.html`) (`#SCREEN_ID` picks the screen, `?size=VIEWPORT_ID` the viewport; an unknown one is the entry screen and the first viewport).
 Activating a control with `navigate` changes the screen; inputs work on the page and are never saved. The static pages are still written.
-A player export holds at most 64 files and 10 MB (`export_too_large`). On the Mac canvas, the Play button in the header does the same
+A player export holds at most 64 files (`index.html` counts) and 10 MB (`export_too_large`). On the Mac canvas, the Play button in the header does the same
 live: controls respond locally, flows switch screens, and nothing is edited or committed.
