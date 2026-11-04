@@ -192,6 +192,13 @@ struct IntakeDetailView: View {
                 // views' own ran past the window and pushed the bar out of it. The document's
                 // scroller asks for none either, which is why it never did.
                 GeometryReader { _ in taskTakeover(sections) }
+            } else if sections.contains(.tasksOrPlan) {
+                // The Plan side: the same pinned header and one control row as the Tasks side,
+                // so switching between them moves nothing but the content under the row.
+                takeoverHeader(sections)
+                planSideRow
+                Divider()
+                document(sections, header: false)
             } else {
                 document(sections)
             }
@@ -289,19 +296,16 @@ struct IntakeDetailView: View {
     }
 
     /// The scrolling document every state but the review's Tasks side reads as.
-    private func document(_ sections: [DetailLayout.Section]) -> some View {
+    private func document(_ sections: [DetailLayout.Section], header: Bool = true) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    headerBlock(sections)
+                    if header { headerBlock(sections) }
                     if sections.contains(.liveCard) { liveCard.id(Self.cardAnchor) }
                     if sections.contains(.stageBody) { stageBody }
                     if sections.contains(.plan) { planSection }
                     // The Plan side of the review's toggle: today's final plan, under it.
-                    if sections.contains(.tasksOrPlan) {
-                        tasksOrPlanToggle
-                        planSection
-                    }
+                    if sections.contains(.tasksOrPlan) { planSection }
                 }
                 .padding(.horizontal, Metrics.margin)
                 .padding(.vertical, 18)
@@ -358,17 +362,39 @@ struct IntakeDetailView: View {
         service.setTasksOrPlan(side, for: intake.id)
     }
 
-    @ViewBuilder
-    private var tasksOrPlanToggle: some View {
-        if DetailLayout.showsPlanToggle(preset: intake.chosenPreset) {
-            Picker("Show", selection: Binding(get: { side }, set: { show($0) })) {
-                ForEach(DetailLayout.TasksOrPlan.allCases, id: \.self) { Text($0.title).tag($0) }
+    /// The Plan side's copy of the task views' control (Graph | Board | Outline | Plan), so the
+    /// pane has one row of tabs on either side: a view picked here goes back to the tasks in it.
+    /// Sized and inset as `TaskViews`' toolbar, so the control sits where it did on the Tasks side.
+    private var planSideRow: some View {
+        HStack(spacing: 10) {
+            TaskPanePicker(modes: TaskViewMode.allCases, showsPlan: true, selection: .plan) { choice in
+                guard case .view(let mode) = choice else { return }
+                service.setTaskViewMode(mode, for: intake.id)
+                show(.tasks)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .accessibilityIdentifier("intake-tasks-or-plan")
+            Spacer(minLength: 0)
         }
+        .controlSize(.small)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+    }
+
+    /// The header and answered rounds over either side of the takeover, then a divider.
+    @ViewBuilder
+    private func takeoverHeader(_ sections: [DetailLayout.Section]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            headerBlock(sections)
+        }
+        .padding(.horizontal, Metrics.margin)
+        .padding(.top, 18)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        Divider()
+    }
+
+    /// Plan as the view control's fourth segment; nil for a single task, which has no plan side.
+    private var showPlan: (() -> Void)? {
+        DetailLayout.showsPlanToggle(preset: intake.chosenPreset) ? { show(.plan) } : nil
     }
 
     /// From review on, the Tasks side: the header and the toggle over the task views, which fill
@@ -376,20 +402,13 @@ struct IntakeDetailView: View {
     /// zooms on its own, and a page scrolling around it would fight it for the wheel.
     private func taskTakeover(_ sections: [DetailLayout.Section]) -> some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 14) {
-                headerBlock(sections)
-                tasksOrPlanToggle
-            }
-            .padding(.horizontal, Metrics.margin)
-            .padding(.top, 18)
-            .padding(.bottom, 12)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            Divider()
+            takeoverHeader(sections)
             Group {
                 if let reviewTasks, !reviewTasks.nodes.isEmpty {
                     TaskViews(set: reviewTasks, mode: service.taskViewMode(intake.id) ?? TaskViewState.defaultMode(for: intake.state),
                               focus: taskFocus, editing: editActions,
-                              onModeChange: { [service, id = intake.id] in service.setTaskViewMode($0, for: id) })
+                              onModeChange: { [service, id = intake.id] in service.setTaskViewMode($0, for: id) },
+                              onShowPlan: showPlan)
                         .task(id: releasedWatchKey) { await watchReleasedTasks() }
                 } else {
                     InspectorPlaceholder(title: "No Tasks", message: "This change set writes no tasks.")

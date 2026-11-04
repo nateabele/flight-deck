@@ -13,19 +13,8 @@ struct TaskOutlineView: View {
     var body: some View {
         let dimmed = state.dimmed(set)
         let rows = TaskViewState.outline(set, collapsed: state.collapsed, showDropped: state.showDropped)
+        // Expand All, Collapse All and the count sit in the task views' toolbar row.
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Button("Expand All") { state.collapsed = [] }
-                Button("Collapse All") {
-                    state.collapsed = Set(TaskViewState.outline(set, collapsed: [], showDropped: state.showDropped)
-                        .filter(\.hasChildren).map(\.node.id))
-                }
-                Spacer()
-                Text("\(set.nodes.count) tasks").font(.caption).foregroundStyle(.secondary)
-            }
-            .controlSize(.small)
-            .padding(8)
-            Divider()
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 4) {

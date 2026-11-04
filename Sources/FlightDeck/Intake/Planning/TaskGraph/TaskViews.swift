@@ -71,9 +71,10 @@ final class TaskFocusModel: ObservableObject {
     }
 }
 
-/// The task views' host: the Graph | Board | Outline control, search, filters and zoom-to-fit
-/// over whichever view is showing. Selecting a task puts it in `focus.focus`, where the
-/// inspector reads it; ⌘1, ⌘2 and ⌘3 switch view and ⌘F searches.
+/// The task views' host: one row with the Graph | Board | Outline (| Plan) control, search,
+/// filters, zoom-to-fit and the Outline's expand and collapse, over whichever view is showing.
+/// Selecting a task puts it in `focus.focus`, where the inspector reads it; ⌘1, ⌘2 and ⌘3
+/// switch view (⌘4 to the plan, when offered) and ⌘F searches.
 struct TaskViews: View {
     let set: TaskSet
     /// Task Changes: what the round changed, so the inspector can say how.
@@ -85,6 +86,8 @@ struct TaskViews: View {
     /// Review only: what makes the views editable. Every other state passes none and stays read-only.
     var editing: TaskEditActions?
     var onModeChange: (TaskViewMode) -> Void = { _ in }
+    /// From review on: Plan is a fourth segment of the view control, and picking it shows the plan.
+    var onShowPlan: (() -> Void)?
 
     @State private var state: TaskViewState
     /// Built when Graph is first shown (and as the set or filters change), not on every parent redraw.
@@ -94,8 +97,10 @@ struct TaskViews: View {
 
     init(set: TaskSet, diff: TaskSetDiff? = nil, previous: TaskSet? = nil, mode: TaskViewMode,
          modes: [TaskViewMode] = TaskViewMode.allCases, focus: TaskFocusModel = TaskFocusModel(),
-         editing: TaskEditActions? = nil, onModeChange: @escaping (TaskViewMode) -> Void = { _ in }) {
+         editing: TaskEditActions? = nil, onModeChange: @escaping (TaskViewMode) -> Void = { _ in },
+         onShowPlan: (() -> Void)? = nil) {
         self.set = set
+        self.onShowPlan = onShowPlan
         self.diff = diff
         self.previous = previous
         self.modes = modes
@@ -204,14 +209,11 @@ struct TaskViews: View {
 
     private var toolbar: some View {
         HStack(spacing: 10) {
-            if modes.count > 1 {
-                Picker("View", selection: $state.mode) {
-                    ForEach(modes, id: \.self) { Text($0.title).tag($0) }
+            TaskPanePicker(modes: modes, showsPlan: onShowPlan != nil, selection: .view(state.mode)) { choice in
+                switch choice {
+                case .view(let mode): state.mode = mode
+                case .plan: onShowPlan?()
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .accessibilityIdentifier("task-view-mode")
             }
             HStack(spacing: 4) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -249,7 +251,25 @@ struct TaskViews: View {
                     .help("Zoom to fit")
                     .accessibilityIdentifier("task-zoom-to-fit")
             }
+            if state.mode == .outline {
+                Button { state.collapsed = [] } label: { Label("Expand All", systemImage: "rectangle.expand.vertical") }
+                    .buttonStyle(.borderless)
+                    .labelStyle(.iconOnly)
+                    .help("Expand All")
+                    .accessibilityIdentifier("task-outline-expand")
+                Button {
+                    state.collapsed = Set(TaskViewState.outline(set, collapsed: [], showDropped: state.showDropped)
+                        .filter(\.hasChildren).map(\.node.id))
+                } label: { Label("Collapse All", systemImage: "rectangle.compress.vertical") }
+                    .buttonStyle(.borderless)
+                    .labelStyle(.iconOnly)
+                    .help("Collapse All")
+                    .accessibilityIdentifier("task-outline-collapse")
+            }
             Spacer(minLength: 0)
+            if state.mode == .outline {
+                Text("\(set.nodes.count) tasks").font(.caption).foregroundStyle(.secondary)
+            }
         }
         .controlSize(.small)
         .padding(.horizontal, 8)
@@ -265,11 +285,52 @@ struct TaskViews: View {
                         .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
                 }
             }
+            if let onShowPlan {
+                Button("Plan") { onShowPlan() }
+                    .keyboardShortcut(KeyEquivalent(Character("\(TaskViewMode.allCases.count + 1)")), modifiers: .command)
+            }
             Button("Search tasks") { searching = true }
                 .keyboardShortcut("f", modifiers: .command)
         }
         .opacity(0)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// What the pane's one control row picks: a task view, or (from review on) the final plan.
+enum TaskPaneChoice: Hashable {
+    case view(TaskViewMode)
+    case plan
+}
+
+/// Graph | Board | Outline, with Plan as a fourth segment from review on: one control for the
+/// whole pane, shared by the task views' toolbar and the Plan side's, so switching never
+/// stacks a second row of tabs. Hidden when there is only one thing to pick.
+struct TaskPanePicker: View {
+    let modes: [TaskViewMode]
+    let showsPlan: Bool
+    let selection: TaskPaneChoice
+    let pick: (TaskPaneChoice) -> Void
+
+    private var choices: [TaskPaneChoice] { modes.map(TaskPaneChoice.view) + (showsPlan ? [.plan] : []) }
+
+    var body: some View {
+        if choices.count > 1 {
+            Picker("View", selection: Binding(get: { selection }, set: { pick($0) })) {
+                ForEach(choices, id: \.self) { choice in Text(Self.title(choice)).tag(choice) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .accessibilityIdentifier("task-view-mode")
+        }
+    }
+
+    static func title(_ choice: TaskPaneChoice) -> String {
+        switch choice {
+        case .view(let mode): mode.title
+        case .plan: "Plan"
+        }
     }
 }
