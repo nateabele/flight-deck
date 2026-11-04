@@ -22,6 +22,8 @@ struct GrokAdapter: AgentAdapter {
     static let conversationTransfer: AgentConversationTransfer? = GrokConversationTransfer()
     static let dialogDriver: AgentDialogDriver? = GrokDialogDriver()
     static let openPromptReader: AgentOpenPromptReader? = GrokOpenPromptReader()
+    /// "Do you trust the contents of this directory?", shown before grok creates its session.
+    static let trustScreen: AgentTrustScreen? = GrokTrustScreen()
     static let searchCorpus: AgentSearchCorpus? = GrokSearchCorpus()
     static let cloudCatalog: AgentCloudCatalog? = nil
 

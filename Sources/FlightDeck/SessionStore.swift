@@ -8729,7 +8729,11 @@ final class SessionStore: ObservableObject {
     ) -> AnswerDispatch {
         guard let at = locate(id) else { return .unknownSession }
         let agent = repos[at.repo].sessions[at.session].agent
-        guard (agent == .claude || agent == .codex), let driver = agent.dialogDriver else { return .unsupportedAgent }
+        let trustScreen = agent.trustScreen
+        // grok is here for its folder-trust screen alone (`GrokTrustScreen`); every other grok
+        // dialog is answered by the transcript-derived path in `answerPrompt`.
+        guard agent == .claude || agent == .codex || trustScreen != nil, let driver = agent.dialogDriver
+        else { return .unsupportedAgent }
         if answeredPromptTokens[id, default: []].contains(token) { return .duplicate }
         guard statuses[id]?.activity == .waiting else { return .notWaiting }
         guard let injector = injector(for: id) else {
@@ -8744,7 +8748,11 @@ final class SessionStore: ObservableObject {
             recordScreenAbort(.unreadableBeforePress)
             return .unreadableScreen
         }
-        let parseScreen: (String) -> OpenPrompt? = agent == .codex ? CodexScreenPrompt.read : { ScreenPromptReader.read(inViewport: $0) }
+        let parseScreen: (String) -> OpenPrompt? = switch agent {
+        case .codex: CodexScreenPrompt.read
+        case .claude: { ScreenPromptReader.read(inViewport: $0) }
+        default: { trustScreen?.read(inViewport: $0)?.prompt }
+        }
         guard let seen = parseScreen(viewport), seen.callID == call else {
             recordScreenAbort(.screenPromptChanged)
             return .promptChanged
@@ -8752,7 +8760,14 @@ final class SessionStore: ObservableObject {
 
         if answer == .deny {
             remember(answered: token, for: id)
-            driver.deny(injector)
+            // A screen answered by key is declined by the key its decline row prints; Escape or
+            // Ctrl+C on it is a guess nobody probed.
+            if let trust = trustScreen?.read(inViewport: viewport), let keys = trust.keys,
+               let decline = trust.declineRow {
+                injector.sendCharacterKey(keys[decline])
+            } else {
+                driver.deny(injector)
+            }
             return .dispatched
         }
 
@@ -8815,15 +8830,22 @@ final class SessionStore: ObservableObject {
             // interlock — which requires them — reads nothing on it. Its own reader carries the
             // same two facts, the cursor and each row's words, and the same checks are made of
             // them: before any key, and again after the arrows, before the Return.
-            if let trust = ScreenPromptReader.workspaceTrust(inViewport: viewport) {
+            if let trust = trustScreen?.read(inViewport: viewport) {
                 guard trust.rows.indices.contains(index), trust.rows[index] == label else {
                     recordScreenAbort(.screenRowMismatch, focused: trust.focused, viewport: viewport)
                     return .unreadableScreen
                 }
+                // A screen with no cursor to drive (grok's) is answered by the row's own key:
+                // one press, after the identity and row checks above, and nothing to land on.
+                if let keys = trust.keys {
+                    remember(answered: token, for: id)
+                    injector.sendCharacterKey(keys[index])
+                    return .dispatched
+                }
                 return drive(
                     from: trust.focused, to: index,
                     confirm: {
-                        guard let landed = ScreenPromptReader.workspaceTrust(inViewport: $0) else { return false }
+                        guard let landed = trustScreen?.read(inViewport: $0) else { return false }
                         return landed.focused == index && landed.rows[index] == label
                             && landed.prompt.callID == call
                     },
@@ -10780,6 +10802,7 @@ final class SessionStore: ObservableObject {
     /// Safe to run twice in one instant: every flush below is idempotent and
     /// deadline-guarded, and `inject` refuses re-entry for a tab already mid-settle.
     private func maintenanceTick() {
+        refreshRegistrylessTrustScreens()
         // First: a carried draft goes back into its composer before anything else is typed
         // there, so every later injection (which preserves drafts) types around it.
         flushPendingDrafts()
@@ -11681,7 +11704,8 @@ final class SessionStore: ObservableObject {
         for id in waitingIDs {
             // A tab on claude's folder-trust screen has no transcript to probe, and no reason
             // to sit out the debounce below: the screen is all there is, and it is unambiguous.
-            if trustScreenTabs.contains(id), let trust = trustScreen(for: id) {
+            if trustScreenTabs.contains(id) || registrylessTrustTabs.contains(id),
+               let trust = trustScreen(for: id) {
                 calls[id] = trust.prompt.callID
                 offers[id] = trust.prompt
                 stuckPromptEpisodes[id] = nil
@@ -11760,21 +11784,59 @@ final class SessionStore: ObservableObject {
         return ScreenPromptReader.read(inViewport: viewport)
     }
 
-    /// claude's folder-trust screen, when that is what a claude tab is showing. Same rules as
-    /// `screenPrompt(for:)`: claude only, never a sleeping or rolling-over tab, and served from
-    /// the viewport cache.
+    /// A folder-trust screen, when that is what a tab is showing — read with its own agent's
+    /// grammar (`AgentAdapter.trustScreen`; claude's and grok's). Same rules as
+    /// `screenPrompt(for:)`: never a sleeping or rolling-over tab, and served from the viewport
+    /// cache.
     func trustScreen(for id: UUID) -> ScreenPromptReader.WorkspaceTrust? {
-        guard let at = locate(id), repos[at.repo].sessions[at.session].agent == .claude,
+        guard let at = locate(id),
+              let reader = repos[at.repo].sessions[at.session].agent.trustScreen,
               !rollingOver.contains(id),
               let viewport = (injectorOverride ?? surfaces[id])?.readViewport()
         else { return nil }
-        return ScreenPromptReader.workspaceTrust(inViewport: viewport)
+        return reader.read(inViewport: viewport)
     }
 
     /// Claude tabs the last registry tick found with no row and a folder-trust screen up — the
     /// tabs whose `waiting` came from the screen rather than from claude, and the only ones the
     /// trust card and the automatic answer are asked about.
     private var trustScreenTabs: Set<UUID> = []
+
+    /// The same, for agents with **no status registry** (grok): tabs whose `waiting` this store
+    /// put there from a trust screen, because nothing else reports for an agent that has not
+    /// created its session yet. Kept apart from `trustScreenTabs`, which `applyRegistry` rebuilds
+    /// from claude's rows on every tick, and which alone the automatic carry-over answer
+    /// (`answerTrustScreensTrustedElsewhere`, a claude-account feature) walks.
+    private var registrylessTrustTabs: Set<UUID> = []
+
+    /// Gives a registry-less agent's tab on its folder-trust screen the status claude's registry
+    /// tick gives its own: `waiting`, for "folder trust". Run from `maintenanceTick`, which
+    /// every fleet has, since grok has no registry tick of its own.
+    ///
+    /// **Only a tab that is idle or has no status yet is read**, plus the tabs this put there:
+    /// a grok tab mid-turn, or waiting on a permission card its runtime reported, never has its
+    /// screen read for this, so the poll costs nothing while a session runs. When the screen is
+    /// gone the status goes back to `idle`; from there grok's own events (`GrokRuntime`) take
+    /// over, as they did before.
+    private func refreshRegistrylessTrustScreens() {
+        var next = statuses
+        var tabs: Set<UUID> = []
+        for session in repos.flatMap(\.sessions)
+        where !session.agent.hasStatusRegistry && session.agent.trustScreen != nil {
+            let id = session.id
+            let ours = registrylessTrustTabs.contains(id)
+            guard ours || statuses[id] == nil || statuses[id]?.activity == .idle else { continue }
+            if trustScreen(for: id) != nil {
+                next[id] = SessionStatus(activity: .waiting, waitingFor: "folder trust")
+                tabs.insert(id)
+            } else if ours {
+                next[id] = SessionStatus.tree(agent: .idle, waitingFor: nil, subagentCount: subagentCounts[id] ?? 0)
+            }
+        }
+        guard tabs != registrylessTrustTabs || next != statuses else { return }
+        registrylessTrustTabs = tabs
+        commitStatuses(next, backgroundWork: backgroundWorkSessions)
+    }
 
     /// One trust screen as the automatic answer sees it.
     private struct TrustScreenSighting {

@@ -229,6 +229,39 @@ final class CLIRunnerTests: XCTestCase {
         XCTAssertTrue(out.joined().contains("git rebase master"), "\(out)")
     }
 
+    /// A grok tab on its folder-trust screen: the Mac read the dialog off the screen, and the tab
+    /// has no session file yet, so a timeline fetch would answer "unreadable" and end the command.
+    private func trustFleet() -> FleetSnapshot {
+        let call = ScreenPromptID.menu(prompt: "Trust /w/a?", labels: ["Yes, proceed", "No, quit"])
+        let questions = [PromptQuestion(question: "Trust /w/a?", options: [
+            PromptQuestion.Option(label: "Yes, proceed"), PromptQuestion.Option(label: "No, quit"),
+        ])]
+        return FleetSnapshot(projects: [
+            WireProject(id: project, name: "a", path: "/w/a", sessions: [
+                WireSession(id: a, title: "alpha", agent: "grok", activity: "waiting",
+                            openPromptCall: .call(call),
+                            openPrompt: WireOpenPrompt(callID: call, kind: "question", questions: questions)),
+            ]),
+        ])
+    }
+
+    func testPromptShowsAScreenDialogWithoutFetchingATimeline() {
+        let t = FakeTransport()
+        _ = runner("prompt", "alpha", transport: t)
+        t.push(.snapshot(seq: 1, fleet: trustFleet(), reason: .initial))
+        XCTAssertTrue(t.sent.isEmpty, "no timeline request: \(t.sent)")
+        XCTAssertEqual(code, 0, "\(err)")
+        XCTAssertTrue(out.joined().contains("Yes, proceed"), "\(out)")
+    }
+
+    func testAnswerToAScreenDialogGoesStraightToTheMac() {
+        let t = FakeTransport()
+        _ = runner("answer", "alpha", "[[0]]", transport: t)
+        t.push(.snapshot(seq: 1, fleet: trustFleet(), reason: .initial))
+        guard case .cmd(_, .answerPrompt(a, _, _, let answer, _)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        XCTAssertEqual(answer, .answers([[AnswerSelection(index: 0, label: "Yes, proceed")]]))
+    }
+
     func testPromptIgnoresAnOfferTheMacNoLongerNames() {
         let t = FakeTransport()
         _ = runner("prompt", "alpha", transport: t)

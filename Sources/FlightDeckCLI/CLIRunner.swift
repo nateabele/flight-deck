@@ -563,6 +563,13 @@ final class CLIRunner {
     /// 2026-11-02).
     private func derivePrompt(_ token: String, then: @escaping (WireSession, OpenPrompt) -> Void) {
         guard let resolved = session(token) else { return }
+        // A dialog the Mac read off the screen is in no transcript, and its tab may have none at
+        // all yet (an agent on its folder-trust screen has written no session file), so the
+        // fetch below would answer "unreadable" and end the command. The Mac's own words are the
+        // whole answer, so there is nothing to fetch.
+        if let screen = offeredPrompt(resolved), ScreenPromptID.isScreenDerived(screen.callID) {
+            return then(resolved, screen)
+        }
         let cid = transport.send(.timeline(session: resolved.id, anchor: .latest,
                                            limit: TimelineLimits.maxLimit,
                                            agent: resolved.openPromptAgent))
@@ -573,17 +580,22 @@ final class CLIRunner {
             }
             // The fleet as of the page, not the request: the session may have left `waiting`.
             let current = self.session(resolved.id) ?? resolved
-            var offered: OpenPrompt?
-            if current.activity == "waiting", let open = current.openPrompt?.prompt,
-               case .call(let id) = current.openPromptCall, open.callID == id {
-                offered = open
-            }
+            let offered = self.offeredPrompt(current)
             let derived = offered.map { ScreenPromptID.isScreenDerived($0.callID) } == true
                 ? offered
                 : OpenPrompt.find(in: page.items, agent: current.agent, activity: current.activity) ?? offered
             guard let prompt = derived else { return self.fail("no_prompt") }
             then(current, prompt)
         }
+    }
+
+    /// The Mac's own words for the dialog `session` is blocked on, while `openPromptCall` names
+    /// that very call.
+    private func offeredPrompt(_ session: WireSession) -> OpenPrompt? {
+        guard session.activity == "waiting", let open = session.openPrompt?.prompt,
+              case .call(let id) = session.openPromptCall, open.callID == id
+        else { return nil }
+        return open
     }
 
     private func answer(_ prompt: OpenPrompt, session: UUID, choice: CLIAnswerChoice, call: String?,
