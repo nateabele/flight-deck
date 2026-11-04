@@ -2031,6 +2031,16 @@ final class SessionStore: ObservableObject {
                 workingDirectory: { [weak self] conversationID in
                     self?.repos.flatMap(\.sessions)
                         .first { $0.pinnedConversationID == conversationID }?.transcriptDirectory
+                },
+                // The tab's daemon and shell: the grok under them is the one whose registry row
+                // says which session the tab is on (`GrokSessionFiles.successor`).
+                roots: { [weak self] conversationID in
+                    guard let self,
+                          let tab = self.repos.lazy.flatMap(\.sessions)
+                              .first(where: { $0.pinnedConversationID == conversationID })?.id
+                    else { return [] }
+                    return [self.daemonControl.daemonPID(tab), self.processRegistry.process(for: tab)?.identity.pid]
+                        .compactMap { $0 }
                 })
             runtimes[instance] = runtime
             return runtime
