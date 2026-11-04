@@ -4,15 +4,16 @@
 # Findings: docs/superpowers/research/2026-11-04-agent-containers.md.
 #
 #   scripts/agent-container-spike.sh [section ...]
-#     sections: image clis cost files hole network logins  (default: all but logins)
-#     `logins` spends one cheap real turn per CLI (a few tokens each).
+#     sections: image clis cost files hole network  (default: all)
+#
+# Logins are measured through the real launch instead: `probe container-confined <agent>` (no
+# tokens, a decoy login) and `probe container-turn <agent> <model> <repo>` (one cheap real turn,
+# a decoy beside the real login), both in scripts/adapterprobe.
 #
 # Rules it keeps:
 #   - only Flight Deck's objects: the image is `flightdeck-agent:<hash>`, every container is
 #     named `fd-spike-*` and labelled `dev.flightdeck.agent=1`, and only those are removed;
-#   - no credential is printed or left behind: logins are copied into a 0700 temp folder with
-#     every refresh token removed, mounted read-only for one run, and the folder is deleted on
-#     exit; probes use decoys;
+#   - no credential is touched: probes use decoys;
 #   - every command has a timeout and reads no stdin.
 set -uo pipefail
 exec </dev/null
@@ -187,93 +188,6 @@ section_network() {
   timeout 120 "${OPEN[@]}" --name "fd-spike-open-$RANDOM" "$TAG" -c "$probe" 2>&1
   say "  -- AgentContainer's run (firewall, then the agent user)"
   in_box "$TAG" bash -c "$probe" 2>&1
-}
-
-# A copy of each CLI's own login, refresh token removed, in a 0700 folder deleted on exit.
-# Prints nothing of the credential. Claude's comes from the keychain item the CLI itself uses:
-# "Claude Code-credentials", suffixed "-<first 8 hex of sha256(CLAUDE_CONFIG_DIR)>" when set.
-stage_login() {  # $1 agent → prints the folder
-  local dir="$WORK/login-$1"; mkdir -p "$dir"; chmod 700 "$dir"
-  case "$1" in
-    claude)
-      local svc="Claude Code-credentials"
-      [ -n "${CLAUDE_CONFIG_DIR:-}" ] && svc="$svc-$(printf %s "$CLAUDE_CONFIG_DIR" | shasum -a 256 | cut -c1-8)"
-      timeout 10 security find-generic-password -s "$svc" -w 2>/dev/null | python3 -I -c '
-import json, sys, os
-o = json.load(sys.stdin)["claudeAiOauth"]
-token = {k: v for k, v in o.items() if k not in ("refreshToken", "refreshTokenExpiresAt")}
-d = sys.argv[1]
-open(os.path.join(d, ".credentials.json"), "w").write(json.dumps({"claudeAiOauth": token}))
-open(os.path.join(d, "token"), "w").write(o["accessToken"])' "$dir" ;;
-    codex)
-      python3 -I -c '
-import json, sys, os
-a = json.load(open(os.path.expanduser("~/.codex/auth.json"))); a["tokens"]["refresh_token"] = os.environ.get("FD_REFRESH", "")
-open(os.path.join(sys.argv[1], "auth.json"), "w").write(json.dumps(a))' "$dir" ;;
-    grok)
-      python3 -I -c '
-import json, sys, os
-a = json.load(open(os.path.join(os.environ.get("GROK_HOME", os.path.expanduser("~/.grok")), "auth.json")))
-for v in a.values(): v.pop("refresh_token", None)
-open(os.path.join(sys.argv[1], "auth.json"), "w").write(json.dumps(a))' "$dir" ;;
-    gemini)
-      python3 -I -c '
-import json, sys, os
-a = json.load(open(os.path.expanduser("~/.gemini/antigravity-cli/antigravity-oauth-token"))); a["token"].pop("refresh_token", None)
-open(os.path.join(sys.argv[1], "antigravity-oauth-token"), "w").write(json.dumps(a))' "$dir" ;;
-  esac
-  chmod 444 "$dir"/* 2>/dev/null
-  echo "$dir"
-}
-
-# One line per turn: "answered" when the CLI's own result says so, else the error's text.
-verdict() {  # stdin: the run's output
-  python3 -I -c '
-import json, sys
-t = sys.stdin.read(); found = None
-for line in t.splitlines():
-    try: j = json.loads(line)
-    except Exception: continue
-    said = lambda v: str(v or "").strip().strip(".").lower() == "ok"
-    if isinstance(j, dict) and (said(j.get("result")) or said(j.get("text")) or said(j.get("response"))
-                                or (j.get("type") == "item.completed" and "ok" in str(j.get("item", {}).get("text", "")).lower())):
-        found = "answered"
-if not found:
-    try:
-        i = t.index("{"); j = json.JSONDecoder().raw_decode(t[i:])[0]
-        if any(str(j.get(k) or "").strip().strip(".").lower() == "ok" for k in ("result", "text", "response")): found = "answered"
-    except Exception: pass
-if not found and "ok" in t.lower().split(): found = "answered"
-print(found or "FAILED: " + " ".join(t.split())[-160:])'
-}
-
-section_logins() {
-  say "== logins inside the container (one cheap real turn each; refresh tokens removed)"
-  local home="$WORK/home"; mkdir -p "$home"
-  local base=(--mount "type=bind,src=$home,dst=/home/agent" -w /tmp)
-  local d
-  d=$(stage_login claude)
-  row "claude, ~/.claude/.credentials.json (access token only)" "$(in_box "${base[@]}" -e CLAUDE_CONFIG_DIR=/home/agent/.claude \
-    --mount "type=bind,src=$d/.credentials.json,dst=/home/agent/.claude/.credentials.json,readonly" \
-    "$TAG" claude -p "Reply with the single word ok" --model haiku --output-format json 2>&1 | verdict)"
-  row "claude, CLAUDE_CODE_OAUTH_TOKEN (access token)" "$(in_box "${base[@]}" --mount "type=bind,src=$d/token,dst=/run/fd-login/token,readonly" "$TAG" \
-    bash -c 'CLAUDE_CODE_OAUTH_TOKEN=$(cat /run/fd-login/token) exec claude -p "Reply with the single word ok" --model haiku --output-format json' 2>&1 | verdict)"
-  d=$(FD_REFRESH=omit stage_login codex)
-  python3 -I -c 'import json,sys; p=sys.argv[1]; a=json.load(open(p)); a["tokens"].pop("refresh_token"); open(p,"w").write(json.dumps(a))' "$d/auth.json" 2>/dev/null \
-    || { chmod u+w "$d/auth.json"; python3 -I -c 'import json,sys; p=sys.argv[1]; a=json.load(open(p)); a["tokens"].pop("refresh_token"); open(p,"w").write(json.dumps(a))' "$d/auth.json"; }
-  row "codex, auth.json, refresh_token field removed" "$(in_box "${base[@]}" -e CODEX_HOME=/home/agent/.codex --mount "type=bind,src=$d/auth.json,dst=/home/agent/.codex/auth.json,readonly" \
-    "$TAG" codex exec --json -m gpt-6-luna --skip-git-repo-check -s read-only "Reply with the single word ok" 2>&1 | verdict)"
-  rm -rf "$d"; d=$(stage_login codex)
-  row "codex, auth.json, refresh_token empty" "$(in_box "${base[@]}" -e CODEX_HOME=/home/agent/.codex --mount "type=bind,src=$d/auth.json,dst=/home/agent/.codex/auth.json,readonly" \
-    "$TAG" codex exec --json -m gpt-6-luna --skip-git-repo-check -s read-only "Reply with the single word ok" 2>&1 | verdict)"
-  d=$(stage_login grok)
-  row "grok, GROK_HOME/auth.json (no refresh token)" "$(in_box "${base[@]}" -e GROK_HOME=/home/agent/.grok --mount "type=bind,src=$d/auth.json,dst=/home/agent/.grok/auth.json,readonly" \
-    "$TAG" grok -p "Reply with the single word ok" -m grok-4.7 --output-format json 2>&1 | verdict)"
-  row "opencode, no login (opencode/big-pickle)" "$(in_box "${base[@]}" "$TAG" opencode run -m opencode/big-pickle "Reply with the single word ok" 2>&1 | verdict)"
-  d=$(stage_login gemini)
-  row "agy, antigravity-oauth-token (no refresh token)" "$(in_box "${base[@]}" --mount "type=bind,src=$d/antigravity-oauth-token,dst=/home/agent/.gemini/antigravity-cli/antigravity-oauth-token,readonly" \
-    "$TAG" agy -p "Reply with the single word ok" --model gemini-3.8-flash-high --output-format json 2>&1 | verdict)"
-  row "login files left in the home" "$(find "$home" \( -name auth.json -o -name .credentials.json -o -name antigravity-oauth-token \) -size +0 | wc -l | tr -d ' ') non-empty (mount points stay, empty)"
 }
 
 sections=("$@")

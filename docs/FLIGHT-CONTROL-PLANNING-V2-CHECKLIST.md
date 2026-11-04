@@ -39,6 +39,9 @@ Every item is unverified until the maintainer checks it in the GUI.
 - [ ] Unverified. A grok or OpenCode thread's header no longer says "reads files only" (wave 2 stream C: every agent has a shell inside the agent sandbox).
 - [ ] Unverified. A grok or OpenCode thread answers a question that needs `git log` (it runs the command in its sandboxed shell).
 - [ ] Unverified. A thread, a round and triage still run end to end on each agent with the agent sandbox on (stream C), and a Mac without `/usr/bin/sandbox-exec` shows the seat or turn refused with "never runs unconfined".
+- [ ] Unverified. On a Mac with OrbStack, the first planning turn after install starts the agent image build (`~/Library/Application Support/Flight Deck/agent-image/build.log` grows), that turn's thread header says "sandboxed" with "the container image is being built" in its help, and a turn after the build says "in a container" (wave 2 stream F).
+- [ ] Unverified. With OrbStack quit, a thread turn still answers, and its header says "sandboxed", with "the container runtime isn't running" in its help.
+- [ ] Unverified. Stopping a round while a seat runs leaves no `flightdeck-agent-*` container in `docker ps -a`.
 - [ ] Unverified. Notes the agent made show "✦ from thread …" and can be withdrawn.
 - [ ] Unverified. Quit Flight Deck mid-turn and relaunch: the reply arrives, and no turn runs twice.
 - [ ] Unverified. After a round lands, the thread shows "Now reading <round>", and a diff whose passage the round rewrote is stale with Re-propose.

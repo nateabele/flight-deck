@@ -3196,7 +3196,69 @@ decision since the last round, so a refine round keeps the change.
 summaries and pending diffs on `intake.plan`, the conversation on demand (`intake.thread.get`),
 and sends `intake.thread.*` and `intake.diff.decide` only while the detail's `threads` flag is set.
 
-### Agent confinement (planning v2 wave 2, `Sources/IntakeKit/AgentSandbox.swift`)
+### Agent confinement (planning v2 wave 2, `Sources/IntakeKit/AgentSandbox.swift`, `Sources/IntakeKit/AgentContainer/`)
+
+*Containers first (stream F, 2026-11-04).* Every caller below goes through
+`AgentSandbox.confine`, not `wrap`. When `docker` answers (OrbStack or Docker Desktop) and the
+agent image is built, the agent runs in a fresh Linux container (`AgentContainer`). Otherwise it
+runs in the `sandbox-exec` profile described after this, and the launch carries the reason
+(`AgentLaunch.confinementNote`). The Mac sandbox cannot close one hole: any same-user process
+reads every other's environment through `KERN_PROCARGS2` (re-review C, N-3). A container sees
+none of the Mac's processes.
+
+- **Image.** `Sources/IntakeKit/AgentContainer/Dockerfile` is a resource of IntakeKit. It pins
+  Debian trixie-slim by digest, apt packages by version, and each CLI, `br`, `rg` and codex's
+  helpers by version and sha256. The tag is `flightdeck-agent:<first 16 hex of the file's
+  sha256>`, never `latest`. When the image is missing, `AgentContainerRuntime.availability`
+  starts one background `docker build` (one at a time, `build.lock`, progress in
+  `~/Library/Application Support/Flight Deck/agent-image/build.log`). Turns run sandboxed until
+  the build finishes, with "the container image is being built (step N/M)" as their note. A
+  failed build is retried after ten minutes. A good build removes older `flightdeck-agent` tags.
+- **Run.** `docker run --rm --init --pull never --network bridge --cap-drop ALL` (plus
+  `NET_ADMIN`, `SETUID`, `SETGID`, `SETPCAP` for the init alone), `no-new-privileges`, a
+  read-only root, tmpfs `/tmp` and `/run`, IPv6 off, and `--pids-limit 2048`. The labels are
+  `dev.flightdeck.agent=1` and `dev.flightdeck.agent.runner=<pid>:<start time>`. The CLI runs
+  under `timeout 10800`. `AgentLaunch.cleanup` runs `docker rm -f <name>` (a stopped turn's
+  container) and removes the login folder. Each launch first removes any Flight Deck container
+  whose runner pid and start time no longer match a live process (`reapOrphans`). Nothing
+  without the label is ever touched.
+- **`fd-agent-init`** runs as root. It drops all outbound traffic to private, link-local,
+  carrier-NAT, multicast and "this network" ranges, the default gateway, and the runtime's names
+  for the host (`host.docker.internal`, `host.orb.internal`). It keeps DNS to the configured
+  resolver and the internet. Then it becomes `agent` (uid 1000) with every capability, the
+  bounding set and new privileges gone. A rule that fails stops the run.
+- **Mounts** (`AgentContainer.mounts`): the policy's readable folders and a worktree's common
+  `.git`, read-only; the writable folders and the scratch (task copy, `BEADS_DIR`), read-write.
+  Each sits at its Mac path, so paths in prompts, citations, diffs and `ThreadActions` quotes
+  need no translation. A path given through a link (`/var/folders`) is mounted at that name too.
+  The agent's persistent home, `agent-containers/<agent>-<hash of agent, account home, project>`,
+  goes to `/home/agent`, so sessions survive for `--resume`. The login folder goes to
+  `/run/fd-login`. `/`, `/Users`, `/Volumes`, the home folder and any parent of it are refused.
+- **Environment:** the sandbox's allow-list, with `HOME`, `PATH`, `TMPDIR`, every CLI home
+  variable and `XDG_*` moved into the container. git gets `safe.directory=*` plus the sandbox's
+  command-disabling overrides.
+- **Login** (`AgentLogin`): only the turn's CLI's, refresh token removed (codex's emptied: with no
+  field it sends no bearer), refused if it expires within 30 minutes (the turn runs sandboxed,
+  where the CLI can refresh). claude's comes from its keychain item, the others from their
+  files, and opencode's is narrowed to the model's provider. It is written 0600 into a 0700
+  folder beside the scratch, with a `manifest`. The init moves each file into root-owned
+  `/run/fd-live`, which removes it from the Mac at once, and links it from the CLI's path. Every
+  shell, `rg` and `git` the CLI starts is a wrapper (`fd-landlock`) that applies a Landlock
+  ruleset: all of `/` but `/run/fd-live`, inherited by everything below. The CLIs are installed
+  execute-only (0711), which makes them non-dumpable, so their `/proc` entries are root's.
+  agy's in-process `view_file` would still reach the file, so agy is refused in containers too
+  (`AgentContainer.refusedAgents`).
+- **Records:** `RunRecord.confinement`/`confinementNote` in a seat's `run.json`, and
+  `ThreadTurn.confinement`/`confinementNote`. The executor writes `confinement.json` into the
+  turn's run folder, and ThreadRunner copies it onto the turn. The thread header shows
+  "in a container" or "sandboxed", with the note as its help.
+- **Cost** (loaded Mac, load average 180–300): 1.5–2.0 s to start, against 1.5–2.7 s for alpine
+  in the same minute (0.5 s unloaded). First `rg` over this repo inside: 248 ms. First
+  `git log -200`: 176 ms. The research note is
+  `docs/superpowers/research/2026-11-04-agent-containers.md`.
+
+The sandbox, unchanged, is the fallback:
+
 
 Every headless planning agent — round seats (`RoundExecutor.attempt`), thread turns
 (`ThreadTurnExecutor`) and triage (`SystemHeadlessRunner.run(…confinement:…)`) — runs as

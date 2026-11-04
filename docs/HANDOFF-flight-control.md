@@ -362,6 +362,13 @@ Spec §5, §6, §10, §11, with the plan's rulings R1–R9 and the ledger's ruli
   a sign-in that failed for a withheld key says so.
   Grok (`run_terminal_cmd`) and OpenCode (`bash`) threads have a shell under it;
   `threadReadsFilesOnly` is false for all. See ARCHITECTURE.md, "Agent confinement".
+  Wave 2 stream F: with docker or OrbStack running, every planning agent runs in a fresh Linux
+  container instead (`AgentSandbox.confine` → `AgentContainer`). The image is built from
+  `Sources/IntakeKit/AgentContainer/Dockerfile` on first use, with turns sandboxed until it is
+  ready. The container sees only the repo, the workspace, the writable folders and its own home,
+  and reaches the internet but nothing on the Mac. Its CLI's login has no refresh token and is
+  unreadable to its shells (Landlock). agy stays refused. Each turn records where it ran, and
+  the thread header says "in a container" or "sandboxed".
   At most 2 turns run at once per intake (R3). Actions are validated (R6) and retried twice.
 - **Accepting a diff** (`ThreadAccept.append`, used by the Mac's `decideDiff` and the phone's
   `phoneDiffDecide`): `applyThreadDiff` is composed on the newest version of the head — the last

@@ -828,3 +828,44 @@ Stream C: planning agents' reads are confined to the repo and the workspace. The
   says to use the CLI's own login.
 - **N-3 (other processes' environments readable through `KERN_PROCARGS2`)** is waiting on
   The maintainer's decision; seatbelt cannot close it (the re-review measured every rule).
+
+## Errata: wave 2 container (2026-11-04)
+
+Stream F: planning agents run in Linux containers. This is the maintainer's "containers before shipping"
+for N-3. The code (`Sources/IntakeKit/AgentContainer/`) and `docs/ARCHITECTURE.md` ("Agent
+confinement") are the truth. The spike's numbers are in
+`docs/superpowers/research/2026-11-04-agent-containers.md`.
+
+- **F-R1, containers first.** Round seats, thread turns, triage and the sign-in check call
+  `AgentSandbox.confine`. With `docker` running (OrbStack or Docker Desktop) and the image built,
+  the agent runs in a fresh container. Otherwise it runs in stream C's sandbox, which is
+  unchanged, and the launch records why. Apple's `container` CLI is not supported (it is not
+  installed on the Mac this was measured on).
+- **F-R2, the image** is built by Flight Deck from the committed Dockerfile. Every input is pinned.
+  The tag is `flightdeck-agent:<hash>`. The build runs in the background on first use and after
+  any change, and turns run sandboxed meanwhile with the build step as their note.
+- **F-R3, nothing of the Mac's but the mounts.** The repo and the workspace are read-only (a
+  worktree's main `.git` too). The writable folders (A's draft) and the scratch are read-write.
+  The agent also gets its own persistent home, one per agent, account and project, and the
+  turn's login folder. Each Mac path keeps its path inside, so no path translation exists.
+  Measured: no Mac process (5 visible against 1,668), no secret-named variable (0 against 953),
+  no keychain, ssh-agent, home or `/Volumes`.
+- **F-R4, network to the internet, never to the Mac.** `fd-agent-init` drops private,
+  link-local, carrier-NAT and gateway addresses and the runtime's host names before it gives up
+  root. Measured with beacons on the Mac: `host.docker.internal`, `host.orb.internal`,
+  `0.250.250.254`, the LAN and Tailscale addresses and `opencode serve` were all reached without
+  it and all refused with it. API hosts are still reached.
+- **F-R5, logins.** Each turn gets only its own CLI's login, refresh token removed. It moves off
+  the Mac into root-owned memory in the container as the container starts. Every shell, `rg` and
+  `git` the CLI starts runs under Landlock with no access to it. The CLIs are execute-only, so
+  their `/proc` entries are closed to their own shells. A login that expires within 30 minutes is
+  not handed over: that turn runs sandboxed.
+- **F-R6, agy stays refused.** Its in-process `view_file` has no confining setting, and the agy
+  process must read its login, so a container does not change C's ruling.
+- **F-R7, records.** `RunRecord` and `ThreadTurn` gain optional `confinement` and
+  `confinementNote`. The Mac thread header shows "in a container" or "sandboxed".
+- **F-R8, lifecycle.** The container is fresh for each turn and removed after it (`--rm`, then
+  `docker rm -f` on cleanup). A stopped turn's container is removed by name. A container whose
+  runner has gone is removed at the next launch. Each CLI runs under a 3-hour ceiling.
+- **N-3** is closed for every agent that runs in a container. It stays open for the sandbox
+  fallback (a Mac with no container runtime).
