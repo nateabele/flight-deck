@@ -605,6 +605,26 @@ final class ThreadPanelModelTests: XCTestCase {
         XCTAssertEqual(m.header(for: t.id)?.readsFilesOnly, false)
     }
 
+    /// Stream F: the header says where the latest turn's agent ran, and why it wasn't a container.
+    func testTheHeaderSaysWhereTheLatestTurnsAgentRan() {
+        let t = store.add("Why?")
+        let m = model()
+        m.refresh()
+        XCTAssertNil(m.header(for: t.id)?.confinement, "no turn has run an agent yet")
+        var first = ThreadTurn(seq: 1, messageID: "m1", you: "a", checkpoint: 1, startedAt: Date(timeIntervalSince1970: 1))
+        first.confinement = .container
+        var second = ThreadTurn(seq: 2, messageID: "m2", you: "b", checkpoint: 1, startedAt: Date(timeIntervalSince1970: 2))
+        second.confinement = .sandbox
+        second.confinementNote = "the container runtime isn't running"
+        let divider = ThreadTurn(seq: 3, messageID: "d", reply: "Now reading Refine 2", checkpoint: 2,
+                                 startedAt: Date(timeIntervalSince1970: 3))
+        store.turnsByThread[t.id] = [first, second, divider]
+        m.refresh()
+        XCTAssertEqual(m.header(for: t.id)?.confinement, .sandbox, "the latest turn an agent ran, not the divider")
+        XCTAssertEqual(m.header(for: t.id)?.confinementNote, "the container runtime isn't running")
+        XCTAssertEqual(AgentConfinement.sandbox.label, "sandboxed")
+    }
+
     // MARK: Keys, polling lifecycle, refusals
 
     func testBracketKeysSwitchThreadsOnlyWithCommand() {

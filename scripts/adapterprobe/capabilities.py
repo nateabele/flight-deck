@@ -1474,4 +1474,4 @@ ROWS = [
     Row("escape.ownTool", "live", ALL_FIVE, "full", (), _own_tool),
 ]
 
-assert len(ROWS) == 37, f"expected exactly 37 rows, found {len(ROWS)}"
+assert len(ROWS) == 38, f"expected exactly 38 rows, found {len(ROWS)}"
