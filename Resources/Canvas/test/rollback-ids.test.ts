@@ -117,6 +117,21 @@ test('a scoped restore only releases IDs inside the scope', async () => {
   await add('in-sidebar', 'sidebar'); await refuses(add('dead-outside'));
 });
 
+test('a scoped restore frees the IDs the span deleted inside the scope, and only those', async () => {
+  const { engine, edit, add, checkpoint, restore, comment } = await setup();
+  await add('gone'); await edit([{ op: 'remove', nodeId: 'gone' }]);                       // deleted before the checkpoint
+  await checkpoint('base');
+  await add('in-scope', 'sidebar'); await add('in-parent', 'sidebar'); await add('in-child', 'in-parent');
+  await add('noted', 'sidebar'); await comment('noted');
+  await add('out-scope'); await add('moved-out', 'sidebar'); await add('moved-in');
+  await edit([{ op: 'move', nodeId: 'moved-out', parentId: 'page', beforeId: null }, { op: 'move', nodeId: 'moved-in', parentId: 'sidebar', beforeId: null }]);
+  await edit([{ op: 'remove', nodeId: 'in-scope' }, { op: 'remove', nodeId: 'in-parent' }, { op: 'remove', nodeId: 'noted' }, { op: 'remove', nodeId: 'out-scope' }, { op: 'remove', nodeId: 'moved-out' }, { op: 'remove', nodeId: 'moved-in' }]);
+  await restore('base', 'sidebar');
+  assert.deepEqual(engine.state.tombstones, ['gone', 'moved-out', 'noted', 'out-scope']);
+  await add('in-scope', 'sidebar'); await add('in-child', 'in-scope'); await add('moved-in', 'sidebar');
+  for (const id of ['gone', 'out-scope', 'moved-out', 'noted']) await refuses(add(id, 'sidebar'));
+});
+
 test('history select follows the restore rule', async () => {
   const { engine, add, checkpoint, select, comment } = await setup();
   await checkpoint('base'); await add('home'); await add('keep'); await comment('keep');
