@@ -1226,6 +1226,8 @@ struct Probe {
         return ["exit": r.exitCode, "seconds": Date().timeIntervalSince(started), "report": report ?? NSNull(),
                 "written": fm.fileExists(atPath: outside + "/written"),
                 "stdoutTail": String(String(decoding: r.stdout, as: UTF8.self).suffix(600)), "stderrTail": String(r.stderr.suffix(600))]
+    }
+
     static func writeScoped(_ agent: AgentID) -> [String: Any] {
         let draft = URL(fileURLWithPath: "/intake/visuals/v/draft-1", isDirectory: true)
         let request = HeadlessRequest(agent: agent, model: "m", effort: "high", cwd: URL(fileURLWithPath: "/repo"),
