@@ -908,10 +908,16 @@ public struct RoundExecutor: Sendable {
     /// human's browser — is checked with its read-only `signInCheck` first, and a signed-out
     /// account pauses the seat as `authExpired` without the run ever being spawned. A check that
     /// cannot even run falls through to the real run, whose own failure is then diagnosed.
+    /// Review C-5: the check is a launch of the agent's CLI in the repo, so it runs inside the
+    /// sandbox too, with nothing writable; one that cannot be wrapped falls through the same way
+    /// (the real run's wrap then refuses with the reason).
     private func signedOutDiagnosis(_ profile: any AgentProfile, cwd: URL, environment: [String: String]) async -> Diagnosis? {
         let check = profile.signInCheck
-        guard let result = try? await runner.run(executable: profile.binaryName, arguments: check.arguments,
-                                                 cwd: cwd, environment: environment) else { return nil }
+        guard let launch = try? sandbox.wrap((profile.binaryName, check.arguments, []), environment: environment, cwd: cwd,
+                                             policy: AgentSandboxPolicy(readable: [cwd])) else { return nil }
+        defer { launch.cleanup() }
+        guard let result = try? await runner.run(executable: launch.executable, arguments: launch.arguments,
+                                                 cwd: cwd, environment: launch.environment) else { return nil }
         let output = SignInCheckOutput(stdout: String(decoding: result.stdout, as: UTF8.self), stderr: result.stderr,
                                        exitCode: result.exitCode)
         guard case .signedOut(let hint) = check.readiness(output) else { return nil }

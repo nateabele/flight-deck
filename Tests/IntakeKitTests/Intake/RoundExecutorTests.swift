@@ -143,6 +143,24 @@ final class RoundExecutorTests: XCTestCase {
         }
     }
 
+    /// Review C-5: the sign-in check a gemini seat runs first (`agy models`) is a launch of the
+    /// agent's CLI in the repo too, so it runs inside the sandbox, with nothing writable.
+    func testTheSignInPreflightRunsInsideTheSandboxToo() async throws {
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n".utf8).write(to: bin.appendingPathComponent("agy"))
+        chmod(bin.appendingPathComponent("agy").path, 0o755)
+        let runner = ScriptedHarnessRunner { call in ok(call, "s", json(DraftOutput(plan: "# P"))) }
+        var i = inputs(config(drafters: [Slot(ModelChoice(agent: .gemini, model: "gemini-3.8-pro", effort: "high"))]))
+        i.environment["PATH"] = bin.path
+        let sandbox = AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"))
+        _ = try await executor(runner, sandbox: sandbox).run(PlannedRound(stage: .draft, round: 0, major: true), i)
+        let check = try XCTUnwrap(runner.calls.first { $0.arguments.last == "models" }, "\(runner.calls.map(\.arguments))")
+        XCTAssertEqual(check.executable, "/usr/bin/sandbox-exec")
+        XCTAssertTrue(check.arguments.contains(bin.appendingPathComponent("agy").path), "\(check.arguments)")
+        XCTAssertFalse(check.arguments.contains { $0.hasPrefix("WRITE_") }, "the check writes nothing")
+    }
+
     /// Stream C: every seat runs inside the agent sandbox, with the repo and its readable folders
     /// open, and the integrator's work dir writable.
     func testEverySeatRunsInsideTheAgentSandbox() async throws {
