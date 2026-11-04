@@ -17,8 +17,10 @@ final class InfraSessionOwnershipTests: XCTestCase {
         h.registry.machine(named: name).map { $0.state == .gone } ?? true
     }
 
+    /// Until a deadline, not for a count of polls (400 × 10 ms was about 4 s under load).
     private func until(_ condition: () -> Bool) async throws {
-        for _ in 0..<400 where !condition() { try await Task.sleep(nanoseconds: 10_000_000) }
+        let deadline = Date().addingTimeInterval(InfraHarness.waitDeadline)
+        while !condition(), Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(condition())
     }
 

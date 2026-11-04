@@ -233,7 +233,7 @@ final class InfraServiceTests: XCTestCase {
         let tofu = try FakeExecutable.make("tofu", script: FakeExecutable.record(to: log) + "\nsleep 0.3\necho 'OpenTofu v1.8.11'")
         h.resolver = ToolResolver(searchPath: [tofu.deletingLastPathComponent()], managedRoot: h.root.appendingPathComponent("t"),
                                   runner: SystemCommandRunner(), downloader: ToolResolverTests.NoDownload(),
-                                  environment: ["PATH": "/usr/bin:/bin"], spaceFreeRoot: h.root.appendingPathComponent("t2"))
+                                  versionTimeout: InfraHarness.processTimeout, environment: ["PATH": "/usr/bin:/bin"], spaceFreeRoot: h.root.appendingPathComponent("t2"))
         let service = h.service
         async let a = service.tool(.tofu)
         async let b = service.tool(.tofu)
