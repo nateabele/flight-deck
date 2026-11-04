@@ -958,8 +958,13 @@ job leaves `threads/comp-edits/<visual>-r<n>.failed`; the block does not show th
 **Comments.** "Send comments" on an intake comp is delivered by `IntakeCompInbox` into the comp's thread (the newest
 unresolved thread on the visual, else a fixed one the first comment opens on the integrator).
 
-**Phone.** With `comps` in the detail, the viewer opens `export/<state>@<size>.html` from the cache, live. The pages carry no
-script until the canvas session's player script lands (spec, "Errata: wave 2 comps", says what it must look like).
+**Phone.** With `comps` in the detail, a revision with the canvas player opens it in the card and the viewer at
+`<page>?size=<size>#<state>`, where `<page>` is the player entry `export/checkpoint.json` records, else `export/player.html`,
+else `export/index.html` (`CompExportPage.playerPage`): the comp is interactive, and the
+state switch is a hash change in the running page. `CanvasCompMaker` exports the player when `flightdeck canvas --help` lists
+`--player`, and records it as `canvas.ref.json` `player`. A revision without the player opens `export/<state>@<size>.html`,
+live. The viewer's navigation rule admits `about:srcdoc` in a subframe only, and only for a frame still in the page;
+`frameRefusalScript` (its own `WKContentWorld`) removes every frame but `<iframe sandbox="" srcdoc>`. Spec, "Errata: wave 2 player", has the details and what was measured.
 
 ---
 

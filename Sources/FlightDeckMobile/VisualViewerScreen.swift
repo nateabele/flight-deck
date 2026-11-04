@@ -32,6 +32,8 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
     private let diagram: WireVisualFile?
     /// The vendored library by name; nil refuses it. The default is the bundled, hash-checked copy.
     private let library: @Sendable (String) -> Data?
+    /// Hears every URL this handler answers with bytes; a test's ear, nil in the app.
+    var served: ((URL) -> Void)?
 
     init(cache: VisualCache, visualID: String, revision: Int, files: [WireVisualFile],
          library: @escaping @Sendable (String) -> Data? = { VisualSchemeHandler.bundledLibrary($0) }) {
@@ -120,12 +122,16 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
         return c.url?.absoluteString ?? "about:blank"
     }
 
-    /// The only navigations the viewer allows: its own scheme, and the blank page a web view
-    /// starts on. Every other scheme (http, file, data, javascript, tel, ...) is cancelled, which is what
-    /// turns the network off for the page.
-    static func allowsNavigation(to url: URL?) -> Bool {
-        guard let url else { return false }
-        return url.scheme == scheme || url.absoluteString == "about:blank"
+    /// The only navigations the viewer allows. The page itself: its own scheme, and the blank page a
+    /// web view starts on. A frame: `about:srcdoc`, the canvas player's one frame shape (ManagedHTML's
+    /// `<iframe sandbox="" srcdoc>`), and `about:blank`; never a URL, not even our own scheme, so a frame
+    /// with `src` never loads. `targetIsMainFrame` nil is a new window, which is refused. Every other
+    /// scheme (http, file, data, javascript, tel, ...) is cancelled, which is what turns the network
+    /// off for the page.
+    static func allowsNavigation(to url: URL?, targetIsMainFrame: Bool?) -> Bool {
+        guard let url, let targetIsMainFrame else { return false }
+        if targetIsMainFrame { return url.scheme == scheme || url.absoluteString == "about:blank" }
+        return url.absoluteString == "about:srcdoc" || url.absoluteString == "about:blank"
     }
 
     static func mime(_ path: String) -> String {
@@ -154,6 +160,7 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
             urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
             return
         }
+        served?(url)
         // A policy on every response too: script, styles, fonts and fetches only from this scheme.
         let headers = [
             "Content-Type": mime,
@@ -191,6 +198,12 @@ enum VisualWebConfig {
     /// sees), sockets, server events and beacons (also blocked by the rules; removed so a comp
     /// fails fast), workers, the camera, microphone and location, and the window of a child
     /// frame, whose fresh globals would otherwise bring all of these back.
+    ///
+    /// It also closes the ways page script could make a shadow root the frame refusal cannot see, with the same locked
+    /// definitions: `attachShadow` always makes an open root and marks its host (`data-fd-shadow`), so the refusal watches it;
+    /// `setHTMLUnsafe` (element and shadow root) and `Document.parseHTMLUnsafe` parse without declarative shadow roots
+    /// (`innerHTML` and `DOMParser`); `document.write` and `writeln` do nothing. Each captures what it calls at document start,
+    /// so a page that replaces `Reflect.apply`, `String` or a prototype method later changes none of them.
     static let lockdownScript = """
     (() => {
       const gone = (o, k) => { try { Object.defineProperty(o, k, { value: undefined, writable: false, configurable: false }); } catch (e) {} };
@@ -201,8 +214,100 @@ enum VisualWebConfig {
       for (const p of [HTMLIFrameElement.prototype, HTMLFrameElement.prototype, HTMLObjectElement.prototype, HTMLEmbedElement.prototype]) {
         gone(p, 'contentWindow'); gone(p, 'contentDocument'); gone(p, 'getSVGDocument');
       }
+      const lock = (o, k, value) => { try { Object.defineProperty(o, k, { value, writable: false, configurable: false }); } catch (e) {} };
+      const apply = Reflect.apply, text = String, Parser = DOMParser, parse = DOMParser.prototype.parseFromString;
+      const setAttribute = Element.prototype.setAttribute, attach = Element.prototype.attachShadow;
+      const elementHTML = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML').set;
+      const shadowHTML = Object.getOwnPropertyDescriptor(ShadowRoot.prototype, 'innerHTML').set;
+      lock(Element.prototype, 'attachShadow', function attachShadow(init) {
+        const options = { mode: 'open' };
+        if (init && init.delegatesFocus) options.delegatesFocus = true;
+        if (init && init.slotAssignment === 'manual') options.slotAssignment = 'manual';
+        const root = apply(attach, this, [options]);
+        apply(setAttribute, this, ['data-fd-shadow', '']);
+        return root;
+      });
+      if (Element.prototype.setHTMLUnsafe) lock(Element.prototype, 'setHTMLUnsafe', function setHTMLUnsafe(html) { apply(elementHTML, this, [text(html)]); });
+      if (ShadowRoot.prototype.setHTMLUnsafe) lock(ShadowRoot.prototype, 'setHTMLUnsafe', function setHTMLUnsafe(html) { apply(shadowHTML, this, [text(html)]); });
+      if (Document.parseHTMLUnsafe) lock(Document, 'parseHTMLUnsafe', function parseHTMLUnsafe(html) { return apply(parse, new Parser(), [text(html), 'text/html']); });
+      lock(Document.prototype, 'write', function write() {});
+      lock(Document.prototype, 'writeln', function writeln() {});
     })();
     """
+
+    /// The world the frame refusal runs in. It shares the page's DOM but none of its globals or prototypes, so nothing page
+    /// script replaces reaches it.
+    @MainActor static var refusalWorld: WKContentWorld { .world(name: "io.radify.flightdeck.visual-frame-refusal") }
+
+    /// Refuses every frame but the canvas player's one shape, `<iframe sandbox="" srcdoc>` (no `src`, an empty sandbox token
+    /// list). Any other `iframe`, and every `frame`, `object` and `embed`, is removed when it is added or changed, in the
+    /// document and in every shadow root it can see: open ones, and every root `attachShadow` makes (the lockdown marks the
+    /// host). It runs in `refusalWorld`, at document start, in every frame.
+    ///
+    /// What this guarantees: a refused frame is removed before its load can commit, so no script in it runs. WebKit has
+    /// already asked the navigation policy about it by then (the request is made as the frame is inserted, before any script
+    /// can run), and `VisualWebView.Coordinator` cancels a frame load whose frame is gone by the time it decides.
+    ///
+    /// What it cannot see: a closed declarative shadow root written in the page's own HTML. A frame there still loads no URL
+    /// (the navigation rule) and reaches nothing (the rule list and the policy), but a script-running srcdoc in it runs.
+    static let frameRefusalScript = """
+    (() => {
+      const frames = 'iframe, frame, object, embed';
+      const allowed = (e) => e.localName === 'iframe' && !e.hasAttribute('src') && e.hasAttribute('sandbox') && e.getAttribute('sandbox').trim() === '';
+      const refuse = (e) => { if (e.nodeType === 1 && e.matches(frames) && !allowed(e)) e.remove(); };
+      const options = { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'sandbox', 'srcdoc', 'data', 'data-fd-shadow'] };
+      const watched = new WeakSet();
+      const watch = (root) => {
+        if (!root || watched.has(root)) return;
+        watched.add(root);
+        observer.observe(root, options);
+        sweep(root);
+      };
+      const sweep = (n) => {
+        if (n.nodeType === 1) { refuse(n); if (n.shadowRoot) watch(n.shadowRoot); }
+        if (!n.querySelectorAll) return;
+        for (const e of n.querySelectorAll(frames)) refuse(e);
+        for (const e of n.querySelectorAll('*')) if (e.shadowRoot) watch(e.shadowRoot);
+      };
+      const observer = new MutationObserver((records) => {
+        for (const r of records) {
+          if (r.type !== 'attributes') { for (const n of r.addedNodes) sweep(n); }
+          else if (r.attributeName === 'data-fd-shadow') watch(r.target.shadowRoot);
+          else refuse(r.target);
+        }
+      });
+      observer.observe(document, options);
+    })();
+    """
+
+    /// The navigation policy, decision by decision: `VisualSchemeHandler.allowsNavigation`, and for a frame's load, that the
+    /// frame is still in the page. A frame the refusal removed has gone by the time this asks (its removal ran before any
+    /// later task), so asking it anything in `refusalWorld` fails, and its load is cancelled.
+    @MainActor static func decide(_ action: WKNavigationAction, in webView: WKWebView, _ decision: @escaping @MainActor (Bool) -> Void) {
+        let frame = action.targetFrame
+        decide(url: action.request.url, targetIsMainFrame: frame?.isMainFrame, check: { answer in
+            guard let frame else { return answer(.failure(WKError(.javaScriptInvalidFrameTarget))) }
+            webView.callAsyncJavaScript(framePresence, arguments: [:], in: frame, in: refusalWorld) { answer($0) }
+        }, decision)
+    }
+
+    /// What the frame-presence check runs in the frame: it answers `framePresent`.
+    static let framePresence = "return 'present'"
+    static let framePresent = "present"
+
+    /// The decision with the frame-presence check as a parameter, so a test can make it fail. The check runs only for a
+    /// frame's load the rule allows; that load goes ahead only when the check answers `framePresent`. Every error (the frame
+    /// gone, script refused, the process lost) and every other answer cancels it, as does a load with no target frame.
+    @MainActor static func decide(url: URL?, targetIsMainFrame: Bool?, check: (@escaping @MainActor (Result<Any, any Error>) -> Void) -> Void,
+                                  _ decision: @escaping @MainActor (Bool) -> Void) {
+        guard VisualSchemeHandler.allowsNavigation(to: url, targetIsMainFrame: targetIsMainFrame) else { return decision(false) }
+        guard targetIsMainFrame == false else { return decision(true) }
+        // Fail closed: any error, any other answer, is a cancelled load.
+        check { result in
+            guard case .success(let answer) = result, answer as? String == framePresent else { return decision(false) }
+            decision(true)
+        }
+    }
 
     /// The camera and microphone are refused without a prompt.
     static let mediaCaptureDecision: WKPermissionDecision = .deny
@@ -239,6 +344,8 @@ enum VisualWebConfig {
         config.allowsInlineMediaPlayback = true
         config.userContentController.addUserScript(
             WKUserScript(source: lockdownScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        config.userContentController.addUserScript(
+            WKUserScript(source: frameRefusalScript, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: refusalWorld))
         if let rules { config.userContentController.add(rules) }
         return config
     }
@@ -265,6 +372,8 @@ final class VisualViewerModel {
     var comps = false
     private(set) var phase: Phase = .loading
     private(set) var rules: WKContentRuleList?
+    /// The canvas player page, resolved once the files are on the phone (`VisualLoader.playerPage`); nil until then.
+    private(set) var playerPage: String?
     @ObservationIgnored private let loader: VisualLoader?
 
     init(intake: UUID, ref: WireVisualRef, state: String?, size: String? = nil, loader: VisualLoader?) {
@@ -291,7 +400,7 @@ final class VisualViewerModel {
     var isComp: Bool { comps && CompExportPage.isComp(ref.files) }
 
     /// The page with the current state and size; a switch changes this and the web view loads it.
-    var entryURL: URL? { VisualLiveEntry.url(for: ref, state: state, size: size, comps: comps) }
+    var entryURL: URL? { VisualLiveEntry.url(for: ref, state: state, size: size, comps: comps, player: playerPage) }
 
     /// How wide the page is held for `size`, or nil for the whole screen: a size name the Mac draws
     /// at 390 points (`phone`) is centred at 390 on a wider screen, and one as wide as the screen or
@@ -316,7 +425,9 @@ final class VisualViewerModel {
         // network is never shown.
         rules = await VisualWebConfig.compileRules()
         guard rules != nil else { phase = .failed; return }
-        phase = await loader.ensureLive(intake: intake, ref: ref) ? .live : .failed
+        guard await loader.ensureLive(intake: intake, ref: ref) else { phase = .failed; return }
+        playerPage = await loader.playerPage(for: ref)
+        phase = .live
     }
 }
 

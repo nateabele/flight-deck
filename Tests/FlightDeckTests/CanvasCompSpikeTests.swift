@@ -18,6 +18,8 @@ final class InProcessCanvasCLI: CanvasCLI, @unchecked Sendable {
             Task { @MainActor in
                 do {
                     guard case .canvas(let command) = try CLIArguments.parse(["canvas"] + arguments).command else { throw CLIUsageError("not canvas") }
+                    // `canvas --help` never reaches the app: `CLIRunner` prints the usage itself.
+                    if command.operation == "help" { return continuation.resume(returning: CanvasCLIResult(exitCode: 0, stdout: Data(CanvasArguments.help.utf8), stderr: "")) }
                     let input = try stdin.map { try FileHandle(forReadingFrom: $0) }
                     var out: [String] = [], err: [String] = [], cid = 0, requests: [Int: FleetRequest] = [:]
                     var runner: CanvasCommandRunner?
@@ -121,17 +123,24 @@ final class CanvasCompSpikeTests: XCTestCase {
     func testSpikeACompIsMadeHeadlesslyMountedReadOnlyAtItsCheckpointAndATextEditKeepsEveryElementID() async throws {
         // 1. Headless create and stream, with the intake's authority and no tab.
         let made = try await makeRevision("pairing", r: 1, ndjson: Self.ndjson)
-        XCTAssertEqual(made, CanvasCompResult(states: ["home", "settings"], sizes: ["phone", "desktop"], entry: "export/home@phone.html"))
+        XCTAssertEqual(made.states, ["home", "settings"]); XCTAssertEqual(made.sizes, ["phone", "desktop"])
         let r1 = try artifact("pairing", r: 1)
         XCTAssertEqual(r1.checkpointID, "pairing-r1"); XCTAssertEqual(r1.createdBy, "thread")
         let files = Set(try XCTUnwrap(store.revision(VisualID(rawValue: "pairing")!, r: 1)).manifest.files.map(\.path))
         XCTAssertTrue(files.isSuperset(of: ["canvas.ref.json", "export/home@phone.html", "export/settings@desktop.html", "export/checkpoint.json",
                                             "snapshot@home-phone.png", "snapshot@settings-phone.png", "snapshot@home-desktop.png"]), "\(files.sorted())")
+        // Wave 2 stream E: a build whose CLI offers the canvas player exports it, and the revision names it for the phone.
+        let offersPlayer = CanvasArguments.help.contains("--player")
+        XCTAssertEqual(files.isSuperset(of: ["export/player.html", "export/player.js", "export/document.json"]), offersPlayer, "\(files.sorted())")
+        let ref = try JSONDecoder().decode(CanvasCompRef.self, from: XCTUnwrap(store.read(VisualID(rawValue: "pairing")!, r: 1, name: "canvas.ref.json", offset: 0, limit: 65_536)).data)
+        XCTAssertEqual(ref.player, offersPlayer ? "export/player.html" : nil)
+        // The entry is the export's own: the static default page, or `index.html` from a player export that writes one.
+        XCTAssertEqual(made.entry, files.contains("export/index.html") ? "export/index.html" : "export/home@phone.html")
         let png = try XCTUnwrap(store.read(VisualID(rawValue: "pairing")!, r: 1, name: "snapshot@home-phone.png", offset: 0, limit: 10_000_000)).data
         let shot = try XCTUnwrap(NSBitmapImageRep(data: png))
         XCTAssertGreaterThanOrEqual(shot.pixelsWide, 390, "a phone-wide picture")
         XCTAssertFalse(VisualBlockView.isBlank(try XCTUnwrap(NSImage(data: png))), "the canvas's snapshot of home@phone is not blank")
-        evidence.append("1: made pairing-r1 headless as intakeRunner, \(files.count) files, snapshot \(shot.pixelsWide)x\(shot.pixelsHigh)")
+        evidence.append("1: made pairing-r1 headless as intakeRunner, \(files.count) files, snapshot \(shot.pixelsWide)x\(shot.pixelsHigh), player \(ref.player ?? "none")")
 
         // 3 (and the restricted edit): text only, through the attachment model's edit mode; saving makes pairing-r2.
         var saved: CanvasArtifact?
@@ -182,7 +191,10 @@ final class CanvasCompSpikeTests: XCTestCase {
         let cliPath = Self.repo.appendingPathComponent("DerivedData/Build/Products/Debug/Flight Deck.app/Contents/MacOS/flightdeck")
         try XCTSkipUnless(FileManager.default.fileExists(atPath: cliPath.path), "no built flightdeck")
         var env = ProcessInfo.processInfo.environment
-        env["FLIGHT_DECK_CONTROL_SOCKET"] = root.appendingPathComponent("nobody.sock").path
+        // Short on purpose: a unix socket path over 103 bytes is refused before it ever tests "nobody listens".
+        let nobody = "/tmp/fd-\(UUID().uuidString.prefix(8)).sock"
+        defer { try? FileManager.default.removeItem(atPath: nobody) }
+        env["FLIGHT_DECK_CONTROL_SOCKET"] = nobody
         do { _ = try await CanvasCompMaker(cli: FlightdeckCanvasCLI(executable: cliPath, environment: env)).makeAttempt(intake: intake, attempt: attempt, draft: draft); XCTFail() }
         catch { XCTAssertEqual(error as? CanvasCompError, .appNotRunning) }
     }

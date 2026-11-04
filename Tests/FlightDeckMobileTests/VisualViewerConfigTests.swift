@@ -34,10 +34,9 @@ final class VisualViewerConfigTests: XCTestCase {
         XCTAssertTrue(config.defaultWebpagePreferences.allowsContentJavaScript, "interactive comps run their script")
         XCTAssertFalse(config.preferences.javaScriptCanOpenWindowsAutomatically)
         let scripts = config.userContentController.userScripts
-        XCTAssertEqual(scripts.count, 1)
-        XCTAssertEqual(scripts.first?.source, VisualWebConfig.lockdownScript)
-        XCTAssertEqual(scripts.first?.injectionTime, .atDocumentStart, "before any page script")
-        XCTAssertEqual(scripts.first?.isForMainFrameOnly, false, "child frames too")
+        XCTAssertEqual(scripts.map(\.source), [VisualWebConfig.lockdownScript, VisualWebConfig.frameRefusalScript])
+        XCTAssertEqual(scripts.map(\.injectionTime), [.atDocumentStart, .atDocumentStart], "before any page script")
+        XCTAssertEqual(scripts.map(\.isForMainFrameOnly), [false, false], "child frames too")
         XCTAssertFalse(config.websiteDataStore.isPersistent)
         XCTAssertTrue(config.urlSchemeHandler(forURLScheme: "fdvisual") === handler)
     }

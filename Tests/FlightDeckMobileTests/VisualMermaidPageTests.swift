@@ -170,7 +170,7 @@ final class VisualMermaidPageTests: XCTestCase {
         XCTAssertFalse(web.isUserInteractionEnabled)
         XCTAssertFalse(web.scrollView.isScrollEnabled)
         XCTAssertTrue(web.configuration.urlSchemeHandler(forURLScheme: "fdvisual") is VisualSchemeHandler)
-        XCTAssertEqual(web.configuration.userContentController.userScripts.map(\.source), [VisualWebConfig.lockdownScript],
+        XCTAssertEqual(web.configuration.userContentController.userScripts.map(\.source), [VisualWebConfig.lockdownScript, VisualWebConfig.frameRefusalScript],
                        "the same locked-down configuration as the viewer")
         XCTAssertFalse(web.configuration.websiteDataStore.isPersistent)
     }

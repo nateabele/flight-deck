@@ -111,6 +111,22 @@ final class VisualLoader {
         }
     }
 
+    /// The canvas player page of a comp revision (`CompExportPage.playerPage`), chosen once per revision from its
+    /// `checkpoint.json` and kept: the file is read and parsed off the main thread, and a card's body or the viewer's URL
+    /// only ever reads the kept answer. Call it once the revision's files are on the phone (`ensureLive`).
+    func playerPage(for ref: WireVisualRef) async -> String? {
+        let key = "\(ref.id)/r\(ref.revision)"
+        if let known = playerPages[key] { return known }
+        let files = ref.files ?? [], cache = self.cache, id = ref.id, revision = ref.revision
+        let page = await Task.detached(priority: .userInitiated) {
+            CompExportPage.playerPage(files: files, checkpoint: CompExportPage.checkpoint(files: files, visualID: id, revision: revision, cache: cache))
+        }.value
+        playerPages[key] = page
+        return page
+    }
+    /// `playerPage`'s answers, by `<visual>/r<n>`; a revision never changes, so neither does its answer.
+    private var playerPages: [String: String?] = [:]
+
     private func fetch(intake: UUID, visualID: String, revision: Int, file: WireVisualFile, part: String) async -> Data? {
         guard file.size >= 0, file.size <= Int64(VisualLimits.maxBytes) else { return nil }
         var bytes = Data()

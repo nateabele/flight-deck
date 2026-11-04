@@ -11,7 +11,8 @@ import XCTest
 /// does reach it, or a zero would only mean the server was deaf.
 @MainActor
 final class VisualScriptTests: XCTestCase {
-    private final class Beacon: @unchecked Sendable {
+    /// Also used by `CompPlayerViewerTests`.
+    final class Beacon: @unchecked Sendable {
         private let listener: NWListener
         private let lock = NSLock()
         private var count = 0
@@ -54,10 +55,10 @@ final class VisualScriptTests: XCTestCase {
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { done = true }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { done = true }
         // The viewer's own navigation rule, so the viewer case is the viewer as shipped.
-        var policy: ((URL?) -> Bool)?
+        var policy: ((URL?, Bool?) -> Bool)?
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-            decisionHandler((policy?(navigationAction.request.url) ?? true) ? .allow : .cancel)
+            decisionHandler((policy?(navigationAction.request.url, navigationAction.targetFrame?.isMainFrame) ?? true) ? .allow : .cancel)
         }
     }
 
@@ -88,7 +89,7 @@ final class VisualScriptTests: XCTestCase {
         let rules = try XCTUnwrap(compiled)
         let config = VisualWebConfig.makeConfiguration(handler: handler(files), rules: rules)
         let finish = Finish()
-        finish.policy = VisualSchemeHandler.allowsNavigation(to:)
+        finish.policy = VisualSchemeHandler.allowsNavigation(to:targetIsMainFrame:)
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 600), configuration: config)
         web.navigationDelegate = finish
         web.uiDelegate = finish
@@ -137,7 +138,7 @@ final class VisualScriptTests: XCTestCase {
 
     /// Every way a script can open a connection, aimed at the beacon. WebRTC goes through TURN over
     /// TCP so the TCP beacon can see it; the child-frame line uses a fresh frame's own globals.
-    private func attempts(port: UInt16) -> String {
+    static func attempts(port: UInt16) -> String {
         """
         (() => {
           const u = 'http://127.0.0.1:\(port)/';
@@ -169,7 +170,7 @@ final class VisualScriptTests: XCTestCase {
         let finish = Finish()
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         web.navigationDelegate = finish
-        web.loadHTMLString("<html><body><script>\(attempts(port: beacon.port))</script></body></html>", baseURL: nil)
+        web.loadHTMLString("<html><body><script>\(Self.attempts(port: beacon.port))</script></body></html>", baseURL: nil)
         await settle(finish, extra: 3)
         XCTAssertGreaterThan(beacon.hits, 0, "the control: without the lockdown the script does reach loopback")
     }
@@ -198,7 +199,7 @@ final class VisualScriptTests: XCTestCase {
         defer { beacon.stop() }
         let (web, finish) = try await viewer([
             "export/index.html": "<html><body><script src=\"try.js\"></script></body></html>",
-            "export/try.js": attempts(port: beacon.port),
+            "export/try.js": Self.attempts(port: beacon.port),
         ])
         XCTAssertTrue(finish.done)
         try? await Task.sleep(for: .seconds(3))
@@ -239,7 +240,7 @@ final class VisualScriptTests: XCTestCase {
         let beacon = try Beacon()
         try await beacon.start()
         defer { beacon.stop() }
-        let hostile = Data(attempts(port: beacon.port).utf8)
+        let hostile = Data(Self.attempts(port: beacon.port).utf8)
         let source = """
             graph TD
               A["<img src='http://127.0.0.1:\(beacon.port)/label.png'>"] --> B
@@ -254,7 +255,7 @@ final class VisualScriptTests: XCTestCase {
         let compiled = await VisualWebConfig.compileRules()
         let config = VisualWebConfig.makeConfiguration(handler: handler, rules: try XCTUnwrap(compiled))
         let finish = Finish()
-        finish.policy = VisualSchemeHandler.allowsNavigation(to:)
+        finish.policy = VisualSchemeHandler.allowsNavigation(to:targetIsMainFrame:)
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 600), configuration: config)
         web.navigationDelegate = finish
         web.uiDelegate = finish
@@ -285,7 +286,7 @@ final class VisualScriptTests: XCTestCase {
         let compiled = await VisualWebConfig.compileRules()
         let config = VisualWebConfig.makeConfiguration(handler: handler, rules: try XCTUnwrap(compiled))
         let finish = Finish()
-        finish.policy = VisualSchemeHandler.allowsNavigation(to:)
+        finish.policy = VisualSchemeHandler.allowsNavigation(to:targetIsMainFrame:)
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 600), configuration: config)
         web.navigationDelegate = finish
         web.uiDelegate = finish
@@ -313,7 +314,7 @@ final class VisualScriptTests: XCTestCase {
         let coordinator = VisualWebView.Coordinator()
         let web = VisualWebView.make(handler: handler([
             "export/index.html": "<html><body><script src=\"try.js\"></script><img src=\"http://127.0.0.1:\(beacon.port)/img\"></body></html>",
-            "export/try.js": attempts(port: beacon.port),
+            "export/try.js": Self.attempts(port: beacon.port),
         ]), rules: try XCTUnwrap(compiled), interactive: false, coordinator: coordinator)
         web.frame = CGRect(x: 0, y: 0, width: 390, height: 300)
         web.load(URLRequest(url: VisualSchemeHandler.url(visualID: "flow", revision: 1, path: "export/index.html")))
