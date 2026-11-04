@@ -60,6 +60,17 @@ final class GrokStoreTests: XCTestCase {
                        "grok -s \(session.pinnedConversationID.uuidString.lowercased())\n")
     }
 
+    /// `/quit` leaves a bare shell. grok has no registry row to lose, so the tab kept the last
+    /// thing grok reported (idle) for good, and the phone showed a typeable agent (live, 2026-11-04).
+    func testAGrokTabWhoseAgentExitedHasNoStatus() async throws {
+        let (store, _, id) = try await makeStore(activity: .idle, screen: "tui-idle.synthetic")
+        XCTAssertNotNil(store.status(for: id))
+        store.apply(.lifecycle(.absent), to: id)
+        XCTAssertNil(store.status(for: id), "the agent is gone; idle would be a lie")
+        store.apply(.activity(.idle), to: id)
+        XCTAssertEqual(store.status(for: id)?.activity, .idle, "a relaunch in the same tab reports again")
+    }
+
     /// The card focuses always-approve; allow presses the plain "Yes" row's own key, and no
     /// Return or arrow ever reaches the terminal.
     func testAllowPressesTheYesKeyAndNeverReturn() async throws {

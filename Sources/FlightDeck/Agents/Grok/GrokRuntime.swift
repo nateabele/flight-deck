@@ -124,6 +124,7 @@ final class GrokSessionWatcher {
     private var registered: Bool?
     private var fold = GrokStatusFold()
     private var reported: SessionActivity?
+    private var reportedSubagents: Int?
     private var announcedLive = false
     private var lastManualTitle: String?
     private var isPolling = false
@@ -196,6 +197,9 @@ final class GrokSessionWatcher {
             } else if !listed, wasListed {
                 // The TUI exited and the tab is back at its shell: nothing to type into.
                 announcedLive = false
+                // The store drops the status of a tab whose grok is gone; forgetting what was
+                // reported is what lets a relaunch in the same tab report idle again.
+                reported = nil
                 onEvent(.lifecycle(.absent))
             }
         }
@@ -214,10 +218,16 @@ final class GrokSessionWatcher {
             case .signals(let signals): discrete = [.outputSignals(signals)]
             case .childPermissions(let count): fold.apply(childPermissions: count)
             }
-            report()
+            // `waiting` is held back until the whole pass is folded. An auto-allowed tool writes
+            // its `permission_requested` / `permission_resolved` pair in the same millisecond, so
+            // a pass reads both and a per-line report would announce a card that was never up:
+            // the phone would notify, and `send --wait` (which ends on `waiting`) would return
+            // mid-turn. A real card is still unresolved when the pass ends, and is reported then.
+            if fold.activity != .waiting { report() }
             discrete.forEach(onEvent)
         }
-        if announcedLive { report() }
+        if announcedLive || !scan.steps.isEmpty { report() }
+        reportSubagentCount(scan.children.count)
         if !scan.messages.isEmpty {
             onMessages(scan.directory.appendingPathComponent(GrokSessionFiles.transcriptName), scan.messages)
         }
@@ -239,6 +249,14 @@ final class GrokSessionWatcher {
             ?? self.directory.deletingLastPathComponent()
                 .appendingPathComponent(id.uuidString.lowercased(), isDirectory: true)
         return directory.appendingPathComponent(GrokSessionFiles.transcriptName)
+    }
+
+    /// The running subagents (`scan.children` holds only those), on change only. Their permission
+    /// cards are `GrokSubagents`' business; this is the count the sidebar and the phone show.
+    private func reportSubagentCount(_ count: Int) {
+        guard count != (reportedSubagents ?? 0) else { return }
+        reportedSubagents = count
+        onEvent(.subagentCount(count))
     }
 
     /// Activity is reported on change only, idle included: the first line after attach

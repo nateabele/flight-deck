@@ -152,10 +152,17 @@ struct GrokAdapter: AgentAdapter {
     /// makes `grok -r` try a network restore and exit 1 ("Failed to restore session from
     /// remote … 404"), with no fresh session (probed). `grok -s <id>` is then valid precisely
     /// because the failed resume never created a directory for that id.
+    ///
+    /// **The flags are typed once, through `sh -c`, not twice around `||`.** The command is
+    /// typed into the tab's shell the moment the pty opens, while the tty is still in canonical
+    /// mode, and the kernel drops a line past 1023 bytes (measured: 1000 arrives, 1400 never
+    /// completes). The orientation alone is ~650 bytes, so `grok -r … || grok -s …` carried it
+    /// twice, was cut off mid-flag, and the tab sat at a half-typed line forever. `sh -c` reads
+    /// the same in zsh, bash and fish; `"$@"` is the flags.
     func resumeCommand(_ binding: AgentBinding, _ session: Session, _ options: AgentOptions) -> String {
         let id = binding.conversationID.uuidString.lowercased()
-        let tail = flags(options) + rulesFlag
-        return "grok -r \(id)\(tail) || grok -s \(id)\(tail)\n"
+        let script = #"id=$1; shift; grok -r "$id" "$@" || grok -s "$id" "$@""#
+        return "sh -c '\(script)' sh \(id)\(flags(options))\(rulesFlag)\n"
     }
 
     /// The typed `/rename <name>` (`SessionStore.injectPendingRename`, through `textChannel`)

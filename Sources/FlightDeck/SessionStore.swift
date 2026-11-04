@@ -12404,6 +12404,15 @@ final class SessionStore: ObservableObject {
         // `sessions.json`.
         case .lifecycle(let readiness):
             composerReadinessByTab[tabID] = readiness
+            // An agent with no status registry (grok) has no row to lose when it exits, so its
+            // last report would read idle at a bare shell for good. `.absent` is its exit:
+            // the status goes, as a claude tab's does when its registry row does.
+            if readiness == .absent, statuses[tabID] != nil,
+               session(for: tabID)?.agent.hasStatusRegistry == false {
+                var next = statuses
+                next.removeValue(forKey: tabID)
+                commitStatuses(next, backgroundWork: backgroundWorkSessions)
+            }
         case .rebound(let binding):
             repinRebound(tabID, to: binding)
         }
