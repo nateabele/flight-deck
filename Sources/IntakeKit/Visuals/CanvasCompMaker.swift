@@ -114,19 +114,16 @@ public struct CanvasCompMaker: CanvasCompMaking {
             guard existing["label"] as? String == attempt.staging else { throw CanvasCompError.failed("\(attempt.staging) is another writer's checkpoint") }
         } else {
             let records = try Self.records(draft.appendingPathComponent(CanvasCompFiles.source))
-            // The base: the comp revision the agent was shown, or the job's anchor, retained at the head the
-            // first time and found by every later attempt (NEW-5). Attempt k never builds on attempt k-1.
+            // The base: the comp revision the agent was shown, or the job's anchor, the visual's empty
+            // document root, made the first time and found by every later attempt (NEW-5, round 7).
+            // Attempt k never builds on attempt k-1, nor on what an earlier job left.
             if let found = Self.entry(attempt.base, in: list) {
                 guard !attempt.anchors || found["label"] as? String == attempt.base else {
                     throw CanvasCompError.failed("\(attempt.base) is another writer's checkpoint")
                 }
             } else {
                 guard attempt.anchors else { throw CanvasCompError.failed("\(attempt.base), the revision this comp changes, is not in the canvas") }
-                guard let head = list["revision"] as? String, let branch = list["branchId"] as? String else {
-                    throw CanvasCompError.failed("the canvas did not report its head revision")
-                }
-                try await create(canvas, checkpoint: attempt.base, actor: "producer", label: attempt.base, at: (head, branch))
-                list = try await listing(canvas)
+                try await anchorOnEmptyRoot(canvas, as: attempt.base, list: &list)
             }
             var retained = false
             for round in 0..<Self.settleAttempts where !retained {
@@ -186,6 +183,57 @@ public struct CanvasCompMaker: CanvasCompMaking {
     }
 
     // MARK: Pieces
+
+    /// Retains the visual's empty document root (the `document` root with no props and no children, as
+    /// the engine makes a new canvas) as `anchor` (round 7). The head is retained as `<anchor>-from`,
+    /// read through its export, and every child of the root deleted and every root prop unset in one
+    /// record named for that head; the result is retained as `anchor`. A head already empty is retained
+    /// as it is.
+    private func anchorOnEmptyRoot(_ canvas: String, as anchor: String, list: inout [String: Any]) async throws {
+        let from = "\(anchor)-from"
+        if Self.entry(from, in: list) == nil {
+            guard let head = list["revision"] as? String, let branch = list["branchId"] as? String else {
+                throw CanvasCompError.failed("the canvas did not report its head revision")
+            }
+            try await create(canvas, checkpoint: from, actor: "producer", label: from, at: (head, branch))
+            list = try await listing(canvas)
+        }
+        guard let saved = Self.entry(from, in: list) else { throw CanvasCompError.failed("\(from) was not retained") }
+        let base = try await settle(canvas, on: from, saved: saved, list: &list)
+        let read = FileManager.default.temporaryDirectory.appendingPathComponent("fd-anchor-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: read) }
+        let exported = try await call(["export-checkpoint", canvas, from, "--out", read.path], stdin: nil)
+        guard exported.exitCode == 0 else { throw Self.failure(exported, doing: "read \(from)") }
+        guard let data = try? Data(contentsOf: read.appendingPathComponent("checkpoint.json")),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let root = ((object["document"] as? [String: Any])?["nodes"] as? [String: Any])?["root"] as? [String: Any] else {
+            throw CanvasCompError.failed("\(from)'s export does not show its document root")
+        }
+        let children = root["children"] as? [String] ?? []
+        let props = (root["props"] as? [String: Any])?.keys.sorted() ?? []
+        // The root's declaration first: its screens name the children deleted after it.
+        var ops: [[String: Any]] = props.isEmpty ? [] : [["op": "set", "id": "root", "unset": props]]
+        ops += children.map { ["op": "del", "id": $0] }
+        var head = base
+        if !ops.isEmpty {
+            // At most 512 ops a record: the first record names the head it empties, the rest follow it.
+            let records: [[String: Any]] = stride(from: 0, to: ops.count, by: 500).enumerated().map { i, start in
+                ["id": "\(anchor)-empty-\(Self.shortHash(base.branch + "|" + base.revision))-\(i)", "ops": Array(ops[start..<min(start + 500, ops.count)])]
+            }
+            let tagged = try Self.tag(records, as: "anchor", at: base.revision)
+            defer { try? FileManager.default.removeItem(at: tagged) }
+            let streamed = try await call(["stream", canvas], stdin: tagged)
+            guard streamed.exitCode == 0 else { throw Self.failure(streamed, doing: "empty the canvas for \(anchor)") }
+            list = try await listing(canvas)
+            guard let now = list["revision"] as? String, let branch = list["branchId"] as? String,
+                  Self.lastCommitted(streamed.stdout).map({ $0 == now }) ?? true else {
+                throw CanvasCompError.failed("the canvas head moved while \(anchor) was made")
+            }
+            head = (now, branch)
+        }
+        try await create(canvas, checkpoint: anchor, actor: "producer", label: anchor, at: head)
+        list = try await listing(canvas)
+    }
 
     /// The intake's canvas for the visual, made or found, once it is ready.
     private func open(intake: UUID, visualID: String) async throws -> (canvas: String, document: String) {
@@ -363,8 +411,15 @@ public struct CanvasCompMaker: CanvasCompMaking {
     static func failure(_ result: CanvasCLIResult, doing what: String) -> CanvasCompError {
         if result.exitCode == FlightdeckCanvasCLI.unreachable { return .appNotRunning }
         if result.stderr.contains("canvas_disabled") { return .canvasDisabled }
-        let said = (result.stderr.isEmpty ? String(decoding: result.stdout.suffix(2000), as: UTF8.self) : result.stderr)
+        var said = (result.stderr.isEmpty ? String(decoding: result.stdout.suffix(2000), as: UTF8.self) : result.stderr)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        // A stream says why each record was refused on its result lines, not on stderr.
+        let why = String(decoding: result.stdout, as: UTF8.self).split(whereSeparator: \.isNewline).compactMap { line -> String? in
+            guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  ["refused", "rejected"].contains(object["status"] as? String ?? "") else { return nil }
+            return "\(object["code"] as? String ?? "?"): \(object["message"] as? String ?? "")"
+        }
+        if !result.stderr.isEmpty, !why.isEmpty { said += " (" + why.joined(separator: "; ") + ")" }
         return .failed("couldn't \(what): \(said.isEmpty ? "exit \(result.exitCode)" : String(said.suffix(2000)))")
     }
 

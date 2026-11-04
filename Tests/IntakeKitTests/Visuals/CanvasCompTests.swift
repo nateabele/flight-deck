@@ -5,7 +5,7 @@ import CryptoKit
 /// A canvas behind `flightdeck canvas …`, as the app answers it: one intake canvas, its head, its checkpoints, and the
 /// files `export-checkpoint` and `snapshot` write. Every call is logged by its verb.
 final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
-    struct Checkpoint { var rev: Int; var branch: String; var label: String; var content = "" }
+    struct Checkpoint { var rev: Int; var branch: String; var label: String; var content = ""; var children: [String] = [] }
     private let lock = NSLock()
     private var _log: [[String]] = []
     private var nextRev = 1
@@ -13,6 +13,8 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
     /// What the head holds: a restore takes its checkpoint's, a stream appends the NDJSON, a typed
     /// edit appends "+typed"; a checkpoint keeps the head's, and the export pages carry it.
     private(set) var content = ""
+    /// The root's children at the head: every node an op names; a `del` of each empties the head.
+    private(set) var children: [String] = []
     /// A verb that fails once (exit 1), then answers as usual.
     var failOnce: String?
     /// After this `apply` kind (or verb) answers, the head moves once, as another writer would;
@@ -38,11 +40,13 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
     var log: [[String]] { lock.withLock { _log } }
     var verbs: [String] { log.map { $0[0] == "apply" ? "apply:" + (Self.kind($0[2]) ?? "?") : $0[0] } }
     /// A checkpoint retained at the current head, by the agent path unless a label says otherwise.
-    func retain(_ checkpoint: String, label: String? = nil, content: String? = nil) {
+    func retain(_ checkpoint: String, label: String? = nil, content: String? = nil, children: [String]? = nil) {
         lock.withLock {
             // New content is a new revision of the head.
             if let content { self.content = content; nextRev += 1; head.rev = nextRev }
-            checkpoints[checkpoint] = Checkpoint(rev: head.rev, branch: head.branch, label: label ?? CanvasCompMaker.producerLabel(checkpoint), content: self.content)
+            if let children { self.children = children }
+            checkpoints[checkpoint] = Checkpoint(rev: head.rev, branch: head.branch, label: label ?? CanvasCompMaker.producerLabel(checkpoint),
+                                                 content: self.content, children: self.children)
         }
     }
     /// What an unsaved human text edit does: a new revision on another branch (a restore, then a `text` op).
@@ -87,7 +91,15 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
             let halt = haltAfterRecords
             haltAfterRecords = nil
             for record in records.prefix(halt ?? records.count) {
-                content += String(decoding: try JSONSerialization.data(withJSONObject: record["ops"] ?? [], options: [.sortedKeys]), as: UTF8.self)
+                let ops = record["ops"] as? [[String: Any]] ?? []
+                let deleted = ops.filter { $0["op"] as? String == "del" }.compactMap { $0["id"] as? String }
+                if !deleted.isEmpty || ops.contains(where: { $0["id"] as? String == "root" }) {
+                    children.removeAll { deleted.contains($0) }
+                    if children.isEmpty { content = "" }
+                    continue
+                }
+                for id in ops.compactMap({ $0["id"] as? String }) where id != "root" && !children.contains(id) { children.append(id) }
+                content += String(decoding: try JSONSerialization.data(withJSONObject: ops, options: [.sortedKeys]), as: UTF8.self)
             }
             nextRev += 1; head.rev = nextRev
             if halt != nil { return CanvasCLIResult(exitCode: 1, stdout: Data(), stderr: "flightdeck: stream halted (1 committed)") }
@@ -103,7 +115,8 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
                 guard command["expectedRevision"] as? String == "rev\(head.rev)", command["expectedBranchId"] as? String == head.branch else {
                     return CanvasCLIResult(exitCode: 1, stdout: Data(), stderr: "flightdeck: stale: the head moved")
                 }
-                checkpoints[command["checkpointId"] as! String] = Checkpoint(rev: head.rev, branch: head.branch, label: command["label"] as? String ?? "", content: content)
+                checkpoints[command["checkpointId"] as! String] = Checkpoint(rev: head.rev, branch: head.branch, label: command["label"] as? String ?? "",
+                                                                             content: content, children: children)
                 return ok(["revision": "rev\(head.rev)"])
             case "scope.inspect": return ok(["scopeHash": String(repeating: "a", count: 64), "revision": "rev\(head.rev)"])
             case "restore.preview": return ok(["plan": ["planHash": String(repeating: "b", count: 64)]])
@@ -114,6 +127,7 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
                 let target = request["checkpointId"] as! String
                 restoredTo.append(target)
                 content = checkpoints[target]?.content ?? ""
+                children = checkpoints[target]?.children ?? []
                 nextRev += 1; head = (nextRev, "restored-\(nextRev)")
                 return ok(["revision": "rev\(head.rev)", "branchId": head.branch])
             default: return ok([:])
@@ -124,7 +138,9 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
             let manifest: [String: Any] = ["format": "flightdeck-checkpoint-export", "checkpointId": arguments[2], "entry": "home@phone.html",
                                            "defaultScreen": "home", "defaultViewport": "phone",
                                            "screens": [["id": "settings", "label": "Settings"], ["id": "home", "label": "Home"]],
-                                           "viewports": [["id": "desktop"], ["id": "phone"]]]
+                                           "viewports": [["id": "desktop"], ["id": "phone"]],
+                                           "document": ["nodes": ["root": ["id": "root", "type": "document", "props": [String: Any](),
+                                                                           "children": checkpoints[arguments[2]]?.children ?? []]]]]
             try JSONSerialization.data(withJSONObject: manifest).write(to: out.appendingPathComponent("checkpoint.json"))
             let held = checkpoints[arguments[2]]?.content ?? ""
             for page in ["home@phone", "home@desktop", "settings@phone", "settings@desktop"] {
@@ -164,15 +180,17 @@ final class CanvasCompMakerTests: XCTestCase {
         let cli = FakeCanvasCLI()
         let tried = attempt("settings-flow", base: nil)
         _ = try await maker(cli).makeAttempt(intake: intake, attempt: tried, draft: draft)
-        XCTAssertEqual(cli.verbs, ["create", "apply:checkpoint.list", "apply:checkpoint.create", "apply:checkpoint.list",
+        // The anchor: the head retained and read, already the empty root here, so retained as it is.
+        XCTAssertEqual(cli.verbs, ["create", "apply:checkpoint.list", "apply:checkpoint.create", "apply:checkpoint.list", "export-checkpoint",
+                                   "apply:checkpoint.create", "apply:checkpoint.list",
                                    "stream", "apply:checkpoint.list", "apply:checkpoint.create",
                                    "apply:checkpoint.list", "export-checkpoint", "snapshot"])
         XCTAssertEqual(cli.log[0], ["create", "--intake", intake.uuidString, "--visual", "settings-flow"])
-        XCTAssertNotNil(cli.checkpoint("settings-flow-job-j-base"), "a first revision anchors the head before it streams (NEW-5)")
+        XCTAssertNotNil(cli.checkpoint("settings-flow-job-j-base"), "a first revision anchors on the empty root before it streams (NEW-5)")
         XCTAssertTrue(cli.streamed.first?.contains("r1-a") == true, "the agent's records were streamed, under the attempt's tag")
         XCTAssertNotNil(cli.checkpoint("settings-flow-job-j-a1"))
         XCTAssertNil(cli.checkpoint("settings-flow-r1"), "no revision before it validates")
-        XCTAssertEqual(cli.log[8], ["export-checkpoint", "c1", "settings-flow-job-j-a1", "--out", draft.appendingPathComponent("export").path])
+        XCTAssertEqual(cli.log[11], ["export-checkpoint", "c1", "settings-flow-job-j-a1", "--out", draft.appendingPathComponent("export").path])
         XCTAssertFalse(FileManager.default.fileExists(atPath: draft.appendingPathComponent("canvas.ref.json").path))
         let result = try await maker(cli).keep(intake: intake, attempt: tried, revision: 1, draft: draft)
         XCTAssertEqual(cli.checkpoint("settings-flow-r1")?.label, CanvasCompMaker.humanLabel("settings-flow-r1", staged: "settings-flow-job-j-a1"))
@@ -908,6 +926,22 @@ final class CanvasCompThreadTests: XCTestCase {
         XCTAssertEqual(job.baseCheckpoint, "pairing-job-cp1-0-base", "the anchor is recorded on the job")
         let made = try XCTUnwrap(page(1))
         XCTAssertTrue(made.contains("FIXED") && !made.contains("evil"), made)
+    }
+
+    /// Round 7: a job with no comp to build on anchors on the canvas's empty root, never on a head an
+    /// earlier failed job left: the new job's r1 holds none of that job's nodes.
+    func testAJobWithNoCompAnchorsOnTheEmptyRootNotAnEarlierJobsHead() async throws {
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-job-old-a1", label: "pairing-job-old-a1", content: "OLDJOB", children: ["old-card", "old-title"])
+        try queueCompJob(alternate: false)
+        await runJobs(cli)
+        let job = try XCTUnwrap(firstJob)
+        XCTAssertEqual(job.state, .done, job.failure ?? "")
+        XCTAssertEqual(job.baseCheckpoint, "pairing-job-cp1-0-base")
+        XCTAssertEqual(cli.checkpoint("pairing-job-cp1-0-base")?.children, [], "the anchor is the empty root")
+        let made = try XCTUnwrap(page(1))
+        XCTAssertTrue(made.contains("AGENT") && !made.contains("OLDJOB"), made)
+        XCTAssertNotNil(cli.checkpoint("pairing-job-old-a1"), "the earlier job's attempt is kept")
     }
 
     /// NEW-6: a comp alternate of a Mermaid primary has no comp to build on: it anchors, and is made.

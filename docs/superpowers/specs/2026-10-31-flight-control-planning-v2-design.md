@@ -870,7 +870,9 @@ The code and `docs/ARCHITECTURE.md` ("Visual providers") are the truth.
 - **W2A-16, fix round 6 (NEW-5, NEW-6).** Every agent comp attempt has a restorable base,
   `VisualJob.baseCheckpoint`, recorded before attempt 1: `<visual>-r<base>`, or with no comp in the
   block (a visual's first comp, a comp alternate of a Mermaid primary) the job's anchor
-  `<visual>-job-<job>-base`, retained at the canvas head the first time and reused by every later
+  `<visual>-job-<job>-base`: the visual's empty document root (round 7), never what an earlier job
+  left as the head. It is made once (the head retained as `<anchor>-from`, read through its export,
+  and the root's declaration unset and every child deleted in one record) and reused by every later
   attempt and by a rerun. Every attempt, and every settle round within one, goes back to it before it
   streams, so attempt k never builds on attempt k-1 and a partly committed stream leaves nothing
   behind. A create refused during keep (the head moved) goes back to the attempt and creates again,
