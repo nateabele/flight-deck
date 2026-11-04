@@ -814,7 +814,7 @@ public struct RoundExecutor: Sendable {
         do { launch = try sandbox.wrap(command, environment: environment, cwd: cwd, policy: AgentSandboxPolicy(request)) }
         catch {
             return .failed(Diagnosis(category: .harnessError, detail: "\(choice.agent.displayName) can't run: \(error)",
-                                     action: "Check that \(command.executable) is installed and /usr/bin/sandbox-exec exists, then retry."),
+                                     action: error.action(for: command.executable)),
                            sessionID: nil)
         }
         defer { launch.cleanup() }

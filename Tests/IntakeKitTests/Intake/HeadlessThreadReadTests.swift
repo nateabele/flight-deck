@@ -108,12 +108,12 @@ final class HeadlessThreadReadTests: XCTestCase {
             "--disable-slash-commands", "--mode", "accept-edits", "--sandbox"])
         XCTAssertEqual(try pinned(.grok, .readOnly), grokHead + ["--cwd", "/repo"] + grokCommon + [
             "--tools", "read_file,grep,list_dir", "--deny", "Edit", "--deny", "Write", "--deny", "Bash", "--deny", "WebFetch",
-            "--deny", "WebSearch", "--deny", "MCPTool", "--deny", "Read(**/.git/**)", "--deny", "Read(**/.beads/**)",
+            "--deny", "WebSearch", "--deny", "MCPTool", "--deny", "Read(**/.git/**)", "--deny", "Read(**/.beads/**)", "--deny", "Read(**/.grok/**)", "--deny", "Read(\(tmp.appendingPathComponent(".grok").path)/**)",
             "--session-id", "<minted>"])
         XCTAssertEqual(try pinned(.grok, write), grokHead + ["--cwd", "/work"] + grokCommon + [
             "--tools", "read_file,grep,list_dir,search_replace,write", "--allow", "Edit(/work/**)", "--deny", "Bash",
             "--deny", "WebFetch", "--deny", "WebSearch", "--deny", "MCPTool", "--deny", "Read(**/.git/**)",
-            "--deny", "Read(**/.beads/**)", "--session-id", "<minted>"])
+            "--deny", "Read(**/.beads/**)", "--deny", "Read(**/.grok/**)", "--deny", "Read(\(tmp.appendingPathComponent(".grok").path)/**)", "--session-id", "<minted>"])
         XCTAssertEqual(try pinned(.opencode, .readOnly), [
             "opencode", "run", "--format", "json", "--agent", "flightdeck-readonly", "--dir", "/repo", "-m", "m",
             "--variant", "high", "--", schemaLine])

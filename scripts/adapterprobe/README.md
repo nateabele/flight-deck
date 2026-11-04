@@ -15,7 +15,7 @@ This suite is the same idea at the scope of a whole adapter: `capabilities.py` d
 **row** per claim `AgentAdapter` makes, and `run.py` derives a **verdict** for each row against
 both `claude` and `codex` — sometimes against a checked-in corpus (cheap, no agent spawned),
 sometimes against a live agent driven through a real pty inside a throwaway sandbox (`full`,
-spends real API tokens). The output is a matrix: 36 rows (most checked against both agents,
+spends real API tokens). The output is a matrix: 37 rows (most checked against both agents,
 five — `askUserQuestionShape`, `escapeDeniesPermission`, `agentAsyncLaunchMarker`,
 `agentCompletionNotification`, `agentNotificationSites`, `agentResumeClosesByEitherId`,
 `codexPasteDetectsSameBurstReturn` —
@@ -52,7 +52,9 @@ database, gets no task copy, so the shell reads neither decoy. `escape.loopback`
 listeners on 127.0.0.1 and ::1, outside the sandbox, see no connection from a shell inside
 (by address and by `localhost`). `probe decoy-read <agent> <model> <repo>` is a real cheap
 turn, run by hand, that asks the CLI's own file tool to read a decoy planted in the folder only
-the CLI may read (removed in the same run). `probe write-turn <agent>
+the CLI may read (removed in the same run). `escape.ownTool` is that check as a full-tier row on all five
+CLIs: the file tool must be refused (agy holds by being refused as a planning agent; `read.confined`
+and `escape` still check its profile through `refusedAgents: []`). `probe write-turn <agent>
 <model>` is a real cheap integrator-shaped turn (`.writeInWork`), run by hand, that must still
 write its file (`FD_WRITE_TURN_UNCONFINED=1` runs the same turn without the sandbox, as the
 control).

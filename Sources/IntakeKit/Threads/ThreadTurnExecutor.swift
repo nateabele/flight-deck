@@ -109,7 +109,7 @@ public struct ThreadTurnExecutor: ThreadTurnExecuting {
         do { launch = try sandbox.wrap(command, environment: env, cwd: r.project, policy: AgentSandboxPolicy(request)) }
         catch {
             return .failed(Diagnosis(category: .harnessError, detail: "\(r.agent.displayName) can't run a thread turn: \(error)",
-                                     action: "Check that \(command.executable) is installed and /usr/bin/sandbox-exec exists."),
+                                     action: error.action(for: command.executable)),
                            sessionID: nil)
         }
         defer { launch.cleanup() }

@@ -259,6 +259,27 @@ final class AgentSandboxTests: XCTestCase {
         }
     }
 
+    /// Re-review C-2, open item 2: agy's own file tools read a decoy planted in `~/.gemini`,
+    /// where its login lives (measured 2026-11-04), and agy has no setting that confines them,
+    /// so it is refused as a planning agent, with the reason and the fix, until it does. The
+    /// refusal is the default; only a probe or test that names `refusedAgents: []` gets past it.
+    func testAgyIsRefusedBecauseItsToolsReadItsLogin() throws {
+        try tool(bin.appendingPathComponent("agy"))
+        XCTAssertEqual(AgentSandbox.system.refusedAgents, [.gemini])
+        XCTAssertThrowsError(try sandbox().wrap(("agy", ["-p", "x"], []), environment: ["PATH": bin.path], cwd: repo,
+                                                policy: AgentSandboxPolicy(readable: [repo]))) { error in
+            guard let refusal = error as? AgentSandboxError, case .toolsReachLogin(.gemini) = refusal else { return XCTFail("\(error)") }
+            XCTAssertTrue("\(refusal)".contains("reads its own login"), "\(refusal)")
+            XCTAssertEqual(refusal.action(for: "agy"), "Pick another agent for this slot.")
+        }
+        let probing = AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"), refusedAgents: [])
+        let launch = try probing.wrap(("agy", ["-p", "x"], []), environment: ["PATH": bin.path], cwd: repo,
+                                      policy: AgentSandboxPolicy(readable: [repo]))
+        launch.cleanup()
+        XCTAssertEqual(AgentSandboxError.sandboxUnavailable("/x").action(for: "claude"),
+                       "Check that claude is installed and /usr/bin/sandbox-exec exists, then retry.")
+    }
+
     func testAnAgentNotOnPathIsRefused() {
         XCTAssertThrowsError(try sandbox().wrap(("claude", [], []), environment: ["PATH": bin.path], cwd: repo,
                                                 policy: AgentSandboxPolicy(readable: [repo]))) { error in
@@ -560,7 +581,9 @@ final class AgentSandboxTests: XCTestCase {
     /// outer profile already confines writes to the work dir and a nested seatbelt is refused.
     func testGeminiHomeIsItsOwnAndItsSandboxFlagYields() throws {
         try tool(bin.appendingPathComponent("agy"))
-        let launch = try sandbox().wrap(("agy", ["-p", "x", "--mode", "accept-edits", "--sandbox"], []),
+        // The profile agy would get once it is no longer refused (re-review C-2).
+        let launch = try AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp", isDirectory: true), refusedAgents: [])
+            .wrap(("agy", ["-p", "x", "--mode", "accept-edits", "--sandbox"], []),
                                         environment: ["PATH": bin.path], cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
         defer { launch.cleanup() }
         XCTAssertFalse(launch.arguments.contains("--sandbox"))

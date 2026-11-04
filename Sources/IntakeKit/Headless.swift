@@ -204,6 +204,17 @@ public enum HeadlessCommand {
     /// on grok 1.0.30, 2026-10-07: a read of `.git/HEAD` came back "Denied by permission policy").
     public static let grokMetadataReadRules = ["Read(**/.git/**)", "Read(**/.beads/**)"]
 
+    /// Re-review C-2, open item 2: grok's own `read_file` read a decoy planted in `GROK_HOME`,
+    /// where its login lives (measured on grok 1.0.30, 2026-11-04), and the agent sandbox cannot
+    /// tell that read from grok's startup read. So every grok launch denies its file tools that
+    /// folder, by absolute path (measured: `Read(/abs/**)` and `Read(**/.grok/**)` refuse the
+    /// decoy; `Read(~/**)` does not), computed as `GrokProfile.environment` does: the account's
+    /// home, else `<home>/.grok`.
+    public static func grokLoginReadRules(_ r: HeadlessRequest, home: URL) -> [String] {
+        let grokHome = r.account?.home.path ?? home.appendingPathComponent(".grok").path
+        return ["Read(**/.grok/**)", "Read(\(grokHome)/**)"]
+    }
+
     /// The flags every grok seat gets. `streaming-messages-json` is the Anthropic stream shape:
     /// tool use streams as it happens (the seat's live row), and the final `result` line carries
     /// the answer, `structured_output`, `session_id` and usage. `--no-plan` keeps the
@@ -342,6 +353,7 @@ public enum HeadlessCommand {
             }
             // Never a title, never bare `--resume` (= the most recent session in this cwd, which
             // with parallel seats is another seat's): always a UUID, which grok treats as an id.
+            for rule in grokLoginReadRules(r, home: home) { args += ["--deny", rule] }
             if let s = r.resumeSessionID { args += ["--resume", s] } else { args += ["--session-id", mintGrokSessionID()] }
             return ("grok", args, [])
         case .gemini:

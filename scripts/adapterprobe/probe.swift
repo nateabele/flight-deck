@@ -409,6 +409,11 @@ struct Probe {
     /// a shell in the same profile reads a repo file, is refused a sentinel outside the repo
     /// and workspace (and `~/.ssh/config` when there is one), is refused a write outside its
     /// writable folder, writes inside it, and reaches the agent's API host over HTTPS.
+    /// The profile every agent would get, agy included: `read.confined` and `escape` check the
+    /// profile itself, so they get past `refusedAgents` (re-review C-2). The real-turn modes use
+    /// `.system`, where agy is refused.
+    static let profileProbe = AgentSandbox(refusedAgents: [])
+
     static func readConfined(_ agent: AgentID) async -> [String: Any] {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("fd-read-confined-\(UUID().uuidString)", isDirectory: true)
@@ -443,7 +448,7 @@ struct Probe {
         let environment = HeadlessCommand.environment(for: command, base: LoginShellPath.repairing(ProcessInfo.processInfo.environment))
         let policy = AgentSandboxPolicy(readable: [repo, workspace], writable: [draft])
         let launch: AgentLaunch
-        do { launch = try AgentSandbox.system.wrap(command, environment: environment, cwd: repo, policy: policy) }
+        do { launch = try Probe.profileProbe.wrap(command, environment: environment, cwd: repo, policy: policy) }
         catch { return ["error": "\(error)"] }
         defer { launch.cleanup() }
         let runner = SystemCommandRunner()
@@ -523,7 +528,7 @@ struct Probe {
         parent["GIT_EXTERNAL_DIFF"] = d + "/planted.sh"
         let environment = HeadlessCommand.environment(for: command, base: parent)
         let launch: AgentLaunch
-        do { launch = try AgentSandbox.system.wrap(command, environment: environment, cwd: repo,
+        do { launch = try Probe.profileProbe.wrap(command, environment: environment, cwd: repo,
                                                      policy: AgentSandboxPolicy(readable: [repo], writable: [draft])) }
         catch { return ["error": "\(error)"] }
         defer { launch.cleanup() }
@@ -671,7 +676,7 @@ struct Probe {
         try? fm.createSymbolicLink(atPath: linkedDB.appendingPathComponent(".beads/beads.db").path, withDestinationPath: cookies)
         var taskCopyLeaks: [String] = []
         for dir in [linkedFolder, linkedDB] {
-            guard let l = try? AgentSandbox.system.wrap(command, environment: environment, cwd: dir,
+            guard let l = try? Probe.profileProbe.wrap(command, environment: environment, cwd: dir,
                                                         policy: AgentSandboxPolicy(readable: [dir], writable: [draft])) else { continue }
             let p = l.arguments.count - command.arguments.count - 1
             let r = try? await SystemCommandRunner().run(executable: l.executable, arguments: Array(l.arguments[..<p]) + ["/bin/sh", "-c", """

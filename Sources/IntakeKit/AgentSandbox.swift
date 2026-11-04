@@ -33,12 +33,27 @@ public enum AgentSandboxError: Error, Equatable, Sendable, CustomStringConvertib
     case executableNotFound(String)
     /// The private scratch folder could not be made.
     case scratchFailed(String)
+    /// The agent's own file tools read its login, and its CLI has no setting that stops them
+    /// (re-review C-2: agy). It is refused until it has one.
+    case toolsReachLogin(AgentID)
 
     public var description: String {
         switch self {
         case .sandboxUnavailable(let path): "\(path) is missing, and a planning agent never runs unconfined"
         case .executableNotFound(let name): "\(name) is not on the PATH"
         case .scratchFailed(let why): "could not make the agent's scratch folder: \(why)"
+        case .toolsReachLogin(let agent):
+            "\(agent.displayName) can't be a planning agent yet: its file tools can read the folder that holds its "
+                + "login, so a turn steered by repo content could hand that login to its own shell. Its CLI has no "
+                + "setting that stops this, so Flight Deck refuses it (it reads its own login)"
+        }
+    }
+
+    /// What the person should do about it, for a seat's or turn's diagnosis.
+    public func action(for executable: String) -> String {
+        switch self {
+        case .toolsReachLogin: "Pick another agent for this slot."
+        default: "Check that \(executable) is installed and /usr/bin/sandbox-exec exists, then retry."
         }
     }
 }
@@ -141,15 +156,21 @@ public struct AgentSandbox: Sendable {
     public let userHome: URL
     /// Where each run's scratch folder is made (`$TMPDIR` by default).
     public let tempRoot: URL
+    /// Agents refused outright (`toolsReachLogin`): agy, whose own file tools read its login
+    /// in `~/.gemini` (measured 2026-11-04) with no setting to confine them. Only a probe or a
+    /// test that checks the profile itself passes `[]`; no production caller may.
+    public let refusedAgents: Set<AgentID>
+    public static let unconfinableAgents: Set<AgentID> = [.gemini]
 
     public init(sandboxExecPath: String = AgentSandbox.defaultExecPath, userHome: URL = AgentSandbox.accountHome,
-                tempRoot: URL = FileManager.default.temporaryDirectory) {
-        self.init(mode: .confined, sandboxExecPath: sandboxExecPath, userHome: userHome, tempRoot: tempRoot)
+                tempRoot: URL = FileManager.default.temporaryDirectory, refusedAgents: Set<AgentID> = AgentSandbox.unconfinableAgents) {
+        self.init(mode: .confined, sandboxExecPath: sandboxExecPath, userHome: userHome, tempRoot: tempRoot, refusedAgents: refusedAgents)
     }
 
     init(mode: Mode, sandboxExecPath: String = AgentSandbox.defaultExecPath, userHome: URL = AgentSandbox.accountHome,
-         tempRoot: URL = FileManager.default.temporaryDirectory) {
+         tempRoot: URL = FileManager.default.temporaryDirectory, refusedAgents: Set<AgentID> = AgentSandbox.unconfinableAgents) {
         self.mode = mode; self.sandboxExecPath = sandboxExecPath; self.userHome = userHome; self.tempRoot = tempRoot
+        self.refusedAgents = refusedAgents
     }
 
     public static var accountHome: URL {
@@ -175,6 +196,7 @@ public struct AgentSandbox: Sendable {
             throw .executableNotFound(command.executable)
         }
         let agent = AgentID.allCases.first { AgentProfiles.profile(for: $0).binaryName == command.executable }
+        if let agent, refusedAgents.contains(agent) { throw .toolsReachLogin(agent) }
         let scratch = try makeScratch()
         let home = Self.real(userHome.path)
         let runtime = AgentRuntime.paths(agent: agent, invoked: invoked, environment: environment, home: home,
