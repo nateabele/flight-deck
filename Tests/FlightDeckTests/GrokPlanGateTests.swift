@@ -202,6 +202,19 @@ final class GrokPlanGateTests: XCTestCase {
 
     final class ActionLog { var actions: [GrokPlanDriver.Action] = [] }
 
+    /// Measured live (2026-11-04): a deck of grok tabs only has no claude registry beat, so
+    /// nothing polled plan gates and a plan under review never became one.
+    func testAFleetWithNoClaudeTabStillPollsItsPlanGates() async throws {
+        let (service, session, _) = try makeService { _ in .success(()) }
+        let store = SessionStore(provider: nil, persistence: nil)
+        store.planGates = service
+        store.maintenanceTickForTesting()
+        for _ in 0..<200 where service.gate(for: session) == nil {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertNotNil(service.gate(for: session))
+    }
+
     func testAGrokPlanReviewIsAPlanGateOnTheWire() async throws {
         let (service, session, _) = try makeService { _ in .success(()) }
         await service.refresh()

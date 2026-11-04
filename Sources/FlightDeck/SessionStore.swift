@@ -10842,7 +10842,18 @@ final class SessionStore: ObservableObject {
         flushPluginReloads()
         // Throttled inside: a tab's pool lease follows its agent process (see the method).
         reconcileTabLeasesIfDue()
+        // A fleet with no claude tab has no registry beat, and `applyRegistry` is the only
+        // other caller: without this a grok plan under review was never polled, so it never
+        // became a gate (measured live, 2026-11-04). When the registry did poll this beat, skip.
+        if lastPlanGatePoll.map({ now().timeIntervalSince($0) >= Self.planGatePollInterval }) ?? true {
+            pollPlanGates()
+        }
     }
+
+    /// When `pollPlanGates()` last ran, so `maintenanceTick` polls only on beats the registry
+    /// did not. Longer than one 500 ms beat, so a claude fleet keeps its single poll per beat.
+    private var lastPlanGatePoll: Date?
+    static let planGatePollInterval: TimeInterval = 0.75
 
     /// Rebuilds `statuses` from a registry scan and keeps each tab's anchor current.
     /// Entries for processes Flight Deck does not own are dropped: the registry lists
@@ -11119,6 +11130,7 @@ final class SessionStore: ObservableObject {
     /// that is a tick late is a poll, not a failure.
     private func pollPlanGates() {
         guard let planGates else { return }
+        lastPlanGatePoll = now()
         Task { @MainActor [weak self] in
             await planGates.refresh()
             self?.deliverPlanGateNotifications()
