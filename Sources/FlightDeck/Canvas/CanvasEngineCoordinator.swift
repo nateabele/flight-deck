@@ -76,8 +76,12 @@ extension CanvasEngineRuntime {
         }
     }
     func waitForBoot() async { await bootTask?.value }
+    /// `.ready` is set before `afterReady` (the write it may start needs `.ready`), and the runtime evaluates one script at a time, so a command that
+    /// arrives while readiness is still being acknowledged would find the view busy and be refused although the state says ready. Wait for the acknowledgement.
+    private func settled() async { if state == .ready, let boot = bootTask { await boot.value } }
     func apply(_ command: String) async throws -> String {
         guard enabled() else { disable(); throw CanvasControlError(code: "canvas_disabled", message: "Enable Canvas in Settings → Devices.") }
+        await settled()
         if state == .stopped || state == .disabled || state == .failed { start() }
         guard state == .ready, !busy, let engine = runtime, let captured = lease else { throw CanvasControlError.notReady }
         guard command.utf8.count <= 1024 * 1024 else { throw CanvasControlError(code: "input_limit", message: "Canvas command exceeds 1 MiB.") }
@@ -92,6 +96,7 @@ extension CanvasEngineRuntime {
     /// the TS engine owns framing and commits each record separately.
     func stream(_ envelope: String) async throws -> String {
         guard enabled() else { disable(); throw CanvasControlError(code: "canvas_disabled", message: "Enable Canvas in Settings → Devices.") }
+        await settled()
         if state == .stopped || state == .disabled || state == .failed { start() }
         guard state == .ready, !busy, let engine = runtime, let captured = lease else { throw CanvasControlError.notReady }
         guard envelope.utf8.count <= CanvasStreamLimits.maxEnvelope else { throw CanvasControlError(code: "input_limit", message: "Canvas stream envelope is too large.") }
