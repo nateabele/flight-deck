@@ -3240,8 +3240,10 @@ writer of the real one. A gemini seat's `agy models` sign-in check runs inside t
 *Round 2 (security re-review, 2026-11-04).* The task copy follows no link: the folder is opened
 component by component with `O_NOFOLLOW`, `.beads` must hold only regular files (64 MB at most;
 `br`'s `.br_history/` is left behind), and `beads.db` is opened `SQLITE_OPEN_NOFOLLOW` with its
-inode checked before and after the snapshot; anything else gives no copy, logged. Loopback is
-denied (`localhost:*`: 127.0.0.1, ::1). git refuses bare repositories by discovery
+inode checked before and after the snapshot; anything else gives no copy, logged (round 3: also
+over 2,000 entries). Loopback is denied as `(remote ip4 "localhost:*")`, which also covers the
+Mac's own IPv4 addresses, and all IPv6 egress is denied (round 3: IPv4-mapped addresses passed
+the older `ip` rule). git refuses bare repositories by discovery
 (`safe.bareRepository=explicit`). No CLI's own file tool reads its login: grok denies its file
 tools its home by absolute path, claude (`--restricted`), opencode (`external_directory`) and
 codex (no in-process read tool) were measured refusing a decoy, and agy, whose tools have no
@@ -3251,7 +3253,7 @@ confining setting, is refused as a planning agent (`AgentSandbox.refusedAgents`,
 | Agent | Writable (the CLI process only) |
 |---|---|
 | claude | `projects/<this repo>` (made before launch), never its `memory/` |
-| codex | `tmp/`, `sessions/`, `thread-writer-locks/`, `shell_snapshots/` (no shell command runs without it), `installation_id`, `session_index.jsonl(.lock)`, `history.jsonl`, each existing `*.sqlite` and its sidecars |
+| codex | `tmp/`, `sessions/`, `thread-writer-locks/`, `shell_snapshots/` for new files only (every snapshot there at launch is protected: other sessions source them), `installation_id`, `session_index.jsonl(.lock)`, `history.jsonl`, each existing `*.sqlite` and its sidecars |
 | grok | `logs/`, `sessions/`, `active_sessions.lock`, `agent_id`, `managed_config.lock`, each existing `*.db`/`*.sqlite` and its sidecars |
 | opencode | data `log/`, `snapshot/`, `tool-output/`, `opencode.db` and sidecars; state `locks/`; its cache, never `cache/bin` |
 

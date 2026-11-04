@@ -828,3 +828,21 @@ Stream C: planning agents' reads are confined to the repo and the workspace. The
   says to use the CLI's own login.
 - **N-3 (other processes' environments readable through `KERN_PROCARGS2`)** is waiting on
   The maintainer's decision; seatbelt cannot close it (the re-review measured every rule).
+
+### Fix round 3 (security re-review 2, 2026-11-04)
+
+The sandbox is now the fallback when no container runtime is present (stream F); it must still
+not leak.
+- **C-R19, loopback by IPv4, no IPv6 (N-2).** `[::ffff:127.0.0.1]` and `[::ffff:<LAN>]` passed
+  `(remote ip "localhost:*")`. The profile now has `(deny network-outbound (remote ip4
+  "localhost:*"))`, which also covers the Mac's own IPv4 addresses (measured by the re-review,
+  correcting C-R14's firewall note), and `(deny network-outbound (remote ip6 "*:*"))`. Every CLI
+  still signs in and answers over IPv4; none needed IPv6. An IPv6-only network would break them.
+- **C-R20, grok's deny rules hold through links and case (C-2).** Measured on grok 1.0.30:
+  `read_file` was refused a decoy in `GROK_HOME` through a link in the turn's writable folder, a
+  committed relative link and the upper-cased `.GROK` path. grok keeps its shell.
+- **C-R21, codex cannot alter another session's shell snapshot (N-4a).** Every snapshot already
+  in `CODEX_HOME/shell_snapshots/` at launch is protected by name; codex may only add its own.
+  codex has no setting for the folder, and with `--disable shell_snapshot` it often offers no
+  shell, so the folder stays writable for new files.
+- **C-R22, the task copy is capped at 2,000 entries (N-1a)** as well as 64 MB.
