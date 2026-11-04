@@ -332,7 +332,7 @@ Renders: [visual-block-alternates-v2.html](2026-10-31-planning-v2-renders/visual
   Element ids survive text edits, and annotations attach to node ids. Confirmed.
 - **Annotations** on an intake comp use a new canvas outbox destination type, `intakeThread`. Swift appends `thread.message(threadID, text, elementId, subjectRevision)` to `intakes/<uuid>/commands.jsonl` together with the outbox receipt.
 - **Snapshots of comps** come from the canvas: in Task 10, `WKWebView.takeSnapshot` on the offscreen engine view, one PNG per screen and per viewport. VisualRenderHost asks the canvas for comps instead of rendering them itself. This is unmeasured: the offscreen view suspends rAF, so layout has to be confirmed final before each capture.
-- **Phone:** the live engine is macOS only. Until Task 10 shows on the simulator that an `export-checkpoint` bundle loads offline in an iOS WKWebView, **the phone shows only snapshots for comps**.
+- **Phone:** the live engine is macOS only. The phone never shows a snapshot (wave 2): a comp runs its exported page live, inline and full screen, in the phone's locked-down web view (Errata: wave 2 phone).
 
 Spike questions (1), (3) and part of (2) below are already answered. P2b's spike now confirms (2), the read-only mount, and (4), iOS, on the merged branch.
 
@@ -342,7 +342,7 @@ Spike questions (1), (3) and part of (2) below are already answered. P2b's spike
 3. element ids stay the same across the text-only edits allowed here;
 4. a static export of one checkpoint renders offline on iOS.
 
-If (4) fails, the phone shows only snapshots for comps until it is fixed.
+If (4) fails, the phone says the comp opens on the Mac until it is fixed; it never shows a snapshot instead (Errata: wave 2 phone).
 
 **VisualRenderHost** lives in the app, because WebKit needs it.
 - When a revision becomes final, it renders `snapshot@<state>-<size>.png` offscreen: every declared state at the default size, plus the default state at every size.
@@ -441,7 +441,7 @@ A repo provider with the same `id` overrides the others in that repo. Settings �
 - visual references (id, revision, kinds, alternates, states), so the reader can lay out blocks before their bytes arrive.
 
 **Phone UI.** Files stay flat in `Sources/FlightDeckMobile/`.
-- **Plan reader:** a visual shows inline as its snapshot with the filmstrip. Tapping opens a full-screen live `WKWebView` from the cached bundle, with networking off and state and size switches. No pins in v2.
+- **Plan reader:** a visual shows inline live, in a pooled, locked-down `WKWebView` (at most four mounted), with its state and size switches and a filmstrip of its representations; until its view and bytes are ready it is a placeholder with the title and a spinner, never a snapshot. Tapping opens a full-screen live `WKWebView` from the cached files, with networking off and state and size switches; a diagram pinches and pans. No pins in v2.
 - **Diffs:** the same gutter-bar form. Tapping shows the old text, with Accept / ✗.
 - **Ask:** added to the reader's selection menu beside Note. It opens a thread screen with the conversation, inline structured questions and a composer.
 - **`StructuredQuestionView`:** shared by triage and threads.
@@ -703,8 +703,8 @@ during the build.
   workers, camera, microphone and location, and an iframe hands out no window. Camera and
   microphone requests are denied without a prompt. Tests prove each route against a loopback
   server, with a control that reaches it. The comp's page still cannot reach the app. Canvas
-  comps stay snapshot-only on the phone until `export-checkpoint` ships a script that plays the
-  comp (§8); a comp from any other provider that exports HTML with script is live now.
+  comps are live on the phone like any other comp: the phone shows no snapshot at all (Errata:
+  wave 2 phone). A comp from any provider that exports HTML with script runs.
 
 ## Errata: P3 core (2026-11-01)
 
@@ -724,3 +724,12 @@ What was built differs from §9 in these ways. The code and `docs/ARCHITECTURE.m
 - **K-R6, `provider check`.** It is local, intercepted before the transport. `entry` is checked for path safety only, never existence, because the agent writes it in the draft (§9 step 5). A generator runs only with an explicit **`--run-samples`**, and the argv is printed first, against `samples/<kind>/`. It does not make a sample visual with a cheap model (§9, last bullet): that step needs ProviderHost and is deferred. Exit codes are 0 valid, 1 problems, 2 usage.
 - **Deferred from §9:** `ProviderHost` (providers are not called by planning yet), the bundled provider folder and `fd.comp.canvas`.
 
+## Errata: wave 2 phone (2026-11-03)
+
+The maintainer: "I DO NOT WANT SNAPSHOTS ON THE PHONE, I WANT INTERACTIVE COMPS." These bind over §8, §10 and §18.
+
+- **Nothing on the phone shows a snapshot.** `VisualLoader` fetches only the files a page runs from (`liveFiles`: every listed file but `snapshot.png` and `snapshot@<state>-<size>.png`). The snapshot fetch, the viewer's snapshot phase and the card's picture and thumbnails are gone. The Mac still renders snapshots for rounds, release and its own off-screen blocks; the wire still lists them and an alternate's states and sizes are still read from their names.
+- **Diagrams are live on the phone.** `MermaidPageShell` and `MermaidLibrary` moved from the Mac app to FleetKit, so both apps serve the same page under the same policy (`script-src fdvisual:` only, no network). The phone's `VisualSchemeHandler` serves a revision whose files hold a `.mmd` (`diagram.mmd` first) as that page at `fdvisual://<id>/r<n>/`, fitted to the view, and `mermaid.min.js` and the bootstrap at `fdvisual://<id>/lib/` for that revision only. The library comes from the app bundle (`Resources/Visuals` is now in the iOS target, +5.5 MB) and is hash-checked against `manifest.json` on load; a tampered file is refused and the page says the library failed its check. The page has a viewport that allows 1–8× zoom, so the viewer pinches and pans a diagram.
+- **Live cards and the pool.** `VisualBlockCard` runs the revision in a web view built from the same `VisualWebConfig` as the viewer, without touches of its own (a tap opens the viewer). `VisualLivePool` keeps at most four mounted, app-wide; a card asks on appear and gives the slot back on disappear, and the longest waiter gets it. A comp's page is laid out at its size's width and scaled to the card; a diagram is laid out at the card's width, because its page fits the drawing itself. Measured on the iPhone simulator: a diagram view mounts in 0.4–0.6 s (1.0 s for the first, cold) and costs 43–54 MB of web content footprint; a comp view 0.26–0.37 s and about 14 MB; the app's own footprint does not grow. Scrolling an 8-visual plan kept 4 live at most and laid out each 40 pt step in under 5 ms.
+- **State, size and filmstrip on the card.** The state is the page's fragment, the size its query (and a diagram's drawing width), as in the viewer. The filmstrip is a row of chips, ★ on the primary and amber on an alternate, and picking one runs it in the card. An alternate with no files listed is a dimmed chip.
+- **No new capability flag.** Nothing new is asked of the Mac: the same `intake.visualFetch`, fewer parts. The `visuals` flag still gates every visual.
