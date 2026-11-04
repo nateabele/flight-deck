@@ -96,7 +96,8 @@ public struct ThreadRunner: Sendable {
                 await keeper.beat(pid: pid)
                 await keeper.fold()
                 if await keeper.mustExit { break }
-                await keeper.pickUpRoundRequests(offers: context.offers, triageApproved: VisualOffer.approvedKinds(context.intake))
+                // Lazily: the catalogue reads every provider folder, and most polls find no new checkpoint.
+                await keeper.pickUpRoundRequests(offers: { context.offers }, triageApproved: VisualOffer.approvedKinds(context.intake))
                 while await keeper.runningCount < Self.concurrencyCap, let next = await keeper.claimNext() {
                     group.addTask { await context.run(next, keeper) }
                 }

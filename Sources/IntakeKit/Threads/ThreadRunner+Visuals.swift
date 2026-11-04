@@ -233,8 +233,9 @@ extension ThreadKeeper {
     /// thread too, so no turn resumes the same session meanwhile.
     func claimJob() -> VisualJob? {
         guard var job = jobStore.allJobs().first(where: { job in
+            // A job whose thread is gone is still claimed, and fails saying so: left queued it
+            // would count as work forever and the runner would never exit.
             job.state == .queued && !runningJobs.contains(job.id) && !(job.thread.map(running.contains) ?? false)
-                && !(job.thread.map { store.thread($0) == nil } ?? false)
         }) else { return nil }
         runningJobs.insert(job.id)
         if let thread = job.thread { running.insert(thread) }
@@ -255,10 +256,11 @@ extension ThreadKeeper {
     /// Turns each checkpoint's recorded visual requests into jobs, once (spec §11): made at once
     /// when the kind is approved (in triage, or earlier for this intake), else offered as a
     /// suggested chip with its cost, spending nothing until the human clicks Make it.
-    func pickUpRoundRequests(offers: [VisualKindOffer], triageApproved: Set<String>) {
+    func pickUpRoundRequests(offers catalogue: @Sendable () -> [VisualKindOffer], triageApproved: Set<String>) {
         let cursor = jobStore.roundsCursor()
         let checkpoints = RoundVisualRecord.checkpoints(in: tapeStore).filter { $0 > cursor }
         guard !checkpoints.isEmpty else { return }
+        let offers = catalogue()
         let tape = tapeStore.loadTape()
         let approved = triageApproved.union(jobStore.approvedKinds())
         for cp in checkpoints {
