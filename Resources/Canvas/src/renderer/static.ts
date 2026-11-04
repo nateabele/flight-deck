@@ -2,6 +2,7 @@ import type { DocumentState } from '../engine/protocol.ts';
 import { createRenderPlan } from './plan.ts';
 import type { RenderNode, RenderPlan } from './plan.ts';
 import type { Viewport } from '../engine/screens.ts';
+import { screenPath } from './flow.ts';
 // Static markup of one screen, for export and for the phone. It is a serialization of the same render plan the DOM
 // renderer applies (`DOMRenderer.props`), so the page and the live canvas draw the same tree with the same classes,
 // styles and attributes. The page has no script and no network: the policy below refuses both, and the only link
@@ -79,18 +80,8 @@ function serialize(plan: RenderPlan, id: string, path: ReadonlySet<string> | nul
 export type StaticPage = { screenId: string; viewport: { id: string; width: number; height: number }; title: string; stylesheet: string };
 /** One screen (a node of `state`) at one viewport as a complete, script-less page. The screen's ancestors are kept; its siblings are not. */
 export function renderStaticPage(state: DocumentState, page: StaticPage, plan: RenderPlan = createRenderPlan(state)): string {
-  const rootId = plan.state.rootId, path = new Set<string>();
-  if (page.screenId === rootId) { for (const id of plan.nodes.keys()) path.add(id); }
-  else {
-    const parents = new Map<string, string>();
-    for (const node of Object.values(plan.state.nodes)) for (const child of node.children) parents.set(child, node.id);
-    if (!parents.has(page.screenId)) throw new Error(`unknown_screen: ${page.screenId}`);
-    // The node itself and its whole subtree are drawn; above it only the chain of ancestors.
-    const stack = [page.screenId];
-    for (let next = stack.pop(); next !== undefined; next = stack.pop()) { path.add(next); stack.push(...plan.state.nodes[next].children); }
-    for (let up = parents.get(page.screenId); up !== undefined; up = parents.get(up)) path.add(up);
-  }
-  const body = serialize(plan, rootId, page.screenId === rootId ? null : path, choiceOverrides(plan), null);
+  const rootId = plan.state.rootId, path = screenPath(plan.state, page.screenId);
+  const body = serialize(plan, rootId, path, choiceOverrides(plan), null);
   const { width, height } = page.viewport;
   return `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${escapeAttribute(policy)}">`
     + `<meta name="viewport" content="width=${width}, initial-scale=1"><title>${escapeText(page.title)}</title><link rel="stylesheet" href="${escapeAttribute(page.stylesheet)}">`

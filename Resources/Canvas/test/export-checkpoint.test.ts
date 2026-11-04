@@ -100,7 +100,7 @@ test('assets are the exact pinned kit bytes, never the current ones; licenses an
   assert.equal(meta.format, 'flightdeck-checkpoint-export'); assert.equal(meta.checkpointId, 'comp-r1');
   assert.deepEqual(meta.pages, out.pages); assert.equal(meta.entry, out.entry);
   assert.equal(meta.hashes.treeHash, out.treeHash);
-  assert.equal(meta.versions.kit, 'apple-kit-1.3.0'); assert.equal(meta.versions.renderer, RENDERER_VERSION);
+  assert.equal(meta.versions.kit, 'apple-kit-1.4.0'); assert.equal(meta.versions.renderer, RENDERER_VERSION);
   assert.deepEqual(meta.versions.profiles, [...PROFILE_IDS].sort());
   assert.equal(meta.licenses[0].file, 'assets/NOTICES.txt');
   assert.equal(meta.hashes.files['assets/kit.css'], out.assets.find(a => a.path === 'assets/kit.css')!.blobHash);

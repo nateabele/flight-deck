@@ -37,6 +37,8 @@ export function semanticNodeReferences(node: PreviewNode, version: 1 | 2 = 2): s
   const refs = node.props.nodeRefs === undefined ? [] : z.array(z.string().min(1)).parse(node.props.nodeRefs);
   if (version === 2 && canonicalType(node.type) === 'Label' && typeof node.props.forId === 'string') refs.push(node.props.forId);
   // v1 persisted repeated edges verbatim; deduplicating them changes old blob hashes.
+  // A flow link names a screen of the same document, so it is a reference exactly like nodeRefs (v2 only: v1 hashes were recorded before it existed).
+  if (version === 2 && typeof node.props.navigate === 'string') refs.push(node.props.navigate);
   return version === 1 ? refs : [...new Set(refs)];
 }
 export function danglingReferences(state: DocumentState): Conflict[] {
