@@ -72,12 +72,15 @@ if case .providerCheck(let dir, let runSamples) = invocation.command {
 // launching this process (Task 10's job, not this one's).
 if case .intakeRun(let id, let root) = invocation.command {
     let environment = ProcessInfo.processInfo.environment
+    // Rounds read the visual kinds the providers offer (wave 2), to ask for visuals.
+    let providers = ProviderHost.live()
     let runner = IntakeRunner(
         root: URL(fileURLWithPath: root),
         intakeID: id,
         executor: RoundExecutor(
             runner: SystemCommandRunner(),
-            graphReader: GraphReader(runner: SystemCommandRunner(), environment: environment)
+            graphReader: GraphReader(runner: SystemCommandRunner(), environment: environment),
+            visualKinds: { providers.kinds(repo: $0) }
         ),
         environment: environment
     )

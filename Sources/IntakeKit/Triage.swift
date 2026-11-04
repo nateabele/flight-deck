@@ -285,7 +285,7 @@ public enum Triage {
     /// call at best and a triage that stalls on "where are the instructions?" at worst.
     public static func initialPrompt(
         intent: String, graphFile: String, triageFile: String, agentsFile: String?, readmeFile: String?,
-        observedAt: Date, kinds: [TaskKind] = []
+        observedAt: Date, kinds: [TaskKind] = [], visualKinds: [VisualKindOffer] = []
     ) -> String {
         var files = """
         - Live task graph: \(graphFile)
@@ -323,7 +323,7 @@ public enum Triage {
           short options, and name your pick in `recommended` (option ids) when there is a sensible
           default. Use `toggle`, with exactly one option, for a yes or no about one thing. Use
           `text` only for an answer no list could cover. Number question ids `q1`, `q2` and so on,
-          and give options short slug ids. Leave `recommended` empty when you have no pick.
+          and give options short slug ids. Leave `recommended` empty when you have no pick.\(VisualOffer.triageRule(visualKinds))
 
         Choose one of four fidelity presets:
         - Single task: no drafting or refinement — you encode the change set yourself in one pass.

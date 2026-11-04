@@ -473,6 +473,9 @@ final class IntakeService: ObservableObject {
     var snapshotDrawer: @MainActor (any VisualStoreReading, VisualID, Int, URL) async -> Bool = { store, id, r, folder in
         (try? await VisualRenderHost(store: store).writeSnapshots(id, r: r, to: folder)) != nil
     }
+    /// The visual kinds the providers offer a project (triage's visual offer). None until the app
+    /// binds `ProviderHost` (`SessionStore`), so a service a test builds offers none.
+    var visualKinds: (URL) -> [VisualKindOffer] = { _ in [] }
     /// `tape.json`'s modification date at the last read, per intake, so an idle tick costs one
     /// stat per shaping intake rather than a decode.
     private var tapeDates: [UUID: Date] = [:]
@@ -2882,7 +2885,11 @@ final class IntakeService: ObservableObject {
         }
 
         switch result.triage {
-        case .questions(let q):
+        case .questions(let asked):
+            // Triage's visual offer (spec §11, D11): each candidate carries its cost, and a kind
+            // that can't be made here is not offered.
+            let q = VisualOffer.decorate(asked, kinds: visualKinds(URL(fileURLWithPath: i.projectPath, isDirectory: true)),
+                                         model: session.model)
             i.exchanges.append(TriageExchange(questions: q.map(\.text), answers: nil, structured: q))
             i.state = .needsAnswers
         case .recommendation(let preset, let reason, let cs):
@@ -3003,7 +3010,8 @@ final class IntakeService: ObservableObject {
         return Triage.initialPrompt(
             intent: i.intent, graphFile: files.graph.path, triageFile: files.bv.path,
             agentsFile: existing("AGENTS.md"), readmeFile: existing("README.md"), observedAt: observedAt,
-            kinds: KindRegistryStore.promptKinds(project: URL(fileURLWithPath: i.projectPath, isDirectory: true)))
+            kinds: KindRegistryStore.promptKinds(project: URL(fileURLWithPath: i.projectPath, isDirectory: true)),
+            visualKinds: visualKinds(URL(fileURLWithPath: i.projectPath, isDirectory: true)))
     }
 
     // MARK: - Plumbing

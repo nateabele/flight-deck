@@ -127,6 +127,62 @@ public enum VisualOffer {
         String(id.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? Substring(id))
     }
 
+    /// What triage is told about the offer, with the kinds it may name; empty with none.
+    public static func triageRule(_ kinds: [VisualKindOffer]) -> String {
+        let usable = kinds.filter { $0.unavailable == nil }
+        guard !usable.isEmpty else { return "" }
+        return """
+
+        - If the plan would be clearer with diagrams (a flow across components, a protocol's \
+          message order, a state machine, a data model), add ONE question with id `\(questionID)`, kind \
+          `multi`, `allowOther` true, asking which visuals Flight Control should make. One option per \
+          candidate visual: its id is the kind (add `#2`, `#3` for a second of the same kind), its label \
+          what the visual shows. Recommend the ones you would make. Leave the question out when no \
+          visual would help. The kinds:
+        \(usable.map { "  - `\($0.kind)`: \($0.summary)" }.joined(separator: "\n"))
+        """
+    }
+
+    /// Triage's `visual-offer` question as the human sees it: always `multi` with Other…, each
+    /// option a kind that can be made here (others dropped), carrying its cost from the
+    /// manifest, scaled for `model` (`scale`), and saying so in its detail.
+    public static func decorate(_ questions: [StructuredQuestion], kinds: [VisualKindOffer], model: String) -> [StructuredQuestion] {
+        questions.compactMap { q in
+            guard q.id == questionID else { return q }
+            var offer = q
+            offer.kind = .multi
+            offer.allowOther = true
+            offer.options = q.options.compactMap { option in
+                guard let kind = kinds.first(where: { $0.kind == kind(ofOption: option.id) && $0.unavailable == nil }) else { return nil }
+                var o = option
+                if let base = kind.cost {
+                    let factor = scale(model)
+                    let cost = StructuredQuestion.Cost(seconds: Int((Double(base.seconds) * factor).rounded()),
+                                                       tokens: Int((Double(base.tokens) * factor).rounded()))
+                    o.cost = cost
+                    let text = "about \(cost.seconds) s, \(cost.tokens) tokens"
+                    o.detail = o.detail.map { "\($0) · \(text)" } ?? text
+                }
+                return o
+            }
+            offer.recommended = offer.recommended.filter { id in offer.options.contains { $0.id == id } }
+            offer.cost = offer.options.compactMap(\.cost).reduce(nil) { sum, c in
+                StructuredQuestion.Cost(seconds: (sum?.seconds ?? 0) + c.seconds, tokens: (sum?.tokens ?? 0) + c.tokens)
+            }
+            return offer.options.isEmpty ? nil : offer
+        }
+    }
+
+    /// How a manifest's estimate scales with the model that makes the visual. A manifest states
+    /// one estimate; a larger model thinks longer and a small one less. Coarse on purpose: there
+    /// is no price table in Flight Deck, so this scales time and tokens by family, never money.
+    public static func scale(_ model: String) -> Double {
+        let m = model.lowercased()
+        if ["opus", "pro", "max", "-high", "ultra"].contains(where: m.contains) { return 1.5 }
+        if ["haiku", "mini", "flash", "nano", "lite", "small"].contains(where: m.contains) { return 0.6 }
+        return 1
+    }
+
     public static func approvedKinds(_ intake: Intake) -> Set<String> {
         var kinds = Set<String>()
         for exchange in intake.exchanges {

@@ -2625,6 +2625,12 @@ final class SessionStore: ObservableObject {
         // before `FlightDeckApp` attaches routing — and must still see it.
         service.encodeRouting = { [weak self] in self?.flightControlRouting }
         service.accountResolver = accounts
+        // Triage's visual offer lists the kinds the person's providers can make (wave 2). Only
+        // the app names a state directory, so a store a test builds offers none.
+        if intakesRoot != nil {
+            let providers = ProviderHost.live()
+            service.visualKinds = { providers.kinds(repo: $0) }
+        }
         // The model menus' lists, read from each CLI and kept in the state directory. Only the app
         // names a state directory, so a store a test builds spawns no CLI to list models.
         if intakesRoot != nil, let preferences {
