@@ -119,10 +119,14 @@ if case .intakeRun(let id, let root) = invocation.command {
 // task, which cancels the running turns: they stay queued for the next runner.
 if case .intakeThreads(let id, let root) = invocation.command {
     let environment = ProcessInfo.processInfo.environment
+    // The visual providers (wave 2): this process links ProviderKit, so ThreadRunner gets the
+    // registry, the trust store and the sandbox through `ProviderHost`. No comp maker yet: canvas
+    // kinds list as "comps aren't available yet".
     let runner = ThreadRunner(
         root: URL(fileURLWithPath: root),
         intakeID: id,
-        executor: ThreadTurnExecutor(runner: SystemCommandRunner(), environment: environment)
+        executor: ThreadTurnExecutor(runner: SystemCommandRunner(), environment: environment),
+        visualHost: ProviderHost.live()
     )
     final class TaskBox { var task: Task<Void, Never>? }
     let box = TaskBox()

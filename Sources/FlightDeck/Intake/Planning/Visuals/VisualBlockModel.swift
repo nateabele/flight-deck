@@ -98,7 +98,13 @@ enum VisualKindLabel {
         case "er": "Entity relations"
         case "mermaid", "diagram": "Diagram"
         case "": "Visual"
-        default: kind.prefix(1).uppercased() + kind.dropFirst()
+        default:
+            // A provider kind id (`diagram.sequence`, `comp.screen`) reads as its last word.
+            if let dot = kind.lastIndex(of: "."), kind.index(after: dot) < kind.endIndex {
+                label(String(kind[kind.index(after: dot)...]))
+            } else {
+                kind.prefix(1).uppercased() + kind.dropFirst()
+            }
         }
     }
 }

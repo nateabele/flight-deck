@@ -26,6 +26,7 @@ public struct ThreadRunner: Sendable {
     private let now: @Sendable () -> Date
     private let mergeRunner: CommandRunner
     private let hooks: Hooks
+    private let visualHost: (any VisualProviderHosting)?
 
     /// Test seams, internal on purpose: the last instant before auto-accept takes the commands
     /// lock to compose and append, where a human edit lands just ahead of it. It runs outside
@@ -35,15 +36,19 @@ public struct ThreadRunner: Sendable {
     }
 
     /// `executor` is the agent: `ThreadTurnExecutor` for the real CLIs, a scripted one in tests.
-    /// `mergeRunner` runs `git merge-file` for `PlanRebase`.
+    /// `mergeRunner` runs `git merge-file` for `PlanRebase`. `visualHost` is the visual providers
+    /// (`ProviderHost`, which the `flightdeck` process links); nil makes no visuals, and a turn
+    /// that asks for one is told so.
     public init(root: URL, intakeID: UUID, executor: any ThreadTurnExecuting, pollInterval: Duration = .seconds(1),
-                now: @escaping @Sendable () -> Date = Date.init, mergeRunner: CommandRunner = SystemCommandRunner()) {
+                now: @escaping @Sendable () -> Date = Date.init, mergeRunner: CommandRunner = SystemCommandRunner(),
+                visualHost: (any VisualProviderHosting)? = nil) {
         self.init(root: root, intakeID: intakeID, executor: executor, pollInterval: pollInterval, now: now,
-                  mergeRunner: mergeRunner, hooks: Hooks())
+                  mergeRunner: mergeRunner, hooks: Hooks(), visualHost: visualHost)
     }
 
     init(root: URL, intakeID: UUID, executor: any ThreadTurnExecuting, pollInterval: Duration,
-         now: @escaping @Sendable () -> Date, mergeRunner: CommandRunner, hooks: Hooks) {
+         now: @escaping @Sendable () -> Date, mergeRunner: CommandRunner, hooks: Hooks,
+         visualHost: (any VisualProviderHosting)? = nil) {
         self.root = root
         self.intakeID = intakeID
         self.executor = executor
@@ -51,6 +56,7 @@ public struct ThreadRunner: Sendable {
         self.now = now
         self.mergeRunner = mergeRunner
         self.hooks = hooks
+        self.visualHost = visualHost
     }
 
     /// Runs until no thread has work, then exits. Like `IntakeRunner.run`, the lock is dropped
@@ -65,7 +71,8 @@ public struct ThreadRunner: Sendable {
         guard let lock = ThreadRunnerLock(url: store.lockURL) else { return }
         let keeper = ThreadKeeper(store: store, tapeStore: TapeStore(intakeDirectory: directory),
                                   commands: ThreadCommandStore(intakeDirectory: directory), now: now)
-        let context = TurnContext(intake: intake, executor: executor, mergeRunner: mergeRunner, now: now, hooks: hooks)
+        let context = TurnContext(intake: intake, executor: executor, mergeRunner: mergeRunner, now: now, hooks: hooks,
+                                  visualHost: visualHost)
         // Under the lock, so no other runner has a turn running: an `answering` thread now is
         // one a dead runner left behind.
         await keeper.settleStrandedThreads()
@@ -89,8 +96,14 @@ public struct ThreadRunner: Sendable {
                 await keeper.beat(pid: pid)
                 await keeper.fold()
                 if await keeper.mustExit { break }
+                await keeper.pickUpRoundRequests(offers: context.offers, triageApproved: VisualOffer.approvedKinds(context.intake))
                 while await keeper.runningCount < Self.concurrencyCap, let next = await keeper.claimNext() {
                     group.addTask { await context.run(next, keeper) }
+                }
+                // Visual jobs share the cap: a round's request, or a thread's left by a runner
+                // that stopped before making it.
+                while await keeper.runningCount < Self.concurrencyCap, let job = await keeper.claimJob() {
+                    group.addTask { await context.runClaimedJob(job, keeper) }
                 }
                 // Nothing running and nothing left to start or fold: done.
                 if await keeper.runningCount == 0, await !keeper.hasWork() { break }
@@ -121,18 +134,22 @@ actor ThreadKeeper {
     let store: ThreadStore
     let tapeStore: TapeStore
     let commands: ThreadCommandStore
-    private let now: @Sendable () -> Date
-    private var running = Set<ThreadID>()
+    let jobStore: VisualJobStore
+    let now: @Sendable () -> Date
+    var running = Set<ThreadID>()
+    /// Visual jobs running, by job id (`ThreadKeeper+Visuals`).
+    var runningJobs = Set<String>()
     private var turnEndWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(store: ThreadStore, tapeStore: TapeStore, commands: ThreadCommandStore, now: @escaping @Sendable () -> Date) {
         self.store = store
         self.tapeStore = tapeStore
         self.commands = commands
+        self.jobStore = VisualJobStore(intakeDirectory: tapeStore.intakeDirectory)
         self.now = now
     }
 
-    var runningCount: Int { running.count }
+    var runningCount: Int { running.count + runningJobs.count }
 
     /// A `stop` was folded (Trash, Discard).
     private(set) var stopRequested = false
@@ -150,8 +167,9 @@ actor ThreadKeeper {
         store.saveHeartbeat(pid.map { ThreadRunnerHeartbeat(pid: $0, heartbeat: now()) })
     }
 
-    /// A command after the cursor, or a queued turn on a thread that takes turns.
-    func hasWork() -> Bool { store.hasPendingWork() }
+    /// A command after the cursor, a queued turn on a thread that takes turns, a visual job to
+    /// run, or a round's visual requests not yet read.
+    func hasWork() -> Bool { store.hasPendingWork() || jobStore.hasPendingWork() }
 
     // MARK: Commands
 
@@ -172,6 +190,7 @@ actor ThreadKeeper {
     }
 
     private func apply(_ envelope: ThreadCommandEnvelope) throws {
+        if try applyVisual(envelope.command) { return }
         guard let id = envelope.command.thread else {
             // `stop`: the intake is being trashed or discarded. Folded like any command, so the
             // cursor moves past it and a runner started after Put Back doesn't stop on it again.
@@ -179,7 +198,7 @@ actor ThreadKeeper {
             return
         }
         switch envelope.command {
-        case .stop: return
+        case .stop, .makeSuggested, .makePrimary, .snapshots: return
         case .reopenDiff(_, let diffID, let afterSeq, let note):
             // N1: the human's typing took this accept back. Pending again, with the reason in
             // the thread, once per take-back (its tape seq names the note).
@@ -265,6 +284,7 @@ actor ThreadKeeper {
         for record in store.threads() where record.status == .answering && !running.contains(record.id) {
             update(record.id) { [store] r in r.status = Self.restingStatus(store.turns(r.id), store.diffs(r.id)) }
         }
+        settleStrandedJobs()
     }
 
     // MARK: Scheduling
@@ -375,18 +395,25 @@ extension ThreadTurn {
 // MARK: - One turn
 
 /// Everything a turn needs that isn't on disk.
-private struct TurnContext: Sendable {
+struct TurnContext: Sendable {
     let intake: Intake
     let executor: any ThreadTurnExecuting
     let mergeRunner: CommandRunner
     let now: @Sendable () -> Date
     let hooks: ThreadRunner.Hooks
+    let visualHost: (any VisualProviderHosting)?
 
     var project: URL { URL(fileURLWithPath: intake.projectPath, isDirectory: true) }
+
+    /// The kinds the providers offer for this intake's repo; empty with no host.
+    var offers: [VisualKindOffer] { visualHost?.kinds(repo: project) ?? [] }
 
     func run(_ claimed: (thread: ThreadID, seq: Int), _ keeper: ThreadKeeper) async {
         await runTurn(claimed.thread, seq: claimed.seq, keeper)
         await keeper.store.clearActivity(claimed.thread)
+        // The visuals this turn asked for are made now, while the thread is still claimed: the
+        // job resumes the thread's session, which no other turn may use meanwhile.
+        await runThreadJobs(claimed.thread, keeper)
         await keeper.turnEnded(claimed.thread)
     }
 
@@ -432,10 +459,16 @@ private struct TurnContext: Sendable {
         }
         guard let turn = await keeper.turns(id).first(where: { $0.seq == seq }) else { return }
 
+        let offers = visualHost == nil ? nil : self.offers
         let workspace: ThreadWorkspace
         do {
+            let visuals = offers.map {
+                VisualKindCatalogue.markdown($0, agent: record.agent,
+                                             visuals: VisualCatalogue.entries(plan: plan, store: DiskVisualStore(tape: tapeStore),
+                                                                              tape: tapeStore, checkpoint: head))
+            }
             workspace = try ThreadWorkspace.build(in: store.workspaceDirectory(id), anchor: record.anchor, checkpoint: head,
-                                                  plan: plan, tape: tape, store: tapeStore, intake: intake)
+                                                  plan: plan, tape: tape, store: tapeStore, intake: intake, visuals: visuals)
         } catch {
             await end(id, seq: seq, keeper) { $0.errors = ["Could not build the thread's workspace: \(error)"] }
             return
@@ -479,7 +512,10 @@ private struct TurnContext: Sendable {
             case .answered(let answer, let sessionID):
                 await keeper.update(id) { $0.sessionID = sessionID }
                 lastReply = answer.reply
-                let outcome = ActionValidator.validate(answer.actions, checkpoint: head, plan: plan)
+                var outcome = ActionValidator.validate(answer.actions, checkpoint: head, plan: plan)
+                let visualProblems = VisualActionCheck.problems(answer.actions, offers: offers, agent: record.agent,
+                                                                plan: plan, intakeDirectory: tapeStore.intakeDirectory)
+                if !visualProblems.isEmpty { outcome = ActionValidator.Outcome(diffs: [], errors: outcome.errors + visualProblems) }
                 if outcome.isValid {
                     await commit(answer, outcome.diffs, id: id, seq: seq, workspacePlan: plan, workspaceCheckpoint: head,
                                  keeper)
@@ -536,6 +572,8 @@ private struct TurnContext: Sendable {
             }
         }
 
+        await queueVisuals(answer.actions, id: id, seq: seq, plan: headPlan, checkpoint: head, keeper)
+
         let kept = actions
         await end(id, seq: seq, keeper) { turn in
             turn.reply = answer.reply
@@ -546,7 +584,7 @@ private struct TurnContext: Sendable {
     }
 
     /// Ends turn `seq` and settles the thread's status.
-    private func end(_ id: ThreadID, seq: Int, _ keeper: ThreadKeeper, _ change: @Sendable (inout ThreadTurn) -> Void) async {
+    func end(_ id: ThreadID, seq: Int, _ keeper: ThreadKeeper, _ change: @Sendable (inout ThreadTurn) -> Void) async {
         let at = now()
         await keeper.updateTurns(id) { turns in
             guard let i = turns.firstIndex(where: { $0.seq == seq }) else { return }
@@ -619,7 +657,7 @@ private struct TurnContext: Sendable {
     /// the diff is rebased onto that version outside the lock and composed again. Nothing ever
     /// reaches the tape that wasn't built on the version current at its append, and a diff
     /// that gives up is stale with nothing of it on the tape.
-    private func autoAcceptDiff(_ diff: ThreadDiff, _ keeper: ThreadKeeper) async -> ThreadDiff {
+    func autoAcceptDiff(_ diff: ThreadDiff, _ keeper: ThreadKeeper) async -> ThreadDiff {
         let tapeStore = keeper.tapeStore
         enum Compose { case appended, already, noPlan, rebase(head: Int, onto: String) }
         var current = diff

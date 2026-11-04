@@ -1,0 +1,169 @@
+import HostKit
+import IntakeKit
+import XCTest
+@testable import FlightDeck
+
+/// `ProviderHost` (wave 2): the catalogue ThreadRunner's agents choose kinds from, with every
+/// unavailable kind's reason, and a generator run through the real `ProviderSandbox`. The bundled
+/// provider folders pass `provider check`.
+final class ProviderHostTests: XCTestCase {
+    private var tmp: URL!
+    private var repo: URL!
+    private var user: URL!
+
+    override func setUpWithError() throws {
+        tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ProviderHostTests-\(UUID().uuidString)")
+        repo = tmp.appendingPathComponent("repo", isDirectory: true)
+        user = tmp.appendingPathComponent("user", isDirectory: true)
+        for dir in [repo!, user!] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+    }
+
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: tmp) }
+
+    private func provider(in root: URL, id: String, kind: String, generator: String? = nil, contract: Int = 1,
+                          output: String = "svg", entry: String = "out.svg", files: [(String, String)] = [],
+                          executable: [String] = []) throws {
+        let folder = root.appendingPathComponent(id, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("kinds"), withIntermediateDirectories: true)
+        var toml = """
+        id = "\(id)"
+        name = "\(id)"
+        version = "2.0.0"
+        contract = \(contract)
+
+        [[kind]]
+        id = "\(kind)"
+        summary = "A \(kind)"
+        output = "\(output)"
+        entry = "\(entry)"
+        cost = { seconds = 30, tokens = 8000 }
+        instructions = "kinds/\(kind).md"
+
+        """
+        if let generator { toml += "[generator]\ncommand = \(generator)\ntimeout = \"30s\"\n" }
+        try Data(toml.utf8).write(to: folder.appendingPathComponent("provider.toml"))
+        try Data("Draw a \(kind).".utf8).write(to: folder.appendingPathComponent("kinds/\(kind).md"))
+        for (path, text) in files {
+            let url = folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+            if executable.contains(path) { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path) }
+        }
+    }
+
+    private func host(disabled: Set<String> = [], canvas: (any CanvasCompMaking)? = nil) -> ProviderHost {
+        let registry = ProviderRegistry(userRoot: user, bundledRoot: ProviderHost.bundledRoot(),
+                                        trustStore: ProviderTrustStore(directory: tmp.appendingPathComponent("trust")))
+        return ProviderHost(registry: registry, disabled: { disabled },
+                            sandbox: ProviderSandbox(snapshotRoot: tmp.appendingPathComponent("runs"), killGrace: 0.5),
+                            canvas: canvas)
+    }
+
+    // MARK: - The catalogue
+
+    /// The bundled providers ship in the test bundle the way they ship in the app, and every
+    /// Mermaid kind and the SVG fallback are offered.
+    func testTheBundledProvidersAreOffered() throws {
+        let offers = host().kinds(repo: repo)
+        XCTAssertEqual(Set(offers.filter { $0.providerID == "fd.diagram.mermaid" }.map(\.kind)),
+                       ["diagram.sequence", "diagram.component", "diagram.flow", "diagram.state", "diagram.er"])
+        let svg = try XCTUnwrap(offers.first { $0.kind == "diagram.svg" })
+        XCTAssertEqual(svg.providerID, "fd.diagram.svg")
+        XCTAssertNil(svg.unavailable)
+        let sequence = try XCTUnwrap(offers.first { $0.kind == "diagram.sequence" })
+        XCTAssertEqual(sequence.output, "mermaid")
+        XCTAssertEqual(sequence.entry, "diagram.mmd")
+        XCTAssertEqual(sequence.cost, StructuredQuestion.Cost(seconds: 20, tokens: 6000))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(sequence.instructions)))
+        XCTAssertFalse(sequence.hasGenerator)
+    }
+
+    /// Unavailable kinds are listed with why: a repo generator nobody approved, a newer
+    /// contract, the person's off switch, and a canvas kind on a build with no comp maker.
+    func testUnavailableKindsCarryTheirReason() throws {
+        let gate = repo.appendingPathComponent(ProviderRegistry.repoSubpath, isDirectory: true)
+        try provider(in: gate, id: "acme.render", kind: "chart.render", generator: #"["./bin/r", "{source}", "{out}"]"#,
+                     files: [("bin/r", "#!/bin/sh\n")], executable: ["bin/r"])
+        try provider(in: user, id: "acme.future", kind: "chart.future", contract: 2)
+        try provider(in: user, id: "acme.off", kind: "chart.off")
+        try provider(in: user, id: "acme.comps", kind: "comp.screen", output: "canvas", entry: "screen.ndjson")
+        let offers = host(disabled: ["user:acme.off"]).kinds(repo: repo)
+        func why(_ kind: String) -> String? { offers.first { $0.kind == kind }?.unavailable }
+        XCTAssertEqual(why("chart.render"), "acme.render runs a generator and needs approval in Settings → Flight Control → Providers")
+        XCTAssertEqual(why("chart.off"), "acme.off is switched off in Settings → Flight Control")
+        XCTAssertEqual(why("comp.screen"), ProviderHost.compsUnavailable)
+        XCTAssertNil(why("diagram.sequence"))
+        // A contract-2 provider is never partly loaded: it has no kinds to list, and is unusable.
+        XCTAssertNil(offers.first { $0.kind == "chart.future" })
+        // An agent that can't confine writes sees every kind as unavailable to it.
+        let markdown = VisualKindCatalogue.markdown(offers, agent: .codex)
+        XCTAssertTrue(markdown.contains("- `diagram.sequence` — this agent can't make visuals"), markdown)
+        let claude = VisualKindCatalogue.markdown(offers, agent: .claude)
+        XCTAssertTrue(claude.contains("- `chart.off` — acme.off is switched off"), claude)
+    }
+
+    /// A canvas kind with a comp maker is offered, and its job calls the maker.
+    func testACanvasKindCallsTheInjectedCompMaker() async throws {
+        try provider(in: user, id: "acme.comps", kind: "comp.screen", output: "canvas", entry: "screen.ndjson")
+        struct Maker: CanvasCompMaking {
+            func makeComp(intake: UUID, visualID: String, revision: Int, draft: URL) async throws -> CanvasCompResult {
+                CanvasCompResult(states: ["root"], sizes: ["desktop"], entry: "export/root@desktop.html")
+            }
+        }
+        let host = host(canvas: Maker())
+        let offer = try XCTUnwrap(host.kinds(repo: repo).first { $0.kind == "comp.screen" })
+        XCTAssertNil(offer.unavailable)
+        let outcome = await host.generate(offer, draft: tmp, intake: UUID(), visualID: VisualID(rawValue: "v")!, revision: 1)
+        XCTAssertEqual(outcome, .comp(CanvasCompResult(states: ["root"], sizes: ["desktop"], entry: "export/root@desktop.html")))
+        let none = await self.host().generate(offer, draft: tmp, intake: UUID(), visualID: VisualID(rawValue: "v")!, revision: 1)
+        XCTAssertEqual(none, .failed(ProviderHost.compsUnavailable))
+    }
+
+    // MARK: - Generating
+
+    /// A user provider's generator runs in the sandbox on the agent's source and its output lands
+    /// in the draft, where validation then reads it.
+    func testAGeneratorRunsInTheSandboxAndWritesIntoTheDraft() async throws {
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: "/usr/bin/sandbox-exec"))
+        try provider(in: user, id: "acme.render", kind: "chart.render", generator: #"["./bin/render", "{source}", "{out}"]"#,
+                     entry: "chart.txt",
+                     files: [("bin/render", "#!/bin/sh\nprintf '<svg xmlns=\"http://www.w3.org/2000/svg\"><text>%s</text></svg>' \"$(cat \"$1\")\" > \"$2/chart.svg\"\n")],
+                     executable: ["bin/render"])
+        let host = host()
+        let offer = try XCTUnwrap(host.kinds(repo: repo).first { $0.kind == "chart.render" })
+        XCTAssertTrue(offer.hasGenerator)
+        let draft = tmp.appendingPathComponent("draft-1", isDirectory: true)
+        try FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
+        try Data("hello".utf8).write(to: draft.appendingPathComponent("chart.txt"))
+        let outcome = await host.generate(offer, draft: draft, intake: UUID(), visualID: VisualID(rawValue: "v")!, revision: 1)
+        XCTAssertEqual(outcome, .generated)
+        let svg = try String(contentsOf: draft.appendingPathComponent("chart.svg"), encoding: .utf8)
+        XCTAssertEqual(svg, #"<svg xmlns="http://www.w3.org/2000/svg"><text>hello</text></svg>"#)
+    }
+
+    /// A generator that fails is a reason the agent's retry can read.
+    func testAFailingGeneratorIsAReason() async throws {
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: "/usr/bin/sandbox-exec"))
+        try provider(in: user, id: "acme.render", kind: "chart.render", generator: #"["./bin/render"]"#,
+                     files: [("bin/render", "#!/bin/sh\necho 'bad input on line 3' >&2\nexit 4\n")], executable: ["bin/render"])
+        let host = host()
+        let offer = try XCTUnwrap(host.kinds(repo: repo).first { $0.kind == "chart.render" })
+        let draft = tmp.appendingPathComponent("draft-1", isDirectory: true)
+        try FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
+        let outcome = await host.generate(offer, draft: draft, intake: UUID(), visualID: VisualID(rawValue: "v")!, revision: 1)
+        XCTAssertEqual(outcome, .failed("the generator exited 4: bad input on line 3"))
+    }
+
+    // MARK: - The bundled folders
+
+    /// `flightdeck provider check` passes on both bundled providers, exactly as an author's would.
+    func testProviderCheckPassesOnTheBundledFolders() async throws {
+        let root = try XCTUnwrap(ProviderHost.bundledRoot())
+        for id in ["fd.diagram.mermaid", "fd.diagram.svg"] {
+            let report = await ProviderCheck.run(folder: root.appendingPathComponent(id))
+            XCTAssertEqual(report.exitCode, 0, report.text)
+            XCTAssertTrue(report.text.contains("valid: \(id) 1.0.0"), report.text)
+            XCTAssertFalse(report.text.contains("warning"), report.text)
+        }
+    }
+}

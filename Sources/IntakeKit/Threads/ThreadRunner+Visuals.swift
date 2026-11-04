@@ -1,0 +1,465 @@
+import Foundation
+
+// Making visuals in ThreadRunner (planning v2 wave 2: spec §9 "Making a visual", §11, D11, D16).
+//
+// A thread's `makeVisual` / `addAlternate`, or a round's `visualRequest` / proposed alternate,
+// becomes a `VisualJob`. A job runs the agent once more (the thread's own session, or a fresh one
+// on the intake's integrator for a round's request) with Write confined to its draft folder,
+// then the provider's generator, then validation; a failure goes back to the agent with up to
+// two retries, and then the block says "couldn't make this visual". A draft that passes becomes
+// the immutable `r<n>` and `block.json` names it. ThreadRunner is the only writer of all of it.
+
+/// Checks a turn's visual actions against the catalogue (spec §9 step 1). Each refusal is a
+/// sentence the agent's retry can act on, numbered as `ActionValidator`'s are.
+public enum VisualActionCheck {
+    /// `offers` is nil when this runner has no visual providers at all.
+    public static func problems(_ actions: [ThreadAction], offers: [VisualKindOffer]?, agent: AgentID, plan: String,
+                                intakeDirectory: URL) -> [String] {
+        let store = DiskVisualStore(intakeDirectory: intakeDirectory)
+        let inPlan = Set(PlanVisualFence.blocks(in: plan).map(\.id.rawValue))
+        var problems: [String] = []
+        var asked = Set<String>()
+        func kind(_ n: String, _ op: String, _ kind: String) -> Bool {
+            guard let offers else { problems.append("\(n) (\(op)): visuals can't be made here."); return false }
+            guard let offer = offers.first(where: { $0.kind == kind }) else {
+                let known = offers.filter { VisualKindCatalogue.unavailable($0, agent: agent) == nil }.map(\.kind)
+                problems.append("\(n) (\(op)): there is no visual kind \"\(kind)\". Choose one of: \(known.joined(separator: ", ")).")
+                return false
+            }
+            if let why = VisualKindCatalogue.unavailable(offer, agent: agent) {
+                problems.append("\(n) (\(op)): \(kind) can't be made: \(why).")
+                return false
+            }
+            return true
+        }
+        for (i, action) in actions.enumerated() {
+            let n = "Action \(i + 1)"
+            switch action {
+            case .makeVisual(let v):
+                guard kind(n, "makeVisual", v.kind) else { continue }
+                if v.brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    problems.append("\(n) (makeVisual): the brief is empty; say what the visual shows.")
+                }
+                if let raw = v.visualID {
+                    guard let id = VisualID(rawValue: raw) else {
+                        problems.append("\(n) (makeVisual): \"\(raw)\" is not a usable visual id ([a-z0-9._-], lowercase).")
+                        continue
+                    }
+                    if store.blockState(id) != nil {
+                        problems.append("\(n) (makeVisual): \(raw) already exists; use addAlternate to show it another way.")
+                    } else if !inPlan.contains(raw) {
+                        problems.append("\(n) (makeVisual): the plan has no placeholder \(raw); leave visualID null for a new visual.")
+                    } else if !asked.insert(raw).inserted {
+                        problems.append("\(n) (makeVisual): \(raw) is asked for twice.")
+                    }
+                }
+            case .addAlternate(let a):
+                guard kind(n, "addAlternate", a.kind) else { continue }
+                guard let id = VisualID(rawValue: a.visualID), store.blockState(id) != nil else {
+                    problems.append("\(n) (addAlternate): there is no visual \(a.visualID) to add to.")
+                    continue
+                }
+                if a.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    problems.append("\(n) (addAlternate): say why the alternate is worth comparing (reason).")
+                }
+            default:
+                continue
+            }
+        }
+        return problems
+    }
+}
+
+/// What a visual job's agent is told.
+public enum VisualPrompts {
+    public static func make(_ job: VisualJob, offer: VisualKindOffer, draft: URL, instructions: String?,
+                            project: URL, fresh: Bool) -> String {
+        let what = job.alternate
+            ? "another way to show the visual `\(job.visualID.rawValue)`, as a \(offer.kind)" + (job.reason.map { " (why: \($0))" } ?? "")
+            : "the visual `\(job.visualID.rawValue)`, a \(offer.kind)"
+        var s = ""
+        if fresh {
+            s += "You are making a visual for a plan that Flight Control is shaping. \(AgentVocabulary.rule)\n\n"
+                + "The project's repository is \(project.path); read it as you need to.\n\n"
+        }
+        s += """
+        Make \(what).
+
+        What it shows: \(job.brief)
+
+        Write its files into \(draft.path), and nowhere else; you can't write anywhere else.
+        - \(offer.entry): the source (\(offer.output)).
+        - visual.json: {"title": "<a short title>", "caption": "<one line, or null>", "states": [<state names, or empty>]}.
+        """
+        if !offer.states.isEmpty {
+            s += "\nThe states this kind may show: \(offer.states.joined(separator: ", "))."
+        }
+        if let instructions, !instructions.isEmpty {
+            s += "\n\nHow to write a \(offer.kind) (the provider's instructions):\n\n\(instructions)"
+        }
+        s += """
+
+
+        The visual must be self-contained: no links or loads from outside the folder (no http, no CDN), \
+        at most 10 MB. When both files are written, answer in the schema with a one-line reply, an empty \
+        decision and null actions.
+        """
+        return s
+    }
+
+    public static func retry(_ problems: [String], draft: URL) -> String {
+        """
+        The visual in \(draft.path) was not accepted:
+        \(problems.map { "- \($0)" }.joined(separator: "\n"))
+
+        Fix the files there and answer again.
+        """
+    }
+}
+
+/// The triage visual offer's approvals (§11, D11): the kinds the human ticked in triage's
+/// `visual-offer` question, approved for the intake in advance.
+public enum VisualOffer {
+    public static let questionID = "visual-offer"
+
+    /// An option's id is the kind, or `<kind>#<n>` when two candidates share a kind.
+    public static func kind(ofOption id: String) -> String {
+        String(id.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? Substring(id))
+    }
+
+    public static func approvedKinds(_ intake: Intake) -> Set<String> {
+        var kinds = Set<String>()
+        for exchange in intake.exchanges {
+            guard let offer = exchange.structured?.first(where: { $0.id == questionID }),
+                  let answer = exchange.structuredAnswers?.first(where: { $0.questionID == questionID }) else { continue }
+            let valid = Set(offer.options.map(\.id))
+            kinds.formUnion(answer.selected.filter(valid.contains).map(kind(ofOption:)))
+        }
+        return kinds
+    }
+}
+
+// MARK: - The keeper's side: jobs on disk
+
+extension ThreadKeeper {
+    /// Folds a visual command. True when `command` was one.
+    func applyVisual(_ command: ThreadCommand) throws -> Bool {
+        switch command {
+        case .makeSuggested(let raw, let jobID):
+            guard let id = VisualID(rawValue: raw), var job = jobStore.jobs(id).first(where: { $0.id == jobID }) else { return true }
+            try jobStore.approve(job.kind)
+            guard job.state == .suggested else { return true }
+            job.state = .queued
+            try jobStore.upsert(job)
+            return true
+        case .makePrimary(let raw, let r):
+            guard let id = VisualID(rawValue: raw) else { return true }
+            try VisualRevisionWriter.makePrimary(id, r: r, intakeDirectory: tapeStore.intakeDirectory)
+            return true
+        case .snapshots(let raw, let r):
+            guard let id = VisualID(rawValue: raw) else { return true }
+            try VisualSnapshotInbox.accept(id, r: r, intakeDirectory: tapeStore.intakeDirectory)
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// A job a dead runner left running is waiting again.
+    func settleStrandedJobs() {
+        for var job in jobStore.allJobs() where job.state == .running && !runningJobs.contains(job.id) {
+            job.state = .queued
+            try? jobStore.upsert(job)
+        }
+    }
+
+    /// A waiting job no turn of its thread is using, marked running. A thread job claims its
+    /// thread too, so no turn resumes the same session meanwhile.
+    func claimJob() -> VisualJob? {
+        guard var job = jobStore.allJobs().first(where: { job in
+            job.state == .queued && !runningJobs.contains(job.id) && !(job.thread.map(running.contains) ?? false)
+                && !(job.thread.map { store.thread($0) == nil } ?? false)
+        }) else { return nil }
+        runningJobs.insert(job.id)
+        if let thread = job.thread { running.insert(thread) }
+        job.state = .running
+        try? jobStore.upsert(job)
+        return job
+    }
+
+    func jobEnded(_ job: VisualJob) {
+        runningJobs.remove(job.id)
+        if let thread = job.thread { running.remove(thread) }
+        wake()
+    }
+
+    func saveJob(_ job: VisualJob) { try? jobStore.upsert(job) }
+    func jobs(_ id: VisualID) -> [VisualJob] { jobStore.jobs(id) }
+
+    /// Turns each checkpoint's recorded visual requests into jobs, once (spec §11): made at once
+    /// when the kind is approved (in triage, or earlier for this intake), else offered as a
+    /// suggested chip with its cost, spending nothing until the human clicks Make it.
+    func pickUpRoundRequests(offers: [VisualKindOffer], triageApproved: Set<String>) {
+        let cursor = jobStore.roundsCursor()
+        let checkpoints = RoundVisualRecord.checkpoints(in: tapeStore).filter { $0 > cursor }
+        guard !checkpoints.isEmpty else { return }
+        let tape = tapeStore.loadTape()
+        let approved = triageApproved.union(jobStore.approvedKinds())
+        for cp in checkpoints {
+            guard let record = RoundVisualRecord.load(checkpoint: cp, tape: tapeStore) else { continue }
+            let label = tape.checkpoints.first { $0.id == cp }.map(ThreadWorkspace.label) ?? "checkpoint \(cp)"
+            let asks: [(id: String, kind: String, brief: String, reason: String, alternate: Bool)] =
+                record.requests.map { ($0.id, $0.kind, $0.brief, $0.reason, false) }
+                + record.alternates.map { ($0.visualID, $0.kind, $0.brief, $0.reason, true) }
+            for (i, ask) in asks.enumerated() {
+                guard let id = VisualID(rawValue: ask.id) else { continue }
+                let jobID = VisualIDs.job(checkpoint: cp, index: i)
+                guard !jobStore.jobs(id).contains(where: { $0.id == jobID }) else { continue }
+                let offer = offers.first { $0.kind == ask.kind }
+                var job = VisualJob(id: jobID, visualID: id, kind: ask.kind, brief: ask.brief, reason: ask.reason,
+                                    alternate: ask.alternate, by: .round(label), checkpoint: cp,
+                                    state: approved.contains(ask.kind) ? .queued : .suggested, cost: offer?.cost,
+                                    createdAt: now())
+                if offer == nil || offer?.unavailable != nil {
+                    job.state = .failed
+                    job.failure = offer?.unavailable ?? "there is no visual kind \(ask.kind)"
+                    job.endedAt = now()
+                }
+                try? jobStore.upsert(job)
+            }
+        }
+        try? jobStore.saveRoundsCursor(checkpoints.max() ?? cursor)
+    }
+}
+
+// MARK: - The turn's side: queueing and making
+
+extension TurnContext {
+    /// A valid turn's visual actions become queued jobs; a new visual also gets its
+    /// `fd-visual id=… pending` block in the plan at the thread's anchor, through the thread's
+    /// own diff path, accepted at once (D11: a visual asked for in a thread is made without asking).
+    func queueVisuals(_ actions: [ThreadAction], id: ThreadID, seq: Int, plan: String, checkpoint: Int,
+                      _ keeper: ThreadKeeper) async {
+        guard let record = await keeper.record(id) else { return }
+        for (i, action) in actions.enumerated() {
+            let job: VisualJob
+            switch action {
+            case .makeVisual(let v):
+                let visualID = v.visualID.flatMap(VisualID.init(rawValue:))
+                    ?? VisualIDs.make(kind: v.kind, thread: id, turn: seq, action: i)
+                let caption = Self.caption(v.brief)
+                job = VisualJob(id: VisualIDs.job(thread: id, turn: seq, action: i), visualID: visualID, kind: v.kind,
+                                brief: v.brief, caption: caption, by: .thread(id), thread: id, checkpoint: checkpoint,
+                                createdAt: now())
+                if !PlanVisualFence.blocks(in: plan).contains(where: { $0.id == visualID }) {
+                    await placeBlock(visualID, caption: caption, anchor: record.anchor, plan: plan, checkpoint: checkpoint,
+                                     thread: id, seq: seq, action: i, keeper)
+                }
+            case .addAlternate(let a):
+                guard let visualID = VisualID(rawValue: a.visualID) else { continue }
+                job = VisualJob(id: VisualIDs.job(thread: id, turn: seq, action: i), visualID: visualID, kind: a.kind,
+                                brief: a.brief, reason: a.reason, alternate: true, by: .thread(id), thread: id,
+                                checkpoint: checkpoint, createdAt: now())
+            default:
+                continue
+            }
+            // A turn rerun after a crash finds its job already there, maybe already made.
+            if await keeper.jobs(job.visualID).contains(where: { $0.id == job.id }) { continue }
+            await keeper.saveJob(job)
+        }
+    }
+
+    static func caption(_ brief: String) -> String {
+        let line = brief.split(whereSeparator: \.isNewline).first.map(String.init) ?? brief
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        return trimmed.count > 120 ? String(trimmed.prefix(119)) + "…" : trimmed
+    }
+
+    /// The pending block, after the paragraph the thread is anchored in (the plan's last one for
+    /// a whole-plan thread), as a diff the thread proposes and auto-accepts.
+    private func placeBlock(_ visualID: VisualID, caption: String, anchor: ThreadAnchor, plan: String, checkpoint: Int,
+                            thread: ThreadID, seq: Int, action: Int, _ keeper: ThreadKeeper) async {
+        guard let range = Self.paragraph(for: anchor, in: plan) else { return }
+        let old = String(plan[range])
+        let fence = "```fd-visual id=\(visualID.rawValue) pending\n\(caption)\n```"
+        let diff = ThreadDiff(id: ThreadIDs.diff(thread, turn: seq, action: 1000 + action), thread: thread, turn: seq,
+                              checkpoint: checkpoint, anchor: NoteAnchor(checkpoint: checkpoint, selecting: range, in: plan),
+                              old: old, new: old + "\n\n" + fence)
+        if let existing = await keeper.diffs(thread).first(where: { $0.id == diff.id }), existing.state != .pending { return }
+        await keeper.save(diff)
+        await keeper.save(await autoAcceptDiff(diff, keeper))
+    }
+
+    /// The paragraph holding the anchor's quote, else the plan's last paragraph; only one found
+    /// exactly once, since the diff that adds the block is located by its text.
+    static func paragraph(for anchor: ThreadAnchor, in plan: String) -> Range<String.Index>? {
+        let paragraphs = paragraphRanges(plan)
+        var candidates: [Range<String.Index>] = []
+        if let note = anchor.note, let hit = note.locate(in: plan),
+           let p = paragraphs.first(where: { $0.contains(hit.lowerBound) || $0.upperBound == hit.lowerBound }) {
+            candidates.append(p)
+        }
+        if let last = paragraphs.last { candidates.append(last) }
+        for p in candidates {
+            if case .success(let r) = ActionValidator.locate(quote: String(plan[p]), prefix: "", suffix: "", in: plan), r == p {
+                return p
+            }
+        }
+        return nil
+    }
+
+    /// Runs of non-blank lines, outside fenced blocks (a block is never split by the new one).
+    static func paragraphRanges(_ plan: String) -> [Range<String.Index>] {
+        var out: [Range<String.Index>] = []
+        var start: String.Index?
+        var end = plan.startIndex
+        var fence: PlanVisualFence.Fence?
+        var lineStart = plan.startIndex
+        while lineStart < plan.endIndex {
+            let lineEnd = plan[lineStart...].firstIndex(of: "\n") ?? plan.endIndex
+            let line = String(plan[lineStart..<lineEnd])
+            let blank = line.trimmingCharacters(in: .whitespaces).isEmpty
+            if let f = fence {
+                if PlanVisualFence.isClose(line, of: f) { fence = nil }
+                end = lineEnd
+            } else if let f = PlanVisualFence.fenceOpen(line) {
+                if start == nil { start = lineStart }
+                fence = f
+                end = lineEnd
+            } else if blank {
+                if let s = start { out.append(s..<end) }
+                start = nil
+            } else {
+                if start == nil { start = lineStart }
+                end = lineEnd
+            }
+            lineStart = lineEnd < plan.endIndex ? plan.index(after: lineEnd) : plan.endIndex
+        }
+        if let s = start { out.append(s..<end) }
+        return out
+    }
+
+    /// The jobs a thread's turn just queued, made now.
+    func runThreadJobs(_ thread: ThreadID, _ keeper: ThreadKeeper) async {
+        let waiting = await keeper.jobStore.allJobs().filter { $0.thread == thread && $0.state == .queued }
+        for var job in waiting {
+            if Task.isCancelled { return }
+            job.state = .running
+            await keeper.saveJob(job)
+            await runJob(job, keeper)
+        }
+    }
+
+    func runClaimedJob(_ job: VisualJob, _ keeper: ThreadKeeper) async {
+        await runJob(job, keeper)
+        await keeper.jobEnded(job)
+    }
+
+    /// One job, start to end: draft, agent (with its retries), generator, validation, final.
+    func runJob(_ start: VisualJob, _ keeper: ThreadKeeper) async {
+        var job = start
+        let directory = keeper.tapeStore.intakeDirectory
+        func fail(_ why: String) async {
+            job.state = .failed
+            job.failure = why
+            job.endedAt = now()
+            await keeper.saveJob(job)
+        }
+        guard let host = visualHost else { return await fail("visuals can't be made here") }
+        guard let offer = offers.first(where: { $0.kind == job.kind }) else { return await fail("there is no visual kind \(job.kind)") }
+        if let why = offer.unavailable { return await fail(why) }
+
+        // Who makes it: the thread's agent in its own session, or a round's integrator fresh.
+        var choice: ModelChoice
+        var session: String?
+        if let thread = job.thread {
+            guard let record = await keeper.record(thread) else { return await fail("its thread is gone") }
+            choice = ModelChoice(agent: record.agent, model: record.model, effort: record.effort)
+            session = record.sessionID
+        } else {
+            guard let integrator = intake.roundConfig?.integrator else { return await fail("the intake has no integrator to make it") }
+            choice = integrator
+            session = job.sessionID
+        }
+        guard HeadlessCommand.threadConfinesWrites(choice.agent) else { return await fail(VisualKindCatalogue.agentCannotMakeVisuals) }
+
+        let r = job.revision ?? VisualDraft.nextRevision(job.visualID, in: directory)
+        job.revision = r
+        let draft: URL
+        do {
+            // A retry after a crash keeps what the agent already wrote.
+            let existing = VisualJobStore(intakeDirectory: directory).draftDirectory(job.visualID, r: r)
+            draft = FileManager.default.fileExists(atPath: existing.path)
+                ? existing : try VisualDraft.prepare(job.visualID, r: r, offer: offer, intakeDirectory: directory)
+        } catch { return await fail("could not make its draft folder: \(error)") }
+        await keeper.saveJob(job)
+
+        let instructions = offer.instructions.flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
+        let account = RunnerAccounts.load(from: directory)?.entry(for: choice)
+        var prompt = VisualPrompts.make(job, offer: offer, draft: draft, instructions: instructions, project: project,
+                                        fresh: session == nil)
+        var problems: [String] = []
+        while job.attempts <= ThreadRunner.retries {
+            if Task.isCancelled { return }
+            job.attempts += 1
+            await keeper.saveJob(job)
+            let runs = job.thread.map { keeper.store.runDirectory($0, name: "visual-\(job.id)-\(job.attempts)") }
+                ?? TapeStore(intakeDirectory: directory).visualsDirectory(job.visualID)
+                    .appendingPathComponent("runs", isDirectory: true).appendingPathComponent("\(job.id)-\(job.attempts)")
+            let activity = job.thread.map { keeper.store.activityURL($0) }
+                ?? TapeStore(intakeDirectory: directory).visualsDirectory(job.visualID).appendingPathComponent("activity.json")
+            let request = ThreadTurnRequest(
+                thread: job.thread ?? ThreadID(raw: ThreadIDs.stable("visual-job\u{0}\(job.id)")),
+                agent: choice.agent, model: choice.model, effort: choice.effort, project: project,
+                readable: [TapeStore(intakeDirectory: directory).visualsRoot], prompt: prompt, resumeSessionID: session,
+                runDirectory: runs, activityURL: activity, account: account?.ref, accountID: account?.accountID, writable: draft)
+            let outcome: ThreadTurnOutcome
+            do { outcome = try await executor.run(request) }
+            catch is CancellationError { job.attempts -= 1; await keeper.saveJob(job); return }
+            catch { return await fail("couldn't run the agent: \(error)") }
+            switch outcome {
+            case .failed(let diagnosis, let s):
+                if let s { session = s }
+                await rememberSession(session, job: &job, keeper)
+                return await fail("couldn't run the agent: \(diagnosis.detail)")
+            case .malformed(_, let s):
+                if let s { session = s }
+            case .answered(_, let s):
+                session = s
+            }
+            await rememberSession(session, job: &job, keeper)
+
+            var comp: CanvasCompResult?
+            switch await host.generate(offer, draft: draft, intake: intake.id, visualID: job.visualID, revision: r) {
+            case .nothingToRun, .generated: break
+            case .comp(let made): comp = made
+            case .failed(let why):
+                problems = [why]
+                prompt = VisualPrompts.retry(problems, draft: draft)
+                continue
+            }
+            switch VisualDraftValidator.validate(draft: draft, offer: offer, comp: comp) {
+            case .failure(let found):
+                problems = found.problems
+                prompt = VisualPrompts.retry(problems, draft: draft)
+            case .success(let validated):
+                do {
+                    try VisualRevisionWriter.finalize(validated, draft: draft, id: job.visualID, r: r, offer: offer, job: job,
+                                                      intakeDirectory: directory)
+                } catch { return await fail("couldn't keep the visual: \(error)") }
+                job.state = .done
+                job.failure = nil
+                job.endedAt = now()
+                await keeper.saveJob(job)
+                return
+            }
+        }
+        await fail(problems.joined(separator: " "))
+    }
+
+    /// A thread job's session is the thread's, kept on the thread; a round job keeps its own.
+    private func rememberSession(_ session: String?, job: inout VisualJob, _ keeper: ThreadKeeper) async {
+        guard let session else { return }
+        if let thread = job.thread { await keeper.update(thread) { $0.sessionID = session } } else { job.sessionID = session }
+    }
+}

@@ -65,6 +65,8 @@ public enum ActionValidator {
                         errors.append("\(n) (addNote): \(why.message)")
                     }
                 }
+            case .makeVisual, .addAlternate:
+                continue // `VisualActionCheck`, which knows the catalogue
             case .askQuestion(let q):
                 if q.id.trimmingCharacters(in: .whitespaces).isEmpty {
                     errors.append("\(n) (askQuestion): the question needs an id.")

@@ -13,6 +13,7 @@ import Foundation
 /// | `intake.md` | the request and the triage Q&A |
 /// | `provenance/<cp>.md` | per checkpoint, what it records about the anchored section (`ProvenanceIndex`) |
 /// | `citations.json` | every citation id the provenance files hold, for the UI to link |
+/// | `visuals.md` | the visual kinds the agent can make and the plan's visuals (`VisualKindCatalogue`) |
 public struct ThreadWorkspace: Equatable, Sendable {
     public let directory: URL
     public let checkpoint: Int
@@ -33,7 +34,7 @@ public struct ThreadWorkspace: Equatable, Sendable {
     /// `plan` is checkpoint `checkpoint`'s effective plan; `tape` supplies the provenance of
     /// every checkpoint up to it.
     public static func build(in directory: URL, anchor: ThreadAnchor, checkpoint: Int, plan: String, tape: Tape,
-                             store: TapeStore, intake: Intake?) throws -> ThreadWorkspace {
+                             store: TapeStore, intake: Intake?, visuals: String? = nil) throws -> ThreadWorkspace {
         let fm = FileManager.default
         // A trashed intake's thread gets no workspace (A-I1): this would recreate it at the old path.
         try IntakeDirectory.require(store.intakeDirectory)
@@ -61,6 +62,10 @@ public struct ThreadWorkspace: Equatable, Sendable {
         try write("anchor.md", anchorText)
         try write("intake.md", intakeText(intake))
         files.append("intake.md")
+        if let visuals {
+            try write("visuals.md", visuals)
+            files.append("visuals.md")
+        }
 
         var ids = Set<String>()
         for cp in tape.checkpoints where cp.id <= checkpoint {

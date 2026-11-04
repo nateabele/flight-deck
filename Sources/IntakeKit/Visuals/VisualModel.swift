@@ -200,8 +200,12 @@ public struct VisualRevision: Equatable, Sendable {
 public struct BlockState: Codable, Equatable, Sendable {
     public var representations: [RevisionRef]
     public var primary: RevisionRef
-    public init(representations: [RevisionRef], primary: RevisionRef) {
-        self.representations = representations; self.primary = primary
+    /// Each alternate's kind, reason and maker (wave 2): a revision is immutable once final, so
+    /// why an alternate was proposed lives here, not in the primary's manifest. nil on a block
+    /// written before it; a reader falls back to the primary manifest's `alternates`.
+    public var alternates: [VisualAlternate]?
+    public init(representations: [RevisionRef], primary: RevisionRef, alternates: [VisualAlternate]? = nil) {
+        self.representations = representations; self.primary = primary; self.alternates = alternates
     }
 }
 

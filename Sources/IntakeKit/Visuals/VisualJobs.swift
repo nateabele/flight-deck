@@ -1,0 +1,182 @@
+import Foundation
+
+// Visual jobs (planning v2 §9 "Making a visual", §11 "Visual requests from rounds"). A job is one
+// visual to make: from a thread's `makeVisual` or `addAlternate`, or from a round's
+// `visualRequest` or proposed alternate. ThreadRunner is the only writer of `visuals/`, and so of
+// every file here; the app and the phone read them to draw a block's state ("Generating…",
+// "couldn't make this visual", a suggested chip) and only ever append commands.
+//
+// ```
+// visuals/<id>/jobs.json      [VisualJob], oldest first, rewritten whole
+// visuals/<id>/draft-<n>/     the draft a job's agent writes into; renamed to r<n> when final
+// visuals/approved.json       the kinds approved for this intake beyond triage's (a "Make it")
+// visuals/rounds.cursor       the last checkpoint whose visual requests became jobs
+// ```
+
+/// One visual to make.
+public struct VisualJob: Codable, Equatable, Sendable {
+    public enum State: String, Codable, Sendable {
+        /// A round asked for a kind nobody approved: a chip with its cost and "Make it"; nothing
+        /// is spent until the human clicks it (§11).
+        case suggested
+        case queued, running, done, failed
+    }
+
+    /// Stable from where it came from, so a job a crashed runner left is the same job again:
+    /// `t-<thread>-<turn>-<action>` or `cp<checkpoint>-<index>`.
+    public var id: String
+    public var visualID: VisualID
+    public var kind: String
+    public var brief: String
+    /// Why an alternate was proposed; nil for a visual's first representation.
+    public var reason: String?
+    /// The block's caption line when this job put the block in the plan.
+    public var caption: String?
+    /// An alternate goes into the filmstrip, never in place of the primary (D16).
+    public var alternate: Bool
+    public var by: VisualMaker
+    /// The thread whose session makes it; nil for a round's request, which runs on the intake's
+    /// integrator in a fresh session.
+    public var thread: ThreadID?
+    /// The plan checkpoint it was asked for on.
+    public var checkpoint: Int
+    public var state: State
+    /// Agent runs so far (the first and its retries, at most `1 + ThreadRunner.retries`).
+    public var attempts: Int
+    /// Why it failed, as the block shows it ("couldn't make this visual: …").
+    public var failure: String?
+    /// The revision it made, once `done`.
+    public var revision: Int?
+    /// The estimate a suggested chip shows, from the provider's manifest.
+    public var cost: StructuredQuestion.Cost?
+    /// The session a round job's retries resume. A thread job resumes its thread's.
+    public var sessionID: String?
+    public var createdAt: Date
+    public var endedAt: Date?
+
+    public init(id: String, visualID: VisualID, kind: String, brief: String, reason: String? = nil, caption: String? = nil,
+                alternate: Bool = false, by: VisualMaker, thread: ThreadID? = nil, checkpoint: Int, state: State = .queued,
+                attempts: Int = 0, failure: String? = nil, revision: Int? = nil, cost: StructuredQuestion.Cost? = nil,
+                sessionID: String? = nil, createdAt: Date, endedAt: Date? = nil) {
+        self.id = id; self.visualID = visualID; self.kind = kind; self.brief = brief; self.reason = reason
+        self.caption = caption; self.alternate = alternate; self.by = by; self.thread = thread
+        self.checkpoint = checkpoint; self.state = state; self.attempts = attempts; self.failure = failure
+        self.revision = revision; self.cost = cost; self.sessionID = sessionID
+        self.createdAt = threadMillisecondRounded(createdAt); self.endedAt = endedAt.map(threadMillisecondRounded)
+    }
+
+    /// Waiting for the runner: queued, or running when a runner died under it.
+    public var isWaiting: Bool { state == .queued || state == .running }
+}
+
+/// The kinds approved for one intake (§11): checked in triage's visual offer, or made once from a
+/// suggested chip. A round's request for one of these is made at once.
+public struct VisualApprovals: Codable, Equatable, Sendable {
+    public var kinds: [String]
+    public init(kinds: [String] = []) { self.kinds = kinds }
+}
+
+/// `visuals/` as jobs see it. Reads for everyone; writes for ThreadRunner alone.
+public struct VisualJobStore: Sendable {
+    public let intakeDirectory: URL
+    public init(intakeDirectory: URL) { self.intakeDirectory = intakeDirectory }
+
+    private var tape: TapeStore { TapeStore(intakeDirectory: intakeDirectory) }
+    public var root: URL { tape.visualsRoot }
+    public var approvedURL: URL { root.appendingPathComponent("approved.json") }
+    public var roundsCursorURL: URL { root.appendingPathComponent("rounds.cursor") }
+    public func jobsURL(_ id: VisualID) -> URL { tape.visualsDirectory(id).appendingPathComponent("jobs.json") }
+    public func draftDirectory(_ id: VisualID, r: Int) -> URL {
+        tape.visualsDirectory(id).appendingPathComponent("draft-\(r)", isDirectory: true)
+    }
+
+    // MARK: Reading
+
+    public func jobs(_ id: VisualID) -> [VisualJob] {
+        (try? Data(contentsOf: jobsURL(id))).flatMap { try? ThreadStore.decoder.decode([VisualJob].self, from: $0) } ?? []
+    }
+
+    /// Every visual folder with a jobs file, by id.
+    public func allJobs() -> [VisualJob] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        return names.sorted().compactMap(VisualID.init(rawValue:)).flatMap(jobs)
+    }
+
+    /// The job a block shows: the newest one not yet done, else nil. A done job's revision is the
+    /// block itself.
+    public func current(_ id: VisualID) -> VisualJob? {
+        jobs(id).last { $0.state != .done }
+    }
+
+    public func approvedKinds() -> Set<String> {
+        Set((try? Data(contentsOf: approvedURL)).flatMap { try? IntakeJSON.decoder.decode(VisualApprovals.self, from: $0) }?.kinds ?? [])
+    }
+
+    public func roundsCursor() -> Int {
+        (try? String(contentsOf: roundsCursorURL, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0
+    }
+
+    /// A job to run, or a checkpoint's requests not yet read: ThreadRunner's work beside threads.
+    public func hasPendingWork() -> Bool {
+        if allJobs().contains(where: \.isWaiting) { return true }
+        return RoundVisualRecord.checkpoints(in: tape).contains { $0 > roundsCursor() }
+    }
+
+    /// Changes when any job file, the approvals or a checkpoint's record of requests could have.
+    /// A `stat` per file.
+    public func fingerprint() -> Int {
+        var h = Hasher()
+        h.combine(FileStamp(root))
+        h.combine(FileStamp(approvedURL))
+        h.combine(FileStamp(roundsCursorURL))
+        h.combine(FileStamp(tape.intakeDirectory.appendingPathComponent("checkpoints", isDirectory: true)))
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        for id in names.sorted().compactMap(VisualID.init(rawValue:)) { h.combine(FileStamp(jobsURL(id))) }
+        return h.finalize()
+    }
+
+    // MARK: Writing (ThreadRunner only)
+
+    func save(_ jobs: [VisualJob], for id: VisualID) throws {
+        try IntakeDirectory.create(tape.visualsDirectory(id), in: intakeDirectory)
+        try IntakeJSON.encoder.encode(jobs).write(to: jobsURL(id), options: .atomic)
+    }
+
+    /// Adds or replaces `job` by id.
+    func upsert(_ job: VisualJob) throws {
+        var all = jobs(job.visualID)
+        if let i = all.firstIndex(where: { $0.id == job.id }) { all[i] = job } else { all.append(job) }
+        try save(all, for: job.visualID)
+    }
+
+    func approve(_ kind: String) throws {
+        var kinds = approvedKinds()
+        guard kinds.insert(kind).inserted else { return }
+        try IntakeDirectory.create(root, in: intakeDirectory)
+        try IntakeJSON.encoder.encode(VisualApprovals(kinds: kinds.sorted())).write(to: approvedURL, options: .atomic)
+    }
+
+    func saveRoundsCursor(_ checkpoint: Int) throws {
+        try IntakeDirectory.create(root, in: intakeDirectory)
+        try Data("\(checkpoint)\n".utf8).write(to: roundsCursorURL, options: .atomic)
+    }
+}
+
+/// Names a visual a thread asks for without naming it: the kind's last word and six hex digits of
+/// a hash of where it was asked, so a turn rerun after a crash names the same visual.
+public enum VisualIDs {
+    public static func make(kind: String, thread: ThreadID, turn: Int, action: Int) -> VisualID {
+        let word = kind.split(separator: ".").last.map(String.init)?.lowercased()
+            .filter { ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") || $0 == "-" } ?? ""
+        let hex = ThreadIDs.stable("visual\u{0}\(thread.raw.uuidString)\u{0}\(turn)\u{0}\(action)").uuidString
+            .replacingOccurrences(of: "-", with: "").lowercased().prefix(6)
+        let head = word.isEmpty || !(word.first!.isLetter || word.first!.isNumber) ? "visual" : String(word.prefix(40))
+        return VisualID(rawValue: "\(head)-\(hex)") ?? VisualID(rawValue: "visual-\(hex)")!
+    }
+
+    public static func job(thread: ThreadID, turn: Int, action: Int) -> String {
+        "t-\(thread.raw.uuidString.lowercased())-\(turn)-\(action)"
+    }
+
+    public static func job(checkpoint: Int, index: Int) -> String { "cp\(checkpoint)-\(index)" }
+}

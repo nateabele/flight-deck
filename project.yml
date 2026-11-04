@@ -146,6 +146,14 @@ targets:
       - path: Resources/Visuals
         type: folder
         buildPhase: resources
+      # The bundled visual providers (planning v2 wave 2): `fd.diagram.mermaid` and
+      # `fd.diagram.svg`, each a contract-1 provider folder. A folder reference, so every provider
+      # keeps its own folder at `Contents/Resources/VisualProviders/<id>/`. The `flightdeck` CLI
+      # in `Contents/MacOS` finds them through `Bundle.main` (its bundle is the app's), so
+      # ThreadRunner needs no copy of its own (`ProviderHost.bundledRoot`).
+      - path: Resources/VisualProviders
+        type: folder
+        buildPhase: resources
       # The hostd's LaunchAgent, where `SMAppService.agent(plistName:)` looks for it:
       # `Contents/Library/LaunchAgents`. Its `BundleProgram` names the embedded binary below.
       - path: Sources/HostDaemon/dev.flightdeck.hostd.plist
@@ -310,6 +318,10 @@ targets:
         buildPhase: resources
       # Same reason again: the Mermaid tests load the vendored library from this bundle.
       - path: Resources/Visuals
+        type: folder
+        buildPhase: resources
+      # And the bundled providers, which `ProviderHost.bundledRoot` finds the same way.
+      - path: Resources/VisualProviders
         type: folder
         buildPhase: resources
     dependencies:

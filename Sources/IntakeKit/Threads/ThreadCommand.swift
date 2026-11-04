@@ -20,6 +20,11 @@ import Foundation
 /// - `stop` addresses no thread: the intake is being trashed or discarded, so ThreadRunner
 ///   cancels its running turns, runs no more, and exits (A-I1). The app follows it with SIGTERM
 ///   after a grace period, so an older runner that drops the line still stops.
+/// - The visual commands address a visual, not a thread (wave 2): `makeSuggested` is "Make it" on
+///   a round's suggested visual (it runs the job and approves its kind for the intake);
+///   `makePrimary` is the human's "Make primary" (ThreadRunner writes `block.json`); `snapshots`
+///   says the app has drawn a final revision's snapshots into `visual-snapshots/<id>/r<n>/`, for
+///   ThreadRunner to check and add to the revision.
 public enum ThreadCommand: Codable, Equatable, Sendable {
     case open(ThreadID, ThreadAnchor, title: String, agent: AgentID, model: String, effort: String)
     case message(ThreadID, text: String, messageID: String, source: String?, elementID: String?, subjectRevision: String?)
@@ -35,37 +40,54 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
     /// `afterSeq` (a tape seq) no longer counts as its accept.
     case reopenDiff(ThreadID, diff: UUID, afterSeq: Int, note: String)
     case stop
+    case makeSuggested(visualID: String, job: String)
+    case makePrimary(visualID: String, revision: Int)
+    case snapshots(visualID: String, revision: Int)
 
     /// The `messageID` of the first message in a thread the phone opened with `token` (see
     /// `ThreadID.opened(byToken:)`): the token's string, so a retried send runs no second turn.
     public static func firstMessageID(token: UUID) -> String { token.uuidString }
 
-    /// The thread the command addresses; nil for `stop`, which is the whole runner's.
+    /// The thread the command addresses; nil for `stop`, which is the whole runner's, and for the
+    /// visual commands.
     public var thread: ThreadID? {
         switch self {
         case .open(let t, _, _, _, _, _), .message(let t, _, _, _, _, _), .answer(let t, _, _), .setAutoAccept(let t, _),
              .setAgent(let t, _, _, _), .resolve(let t), .reopen(let t), .repropose(let t, _), .decideDiff(let t, _, _),
              .reopenDiff(let t, _, _, _):
             t
-        case .stop: nil
+        case .stop, .makeSuggested, .makePrimary, .snapshots: nil
         }
     }
 
     private enum Kind: String, Codable {
         case open, message, answer, setAutoAccept, setAgent, resolve, reopen, repropose, decideDiff, stop, reopenDiff
+        case makeSuggested, makePrimary, snapshots
     }
     private enum CodingKeys: String, CodingKey {
         case kind, thread, anchor, title, agent, model, effort, text, messageID, source, elementID, subjectRevision
-        case answers, on, diff, accept, afterSeq
+        case answers, on, diff, accept, afterSeq, visualID, job, revision
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let kind = try c.decode(Kind.self, forKey: .kind)
-        if kind == .stop { self = .stop; return }
+        switch kind {
+        case .stop: self = .stop; return
+        case .makeSuggested:
+            self = .makeSuggested(visualID: try c.decode(String.self, forKey: .visualID), job: try c.decode(String.self, forKey: .job))
+            return
+        case .makePrimary:
+            self = .makePrimary(visualID: try c.decode(String.self, forKey: .visualID), revision: try c.decode(Int.self, forKey: .revision))
+            return
+        case .snapshots:
+            self = .snapshots(visualID: try c.decode(String.self, forKey: .visualID), revision: try c.decode(Int.self, forKey: .revision))
+            return
+        default: break
+        }
         let thread = try c.decode(ThreadID.self, forKey: .thread)
         switch kind {
-        case .stop: self = .stop
+        case .stop, .makeSuggested, .makePrimary, .snapshots: throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "handled above")
         case .open:
             self = .open(thread, try c.decodeIfPresent(ThreadAnchor.self, forKey: .anchor) ?? .wholePlan,
                          title: try c.decode(String.self, forKey: .title), agent: try c.decode(AgentID.self, forKey: .agent),
@@ -101,6 +123,18 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
         switch self {
         case .stop:
             try c.encode(Kind.stop, forKey: .kind)
+        case .makeSuggested(let visualID, let job):
+            try c.encode(Kind.makeSuggested, forKey: .kind)
+            try c.encode(visualID, forKey: .visualID)
+            try c.encode(job, forKey: .job)
+        case .makePrimary(let visualID, let revision):
+            try c.encode(Kind.makePrimary, forKey: .kind)
+            try c.encode(visualID, forKey: .visualID)
+            try c.encode(revision, forKey: .revision)
+        case .snapshots(let visualID, let revision):
+            try c.encode(Kind.snapshots, forKey: .kind)
+            try c.encode(visualID, forKey: .visualID)
+            try c.encode(revision, forKey: .revision)
         case .open(_, let anchor, let title, let agent, let model, let effort):
             try c.encode(Kind.open, forKey: .kind)
             try c.encode(anchor, forKey: .anchor)
