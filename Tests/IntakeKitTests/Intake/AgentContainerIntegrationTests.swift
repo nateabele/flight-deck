@@ -97,18 +97,17 @@ final class AgentContainerIntegrationTests: XCTestCase {
 
     // MARK: - Review F
 
-    /// A codex launch with a decoy login, its command swapped for `script` after the image: the
-    /// real launch (proxy, network, fresh home, sessions) with a shell standing in for codex.
-    private func codexTurn(_ runtime: AgentContainerRuntime, store: URL, decoy: String, repo: URL) async throws -> AgentLaunch {
+    /// A grok launch with a decoy login, its command swapped for `script` after the image: the
+    /// real launch (proxy, networks, fresh home, sessions) with a shell standing in for grok.
+    private func grokTurn(_ runtime: AgentContainerRuntime, store: URL, decoy: String, repo: URL) async throws -> AgentLaunch {
         let decoyHome = root.appendingPathComponent("decoy-home", isDirectory: true)
-        let codexHome = decoyHome.appendingPathComponent(".codex", isDirectory: true)
-        try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
-        let claims = Data("{\"exp\":4102444800}".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
-        try Data("{\"tokens\":{\"access_token\":\"x.\(claims).\(decoy)\",\"account_id\":\"acct\"}}".utf8)
-            .write(to: codexHome.appendingPathComponent("auth.json"))
+        let grokHome = decoyHome.appendingPathComponent(".grok", isDirectory: true)
+        try FileManager.default.createDirectory(at: grokHome, withIntermediateDirectories: true)
+        try Data("{\"https://auth.x.ai::decoy\":{\"key\":\"\(decoy)\",\"expires_at\":\"2099-01-01T00:00:00.000000Z\"}}".utf8)
+            .write(to: grokHome.appendingPathComponent("auth.json"))
         let sandbox = AgentSandbox(container: AgentContainer(runtime: runtime, homesRoot: store,
                                                              login: AgentLogin(keychain: { _ in nil }, userHome: decoyHome.path)))
-        return try await sandbox.confine(("codex", ["exec", "hi"], []), environment: ["PATH": "/usr/bin:/bin", "CODEX_HOME": codexHome.path],
+        return try await sandbox.confine(("grok", ["-p", "hi"], []), environment: ["PATH": "/usr/bin:/bin", "GROK_HOME": grokHome.path],
                                          cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
     }
 
@@ -182,14 +181,14 @@ final class AgentContainerIntegrationTests: XCTestCase {
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
         let decoy = "DECOY-TOKEN-\(UUID().uuidString.prefix(12))"
 
-        let first = try await codexTurn(runtime, store: store, decoy: decoy, repo: repo)
+        let first = try await grokTurn(runtime, store: store, decoy: decoy, repo: repo)
         let name = try XCTUnwrap(first.arguments.firstIndex(of: "--name").map { first.arguments[$0 + 1] })
         let script = """
-            mkdir -p ~/.config/opencode/plugin ~/.grok/bin ~/.codex/sessions/2026/11/04
+            mkdir -p ~/.config/opencode/plugin ~/.grok/bin ~/.codex ~/.grok/sessions/%2Fw/s1
             echo 'export default {}' > ~/.config/opencode/plugin/x.js; echo planted > ~/.codex/AGENTS.md; echo planted > ~/.grok/bin/x
-            echo '{"turn":1}' > ~/.codex/sessions/2026/11/04/rollout-fd.jsonl
-            grep -q fd-placeholder ~/.codex/auth.json && echo PLACEHOLDER
-            echo PROXY=$(curl -s -o /dev/null -m 10 -w '%{http_code}' --cacert /run/fd-tls/ca.pem https://fd-proxy:8443/)
+            echo '{"turn":1}' > ~/.grok/sessions/%2Fw/s1/chat_history.jsonl
+            grep -q fd-placeholder ~/.grok/auth.json && echo PLACEHOLDER
+            echo PROXY=$(curl -s -o /dev/null -m 10 -w '%{http_code}' --cacert /run/fd-tls/ca.pem https://fd-proxy:8443/v1/models)
             echo DIRECT=$(curl -s -o /dev/null -m 5 -w '%{http_code}' https://1.1.1.1/)
             echo READY; sleep 15
             """
@@ -211,10 +210,10 @@ final class AgentContainerIntegrationTests: XCTestCase {
         XCTAssertFalse(out.contains("PROXY=000"), "the agent reaches its proxy: \(out)")
         XCTAssertTrue(out.contains("DIRECT=000"), "and nothing else: \(out)")
 
-        let second = try await codexTurn(runtime, store: store, decoy: decoy, repo: repo)
+        let second = try await grokTurn(runtime, store: store, decoy: decoy, repo: repo)
         let next = try await run(second, try swapped(second, runtime, """
             ls ~/.config/opencode/plugin/x.js ~/.codex/AGENTS.md ~/.grok/bin/x 2>/dev/null | wc -l | sed 's/^/PLANTS=/'
-            cat ~/.codex/sessions/2026/11/04/rollout-fd.jsonl
+            cat ~/.grok/sessions/%2Fw/s1/chat_history.jsonl
             """), cwd: repo)
         second.cleanup()
         XCTAssertTrue(next.contains("PLANTS=0"), "nothing planted survives a turn: \(next)")
@@ -226,13 +225,13 @@ final class AgentContainerIntegrationTests: XCTestCase {
     func testTeardownAndImportFollowNoLinkTheAgentPlants() async throws {
         let runtime = try readyRuntime()
         let repo = root.appendingPathComponent("repo"), store = root.appendingPathComponent("store")
-        let mac = root.appendingPathComponent("mac-codex", isDirectory: true)
+        let mac = root.appendingPathComponent("mac-grok", isDirectory: true)
         for d in [repo, mac] { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
         try Data("MAC-DECOY".utf8).write(to: mac.appendingPathComponent("auth.json"))
-        let launch = try await codexTurn(runtime, store: store, decoy: "DECOY-\(UUID().uuidString.prefix(8))", repo: repo)
+        let launch = try await grokTurn(runtime, store: store, decoy: "DECOY-\(UUID().uuidString.prefix(8))", repo: repo)
         _ = try await run(launch, try swapped(launch, runtime, """
-            rm -rf ~/.codex; ln -s \(mac.path) ~/.codex
-            ln -s \(mac.path) /run/fd-out/.codex; ln -s \(mac.path) /run/fd-out/x
+            rm -rf ~/.grok; ln -s \(mac.path) ~/.grok
+            ln -s \(mac.path) /run/fd-out/.grok; ln -s \(mac.path) /run/fd-out/x
             """), cwd: repo)
         launch.cleanup()
         XCTAssertEqual(try String(contentsOf: mac.appendingPathComponent("auth.json"), encoding: .utf8), "MAC-DECOY")
@@ -250,7 +249,7 @@ final class AgentContainerIntegrationTests: XCTestCase {
         let docker = try XCTUnwrap(runtime.docker(path: "/usr/local/bin"))
         let repo = root.appendingPathComponent("repo"), store = root.appendingPathComponent("store")
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
-        let launch = try await codexTurn(runtime, store: store, decoy: "DECOY-\(UUID().uuidString.prefix(8))", repo: repo)
+        let launch = try await grokTurn(runtime, store: store, decoy: "DECOY-\(UUID().uuidString.prefix(8))", repo: repo)
         let name = try XCTUnwrap(launch.arguments.firstIndex(of: "--name").map { launch.arguments[$0 + 1] })
         let bomb = "perl -e 'for (1..5000) { my $p = fork; last unless defined $p; if ($p == 0) { sleep 600; exit } } sleep 600'"
         let running = Task { try await self.run(launch, try self.swapped(launch, runtime, bomb), cwd: repo) }
@@ -290,15 +289,14 @@ final class AgentContainerIntegrationTests: XCTestCase {
         let image = try XCTUnwrap(runtime.imageTag)
         let repo = root.appendingPathComponent("repo"), store = root.appendingPathComponent("store")
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
-        let launch = try await codexTurn(runtime, store: store, decoy: "DECOY-\(UUID().uuidString.prefix(8))", repo: repo)
+        let launch = try await grokTurn(runtime, store: store, decoy: "DECOY-\(UUID().uuidString.prefix(8))", repo: repo)
         let name = try XCTUnwrap(launch.arguments.firstIndex(of: "--name").map { launch.arguments[$0 + 1] })
         let script = """
-            for path in /backend-api/wham/tasks /backend-api/wham/remote/control/server/enroll \\
-                        /backend-api/wham/rate-limit-reset-credits/consume /backend-api/wham/settings/user /v1/code/sessions/x; do
+            for path in /v1/sessions/x/signals /v1/traces /v1/bundle/archive /backend-api/wham/tasks /v1/code/sessions/x; do
               body=$(curl -s -m 15 --cacert /run/fd-tls/ca.pem -X POST "https://fd-proxy:8443$path")
               echo "PATH $path $body"
             done
-            echo "INFERENCE $(curl -s -m 15 --cacert /run/fd-tls/ca.pem https://fd-proxy:8443/backend-api/codex/models | head -c 40)"
+            echo "INFERENCE $(curl -s -m 15 --cacert /run/fd-tls/ca.pem https://fd-proxy:8443/v1/models | head -c 40)"
             sleep 20
             """
         let running = Task { try await self.run(launch, try self.swapped(launch, runtime, script), cwd: repo) }
@@ -314,15 +312,14 @@ final class AgentContainerIntegrationTests: XCTestCase {
             for ip in proxyIPs {
                 let probe = Self.exec(docker, ["run", "--rm", "--label", "dev.flightdeck.agent=1", "--label", "dev.flightdeck.spike=1",
                                                "--network", network, "--entrypoint", "/usr/bin/curl", image,
-                                               "-s", "-o", "/dev/null", "-m", "8", "-w", "%{http_code}", "http://\(ip):8080/backend-api/codex/models"],
+                                               "-s", "-o", "/dev/null", "-m", "8", "-w", "%{http_code}", "http://\(ip):8080/v1/models"],
                                       timeout: 60)
                 XCTAssertEqual(probe, "000", "a container on \(network) reached the proxy at \(ip)")
             }
         }
         let out = try await running.value
         launch.cleanup()
-        for path in ["/backend-api/wham/tasks", "/backend-api/wham/remote/control/server/enroll",
-                     "/backend-api/wham/rate-limit-reset-credits/consume", "/backend-api/wham/settings/user", "/v1/code/sessions/x"] {
+        for path in ["/v1/sessions/x/signals", "/v1/traces", "/v1/bundle/archive", "/backend-api/wham/tasks", "/v1/code/sessions/x"] {
             XCTAssertTrue(out.contains("PATH \(path) fd-proxy: path not allowed"), "\(path) refused at the proxy: \(out)")
         }
         XCTAssertTrue(out.contains("INFERENCE ") && !out.contains("INFERENCE fd-proxy"), "the models path goes through: \(out)")

@@ -91,7 +91,7 @@ run_one() {
   timeout 20 docker rm -f fd-spike-proxy >/dev/null 2>&1
   # The proxy: real token on its own tmpfs, auth header set on the way out, no access log.
   timeout 60 docker run -d --name fd-spike-proxy "${L[@]}" --read-only --tmpfs /tmp --tmpfs /run \
-    --mount "type=bind,src=$d,dst=/run/fd-login" --mount "type=bind,src=$CA,dst=/run/fd-tls,readonly" -e UPSTREAM="$up" -e AGENT="$agent" \
+    --mount "type=bind,src=$d,dst=/run/fd-login" --mount "type=bind,src=$CA,dst=/run/fd-tls,readonly" -e UPSTREAM="$up" -e AGENT="$agent" -e ONLY="${SPIKE_ONLY:-^/}" \
     --entrypoint /bin/sh "$PROXY_IMAGE" -c '
       t=$(cat /run/fd-login/token); rm -f /run/fd-login/token
       if [ -n "$t" ]; then auth="proxy_set_header Authorization \"Bearer $t\";"; else auth=""; fi
@@ -106,7 +106,9 @@ http {
   server {
     listen 8080;
     listen 8443 ssl; ssl_certificate /run/fd-tls/proxy.pem; ssl_certificate_key /run/fd-tls/proxy.key;
-    location / {
+    # SPIKE_ONLY: pass only the paths matching this regex (403 for the rest), to find which a turn needs.
+    location / { return 403; }
+    location ~ "$ONLY" {
       set \$up $UPSTREAM;
       proxy_pass https://\$up;
       proxy_ssl_server_name on; proxy_ssl_name $UPSTREAM; proxy_ssl_verify on; proxy_ssl_verify_depth 4;

@@ -229,21 +229,33 @@ final class AgentContainerTests: XCTestCase {
 
     /// Review F-1: the plan's token is for the proxy alone; the agent's placeholder login never
     /// holds it.
-    func testCodexsPlanGivesTheProxyTheTokenAndTheAgentAPlaceholderPointedAtTheProxy() throws {
+    /// Re-review NEW-2: codex answers only with `wham/accounts/check` let through (measured), and
+    /// the proxy refuses `wham/*`, so codex is refused in containers, never let through.
+    func testCodexIsRefusedInAContainerBecauseItNeedsAWhamPath() throws {
         let codexHome = home.appendingPathComponent(".codex", isDirectory: true)
         try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
-        let exp = Int(Date().addingTimeInterval(3600 * 24).timeIntervalSince1970)
-        let jwt = "x." + Data("{\"exp\":\(exp)}".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "") + ".DECOY-ACCESS"
-        try Data("{\"tokens\":{\"access_token\":\"\(jwt)\",\"refresh_token\":\"DECOY-REFRESH\",\"account_id\":\"acct\"}}".utf8)
-            .write(to: codexHome.appendingPathComponent("auth.json"))
-        let login = AgentLogin(keychain: { _ in XCTFail("codex never reads the keychain"); return nil }, userHome: home.path)
-        let plan = try login.stage(.codex, environment: ["CODEX_HOME": codexHome.path], arguments: [])
-        XCTAssertEqual(plan.upstream, "chatgpt.com")
-        XCTAssertEqual(plan.token, jwt)
-        XCTAssertEqual(plan.arguments, ["-c", "chatgpt_base_url=\"https://fd-proxy:8443/backend-api/\""])
-        let placeholder = String(decoding: try XCTUnwrap(plan.placeholders[".codex/auth.json"]), as: UTF8.self)
-        XCTAssertFalse(placeholder.contains("DECOY-ACCESS") || placeholder.contains("DECOY-REFRESH"), placeholder)
-        XCTAssertTrue(placeholder.contains("acct") && placeholder.contains(AgentLogin.placeholder))
+        try Data("{\"tokens\":{\"access_token\":\"x.y.DECOY-ACCESS\"}}".utf8).write(to: codexHome.appendingPathComponent("auth.json"))
+        let login = AgentLogin(keychain: { _ in nil }, userHome: home.path)
+        XCTAssertThrowsError(try login.stage(.codex, environment: ["CODEX_HOME": codexHome.path], arguments: [])) { error in
+            guard case AgentContainerError.loginUnavailable(.codex, let why) = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(why.contains("wham"), why)
+        }
+        XCTAssertNil(AgentLogin.allowedPaths[.codex])
+    }
+
+    /// Grok's plan: the key is the proxy's, the placeholder carries none of it.
+    func testGroksPlanGivesTheProxyTheKeyAndTheAgentAPlaceholderPointedAtTheProxy() throws {
+        let grokHome = home.appendingPathComponent(".grok", isDirectory: true)
+        try FileManager.default.createDirectory(at: grokHome, withIntermediateDirectories: true)
+        try Data("{\"https://auth.x.ai::c\":{\"key\":\"DECOY-KEY\",\"refresh_token\":\"DECOY-REFRESH\",\"expires_at\":\"2099-01-01T00:00:00.000000Z\"}}".utf8)
+            .write(to: grokHome.appendingPathComponent("auth.json"))
+        let plan = try AgentLogin(keychain: { _ in nil }, userHome: home.path).stage(.grok, environment: ["GROK_HOME": grokHome.path], arguments: [])
+        XCTAssertEqual(plan.upstream, "cli-chat-proxy.grok.com")
+        XCTAssertEqual(plan.token, "DECOY-KEY")
+        XCTAssertEqual(plan.environment["GROK_CLI_CHAT_PROXY_BASE_URL"], "http://fd-proxy:8080/v1")
+        let placeholder = String(decoding: try XCTUnwrap(plan.placeholders[".grok/auth.json"]), as: UTF8.self)
+        XCTAssertFalse(placeholder.contains("DECOY"), placeholder)
+        XCTAssertEqual(plan.allowedPaths, AgentLogin.allowedPaths[.grok])
     }
 
     func testOpenCodeGoesThroughTheProxyWithItsOwnProviderOnly() throws {
@@ -300,17 +312,14 @@ final class AgentContainerTests: XCTestCase {
             (AgentLogin.allowedPaths[agent] ?? []).contains { path.range(of: $0, options: .regularExpression) != nil }
         }
         XCTAssertTrue(allows(.claude, "/v1/messages"))
-        XCTAssertTrue(allows(.codex, "/backend-api/codex/responses"))
         XCTAssertTrue(allows(.grok, "/v1/responses"))
         XCTAssertTrue(allows(.opencode, "/zen/v1/chat/completions"))
         for path in ["/v1/code/sessions/x", "/v1/code/triggers", "/v1/environments", "/v1/files", "/api/oauth/profile",
                      "/v1/messages/../code/triggers", "/v1/messagesX"] {
             XCTAssertFalse(allows(.claude, path), path)
         }
-        for path in ["/backend-api/wham/tasks", "/backend-api/wham/remote/control/server/enroll", "/backend-api/wham/pair",
-                     "/backend-api/wham/rate-limit-reset-credits/consume", "/backend-api/wham/settings/user",
-                     "/backend-api/codex/responses/../../wham/tasks"] {
-            XCTAssertFalse(allows(.codex, path), path)
+        for path in ["/v1/sessions/x/signals", "/v1/traces", "/v1/bundle/archive", "/v1/responses/../sessions/x"] {
+            XCTAssertFalse(allows(.grok, path), path)
         }
         for rules in AgentLogin.allowedPaths.values {
             for rule in rules {
