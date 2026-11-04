@@ -224,7 +224,9 @@ not public" (rollback-ids brief, Ruling 2). They are rollback bookkeeping and ar
 refuses one with `checkpoint_internal`: the engine's `previewRestore`, `inspectCheckpoint`, `exportCheckpoint`, `restore.apply`, a
 feedback context's `checkpointId` and a new checkpoint's `parentCheckpointId`; the shell commands `restore.preview`,
 `checkpoint.inspect` and `checkpoint.export`; and native control and the CLI (`canvas apply`, `canvas export-checkpoint`, `canvas snapshot`),
-which forward to those and pass the refusal on unchanged. A capture is told from a user checkpoint by its origin, not its name: the index
+which forward to those and pass the refusal on unchanged. Native's verified export cache is classified before it is served: a cached folder (one a build before this rule
+could have made for a capture) is served only if the engine's `checkpoint.list` names the ID, else it is refused `checkpoint_internal`, under the same
+caller, ownership and engine-readiness checks as an uncached request; a user checkpoint's cache is served as before. A capture is told from a user checkpoint by its origin, not its name: the index
 has no origin field, so a user checkpoint is one a `checkpoint.created` event made, and a user checkpoint whose ID happens to look like
 `history-…` is an ordinary checkpoint. Undo and history apply still read their captures internally, through the event that made them. No
 list, summary, history entry or export names one. Counting
