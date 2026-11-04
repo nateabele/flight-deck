@@ -51,6 +51,46 @@ final class VisualFetchTests: XCTestCase {
         return nil
     }
 
+    // MARK: - A visual planning made (wave 2)
+
+    /// End to end on the Mac's side of the phone path: a revision made the way ThreadRunner makes
+    /// one (the bundled Mermaid provider's draft, validated and finalized), then given its snapshot
+    /// through the app's inbox, is listed on the plan's projection with each file's hash and served
+    /// in chunks by `intake.visualFetch` exactly as listed.
+    func testAVisualMadeByPlanningReachesThePhone() async throws {
+        let host = ProviderHost(registry: ProviderRegistry(userRoot: nil, bundledRoot: ProviderHost.bundledRoot(),
+                                                           trustStore: ProviderTrustStore(directory: root.appendingPathComponent("trust"))),
+                                disabled: { [] })
+        let offer = try XCTUnwrap(host.kinds(repo: nil).first { $0.kind == "diagram.flow" })
+        let draft = try VisualDraft.prepare(id, r: 1, offer: offer, intakeDirectory: root)
+        let source = Data("flowchart TD\n  start --> check{valid?}\n  check -- yes --> final\n".utf8)
+        try source.write(to: draft.appendingPathComponent("diagram.mmd"))
+        try Data(#"{"title":"Sync","states":[]}"#.utf8).write(to: draft.appendingPathComponent("visual.json"))
+        guard case .success(let validated) = VisualDraftValidator.validate(draft: draft, offer: offer) else { return XCTFail("invalid") }
+        let job = VisualJob(id: "t", visualID: id, kind: offer.kind, brief: "b", by: .you, checkpoint: 1, createdAt: Date())
+        try VisualRevisionWriter.finalize(validated, draft: draft, id: id, r: 1, offer: offer, job: job, intakeDirectory: root)
+        let inbox = VisualSnapshotInbox.directory(id, r: 1, intakeDirectory: root)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let png = VisualDiskFixture.png(width: 760, height: 380)
+        try png.write(to: inbox.appendingPathComponent("snapshot@default-default.png"))
+        try VisualSnapshotInbox.accept(id, r: 1, intakeDirectory: root)
+
+        let refs = try XCTUnwrap(IntakeVisualProjection.refs(markdown: "```fd-visual id=flow\nSync\n```\n", checkpoint: nil, reader: store))
+        let ref = try XCTUnwrap(refs.first)
+        XCTAssertEqual(ref.revision, 1)
+        XCTAssertEqual(ref.kinds, ["diagram.flow"])
+        XCTAssertEqual(ref.aspect, 2)
+        let listed = try XCTUnwrap(ref.files)
+        XCTAssertEqual(listed.map(\.path), ["diagram.mmd", "visual.json", "snapshot@default-default.png"])
+        for file in listed {
+            let chunk = try await serve(WireVisualPart.file(file.path)).get()
+            XCTAssertEqual(Int64(chunk.data.count), file.size, file.path)
+            XCTAssertEqual(VisualFixture.sha(chunk.data), file.sha256, file.path)
+        }
+        let snapshot = try await serve(WireVisualPart.snapshot).get()
+        XCTAssertEqual(snapshot.data, png)
+    }
+
     // MARK: - Mapping
 
     func testAFilePartServesThatFileWithItsRelativePathAndSize() async throws {

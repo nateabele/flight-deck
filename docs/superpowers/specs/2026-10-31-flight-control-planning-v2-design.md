@@ -724,3 +724,63 @@ What was built differs from §9 in these ways. The code and `docs/ARCHITECTURE.m
 - **K-R6, `provider check`.** It is local, intercepted before the transport. `entry` is checked for path safety only, never existence, because the agent writes it in the draft (§9 step 5). A generator runs only with an explicit **`--run-samples`**, and the argv is printed first, against `samples/<kind>/`. It does not make a sample visual with a cheap model (§9, last bullet): that step needs ProviderHost and is deferred. Exit codes are 0 valid, 1 problems, 2 usage.
 - **Deferred from §9:** `ProviderHost` (providers are not called by planning yet), the bundled provider folder and `fd.comp.canvas`.
 
+
+## Errata: wave 2 A (visuals)
+
+Agents make visuals (P2a-integration and P3-integration). These bind over §5, §7–§9, §11 and §14.
+The code and `docs/ARCHITECTURE.md` ("Visual providers") are the truth.
+
+- **W2A-1, the visual ops (§5).** `makeVisual {visualKind, visualID?, brief}` and `addAlternate
+  {visualID, visualKind, brief, reason}`. The field is `visualKind`, not `kind`: `kind` stays the
+  note kind's closed enum in the strict schema. A stored `makeVisual` in the spec's `kind` shape
+  still decodes. §5's `anchorSection` is dropped: the block goes after the thread's anchored
+  paragraph (the plan's last one for a whole-plan thread), as an auto-accepted thread diff. A
+  visual asked for with no id is named `<kind's last word>-<6 hex>` from (thread, turn, action).
+- **W2A-2, a visual job is its own agent run (§9 step 3).** The turn that asks returns the action;
+  ThreadRunner then resumes the same session once more with the kind's instructions inline and
+  Write confined to `visuals/<id>/draft-<n>/`. A round's request runs on the intake's integrator in
+  a fresh session. Jobs live in `visuals/<id>/jobs.json` (not `visuals/requests.jsonl`), states
+  `suggested | queued | running | done | failed`.
+- **W2A-3, scoped Write (§5).** `HeadlessAccess.threadWrite(draft)`: claude gets `Write`/`Edit`
+  allowed by `Write(//<draft>/**)` rules under `dontAsk`, grok the integrator's `Edit(<draft>/**)`.
+  Codex, gemini and OpenCode are refused by `HeadlessCommand.build` and see every kind as "this
+  agent can't make visuals". Read access is exactly `.threadRead`'s, so stream C's `sandbox-exec`
+  wrapper composes with it. `test-adapters.sh` gains `write.scoped` and `image.read` (cheap tier).
+- **W2A-4, ProviderHost (§9)** is in `Sources/ProviderKit/`, injected into ThreadRunner and
+  `RoundExecutor` by the `flightdeck` process through `VisualProviderHosting`; validation
+  (`VisualDraftValidator`) and finalizing (`VisualRevisionWriter`) are IntakeKit's, shared with
+  `provider check --sample`. Validation also refuses links, hard links, empty files, `.git`, and
+  more than 64 files (§18). "Declared states exist" means: each state `visual.json` names is one
+  the kind lists (when it lists any), and an `html` or `svg` entry has an element with that id.
+  XML namespace URLs are not external references.
+- **W2A-5, alternates live in `block.json`.** A revision never changes, so `BlockState` gains
+  optional `alternates: [VisualAlternate]` (kind, reason, by); readers fall back to the primary
+  manifest's list. Make primary moves the old primary into that list.
+- **W2A-6, snapshots (§8).** The app draws them into `visual-snapshots/<id>/r<n>/` (its own inbox)
+  and appends `ThreadCommand.snapshots`; ThreadRunner checks each PNG and adds it to the revision,
+  listing it in the manifest. That is the one change a final revision takes: no listed file
+  changes. The app looks each tick for the shaping intakes, once per revision per session.
+- **W2A-7, the Mac's live view** loads the phone's content rules (`VisualContentRules`) and fails
+  closed when they can't compile. An `svg`/`png` entry is shown as an `<img>` page; an `html`
+  entry is not drawn on the Mac yet.
+- **W2A-8, rounds (§11).** Offered visuals only when the plan has some or a usable kind exists;
+  otherwise prompts and schemas are byte-identical. The integrator's schema gains
+  `visualRequests` and `alternates` (`RoundSchemas.integrateSchema(clustered:visuals:)`), a
+  reviewer's `ProposedChange.visual {visualID, target}`. `RoundVisualRules` refuses a request for a
+  visual already made or with no `pending` placeholder, and an alternate for a visual not made; a
+  plan that deletes a visual block pauses the round. The record is
+  `checkpoints/<n>/visual-requests.json`, with the seats that read sources only (every adapter but
+  claude, `HeadlessCommand.readsImages`). ThreadRunner reads each checkpoint's record once
+  (`visuals/rounds.cursor`).
+- **W2A-9, approvals and the triage offer (§11, D11).** Triage's question has id `visual-offer`;
+  option ids are kinds (`<kind>#<n>` for a second of one kind). Options get
+  `StructuredQuestion.Option.cost`, and the cost is shown in the option's detail so an older phone
+  sees it. "Scaled by the chosen model's price" is a coarse family factor on seconds and tokens
+  (`VisualOffer.scale`): there is no price table. A "Make it" also approves its kind
+  (`visuals/approved.json`).
+- **W2A-10, `provider check --sample`** uses claude's Haiku (the cheapest model whose Write can be
+  confined) and runs only for a provider that passed.
+- **W2A-11, the bundled providers** are in `Resources/VisualProviders/` (app and test bundles). The
+  CLI finds them through `Bundle.main`, which is the app bundle from `Contents/MacOS`.
+- **Not done.** A made visual's fence keeps `pending` (a reader shows the visual, but encode cannot
+  cite it until the word is removed); see `docs/FOLLOWUPS.md`.

@@ -9,11 +9,13 @@ carried forward on trust.
 
 Found during the P3-core build (2026-11-01). Nothing here blocks the core.
 
-- **P3-integration must read `visualProviders.disabled.v2`.** The Settings switch stores entries `<source>:<id>` but nothing reads them yet, so a switched-off provider is still used.
-- **The bundled `VisualProviders` folder does not exist.** The registry's bundled source is empty, so `fd.diagram.mermaid` and `fd.diagram.svg` are not shipped yet.
-- **`ProviderHost` is deferred.** Nothing in ThreadRunner or a round calls a provider or its sandbox.
-- **The sample-per-kind cheap-model step of `provider check` is deferred.** It needs ProviderHost. Today `check` runs generators only (`--run-samples`).
-- **`fd.comp.canvas` is deferred** until P2b lands the canvas.
+- **Done in wave 2 (stream A):** `ProviderHost` reads `visualProviders.disabled.v2`, the bundled `fd.diagram.mermaid` and `fd.diagram.svg` ship, ThreadRunner and rounds call providers, and `provider check --sample` makes one visual per kind.
+- **`fd.comp.canvas` is deferred** until P2b lands the canvas (stream D implements `CanvasCompMaking`).
+- **Only claude and grok make visuals.** Codex's and gemini's writable sandboxes are rooted at the working directory, which for a thread is the repo, and OpenCode's path-scoped edit rule was probed for a work dir only. A live `write.scoped` probe per adapter (a full-tier cell that asks the agent to write outside its draft) could widen this.
+- **Image reading is claude only.** Codex, grok, gemini and OpenCode reviewers get visual sources; a full-tier `image.read` cell that has each read a known PNG would settle which can see it.
+- **The Mac draws `svg`, `png` and Mermaid revisions only.** An `html` provider's page is not drawn on the Mac yet (the phone runs it); the Mac's content rules are already in place for it.
+- **Triage's cost is time and tokens, not money.** There is no model price table; `VisualOffer.scale` scales a manifest's estimate by model family.
+- **A round's visual request keeps the word `pending` in the plan's fence after the visual is made.** Readers treat a pending block that has a block state as made (`VisualBlockModel`), but `knownVisuals` (what encode may cite) still skips pending blocks, so a task can't cite such a visual until the fence is edited. Dropping `pending` from the fence when the job finishes is the fix.
 - **xcrun seed `prepare()` refusals have no tests** (symlink, wrong owner, wrong mode), and neither has a failed warm. Inject a temp `xcrunSeedFolder` to test them.
 - **Cross-process warm race.** Two processes warming the seed at once can leave a partial or cold cache. It is slower, not unsafe.
 - **A failed warm is not retried in-process.** The runs after it use a cold cache until the app restarts.

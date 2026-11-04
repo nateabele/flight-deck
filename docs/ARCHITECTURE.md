@@ -3209,7 +3209,10 @@ and its errata (V-R1–V-R6).
 
 | File | Writer | What |
 |---|---|---|
-| `visuals/<id>/r<n>/…`, `visuals/<id>/block.json` | ThreadRunner (none yet; the `visuals` UI fixture seeds one) | a revision, final once written; the block's representations and primary |
+| `visuals/<id>/r<n>/…`, `visuals/<id>/block.json` | ThreadRunner | a revision, final once written (its manifest gains snapshot entries once, nothing else); the block's representations, primary, and alternates' reasons |
+| `visuals/<id>/jobs.json`, `visuals/<id>/draft-<n>/`, `visuals/approved.json`, `visuals/rounds.cursor` | ThreadRunner | visual jobs (wave 2) and their drafts; kinds approved for the intake; the last checkpoint whose requests became jobs |
+| `visual-snapshots/<id>/r<n>/` | app | snapshots `VisualRenderHost` drew, handed to ThreadRunner by `ThreadCommand.snapshots` |
+| `checkpoints/<n>/visual-requests.json` | IntakeRunner | a round's visual requests and alternates, what it refused and which seats read sources only |
 | `checkpoints/<n>/visuals.json` | IntakeRunner | the block states the checkpoint saw (`CheckpointBlockStates`), so an old plan shows its visuals as they were |
 | `docs/plans/<slug>/` in the user's repo | release (`RepoCommitter`) | the exported plan and its visuals, committed by path |
 
@@ -3236,7 +3239,20 @@ uncommitted changes, then writes the tasks, each citing its visuals' exported fo
 ## Visual providers (`Packages/HostKit/.../Providers/`, `Sources/ProviderKit/`)
 
 A provider is a folder with `provider.toml`. P3 core is the loader, trust, sandbox, checker and
-Settings list. The planning flow does not call providers yet.
+Settings list. Wave 2 connects them to planning: `ProviderHost` (`Sources/ProviderKit/`) offers
+each enabled provider's kinds, and the unavailable ones with the reason, to ThreadRunner's
+workspace, to rounds and to triage, and runs a kind's generator (or the injected canvas comp
+maker) on an agent's draft. Validation and finalizing are IntakeKit's (`VisualDraftValidator`,
+`VisualRevisionWriter`), so ThreadRunner and `provider check --sample` check a draft the same way.
+`Resources/VisualProviders/` bundles `fd.diagram.mermaid` and `fd.diagram.svg`.
+
+**Making a visual (wave 2).** A thread's `makeVisual`/`addAlternate` or a round's request becomes
+a job (`visuals/<id>/jobs.json`). ThreadRunner runs it with the agent's Write confined to the
+draft (`HeadlessAccess.threadWrite`: claude and grok only), then the generator, then validation
+(entry exists, declared states exist, no external URL, 10 MB and 64 files), with two retries; a
+pass is renamed to `r<n>` and named in `block.json`. A round's request is made at once when its
+kind was approved (triage's `visual-offer`, or a "Make it"), else waits as a suggestion. The app
+draws snapshots into its own inbox and hands them over with `ThreadCommand.snapshots`.
 
 **Manifest.** `ProviderManifestParser` (HostKit, on `TOMLReader`) reads `id`, `name`, `version`,
 `contract`, one `[[kind]]` per kind (`output`, `entry`, `pins`, `states`, `sizes`, `cost`,

@@ -134,3 +134,37 @@ Needs a real Mac. Settings → Flight Control → Providers, a repo with `.fligh
 - [ ] Unverified. `delegate` and `peer-messaging` still install and work as before.
 - [ ] Unverified. A Claude session loads `visual-provider` from the bundled plugin.
 
+
+## Wave 2, stream A: agents make visuals
+
+Needs a real Mac with claude signed in, a shaping intake on a repo, and the phone paired. Each item is unverified until checked in the GUI.
+
+### Thread visuals (Mac)
+
+- [ ] Unverified. In an ask thread on a claude agent, "draw the pairing handshake as a sequence diagram" ends the turn with a `makeVisual` row, and a dashed "Generating… · Sequence" block appears in the plan after the anchored paragraph.
+- [ ] Unverified. Within about a minute the block becomes the diagram, with its title, ★ Sequence chip and the source the agent wrote in `visuals/<id>/r1/diagram.mmd`.
+- [ ] Unverified. The same request in a thread on a codex, gemini or OpenCode agent is refused in the thread: "this agent can't make visuals". No block appears.
+- [ ] Unverified. An agent that writes a diagram loading a CDN is told why, retries twice, and then the block says "Couldn't make this visual" in red with the reason.
+- [ ] Unverified. ✦ Ask on a block opens the block's thread (or a new one anchored to the visual).
+- [ ] Unverified. "＋ Another view…" opens the block's thread with "Make another view of the visual <id> (addAlternate), showing " in the composer; sending it adds a dashed "Generating…" tile to the filmstrip, then the new representation.
+- [ ] Unverified. Compare on a block with an alternate, then Make primary: the ★ moves to it after a moment, the old primary stays in the filmstrip, and a relaunch keeps it.
+- [ ] Unverified. A hand-written SVG visual (`diagram.svg`) shows as a picture in the block, and its snapshot appears on the phone.
+- [ ] Unverified. A newly made revision gets `snapshot@default-default.png` within a few seconds while the app is open; quit the app, make one from a round, reopen: the snapshot appears on the first tick.
+
+### Round visuals (Mac)
+
+- [ ] Unverified. Triage on an intent with a flow and a protocol asks "Which visuals should Flight Control make?" with checkboxes, each saying "about N s, N tokens", and an Other… field.
+- [ ] Unverified. A kind ticked in triage, then requested by a round's integrator, is made with no click: the placeholder shows "Generating…" and then the diagram.
+- [ ] Unverified. A kind not ticked shows "Suggested visual · <kind> · about N s · Nk tokens" with Make it; nothing runs until Make it is clicked, and then it is made.
+- [ ] Unverified. A round-proposed alternate appears in the filmstrip with the amber outline and its reason.
+- [ ] Unverified. A round whose integrator removes a visual block pauses with "the integrator removed the visual block <id>; a round may not delete a visual".
+- [ ] Unverified. The round card's note lists any visual request it refused, and "Read the visuals as source only" for a codex reviewer.
+
+### Phone
+
+- [ ] Unverified. A diagram made in a Mac thread shows on the phone's plan reader as its snapshot, and opens full screen.
+
+### `provider check`
+
+- [ ] Unverified. `flightdeck provider check` on `Contents/Resources/VisualProviders/fd.diagram.mermaid` and `fd.diagram.svg` exits 0.
+- [ ] Unverified. `flightdeck provider check DIR --sample` makes one sample per kind with Haiku, prints "sample <kind>: ok, made …" for each and "samples: N made, 0 failed", and exits 0.

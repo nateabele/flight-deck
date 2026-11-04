@@ -837,8 +837,7 @@ the edit. Requests are safe, because an unknown request gets an error reply.
 
 A visual provider is a folder with a `provider.toml` that tells Flight Control which kinds of
 picture it can make. P3 core ships the loader, the trust gate, the sandbox, the checker, the
-Settings list and the authoring skill. Nothing in planning calls a provider yet (see
-`docs/FOLLOWUPS.md`, "Visual providers").
+Settings list and the authoring skill. Planning calls providers since wave 2 (§5.6).
 
 **Where the code lives:**
 - `Packages/HostKit/Sources/HostKit/Providers/`: `ProviderManifest` and `ProviderManifestParser`.
@@ -885,13 +884,50 @@ sample, 2 usage error.
 **The disabled switch.** The on/off switch is stored in `UserDefaults` under
 `visualProviders.disabled.v2`. Each entry is `<source>:<id>`, with source `repo`, `user` or
 `bundled`. A bundled switch must not reach a repo override of the same id. The old key
-`visualProviders.disabled.v1` (ids only) is migrated on first read. Nothing reads the key yet:
-P3-integration must.
+`visualProviders.disabled.v1` (ids only) is migrated on first read. `ProviderHost.savedDisabled`
+reads it (from the app's defaults domain, so the CLI sees the same switches).
 
 **Skill installs.** Codex gets the skill folder under `~/.codex/skills/` with a
 `.flightdeck-managed` digest sidecar. The installer never follows a link and swaps a refresh in
 whole. A folder that holds a `.git` counts as edited by the user and is left frozen, so it never
 auto-upgrades.
+
+### 5.6 Making visuals (wave 2, stream A)
+
+Agents now make diagrams. The spec's errata section "Errata: wave 2 A (visuals)" has every ruling.
+
+**The path.** A thread's `makeVisual` / `addAlternate`, or a round's `visualRequest` / alternate
+(recorded in `checkpoints/<n>/visual-requests.json`), becomes a `VisualJob` in
+`visuals/<id>/jobs.json`. ThreadRunner (`ThreadRunner+Visuals.swift`) runs it: the thread's own
+session (or the integrator, fresh, for a round), Write confined to `visuals/<id>/draft-<n>/`,
+then `ProviderHost.generate` (the generator in `ProviderSandbox`, or `CanvasCompMaking` for a
+canvas kind), then `VisualDraftValidator`. Two retries, then the job fails with the reason. A
+passing draft gets its manifest and is renamed to `r<n>`; `block.json` names it.
+
+**Where the code lives:**
+- `Sources/IntakeKit/Visuals/`: `VisualJobs` (jobs, approvals, the rounds cursor), `VisualKinds`
+  (`VisualKindOffer`, the `VisualProviderHosting` seam, the agent's catalogue), `VisualDraft`
+  (draft folder, validator, `VisualRevisionWriter`), `VisualRounds` (round schema types,
+  `RoundVisualRules`), `VisualSnapshotInbox`, and `CanvasCompMaking` (stream D implements it).
+- `Sources/ProviderKit/ProviderHost.swift` and `ProviderSample.swift`, linked by the CLI (which
+  hands `ProviderHost.live()` to ThreadRunner and `RoundExecutor`) and by the app (triage's offer).
+- `Resources/VisualProviders/fd.diagram.mermaid/` and `fd.diagram.svg/`, bundled.
+
+**Which agents can make visuals.** Only claude and grok (`HeadlessCommand.threadConfinesWrites`):
+their Write can be limited to one folder by path. Codex, gemini and OpenCode see every kind as
+"this agent can't make visuals". `scripts/test-adapters.sh`'s `write.scoped` row pins the argv.
+
+**Snapshots.** The app draws them (`IntakeService.pollVisualSnapshots`, each tick for the shaping
+intakes) into `visual-snapshots/<id>/r<n>/` and appends `ThreadCommand.snapshots`; ThreadRunner
+adds them to the revision. The detached runner never runs WebKit.
+
+**Rounds.** Offered visuals only when the plan has some or a usable kind exists, so a plan
+without either runs byte-identical prompts and schemas. Claude reviewers get snapshot paths
+(`HeadlessCommand.readsImages`); others get sources, and the round record names them.
+
+**Triage.** With kinds available, triage may ask one `visual-offer` multi question; each option
+carries its manifest cost scaled by the model family (`VisualOffer.scale`, no money). The ticked
+kinds are approved for the intake; "Make it" approves a kind too (`visuals/approved.json`).
 
 ---
 
