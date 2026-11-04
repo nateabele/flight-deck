@@ -515,6 +515,9 @@ public struct AgentSandbox: Sendable {
 
     /// The most the task copy takes, every file in `.beads` together.
     public static let taskCopyLimit = 64 * 1024 * 1024
+    /// The most files the task copy takes (re-review round 3, N-1a): a repo committing thousands
+    /// of empty files in `.beads` would otherwise cost seconds and inodes on every launch.
+    public static let taskCopyFileLimit = 2_000
 
     public enum TaskDatabaseCopy: Equatable, Sendable {
         /// No readable folder has a `.beads`.
@@ -558,6 +561,10 @@ public struct AgentSandbox: Sendable {
             return .refused("\(source)/\(odd.name) is a link or not a regular file")
         }
         let files = entries.filter { !$0.name.hasSuffix(".lock") }
+        // Every entry counts, `.lock` files too: they are listed and checked even though not copied.
+        guard entries.count <= taskCopyFileLimit else {
+            return .refused("\(source) holds \(entries.count) files, more than \(taskCopyFileLimit)")
+        }
         guard files.reduce(0, { $0 + Int($1.info.st_size) }) <= taskCopyLimit else {
             return .refused("\(source) holds more than \(taskCopyLimit / 1024 / 1024) MB")
         }

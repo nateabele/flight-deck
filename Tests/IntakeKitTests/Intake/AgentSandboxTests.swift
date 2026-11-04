@@ -470,6 +470,32 @@ final class AgentSandboxTests: XCTestCase {
         }
     }
 
+    /// Re-review round 3, N-1a: the task copy is capped by file count as well as size. A repo
+    /// that commits thousands of empty files in `.beads` would otherwise cost seconds and as many
+    /// inodes on every launch (measured by the re-review: 100 000 files, 13.8 s). Over the cap:
+    /// no copy, and the reason; at the cap, the copy is made.
+    func testTheTaskCopyRefusesMoreFilesThanItsCap() throws {
+        let fm = FileManager.default
+        func workspace(_ name: String, files: Int) throws -> URL {
+            let dir = root.appendingPathComponent(name, isDirectory: true)
+            let beads = dir.appendingPathComponent(".beads", isDirectory: true)
+            try fm.createDirectory(at: beads, withIntermediateDirectories: true)
+            for i in 0..<files { XCTAssertTrue(fm.createFile(atPath: beads.appendingPathComponent("f\(i)").path, contents: nil)) }
+            return dir
+        }
+        let over = try workspace("over", files: AgentSandbox.taskCopyFileLimit + 1)
+        let overScratch = root.appendingPathComponent("scratch-over", isDirectory: true)
+        try fm.createDirectory(at: overScratch, withIntermediateDirectories: true)
+        guard case .refused(let why) = AgentSandbox.copyTaskDatabase(from: [over.path], into: overScratch) else { return XCTFail("copied") }
+        XCTAssertTrue(why.contains("\(AgentSandbox.taskCopyFileLimit)"), why)
+        XCTAssertFalse(fm.fileExists(atPath: overScratch.appendingPathComponent(".beads").path))
+
+        let at = try workspace("at", files: AgentSandbox.taskCopyFileLimit)
+        let atScratch = root.appendingPathComponent("scratch-at", isDirectory: true)
+        try fm.createDirectory(at: atScratch, withIntermediateDirectories: true)
+        guard case .copied = AgentSandbox.copyTaskDatabase(from: [at.path], into: atScratch) else { return XCTFail("refused at the cap") }
+    }
+
     /// `home`'s `.ssh`, as a path relative to `/` (for the `../../..` link case).
     private func secrets(of home: URL) -> String { String(home.appendingPathComponent(".ssh").path.dropFirst()) }
 
