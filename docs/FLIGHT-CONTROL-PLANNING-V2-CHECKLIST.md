@@ -43,7 +43,7 @@ Every item is unverified until the maintainer checks it in the GUI.
 - [ ] Unverified. With OrbStack installed but quit, a thread turn fails with "Docker or OrbStack is installed but not answering: start it, then try again" (it never runs sandboxed). On a Mac with no Docker or OrbStack, a turn answers and its header says "sandboxed".
 - [ ] Unverified. Stopping a round while a seat runs leaves no `flightdeck-agent-*` container in `docker ps -a` and no `flightdeck-agent-*-net` in `docker network ls`.
 - [ ] Unverified. Force-quitting Flight Deck during a thread turn: within a minute `docker ps` shows no `flightdeck-agent-*` container (security round 1, F-5).
-- [ ] Unverified. A claude, codex and grok thread each answer in a container (security round 1: through the login proxy), and a gemini thread is refused with "can't go through Flight Deck's login proxy".
+- [ ] Unverified. A claude and a grok thread each answer in a container (through the login proxy). A gemini thread is refused with "can't go through Flight Deck's login proxy", and a codex thread with "codex needs /backend-api/wham/accounts/check" (security round 2).
 - [ ] Unverified. Notes the agent made show "✦ from thread …" and can be withdrawn.
 - [ ] Unverified. Quit Flight Deck mid-turn and relaunch: the reply arrives, and no turn runs twice.
 - [ ] Unverified. After a round lands, the thread shows "Now reading <round>", and a diff whose passage the round rewrote is stale with Re-propose.

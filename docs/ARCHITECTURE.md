@@ -3229,9 +3229,10 @@ none of the Mac's processes.
     the LAN (outbound private ranges dropped, replies allowed). Inbound, it accepts 8080/8443 from
     the agent's subnet alone, the network's gateway dropped first: the runtime routes other
     containers through it (measured). nginx passes only the CLI's inference paths
-    (`AgentLogin.allowedPaths`, re-review NEW-2: claude `/v1/messages`, codex
-    `/backend-api/codex/{responses,models}`, grok `/v1/{responses,models,settings}`, opencode
-    `/zen/v1/chat/completions`). Every other path gets a 403 from the proxy, logged by method and
+    (`AgentLogin.allowedPaths`, re-review NEW-2: claude `/v1/messages`, grok
+    `/v1/{responses,models,settings}`, opencode `/zen/v1/{chat/completions,responses}`). codex
+    answers only once `GET /backend-api/wham/accounts/check` goes through (measured), and `wham/*`
+    stays refused, so codex is refused in containers like agy. Every other path gets a 403 from the proxy, logged by method and
     path to `AgentContainer`'s log at teardown; `wham/*`, `/v1/code/*`, account and plugin paths
     among them. It makes a per-turn CA and a certificate
     for `fd-proxy` (keys stay in its memory, the CA certificate goes to `<scratch>-tls/` for the
@@ -3243,7 +3244,8 @@ none of the Mac's processes.
     placeholder login and is pointed at the proxy: claude by `ANTHROPIC_BASE_URL`, codex by
     `chatgpt_base_url` over HTTPS (it refuses plain HTTP) with the turn's CA in `SSL_CERT_FILE`,
     grok by `GROK_CLI_CHAT_PROXY_BASE_URL`, and opencode by its provider `baseURL` (its own
-    models only). agy can't go through the proxy and is refused (`AgentLogin.stage`). A command
+    models only). agy can't go through the proxy, and codex needs a `wham` path the proxy refuses;
+    both are refused (`AgentLogin.stage`). A command
     that is no agent CLI (a test's stand-in) runs with no network at all.
 - **Run flags** (both): `--rm --init --pull never --cap-drop ALL` plus `NET_ADMIN`, `SETUID`,
   `SETGID`, `SETPCAP`, `KILL` (and `CHOWN` for the proxy) for the init alone; `no-new-privileges`,
