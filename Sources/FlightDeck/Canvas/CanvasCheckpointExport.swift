@@ -12,8 +12,8 @@ struct CanvasCheckpointExportPlan {
     struct Asset { let path: String; let blobHash: String; let byteLength: Int }
     static let maxPages = 256, maxHTMLBytes = 8 * 1024 * 1024, maxAssets = 64, maxAssetBytes = 32 * 1024 * 1024, maxManifestBytes = 32 * 1024 * 1024
     static let manifestName = "checkpoint.json"
-    /// With the player: exactly these three files join the pages, and the whole export holds at most this many files and bytes.
-    static let playerNames = ["player.html", "player.js", "document.json"], playerEntry = "player.html", maxPlayerFiles = 64, maxPlayerBytes = 10 * 1024 * 1024
+    /// With the player: exactly these four files join the pages (`index.html` is `player.html` under the name the phone viewer opens first), and the whole export holds at most this many files and bytes.
+    static let playerNames = ["index.html", "player.html", "player.js", "document.json"], playerEntry = "player.html", playerIndex = "index.html", maxPlayerFiles = 64, maxPlayerBytes = 10 * 1024 * 1024
     let checkpointId: String
     let treeHash: String
     let entry: String
@@ -54,6 +54,10 @@ struct CanvasCheckpointExportPlan {
         guard total <= (player ? Self.maxPlayerBytes : Self.maxHTMLBytes) else { throw refuse("page bytes") }
         // The plan names its player exactly when this request asked for it, and then carries all three files and no other non-page file.
         guard value["player"]?.text == (player ? Self.playerEntry : nil), !player || Set(Self.playerNames).isSubset(of: pages.map(\.path)) else { throw refuse("the player files do not match the request") }
+        if player {
+            // The entry of a player export is index.html, and it is player.html's bytes exactly.
+            guard entry == Self.playerIndex, pages.first(where: { $0.path == Self.playerIndex })?.html == pages.first(where: { $0.path == Self.playerEntry })?.html else { throw refuse("a player export's entry is index.html, identical to player.html") }
+        }
         var assetTotal = 0
         self.assets = try assets.map { asset in
             guard let path = asset["path"]?.text, path.hasPrefix("assets/"), Self.isSafe(path), let hash = asset["blobHash"]?.text, CanvasBlobStore.validHash(hash),
