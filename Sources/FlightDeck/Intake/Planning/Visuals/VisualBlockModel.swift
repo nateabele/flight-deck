@@ -129,13 +129,13 @@ enum VisualBlockLayout {
         if let aspect = model.aspect ?? renderedAspect, aspect > 0, aspect.isFinite, width > 0 {
             bodyHeight = min(max((width / aspect).rounded(), minBody), maxBody)
         }
-        return header + bodyHeight + (reps.count > 1 ? filmstrip : 0)
+        return header + bodyHeight + (reps.count > 1 || model.hasStoryboard ? filmstrip : 0)
     }
 
     static func height(for model: VisualBlockModel) -> CGFloat {
         switch model.content {
         case .missing, .pending: placeholder
-        case .ready(let reps): header + body + (reps.count > 1 ? filmstrip : 0)
+        case .ready(let reps): header + body + (reps.count > 1 || model.hasStoryboard ? filmstrip : 0)
         }
     }
 }

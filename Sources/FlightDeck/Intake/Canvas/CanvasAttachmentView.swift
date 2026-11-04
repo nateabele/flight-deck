@@ -22,14 +22,20 @@ struct CanvasAttachmentView: View {
     @Binding var viewport: String
     let nextCheckpointID: String
     let onSave: (CanvasArtifact) -> Void
+    /// False where the host already shows screen and size controls (a plan's visual block header does).
+    var showsPickers = true
+    /// After a comment is added, so the host can mirror the pins (P2b).
+    var onComment: (() -> Void)?
     @Environment(\.canvasAttachmentEngine) private var engine
 
-    init(artifact: CanvasArtifact, mode: Binding<CanvasAttachmentMode>, screen: Binding<String>, viewport: Binding<String>, nextCheckpointID: String, onSave: @escaping (CanvasArtifact) -> Void) {
+    init(artifact: CanvasArtifact, mode: Binding<CanvasAttachmentMode>, screen: Binding<String>, viewport: Binding<String>, nextCheckpointID: String, onSave: @escaping (CanvasArtifact) -> Void,
+         showsPickers: Bool = true, onComment: (() -> Void)? = nil) {
         self.artifact = artifact; _mode = mode; _screen = screen; _viewport = viewport; self.nextCheckpointID = nextCheckpointID; self.onSave = onSave
+        self.showsPickers = showsPickers; self.onComment = onComment
     }
     var body: some View {
         if let engine {
-            CanvasAttachmentBody(model: CanvasAttachmentModel(artifact: artifact, mode: mode, nextCheckpointID: nextCheckpointID, engine: engine, onSave: onSave), mode: $mode, screen: $screen, viewport: $viewport)
+            CanvasAttachmentBody(model: CanvasAttachmentModel(artifact: artifact, mode: mode, nextCheckpointID: nextCheckpointID, engine: engine, onSave: onSave), mode: $mode, screen: $screen, viewport: $viewport, showsPickers: showsPickers, onComment: onComment)
                 .id(artifact.checkpointID + nextCheckpointID)
         } else {
             Text("Open Flight Deck with Canvas on to see this comp.").font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 80)
@@ -42,6 +48,8 @@ private struct CanvasAttachmentBody: View {
     @Binding var mode: CanvasAttachmentMode
     @Binding var screen: String
     @Binding var viewport: String
+    var showsPickers = true
+    var onComment: (() -> Void)?
     @State private var picked: (id: String, text: String)?
     @State private var draft = ""
     @State private var note: String?
@@ -49,8 +57,10 @@ private struct CanvasAttachmentBody: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Picker("Screen", selection: $screen) { ForEach(model.manifest?.screens ?? [], id: \.id) { Text($0.label).tag($0.id) } }.pickerStyle(.segmented).labelsHidden()
-                Picker("Size", selection: $viewport) { ForEach(model.manifest?.viewports ?? [], id: \.id) { Text($0.id).tag($0.id) } }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 240)
+                if showsPickers {
+                    Picker("Screen", selection: $screen) { ForEach(model.manifest?.screens ?? [], id: \.id) { Text($0.label).tag($0.id) } }.pickerStyle(.segmented).labelsHidden()
+                    Picker("Size", selection: $viewport) { ForEach(model.manifest?.viewports ?? [], id: \.id) { Text($0.id).tag($0.id) } }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 240)
+                }
                 Spacer()
                 Text(mode == .readOnly ? "Read only" : mode == .edit ? "Editing text" : "Comments").font(.caption).foregroundStyle(.secondary)
             }
@@ -81,7 +91,7 @@ private struct CanvasAttachmentBody: View {
     private func apply(_ id: String) async {
         await run {
             if mode == .edit { try await model.setText(nodeId: id, draft); try await model.refreshEditPreview(screen: screen, viewport: viewport) }
-            else { try await model.addComment(nodeId: id, draft) }
+            else { try await model.addComment(nodeId: id, draft); onComment?() }
             draft = ""; picked = nil
         }
     }

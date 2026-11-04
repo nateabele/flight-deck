@@ -189,6 +189,8 @@ final class VisualViewerModel {
     let ref: WireVisualRef
     var state: String?
     var size: String?
+    /// The Mac stores canvas comps (`comps`): a comp opens the export page of the chosen state and size.
+    var comps = false
     private(set) var phase: Phase = .loading
     private(set) var rules: WKContentRuleList?
     @ObservationIgnored private let loader: VisualLoader?
@@ -214,10 +216,18 @@ final class VisualViewerModel {
         return pages.first { $0.hasPrefix("export/") } ?? pages.first
     }
 
-    var entryPath: String? { ref.files.flatMap { Self.entryPath(in: $0) } }
+    var entryPath: String? {
+        guard let files = ref.files else { return nil }
+        if isComp { return CompExportPage.entryPath(files: files, state: state, size: size, states: ref.states, sizes: ref.sizes ?? []) }
+        return Self.entryPath(in: files)
+    }
+
+    /// A canvas comp, on a Mac that stores them: each state and size is its own page.
+    var isComp: Bool { comps && CompExportPage.isComp(ref.files) }
 
     var entryURL: URL? {
         guard let path = entryPath else { return nil }
+        if isComp { return VisualSchemeHandler.url(visualID: ref.id, revision: ref.revision, path: path) }
         // The state is a fragment on the page, which its CSS can key off (`:target`); the size is a
         // query it may read. Neither changes the file served.
         return VisualSchemeHandler.url(visualID: ref.id, revision: ref.revision, path: path, fragment: state,
@@ -268,6 +278,7 @@ final class VisualViewerModel {
 struct VisualViewerScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.visualLoader) private var loader
+    @Environment(\.visualComps) private var comps
     @State private var model: VisualViewerModel?
     let intake: UUID
     let ref: WireVisualRef
@@ -289,6 +300,7 @@ struct VisualViewerScreen: View {
         }
         .task {
             let m = VisualViewerModel(intake: intake, ref: ref, state: initialState, loader: loader)
+            m.comps = comps
             model = m
             await m.load()
         }
