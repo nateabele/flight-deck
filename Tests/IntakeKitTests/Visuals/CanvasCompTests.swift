@@ -199,7 +199,7 @@ final class CanvasCompMakerTests: XCTestCase {
     func testACheckpointAnotherWriterTookIsRefusedAndAHumanEditNeverCreatesOne() async throws {
         let human = FakeCanvasCLI(); human.retain("pairing-r2", label: "pairing-r2")
         do { _ = try await maker(human).makeComp(intake: intake, visualID: "pairing", revision: 2, draft: draft); XCTFail("took the human's r2") }
-        catch { XCTAssertEqual(error as? CanvasCompError, .failed("pairing-r2 is already taken by another edit")) }
+        catch { XCTAssertEqual(error as? CanvasCompError, .taken("pairing-r2"), "taken: the job takes the next number") }
         XCTAssertFalse(human.verbs.contains("stream"))
 
         let edit = draft.appendingPathComponent("edit", isDirectory: true)
@@ -207,7 +207,7 @@ final class CanvasCompMakerTests: XCTestCase {
         try Data(#"{"createdBy":"you"}"#.utf8).write(to: edit.appendingPathComponent("visual.json"))
         let agent = FakeCanvasCLI(); agent.retain("pairing-r2")
         do { _ = try await maker(agent).makeComp(intake: intake, visualID: "pairing", revision: 2, draft: edit); XCTFail("labelled the agent's r2 as yours") }
-        catch { XCTAssertEqual(error as? CanvasCompError, .failed("pairing-r2 is already taken by another edit")) }
+        catch { XCTAssertEqual(error as? CanvasCompError, .taken("pairing-r2")) }
         let missing = FakeCanvasCLI()
         do { _ = try await maker(missing).makeComp(intake: intake, visualID: "pairing", revision: 2, draft: edit); XCTFail("invented a saved edit") }
         catch { XCTAssertEqual(error as? CanvasCompError, .failed("pairing-r2 is not a saved edit")) }
@@ -581,6 +581,7 @@ final class CanvasCompThreadTests: XCTestCase {
         }
         func generate(_ offer: VisualKindOffer, draft: URL, intake: UUID, visualID: VisualID, revision: Int) async -> VisualGenerateOutcome {
             do { return .comp(try await maker.makeComp(intake: intake, visualID: visualID.rawValue, revision: revision, draft: draft)) }
+            catch CanvasCompError.taken { return .taken }
             catch { return .failed("\(error)") }
         }
     }
@@ -623,6 +624,69 @@ final class CanvasCompThreadTests: XCTestCase {
         XCTAssertFalse(agentPage.contains("EDIT"), agentPage)
         XCTAssertTrue(agentPage.contains(#"{"id":"agent""#), agentPage)
         XCTAssertEqual(cli.mostOpen, 1, "one writer on the canvas head at a time")
+    }
+
+    // MARK: Fix round 4
+
+    /// A comp job for `pairing`, queued as a round's alternate.
+    private func queueCompJob() throws {
+        try IntakeJSON.encoder.encode([VisualJob(id: "cp1-0", visualID: vid, kind: "comp.screen", brief: "b", reason: "Denser", alternate: true,
+                                                 by: .round("refine-1"), checkpoint: 1, state: .queued,
+                                                 maker: ModelChoice(agent: .claude, model: "m", effort: "low"), createdAt: Date())])
+            .write(to: VisualJobStore(intakeDirectory: directory).jobsURL(vid))
+    }
+    private func runJobs(_ cli: FakeCanvasCLI, agent: any ThreadTurnExecuting = CompAgent()) async {
+        let maker = canvasMaker(cli)
+        await ThreadRunner(root: root, intakeID: intakeID, executor: agent, pollInterval: .milliseconds(10), now: Date.init,
+                           mergeRunner: SystemCommandRunner(), visualHost: CanvasHost(maker: maker), compMaker: maker).run()
+    }
+
+    /// Concern 2 of round 3: an agent's comp job whose number already has a canvas checkpoint from
+    /// someone else (a human edit that failed after the canvas kept it) takes the next number free on
+    /// disk and in the canvas, the edits' rule, and its delta still goes onto the revision it was written against.
+    func testAnAgentCompJobWhoseNumberAFailedEditLeftInTheCanvasTakesTheNextOne() async throws {
+        try writeR1()
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-r1", content: "R1")
+        cli.retain("pairing-edit-r1-zzz", label: "pairing-edit-r1-zzz", content: "EDIT-Z")
+        cli.retain("pairing-r2", label: CanvasCompMaker.humanLabel("pairing-r2", staged: "pairing-edit-r1-zzz"))
+        try queueCompJob()
+        await runJobs(cli)
+        let job = try XCTUnwrap(VisualJobStore(intakeDirectory: directory).jobs(vid).first)
+        XCTAssertEqual(job.state, .done, job.failure ?? "")
+        XCTAssertEqual(job.revision, 3)
+        let store = DiskVisualStore(intakeDirectory: directory)
+        XCTAssertNil(store.revision(vid, r: 2), "r2's checkpoint is the failed edit's")
+        XCTAssertEqual(cli.checkpoint("pairing-r2")?.label, CanvasCompMaker.humanLabel("pairing-r2", staged: "pairing-edit-r1-zzz"), "never reused")
+        let made = try XCTUnwrap(page(3))
+        XCTAssertTrue(made.contains("R1") && made.contains(#"{"id":"agent""#) && !made.contains("EDIT-Z"), made)
+        XCTAssertEqual(store.blockState(vid)?.representations.map(\.r), [1, 3])
+    }
+
+    /// An agent's visual.json can't make its comp pass for a human's edit: the runner, not the agent,
+    /// says who made it and what it is based on.
+    func testAnAgentCannotPassAHumansStagedEditOffAsItsComp() async throws {
+        struct Forger: ThreadTurnExecuting {
+            func run(_ r: ThreadTurnRequest) async throws -> ThreadTurnOutcome {
+                if let draft = r.writable {
+                    try Data(#"{"id":"agent","ops":[]}"#.utf8 + [0x0A]).write(to: draft.appendingPathComponent(CanvasCompFiles.source))
+                    try Data(#"{"title":"Alt","createdBy":"you","from":"pairing-edit-r1-abc"}"#.utf8).write(to: draft.appendingPathComponent("visual.json"))
+                }
+                return .answered(ThreadAnswer(reply: "ok"), sessionID: "s")
+            }
+        }
+        try writeR1()
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-r1", content: "R1")
+        cli.retain("pairing-edit-r1-abc", label: "pairing-edit-r1-abc", content: "EDIT")
+        try queueCompJob()
+        await runJobs(cli, agent: Forger())
+        let job = try XCTUnwrap(VisualJobStore(intakeDirectory: directory).jobs(vid).first)
+        XCTAssertEqual(job.state, .done, job.failure ?? "")
+        let r = try XCTUnwrap(job.revision)
+        let made = try XCTUnwrap(page(r))
+        XCTAssertFalse(made.contains("EDIT"), made)
+        XCTAssertEqual(cli.checkpoint("pairing-r\(r)")?.label, CanvasCompMaker.producerLabel("pairing-r\(r)"))
     }
 
     /// R2-4: a runner that moved the edit into its revision and died before the block write: the

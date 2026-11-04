@@ -56,6 +56,10 @@ public struct VisualJob: Codable, Equatable, Sendable {
     public var maker: ModelChoice?
     public var createdAt: Date
     public var endedAt: Date?
+    /// A comp's base: the revision its agent wrote the delta against, fixed when the job first took
+    /// a number, so taking another number later (a canvas checkpoint someone else holds) keeps it.
+    /// nil on jobs written before, which use the revision before their own.
+    public var base: Int? = nil
 
     public init(id: String, visualID: VisualID, kind: String, brief: String, reason: String? = nil, caption: String? = nil,
                 alternate: Bool = false, by: VisualMaker, thread: ThreadID? = nil, checkpoint: Int, state: State = .queued,

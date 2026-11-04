@@ -128,6 +128,21 @@ final class ProviderHostTests: XCTestCase {
         XCTAssertEqual(none, .failed(ProviderHost.compsUnavailable))
     }
 
+    /// A canvas that holds the job's number for someone else is `taken`, never a failure: the job
+    /// takes the next number (round 3, concern 2).
+    func testACanvasThatHoldsTheNumberForSomeoneElseIsTaken() async throws {
+        try provider(in: user, id: "acme.comps", kind: "comp.screen", output: "canvas", entry: "screen.ndjson")
+        struct Maker: CanvasCompMaking {
+            func makeComp(intake: UUID, visualID: String, revision: Int, draft: URL) async throws -> CanvasCompResult {
+                throw CanvasCompError.taken("v-r\(revision)")
+            }
+        }
+        let host = host(canvas: Maker())
+        let offer = try XCTUnwrap(host.kinds(repo: repo).first { $0.kind == "comp.screen" })
+        let outcome = await host.generate(offer, draft: tmp, intake: UUID(), visualID: VisualID(rawValue: "v")!, revision: 2)
+        XCTAssertEqual(outcome, .taken)
+    }
+
     // MARK: - Generating
 
     /// A user provider's generator runs in the sandbox on the agent's source and its output lands

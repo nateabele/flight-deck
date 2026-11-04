@@ -84,9 +84,9 @@ public struct CanvasCompMaker: CanvasCompMaking {
             // A retry of this same path finds its own checkpoint: for a staged edit, one whose label names
             // this edit's staging checkpoint (R2-1). Anything else under the name is another writer's,
             // and a staged edit then takes the next number.
+            // and the maker then takes the next number, whoever it is: an edit or an agent's job.
             guard existing["label"] as? String == (human ? Self.humanLabel(checkpoint, staged: staged) : Self.producerLabel(checkpoint)) else {
-                if staged != nil { throw CanvasCompError.taken(checkpoint) }
-                throw CanvasCompError.failed("\(checkpoint) is already taken by another edit")
+                throw CanvasCompError.taken(checkpoint)
             }
         } else if let from = staged {
             // A human's edit saved under a staging checkpoint (NEW-1): ThreadRunner gave it revision
@@ -103,8 +103,9 @@ public struct CanvasCompMaker: CanvasCompMaking {
             // The agent's NDJSON is a delta against the previous revision. The head may have moved off it (an older
             // revision opened in edit mode, an unsaved text edit), so it goes back to that checkpoint first, on a new
             // branch, and nothing newer is lost.
-            let parent = CanvasCompFiles.checkpointID(visualID: visualID, revision: revision - 1)
-            if revision > 1, let base = Self.entry(parent, in: list) {
+            let from = Self.base(draft) ?? revision - 1
+            let parent = CanvasCompFiles.checkpointID(visualID: visualID, revision: from)
+            if from >= 1, let base = Self.entry(parent, in: list) {
                 _ = try await settle(canvas, on: parent, saved: base, list: &list)
             }
             let source = draft.appendingPathComponent(CanvasCompFiles.source)
@@ -273,6 +274,13 @@ public struct CanvasCompMaker: CanvasCompMaking {
         guard let data = try? Data(contentsOf: draft.appendingPathComponent("visual.json")),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return object["from"] as? String
+    }
+
+    /// `visual.json`'s `base`: the revision an agent's delta goes onto, which ThreadRunner writes.
+    static func base(_ draft: URL) -> Int? {
+        guard let data = try? Data(contentsOf: draft.appendingPathComponent("visual.json")),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return object["base"] as? Int
     }
 
     /// `visual.json`'s `createdBy` (`round` for a round's request), else `thread`.

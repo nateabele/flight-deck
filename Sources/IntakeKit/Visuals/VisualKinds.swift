@@ -76,6 +76,8 @@ public enum VisualGenerateOutcome: Equatable, Sendable {
     case generated
     case comp(CanvasCompResult)
     case failed(String)
+    /// The canvas holds `<visual>-r<n>` for someone else already: the job takes the next number.
+    case taken
 }
 
 /// The provider side of making a visual, injected into ThreadRunner by the `flightdeck` process

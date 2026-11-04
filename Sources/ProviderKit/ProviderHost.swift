@@ -126,6 +126,7 @@ public final class ProviderHost: VisualProviderHosting, @unchecked Sendable {
             do { return .comp(try await canvas.makeComp(intake: intake, visualID: visualID.rawValue, revision: revision, draft: draft)) }
             catch CanvasCompError.appNotRunning { return .failed("open Flight Deck to make comps") }
             catch CanvasCompError.canvasDisabled { return .failed(Self.compsUnavailable) }
+            catch CanvasCompError.taken { return .taken }
             catch CanvasCompError.failed(let why) { return .failed("the canvas couldn't make the comp: \(why)") }
             catch { return .failed("the canvas couldn't make the comp: \(error)") }
         }

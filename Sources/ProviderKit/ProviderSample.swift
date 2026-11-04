@@ -96,6 +96,9 @@ public enum ProviderSample {
                 problems = [why]
                 prompt = VisualPrompts.retry(problems, draft: draft)
                 continue
+            case .taken:
+                // A scratch canvas that already holds the revision: nothing to retry.
+                return ["the canvas already holds revision 1 of the sample"]
             }
             switch VisualDraftValidator.validate(draft: draft, offer: offer, comp: comp) {
             case .success: return []
