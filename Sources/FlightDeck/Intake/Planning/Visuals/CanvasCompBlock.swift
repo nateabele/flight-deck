@@ -20,6 +20,8 @@ import SwiftUI
         let staged = CanvasArtifact.isStaging(artifact.checkpointID, visualID: artifact.visualID, parent: artifact.revision)
         return .compEdited(thread, visualID: artifact.visualID, revision: artifact.revision, staged: staged ? artifact.checkpointID : nil)
     }
+    /// "Discard edit" on a failed staged edit (intake, visual, staging id): ThreadRunner drops its failure.
+    static var onDiscard: ((UUID, String, String) -> Void)?
     /// The pins on a revision, as the canvas has them now.
     static var onPins: ((CanvasArtifact, [VisualPin]) -> Void)?
     /// The pins last handed on, per revision, this launch.

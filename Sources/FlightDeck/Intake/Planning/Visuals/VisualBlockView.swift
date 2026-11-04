@@ -269,6 +269,15 @@ final class VisualBlockView: NSView {
                 tile.reason = "Couldn't save it"
                 detail = why
                 tile.onClick = { [weak self] in self?.retryEdit(job.id, parent: job.editParent ?? 0) }
+                // Or dismissed: the tile goes and the staging checkpoint stays in the canvas.
+                let menu = NSMenu()
+                for (title, action) in [("Try again", #selector(editMenuTryAgain(_:))), ("Discard edit", #selector(editMenuDiscard(_:)))] {
+                    let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = [job.id, String(job.editParent ?? 0)]
+                    menu.addItem(item)
+                }
+                tile.menu = menu
             case .failed(let why):
                 tile.label = job.label
                 tile.reason = "Couldn't make it"
@@ -627,17 +636,48 @@ final class VisualBlockView: NSView {
         guard let id = VisualID(rawValue: model.id) else { return }
         let staged = CanvasArtifact.isStaging(saved.checkpointID, visualID: saved.visualID, parent: saved.revision)
         let job = CanvasCompEditJob(visualID: saved.visualID, revision: saved.revision, staged: staged ? saved.checkpointID : nil)
-        let began = Date().addingTimeInterval(-1)
+        let failedAt = { [weak self] () -> Date? in
+            (self?.store as? DiskVisualStore).flatMap { ThreadStore(intakeDirectory: $0.intakeDirectory).compEditFailedAt(job) }
+        }
+        // A failure already recorded (an earlier try of this edit) is not this one's: only a newer one counts.
+        let before = failedAt()
+        watch(timeout: timeout, interval: interval) { store in
+            let landed = store.blockState(id)?.representations.contains { store.revision(id, r: $0.r)?.manifest.job == job.key } == true
+            let failed = failedAt().map { at in before.map { at > $0 } ?? true } == true
+            return landed || failed
+        }
+    }
+
+    /// Calls `onModelStale` once `changed` holds, polling the store until the deadline.
+    private func watch(timeout: Duration, interval: Duration, _ changed: @escaping @MainActor (any VisualStoreReading) -> Bool) {
         let deadline = ContinuousClock.now + timeout
         Task { @MainActor [weak self] in
             while ContinuousClock.now < deadline {
                 guard let self, let store = self.store else { return }
-                let landed = store.blockState(id)?.representations.contains { store.revision(id, r: $0.r)?.manifest.job == job.key } == true
-                let failed = (store as? DiskVisualStore).flatMap { ThreadStore(intakeDirectory: $0.intakeDirectory).compEditFailedAt(job) }
-                    .map { $0 >= began } == true
-                if landed || failed { self.onModelStale?(); return }
+                if changed(store) { self.onModelStale?(); return }
                 try? await Task.sleep(for: interval)
             }
+        }
+    }
+
+    @objc private func editMenuTryAgain(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? [String], pair.count == 2, let parent = Int(pair[1]) else { return }
+        retryEdit(pair[0], parent: parent)
+    }
+
+    @objc private func editMenuDiscard(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? [String], let staged = pair.first else { return }
+        discardEdit(staged)
+    }
+
+    /// "Discard edit" on a failed edit: ThreadRunner drops its failure, and the block reloads without the
+    /// tile once it has. The staging checkpoint stays in the canvas.
+    private func discardEdit(_ staged: String) {
+        guard let store, let rep = model.representations.first, let artifact = CanvasCompHost.artifact(rep.revision, store: store) else { return }
+        CanvasCompHost.onDiscard?(artifact.intakeID, artifact.visualID, staged)
+        let job = CanvasCompEditJob(visualID: artifact.visualID, revision: 0, staged: staged)
+        watch(timeout: .seconds(120), interval: .milliseconds(500)) { store in
+            (store as? DiskVisualStore).map { ThreadStore(intakeDirectory: $0.intakeDirectory).compEditFailedAt(job) == nil } ?? true
         }
     }
 
