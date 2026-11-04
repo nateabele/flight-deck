@@ -1,4 +1,5 @@
 import Foundation
+import IntakeKit
 
 /// The durable reference to one revision of a comp: which canvas document, on which branch, at which retained
 /// checkpoint. It is the native model of `canvas.ref.json` and is never a URL, so it survives restarts and moves.
@@ -24,9 +25,11 @@ struct CanvasArtifact: Codable, Equatable {
     /// Where a human's saved edit is staged (wave 2, NEW-1): the app can't know the revision number
     /// the edit will get (an alternate or a job may hold the next one), so it saves under this id and
     /// ThreadRunner gives the edit its number, retaining it then as `<visualID>-r<n>`.
-    static func stagingCheckpointID(visualID: String, parent: Int, token: String) -> String { "\(visualID)-edit-r\(parent)-\(token)" }
+    static func stagingCheckpointID(visualID: String, parent: Int, token: String) -> String {
+        CanvasCompFiles.stagingCheckpointID(visualID: visualID, parent: parent, token: token)
+    }
     static func isStaging(_ checkpointID: String, visualID: String, parent: Int) -> Bool {
-        checkpointID.hasPrefix("\(visualID)-edit-r\(parent)-") && isSafeID(checkpointID)
+        CanvasCompFiles.stagingParent(checkpointID, visualID: visualID) == parent && isSafeID(checkpointID)
     }
     /// Visual IDs become part of checkpoint IDs and file names, so they are short words.
     static func isSafeID(_ value: String) -> Bool {

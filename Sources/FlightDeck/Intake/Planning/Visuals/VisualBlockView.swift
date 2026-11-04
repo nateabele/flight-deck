@@ -263,6 +263,12 @@ final class VisualBlockView: NSView {
                 tile.label = job.label
                 tile.reason = "Generating…"
                 detail = job.reason ?? job.brief
+            case .failed(let why) where job.editParent != nil:
+                // The human's edit is kept in the canvas under its staging checkpoint (R2-6).
+                tile.label = "\(job.label) · Try again"
+                tile.reason = "Couldn't save it"
+                detail = why
+                tile.onClick = { [weak self] in self?.retryEdit(job.id, parent: job.editParent ?? 0) }
             case .failed(let why):
                 tile.label = job.label
                 tile.reason = "Couldn't make it"
@@ -275,7 +281,7 @@ final class VisualBlockView: NSView {
                 tile.isEnabled = onMakeIt != nil
             }
             tile.toolTip = [tile.reason, detail].compactMap { $0 }.joined(separator: ": ")
-            tile.setAccessibilityIdentifier("visual-job-\(job.id)")
+            tile.setAccessibilityIdentifier(job.editParent == nil ? "visual-job-\(job.id)" : "visual-edit-\(job.id)")
             filmstrip.addSubview(tile)
             jobTiles.append(tile)
         }
@@ -549,7 +555,7 @@ final class VisualBlockView: NSView {
             onSave: { [weak self] saved in
                 CanvasCompHost.onEdited?(saved)
                 self?.setCompMode(.readOnly)
-                self?.watchForRevision(saved.revision)
+                self?.watchForEdit(saved)
             },
             onComment: { Task { await CanvasCompHost.mirrorPins(artifact) } })
             .environment(\.canvasAttachmentEngine, engine)
@@ -612,20 +618,38 @@ final class VisualBlockView: NSView {
         if compHost == nil { rebuildBody() }
     }
 
-    /// Asked to show the model again: a saved edit's revision has landed.
+    /// Asked to show the model again: a saved edit's revision has landed, or the edit failed.
     var onModelStale: (() -> Void)?
-    /// Watches the store for revision `r` of this block's visual after a save.
-    /// ThreadRunner makes the revision a moment after the save; until then the block shows the one it was made from.
-    func watchForRevision(_ r: Int, timeout: Duration = .seconds(120), interval: Duration = .milliseconds(500)) {
+    /// Watches the store after a save until the edit lands: a revision in the block whose manifest
+    /// names the edit, whatever number ThreadRunner gave it, never the revision it was made from
+    /// (R2-5). A failure recorded after the watch began ends it too, so the block shows it (R2-6).
+    func watchForEdit(_ saved: CanvasArtifact, timeout: Duration = .seconds(120), interval: Duration = .milliseconds(500)) {
         guard let id = VisualID(rawValue: model.id) else { return }
+        let staged = CanvasArtifact.isStaging(saved.checkpointID, visualID: saved.visualID, parent: saved.revision)
+        let job = CanvasCompEditJob(visualID: saved.visualID, revision: saved.revision, staged: staged ? saved.checkpointID : nil)
+        let began = Date().addingTimeInterval(-1)
         let deadline = ContinuousClock.now + timeout
         Task { @MainActor [weak self] in
             while ContinuousClock.now < deadline {
                 guard let self, let store = self.store else { return }
-                if store.revision(id, r: r) != nil { self.onModelStale?(); return }
+                let landed = store.blockState(id)?.representations.contains { store.revision(id, r: $0.r)?.manifest.job == job.key } == true
+                let failed = (store as? DiskVisualStore).flatMap { ThreadStore(intakeDirectory: $0.intakeDirectory).compEditFailedAt(job) }
+                    .map { $0 >= began } == true
+                if landed || failed { self.onModelStale?(); return }
                 try? await Task.sleep(for: interval)
             }
         }
+    }
+
+    /// Try again on a failed edit (R2-6): the same staging checkpoint, sent against the revision it was made from.
+    private func retryEdit(_ staged: String, parent: Int) {
+        guard let store, let rep = model.representations.first(where: { $0.revision.r == parent }) ?? model.representations.first,
+              var artifact = CanvasCompHost.artifact(rep.revision, store: store) else { return }
+        artifact.checkpointID = staged
+        artifact.revision = parent
+        artifact.createdBy = "you"
+        CanvasCompHost.onEdited?(artifact)
+        watchForEdit(artifact)
     }
 
     /// Whether the comp body is mounted (tests).

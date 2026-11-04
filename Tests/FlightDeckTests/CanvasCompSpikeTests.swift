@@ -140,7 +140,8 @@ final class CanvasCompSpikeTests: XCTestCase {
         catch let error as CanvasControlError { XCTAssertEqual(error.code, "mode_refused") }
         try await edit.save()
         XCTAssertEqual(saved?.checkpointID, "pairing-r2")
-        try await CanvasCompRevision.finalizeHumanEdit(intakeDirectory: intakeDir, intake: intake, visualID: "pairing", revision: 2, maker: maker, madeOnCheckpoint: 1)
+        try await CanvasCompRevision.finalizeEdit(CanvasCompEditJob(visualID: "pairing", revision: 2), intakeDirectory: intakeDir, intake: intake,
+                                                  maker: maker, madeOnCheckpoint: 1)
         let r2 = try XCTUnwrap(store.revision(VisualID(rawValue: "pairing")!, r: 2))
         XCTAssertEqual(r2.manifest.madeBy, .you); XCTAssertEqual(r2.manifest.parent, 1)
         XCTAssertEqual(try artifact("pairing", r: 2).createdBy, "you")

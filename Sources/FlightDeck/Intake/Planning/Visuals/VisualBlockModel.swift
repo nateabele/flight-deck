@@ -46,6 +46,9 @@ struct VisualBlockModel: Equatable {
         let brief: String
         /// A round asked for it: an alternate tile is outlined in amber, like a made one.
         let byRound: Bool
+        /// A human's saved comp edit that failed (R2-6): the revision it was made from, which Try again
+        /// sends it against once more. Its id is the staging checkpoint, which the canvas keeps.
+        var editParent: Int? = nil
     }
 
     let id: String
@@ -84,6 +87,13 @@ struct VisualBlockModel: Equatable {
         var model = loadMade(id: id, pending: pending, store: store, checkpoint: checkpoint)
         guard let disk = store as? DiskVisualStore, let vid = VisualID(rawValue: id) else { return model }
         model.jobs = VisualJobStore(intakeDirectory: disk.intakeDirectory).jobs(vid).compactMap(Self.job)
+        // The head plan also shows the human's edits that did not land, to try again (R2-6).
+        if checkpoint == nil, !model.representations.isEmpty {
+            model.jobs += ThreadStore(intakeDirectory: disk.intakeDirectory).failedCompEdits(visualID: id).map {
+                Job(id: $0.staged, label: "Your edit", phase: .failed($0.reason), alternate: true, reason: nil, brief: "", byRound: false,
+                    editParent: $0.parent)
+            }
+        }
         // A job for a visual not made yet makes the block a request, whatever its fence says.
         if model.content == .missing, model.placeholderJob != nil { model = VisualBlockModel(id: id, content: .pending, jobs: model.jobs) }
         return model
