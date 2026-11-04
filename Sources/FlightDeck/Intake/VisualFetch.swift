@@ -63,12 +63,13 @@ enum VisualFetch {
 
     /// The revision-relative file a `part` names, or nil for a part this Mac does not know. A
     /// snapshot's name is its state and size (`snapshot@<state>-<size>.png`); plain `snapshot` is
-    /// the first of each, or `snapshot.png` for a revision that declares neither.
+    /// the first of each, `default` for a list the manifest leaves empty — the name
+    /// `VisualSnapshotPlan` gives the picture. A diagram declares no states, so its snapshot is
+    /// `snapshot@default-<size>.png`; the old `snapshot.png` named a file nothing writes.
     nonisolated static func fileName(for part: String, in manifest: VisualManifest) -> String? {
         if let path = WireVisualPart.filePath(in: part) { return path }
         if part == WireVisualPart.snapshot {
-            guard let state = manifest.states.first, let size = manifest.sizes.first else { return "snapshot.png" }
-            return "snapshot@\(state)-\(size).png"
+            return "snapshot@\(manifest.states.first ?? "default")-\(manifest.sizes.first ?? "default").png"
         }
         let prefix = "snapshot@"
         guard part.hasPrefix(prefix) else { return nil }
