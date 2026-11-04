@@ -61,7 +61,13 @@ enum PeerToolEntry {
                 finish(.failure(CLIUsageError(message ?? code)))
             }
         }
-        client.onDisconnect = { error in finish(.failure(error.map { ($0 as? FleetSocketError).map { _ in CLIUsageError("the control socket path is \(path.utf8.count) bytes; macOS allows at most \(FleetSocketError.maxLocalPathBytes)") } ?? $0 } ?? CLIUsageError("cannot reach Flight Deck at \(path)"))) }
+        client.onDisconnect = { error in
+            if case .pathTooLong(let bytes)? = error as? FleetSocketError {
+                finish(.failure(CLIUsageError("the control socket path is \(bytes) bytes; macOS allows at most \(FleetSocketError.maxLocalPathBytes)")))
+            } else {
+                finish(.failure(error ?? CLIUsageError("cannot reach Flight Deck at \(path)")))
+            }
+        }
         // An ask is held open by the app for its own timeout; the transport waits that long plus the usual margin.
         DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(15 + (request.timeout ?? 0))) { finish(.failure(CLIUsageError("peer request timed out"))) }
         client.connect(toLocal: path, lastSeq: 0)
