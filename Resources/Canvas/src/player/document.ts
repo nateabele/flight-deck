@@ -5,7 +5,8 @@ import type { FlowScreen, Flow } from '../renderer/flow.ts';
 // The player page embeds this same object (see html.ts), so it never has to fetch anything to start.
 export const PLAYER_FORMAT = 'fd-canvas-player-1';
 export const PLAYER_DATA_ID = 'fd-player-data';
-export const PLAYER_FILES = { entry: 'player.html', script: 'player.js', document: 'document.json' } as const;
+// `index.html` is `player.html` under the name the phone viewer opens first (it prefers `index.html` over any other page).
+export const PLAYER_FILES = { entry: 'player.html', index: 'index.html', script: 'player.js', document: 'document.json' } as const;
 export type PlayerViewport = { id: string; width: number; height: number };
 export type PlayerDocument = {
   format: typeof PLAYER_FORMAT; checkpointId: string; treeHash: string; engineVersion: string; rendererVersion: string;

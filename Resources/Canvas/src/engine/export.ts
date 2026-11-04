@@ -88,9 +88,10 @@ export async function buildCheckpointExport(source: HydratedCheckpoint, read: (h
     const document = playerDocument({ checkpointId: record.id, treeHash: record.treeHash, engineVersion: manifest.resources.find(p => p.file === 'shell.js')!.resource.version, rendererVersion: manifest.rendererVersion,
       state, viewports, defaultViewport, interaction: checkpoint.interaction, stylesheet: STATIC_STYLESHEET });
     const documentJson = stable(document as unknown as Json), pageWidth = document.viewports[0].width;
-    const extra = [[PLAYER_FILES.entry, renderPlayerHtml(documentJson, { title: record.label || record.id, stylesheet: STATIC_STYLESHEET, width: pageWidth })], [PLAYER_FILES.script, options.player.js], [PLAYER_FILES.document, documentJson]];
+    const playerHtml = renderPlayerHtml(documentJson, { title: record.label || record.id, stylesheet: STATIC_STYLESHEET, width: pageWidth });
+    const extra = [[PLAYER_FILES.entry, playerHtml], [PLAYER_FILES.index, playerHtml], [PLAYER_FILES.script, options.player.js], [PLAYER_FILES.document, documentJson]];
     for (const [path, body] of extra) { html.push({ path, html: body }); files[path] = hashBytes(new TextEncoder().encode(body)); }
-    player = { entry: PLAYER_FILES.entry, script: PLAYER_FILES.script, document: PLAYER_FILES.document, format: PLAYER_FORMAT };
+    player = { entry: PLAYER_FILES.entry, index: PLAYER_FILES.index, script: PLAYER_FILES.script, document: PLAYER_FILES.document, format: PLAYER_FORMAT };
   }
   const notices = assets.find(a => a.path === 'assets/NOTICES.txt')!;
   const entry = `${defaultScreen}@${defaultViewport}.html`;
@@ -108,5 +109,5 @@ export async function buildCheckpointExport(source: HydratedCheckpoint, read: (h
     if (html.length + assets.length + 1 > MAX_PLAYER_EXPORT_FILES) fail('export_too_large', `a player export holds at most ${MAX_PLAYER_EXPORT_FILES} files (${html.length + assets.length + 1} here); declare fewer screens or viewports`);
     if (bytes > MAX_PLAYER_EXPORT_BYTES) fail('export_too_large', `a player export holds at most ${MAX_PLAYER_EXPORT_BYTES} bytes (${bytes} here)`);
   }
-  return { checkpointId: record.id, treeHash: record.treeHash, entry, pages, html, assets, checkpointJson, ...(player ? { player: PLAYER_FILES.entry } : {}) };
+  return { checkpointId: record.id, treeHash: record.treeHash, entry: player ? PLAYER_FILES.index : entry, pages, html, assets, checkpointJson, ...(player ? { player: PLAYER_FILES.entry } : {}) };
 }
