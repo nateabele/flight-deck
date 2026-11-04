@@ -23,6 +23,12 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
     var appIgnoresPlayer = false
     /// The player export also writes `index.html` (a copy of `player.html`) and names it the export's entry.
     var playerIndex = false
+    /// The help's text, when a test needs another one than the default.
+    var helpText: String?
+    /// The CLI lists the flag but its parser refuses it (`unexpected flag --player`, exit 2).
+    var rejectsPlayer = false
+    /// The `player.entry` the export records.
+    var playerEntryName = "player.html"
     /// The checkpoint each `restore.apply` brought the head back to.
     var restoredTo: [String] = []
     var log: [[String]] { lock.withLock { _log } }
@@ -52,7 +58,7 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
         case "status": return ok(["state": "ready"])
         case "--help":
             let line = offersPlayer ? "  export-checkpoint ID CHECKPOINT --out DIR [--player]" : "  export-checkpoint ID CHECKPOINT --out DIR"
-            return CanvasCLIResult(exitCode: 0, stdout: Data("flightdeck canvas\n\(line)\n".utf8), stderr: "")
+            return CanvasCLIResult(exitCode: 0, stdout: Data((helpText ?? "flightdeck canvas\n\(line)\n").utf8), stderr: "")
         case "stream":
             streamed.append(stdin.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "")
             nextRev += 1; head.rev = nextRev
@@ -89,9 +95,9 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
                                            "viewports": [["id": "desktop"], ["id": "phone"]]]
             var written = manifest
             if arguments.dropFirst(5).contains("--player") {
-                guard offersPlayer else { return CanvasCLIResult(exitCode: 64, stdout: Data(), stderr: "flightdeck: canvas export-checkpoint: unknown flag --player") }
+                guard offersPlayer, !rejectsPlayer else { return CanvasCLIResult(exitCode: 2, stdout: Data(), stderr: "flightdeck: canvas export-checkpoint: unexpected flag --player") }
                 if !appIgnoresPlayer {
-                    written["player"] = ["entry": "player.html", "script": "player.js", "document": "document.json", "format": "fd-canvas-player-1"]
+                    written["player"] = ["entry": playerEntryName, "script": "player.js", "document": "document.json", "format": "fd-canvas-player-1"]
                     for name in ["player.html", "player.js", "document.json"] { try Data(name.utf8).write(to: out.appendingPathComponent(name)) }
                     if playerIndex {
                         try Data("player.html".utf8).write(to: out.appendingPathComponent("index.html"))
@@ -186,6 +192,45 @@ final class CanvasCompMakerTests: XCTestCase {
         XCTAssertNil(ref.player)
         let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: draft.appendingPathComponent("canvas.ref.json"))) as! [String: Any]
         XCTAssertNil(raw["player"], "no key at all: canvas.ref.json is the shape it was")
+    }
+
+    /// Review E-4: `--player` counts only as an option of `export-checkpoint`'s usage line. The flag named for another verb,
+    /// or in prose, is not an offer.
+    func testThePlayerFlagCountsOnlyOnTheExportCheckpointUsageLine() async throws {
+        let cli = FakeCanvasCLI(); cli.offersPlayer = true
+        cli.helpText = """
+            flightdeck canvas
+              export-checkpoint ID CHECKPOINT --out DIR
+                                          static pages; the --player option is not here yet
+              snapshot ID CHECKPOINT --out DIR [--player]
+            Use --player once export-checkpoint takes it.
+            """
+        _ = try await maker(cli).makeComp(intake: intake, visualID: "settings-flow", revision: 1, draft: draft)
+        XCTAssertEqual(cli.log.first { $0[0] == "export-checkpoint" }?.contains("--player"), false)
+        cli.helpText = "flightdeck canvas\n  export-checkpoint ID CHECKPOINT --out DIR [--player]\n"
+        try FileManager.default.removeItem(at: draft.appendingPathComponent("export"))
+        _ = try await maker(cli).makeComp(intake: intake, visualID: "settings-flow", revision: 1, draft: draft)
+        XCTAssertEqual(cli.log.last { $0[0] == "export-checkpoint" }?.last, "--player", "the usage line's option is an offer")
+    }
+
+    /// Review E-4: a CLI whose help offers `--player` but whose parser refuses it still makes the comp: the export runs once
+    /// more without the flag, and the comp is static.
+    func testAnExportRefusingThePlayerFlagIsRetriedOnceWithoutIt() async throws {
+        let cli = FakeCanvasCLI(); cli.offersPlayer = true; cli.rejectsPlayer = true
+        let result = try await maker(cli).makeComp(intake: intake, visualID: "settings-flow", revision: 1, draft: draft)
+        let exports = cli.log.filter { $0[0] == "export-checkpoint" }
+        XCTAssertEqual(exports.map { $0.contains("--player") }, [true, false])
+        XCTAssertEqual(result.entry, "export/home@phone.html")
+        let ref = try JSONDecoder().decode(CanvasCompRef.self, from: Data(contentsOf: draft.appendingPathComponent("canvas.ref.json")))
+        XCTAssertNil(ref.player)
+    }
+
+    /// Review E-6: a recorded player entry that is not an `.html` page of the export is not recorded.
+    func testAPlayerEntryThatIsNotAnHTMLPageIsNotRecorded() async throws {
+        let cli = FakeCanvasCLI(); cli.offersPlayer = true; cli.playerEntryName = "player.js"
+        _ = try await maker(cli).makeComp(intake: intake, visualID: "settings-flow", revision: 1, draft: draft)
+        let ref = try JSONDecoder().decode(CanvasCompRef.self, from: Data(contentsOf: draft.appendingPathComponent("canvas.ref.json")))
+        XCTAssertNil(ref.player)
     }
 
     /// An older `canvas.ref.json`, written before the player, still reads.

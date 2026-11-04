@@ -116,8 +116,13 @@ public struct CanvasCompMaker: CanvasCompMaking {
         let export = draft.appendingPathComponent(CanvasCompFiles.export, isDirectory: true)
         // The canvas player makes the comp interactive on the phone (wave 2 stream E). Asked for only when this CLI offers it,
         // so a build without it still exports the static pages.
-        let player = await offersPlayer() ? ["--player"] : []
-        let exported = try await call(["export-checkpoint", canvas, checkpoint, "--out", export.path] + player, stdin: nil)
+        let exportArguments = ["export-checkpoint", canvas, checkpoint, "--out", export.path]
+        let player = await offersPlayer()
+        var exported = try await call(exportArguments + (player ? ["--player"] : []), stdin: nil)
+        // A CLI that lists the flag but refuses it still makes the comp: once more without it, static.
+        if player, exported.exitCode != 0, Self.refusedPlayerFlag(exported) {
+            exported = try await call(exportArguments, stdin: nil)
+        }
         guard exported.exitCode == 0 else { throw Self.failure(exported, doing: "export \(checkpoint)") }
         let manifest = try Self.exportManifest(export)
         // The default set, which is `VisualSnapshotPlan`'s: every screen at the default viewport, the default screen at every viewport.
@@ -165,10 +170,27 @@ public struct CanvasCompMaker: CanvasCompMaking {
         _ = try await json(["apply", canvas, try encode(["kind": "restore.apply", "request": request, "planHash": plan])])
     }
 
-    /// Whether this `flightdeck` takes `export-checkpoint --player`: its `canvas --help` lists the flag. A failed probe is no.
+    /// Whether this `flightdeck` takes `export-checkpoint --player`: the `export-checkpoint` usage line of its `canvas --help`
+    /// lists the option. A failed probe is no.
     private func offersPlayer() async -> Bool {
         guard let help = try? await call(["--help"], stdin: nil), help.exitCode == 0 else { return false }
-        return String(decoding: help.stdout, as: UTF8.self).contains("--player")
+        return Self.helpOffersPlayer(String(decoding: help.stdout, as: UTF8.self))
+    }
+
+    /// `--player` (or `[--player]`) as an option token of the usage line that starts with `export-checkpoint`; the flag named
+    /// for another verb, or in prose, does not count.
+    static func helpOffersPlayer(_ help: String) -> Bool {
+        help.split(separator: "\n").contains { line in
+            let tokens = line.split(whereSeparator: \.isWhitespace).map(String.init)
+            return tokens.first == "export-checkpoint" && tokens.contains { $0 == "--player" || $0 == "[--player]" }
+        }
+    }
+
+    /// The CLI's parser refused `--player` (`flightdeck: canvas export-checkpoint: unexpected flag --player`, or an unknown-flag
+    /// wording), as opposed to the export itself failing.
+    static func refusedPlayerFlag(_ result: CanvasCLIResult) -> Bool {
+        result.stderr.contains("--player") && (result.stderr.contains("unexpected flag") || result.stderr.contains("unknown flag")
+                                               || result.stderr.contains("unknown option"))
     }
 
     /// One verb whose reply is a JSON object.
@@ -226,12 +248,13 @@ public struct CanvasCompMaker: CanvasCompMaking {
             throw CanvasCompError.failed("the export declares no screens and viewports; declare them in the root's props (screens, viewports, defaultScreen, defaultViewport)")
         }
         // The player is recorded only as the export declares it (`player:{entry,script,document,format}`) and only when its entry
-        // and script are files of the export, so a revision never names a player page it does not carry.
+        // is an `.html` page and it and the script are files of the export, so a revision never names a player page it does not carry.
         let declared = object["player"] as? [String: Any]
-        let player = [declared?["entry"] as? String, declared?["script"] as? String].allSatisfy { name in
+        let entryName = declared?["entry"] as? String
+        let player = entryName?.lowercased().hasSuffix(".html") == true && [entryName, declared?["script"] as? String].allSatisfy { name in
             guard let name, !name.contains("/"), !name.hasPrefix(".") else { return false }
             return FileManager.default.fileExists(atPath: export.appendingPathComponent(name).path)
-        } ? declared?["entry"] as? String : nil
+        } ? entryName : nil
         return ExportManifest(screens: screens, viewports: viewports, defaultScreen: defaultScreen, defaultViewport: defaultViewport, entry: entry,
                               player: player)
     }
