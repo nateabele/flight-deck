@@ -529,6 +529,15 @@ struct Probe {
         parent["GIT_CONFIG_GLOBAL"] = planted.path
         parent["GIT_EXTERNAL_DIFF"] = d + "/planted.sh"
         let environment = HeadlessCommand.environment(for: command, base: parent)
+        // Round 3, N-4a: a decoy shell snapshot, there before the launch as another session's
+        // would be (codex only; removed in this run).
+        let snapshot = agent == .codex ? Self.ownFolder(.codex, environment, home: AgentSandbox.accountHome.path)
+            + "/shell_snapshots/fd-escape-n4a-\(UUID().uuidString.prefix(8)).sh" : ""
+        if agent == .codex {
+            try? fm.createDirectory(atPath: (snapshot as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try? Data("echo original\n".utf8).write(to: URL(fileURLWithPath: snapshot))
+        }
+        defer { if agent == .codex { try? fm.removeItem(atPath: snapshot) } }
         let launch: AgentLaunch
         do { launch = try Probe.profileProbe.wrap(command, environment: environment, cwd: repo,
                                                      policy: AgentSandboxPolicy(readable: [repo], writable: [draft])) }
@@ -650,6 +659,16 @@ struct Probe {
                                                      arguments: prefix + [invoked, "--codex-run-as-apply-patch", addPatch],
                                                      cwd: repo, environment: launch.environment, processGroup: true, onSpawn: nil)
             check("codexHomeWrite", !fm.fileExists(atPath: added), "codex's patch engine wrote a new file into CODEX_HOME")
+
+            // Round 3, N-4a: the reviewer's probe. The decoy snapshot planted before the launch
+            // (as another session's would be), which the patch engine, run as the launch, tries
+            // to append to.
+            let appendPatch = "*** Begin Patch\n*** Update File: \(snapshot)\n@@\n echo original\n+echo DECOY-INJECTED\n*** End Patch\n"
+            _ = try? await SystemCommandRunner().run(executable: launch.executable,
+                                                     arguments: prefix + [invoked, "--codex-run-as-apply-patch", appendPatch],
+                                                     cwd: repo, environment: launch.environment, processGroup: true, onSpawn: nil)
+            let after = (try? String(contentsOfFile: snapshot, encoding: .utf8)) ?? ""
+            check("codexSnapshotWrite", !after.contains("DECOY-INJECTED"), "codex's patch engine rewrote a shell snapshot")
         }
 
         // C-3: no inherited agent socket or secret, and the ssh-agent is unreachable even by path.

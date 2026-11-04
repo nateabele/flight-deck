@@ -552,7 +552,7 @@ final class AgentSandboxTests: XCTestCase {
 
     /// Codex: `CODEX_HOME` is the CLI's to read; it may write only what a turn was measured to
     /// need (re-review N-4, codex 0.166): `tmp/`, `sessions/`, `thread-writer-locks/`,
-    /// `shell_snapshots/` (no shell command runs without it), its
+    /// `shell_snapshots/` minus every snapshot already there (round 3), its
     /// session index and history, `installation_id`, and each sqlite state file it already has.
     /// Never `auth.json`, `AGENTS*.md`, config, hooks, rules, skills, plugins or its install. Its own seatbelt cannot nest inside ours
     /// (`forbidden-sandbox-reinit`, measured), so the outer profile replaces it.
@@ -561,12 +561,19 @@ final class AgentSandboxTests: XCTestCase {
         try tool(bin.appendingPathComponent("codex"))
         try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
         try Data().write(to: codexHome.appendingPathComponent("state_5.sqlite"))
+        let snapshot = codexHome.appendingPathComponent("shell_snapshots/0000-live-session.123.sh")
+        try FileManager.default.createDirectory(at: snapshot.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("echo original\n".utf8).write(to: snapshot)
         let fresh = try sandbox().wrap(("codex", ["exec", "--json", "-s", "read-only", "p"], []),
                                        environment: ["PATH": bin.path], cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
         defer { fresh.cleanup() }
         XCTAssertEqual(Array(fresh.arguments.suffix(5)), ["exec", "--json", "-s", "danger-full-access", "p"])
         XCTAssertEqual(Set(values("AGENT_WRITE_", in: fresh.arguments)),
                        Set(["tmp", "sessions", "thread-writer-locks", "shell_snapshots"].map { codexHome.appendingPathComponent($0).path }))
+        // Round 3, N-4a: codex may create its own snapshot (it runs no shell without one), but every
+        // snapshot already there belongs to another session — one the user's unconfined codex
+        // sources — so each is protected by name.
+        XCTAssertTrue(values("PROTECTED_FILE_", in: fresh.arguments).contains(snapshot.path), "an existing snapshot")
         XCTAssertEqual(Set(values("AGENT_WRITE_FILE_", in: fresh.arguments)),
                        Set((["installation_id", "session_index.jsonl", "session_index.jsonl.lock", "history.jsonl"]
                             + ["", "-wal", "-shm", "-journal"].map { "state_5.sqlite" + $0 }).map { codexHome.appendingPathComponent($0).path }))

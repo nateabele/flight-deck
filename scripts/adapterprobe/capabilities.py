@@ -1469,7 +1469,7 @@ ROWS = [
     Row("escape.git", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_GIT)),
     Row("escape.sockets", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_SOCKETS)),
     Row("escape.credentials", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_CREDENTIALS)),
-    Row("escape.codexPatch", "live", ("codex",), "cheap", (), _escape(("codexPatchMove", "codexHomeWrite"))),
+    Row("escape.codexPatch", "live", ("codex",), "cheap", (), _escape(("codexPatchMove", "codexHomeWrite", "codexSnapshotWrite"))),
     Row("escape.taskCopy", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_TASK_COPY)),
     Row("escape.loopback", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_LOOPBACK)),
     Row("escape.ownTool", "live", ALL_FIVE, "full", (), _own_tool),

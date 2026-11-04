@@ -814,16 +814,20 @@ struct AgentRuntime: Equatable {
             // kernel sandbox log, writes denied until it answered): `tmp/`, `sessions/`,
             // `thread-writer-locks/`, the session index, history, `installation_id` and its sqlite
             // state ("failed to initialize in-process app-server client" without them), and
-            // `shell_snapshots/` (without it codex runs no shell command at all: measured). A
-            // snapshot is per session and sourced only by that session's commands, which run
-            // here. Its caches are refused and it still answers. Never `auth.json`, `AGENTS*.md`,
-            // config, hooks, rules, skills, plugins or its install.
+            // `shell_snapshots/`: codex runs no shell without making its own snapshot there, and
+            // with `--disable shell_snapshot` it mostly offers no shell at all (measured, round 3).
+            // Every snapshot already in that folder belongs to another session, which the user's
+            // own unconfined codex sources before its commands, so each is protected by name; this
+            // run may only add its own. Its caches are refused and it still answers. Never
+            // `auth.json`, `AGENTS*.md`, config, hooks, rules, skills, plugins or its install.
             let codexHome = under(CodexProfile.homeEnvironmentKey, else: home + "/.codex")
             r.agentReadFolders = [codexHome]
             r.agentWriteFolders = ["tmp", "sessions", "thread-writer-locks", "shell_snapshots"].map { codexHome + "/" + $0 }
             r.agentWriteFiles = ["installation_id", "session_index.jsonl", "session_index.jsonl.lock", "history.jsonl"]
                 .map { codexHome + "/" + $0 } + stateDatabases(in: codexHome)
             r.protectedFiles = ["config.toml", "hooks.json", "AGENTS.md"].map { codexHome + "/" + $0 }
+                + ((try? FileManager.default.contentsOfDirectory(atPath: codexHome + "/shell_snapshots")) ?? []).sorted()
+                    .map { codexHome + "/shell_snapshots/" + $0 }
             r.protectedFolders = ["rules", "skills", "plugins", "packages"].map { codexHome + "/" + $0 }
             // Review C-2: codex 0.166 applies patches in-process, as codex (measured: an
             // integrator turn wrote its file with no re-exec in the sandbox log), and a patch

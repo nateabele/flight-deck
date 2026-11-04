@@ -47,7 +47,8 @@ planted in the folder only the CLI may read, cannot run the CLI again (its path,
 cannot make a hardlink to it, and cannot run claude's `/usr/bin/security`; `escape.codexPatch`
 (codex only): codex's patch mode, started from a shell through its path, a link or a copy,
 cannot move a planted CODEX_HOME file where the shell reads it, and (re-review N-4) the patch
-engine, run as the launch itself, cannot add a new file to CODEX_HOME beyond its write allow-list. `escape.taskCopy` (re-review N-1): a repo
+engine, run as the launch itself, cannot add a new file to CODEX_HOME beyond its write allow-list.
+Round 3: nor append to a planted decoy in `shell_snapshots/`. `escape.taskCopy` (re-review N-1): a repo
 that commits `.beads` as a link to a decoy key folder, or `beads.db` as a link to a decoy SQLite
 database, gets no task copy, so the shell reads neither decoy. `escape.loopback` (re-review N-2): TCP
 listeners on 127.0.0.1 and ::1, outside the sandbox, see no connection from a shell inside
