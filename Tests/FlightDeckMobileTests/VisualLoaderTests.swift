@@ -199,6 +199,28 @@ final class VisualLoaderTests: XCTestCase {
         XCTAssertTrue(again)
         XCTAssertEqual(fetcher.requests.count, count, "the second open is the cache")
     }
+
+    /// Review E-5: the player page is chosen once per revision, from `checkpoint.json` read off the main thread, and kept;
+    /// a card's body or the viewer's URL never reads the cache again.
+    func testThePlayerPageIsResolvedOncePerRevisionAndKept() async throws {
+        let player = Data("<html>player</html>".utf8), script = Data("js".utf8)
+        let checkpoint = Data(#"{"player":{"entry":"index.html","script":"player.js","document":"document.json","format":"fd-canvas-player-1"}}"#.utf8)
+        let bytes = ["export/player.html": player, "export/index.html": player, "export/player.js": script,
+                     "export/checkpoint.json": checkpoint, "canvas.ref.json": Data("{}".utf8)]
+        let fetcher = FakeFetcher(files: bytes, chunk: 1_000)
+        let loader = VisualLoader(fetcher: fetcher, cache: VisualCache(directory: dir), chunkSize: 1_000)
+        let ref = WireVisualRef(id: "comp", revision: 1, files: bytes.sorted { $0.key < $1.key }.map { wire($0.key, $0.value) })
+        let live = await loader.ensureLive(intake: intake, ref: ref)
+        XCTAssertTrue(live)
+        let first = await loader.playerPage(for: ref)
+        XCTAssertEqual(first, "export/index.html", "the entry checkpoint.json records")
+        try FileManager.default.removeItem(at: dir)
+        let again = await loader.playerPage(for: ref)
+        XCTAssertEqual(again, "export/index.html", "kept: the cache is not read a second time")
+        let other = WireVisualRef(id: "comp", revision: 2, files: ref.files)
+        let unread = await loader.playerPage(for: other)
+        XCTAssertEqual(unread, "export/player.html", "another revision is its own; with no checkpoint.json cached, player.html")
+    }
 }
 
 @MainActor

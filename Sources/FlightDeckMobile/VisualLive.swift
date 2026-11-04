@@ -29,9 +29,9 @@ enum VisualLiveEntry: Equatable {
     /// `player.html`, else `index.html`), with the state as the hash and the size as the query, so a switch is a hash change in
     /// the running comp. One without it opens the export page of the state at the size, `export/<state>@<size>.html`, since each
     /// is its own static page.
-    static func url(for ref: WireVisualRef, state: String?, size: String?, comps: Bool = false, cache: VisualCache? = nil) -> URL? {
+    static func url(for ref: WireVisualRef, state: String?, size: String?, comps: Bool = false, player: String? = nil) -> URL? {
         if comps, let files = ref.files, CompExportPage.isComp(files),
-           let page = CompExportPage.playerPage(files: files, checkpoint: CompExportPage.checkpoint(files: files, visualID: ref.id, revision: ref.revision, cache: cache)) {
+           let page = player ?? CompExportPage.playerPage(files: files, checkpoint: nil) {
             return CompExportPage.playerURL(visualID: ref.id, revision: ref.revision, page: page, state: state, size: size, states: ref.states, sizes: ref.sizes ?? [])
         }
         if comps, let files = ref.files, CompExportPage.isComp(files),
@@ -183,8 +183,7 @@ struct VisualWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-            decisionHandler(VisualSchemeHandler.allowsNavigation(to: navigationAction.request.url,
-                                                                 targetIsMainFrame: navigationAction.targetFrame?.isMainFrame) ? .allow : .cancel)
+            VisualWebConfig.decide(navigationAction, in: webView) { decisionHandler($0 ? .allow : .cancel) }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded(webView) }

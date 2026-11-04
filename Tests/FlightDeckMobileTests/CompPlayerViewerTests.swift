@@ -23,6 +23,8 @@ final class CompPlayerViewerTests: XCTestCase {
         var done = false
         var cancelled: [String] = []
         var allowedSubframes: [String] = []
+        /// Every frame load WebKit asked about, whatever was decided.
+        var askedSubframes: [String] = []
         var srcdocFrames: [WKFrameInfo] = []
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done = true }
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { done = true }
@@ -30,15 +32,30 @@ final class CompPlayerViewerTests: XCTestCase {
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
             let url = navigationAction.request.url, main = navigationAction.targetFrame?.isMainFrame
-            let allowed = VisualSchemeHandler.allowsNavigation(to: url, targetIsMainFrame: main)
             let name = (url?.absoluteString ?? "nil") + (main == true ? " (main)" : main == false ? " (frame)" : " (window)")
-            if !allowed { cancelled.append(name) }
-            if allowed, main == false { allowedSubframes.append(url?.absoluteString ?? "nil") }
-            if allowed, main == false, url?.absoluteString == "about:srcdoc", let frame = navigationAction.targetFrame { srcdocFrames.append(frame) }
-            decisionHandler(allowed ? .allow : .cancel)
+            if main == false { askedSubframes.append(url?.absoluteString ?? "nil") }
+            VisualWebConfig.decide(navigationAction, in: webView) { [self] allowed in
+                if !allowed { cancelled.append(name) }
+                if allowed, main == false { allowedSubframes.append(url?.absoluteString ?? "nil") }
+                if allowed, main == false, url?.absoluteString == "about:srcdoc", let frame = navigationAction.targetFrame { srcdocFrames.append(frame) }
+                decisionHandler(allowed ? .allow : .cancel)
+            }
         }
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
+
+        /// Every load that started, and every load that committed, in a child frame, by URL. The public delegate reports the
+        /// main frame only; these are WebKit's per-frame callbacks (`WKNavigationDelegatePrivate`), used here as a test's ear.
+        var startedSubframes: [String] = []
+        var committedSubframes: [String] = []
+        @objc(_webView:didStartProvisionalLoadWithRequest:inFrame:)
+        func didStartProvisionalLoad(_ webView: WKWebView, request: NSURLRequest, frame: WKFrameInfo) {
+            if !frame.isMainFrame { startedSubframes.append(request.url?.absoluteString ?? "nil") }
+        }
+        @objc(_webView:didCommitLoadWithRequest:inFrame:)
+        func didCommitLoad(_ webView: WKWebView, request: NSURLRequest, frame: WKFrameInfo) {
+            if !frame.isMainFrame { committedSubframes.append(request.url?.absoluteString ?? "nil") }
+        }
     }
 
     /// The sample's files, as a comp revision lists them under `export/`, plus `extra` (path → bytes, replacing a sample file
@@ -186,7 +203,8 @@ final class CompPlayerViewerTests: XCTestCase {
     func testThePlayerEntryIsTheRecordedOneElsePlayerHtmlElseIndexHtmlElseTheStaticPage() async throws {
         func url(_ files: [WireVisualFile], _ cache: VisualCache?) -> String? {
             let ref = WireVisualRef(id: "comp", revision: 1, kinds: ["comp.screen"], states: ["home", "settings", "about"], sizes: ["phone", "desktop"], files: files)
-            return VisualLiveEntry.url(for: ref, state: "settings", size: "phone", comps: true, cache: cache)?.absoluteString
+            let page = CompExportPage.playerPage(files: files, checkpoint: CompExportPage.checkpoint(files: files, visualID: "comp", revision: 1, cache: cache))
+            return VisualLiveEntry.url(for: ref, state: "settings", size: "phone", comps: true, player: page)?.absoluteString
         }
         let player = try Data(contentsOf: sample.appendingPathComponent("export/player.html"))
 
@@ -208,6 +226,12 @@ final class CompPlayerViewerTests: XCTestCase {
         // A recorded entry the revision does not list is not followed.
         let (ghostCache, ghost) = try revision(extra: ["export/checkpoint.json": try checkpoint(playerEntry: "gone.html")])
         XCTAssertEqual(url(ghost, ghostCache), "fdvisual://comp/r1/export/player.html?size=phone#settings")
+
+        // Review E-6: a recorded entry must be an .html file of the export; one that names the script or the data is not followed.
+        for notPage in ["player.js", "document.json"] {
+            let (otherCache, other) = try revision(extra: ["export/checkpoint.json": try checkpoint(playerEntry: notPage)])
+            XCTAssertEqual(url(other, otherCache), "fdvisual://comp/r1/export/player.html?size=phone#settings", notPage)
+        }
 
         // index.html only.
         let (indexCache, index) = try revision(extra: ["export/index.html": player, "export/checkpoint.json": try checkpoint(playerEntry: nil)],
@@ -368,9 +392,21 @@ final class CompPlayerViewerTests: XCTestCase {
         XCTAssertEqual(frames, "about-frame", "the attempts script's unsandboxed frame was removed; the player's stays")
     }
 
+    /// The page's ear for a frame's script: each hostile srcdoc posts `ran:<id>` to its parent as its first act. postMessage
+    /// is not network traffic, so no other layer stops it; a message here means the frame's script ran.
+    private static let listen = "<script>window.fdRan = []; addEventListener('message', (e) => window.fdRan.push(String(e.data)));</script>"
+    private static func ran(_ id: String) -> String { "<script>parent.postMessage('ran:\(id)', '*'); parent.document.body.dataset.ran = '\(id)';</script>" }
+    /// The same, written inside an attribute value in HTML.
+    private static func ranAttribute(_ id: String) -> String { ran(id).replacingOccurrences(of: "'", with: "&#39;") }
+
+    private func ranMessages(_ web: WKWebView) async throws -> String? {
+        try await web.evaluateJavaScript("JSON.stringify(window.fdRan) + '|' + (document.body.dataset.ran || '')") as? String
+    }
+
     /// Every frame shape but the player's, written into the page and made by script, before and after insertion and
-    /// inside a shadow root. Each is removed before it loads: none is left in the page, the handler never serves the
-    /// page they name, and the beacon hears nothing. The player's shape, alone, stays.
+    /// inside a shadow root. Each is removed before its load can commit: none is left in the page, no script in one runs (it
+    /// would post to the page), the handler never serves the page they name, the beacon hears nothing, and the only frame
+    /// loads that start and commit are the four player-shaped frames' (good, spaced, and h and i before they are changed).
     func testEveryFrameShapeButThePlayersIsRefused() async throws {
         let beacon = try VisualScriptTests.Beacon()
         try await beacon.start()
@@ -378,12 +414,12 @@ final class CompPlayerViewerTests: XCTestCase {
         let u = "http://127.0.0.1:\(beacon.port)"
         let evil = "fdvisual://comp/r1/export/evil.html"
         let page = """
-            <!doctype html><html><body>
+            <!doctype html><html><head>\(Self.listen)</head><body>
             <iframe id="a" src="\(u)/a"></iframe>
             <iframe id="b" sandbox="" src="\(evil)"></iframe>
             <iframe id="c" src="\(evil)"></iframe>
-            <iframe id="d" sandbox="allow-scripts" srcdoc="<script>fetch('\(u)/d')</script>"></iframe>
-            <iframe id="e" srcdoc="<img src='\(u)/e'>"></iframe>
+            <iframe id="d" sandbox="allow-scripts" srcdoc="\(Self.ranAttribute("d"))<script>fetch('\(u)/d')</script>"></iframe>
+            <iframe id="e" srcdoc="\(Self.ranAttribute("e"))<img src='\(u)/e'>"></iframe>
             <iframe id="good" sandbox="" srcdoc="<p>ok</p>"></iframe>
             <iframe id="spaced" sandbox="  " srcdoc="<p>ok</p>"></iframe>
             <object id="o" data="\(evil)"></object><embed id="m" src="\(evil)">
@@ -391,17 +427,18 @@ final class CompPlayerViewerTests: XCTestCase {
             </body></html>
             """
         let script = """
+            const ran = (id) => `<script>parent.postMessage('ran:${id}', '*'); parent.document.body.dataset.ran = '${id}';<\\/script>`;
             const add = (html) => { document.body.insertAdjacentHTML('beforeend', html); };
-            add(`<iframe id="f" sandbox="allow-same-origin allow-scripts" srcdoc="<script>fetch('\(u)/f')<\\/script>"></iframe>`);
+            const f = document.createElement('iframe'); f.id = 'f'; f.setAttribute('sandbox', 'allow-same-origin allow-scripts'); f.srcdoc = ran('f'); document.body.append(f);
             const h = document.createElement('iframe'); h.id = 'h'; h.setAttribute('sandbox', ''); h.srcdoc = '<p>h</p>'; document.body.append(h);
-            setTimeout(() => { h.setAttribute('sandbox', 'allow-scripts'); h.srcdoc = "<script>fetch('\(u)/h')<\\/script>"; }, 50);
+            setTimeout(() => { h.setAttribute('sandbox', 'allow-scripts'); h.srcdoc = ran('h'); }, 300);
             const i = document.createElement('iframe'); i.id = 'i'; i.setAttribute('sandbox', ''); i.srcdoc = '<p>i</p>'; document.body.append(i);
-            setTimeout(() => { i.src = '\(evil)'; }, 50);
+            setTimeout(() => { i.src = '\(evil)'; }, 300);
             const host = document.createElement('div'); document.body.append(host);
             window.fdShadow = host.attachShadow({ mode: 'closed' });
-            window.fdShadow.innerHTML = `<iframe id="j" src="\(evil)"></iframe><iframe id="k" srcdoc="<img src='\(u)/k'>"></iframe>`;
+            window.fdShadow.innerHTML = `<iframe id="j" src="\(evil)"></iframe><iframe id="k" srcdoc="${ran('k')}"></iframe>`;
             """
-        let evilPage = "<html><body><img src=\"\(u)/evil\"><script>fetch('\(u)/evil-script')</script></body></html>"
+        let evilPage = "<html><body><script>parent.postMessage('ran:evil', '*')</script><img src=\"\(u)/evil\"></body></html>"
         var served: [String] = []
         let (handler, _) = try handler(extra: ["export/index.html": Data(page.utf8), "export/frames.js": Data(script.utf8), "export/evil.html": Data(evilPage.utf8)],
                                        served: { served.append($0.path) })
@@ -411,9 +448,120 @@ final class CompPlayerViewerTests: XCTestCase {
             [...document.querySelectorAll('iframe, object, embed')].map(e => e.id).concat([...window.fdShadow.querySelectorAll('iframe')].map(e => 'shadow:' + e.id)).join(',')
             """) as? String
         XCTAssertEqual(left, "good,spaced", "only the player's shape is left")
+        let messages = try await ranMessages(web)
+        XCTAssertEqual(messages, "[]|", "no refused frame ran its script")
         XCTAssertFalse(served.contains("/r1/export/evil.html"), "no refused frame ever loaded its page: \(served)")
         XCTAssertEqual(beacon.hits, 0)
-        XCTAssertEqual(Set(viewer.allowedSubframes), ["about:srcdoc"], "\(viewer.allowedSubframes)")
+        // WebKit asks about every frame as it is inserted, before any script runs; the policy lets through only the frames
+        // still in the page when it decides.
+        XCTAssertEqual(viewer.allowedSubframes, Array(repeating: "about:srcdoc", count: 4), "good, spaced, h and i, once each; asked \(viewer.askedSubframes)")
+        XCTAssertEqual(viewer.startedSubframes, Array(repeating: "about:srcdoc", count: 4), "the frame loads that started")
+        XCTAssertEqual(viewer.committedSubframes, Array(repeating: "about:srcdoc", count: 4), "the frame loads that committed")
+    }
+
+    /// Review E-1: page script cannot turn the refusal off. It runs in its own content world, so the page's prototypes are
+    /// not its prototypes. Each tamper runs first; then a same-origin, script-running frame is added to the page and to a
+    /// shadow root, and neither runs.
+    func testThePageCannotTurnTheFrameRefusalOff() async throws {
+        let tampers = [
+            "remove": "Element.prototype.remove = function () {}; Node.prototype.removeChild = function () {};",
+            "matches": "Element.prototype.matches = () => false; Element.prototype.hasAttribute = () => true; Element.prototype.getAttribute = () => '';",
+            "iterator": "Array.prototype[Symbol.iterator] = function* () {}; NodeList.prototype[Symbol.iterator] = function* () {};",
+            "observe": "MutationObserver.prototype.observe = function () {}; MutationObserver.prototype.disconnect = function () {}; Element.prototype.querySelectorAll = () => [];",
+            "call": "Function.prototype.call = function () {}; Function.prototype.apply = function () {}; Reflect.apply = function () {};",
+        ]
+        for (name, tamper) in tampers.sorted(by: { $0.key < $1.key }) {
+            let page = """
+                <!doctype html><html><head>\(Self.listen)</head><body><script src="tamper.js"></script></body></html>
+                """
+            let script = """
+                window.fdCount = () => document.getElementsByTagName('iframe').length + (window.fdRoot ? window.fdRoot.childElementCount : 0);
+                \(tamper)
+                const ran = (id) => `<script>parent.postMessage('ran:${id}', '*'); parent.document.body.dataset.ran = '${id}';<\\/script>`;
+                const f = document.createElement('iframe'); f.setAttribute('sandbox', 'allow-scripts allow-same-origin'); f.srcdoc = ran('light'); document.body.append(f);
+                const host = document.createElement('div'); document.body.append(host);
+                window.fdRoot = host.attachShadow({ mode: 'closed' });
+                const g = document.createElement('iframe'); g.setAttribute('sandbox', 'allow-scripts allow-same-origin'); g.srcdoc = ran('shadow');
+                window.fdRoot.append(g);
+                """
+            let (handler, _) = try handler(extra: ["export/index.html": Data(page.utf8), "export/tamper.js": Data(script.utf8)])
+            let (web, viewer) = try await open(VisualSchemeHandler.url(visualID: "comp", revision: 1, path: "export/index.html"), handler)
+            try await Task.sleep(for: .seconds(1))
+            let messages = try await ranMessages(web)
+            XCTAssertEqual(messages, "[]|", "\(name): the frame's script never ran")
+            let count = try await web.evaluateJavaScript("String(window.fdCount())") as? String
+            XCTAssertEqual(count, "0", "\(name): both frames were removed")
+            XCTAssertEqual(viewer.committedSubframes, [], "\(name): no frame load committed")
+        }
+    }
+
+    /// Review E-2: the ways to make a shadow root without `attachShadow` are closed before page script runs. `setHTMLUnsafe`
+    /// (on an element and on a shadow root) and `Document.parseHTMLUnsafe` parse without declarative shadow roots, and
+    /// `document.write` does nothing. A frame written through any of them is refused like any other.
+    func testShadowRootsMadeWithoutAttachShadowAreClosed() async throws {
+        let frame = #"<iframe sandbox="allow-scripts allow-same-origin" srcdoc="${ran(ID)}"></iframe>"#
+        func dsd(_ id: String) -> String { "`<div class=\"host\"><template shadowrootmode=\"closed\">\(frame.replacingOccurrences(of: "ID", with: "'\(id)'"))</template></div>`" }
+        let script = """
+            const ran = (id) => `<script>parent.postMessage('ran:${id}', '*'); parent.document.body.dataset.ran = '${id}';<\\/script>`;
+            const out = {};
+            const a = document.createElement('div'); document.body.append(a);
+            out.setHTMLUnsafe = typeof a.setHTMLUnsafe;
+            if (a.setHTMLUnsafe) a.setHTMLUnsafe(\(dsd("element")));
+            const b = document.createElement('div'); document.body.append(b);
+            const root = b.attachShadow({ mode: 'open' });
+            if (root.setHTMLUnsafe) root.setHTMLUnsafe(\(dsd("shadowroot")));
+            if (Document.parseHTMLUnsafe) {
+              const parsed = Document.parseHTMLUnsafe(\(dsd("parsed")));
+              document.body.append(...parsed.body.childNodes);
+            }
+            setTimeout(() => { document.write(\(dsd("write"))); document.writeln(\(dsd("writeln"))); window.fdAfterWrite = 'kept'; }, 200);
+            window.fdOut = out;
+            """
+        let page = "<!doctype html><html><head>\(Self.listen)</head><body><script src=\"shadow.js\"></script></body></html>"
+        let (handler, _) = try handler(extra: ["export/index.html": Data(page.utf8), "export/shadow.js": Data(script.utf8)])
+        let (web, viewer) = try await open(VisualSchemeHandler.url(visualID: "comp", revision: 1, path: "export/index.html"), handler)
+        try await Task.sleep(for: .seconds(1.5))
+        let messages = try await ranMessages(web)
+        XCTAssertEqual(messages, "[]|", "no frame written through these ran")
+        let kept = try await web.evaluateJavaScript("String(window.fdAfterWrite) + ':' + typeof window.fdOut") as? String
+        XCTAssertEqual(kept, "kept:object", "document.write after load did not replace the page")
+        let hosts = try await web.evaluateJavaScript("[...document.querySelectorAll('.host')].map(h => h.shadowRoot ? 'shadow' : 'none').join(',')") as? String
+        XCTAssertFalse(hosts?.contains("shadow") ?? true, "no declarative shadow root was made: \(hosts ?? "nil")")
+        XCTAssertEqual(viewer.committedSubframes, [])
+    }
+
+    /// Review E-2, the last layer: a closed declarative shadow root written in the page's own HTML is not seen by the refusal,
+    /// and a script-running frame in it runs. It still loads no URL and reaches nothing: the response policy (`frame-src
+    /// 'none'`, which stops a frame `src` before it is a navigation), the navigation rule behind it, the rule list and
+    /// `connect-src` hold whatever the DOM layer misses.
+    func testAFrameInAClosedShadowRootInThePagesOwnHTMLStillReachesNothing() async throws {
+        let beacon = try VisualScriptTests.Beacon()
+        try await beacon.start()
+        defer { beacon.stop() }
+        let u = "http://127.0.0.1:\(beacon.port)"
+        let evil = "fdvisual://comp/r1/export/evil.html"
+        let inside = "<script>parent.postMessage(&#39;ran:closed&#39;, &#39;*&#39;); fetch(&#39;\(u)/fetch&#39;).catch(() => {}); new Image().src = &#39;\(u)/img&#39;;</script><img src=&#39;\(u)/img2&#39;>"
+        let page = """
+            <!doctype html><html><head>\(Self.listen)</head><body>
+            <div><template shadowrootmode="closed">
+            <iframe src="\(u)/src"></iframe><iframe src="\(evil)"></iframe>
+            <iframe sandbox="allow-scripts allow-same-origin" srcdoc="\(inside)"></iframe>
+            </template></div>
+            </body></html>
+            """
+        var served: [String] = []
+        let (handler, _) = try handler(extra: ["export/index.html": Data(page.utf8), "export/evil.html": Data("<p>evil</p>".utf8)],
+                                       served: { served.append($0.path) })
+        let (web, viewer) = try await open(VisualSchemeHandler.url(visualID: "comp", revision: 1, path: "export/index.html"), handler)
+        try await Task.sleep(for: .seconds(2))
+        // The root was made (no template is left) and the residual is real: the script-running srcdoc in it ran.
+        let shape = try await web.evaluateJavaScript("document.querySelectorAll('template').length + ':' + JSON.stringify(window.fdRan)") as? String
+        XCTAssertEqual(shape, #"0:["ran:closed"]"#, "the closed root exists and its srcdoc frame ran")
+        XCTAssertEqual(beacon.hits, 0, "nothing in it reached the network")
+        XCTAssertFalse(served.contains("/r1/export/evil.html"), "the fdvisual src frame loaded nothing: \(served)")
+        // The two src frames never got as far as a navigation: the response policy's frame-src 'none' stops them in the page.
+        XCTAssertEqual(viewer.askedSubframes, ["about:srcdoc"], "only the srcdoc frame asked to load")
+        XCTAssertEqual(viewer.committedSubframes, ["about:srcdoc"])
     }
 
     /// The rule the coordinator applies, decision by decision.

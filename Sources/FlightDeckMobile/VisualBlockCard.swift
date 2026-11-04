@@ -140,6 +140,8 @@ struct VisualBlockCard: View {
     @State private var drawn = false
     @State private var viewing = false
     @State private var onScreen = false
+    /// The canvas player page of what the card runs, resolved once its files are on the phone (`VisualLoader.playerPage`).
+    @State private var playerPage: String?
 
     private static let chipHeight: CGFloat = 28
     private var pool: VisualLivePool { poolOverride ?? .shared }
@@ -183,9 +185,11 @@ struct VisualBlockCard: View {
     private func load() async {
         drawn = false
         bytes = .loading
+        playerPage = nil
         guard let shown, let loader else { return }
         rules = await VisualWebConfig.compileRules()
         let ok = await loader.ensureLive(intake: intake, ref: shown)
+        if ok { playerPage = await loader.playerPage(for: shown) }
         bytes = ok && rules != nil ? .ready : .failed
     }
 
@@ -221,7 +225,7 @@ struct VisualBlockCard: View {
         case .unsupported:
             notice("macwindow", "This visual opens on the Mac.")
         case .live:
-            if let shown, let loader, let url = VisualLiveEntry.url(for: shown, state: state, size: size, comps: comps, cache: loader.cache),
+            if let shown, let loader, let url = VisualLiveEntry.url(for: shown, state: state, size: size, comps: comps, player: playerPage),
                let files = VisualLoader.liveFiles(shown), box.width > 0 {
                 let diagram = if case .diagram = VisualLiveEntry.of(files) { true } else { false }
                 let width = VisualBlockStyle.pageWidth(size: size, card: box.width, diagram: diagram)

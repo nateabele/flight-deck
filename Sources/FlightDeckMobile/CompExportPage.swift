@@ -19,8 +19,8 @@ enum CompExportPage {
     /// The revision carries the canvas player: a player page and the script it runs.
     static func hasPlayer(_ files: [WireVisualFile]?) -> Bool { playerPage(files: files ?? [], checkpoint: nil) != nil }
 
-    /// The player page to open: the entry the export's `checkpoint.json` records (`player.entry`, when that page and its
-    /// `player.script` are files of the revision), else `player.html`, else `index.html`, each only beside `player.js`; nil
+    /// The player page to open: the entry the export's `checkpoint.json` records (`player.entry`, when it is an `.html` page
+    /// under `export/` and it and its `player.script` are files of the revision), else `player.html`, else `index.html`, each only beside `player.js`; nil
     /// when the revision has no player. `checkpoint` is that file's bytes, nil before they are on the phone.
     static func playerPage(files: [WireVisualFile], checkpoint: Data?) -> String? {
         let paths = Set(files.map(\.path))
@@ -29,7 +29,8 @@ enum CompExportPage {
             guard let name = name as? String, !name.isEmpty, !name.contains("/"), !name.hasPrefix(".") else { return nil }
             return CompExportPage.exportFolder + name
         }
-        if let entry = safe(player?["entry"]), let script = safe(player?["script"]), paths.contains(entry), paths.contains(script) { return entry }
+        if let entry = safe(player?["entry"]), entry.lowercased().hasSuffix(".html"), let script = safe(player?["script"]),
+           paths.contains(entry), paths.contains(script) { return entry }
         guard paths.contains(playerScript) else { return nil }
         return [playerEntry, playerIndex].first(where: paths.contains)
     }
