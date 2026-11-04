@@ -465,6 +465,14 @@ final class IntakeService: ObservableObject {
     var threadStores: [UUID: ThreadStore] = [:]
     var threadWorkMemo: [UUID: (stamp: ThreadWorkStamp, pending: Bool)] = [:]
     var threadSockets: Set<UUID> = []
+    /// `IntakeService+Visuals`' snapshot state (wave 2): the visuals' stamp at the last look, per
+    /// intake, and the revisions drawn (or being drawn) this session, `<intake>/<visual>/<r>`.
+    var snapshotStamps: [UUID: Int] = [:]
+    var snapshotsDrawn: Set<String> = []
+    /// Draws a revision's snapshots into a folder; replaceable so a test needs no WebKit.
+    var snapshotDrawer: @MainActor (any VisualStoreReading, VisualID, Int, URL) async -> Bool = { store, id, r, folder in
+        (try? await VisualRenderHost(store: store).writeSnapshots(id, r: r, to: folder)) != nil
+    }
     /// `tape.json`'s modification date at the last read, per intake, so an idle tick costs one
     /// stat per shaping intake rather than a decode.
     private var tapeDates: [UUID: Date] = [:]
@@ -1929,6 +1937,7 @@ final class IntakeService: ObservableObject {
             else if !(folded.map { sendBackFailed(id, tape: $0) } ?? false) { resumeIfStalled(id) }
         }
         pollThreads(shaping)
+        pollVisualSnapshots(shaping)
         pollTriageActivity()
         settlePending()
         collectThreadStops()

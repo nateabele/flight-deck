@@ -11,7 +11,11 @@ import IntakeKit
 ///   snapshot: the revision's stored `snapshot@<state>-<size>.png` if its manifest lists one, or a
 ///   picture `VisualRenderHost` drew in memory.
 /// - **Filmstrip:** a thumbnail per representation, ★ on the primary, an amber outline and the
-///   reason on an alternate a round proposed, and "＋ Another view…".
+///   reason on an alternate a round proposed, a dashed tile per alternate still to come
+///   ("Generating…", "Couldn't make", or a round's suggestion with "Make it"), and
+///   "＋ Another view…".
+/// - **Placeholder:** a visual not made yet says where its job stands: "Generating…", "Couldn't
+///   make this visual" with the reason, or a suggested visual with its cost and "Make it" (wave 2).
 /// - **Compare** splits the body two-up, the primary on the left and another on the right with
 ///   "Make primary", and collapses back on Done. Both panes are pictures: a compare never takes a
 ///   second live web view.
@@ -31,6 +35,8 @@ final class VisualBlockView: NSView {
     var onAnotherView: (() -> Void)? { didSet { rebuildFilmstrip() } }
     /// Ask about this visual in its thread. Nil hides the button.
     var onAsk: (() -> Void)? { didSet { rebuildHeader() } }
+    /// "Make it" on a round's suggested visual, by job id. Nil disables it.
+    var onMakeIt: ((String) -> Void)? { didSet { apply() } }
     /// The live page drew a revision that has no stored snapshot: its shape, width over height,
     /// so the overlay can size the block's body to it (final review B-M1).
     var onDrawnAspect: ((_ id: VisualID, _ r: Int, _ aspect: Double) -> Void)?
@@ -60,6 +66,8 @@ final class VisualBlockView: NSView {
     private let otherPane = VisualPane()
     private let filmstrip = NSView()
     private var tiles: [VisualTile] = []
+    /// The alternates still to come: dashed, with no picture.
+    private var jobTiles: [VisualTile] = []
     private let addTile = VisualTile()
     private let placeholder = FlippedBox()
     private var web: VisualWebView?
@@ -131,7 +139,7 @@ final class VisualBlockView: NSView {
         let ready = !model.representations.isEmpty
         header.isHidden = !ready
         body.isHidden = !ready
-        filmstrip.isHidden = model.representations.count < 2
+        filmstrip.isHidden = !model.showsFilmstrip
         placeholder.isHidden = ready
         if ready { rebuildHeader(); rebuildBody(); rebuildFilmstrip() } else { rebuildPlaceholder() }
         setAccessibilityLabel(accessibilitySummary)
@@ -142,7 +150,7 @@ final class VisualBlockView: NSView {
     private var accessibilitySummary: String {
         switch model.content {
         case .missing: "Missing visual \(model.id)"
-        case .pending: "Visual \(model.id) requested, not made yet"
+        case .pending: placeholderLines.0
         case .ready(let reps): "Visual: \(model.title ?? caption), \(reps[selected].label)"
         }
     }
@@ -208,8 +216,10 @@ final class VisualBlockView: NSView {
     private func rebuildFilmstrip() {
         tiles.forEach { $0.removeFromSuperview() }
         tiles = []
+        jobTiles.forEach { $0.removeFromSuperview() }
+        jobTiles = []
         addTile.removeFromSuperview()
-        guard model.representations.count > 1 else { return }
+        guard model.showsFilmstrip else { return }
         for (i, rep) in model.representations.enumerated() {
             let tile = VisualTile()
             tile.label = rep.isPrimary ? "\(rep.label) ★" : rep.label
@@ -222,6 +232,34 @@ final class VisualBlockView: NSView {
             tiles.append(tile)
             picture(rep, thumbnail: tile)
         }
+        for job in model.alternateJobs {
+            // Two short lines a tile can hold: the kind, then where its job stands; the whole
+            // story (the round's reason, the cost, why it failed) is the tile's tooltip.
+            let tile = VisualTile()
+            tile.isPending = true
+            tile.proposed = job.byRound
+            let detail: String
+            switch job.phase {
+            case .generating:
+                tile.label = job.label
+                tile.reason = "Generating…"
+                detail = job.reason ?? job.brief
+            case .failed(let why):
+                tile.label = job.label
+                tile.reason = "Couldn't make it"
+                detail = why
+            case .suggested(let cost):
+                tile.label = "\(job.label) · Make it"
+                tile.reason = "Suggested" + (VisualBlockModel.costText(cost).map { " · \($0)" } ?? "")
+                detail = job.reason ?? job.brief
+                tile.onClick = { [weak self] in self?.onMakeIt?(job.id) }
+                tile.isEnabled = onMakeIt != nil
+            }
+            tile.toolTip = [tile.reason, detail].compactMap { $0 }.joined(separator: ": ")
+            tile.setAccessibilityIdentifier("visual-job-\(job.id)")
+            filmstrip.addSubview(tile)
+            jobTiles.append(tile)
+        }
         addTile.label = "＋ Another view…"
         addTile.isEnabled = onAnotherView != nil
         filmstrip.addSubview(addTile)
@@ -232,21 +270,53 @@ final class VisualBlockView: NSView {
         selected == model.primaryIndex ? (model.primaryIndex + 1) % model.representations.count : selected
     }
 
+    /// What the placeholder says, in two lines: where the visual's job stands when it has one.
+    private var placeholderLines: (String, String) {
+        let missing = model.content == .missing
+        guard let job = model.placeholderJob else {
+            return (missing ? "Missing visual · \(model.id)" : "Visual requested · \(model.id)",
+                    caption.isEmpty ? (missing ? "No revision of it is on disk." : "It shows here once it is made.") : caption)
+        }
+        switch job.phase {
+        case .generating:
+            return ("Generating… · \(job.label)", caption.isEmpty ? job.brief : caption)
+        case .failed(let why):
+            return ("Couldn't make this visual · \(model.id)", why)
+        case .suggested(let cost):
+            return ("Suggested visual · \(job.label)" + (VisualBlockModel.costText(cost).map { " · \($0)" } ?? ""),
+                    [job.reason ?? (caption.isEmpty ? job.brief : caption), "Nothing is spent until you make it."]
+                        .joined(separator: " · "))
+        }
+    }
+
     private func rebuildPlaceholder() {
         placeholder.subviews.forEach { $0.removeFromSuperview() }
-        let missing = model.content == .missing
-        let line1 = NSTextField(labelWithString: missing ? "Missing visual · \(model.id)" : "Visual requested · \(model.id)")
+        let (first, second) = placeholderLines
+        let line1 = NSTextField(labelWithString: first)
         line1.font = .systemFont(ofSize: 13, weight: .medium)
         line1.textColor = .secondaryLabelColor
-        let line2 = NSTextField(labelWithString: caption.isEmpty
-                                ? (missing ? "No revision of it is on disk." : "It shows here once it is made.")
-                                : caption)
+        line1.lineBreakMode = .byTruncatingTail
+        let line2 = NSTextField(labelWithString: second)
         line2.font = .systemFont(ofSize: 12)
         line2.textColor = .tertiaryLabelColor
         line2.lineBreakMode = .byTruncatingTail
+        if case .failed? = model.placeholderJob?.phase { line1.textColor = .systemRed }
         [line1, line2].forEach(placeholder.addSubview)
+        if let job = model.placeholderJob, case .suggested = job.phase {
+            let make = NSButton(title: "Make it", target: self, action: #selector(makeItTapped))
+            make.bezelStyle = .rounded
+            make.controlSize = .small
+            make.isEnabled = onMakeIt != nil
+            make.setAccessibilityIdentifier("visual-make-it")
+            placeholder.addSubview(make)
+        }
         placeholder.setAccessibilityIdentifier("visual-placeholder")
         needsLayout = true
+    }
+
+    @objc private func makeItTapped() {
+        guard let job = model.placeholderJob else { return }
+        onMakeIt?(job.id)
     }
 
     // MARK: - Pictures
@@ -503,10 +573,16 @@ final class VisualBlockView: NSView {
         let w = bounds.width
         if !placeholder.isHidden {
             placeholder.frame = bounds
-            let labels = placeholder.subviews
-            if labels.count == 2 {
-                labels[0].frame = NSRect(x: 16, y: bounds.midY - 20, width: w - 32, height: 18)
-                labels[1].frame = NSRect(x: 16, y: bounds.midY + 2, width: w - 32, height: 16)
+            let views = placeholder.subviews
+            var textWidth = w - 32
+            if views.count == 3 {
+                let b = views[2].fittingSize
+                views[2].frame = NSRect(x: w - 16 - b.width, y: bounds.midY - b.height / 2, width: b.width, height: b.height)
+                textWidth -= b.width + 12
+            }
+            if views.count >= 2 {
+                views[0].frame = NSRect(x: 16, y: bounds.midY - 20, width: textWidth, height: 18)
+                views[1].frame = NSRect(x: 16, y: bounds.midY + 2, width: textWidth, height: 16)
             }
             return
         }
@@ -548,10 +624,10 @@ final class VisualBlockView: NSView {
             mainPane.frame = body.bounds
         }
         filmstrip.frame = NSRect(x: 0, y: h + bodyHeight, width: w, height: filmstrip.isHidden ? 0 : VisualBlockLayout.filmstrip)
-        let count = CGFloat(tiles.count + 1)
+        let count = CGFloat(tiles.count + jobTiles.count + 1)
         let gap: CGFloat = 12
         let tileWidth = min(180, (w - 28 - gap * (count - 1)) / count)
-        for (i, tile) in (tiles + [addTile]).enumerated() {
+        for (i, tile) in (tiles + jobTiles + [addTile]).enumerated() {
             tile.frame = NSRect(x: 14 + CGFloat(i) * (tileWidth + gap), y: 12, width: tileWidth, height: VisualBlockLayout.filmstrip - 24)
         }
     }
@@ -614,8 +690,15 @@ final class VisualBlockView: NSView {
     }
 
     var testSnapshot: (comparing: Bool, selected: Int, tiles: [String], chip: String, compareTitle: String, placeholder: String?) {
-        (comparing, selected, tiles.map(\.label), chip.stringValue, compareButton.title,
+        (comparing, selected, (tiles + jobTiles).map(\.label), chip.stringValue, compareButton.title,
          placeholder.isHidden ? nil : (placeholder.subviews.first as? NSTextField)?.stringValue)
+    }
+
+    /// The placeholder's second line and whether it offers Make it (tests).
+    var testPlaceholderDetail: (detail: String?, makeIt: Bool) {
+        let fields = placeholder.subviews.compactMap { $0 as? NSTextField }
+        return (placeholder.isHidden ? nil : fields.dropFirst().first?.stringValue,
+                placeholder.subviews.contains { ($0 as? NSButton)?.title == "Make it" })
     }
 }
 
@@ -738,9 +821,11 @@ final class VisualTile: NSView {
     var image: NSImage? { didSet { imageView.image = image } }
     var label = "" { didSet { labelField.stringValue = label; setAccessibilityLabel(label) } }
     var reason: String? { didSet { reasonField.stringValue = reason ?? ""; reasonField.isHidden = reason == nil; toolTip = reason } }
-    var proposed = false { didSet { needsDisplay = true } }
+    var proposed = false { didSet { reasonField.textColor = proposed ? .systemOrange : .secondaryLabelColor; needsDisplay = true } }
     var isSelected = false { didSet { needsDisplay = true } }
     var isAdd = false { didSet { imageView.isHidden = isAdd; needsDisplay = true } }
+    /// An alternate still to come: dashed like the add tile, no picture, its label and reason.
+    var isPending = false { didSet { imageView.isHidden = isPending; needsDisplay = true } }
     var isEnabled = true { didSet { alphaValue = isEnabled ? 1 : 0.5 } }
     var onClick: (() -> Void)?
     private let imageView = NSImageView()
@@ -782,6 +867,11 @@ final class VisualTile: NSView {
             labelField.frame = NSRect(x: 4, y: (bounds.height - labelHeight) / 2, width: bounds.width - 8, height: labelHeight)
             return
         }
+        if isPending {
+            labelField.frame = NSRect(x: 6, y: bounds.height / 2 - labelHeight - 2, width: bounds.width - 12, height: labelHeight)
+            reasonField.frame = NSRect(x: 6, y: bounds.height / 2 + 2, width: bounds.width - 12, height: 13)
+            return
+        }
         imageView.frame = NSRect(x: 6, y: 6, width: bounds.width - 12, height: bounds.height - 12 - labelHeight - reasonHeight)
         labelField.frame = NSRect(x: 4, y: bounds.height - 4 - labelHeight - reasonHeight, width: bounds.width - 8, height: labelHeight)
         reasonField.frame = NSRect(x: 4, y: bounds.height - 4 - reasonHeight, width: bounds.width - 8, height: reasonHeight)
@@ -790,7 +880,7 @@ final class VisualTile: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let rect = bounds.insetBy(dx: isSelected || proposed ? 1 : 0.5, dy: isSelected || proposed ? 1 : 0.5)
         let path = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
-        if isAdd { path.setLineDash([4, 3], count: 2, phase: 0) }
+        if isAdd || isPending { path.setLineDash([4, 3], count: 2, phase: 0) }
         path.lineWidth = isSelected || proposed ? 2 : 1
         (isSelected ? NSColor.controlAccentColor : proposed ? NSColor.systemOrange : PlanTheme.wash(dark: 0.25, light: 0.22)).setStroke()
         path.stroke()

@@ -123,13 +123,18 @@ public struct VisualJobStore: Sendable {
     }
 
     /// Changes when any job file, the approvals or a checkpoint's record of requests could have.
-    /// A `stat` per file.
+    /// A `stat` per file: each checkpoint's `visual-requests.json` too, since a file written into
+    /// an existing checkpoint folder does not move `checkpoints/`'s own stamp.
     public func fingerprint() -> Int {
         var h = Hasher()
         h.combine(FileStamp(root))
         h.combine(FileStamp(approvedURL))
         h.combine(FileStamp(roundsCursorURL))
-        h.combine(FileStamp(tape.intakeDirectory.appendingPathComponent("checkpoints", isDirectory: true)))
+        let checkpoints = tape.intakeDirectory.appendingPathComponent("checkpoints", isDirectory: true)
+        h.combine(FileStamp(checkpoints))
+        for name in ((try? FileManager.default.contentsOfDirectory(atPath: checkpoints.path)) ?? []).sorted() {
+            h.combine(FileStamp(checkpoints.appendingPathComponent(name).appendingPathComponent(RoundVisualRecord.fileName)))
+        }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
         for id in names.sorted().compactMap(VisualID.init(rawValue:)) { h.combine(FileStamp(jobsURL(id))) }
         return h.finalize()

@@ -26,6 +26,37 @@ extension IntakeService {
     }
 }
 
+// MARK: - Snapshots (spec §8, wave 2)
+
+extension IntakeService {
+    /// Each tick, for the shaping intakes: every final revision whose manifest lacks the snapshots
+    /// its plan calls for is drawn by `VisualRenderHost` into the app's inbox
+    /// (`VisualSnapshotInbox`), and `ThreadCommand.snapshots` hands them to ThreadRunner, the only
+    /// writer of `visuals/`. A revision made while the app was closed is drawn on the first tick
+    /// after it opens. Each revision is tried once a session, so one that will not draw does not
+    /// put every other block behind it again; the stamp keeps an idle tick to a `stat` per file.
+    func pollVisualSnapshots(_ shaping: Set<UUID>) {
+        for id in shaping {
+            let directory = tapeStore(id).intakeDirectory
+            let stamp = VisualJobStore(intakeDirectory: directory).fingerprint()
+            guard snapshotStamps[id] != stamp else { continue }
+            snapshotStamps[id] = stamp
+            let store = DiskVisualStore(intakeDirectory: directory)
+            for visual in store.visuals() {
+                for r in store.revisions(visual) {
+                    guard let revision = store.revision(visual, r: r), !VisualSnapshotInbox.missing(revision).isEmpty,
+                          snapshotsDrawn.insert("\(id.uuidString)/\(visual.rawValue)/\(r)").inserted else { continue }
+                    let inbox = VisualSnapshotInbox.directory(visual, r: r, intakeDirectory: directory)
+                    Task { @MainActor [weak self] in
+                        guard let self, await self.snapshotDrawer(store, visual, r, inbox) else { return }
+                        _ = self.appendThread(id, [.snapshots(visualID: visual.rawValue, revision: r)])
+                    }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Release export (spec §12, V-R4)
 
 /// The plan release exports, read from disk off the main actor: the head plan checkpoint's
