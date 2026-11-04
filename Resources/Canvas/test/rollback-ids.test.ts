@@ -191,3 +191,18 @@ test('sealed-snapshot recovery and full replay agree on new-rule rollbacks', asy
   assert.ok(engine.state.tombstones.includes('noted')); assert.ok(!engine.state.tombstones.includes('home'));
   for (const e of [fast, full]) await refuses(e.submit({ eventId: 'noted-again', actorId: 't', transactionId: 'x', scopeId: 'page', branchId: e.state.branchId, baseRevision: e.state.revision, operations: [{ op: 'insert', parentId: 'page', beforeId: null, node: { id: 'noted', type: 'VStack', props: {}, children: [] } }] }));
 });
+
+test('a scoped restore that frees span-deleted IDs replays identically from a sealed snapshot and from the full journal', async () => {
+  const { engine, host, options, edit, add, checkpoint, restore } = await setup(4, true);
+  await checkpoint('base'); await add('in-scope', 'sidebar'); await add('out-scope'); await edit([{ op: 'remove', nodeId: 'in-scope' }, { op: 'remove', nodeId: 'out-scope' }]);
+  while (engine.lastSeq % 4 !== 0) await edit([{ op: 'setProps', nodeId: 'main', set: { pad: engine.lastSeq }, unset: [] }]);
+  await restore('base', 'sidebar'); await add('in-scope', 'sidebar');
+  assert.ok(host.bundle.snapshot!.sealed && host.bundle.snapshot!.throughSeq < host.bundle.lastSeq);
+  const clone = () => Object.assign(new MemoryCanvasHost(), { bundle: structuredClone(host.bundle), blobs: new Map(host.blobs) });
+  const fullHost = clone(); fullHost.bundle.snapshot = null;
+  const fast = await CanvasEngine.open(clone(), 'canvas-a', { ...options, lease: host.lease }), full = await CanvasEngine.open(fullHost, 'canvas-a', { ...options, lease: fullHost.lease });
+  await fast.verified(); await full.verified();
+  assert.equal(fast.recoveryStatus!.mode, 'snapshot'); assert.equal(full.recoveryStatus!.mode, 'full');
+  assert.deepEqual(fast.state, engine.state); assert.deepEqual(full.state, engine.state);
+  assert.deepEqual(engine.state.tombstones, ['out-scope']);
+});

@@ -18,20 +18,22 @@ export function sealRestorePlan(plan: Omit<RestorePreview, 'planHash'> | Restore
   return { ...body, planHash: hashJson(body as unknown as Json) };
 }
 /**
- * What a rollback leaves tombstoned. `referenced` is every node ID a durable record still names (a retained checkpoint, an annotation or a sent comment's
- * context); `baseTombstones` is the document's tombstones at the restored checkpoint, or null when that state is unavailable.
+ * What a rollback leaves tombstoned. `referenced` is every node ID a durable record still names (see `Replayer.rollbackRetention`);
+ * `baseTombstones` is the document's tombstones at the restored checkpoint, or null when that state is unavailable;
+ * `deletedWithin` says which of the given tombstoned IDs were inside `scopeId` when the journal deleted them (the removing event's pre-state
+ * ancestry). An ID whose location the journal cannot establish is not in the answer.
  */
-export type RollbackRetention = { referenced: ReadonlySet<string>; baseTombstones: readonly string[] | null };
+export type RollbackRetention = { referenced: ReadonlySet<string>; baseTombstones: readonly string[] | null; deletedWithin: (scopeId: string, ids: readonly string[]) => ReadonlySet<string> };
 /**
- * The IDs a rollback frees: those it removes, and for a restore of the whole document the ones the abandoned span deleted after the checkpoint (an explicit
- * delete outside a rollback still retires its ID for good). A scoped restore frees only the IDs it removes, since a tombstone alone does not say which scope
- * the deleted node was in. Whatever a durable record still names stays tombstoned.
+ * The IDs a rollback frees: those it removes, and the ones the abandoned span (everything after the checkpoint) deleted: all of them for a restore of the
+ * whole document, and for a scoped restore only those that were inside the scope when they were deleted (an explicit delete outside a rollback still
+ * retires its ID for good). IDs tombstoned before the checkpoint stay tombstoned, and so does whatever a durable record still names.
  */
 export function releasableIds(state: DocumentState, scopeId: string, removed: Iterable<string>, restored: ReadonlySet<string>, retention: RollbackRetention): string[] {
   const ids = new Set(removed);
-  if (scopeId === state.rootId && retention.baseTombstones) {
-    const base = new Set(retention.baseTombstones);
-    for (const id of state.tombstones) if (!base.has(id)) ids.add(id);
+  if (retention.baseTombstones) {
+    const base = new Set(retention.baseTombstones), later = state.tombstones.filter(id => !base.has(id) && !restored.has(id) && !retention.referenced.has(id));
+    for (const id of scopeId === state.rootId ? later : later.length ? retention.deletedWithin(scopeId, later) : []) ids.add(id);
   }
   return [...ids].filter(id => !restored.has(id) && !retention.referenced.has(id)).sort();
 }

@@ -215,16 +215,22 @@ command fingerprints survive both full journal and snapshot recovery; known retr
 permission/lease checks and return the original acknowledgment before stale/preview/CAS checks.
 A rollback frees IDs; a delete retires them. An explicit `remove` tombstones its IDs permanently, but a restore
 (and history select, undo and branch adoption, which are rollbacks too) leaves the IDs it removes untombstoned,
-so an agent comp retry can restore to its base checkpoint and stream the same IDs again. A removed ID stays
-tombstoned while a durable record names it: a checkpoint created with `checkpoint.create` (the before/source captures
-history takes of itself do not count), an annotation's anchor or ancestry, or a sent comment's selection or threads (the
-delivery outbox's frozen contexts). A restore of the whole document also frees the IDs the abandoned span deleted
-after the checkpoint, except those the checkpoint's own tombstones already held and those still named; a scoped
-restore applies the rule only to the IDs it removes, and tombstones elsewhere are untouched. The freed IDs are
-recorded in the event's plan (`released`), so replay and snapshot recovery reproduce them exactly; plans recorded
-without `released` replay with the earlier rule (every removed ID tombstoned) and keep their hashes. A reborn ID may
-match an abandoned branch tip's node of the same ID in a comparison, which is accepted: the same screen ID means the
-same screen.
+so an agent comp retry can restore to its base checkpoint and stream the same IDs again. Exactly these records keep a
+removed ID tombstoned: every node ID of a checkpoint made by `checkpoint.create`; an annotation's `nodeId` and its
+`fallback.ancestry` IDs; and a sent comment's selection node and its threads' `nodeId` and ancestry (the delivery
+outbox's frozen contexts). The before/source captures history takes of itself (`history-` checkpoints) do not count: they
+are rollback bookkeeping. No checkpoint list, export, History panel entry or command result names one, undo reaches its
+before-image through the event that made it, and a restore from one resurrects its nodes whatever the tombstones say; the
+History panel's scope picker lists their node IDs only as labels (an empty history), never as a pointer to a node. Counting
+them would hold every abandoned node, so no rollback could free an ID. A restore of the whole document also frees the IDs
+the abandoned span (the events after the checkpoint) deleted. A scoped restore frees the IDs it removes plus the span-deleted
+IDs that were inside the restored scope when they were deleted, read from the removing event's pre-state ancestry (an ID
+deleted outside the scope, or whose location the journal cannot establish, stays tombstoned). IDs tombstoned before the
+checkpoint stay tombstoned in both. The freed IDs are recorded in the event's plan (`released`), so replay and snapshot
+recovery reproduce them exactly; plans recorded without `released` replay with the earlier rule (every removed ID
+tombstoned) and keep their hashes. A reborn ID may match an abandoned branch tip's node of the same ID in a comparison,
+which is accepted: the same screen ID means the same screen.
+
 No deliveries or control actions are executed by restore/replay. The mounted History panel
 and the semantic commands below add navigation/fork/undo without Swift branch semantics.
 Catch-up rendering starts at the preview's actual applied revision and follows committed
@@ -1012,7 +1018,7 @@ Real WebKit on the test Mac (macOS 15.7.2, `--long-boot`, 1,000 nodes, 1,510 eve
 Engine `canvas-engine-1+recovery-1.3.1`, renderer `canvas-renderer-2.6.1`, kit `apple-kit-1.4.0` (1.3.0 / 2.6.0 were recorded first; the review fixes moved the bytes; the catalog gained `navigate`, the kit CSS a pointer cursor for flow links and the `[data-fd-off]` rule); three ledger entries appended, none edited.
 As with every renderer bump, checkpoints pinned to `canvas-renderer-2.5.9` or older are not exportable by this build (`version_missing`; see Export one checkpoint above): their journal, blobs and `checkpoint.inspect` are unchanged.
 
-Engine `canvas-engine-1+recovery-1.4.0` and renderer `canvas-renderer-2.6.2` (the renderer bundle contains the engine code): rollbacks free the IDs they remove (see Checkpoints and restore). Two ledger entries appended (93 to 95), none edited. Restore and history plans gain an optional `released` list; journals recorded earlier have none, replay with the earlier rule and keep their revisions, state hashes and journal digests (`test/fixtures/restore-old-rule-v1.json` was recorded at `cc81d86d`).
+Engine `canvas-engine-1+recovery-1.4.1` and renderer `canvas-renderer-2.6.3` (the renderer bundle contains the engine code): rollbacks free the IDs they remove, and a scoped restore also frees the IDs the span deleted inside its scope (see Checkpoints and restore). 1.4.0 / 2.6.2 were recorded first; four ledger entries appended (93 to 97), none edited. Restore and history plans gain an optional `released` list; journals recorded earlier have none, replay with the earlier rule and keep their revisions, state hashes and journal digests (`test/fixtures/restore-old-rule-v1.json` was recorded at `cc81d86d`).
 
 **`navigate: <screenId>`.** An activatable control (Button, ListRow, TableRow, Segment; the catalog has no Link or toolbar-item type, a toolbar item is a Button in a Toolbar) may name a screen. It is
 validated like `nodeRefs`: the kit refuses it on any other component (`unsupported_prop`), and the render plan refuses a target that is not one of the document's screens (`invalid_navigate`; a document that declares none has one, the root). The live edit is committed and the renderer

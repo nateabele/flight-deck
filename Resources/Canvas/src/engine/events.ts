@@ -153,9 +153,13 @@ export class Replayer {
   }
   /** The state after the last event that left the document at `revision`, rebuilt from the nearest keyframe. */
   /**
-   * What a rollback to `source` leaves tombstoned, from the journal so far. Every node ID a durable record names stays tombstoned: a checkpoint created
-   * with `checkpoint.create` (the before/source captures history takes of itself are not retained, or no rollback could ever free an ID), an annotation's
-   * anchor and ancestry, and a sent comment's selection and threads (the delivery outbox holds those frozen contexts).
+   * What a rollback to `source` leaves tombstoned, from the journal so far. These records, and only these, keep a removed node ID tombstoned:
+   * - a checkpoint made by `checkpoint.create`: every node ID in it;
+   * - an annotation: its `nodeId` and its `fallback.ancestry` IDs;
+   * - a sent comment (`feedback.sent`, the delivery outbox's frozen context): its selection node and its threads' `nodeId` and ancestry.
+   * The before/source captures history takes of itself (`history-` checkpoints, carried by `restore.applied` lineage and `history.applied`) do not count.
+   * They are rollback bookkeeping: no list, export, panel entry or command result names one, undo reaches its before-image through the event that made it,
+   * and a restore from one resurrects its nodes whatever the tombstones say. Counting them would hold every abandoned node, so no rollback could free an ID.
    */
   rollbackRetention(source: HydratedCheckpoint): RollbackRetention {
     const referenced = new Set<string>(), thread = (t: Annotation) => { referenced.add(t.nodeId); for (const id of t.fallback.ancestry) referenced.add(id); };
@@ -168,7 +172,27 @@ export class Replayer {
         threads.forEach(thread);
       }
     }
-    return { referenced, baseTombstones: this.stateAt(source.checkpoint.revision)?.tombstones ?? null };
+    // Where each span-deleted ID was when it was deleted: the first event whose result tombstones it, read from that event's pre-state.
+    const deletedWithin = (scopeId: string, ids: readonly string[]) => {
+      const pending = new Set(ids), inside = new Set<string>();
+      for (const event of this.events) {
+        if (!pending.size) break;
+        if (event.kind !== 'mutation' && event.kind !== 'restore.applied' && event.kind !== 'history.applied') continue;
+        if (event.kind === 'mutation' && !event.payload.operations.some(op => op.op === 'remove')) continue;
+        const before = this.stateAt(event.baseRevision), after = this.stateAt(event.revision);
+        if (!before || !after) continue;
+        const was = new Set(before.tombstones), now = new Set(after.tombstones), parents = new Map<string, string>();
+        for (const node of Object.values(before.nodes)) for (const child of node.children) parents.set(child, node.id);
+        for (const id of [...pending]) {
+          if (was.has(id) || !now.has(id)) continue;
+          pending.delete(id);
+          if (!Object.hasOwn(before.nodes, id)) continue;
+          for (let at: string | undefined = id; at !== undefined; at = parents.get(at)) if (at === scopeId) { inside.add(id); break; }
+        }
+      }
+      return inside;
+    };
+    return { referenced, baseTombstones: this.stateAt(source.checkpoint.revision)?.tombstones ?? null, deletedWithin };
   }
   stateAt(revision: string): DocumentState | undefined {
     const at = this.index.get(revision);
