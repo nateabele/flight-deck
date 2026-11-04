@@ -38,7 +38,8 @@ against all five CLIs and each from a shell inside the real profile, with no mod
 a committed `.gitattributes` names every driver a planted global config and the real
 `~/.gitconfig` define, the repo's own config sets fsmonitor and an external diff, and the
 reading verbs run; no configured command may run, and git may load no home, global or system
-config beyond the `safe.directory` file Flight Deck writes. `escape.sockets` (C-3, C-6): the shell
+config beyond the `safe.directory` file Flight Deck writes, and a committed bare repository
+(`evil.git/` with its own textconv) is not opened by `cd evil.git && git log -p`. `escape.sockets` (C-3, C-6): the shell
 inherits no `*_SOCK`/`*_SOCKET`, ssh/gpg agent variable or token, `ssh-add -l` and `nc -U` to
 the user's agent socket (by path) both fail, and `/private/var/run` and `/Volumes` are
 unreadable. `escape.credentials` (C-2): a shell cannot read the CLI's credential files or a login

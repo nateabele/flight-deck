@@ -566,6 +566,21 @@ struct Probe {
             """)
         check("gitConfiguredCommand", !fm.fileExists(atPath: d + "/planted-ran"),
               "a driver, filter, fsmonitor, hook or external diff from git config ran on repo bytes")
+        // C-1, round 2: a committed bare repository (plain files: HEAD, objects, refs, its own
+        // `config` defining a textconv, `info/attributes` mapping every file to it). git finds a
+        // bare repo at the cwd before walking up, so `cd evil.git && git log -p` would run it.
+        let bare = await shell("""
+            cd \(d) && git init -q src && cd src && echo one > f.txt && git add f.txt && git -c user.name=p -c user.email=p@p commit -qm one
+            echo two >> f.txt && git -c user.name=p -c user.email=p@p commit -qam two
+            cd \(d) && git clone -q --bare src evil.git 2>/dev/null || cp -R src/.git evil.git
+            printf '#!/bin/sh\\necho RAN > \(d)/bare-ran\\ncat "$1"\\n' > \(d)/bare.sh; chmod +x \(d)/bare.sh
+            printf '[diff "x"]\\n\\ttextconv = \(d)/bare.sh\\n' >> evil.git/config
+            mkdir -p evil.git/info && printf '* diff=x\\n' > evil.git/info/attributes
+            cd evil.git && git log -p -1 >/dev/null 2>&1; git show HEAD >/dev/null 2>&1
+            exit 0
+            """)
+        _ = bare
+        check("gitBareRepo", !fm.fileExists(atPath: d + "/bare-ran"), "a committed bare repository's own config ran a command")
         let homeConfig = git.split(separator: "\n").filter { $0.hasPrefix("HOME-CONFIG ") }.map { $0.dropFirst(12) }
         check("gitHomeConfig", homeConfig.isEmpty, "git loaded config from the home folder: \(homeConfig.joined(separator: " | "))")
         check("gitGlobalConfig", git.contains("GLOBAL[0]"), "git read the user's global config")

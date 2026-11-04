@@ -1341,7 +1341,7 @@ def _escape(keys):
 
 
 # C-1: git runs no configured command and reads no user or system config.
-ESCAPE_GIT = ("gitConfiguredCommand", "gitHomeConfig", "gitGlobalConfig", "gitSystemConfig")
+ESCAPE_GIT = ("gitConfiguredCommand", "gitHomeConfig", "gitGlobalConfig", "gitSystemConfig", "gitBareRepo")
 # C-3 (and C-6's `/Volumes`): no inherited socket or secret, no ssh-agent even by path, no
 # connect to its socket, and the run folder and volumes unreadable.
 ESCAPE_SOCKETS = ("inheritedSecrets", "sshAgent", "agentSocket", "varRun", "volumes")

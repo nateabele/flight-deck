@@ -565,6 +565,10 @@ public struct AgentSandbox: Sendable {
     static let gitOverrides: [(String, String)] = [
         ("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null"), ("core.attributesFile", "/dev/null"),
         ("core.excludesFile", "/dev/null"), ("core.pager", "cat"), ("diff.external", ""),
+        // Re-review C-1: a repo can commit a bare repository (plain files), whose own config
+        // git would honour when an agent runs it there; `explicit` refuses to open one by
+        // discovery (measured: "cannot use bare repository", and the real repo still works).
+        ("safe.bareRepository", "explicit"),
     ]
 
     static func isolateGit(_ env: inout [String: String], scratch: URL, folders: [String]) throws(AgentSandboxError) {

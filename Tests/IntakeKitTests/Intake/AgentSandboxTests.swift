@@ -330,6 +330,8 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertEqual(overrides["core.attributesFile"], "/dev/null")
         XCTAssertEqual(overrides["core.pager"], "cat")
         XCTAssertEqual(overrides["diff.external"], "")
+        // Re-review C-1: a committed bare repository is not opened unless named explicitly.
+        XCTAssertEqual(overrides["safe.bareRepository"], "explicit")
         let granted = values("FILE_", in: launch.arguments) + values("READ_", in: launch.arguments)
         for path in [".gitconfig", ".gitattributes", ".config/git"] {
             XCTAssertFalse(granted.contains(home.appendingPathComponent(path).path), path)
