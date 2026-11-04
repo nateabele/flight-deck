@@ -1,4 +1,5 @@
 import AppKit
+import FleetKit
 import IntakeKit
 import WebKit
 
@@ -109,9 +110,12 @@ final class VisualSchemeHandler: NSObject, WKURLSchemeHandler {
 
 /// What draws a revision.
 enum VisualRenderer: Equatable {
-    case mermaid, unsupported
+    /// `canvas`: a comp (P2b). The app's canvas draws it (`CanvasAttachmentView`) and its pictures are the stored
+    /// snapshots the canvas took; this scheme never builds a page for it.
+    case mermaid, canvas, unsupported
 
     static func of(_ manifest: VisualManifest) -> VisualRenderer {
+        if CanvasCompFiles.isCanvas(manifest) { return .canvas }
         if manifest.provider == "fd.diagram.mermaid" || manifest.kind == "mermaid" || manifest.entry.hasSuffix(".mmd") { return .mermaid }
         return .unsupported
     }

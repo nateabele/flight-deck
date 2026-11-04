@@ -68,7 +68,7 @@ final class VisualBlockGateTests: XCTestCase {
         XCTAssertEqual(VisualBlockStyle.aspect(for: WireVisualRef(id: "f", revision: 1, aspect: 100)), VisualBlockStyle.maxAspect)
     }
 
-    func testTheCardPicksTheNarrowSnapshotOnAPhone() {
+    func testTheCardPicksTheNarrowSizeOnAPhone() {
         let ref = WireVisualRef(id: "f", revision: 1, states: ["a", "b"], sizes: ["wide", "narrow"])
         XCTAssertEqual(VisualBlockStyle.size(for: ref), "narrow")
         XCTAssertEqual(VisualBlockStyle.size(for: WireVisualRef(id: "f", revision: 1, sizes: ["wide"])), "wide")

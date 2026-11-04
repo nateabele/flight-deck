@@ -660,7 +660,7 @@ fidelity". Several working plans get a line each.
 | Round detail | `RoundDetailScreen.swift`, `RoundFacts.swift` | One landed round: facts, agents, sections changed (each links to the reader's changes), notes consumed |
 | Plan outline | `PlanOutlineScreen.swift` | Sections with churn and note counts |
 | Plan reader | `PlanReaderScreen.swift`, `PlanTableView.swift` (shared grid renderer) | Blocks from `PlanBlocks.split`, tables as grids, a Changes toggle, notes, other-version groups |
-| Visual blocks | `VisualBlockCard.swift`, `VisualViewerScreen.swift`, `VisualCache.swift`, `VisualLoader.swift` | An `fd-visual` block is a card: the snapshot, a filmstrip of states and alternates, the caption, sized from `WireVisualRef.aspect` before its bytes arrive. Tapping opens a full-screen live viewer built from the cached, hash-checked files, with networking off. Only when the detail's `visuals` flag is true; otherwise the block is plan text. |
+| Visual blocks | `VisualBlockCard.swift`, `VisualViewerScreen.swift`, `VisualCache.swift`, `VisualLoader.swift` | An `fd-visual` block is a card that runs the revision live (`VisualLive.swift`: a pooled, locked-down web view, at most four mounted), with state and size switches, a filmstrip that switches representations in place, and the caption, sized from `WireVisualRef.aspect` before its bytes arrive; while it waits it is a placeholder with the title and a spinner, never a snapshot. A diagram is the Mac's Mermaid page (`MermaidPageShell`, FleetKit) with the bundled, hash-checked `mermaid.min.js`. Tapping opens the full-screen viewer, where a diagram pinches and pans, with networking off. Only when the detail's `visuals` flag is true; otherwise the block is plan text. |
 | Note sheet | `NoteSheet.swift`, `NoteComposer.swift` (`NoteComposer`, `NoteOutbox`) | Quote, kind chips, text. The outbox keeps sent notes visible until the plan shows them. |
 | Clarifications | `ClarificationsScreen.swift` | Answered Q&A, read-only |
 | Model | `FlightControlModel.swift`, `IntakeCommands.swift` | Banners, one detail and one command model per intake, a plan cache of 4. Commands time out after 10 s and reuse their token within 60 s. |
@@ -892,6 +892,36 @@ P3-integration must.
 `.flightdeck-managed` digest sidecar. The installer never follows a link and swaps a refresh in
 whole. A folder that holds a `.git` counts as edited by the user and is left frozen, so it never
 auto-upgrades.
+
+### 5.6 Canvas comps (P2b)
+
+`fd.comp.canvas` (`Resources/VisualProviders/fd.comp.canvas/`, kinds `comp.screen` and `comp.flow`, `output = "canvas"`) is
+the bundled comp provider. Its instructions teach the agent the canvas's compact NDJSON records and kit; the agent writes
+`comp.ndjson` into the draft and never runs a command.
+
+**Making a comp.** ProviderHost hands the draft to `CanvasCompMaking` (`Sources/IntakeKit/Visuals/CanvasCompMaker.swift`).
+The live one, wired in `Sources/FlightDeckTool/main.swift`, runs this binary's own `canvas` verbs over the control socket as
+the intake's runner: create the intake's canvas for the visual, stream, retain checkpoint `<visual>-r<n>`, export it into
+`draft/export/`, snapshot it into the draft, write `canvas.ref.json`. The app closed is `appNotRunning` and the job says "open
+Flight Deck to make comps"; Canvas off is `canvasDisabled`. Nothing waits.
+
+**On the Mac.** A comp block mounts the canvas's `CanvasAttachmentView` read-only at the revision's checkpoint
+(`Sources/FlightDeck/Intake/Planning/Visuals/CanvasCompBlock.swift`). The header's mode control switches to ✎ Edit text
+(replace an element's text; state and size are the header's switches) or Comment (canvas annotations, mirrored into
+`pins.json`). Save makes canvas checkpoint `<visual>-r<n+1>` and appends `ThreadCommand.compEdited`; ThreadRunner turns it into
+revision n+1 made by you (`CanvasCompRevision.finalizeHumanEdit`), so later turns and rounds read it as a human edit. A failed
+job leaves `threads/comp-edits/<visual>-r<n>.failed`; the block does not show that reason yet (`docs/FOLLOWUPS.md`).
+
+**Comments.** "Send comments" on an intake comp is delivered by `IntakeCompInbox` into the comp's thread (the newest
+unresolved thread on the visual, else a fixed one the first comment opens on the integrator).
+
+**Phone.** With `comps` in the detail, a revision with the canvas player opens it in the card and the viewer at
+`<page>?size=<size>#<state>`, where `<page>` is the player entry `export/checkpoint.json` records, else `export/player.html`,
+else `export/index.html` (`CompExportPage.playerPage`): the comp is interactive, and the
+state switch is a hash change in the running page. `CanvasCompMaker` exports the player when `flightdeck canvas --help` lists
+`--player`, and records it as `canvas.ref.json` `player`. A revision without the player opens `export/<state>@<size>.html`,
+live. The viewer's navigation rule admits `about:srcdoc` in a subframe only, and only for a frame still in the page;
+`frameRefusalScript` (its own `WKContentWorld`) removes every frame but `<iframe sandbox="" srcdoc>`. Spec, "Errata: wave 2 player", has the details and what was measured.
 
 ---
 

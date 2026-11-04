@@ -81,11 +81,47 @@ alternate files) are merged and listed below with the rest.
 
 ### Phone
 
-- [ ] Unverified. A plan's visual block is a card the right shape before its picture arrives, then shows the snapshot with a filmstrip of states.
+- [ ] Unverified. A plan's visual block is a card the right shape before anything arrives, shows a placeholder with its title and a spinner, then runs live: a diagram drawn by Mermaid, a comp's page. No card ever shows a still picture.
+- [ ] Unverified. The card's state and size chips change the live card; picking an alternate in the filmstrip runs it in the card.
+- [ ] Unverified. In the full-screen viewer a diagram pinches up to 8× and pans.
+- [ ] Unverified. Scrolling a plan with eight visuals is smooth on a real phone, and a card that comes back on screen goes live again.
 - [ ] Unverified. Tapping the card opens the full-screen viewer; switching state and size works with the phone offline from the internet.
 - [ ] Unverified. A comp whose export has JavaScript (buttons, tabs, a clickable flow) responds to taps in the phone viewer, and a comp that tries to load anything from the internet shows without it.
 - [ ] Unverified. A second open of the same visual draws from the cache at once.
 - [ ] Unverified. Against a Mac without visuals, the block reads as plain text and nothing is fetched.
+
+## P2b: canvas comps
+
+Needs a real Mac with Canvas on (Settings → Devices), an intake with a comp made by a thread or a round, and a paired phone.
+
+### Mac
+
+- [ ] Unverified. A comp block shows the comp's picture, then, on screen, the live comp read-only at its revision, with View / ✎ Edit text / Comment in the header.
+- [ ] Unverified. The block's state and size switches change the live comp's screen and viewport, with no engine command in read-only.
+- [ ] Unverified. ✎ Edit text: clicking an element and Replace changes only its text; "Save as <visual>-r<n+1>" saves, and a moment later the block shows the new revision as ★, made by you.
+- [ ] Unverified. A saved edit with Flight Deck's canvas then turned off leaves the block on the old revision (the job records why).
+- [ ] Unverified. Comment: clicking an element and Comment adds a canvas comment; the revision's `pins.json` in the intake folder lists it.
+- [ ] Unverified. "Send comments" from the comp's canvas appears in the comp's thread as one message, opening a thread on the visual when it has none; sending again after a restart adds nothing.
+- [ ] Unverified. A comp flow with several screens shows a storyboard strip, one tile per screen in order; a tile shows that screen.
+- [ ] Unverified. With Canvas off, a comp block shows its stored snapshots and never mounts.
+- [ ] Unverified. Release of a plan with a comp commits `visuals/<id>/export/` (open the entry page in a browser), the snapshots and `pins.json`, with the canvas off.
+- [ ] Unverified. A thread making a comp while Flight Deck is closed fails with "open Flight Deck to make comps".
+
+### Phone
+
+- [ ] Unverified. Tapping a comp opens its page live (not a picture); switching state and size opens that screen at that size, offline from the internet.
+
+### Phone: interactive comps (wave 2 player)
+
+Needs a build that has the canvas player (`flightdeck canvas --help` lists `--player`) and a comp made after it, with at least two screens joined by a `navigate` control.
+
+- [ ] Unverified. The comp's card shows the comp at its first screen, live, and a tap on the card opens the viewer (the card's own controls do not respond).
+- [ ] Unverified. In the viewer, tapping a button, list row or segment that names another screen switches to that screen at once, with no reload flash.
+- [ ] Unverified. A text field in the viewer takes typing from the phone's keyboard, and a toggle flips; reopening the comp resets them.
+- [ ] Unverified. The View menu's state switch moves the running comp to that screen; the size switch redraws it at that size (desktop is the full width).
+- [ ] Unverified. A comp with an HTML block (ManagedHTML) shows that block's content in the viewer.
+- [ ] Unverified. A comp made before the player still opens its static page live, and its state and size switches still work.
+- [ ] Unverified. All of the above work with the phone offline from the internet, after the comp has opened once.
 
 ## P3 core: visual providers
 

@@ -166,6 +166,7 @@ struct PlanReaderScreen: View {
             }
         }
         .navigationTitle(plan?.roundName ?? "Plan")
+        .environment(\.visualComps, CompExportPage.allowed(detail: detailModel.detail))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

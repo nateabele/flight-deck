@@ -112,10 +112,13 @@ struct CanvasIntakeBinding {
         let message = IntakeThreadMessage(intakeID: intake.intakeId, threadID: target.threadId,
             text: Self.feedbackText(action: descriptor.action, receiverId: Self.receiverID(canvasId: binding.canvasId, descriptor: descriptor), context: bytes),
             source: "canvas", action: descriptor.action, canvasID: binding.canvasId, checkpointID: context["checkpointId"]?.text ?? "",
-            elementID: selected ?? "", subjectRevision: context["subjectRevision"]?.text ?? "", messageID: descriptor.messageId)
+            elementID: selected ?? "", subjectRevision: context["subjectRevision"]?.text ?? "", messageID: descriptor.messageId,
+            visualID: intake.visualId)
         do { try inbox.deliver(message) }
         catch IntakeThreadInboxError.rejected {
             try storage.recordDelivery(descriptor.messageId, status: "failed", binding: binding); return
+        } catch IntakeThreadInboxError.later {
+            return
         } catch {
             let attempts = (inboxAttempts[descriptor.messageId] ?? 0) + 1
             inboxAttempts[descriptor.messageId] = attempts

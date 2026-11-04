@@ -332,7 +332,7 @@ Renders: [visual-block-alternates-v2.html](2026-10-31-planning-v2-renders/visual
   Element ids survive text edits, and annotations attach to node ids. Confirmed.
 - **Annotations** on an intake comp use a new canvas outbox destination type, `intakeThread`. Swift appends `thread.message(threadID, text, elementId, subjectRevision)` to `intakes/<uuid>/commands.jsonl` together with the outbox receipt.
 - **Snapshots of comps** come from the canvas: in Task 10, `WKWebView.takeSnapshot` on the offscreen engine view, one PNG per screen and per viewport. VisualRenderHost asks the canvas for comps instead of rendering them itself. This is unmeasured: the offscreen view suspends rAF, so layout has to be confirmed final before each capture.
-- **Phone:** the live engine is macOS only. Until Task 10 shows on the simulator that an `export-checkpoint` bundle loads offline in an iOS WKWebView, **the phone shows only snapshots for comps**.
+- **Phone:** the live engine is macOS only. The phone never shows a snapshot (wave 2): a comp runs its exported page live, inline and full screen, in the phone's locked-down web view (Errata: wave 2 phone).
 
 Spike questions (1), (3) and part of (2) below are already answered. P2b's spike now confirms (2), the read-only mount, and (4), iOS, on the merged branch.
 
@@ -342,7 +342,7 @@ Spike questions (1), (3) and part of (2) below are already answered. P2b's spike
 3. element ids stay the same across the text-only edits allowed here;
 4. a static export of one checkpoint renders offline on iOS.
 
-If (4) fails, the phone shows only snapshots for comps until it is fixed.
+If (4) fails, the phone says the comp opens on the Mac until it is fixed; it never shows a snapshot instead (Errata: wave 2 phone).
 
 **VisualRenderHost** lives in the app, because WebKit needs it.
 - When a revision becomes final, it renders `snapshot@<state>-<size>.png` offscreen: every declared state at the default size, plus the default state at every size.
@@ -441,7 +441,7 @@ A repo provider with the same `id` overrides the others in that repo. Settings �
 - visual references (id, revision, kinds, alternates, states), so the reader can lay out blocks before their bytes arrive.
 
 **Phone UI.** Files stay flat in `Sources/FlightDeckMobile/`.
-- **Plan reader:** a visual shows inline as its snapshot with the filmstrip. Tapping opens a full-screen live `WKWebView` from the cached bundle, with networking off and state and size switches. No pins in v2.
+- **Plan reader:** a visual shows inline live, in a pooled, locked-down `WKWebView` (at most four mounted), with its state and size switches and a filmstrip of its representations; until its view and bytes are ready it is a placeholder with the title and a spinner, never a snapshot. Tapping opens a full-screen live `WKWebView` from the cached files, with networking off and state and size switches; a diagram pinches and pans. No pins in v2.
 - **Diffs:** the same gutter-bar form. Tapping shows the old text, with Accept / ✗.
 - **Ask:** added to the reader's selection menu beside Note. It opens a thread screen with the conversation, inline structured questions and a composer.
 - **`StructuredQuestionView`:** shared by triage and threads.
@@ -702,9 +702,10 @@ during the build.
   A document-start script in every frame removes WebRTC, sockets, server events, beacons,
   workers, camera, microphone and location, and an iframe hands out no window. Camera and
   microphone requests are denied without a prompt. Tests prove each route against a loopback
-  server, with a control that reaches it. The comp's page still cannot reach the app. Canvas
-  comps stay snapshot-only on the phone until `export-checkpoint` ships a script that plays the
-  comp (§8); a comp from any other provider that exports HTML with script is live now.
+  server, with a control that reaches it. The comp's page still cannot reach the app. The phone
+  shows no snapshot (Errata: wave 2 phone). A canvas comp runs live from its exported page (stream
+  D), and interactive through the canvas player when its revision carries it (Errata: wave 2
+  player). A comp from any provider that exports HTML with script runs.
 
 ## Errata: P3 core (2026-11-01)
 
@@ -724,3 +725,144 @@ What was built differs from §9 in these ways. The code and `docs/ARCHITECTURE.m
 - **K-R6, `provider check`.** It is local, intercepted before the transport. `entry` is checked for path safety only, never existence, because the agent writes it in the draft (§9 step 5). A generator runs only with an explicit **`--run-samples`**, and the argv is printed first, against `samples/<kind>/`. It does not make a sample visual with a cheap model (§9, last bullet): that step needs ProviderHost and is deferred. Exit codes are 0 valid, 1 problems, 2 usage.
 - **Deferred from §9:** `ProviderHost` (providers are not called by planning yet), the bundled provider folder and `fd.comp.canvas`.
 
+
+## Errata: wave 2 comps (P2b, 2026-11-03)
+
+What was built differs from §7–§8, §10 and §12 in these ways. These bind over the sections above.
+
+- **The spike (§8, items 1–4) passed on master's canvas.** (1) A comp is created and streamed headlessly as the intake's runner
+  (`ControlCaller.intakeRunner`), with no tab. (2) A revision mounts read-only at its exact checkpoint (`CanvasAttachmentModel.mount`
+  reads the checkpoint's verified export) while a newer checkpoint is the head, and the head does not move. (3) A text-only edit keeps
+  every element id (the r1 and r2 exports' `document.nodes` have the same keys). (4) An `export-checkpoint` bundle renders offline on
+  iOS in the phone's real `VisualWebConfig` web view, through `fdvisual:` and the hash-checked cache, with the pinned kit stylesheet
+  applied under both the page's own CSP and the viewer's. So §8's "the phone shows only snapshots for comps" no longer holds: the phone
+  opens the comp's export page for the chosen state and size, live.
+- **`CanvasCompMaking` is `CanvasCompMaker` over the `flightdeck canvas` verbs.** ThreadRunner runs the same binary it is
+  (`FlightdeckCanvasCLI`): `create --intake --visual`, `stream` (the draft's `comp.ndjson` on stdin), `apply checkpoint.list` /
+  `checkpoint.create <visual>-r<n>` (event id names the head, so a retry is the same command), `export-checkpoint --out <draft>/export`,
+  `snapshot --out <draft>` (the default set, which is `VisualSnapshotPlan`'s). Exit 69 (no socket) is `appNotRunning`, "open Flight
+  Deck to make comps"; `canvas_disabled` is `canvasDisabled`. A retry finds its checkpoint retained and streams nothing again. States
+  and sizes are the export's screens and viewports with the defaults first.
+- **`canvas.ref.json`** has exactly the `CanvasArtifact` keys (`CanvasCompRef` in IntakeKit). `createdBy` comes from the draft's
+  `visual.json` `createdBy`, else `thread`.
+- **A comp revision is recognized** by provider `fd.comp.canvas`, a `comp.*` kind, or a listed `canvas.ref.json`
+  (`CanvasCompFiles.isCanvas`). Its entry is `export/<defaultScreen>@<defaultViewport>.html`.
+- **Pins (§7).** `pins.json` is the one file of a final revision that changes, and it is never in the manifest's file list (so the
+  web views are never served it). The app reads `annotation.list` (on a comment, and on entering comment mode), keeps the
+  annotations made on the revision's checkpoint revision, and appends `ThreadCommand.pins`; ThreadRunner writes `r<n>/pins.json`.
+  `VisualStoreReading.pins` reads it, confined like every other file; release exports it.
+- **A human's restricted edit (D9)** is saved by the app as checkpoint `<visual>-r<n+1>` (`CanvasAttachmentModel.save`), then
+  `ThreadCommand.compEdited` asks ThreadRunner to make revision n+1: a job in `threads/comp-edits/`, run beside the turns, which calls
+  `CanvasCompMaking` on a draft with no NDJSON (export and snapshots only), writes the manifest (`madeBy: you`, `parent: n`) and puts the
+  revision where n was in `block.json` (the ★ follows it). A job that fails leaves `<visual>-r<n>.failed` with the reason and ends,
+  so a closed app never keeps the runner alive.
+- **Comments (R9).** `IntakeCompInbox` is the app's `IntakeThreadInbox`. The comp's thread is the newest unresolved thread anchored to
+  the visual, else a fixed name-based id per (intake, visual) that the first comment opens (on the integrator, anchored to the visual
+  and the element). A comment to a resolved thread reopens it. Every command is checked against the whole log under its lock
+  (`ThreadCommandStore.append(_:unlessPresent:)`), so one `messageID` is one line however often the canvas delivers it.
+- **The Mac body (§8).** A comp block mounts `CanvasAttachmentView` (pickers hidden; the block header drives state and size) when the
+  app's canvas is on; otherwise it shows the stored snapshots. The header gains a mode control, View / ✎ Edit text / Comment, while
+  live. "Pins (n)" is not a separate button: Comment mode shows them. A `comp.flow` with more than one screen has a storyboard strip
+  in its filmstrip slot: one tile per screen in order, each the stored picture at the block's size; a tile shows that screen.
+- **Snapshots (§8).** `VisualRenderHost` never builds a page for a comp: it uses the stored snapshot the canvas took, and for a state
+  and size the canvas did not take, `CanvasSnapshotter` over a copy of the stored export (layout proved final by measurement, since
+  rAF does not run offscreen).
+- **`comps` flag (§10)** rides on `visuals` (`WireIntakeDetail.comps`). With it the phone's viewer opens
+  `export/<state>@<size>.html`, falling back to the defaults; without it a comp is any other visual.
+- **Release (§12, §18).** Unchanged code path: `PlanExporter` copies the manifest's files, which for a comp are the stored `export/`
+  and snapshots, plus `pins.json`; the comp README names the entry page. Nothing asks the canvas at release.
+- **One canvas, two writers (review D, round 1).** An agent's revision n is a delta against n−1, so the maker first
+  restores the head to checkpoint `<visual>-r<n-1>` (`restore.preview`/`restore.apply`, `preserve-compatible`, a new
+  branch) when an unsaved edit or an older revision opened in edit mode moved it, and only then streams and
+  checkpoints. A retained `<visual>-r<n>` counts as this path's own retry only by its label: an agent's checkpoint is
+  labelled `<visual>-r<n> · agent`, a human save `<visual>-r<n>`; any other is "already taken by another edit". The
+  human-edit path never creates a checkpoint ("not a saved edit"), and an `r<n>` on disk not made by this saved edit is
+  a failure, never passed off as it. ThreadRunner still takes the human edit's n from the app (max + 1 is a follow-up).
+- **The head plan shows block states as they are now** (`block.json`); an older plan shows its checkpoint's record.
+  So a saved comp edit shows as soon as ThreadRunner lands it (the block watches for it), and the next save is n+2.
+- **Staging (D-M1).** The app's canvas writes a human edit's export and snapshots into
+  `threads/comp-edits/<visual>-r<n>.draft/`, a folder ThreadRunner names outside `visuals/`; ThreadRunner writes the
+  manifest and moves it into `visuals/<id>/r<n>/`. A stop (cancellation) keeps the job queued; any failure removes the draft.
+- **Release refuses an incomplete comp** (`PlanExporter.Failure.incompleteComp`): an entry page under `export/` and
+  at least one snapshot must be stored. It never re-exports.
+- **The Mac comp web view carries a content rule list** (`CanvasAttachmentRules`): the phone's shape, block every load
+  and un-block the one source the view reads. That source is `file:` on the Mac (the verified export folder, read through
+  `loadFileURL`), where the phone's is `fdvisual:`. No page loads before the list is on the view.
+- **Comments in a transient state wait.** `IntakeThreadInboxError.later` (intake not shaping, or no integrator yet)
+  keeps the canvas row queued without counting toward its uncertain limit; only a gone intake (unknown, released,
+  discarded) refuses.
+- **Bounds.** Each `flightdeck canvas` run has a deadline (180 s; the run is cancelled, which ends the process); pins are
+  appended only when the list changed.
+- **The phone and a future player script.** Superseded by "Errata: wave 2 player", which records how the player landed. As written for D: the export pages carry no script today. For a read-only player in `export-checkpoint`
+  to run on the phone it must: be a file of the export (served by `fdvisual:`, so `script-src fdvisual:` allows it) or inline; use no
+  `eval`; not need `frame-src` (the viewer's CSP is `frame-src 'none'` and `lockdownScript` removes `contentWindow`/`contentDocument`
+  from frames, so ManagedHTML's sandboxed `srcdoc` previews are expected to be blocked there; not measured); fetch only revision files; and ship its
+  navigation between screens as same-document state or as links to sibling `export/*.html` pages (navigation to `fdvisual:` is
+  allowed). The export page's own CSP (`script-src 'none'`) must change for that page too.
+
+## Errata: wave 2 phone (2026-11-03)
+
+The maintainer: "I DO NOT WANT SNAPSHOTS ON THE PHONE, I WANT INTERACTIVE COMPS." These bind over §8, §10 and §18.
+
+- **Nothing on the phone shows a snapshot.** `VisualLoader` fetches only the files a page runs from (`liveFiles`: every listed file but `snapshot.png` and `snapshot@<state>-<size>.png`). The snapshot fetch, the viewer's snapshot phase and the card's picture and thumbnails are gone. The Mac still renders snapshots for rounds, release and its own off-screen blocks; the wire still lists them and an alternate's states and sizes are still read from their names.
+- **Diagrams are live on the phone.** `MermaidPageShell` and `MermaidLibrary` moved from the Mac app to FleetKit, so both apps serve the same page under the same policy (`script-src fdvisual:` only, no network). The phone's `VisualSchemeHandler` serves a revision whose files hold a `.mmd` (`diagram.mmd` first) as that page at `fdvisual://<id>/r<n>/`, fitted to the view, and `mermaid.min.js` and the bootstrap at `fdvisual://<id>/lib/` for that revision only. The library comes from the app bundle (`Resources/Visuals` is now in the iOS target, +5.5 MB) and is hash-checked against `manifest.json` on load; a tampered file is refused and the page says the library failed its check. The page has a viewport that allows 1–8× zoom, so the viewer pinches and pans a diagram.
+- **Live cards and the pool.** `VisualBlockCard` runs the revision in a web view built from the same `VisualWebConfig` as the viewer, without touches of its own (a tap opens the viewer). `VisualLivePool` keeps at most four mounted, app-wide; a card asks on appear and gives the slot back on disappear, and the longest waiter gets it. A comp's page is laid out at its size's width and scaled to the card; a diagram is laid out at the card's width, because its page fits the drawing itself. Measured on the iPhone simulator: a diagram view mounts in 0.4–0.6 s (1.0 s for the first, cold) and costs 43–54 MB of web content footprint; a comp view 0.26–0.37 s and about 14 MB; the app's own footprint does not grow. Scrolling an 8-visual plan kept 4 live at most and laid out each 40 pt step in under 5 ms.
+- **State, size and filmstrip on the card.** The state is the page's fragment, the size its query (and a diagram's drawing width), as in the viewer. The filmstrip is a row of chips, ★ on the primary and amber on an alternate, and picking one runs it in the card. An alternate with no files listed is a dimmed chip.
+- **No new capability flag.** Nothing new is asked of the Mac: the same `intake.visualFetch`, fewer parts. The `visuals` flag still gates every visual.
+
+## Errata: wave 2 player (stream E, 2026-11-03)
+
+The maintainer: "I DO NOT WANT SNAPSHOTS ON THE PHONE, I WANT INTERACTIVE COMPS." A canvas comp on the phone is now the canvas player,
+not a static page, whenever its revision carries the player. These bind over §8, §10, §18 and the wave 2 comps errata.
+
+- **Export.** `CanvasCompMaker` passes `export-checkpoint … --player` when the `export-checkpoint` usage line of `flightdeck
+  canvas --help` lists the option (the flag elsewhere in the help does not count), so a build without the canvas player still
+  makes static comps. An export the CLI refuses for `--player` (`unexpected flag`/`unknown flag`) runs once more without it. `canvas.ref.json` gains an optional `player` (`export/player.html`),
+  written only when the export's `checkpoint.json` declares `player:{entry,script,document,format}`, the entry is an `.html`
+  page, and the entry and script are files of the export. The manifest's `entry` is the export's own `entry`: the static `export/<screen>@<viewport>.html`, or
+  `export/index.html` from a player export that writes one.
+- **Phone entry.** With the `comps` flag, a comp revision that carries the player opens `<page>?size=<size>#<state>` in the card
+  and the viewer (the defaults when unset). `<page>` is the player entry the revision's `export/checkpoint.json` records
+  (`player.entry`, when it is an `.html` page under `export/` and it and `player.script` are listed files), else
+  `export/player.html`, else `export/index.html` (a later `--player` export also writes `index.html`, byte-identical to
+  `player.html`, and makes it the export's `entry`), each only beside `export/player.js`; with none of these, the static page.
+  The page is chosen once per revision, after its files are on the phone: `VisualLoader.playerPage` reads and parses
+  `checkpoint.json` off the main thread and keeps the answer, and the card and the viewer only read that. The state and size switches change
+  the hash and query; a state switch is a hash change in the running page, not a reload. A revision without the player opens its
+  static page per state and size, still live. No new capability flag: the player is files of the revision the Mac already serves,
+  and an older Mac never lists them.
+- **Frames.** The navigation rule now looks at the frame. The top frame may load `fdvisual:` or `about:blank`; a subframe may load
+  only `about:srcdoc` (the player's ManagedHTML frame) or `about:blank`; a navigation with no target frame (a new window) is
+  refused. A frame with `src` never loads, even on `fdvisual:`. For a frame's load the policy also asks the frame, in the refusal's
+  world, whether it is still there, and cancels the load when it is gone (`VisualWebConfig.decide`).
+- **Frame refusal (review E fix round 1).** `frameRefusalScript` runs in its own `WKContentWorld`
+  (`VisualWebConfig.refusalWorld`), at document start, in every frame. It shares the page's DOM but none of its prototypes, so
+  page script that replaces `Element.prototype.remove`/`matches`, the Array iterator or `MutationObserver.prototype.observe`
+  changes nothing it uses (each is tested). It removes, as it is added or changed (`src`, `sandbox`, `srcdoc`, `data`), every
+  `iframe` but `<iframe sandbox="" srcdoc>` (no `src`, an empty token list) and every `frame`, `object` and `embed`, in the
+  document and in every shadow root it can see. What is guaranteed, measured per frame: a refused frame is removed before its
+  load can commit, and no script in it runs. WebKit has already asked the navigation policy about it (it asks as the frame is
+  inserted, before any script can run); the policy finds the frame gone and cancels it, so only the player-shaped frames are
+  allowed, start and commit.
+- **Shadow roots.** The page-world `lockdownScript` (API removals unchanged, all non-configurable) now also, with primordials
+  captured at document start: makes `attachShadow` always return an open root and mark its host `data-fd-shadow`, which the
+  refusal watches; makes `setHTMLUnsafe` (element and shadow root) parse through `innerHTML` and `Document.parseHTMLUnsafe`
+  through `DOMParser`, neither of which makes declarative shadow roots; and makes `document.write` and `writeln` do nothing,
+  during load too (wider than "after load": the parser would make declarative roots from written markup at any time).
+- **CSP.** `frame-src` stays `'none'`. Measured on the iOS simulator: WebKit draws an `<iframe sandbox="" srcdoc>` under a
+  response policy of `frame-src 'none'` (srcdoc is not a fetch), so no wider source is needed. `script-src fdvisual:` (response
+  header) and the player page's own `script-src 'self'` both admit `player.js` from the revision; the page fetches nothing (its
+  document is inline).
+- **The lockdown and the srcdoc frame.** The lockdown is still installed for every frame (`forMainFrameOnly: false`), but WebKit
+  runs no page-world script in a `sandbox=""` frame, the lockdown included ("Cannot execute JavaScript in this document"). Nothing
+  else runs there either, so there is nothing for it to lock down; the frame's loads are stopped by the rule list, the inherited
+  CSP and the navigation rule. A frame shape that could run script is removed by the refusal before its load commits, except in
+  the residual case below.
+- **Size.** `player.js` is about 500 KB; `VisualLoader` fetches it in two `FileLimits.textChunk` chunks, hash-checks it whole and
+  the cache keeps it under the 128 MB budget. A player export can hold up to 64 files, and the phone refuses a revision of more
+  than 64 (`VisualLoader.maxFiles`); a revision adds its snapshots and `canvas.ref.json` to the export, so an export near the
+  player's cap would not open on the phone (follow-up).
+- **Residual.** A closed declarative shadow root written in the page's own HTML (not by script: every script route is closed
+  above) is not seen by the refusal, and a script-running srcdoc frame in it runs (tested). A frame there still loads no URL: the
+  response policy's `frame-src 'none'` stops a frame `src` before it is a navigation, and the navigation rule is behind it. It
+  reaches nothing: the rule list and `connect-src` (tested against the beacon).

@@ -38,6 +38,14 @@ public protocol VisualStoreReading: Sendable {
     /// for a negative `offset` or `limit` or an `offset` past the end. An `offset` at the end is
     /// an empty slice, so a reader learns it is done.
     func read(_ id: VisualID, r: Int, name: String, offset: Int64, limit: Int) -> VisualFileSlice?
+    /// The pins on a revision; a default answers nil (see the extension).
+    func pins(_ id: VisualID, r: Int) -> VisualPins?
+}
+
+extension VisualStoreReading {
+    /// The pins on a revision (`r<n>/pins.json`, P2b): a comp's canvas annotations as ThreadRunner last mirrored them.
+    /// Not a manifest file, because pins arrive after a revision is final; nil where a store keeps none.
+    public func pins(_ id: VisualID, r: Int) -> VisualPins? { nil }
 }
 
 /// No visuals at all: what a reader gets before the store ships.
