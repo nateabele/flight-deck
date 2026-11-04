@@ -172,23 +172,39 @@ export class Replayer {
         threads.forEach(thread);
       }
     }
-    // Where each span-deleted ID was when it was deleted: the first event whose result tombstones it, read from that event's pre-state.
+    // Where each span-deleted ID was when it was deleted. An ID's tombstone may be one of several (a rollback frees an ID, which can then be deleted again), so
+    // the deletion that counts is the LATEST event whose result tombstones it and whose pre-state did not. Within a mutation the operations are replayed in order
+    // over the pre-state's parent links, so a node moved out and removed in one command locates as outside. An ID the journal cannot place stays out of the answer.
     const deletedWithin = (scopeId: string, ids: readonly string[]) => {
       const pending = new Set(ids), inside = new Set<string>();
-      for (const event of this.events) {
-        if (!pending.size) break;
+      const within = (parents: Map<string, string>, id: string) => { for (let at: string | undefined = id; at !== undefined; at = parents.get(at)) if (at === scopeId) return true; return false; };
+      for (let i = this.events.length - 1; i >= 0 && pending.size; i--) {
+        const event = this.events[i];
         if (event.kind !== 'mutation' && event.kind !== 'restore.applied' && event.kind !== 'history.applied') continue;
         if (event.kind === 'mutation' && !event.payload.operations.some(op => op.op === 'remove')) continue;
         const before = this.stateAt(event.baseRevision), after = this.stateAt(event.revision);
         if (!before || !after) continue;
-        const was = new Set(before.tombstones), now = new Set(after.tombstones), parents = new Map<string, string>();
-        for (const node of Object.values(before.nodes)) for (const child of node.children) parents.set(child, node.id);
-        for (const id of [...pending]) {
-          if (was.has(id) || !now.has(id)) continue;
-          pending.delete(id);
-          if (!Object.hasOwn(before.nodes, id)) continue;
-          for (let at: string | undefined = id; at !== undefined; at = parents.get(at)) if (at === scopeId) { inside.add(id); break; }
-        }
+        const was = new Set(before.tombstones), now = new Set(after.tombstones);
+        const here = [...pending].filter(id => now.has(id) && !was.has(id));
+        if (!here.length) continue;
+        const parents = new Map<string, string>(), kids = new Map<string, string[]>();
+        for (const node of Object.values(before.nodes)) { kids.set(node.id, [...node.children]); for (const child of node.children) parents.set(child, node.id); }
+        const found = new Set<string>();
+        if (event.kind === 'mutation') {
+          const subtree = (id: string): string[] => [id, ...(kids.get(id) ?? []).flatMap(subtree)];
+          for (const op of event.payload.operations) {
+            if (op.op === 'insert') { parents.set(op.node.id, op.parentId); kids.set(op.node.id, []); kids.set(op.parentId, [...(kids.get(op.parentId) ?? []), op.node.id]); }
+            else if (op.op === 'move' || op.op === 'remove') {
+              const from = parents.get(op.nodeId);
+              if (from !== undefined) kids.set(from, (kids.get(from) ?? []).filter(id => id !== op.nodeId));
+              if (op.op === 'move') { parents.set(op.nodeId, op.parentId); kids.set(op.parentId, [...(kids.get(op.parentId) ?? []), op.nodeId]); }
+              else for (const id of subtree(op.nodeId)) if (here.includes(id) && !found.has(id)) { found.add(id); if (within(parents, id)) inside.add(id); }
+            }
+          }
+        } else for (const id of here) if (Object.hasOwn(before.nodes, id)) { found.add(id); if (within(parents, id)) inside.add(id); }
+        for (const id of found) pending.delete(id);
+        // An ID this event tombstoned that the walk never reached is unplaceable; it is the current lifetime, so it stays retired.
+        for (const id of here) pending.delete(id);
       }
       return inside;
     };

@@ -206,3 +206,64 @@ test('a scoped restore that frees span-deleted IDs replays identically from a se
   assert.deepEqual(fast.state, engine.state); assert.deepEqual(full.state, engine.state);
   assert.deepEqual(engine.state.tombstones, ['out-scope']);
 });
+
+// P2-1: a deletion's location is where the node was when its CURRENT tombstone was made, with the command's operations applied in order.
+const sidebarScenarios = {
+  'reuse across scopes, inside first': async (t: any) => {
+    await t.add('tmp', 'sidebar'); await t.edit([{ op: 'remove', nodeId: 'tmp' }]); await t.restore('base');
+    await t.add('tmp'); await t.edit([{ op: 'remove', nodeId: 'tmp' }]); await t.restore('base', 'sidebar');
+    return { retired: ['tmp'], freed: [] };
+  },
+  'reuse across scopes, outside first': async (t: any) => {
+    await t.add('tmp'); await t.edit([{ op: 'remove', nodeId: 'tmp' }]); await t.restore('base');
+    await t.add('tmp', 'sidebar'); await t.edit([{ op: 'remove', nodeId: 'tmp' }]); await t.restore('base', 'sidebar');
+    return { retired: [], freed: ['tmp'] };
+  },
+  'moved out and deleted in one command': async (t: any) => {
+    await t.add('mv', 'sidebar'); await t.edit([{ op: 'move', nodeId: 'mv', parentId: 'page', beforeId: null }, { op: 'remove', nodeId: 'mv' }]); await t.restore('base', 'sidebar');
+    return { retired: ['mv'], freed: [] };
+  },
+  'moved in and deleted in one command': async (t: any) => {
+    await t.add('mi'); await t.edit([{ op: 'move', nodeId: 'mi', parentId: 'sidebar', beforeId: null }, { op: 'remove', nodeId: 'mi' }]); await t.restore('base', 'sidebar');
+    return { retired: [], freed: ['mi'] };
+  },
+  'inserted and deleted in one command inside the scope': async (t: any) => {
+    await t.edit([{ op: 'insert', parentId: 'sidebar', beforeId: null, node: { id: 'blink', type: 'VStack', props: {}, children: [] } }, { op: 'remove', nodeId: 'blink' }]); await t.restore('base', 'sidebar');
+    return { retired: [], freed: ['blink'] };
+  },
+};
+for (const [name, scenario] of Object.entries(sidebarScenarios)) {
+  test(`scoped release locates the current deletion: ${name}`, async () => {
+    const t = await setup(4, true);
+    await t.checkpoint('base');
+    const { retired, freed } = await scenario(t);
+    for (const id of retired) { assert.ok(t.engine.state.tombstones.includes(id), `${id} stays retired`); await refuses(t.add(id, 'sidebar')); }
+    for (const id of freed) { assert.ok(!t.engine.state.tombstones.includes(id), `${id} is freed`); await t.add(id, 'sidebar'); }
+    // Full and sealed replay agree: pad to a seal, repeat the rollback in the tail.
+    const { engine, host, options } = t;
+    const clone = () => Object.assign(new MemoryCanvasHost(), { bundle: structuredClone(host.bundle), blobs: new Map(host.blobs) });
+    const fullHost = clone(); fullHost.bundle.snapshot = null;
+    const fast = await CanvasEngine.open(clone(), 'canvas-a', { ...options, lease: host.lease }), full = await CanvasEngine.open(fullHost, 'canvas-a', { ...options, lease: fullHost.lease });
+    await fast.verified(); await full.verified();
+    assert.equal(full.recoveryStatus!.mode, 'full');
+    assert.deepEqual(fast.state, engine.state); assert.deepEqual(full.state, engine.state);
+  });
+}
+test('scoped release agrees between a sealed snapshot and full replay when the rollback is in the tail', async () => {
+  const t = await setup(4, true);
+  await t.checkpoint('base');
+  await t.add('tmp', 'sidebar'); await t.edit([{ op: 'remove', nodeId: 'tmp' }]); await t.restore('base');
+  await t.add('tmp'); await t.edit([{ op: 'remove', nodeId: 'tmp' }]);
+  await t.add('mv', 'sidebar'); await t.edit([{ op: 'move', nodeId: 'mv', parentId: 'page', beforeId: null }, { op: 'remove', nodeId: 'mv' }]);
+  while (t.engine.lastSeq % 4 !== 0) await t.edit([{ op: 'setProps', nodeId: 'main', set: { pad: t.engine.lastSeq }, unset: [] }]);
+  await t.restore('base', 'sidebar');
+  const { engine, host, options } = t;
+  assert.ok(host.bundle.snapshot!.sealed && host.bundle.snapshot!.throughSeq < host.bundle.lastSeq);
+  assert.deepEqual(engine.state.tombstones, ['mv', 'tmp']);
+  const clone = () => Object.assign(new MemoryCanvasHost(), { bundle: structuredClone(host.bundle), blobs: new Map(host.blobs) });
+  const fullHost = clone(); fullHost.bundle.snapshot = null;
+  const fast = await CanvasEngine.open(clone(), 'canvas-a', { ...options, lease: host.lease }), full = await CanvasEngine.open(fullHost, 'canvas-a', { ...options, lease: fullHost.lease });
+  await fast.verified(); await full.verified();
+  assert.equal(fast.recoveryStatus!.mode, 'snapshot'); assert.equal(full.recoveryStatus!.mode, 'full');
+  assert.deepEqual(fast.state, engine.state); assert.deepEqual(full.state, engine.state);
+});
