@@ -15,14 +15,21 @@ This suite is the same idea at the scope of a whole adapter: `capabilities.py` d
 **row** per claim `AgentAdapter` makes, and `run.py` derives a **verdict** for each row against
 both `claude` and `codex` — sometimes against a checked-in corpus (cheap, no agent spawned),
 sometimes against a live agent driven through a real pty inside a throwaway sandbox (`full`,
-spends real API tokens). The output is a matrix: 29 rows (most checked against both agents,
+spends real API tokens). The output is a matrix: 30 rows (most checked against both agents,
 five — `askUserQuestionShape`, `escapeDeniesPermission`, `agentAsyncLaunchMarker`,
 `agentCompletionNotification`, `agentNotificationSites`, `agentResumeClosesByEitherId`,
 `codexPasteDetectsSameBurstReturn` —
 checked against only the one they claim something about) = 51 cells, refreshed on demand rather
 than trusted forever. `thread.turn` is the one row about headless planning rather than an
 `AgentAdapter` claim: it checks the argv an ask-thread turn would run (`HeadlessAccess.threadRead`)
-allows the reading commands and nothing that writes, in the cheap tier, with no agent spawned.
+allows the reading commands and nothing that writes, in the cheap tier, with no agent spawned. `read.confined`
+(planning v2 wave 2, stream C) is the one row run against all five planning CLIs (claude, codex,
+gemini, grok, opencode): inside the real `AgentSandbox` profile for that CLI, the CLI's
+`--version` starts, and a stand-in shell reads a repo file, is refused a sentinel outside the
+repo, `~/.ssh/config` and a write outside its writable folder, writes its writable folder, and
+reaches the agent's API host over HTTPS. No model turn, so it stays cheap. `probe confined-turn
+<agent> <model> <repo> <sentinel> <outside-dir>` is the same proof through a real, cheap model
+turn, run by hand only (it spends tokens).
 
 ## Verdict vocabulary
 

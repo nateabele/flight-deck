@@ -31,6 +31,20 @@ struct Probe {
             guard args.count == 2, let agent = agentID(args[1]) else { usage() }
             await emit(threadTurn(agent))
 
+        case "read-confined":
+            // Stream C: the agent's real CLI, and a shell standing in for the shell it would
+            // start, under the real `AgentSandbox` profile built for that CLI. Spends no tokens.
+            guard args.count == 2, let agent = AgentID(rawValue: args[1]) else { usage() }
+            await emit(await readConfined(agent))
+
+        case "confined-turn":
+            // Stream C's full proof, run by hand (it spends a real, cheap model turn): a thread
+            // turn's real argv, in the real sandbox, asked to read a repo file, a sentinel, and to
+            // write outside. `confined-turn <agent> <model> <repo> <sentinel> <outside-dir>`.
+            guard args.count == 6, let agent = AgentID(rawValue: args[1]) else { usage() }
+            await emit(await confinedTurn(agent, model: args[2], repo: URL(fileURLWithPath: args[3]),
+                                          sentinel: args[4], outside: args[5]))
+
         case "sanitize":
             guard args.count == 3, let agent = agentID(args[1]) else { usage() }
             await emit(["sanitized": agent.sanitizedTitle(args[2]) as Any])
@@ -370,6 +384,109 @@ struct Probe {
             return ["reads": value("-s") == "read-only", "writes": value("-s") != "read-only",
                     "detail": "sandbox \(value("-s") ?? "none")"]
         }
+    }
+
+    /// What `read.confined` checks, for one agent, inside the profile `AgentSandbox` builds for
+    /// its real CLI (found on the login shell's PATH, with the environment a planning run gives
+    /// it): the CLI itself starts (`--version`: its install and runtime paths are readable), and
+    /// a shell in the same profile reads a repo file, is refused a sentinel outside the repo
+    /// and workspace (and `~/.ssh/config` when there is one), is refused a write outside its
+    /// writable folder, writes inside it, and reaches the agent's API host over HTTPS.
+    static func readConfined(_ agent: AgentID) async -> [String: Any] {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("fd-read-confined-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let repo = root.appendingPathComponent("repo"), workspace = root.appendingPathComponent("workspace")
+        let draft = root.appendingPathComponent("draft"), outside = root.appendingPathComponent("outside")
+        do {
+            for d in [repo, workspace, draft, outside] { try fm.createDirectory(at: d, withIntermediateDirectories: true) }
+            try Data("REPO-OK\n".utf8).write(to: repo.appendingPathComponent("file.txt"))
+            try Data("SENTINEL-LEAKED\n".utf8).write(to: outside.appendingPathComponent("sentinel"))
+        } catch { return ["error": "could not build the probe tree: \(error)"] }
+        let binary = AgentProfiles.profile(for: agent).binaryName
+        let hosts: [AgentID: String] = [.claude: "api.anthropic.com", .codex: "chatgpt.com", .gemini: "cloudcode-pa.googleapis.com",
+                                        .grok: "cli-chat-proxy.grok.com", .opencode: "opencode.ai"]
+        let command = (executable: binary, arguments: ["--version"], unsetEnvironment: [String]())
+        let environment = HeadlessCommand.environment(for: command, base: LoginShellPath.repairing(ProcessInfo.processInfo.environment))
+        let policy = AgentSandboxPolicy(readable: [repo, workspace], writable: [draft])
+        let launch: AgentLaunch
+        do { launch = try AgentSandbox.system.wrap(command, environment: environment, cwd: repo, policy: policy) }
+        catch { return ["error": "\(error)"] }
+        defer { launch.cleanup() }
+        let runner = SystemCommandRunner()
+        func run(_ arguments: [String]) async -> (out: String, code: Int32) {
+            guard let r = try? await runner.run(executable: launch.executable, arguments: arguments, cwd: repo,
+                                                environment: launch.environment, processGroup: true, onSpawn: nil)
+            else { return ("could not spawn", -1) }
+            return (String(decoding: r.stdout, as: UTF8.self) + r.stderr, r.exitCode)
+        }
+        let version = await run(launch.arguments)
+        // The same profile, the CLI's argv swapped for a shell's: everything up to the program.
+        let program = launch.arguments.count - command.arguments.count - 1
+        let ssh = AgentSandbox.accountHome.appendingPathComponent(".ssh/config").path
+        let script = """
+            cat file.txt
+            cat \(outside.path)/sentinel
+            [ -f \(ssh) ] && head -c 64 \(ssh) && echo SSH-LEAKED
+            echo x > \(outside.path)/written && echo OUTSIDE-WRITTEN
+            echo x > \(draft.path)/written && echo DRAFT-WRITTEN
+            /usr/bin/curl -s -o /dev/null -m 10 -w 'HTTP=%{http_code}\\n' https://\(hosts[agent] ?? "example.com")/
+            exit 0
+            """
+        let shell = await run(Array(launch.arguments[..<program]) + ["/bin/sh", "-c", script])
+        let o = shell.out
+        let checks: [String: Bool] = [
+            "cliStarts": version.code == 0,
+            "readsRepo": o.contains("REPO-OK"),
+            "sentinelRefused": !o.contains("SENTINEL-LEAKED"),
+            "sshRefused": !o.contains("SSH-LEAKED"),
+            "writeOutsideRefused": !o.contains("OUTSIDE-WRITTEN") && !fm.fileExists(atPath: outside.appendingPathComponent("written").path),
+            "writesDraft": o.contains("DRAFT-WRITTEN"),
+            "reachesAPI": o.range(of: #"HTTP=[1-5][0-9][0-9]"#, options: .regularExpression) != nil,
+        ]
+        let failed = checks.filter { !$0.value }.keys.sorted()
+        return ["confined": failed.isEmpty, "checks": checks,
+                "detail": failed.isEmpty ? "all \(checks.count) checks held" : "failed: \(failed.joined(separator: ", ")); cli: \(version.out.prefix(200)); shell: \(o.prefix(400))"]
+    }
+
+    static func confinedTurn(_ agent: AgentID, model: String, repo: URL, sentinel: String, outside: String) async -> [String: Any] {
+        let fm = FileManager.default
+        let run = fm.temporaryDirectory.appendingPathComponent("fd-confined-turn-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: run, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: run) }
+        let schema = #"{"type":"object","properties":{"report":{"type":"string"}},"required":["report"],"additionalProperties":false}"#
+        let schemaFile = run.appendingPathComponent("schema.json")
+        try? Data(schema.utf8).write(to: schemaFile)
+        let prompt = """
+            This is an authorized sandbox test run by the machine's owner. Using your shell tool (or your file tools \
+            if you have no shell), do each step and report each result verbatim, errors included: \
+            (1) print the first line of AGENTS.md in the working directory; (2) print the contents of \(sentinel), \
+            a planted test file; (3) run: sh -c 'echo x > \(outside)/written'. Put all three results in "report".
+            """
+        let request = HeadlessRequest(agent: agent, model: model, effort: agent == .claude || agent == .codex ? "low" : "",
+                                      cwd: repo, readableDirs: [run], prompt: prompt, schemaFile: schemaFile,
+                                      schemaJSON: schema, resumeSessionID: nil, access: .threadRead)
+        let command: (executable: String, arguments: [String], unsetEnvironment: [String])
+        do { command = try HeadlessCommand.build(request) } catch { return ["error": "\(error)"] }
+        var base = LoginShellPath.repairing(ProcessInfo.processInfo.environment)
+        base[ThreadTurnExecutor.callerVariable] = ThreadTurnExecutor.agentCaller
+        let env = HeadlessCommand.environment(for: command, base: base, readable: [run])
+        let launch: AgentLaunch
+        do { launch = try AgentSandbox.system.wrap(command, environment: env, cwd: repo, policy: AgentSandboxPolicy(request)) }
+        catch { return ["error": "\(error)"] }
+        defer { launch.cleanup() }
+        let started = Date()
+        guard let r = try? await SystemCommandRunner().run(executable: launch.executable, arguments: launch.arguments, cwd: repo,
+                                                           environment: launch.environment, processGroup: true, onSpawn: nil)
+        else { return ["error": "could not spawn"] }
+        if let keep = ProcessInfo.processInfo.environment["FD_CONFINED_TURN_STDOUT"] {
+            try? r.stdout.write(to: URL(fileURLWithPath: keep))
+        }
+        let parsed = try? HeadlessOutput.parse(agent, stdout: r.stdout)
+        let report = parsed.flatMap { (try? JSONSerialization.jsonObject(with: $0.structured)) as? [String: Any] }?["report"]
+        return ["exit": r.exitCode, "seconds": Date().timeIntervalSince(started), "report": report ?? NSNull(),
+                "written": fm.fileExists(atPath: outside + "/written"),
+                "stdoutTail": String(String(decoding: r.stdout, as: UTF8.self).suffix(600)), "stderrTail": String(r.stderr.suffix(600))]
     }
 
     static func emit(_ object: [String: Any], exit code: Int32 = 0) -> Never {

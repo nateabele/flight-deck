@@ -1306,6 +1306,20 @@ def _thread_turn(ctx, agent):
                        detail=out.get("detail", ""))
 
 
+def _read_confined(ctx, agent):
+    """Planning v2 wave 2, stream C: every headless planning agent runs inside `AgentSandbox`.
+    Cheap: the probe builds the real profile for the agent's real CLI and runs the CLI's
+    `--version` and a stand-in shell inside it -- the shell must read a repo file, be refused a
+    sentinel outside the repo and `~/.ssh/config`, be refused a write outside its writable
+    folder, and reach the agent's API host. No model turn, so no tokens."""
+    out = ctx.probe(["read-confined", agent])
+    if "error" in out:
+        return Observation(declared=True, observed=None, detail=out["error"])
+    return Observation(declared=True, observed=bool(out.get("confined")), detail=out.get("detail", ""))
+
+
+ALL_FIVE = ("claude", "codex", "gemini", "grok", "opencode")
+
 BOTH = ("claude", "codex")
 
 ROWS = [
@@ -1375,6 +1389,9 @@ ROWS = [
     # Planning v2's ask threads: the argv a thread turn would run, never the turn itself, so it
     # stays in the cheap tier and spends nothing.
     Row("thread.turn", "declarations", BOTH, "cheap", (), _thread_turn),
+    # Stream C: each of the five planning adapters, confined. The only row across all five --
+    # the sandbox is the one claim every headless adapter makes.
+    Row("read.confined", "live", ALL_FIVE, "cheap", (), _read_confined),
 ]
 
-assert len(ROWS) == 29, f"expected exactly 29 rows, found {len(ROWS)}"
+assert len(ROWS) == 30, f"expected exactly 30 rows, found {len(ROWS)}"
