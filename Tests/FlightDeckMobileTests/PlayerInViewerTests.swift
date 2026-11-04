@@ -28,11 +28,14 @@ final class PlayerInViewerTests: XCTestCase {
         var done: CheckedContinuation<Void, Error>?
         /// Every navigation decision the viewer's rule was asked for: URL, whether it is the main frame, and the answer.
         var decisions: [String] = []
+        /// THE one place this test asks the viewer's navigation rule. Master's rule takes the URL only; the branch that admits `about:srcdoc` for the
+        /// player's frame shape takes `allowsNavigation(to: url, targetIsMainFrame: navigationAction.targetFrame?.isMainFrame)`: change this line only.
+        static func viewerAllows(_ navigationAction: WKNavigationAction) -> Bool { VisualSchemeHandler.allowsNavigation(to: navigationAction.request.url) }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done?.resume(); done = nil }
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) { done?.resume(throwing: error); done = nil }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { done?.resume(throwing: error); done = nil }
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-            let url = navigationAction.request.url, allowed = VisualSchemeHandler.allowsNavigation(to: url)
+            let url = navigationAction.request.url, allowed = Self.viewerAllows(navigationAction)
             decisions.append("\(navigationAction.targetFrame?.isMainFrame == false ? "subframe" : "main") \(url?.absoluteString.prefix(60) ?? "nil") -> \(allowed ? "allow" : "cancel")")
             decisionHandler(allowed ? .allow : .cancel)
         }

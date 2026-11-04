@@ -31,6 +31,13 @@ async function comp(page: Page) {
   expect(b.refusal).toBeUndefined(); expect(b.rendered.error).toBeUndefined();
 }
 const preview = (page: Page) => page.frameLocator('iframe');
+// Entering Play hides the side panels, which moves the preview frame. Wait until the shell confirmed Play and the layout has settled before using the comp,
+// or a click can land where a control was a frame ago (the cause of an occasional lost click in the first versions of these specs).
+async function enterPlay(page: Page) {
+  await page.locator('#play').click();
+  await expect(page.locator('body')).toHaveAttribute('data-play', '');
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(0)))));
+}
 
 test('edit mode shows every screen; Play shows the entry screen, follows a flow, takes input locally, and issues no command', async ({ page }) => {
   await comp(page);
@@ -40,9 +47,8 @@ test('edit mode shows every screen; Play shows the entry screen, follows a flow,
   await expect(preview(page).locator('[data-node-id="go"]')).toBeVisible(); await expect(preview(page).locator('[data-node-id="back"]')).toBeVisible();
   const play = page.locator('#play');
   await expect(play).toHaveAttribute('aria-pressed', 'false');
-  await play.click();
+  await enterPlay(page);
   await expect(play).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('body')).toHaveAttribute('data-play', '');
   await expect(preview(page).locator('[data-node-id="back"]')).toBeHidden(); await expect(preview(page).locator('[data-node-id="go"]')).toBeVisible();
   await preview(page).locator('[data-node-id="name"]').fill('typed in play');
   await preview(page).locator('[data-node-id="go"]').click();
@@ -63,7 +69,7 @@ test('edit mode shows every screen; Play shows the entry screen, follows a flow,
 
 test('a committed edit while playing keeps the screen being played', async ({ page }) => {
   await comp(page);
-  await page.locator('#play').click();
+  await enterPlay(page);
   // Edit mode draws every screen, so wait for Play to have taken effect before using the comp.
   await expect(preview(page).locator('[data-node-id="back"]')).toBeHidden();
   await preview(page).locator('[data-node-id="go"]').click();
@@ -102,7 +108,7 @@ test('Play from an open history comparison ends the comparison, keeps typed valu
   await expect(preview(page).locator('main').first()).toBeHidden();
   const seq = await seqOf(page);
   await page.evaluate(() => { const w = window as any, post = w.webkit.messageHandlers.canvas.postMessage; w.transportCalls = []; w.webkit.messageHandlers.canvas.postMessage = (json: string) => { w.transportCalls.push(JSON.parse(json).method); return post(json); }; });
-  await page.locator('#play').click();
+  await enterPlay(page);
   await expect(panes(page)).toHaveCount(0);
   await expect(preview(page).locator('[data-node-id="go"]')).toBeVisible();
   await expect(preview(page).locator('[data-node-id="back"]')).toBeHidden();
@@ -125,7 +131,7 @@ test('a comparison that answers after Play was entered neither re-opens the pane
   await page.evaluate(() => { const api = (window as any).flightdeckCanvas, real = api.apply.bind(api); api.apply = async (json: string) => { const reply = await real(json); if (json.includes('history.preview')) await new Promise(r => setTimeout(r, 600)); return reply; }; });
   const seq = await seqOf(page);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await page.locator('#play').click();
+  await enterPlay(page);
   await expect(page.locator('#play')).toHaveAttribute('aria-pressed', 'true');
   await page.waitForTimeout(1200);
   await expect(panes(page)).toHaveCount(0);
