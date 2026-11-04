@@ -218,6 +218,10 @@ extension ThreadKeeper {
             guard let id = VisualID(rawValue: raw) else { return true }
             try VisualSnapshotInbox.accept(id, r: r, intakeDirectory: tapeStore.intakeDirectory)
             return true
+        case .discardEdit(let raw, let staged):
+            // The tile goes; the staging checkpoint stays in the canvas.
+            store.clearFailure(CanvasCompEditJob(visualID: raw, revision: 0, staged: staged))
+            return true
         default:
             return false
         }
@@ -284,6 +288,8 @@ extension ThreadKeeper {
                                     alternate: ask.alternate, by: .round(label), checkpoint: cp,
                                     state: approved.contains(ask.kind) ? .queued : .suggested, cost: offer?.cost,
                                     maker: record.maker, createdAt: now())
+                // The revision the round was shown, which its comp changes (R3-2, R3-4).
+                job.base = DiskVisualStore(intakeDirectory: tapeStore.intakeDirectory).blockState(id)?.primary.r
                 if offer == nil || offer?.unavailable != nil {
                     job.state = .failed
                     job.failure = offer?.unavailable ?? "there is no visual kind \(ask.kind)"
@@ -306,7 +312,7 @@ extension TurnContext {
                       _ keeper: ThreadKeeper) async {
         guard let record = await keeper.record(id) else { return }
         for (i, action) in actions.enumerated() {
-            let job: VisualJob
+            var job: VisualJob
             switch action {
             case .makeVisual(let v):
                 let visualID = v.visualID.flatMap(VisualID.init(rawValue:))
@@ -329,6 +335,8 @@ extension TurnContext {
             }
             // A turn rerun after a crash finds its job already there, maybe already made.
             if await keeper.jobs(job.visualID).contains(where: { $0.id == job.id }) { continue }
+            // The revision the agent is shown, which its comp changes (R3-2, R3-4).
+            job.base = DiskVisualStore(intakeDirectory: keeper.tapeStore.intakeDirectory).blockState(job.visualID)?.primary.r
             await keeper.saveJob(job)
         }
     }
@@ -450,7 +458,10 @@ extension TurnContext {
                 try? VisualRevisionWriter.list(job.visualID, r: r, kind: job.kind, job: job, intakeDirectory: directory)
                 return await finished()
             } else if published != nil {
+                // Another maker's revision: this job takes a new number, and its base again (below).
                 job.revision = nil
+                job.base = nil
+                job.movedFrom = nil
             } else if FileManager.default.fileExists(atPath: found.path) {
                 try? FileManager.default.removeItem(at: found)
                 resumed = true
@@ -481,6 +492,10 @@ extension TurnContext {
         }
         guard HeadlessCommand.threadConfinesWrites(choice.agent) else { return await fail(VisualKindCatalogue.agentCannotMakeVisuals) }
 
+        // The revision the agent is shown, which a comp's delta goes onto (R3-2, R3-4): set when the job
+        // was made; a job made before that takes the block's primary now, and keeps it.
+        if job.base == nil { job.base = DiskVisualStore(intakeDirectory: directory).blockState(job.visualID)?.primary.r }
+
         // The revision and its draft are chosen under the visual's lock (A1-4): one past every
         // revision, draft and revision another job holds, so two jobs on one visual never share
         // a number or a folder. A job keeps its own draft across a crash, and only its own.
@@ -491,6 +506,14 @@ extension TurnContext {
                 let jobs = VisualJobStore(intakeDirectory: directory)
                 if let reserved = job.revision {
                     let mine = jobs.draftDirectory(job.visualID, r: reserved)
+                    // A move to `reserved` that stopped before the draft moved: the draft is adopted.
+                    if let from = job.movedFrom, from != reserved {
+                        let theirs = jobs.draftDirectory(job.visualID, r: from)
+                        if FileManager.default.fileExists(atPath: theirs.path) {
+                            try? FileManager.default.removeItem(at: mine)
+                            try FileManager.default.moveItem(at: theirs, to: mine)
+                        }
+                    }
                     if FileManager.default.fileExists(atPath: mine.path) { return (reserved, mine) }
                     return (reserved, try VisualDraft.prepare(job.visualID, r: reserved, offer: offer, intakeDirectory: directory))
                 }
@@ -500,50 +523,84 @@ extension TurnContext {
             }
         } catch { return await fail("could not make its draft folder: \(error)") }
         job.revision = r
-        // A comp's delta goes onto the revision before the one it first took, whatever number it ends up with.
-        if offer.output == "canvas", job.base == nil { job.base = r - 1 }
         await keeper.saveJob(job)
 
-        /// The draft as it stands: the canvas or the generator run on it, then the whole validator.
+        /// A failure no agent retry can fix: the job fails with it.
+        var fatal: String?
+        let author = job.by.kind == "round" ? "round" : "thread"
+        /// The draft as it stands: the canvas or the generator run on it, then the whole validator. A comp
+        /// is an attempt under its own staging checkpoint until it validates; only then is it kept as
+        /// `<visual>-r<n>` (R3-1), taking the next free number while another writer holds the one tried.
         func check() async -> Result<ValidatedDraft, VisualProblems> {
-            var comp: CanvasCompResult?
-            for _ in 0..<8 {
-                var generated = VisualGenerateOutcome.nothingToRun
-                if offer.output == "canvas" {
-                    // Only the canvas writes a comp's reference, export and snapshots (NEW-3), and only the
-                    // runner says who made it and what it is based on: an agent's visual.json can't pass
-                    // its comp off as a human's staged edit.
-                    VisualDraft.clearCanvasOutput(draft)
-                    Self.stampCompInfo(draft, job: job)
-                    // A comp's canvas has one head: its job takes its turn on it (R2-2).
-                    generated = await onCanvas(job.visualID.rawValue, keeper) { [r, draft] in
-                        await host.generate(offer, draft: draft, intake: intake.id, visualID: job.visualID, revision: r)
-                    }
-                } else {
-                    generated = await host.generate(offer, draft: draft, intake: intake.id, visualID: job.visualID, revision: r)
-                }
-                switch generated {
-                case .nothingToRun, .generated: break
-                case .comp(let made): comp = made
+            guard offer.output == "canvas" else {
+                switch await host.generate(offer, draft: draft, intake: intake.id, visualID: job.visualID, revision: r) {
                 case .failed(let why): return .failure(VisualProblems([why]))
-                case .taken:
-                    // The canvas holds this number for someone else (a human edit that failed after the
-                    // canvas kept it): the next number free on disk and in the canvas, the edits' rule.
-                    do {
-                        (r, draft) = try VisualLock.with(job.visualID, intakeDirectory: directory) { [r, draft, job] in
-                            let next = max(VisualDraft.nextFreeRevision(job.visualID, in: directory, excludingJob: job.id), r + 1)
-                            let moved = VisualJobStore(intakeDirectory: directory).draftDirectory(job.visualID, r: next)
-                            try FileManager.default.moveItem(at: draft, to: moved)
-                            return (next, moved)
-                        }
-                    } catch { return .failure(VisualProblems(["couldn't take another revision number: \(error)"])) }
-                    job.revision = r
-                    await keeper.saveJob(job)
-                    continue
+                case .taken: return .failure(VisualProblems(["the provider answered as a canvas would"]))
+                case .nothingToRun, .generated, .comp: return VisualDraftValidator.validate(draft: draft, offer: offer)
                 }
-                return VisualDraftValidator.validate(draft: draft, offer: offer, comp: comp)
             }
-            return .failure(VisualProblems(["the canvas held every revision number tried"]))
+            // Only the canvas writes a comp's reference, export and snapshots (NEW-3).
+            VisualDraft.clearCanvasOutput(draft)
+            let attempt = CanvasCompAttempt(visualID: job.visualID.rawValue, base: job.base,
+                                            staging: CanvasCompAttempt.stagingID(visualID: job.visualID.rawValue, job: job.id, attempt: max(job.attempts, 1)),
+                                            author: author)
+            // A comp's canvas has one head: its job takes its turn on it (R2-2).
+            let made = await onCanvas(job.visualID.rawValue, keeper) { [r, draft] in
+                await host.generate(offer, draft: draft, intake: intake.id, visualID: job.visualID, revision: r, attempt: attempt)
+            }
+            guard case .comp(let tried) = made else {
+                if case .failed(let why) = made { return .failure(VisualProblems([why])) }
+                return .failure(VisualProblems(["the canvas made no comp"]))
+            }
+            if case .failure(let found) = VisualDraftValidator.validate(draft: draft, offer: offer, comp: tried) { return .failure(found) }
+            let first = r
+            for hop in 1...Self.keepHops {
+                let kept = await onCanvas(job.visualID.rawValue, keeper) { [r, draft] in
+                    await host.keepComp(intake: intake.id, attempt: attempt, revision: r, draft: draft)
+                }
+                switch kept {
+                case .comp(let result):
+                    return VisualDraftValidator.validate(draft: draft, offer: offer, comp: result)
+                case .failed(let why):
+                    return .failure(VisualProblems([why]))
+                case .nothingToRun, .generated:
+                    return .failure(VisualProblems(["the canvas kept nothing"]))
+                case .taken:
+                    // The canvas holds this number for someone else (a human edit that failed after the canvas
+                    // kept it): the next number free on disk and in the canvas, the edits' rule. The move is
+                    // recorded before the draft moves, so a stop between the two adopts the draft.
+                    let from = r
+                    guard hop < Self.keepHops else {
+                        fatal = Self.heldMessage(job.visualID.rawValue, first: first, last: from)
+                        return .failure(VisualProblems([fatal ?? ""]))
+                    }
+                    do {
+                        let next = try VisualLock.with(job.visualID, intakeDirectory: directory) { [job] in
+                            let next = max(VisualDraft.nextFreeRevision(job.visualID, in: directory, excludingJob: job.id), from + 1)
+                            // Held from now on: `nextFreeRevision` counts drafts.
+                            try FileManager.default.createDirectory(at: VisualJobStore(intakeDirectory: directory).draftDirectory(job.visualID, r: next),
+                                                                    withIntermediateDirectories: false)
+                            return next
+                        }
+                        job.revision = next
+                        job.movedFrom = from
+                        await keeper.saveJob(job)
+                        draft = try VisualLock.with(job.visualID, intakeDirectory: directory) { [draft] in
+                            let moved = VisualJobStore(intakeDirectory: directory).draftDirectory(job.visualID, r: next)
+                            try FileManager.default.removeItem(at: moved)
+                            try FileManager.default.moveItem(at: draft, to: moved)
+                            return moved
+                        }
+                        r = next
+                    } catch {
+                        fatal = "couldn't take another revision number: \(error)"
+                        return .failure(VisualProblems([fatal ?? ""]))
+                    }
+                default:
+                    return .failure(VisualProblems(["the canvas kept nothing"]))
+                }
+            }
+            return .failure(VisualProblems(["the canvas kept nothing"]))
         }
         func keep(_ validated: ValidatedDraft) async {
             do {
@@ -552,7 +609,10 @@ extension TurnContext {
             } catch { return await fail("couldn't keep the visual: \(error)") }
             await finished()
         }
-        if resumed, case .success(let validated) = await check() { return await keep(validated) }
+        if resumed {
+            if case .success(let validated) = await check() { return await keep(validated) }
+            if let fatal { return await fail(fatal) }
+        }
 
         let instructions = offer.readInstructions()
         let account = RunnerAccounts.load(from: directory)?.entry(for: choice)
@@ -598,6 +658,7 @@ extension TurnContext {
 
             switch await check() {
             case .failure(let found):
+                if let fatal { return await fail(fatal) }
                 problems = found.problems
                 prompt = VisualPrompts.retry(problems, draft: draft)
             case .success(let validated):
@@ -607,15 +668,10 @@ extension TurnContext {
         await fail(problems.joined(separator: " "))
     }
 
-    /// The runner's own keys of a comp draft's visual.json, written over whatever the agent put
-    /// there: `createdBy` from the job, `base` from the job, and never `from` (a human's staging id).
-    static func stampCompInfo(_ draft: URL, job: VisualJob) {
-        let url = draft.appendingPathComponent(VisualDraft.infoName)
-        guard let data = try? Data(contentsOf: url), var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        object["createdBy"] = job.by.kind == "round" ? "round" : "thread"
-        object["from"] = nil
-        object["base"] = job.base
-        if let out = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) { try? out.write(to: url, options: .atomic) }
+    /// How many numbers a comp's keep tries before it fails, saying which were held.
+    static let keepHops = 8
+    static func heldMessage(_ visualID: String, first: Int, last: Int) -> String {
+        "couldn't take a revision number: the canvas holds r\(first) to r\(last) of \(visualID) for other edits"
     }
 
     /// A revision is this job's only when its manifest names the job (or, written before manifests

@@ -83,7 +83,8 @@ private final class FakeHost: VisualProviderHosting, @unchecked Sendable {
                          entry: "index.html", unavailable: "needs approval in Settings → Flight Control")]
     }
 
-    func generate(_ offer: VisualKindOffer, draft: URL, intake: UUID, visualID: VisualID, revision: Int) async -> VisualGenerateOutcome {
+    func generate(_ offer: VisualKindOffer, draft: URL, intake: UUID, visualID: VisualID, revision: Int,
+                  attempt: CanvasCompAttempt?) async -> VisualGenerateOutcome {
         guard offer.hasGenerator else { return .nothingToRun }
         lock.withLock { _generated += 1 }
         let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#
@@ -687,6 +688,49 @@ final class ThreadRunnerVisualTests: XCTestCase {
         await runner(agent).run()
         XCTAssertNil(visuals.revision(id, r: 2))
         XCTAssertEqual(jobs.jobs(id).first { $0.id == "cp9-2" }?.state, .failed)
+    }
+
+    // MARK: - Fix round 5
+
+    /// R3-2, R3-4: a job records its base when it is made: the revision the agent is shown, the
+    /// block's primary for a new alternate.
+    func testAJobRecordsTheRevisionItWasShownWhenItIsMade() async throws {
+        let agent = VisualAgent()
+        let thread = try ask("DRAW the handshake")
+        await runner(agent).run()
+        let id = try onlyVisual()
+        XCTAssertNil(jobs.jobs(id).first?.base, "a new visual has nothing to be based on")
+        try commands.append(.message(thread, text: "ALTERNATE \(id.rawValue)", messageID: "m2", source: nil, elementID: nil, subjectRevision: nil))
+        await runner(agent).run()
+        let alternate = try XCTUnwrap(jobs.jobs(id).first { $0.alternate })
+        XCTAssertEqual(alternate.base, 1)
+    }
+
+    /// Round 5 nit: a rerun that drops its revision (another maker published that number) takes its
+    /// base again from the block as it is now.
+    func testARerunThatDropsItsRevisionTakesItsBaseAgain() async throws {
+        let agent = VisualAgent()
+        try ask("DRAW the handshake")
+        await runner(agent).run()
+        let id = try onlyVisual()
+        let r2 = tapeStore.revisionDirectory(id, r: 2)
+        try FileManager.default.createDirectory(at: r2, withIntermediateDirectories: true)
+        try Data("sequenceDiagram\n  You->>Me: edit\n".utf8).write(to: r2.appendingPathComponent("diagram.mmd"))
+        try IntakeJSON.encoder.encode(VisualManifest(provider: "fd.diagram.mermaid", providerVersion: "1", kind: "diagram.sequence", title: "Yours",
+                                                     entry: "diagram.mmd", madeOnCheckpoint: 1, madeBy: .you,
+                                                     files: [VisualFileEntry(path: "diagram.mmd", size: 33, sha256: "x")]))
+            .write(to: r2.appendingPathComponent("manifest.json"))
+        try IntakeJSON.encoder.encode(BlockState(representations: [RevisionRef(visualID: id, r: 2)], primary: RevisionRef(visualID: id, r: 2)))
+            .write(to: tapeStore.visualsDirectory(id).appendingPathComponent("block.json"))
+        var job = VisualJob(id: "cp9-0", visualID: id, kind: "diagram.flow", brief: "As a flow", reason: "r", alternate: true,
+                            by: .round("Refine 2"), checkpoint: 1, state: .running, revision: 2, createdAt: Date())
+        job.base = 1
+        var all = jobs.jobs(id); all.append(job)
+        try IntakeJSON.encoder.encode(all).write(to: jobs.jobsURL(id))
+        await runner(agent).run()
+        let ran = try XCTUnwrap(jobs.jobs(id).first { $0.id == "cp9-0" })
+        XCTAssertEqual(ran.state, .done, ran.failure ?? "")
+        XCTAssertEqual(ran.base, 2)
     }
 
     /// NEW-4: turns are refused in review and every state after it, and run in every earlier one.

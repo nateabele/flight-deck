@@ -258,7 +258,7 @@ actor ThreadKeeper {
             return
         }
         switch envelope.command {
-        case .stop, .makeSuggested, .makePrimary, .snapshots: return
+        case .stop, .makeSuggested, .makePrimary, .snapshots, .discardEdit: return
         case .pins(_, let visualID, let revision, let pins):
             // The revision folder's one file that changes after it is final: never listed in its manifest (P2b).
             try CanvasCompRevision.writePins(pins, intakeDirectory: tapeStore.intakeDirectory, visualID: visualID, revision: revision)

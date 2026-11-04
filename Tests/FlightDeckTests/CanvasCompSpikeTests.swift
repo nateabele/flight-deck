@@ -86,7 +86,10 @@ final class CanvasCompSpikeTests: XCTestCase {
         let draft = tapes.visualsDirectory(id).appendingPathComponent("draft-\(r)", isDirectory: true)
         try FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
         if let ndjson { try Data(ndjson.utf8).write(to: draft.appendingPathComponent(CanvasCompFiles.source)) }
-        let result = try await maker.makeComp(intake: intake, visualID: visual, revision: r, draft: draft)
+        let attempt = CanvasCompAttempt(visualID: visual, base: r > 1 ? r - 1 : nil,
+                                        staging: CanvasCompAttempt.stagingID(visualID: visual, job: "spike-r\(r)", attempt: 1), author: "thread")
+        _ = try await maker.makeAttempt(intake: intake, attempt: attempt, draft: draft)
+        let result = try await maker.keep(intake: intake, attempt: attempt, revision: r, draft: draft)
         let manifest = VisualManifest(provider: "fd.comp.canvas", providerVersion: "1.0.0", kind: "comp.flow", title: "Pairing", entry: result.entry,
                                       states: result.states, sizes: result.sizes, pins: .element, madeOnCheckpoint: 1, madeBy: .round("refine-1"),
                                       primary: true, files: try CanvasCompRevision.files(in: draft))
@@ -171,7 +174,8 @@ final class CanvasCompSpikeTests: XCTestCase {
         let off = CanvasControl(root: root.appendingPathComponent("Off"), resources: Self.repo.appendingPathComponent("Resources/Canvas/production"), enabled: { false }, ownerProject: { _ in nil })
         off.intakeProject = { [intake, project] in $0 == intake ? project : nil }
         let draft = root.appendingPathComponent("draft"); try FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
-        do { _ = try await CanvasCompMaker(cli: InProcessCanvasCLI(off, caller: .intakeRunner(intake))).makeComp(intake: intake, visualID: "x", revision: 1, draft: draft); XCTFail() }
+        let attempt = CanvasCompAttempt(visualID: "x", base: nil, staging: "x-job-j-a1", author: "round")
+        do { _ = try await CanvasCompMaker(cli: InProcessCanvasCLI(off, caller: .intakeRunner(intake))).makeAttempt(intake: intake, attempt: attempt, draft: draft); XCTFail() }
         catch { XCTAssertEqual(error as? CanvasCompError, .canvasDisabled) }
         // The real binary with no app behind its socket: `flightdeck` exits 69 and the job says so.
         // The CLI as the app embeds it (its frameworks resolve beside it); no app is launched: the socket is a path nobody serves.
@@ -179,7 +183,7 @@ final class CanvasCompSpikeTests: XCTestCase {
         try XCTSkipUnless(FileManager.default.fileExists(atPath: cliPath.path), "no built flightdeck")
         var env = ProcessInfo.processInfo.environment
         env["FLIGHT_DECK_CONTROL_SOCKET"] = root.appendingPathComponent("nobody.sock").path
-        do { _ = try await CanvasCompMaker(cli: FlightdeckCanvasCLI(executable: cliPath, environment: env)).makeComp(intake: intake, visualID: "x", revision: 1, draft: draft); XCTFail() }
+        do { _ = try await CanvasCompMaker(cli: FlightdeckCanvasCLI(executable: cliPath, environment: env)).makeAttempt(intake: intake, attempt: attempt, draft: draft); XCTFail() }
         catch { XCTAssertEqual(error as? CanvasCompError, .appNotRunning) }
     }
 

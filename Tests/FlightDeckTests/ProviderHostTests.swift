@@ -111,35 +111,46 @@ final class ProviderHostTests: XCTestCase {
         XCTAssertEqual(offers.map(\.providerID), ["fd.diagram.mermaid"])
     }
 
-    /// A canvas kind with a comp maker is offered, and its job calls the maker.
+    /// A canvas kind with a comp maker is offered; its job's attempt calls the maker's attempt, and
+    /// keeping it calls the maker's keep (R3-1).
     func testACanvasKindCallsTheInjectedCompMaker() async throws {
         try provider(in: user, id: "acme.comps", kind: "comp.screen", output: "canvas", entry: "screen.ndjson")
         struct Maker: CanvasCompMaking {
             func makeComp(intake: UUID, visualID: String, revision: Int, draft: URL) async throws -> CanvasCompResult {
+                throw CanvasCompError.failed("a human edit")
+            }
+            func makeAttempt(intake: UUID, attempt: CanvasCompAttempt, draft: URL) async throws -> CanvasCompResult {
+                CanvasCompResult(states: ["root"], sizes: ["desktop"], entry: "export/root@desktop.html")
+            }
+            func keep(intake: UUID, attempt: CanvasCompAttempt, revision: Int, draft: URL) async throws -> CanvasCompResult {
                 CanvasCompResult(states: ["root"], sizes: ["desktop"], entry: "export/root@desktop.html")
             }
         }
         let host = host(canvas: Maker())
         let offer = try XCTUnwrap(host.kinds(repo: repo).first { $0.kind == "comp.screen" })
         XCTAssertNil(offer.unavailable)
-        let outcome = await host.generate(offer, draft: tmp, intake: UUID(), visualID: VisualID(rawValue: "v")!, revision: 1)
+        let attempt = CanvasCompAttempt(visualID: "v", base: nil, staging: "v-job-j-a1", author: "round")
+        let outcome = await host.generate(offer, draft: tmp, intake: UUID(), visualID: VisualID(rawValue: "v")!, revision: 1, attempt: attempt)
         XCTAssertEqual(outcome, .comp(CanvasCompResult(states: ["root"], sizes: ["desktop"], entry: "export/root@desktop.html")))
-        let none = await self.host().generate(offer, draft: tmp, intake: UUID(), visualID: VisualID(rawValue: "v")!, revision: 1)
+        let kept = await host.keepComp(intake: UUID(), attempt: attempt, revision: 1, draft: tmp)
+        XCTAssertEqual(kept, .comp(CanvasCompResult(states: ["root"], sizes: ["desktop"], entry: "export/root@desktop.html")))
+        let none = await self.host().generate(offer, draft: tmp, intake: UUID(), visualID: VisualID(rawValue: "v")!, revision: 1, attempt: attempt)
         XCTAssertEqual(none, .failed(ProviderHost.compsUnavailable))
     }
 
     /// A canvas that holds the job's number for someone else is `taken`, never a failure: the job
     /// takes the next number (round 3, concern 2).
     func testACanvasThatHoldsTheNumberForSomeoneElseIsTaken() async throws {
-        try provider(in: user, id: "acme.comps", kind: "comp.screen", output: "canvas", entry: "screen.ndjson")
         struct Maker: CanvasCompMaking {
             func makeComp(intake: UUID, visualID: String, revision: Int, draft: URL) async throws -> CanvasCompResult {
+                throw CanvasCompError.failed("a human edit")
+            }
+            func keep(intake: UUID, attempt: CanvasCompAttempt, revision: Int, draft: URL) async throws -> CanvasCompResult {
                 throw CanvasCompError.taken("v-r\(revision)")
             }
         }
-        let host = host(canvas: Maker())
-        let offer = try XCTUnwrap(host.kinds(repo: repo).first { $0.kind == "comp.screen" })
-        let outcome = await host.generate(offer, draft: tmp, intake: UUID(), visualID: VisualID(rawValue: "v")!, revision: 2)
+        let attempt = CanvasCompAttempt(visualID: "v", base: nil, staging: "v-job-j-a1", author: "round")
+        let outcome = await host(canvas: Maker()).keepComp(intake: UUID(), attempt: attempt, revision: 2, draft: tmp)
         XCTAssertEqual(outcome, .taken)
     }
 

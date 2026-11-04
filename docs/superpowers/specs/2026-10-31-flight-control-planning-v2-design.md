@@ -845,6 +845,27 @@ The code and `docs/ARCHITECTURE.md` ("Visual providers") are the truth.
   - **A failed edit shows on its block (R2-6)** as a "Your edit · Try again" tile with its reason.
     The staging checkpoint stays in the canvas, so Try again sends the same edit again, and the
     failure clears when it is folded. Each save takes a new staging id.
+- **W2A-15, fix rounds 4 and 5.**
+  - **An agent's comp is an attempt until it validates (R3-1).** Each attempt streams onto its base
+    and is retained as `<visual>-job-<job>-a<k>`; the draft is exported from it and validated. Only a
+    validated attempt is kept: `<visual>-r<n>` is retained there, labelled `<visual>-r<n> · <attempt>`,
+    and the export, snapshots and `canvas.ref.json` are made from it. A retry goes back to the base
+    and streams its new delta; every streamed record id carries the attempt's tag, so the engine never
+    takes a retried record for one it has. `comp.ndjson` may hold only compact records.
+  - **The base is the job's (R3-2, R3-4).** `VisualJob.base` is set when the job is made: the
+    revision the agent is shown, the block's primary (nil for a new visual). A job made before takes
+    the primary when it runs and keeps it; one whose number another maker published takes it again.
+    The maker gets it as an argument, never from the draft and never as the number before its own.
+  - **The stream names its base (R3-3).** The first record's `at` is the head the base was settled
+    to, so a head moved meanwhile (a human typing in an open editor) refuses the stream; the attempt
+    settles again (three times at most) and then fails. A head that moved after the stream's last
+    record is never retained either.
+  - **A kept number someone else holds in the canvas** (round 4): the job takes the next number free
+    on disk and in the canvas under the visual's lock, as an edit does. The move is recorded on the job
+    before the draft moves, so a stop between the two adopts the draft. After eight numbers it fails
+    saying which were held; an edit does the same.
+  - **A failed edit can be discarded** ("Discard edit", `ThreadCommand.discardEdit`): its tile goes,
+    and its staging checkpoint stays in the canvas.
 
 ## Errata: wave 2 comps (P2b, 2026-11-03)
 

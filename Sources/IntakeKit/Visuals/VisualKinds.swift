@@ -87,10 +87,24 @@ public protocol VisualProviderHosting: Sendable {
     /// here, each with its reason.
     func kinds(repo: URL?) -> [VisualKindOffer]
     /// Runs what the kind declares after the agent has written `draft`: its `[generator]` in the
-    /// sandbox, or for `output = "canvas"` the canvas comp maker. `.nothingToRun` for a data-only
-    /// kind.
-    func generate(_ offer: VisualKindOffer, draft: URL, intake: UUID, visualID: VisualID, revision: Int) async
-        -> VisualGenerateOutcome
+    /// sandbox, or for `output = "canvas"` the canvas comp maker's attempt (`attempt`, which a comp
+    /// needs). `.nothingToRun` for a data-only kind.
+    func generate(_ offer: VisualKindOffer, draft: URL, intake: UUID, visualID: VisualID, revision: Int,
+                  attempt: CanvasCompAttempt?) async -> VisualGenerateOutcome
+    /// A comp's validated attempt kept as revision `revision` (R3-1): `.comp` with the export made from
+    /// `<visual>-r<n>`, `.taken` when another writer holds the number.
+    func keepComp(intake: UUID, attempt: CanvasCompAttempt, revision: Int, draft: URL) async -> VisualGenerateOutcome
+}
+
+extension VisualProviderHosting {
+    /// A kind that is not a comp.
+    public func generate(_ offer: VisualKindOffer, draft: URL, intake: UUID, visualID: VisualID, revision: Int) async
+        -> VisualGenerateOutcome {
+        await generate(offer, draft: draft, intake: intake, visualID: visualID, revision: revision, attempt: nil)
+    }
+    public func keepComp(intake: UUID, attempt: CanvasCompAttempt, revision: Int, draft: URL) async -> VisualGenerateOutcome {
+        .failed("comps aren't available here")
+    }
 }
 
 /// The catalogue as an agent reads it: `visuals.md` in a thread's workspace and a round's

@@ -15,8 +15,10 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
     private(set) var content = ""
     /// A verb that fails once (exit 1), then answers as usual.
     var failOnce: String?
-    /// After this `apply` kind (or verb) answers, the head moves once, as another writer would.
+    /// After this `apply` kind (or verb) answers, the head moves once, as another writer would;
+    /// `moveAfterSkip` occurrences of it pass first.
     var moveAfter: String?
+    var moveAfterSkip = 0
     /// Every call waits this long first, so two makers on one canvas interleave.
     var delay: Duration?
     /// Makers between their `create` and their `snapshot` now, and the most there ever were.
@@ -59,7 +61,11 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
         _log.append(arguments)
         let verb = arguments[0] == "apply" ? Self.kind(arguments[2]) ?? arguments[0] : arguments[0]
         if failOnce == verb { failOnce = nil; return CanvasCLIResult(exitCode: 1, stdout: Data(), stderr: "flightdeck: failed: \(verb) failed") }
-        defer { if moveAfter == verb { moveAfter = nil; moveLocked() } }
+        defer {
+            if moveAfter == verb {
+                if moveAfterSkip > 0 { moveAfterSkip -= 1 } else { moveAfter = nil; moveLocked() }
+            }
+        }
         if verb == "create" { open += 1; mostOpen = max(mostOpen, open) }
         if verb == "snapshot" { open -= 1 }
         switch arguments[0] {
@@ -70,7 +76,15 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
         case "stream":
             let text = stdin.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
             streamed.append(text)
-            content += text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let records = text.split(separator: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+            // A first record that names its base (`at`) is refused on any other head, and the stream halts.
+            if let at = records.first?["at"] as? String, at != "rev\(head.rev)" {
+                return CanvasCLIResult(exitCode: 1, stdout: Data(), stderr: "flightdeck: stream halted (0 committed); resend unacknowledged records")
+            }
+            // What the head holds afterwards: each record's ops, whatever its id.
+            for record in records {
+                content += String(decoding: try JSONSerialization.data(withJSONObject: record["ops"] ?? [], options: [.sortedKeys]), as: UTF8.self)
+            }
             nextRev += 1; head.rev = nextRev
             return CanvasCLIResult(exitCode: 0, stdout: Data(), stderr: "")
         case "apply":
@@ -131,16 +145,29 @@ final class CanvasCompMakerTests: XCTestCase {
     }
     override func tearDown() { try? FileManager.default.removeItem(at: draft) }
     private func maker(_ cli: FakeCanvasCLI) -> CanvasCompMaker { CanvasCompMaker(cli: cli, readyAttempts: 3, readyInterval: .milliseconds(1)) }
+    private func attempt(_ visual: String = "pairing", base: Int?, k: Int = 1) -> CanvasCompAttempt {
+        CanvasCompAttempt(visualID: visual, base: base, staging: CanvasCompAttempt.stagingID(visualID: visual, job: "j", attempt: k), author: "thread")
+    }
 
-    func testAComp_IsCreatedStreamedCheckpointedExportedAndSnapshottedIntoTheDraft() async throws {
+    /// R3-1: an attempt is streamed and retained under its staging checkpoint and exported for
+    /// validation; keeping it retains `<visual>-r<n>` there and makes the export, snapshots and
+    /// reference from `<visual>-r<n>`.
+    func testAnAttemptIsStagedThenKeptAsItsRevision() async throws {
         let cli = FakeCanvasCLI()
-        let result = try await maker(cli).makeComp(intake: intake, visualID: "settings-flow", revision: 1, draft: draft)
+        let tried = attempt("settings-flow", base: nil)
+        _ = try await maker(cli).makeAttempt(intake: intake, attempt: tried, draft: draft)
         XCTAssertEqual(cli.verbs, ["create", "apply:checkpoint.list", "stream", "apply:checkpoint.list", "apply:checkpoint.create",
                                    "apply:checkpoint.list", "export-checkpoint", "snapshot"])
         XCTAssertEqual(cli.log[0], ["create", "--intake", intake.uuidString, "--visual", "settings-flow"])
-        XCTAssertTrue(cli.streamed.first?.contains("r1-a") == true, "the agent's NDJSON was streamed as it is")
-        XCTAssertEqual(cli.log[6], ["export-checkpoint", "c1", "settings-flow-r1", "--out", draft.appendingPathComponent("export").path])
-        XCTAssertEqual(cli.log[7], ["snapshot", "c1", "settings-flow-r1", "--out", draft.path])
+        XCTAssertTrue(cli.streamed.first?.contains("r1-a") == true, "the agent's records were streamed, under the attempt's tag")
+        XCTAssertNotNil(cli.checkpoint("settings-flow-job-j-a1"))
+        XCTAssertNil(cli.checkpoint("settings-flow-r1"), "no revision before it validates")
+        XCTAssertEqual(cli.log[6], ["export-checkpoint", "c1", "settings-flow-job-j-a1", "--out", draft.appendingPathComponent("export").path])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: draft.appendingPathComponent("canvas.ref.json").path))
+        let result = try await maker(cli).keep(intake: intake, attempt: tried, revision: 1, draft: draft)
+        XCTAssertEqual(cli.checkpoint("settings-flow-r1")?.label, CanvasCompMaker.humanLabel("settings-flow-r1", staged: "settings-flow-job-j-a1"))
+        XCTAssertEqual(cli.log.last, ["snapshot", "c1", "settings-flow-r1", "--out", draft.path])
+        XCTAssertTrue(cli.log.contains(["export-checkpoint", "c1", "settings-flow-r1", "--out", draft.appendingPathComponent("export").path]))
         // The defaults first: `VisualManifest` reads the first state and size as the default.
         XCTAssertEqual(result, CanvasCompResult(states: ["home", "settings"], sizes: ["phone", "desktop"], entry: "export/home@phone.html"))
         let ref = try JSONDecoder().decode(CanvasCompRef.self, from: Data(contentsOf: draft.appendingPathComponent("canvas.ref.json")))
@@ -154,26 +181,27 @@ final class CanvasCompMakerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: draft.appendingPathComponent("snapshot@home-phone.png").path))
     }
 
-    func testARetryAfterTheCheckpointLandedStreamsNothingAgain() async throws {
+    /// A rerun of the same attempt (a crash, a re-check) finds its checkpoint and streams nothing again.
+    func testARerunOfTheSameAttemptStreamsNothingAgain() async throws {
         let cli = FakeCanvasCLI()
-        cli.retain("pairing-r2")
-        _ = try await maker(cli).makeComp(intake: intake, visualID: "pairing", revision: 2, draft: draft)
+        cli.retain("pairing-job-j-a1", label: "pairing-job-j-a1")
+        _ = try await maker(cli).makeAttempt(intake: intake, attempt: attempt(base: nil), draft: draft)
         XCTAssertFalse(cli.verbs.contains("stream"))
         XCTAssertFalse(cli.verbs.contains("apply:checkpoint.create"))
     }
 
     func testTheAppClosedIsAppNotRunningAndCanvasOffIsCanvasDisabled() async throws {
         let closed = FakeCanvasCLI(); closed.createExit = 69
-        do { _ = try await maker(closed).makeComp(intake: intake, visualID: "pairing", revision: 1, draft: draft); XCTFail("made a comp with the app closed") }
+        do { _ = try await maker(closed).makeAttempt(intake: intake, attempt: attempt(base: nil), draft: draft); XCTFail("made a comp with the app closed") }
         catch { XCTAssertEqual(error as? CanvasCompError, .appNotRunning) }
         XCTAssertEqual(CanvasCompMaker.appAbsent, "open Flight Deck to make comps")
 
         let off = FakeCanvasCLI(); off.createExit = 1; off.createStderr = "flightdeck: canvas_disabled: Enable Canvas in Settings → Devices.\n"
-        do { _ = try await maker(off).makeComp(intake: intake, visualID: "pairing", revision: 1, draft: draft); XCTFail("made a comp with Canvas off") }
+        do { _ = try await maker(off).makeAttempt(intake: intake, attempt: attempt(base: nil), draft: draft); XCTFail("made a comp with Canvas off") }
         catch { XCTAssertEqual(error as? CanvasCompError, .canvasDisabled) }
 
         let disabledEngine = FakeCanvasCLI(); disabledEngine.initialState = "disabled"
-        do { _ = try await maker(disabledEngine).makeComp(intake: intake, visualID: "pairing", revision: 1, draft: draft); XCTFail() }
+        do { _ = try await maker(disabledEngine).makeAttempt(intake: intake, attempt: attempt(base: nil), draft: draft); XCTFail() }
         catch { XCTAssertEqual(error as? CanvasCompError, .canvasDisabled) }
     }
 
@@ -183,22 +211,22 @@ final class CanvasCompMakerTests: XCTestCase {
         let cli = FakeCanvasCLI()
         cli.retain("pairing-r1")
         cli.moveHead()
-        _ = try await maker(cli).makeComp(intake: intake, visualID: "pairing", revision: 2, draft: draft)
+        _ = try await maker(cli).makeAttempt(intake: intake, attempt: attempt(base: 1), draft: draft)
         XCTAssertEqual(cli.restoredTo, ["pairing-r1"])
         let verbs = cli.verbs
         let restore = try XCTUnwrap(verbs.firstIndex(of: "apply:restore.apply")), stream = try XCTUnwrap(verbs.firstIndex(of: "stream"))
         XCTAssertLessThan(restore, stream, "the head is back on r1 before the delta is streamed")
-        XCTAssertTrue(cli.checkpoint("pairing-r2")?.branch.hasPrefix("restored-") == true, "r2 is taken on the restored r1, not the edit's branch")
+        XCTAssertTrue(cli.checkpoint("pairing-job-j-a1")?.branch.hasPrefix("restored-") == true, "taken on the restored r1, not the edit's branch")
         // A head already on r1 is not restored again.
         let still = FakeCanvasCLI(); still.retain("pairing-r1")
-        _ = try await maker(still).makeComp(intake: intake, visualID: "pairing", revision: 2, draft: draft.appendingPathComponent("b"))
+        _ = try await maker(still).makeAttempt(intake: intake, attempt: attempt(base: 1), draft: draft)
         XCTAssertTrue(still.restoredTo.isEmpty)
     }
 
     /// D-I2: a retained checkpoint counts as this path's own retry only when this path made it.
     func testACheckpointAnotherWriterTookIsRefusedAndAHumanEditNeverCreatesOne() async throws {
-        let human = FakeCanvasCLI(); human.retain("pairing-r2", label: "pairing-r2")
-        do { _ = try await maker(human).makeComp(intake: intake, visualID: "pairing", revision: 2, draft: draft); XCTFail("took the human's r2") }
+        let human = FakeCanvasCLI(); human.retain("pairing-r2", label: "pairing-r2"); human.retain("pairing-job-j-a1", label: "pairing-job-j-a1")
+        do { _ = try await maker(human).keep(intake: intake, attempt: attempt(base: 1), revision: 2, draft: draft); XCTFail("took the human's r2") }
         catch { XCTAssertEqual(error as? CanvasCompError, .taken("pairing-r2"), "taken: the job takes the next number") }
         XCTAssertFalse(human.verbs.contains("stream"))
 
@@ -283,10 +311,10 @@ final class CanvasCompMakerTests: XCTestCase {
         agent.retain("pairing-r1", content: "R1")
         agent.moveHead()
         agent.moveAfter = "restore.apply"
-        _ = try await maker(agent).makeComp(intake: intake, visualID: "pairing", revision: 2, draft: draft)
+        _ = try await maker(agent).makeAttempt(intake: intake, attempt: attempt(base: 1), draft: draft)
         XCTAssertEqual(agent.restoredTo, ["pairing-r1", "pairing-r1"])
-        let held = try XCTUnwrap(agent.checkpoint("pairing-r2")?.content)
-        XCTAssertTrue(held.hasPrefix("R1{") && !held.contains("+typed"), held)
+        let held = try XCTUnwrap(agent.checkpoint("pairing-job-j-a1")?.content)
+        XCTAssertTrue(held.hasPrefix("R1[") && !held.contains("+typed"), held)
     }
 
     /// D-M6: an app that never answers fails the job instead of holding the runner.
@@ -294,7 +322,7 @@ final class CanvasCompMakerTests: XCTestCase {
         let cli = FakeCanvasCLI(); cli.hang = "export-checkpoint"
         let started = Date()
         do { _ = try await CanvasCompMaker(cli: cli, readyAttempts: 1, readyInterval: .milliseconds(1), deadline: .milliseconds(200))
-                .makeComp(intake: intake, visualID: "pairing", revision: 1, draft: draft); XCTFail() }
+                .makeAttempt(intake: intake, attempt: attempt(base: nil), draft: draft); XCTFail() }
         catch { XCTAssertEqual(error as? CanvasCompError, .failed("the canvas did not answer export-checkpoint in time")) }
         XCTAssertLessThan(Date().timeIntervalSince(started), 5)
     }
@@ -579,8 +607,16 @@ final class CanvasCompThreadTests: XCTestCase {
         func kinds(repo: URL?) -> [VisualKindOffer] {
             [VisualKindOffer(kind: "comp.screen", providerID: "fd.comp.canvas", summary: "A screen", output: "canvas", entry: CanvasCompFiles.source)]
         }
-        func generate(_ offer: VisualKindOffer, draft: URL, intake: UUID, visualID: VisualID, revision: Int) async -> VisualGenerateOutcome {
-            do { return .comp(try await maker.makeComp(intake: intake, visualID: visualID.rawValue, revision: revision, draft: draft)) }
+        func generate(_ offer: VisualKindOffer, draft: URL, intake: UUID, visualID: VisualID, revision: Int,
+                      attempt: CanvasCompAttempt?) async -> VisualGenerateOutcome {
+            guard let attempt else { return .failed("no attempt") }
+            return await Self.outcome { try await maker.makeAttempt(intake: intake, attempt: attempt, draft: draft) }
+        }
+        func keepComp(intake: UUID, attempt: CanvasCompAttempt, revision: Int, draft: URL) async -> VisualGenerateOutcome {
+            await Self.outcome { try await maker.keep(intake: intake, attempt: attempt, revision: revision, draft: draft) }
+        }
+        static func outcome(_ call: () async throws -> CanvasCompResult) async -> VisualGenerateOutcome {
+            do { return .comp(try await call()) }
             catch CanvasCompError.taken { return .taken }
             catch { return .failed("\(error)") }
         }
@@ -589,7 +625,8 @@ final class CanvasCompThreadTests: XCTestCase {
     struct CompAgent: ThreadTurnExecuting {
         func run(_ r: ThreadTurnRequest) async throws -> ThreadTurnOutcome {
             if let draft = r.writable {
-                try Data(#"{"id":"agent","ops":[]}"#.utf8 + [0x0A]).write(to: draft.appendingPathComponent(CanvasCompFiles.source))
+                try Data(#"{"id":"agent","ops":[{"op":"text","id":"home","text":"AGENT"}]}"#.utf8 + [0x0A])
+                    .write(to: draft.appendingPathComponent(CanvasCompFiles.source))
                 try Data(#"{"title":"Alt"}"#.utf8).write(to: draft.appendingPathComponent("visual.json"))
             }
             return .answered(ThreadAnswer(reply: "ok"), sessionID: "s")
@@ -622,7 +659,7 @@ final class CanvasCompThreadTests: XCTestCase {
         XCTAssertEqual(page(editR), "<p>home@phone</p>EDIT", "the edit holds the human's change only")
         let agentPage = try XCTUnwrap(page(agentR))
         XCTAssertFalse(agentPage.contains("EDIT"), agentPage)
-        XCTAssertTrue(agentPage.contains(#"{"id":"agent""#), agentPage)
+        XCTAssertTrue(agentPage.contains("AGENT"), agentPage)
         XCTAssertEqual(cli.mostOpen, 1, "one writer on the canvas head at a time")
     }
 
@@ -659,7 +696,7 @@ final class CanvasCompThreadTests: XCTestCase {
         XCTAssertNil(store.revision(vid, r: 2), "r2's checkpoint is the failed edit's")
         XCTAssertEqual(cli.checkpoint("pairing-r2")?.label, CanvasCompMaker.humanLabel("pairing-r2", staged: "pairing-edit-r1-zzz"), "never reused")
         let made = try XCTUnwrap(page(3))
-        XCTAssertTrue(made.contains("R1") && made.contains(#"{"id":"agent""#) && !made.contains("EDIT-Z"), made)
+        XCTAssertTrue(made.contains("R1") && made.contains("AGENT") && !made.contains("EDIT-Z"), made)
         XCTAssertEqual(store.blockState(vid)?.representations.map(\.r), [1, 3])
     }
 
@@ -686,7 +723,145 @@ final class CanvasCompThreadTests: XCTestCase {
         let r = try XCTUnwrap(job.revision)
         let made = try XCTUnwrap(page(r))
         XCTAssertFalse(made.contains("EDIT"), made)
-        XCTAssertEqual(cli.checkpoint("pairing-r\(r)")?.label, CanvasCompMaker.producerLabel("pairing-r\(r)"))
+        XCTAssertEqual(cli.checkpoint("pairing-r\(r)")?.label, CanvasCompMaker.humanLabel("pairing-r\(r)", staged: "pairing-job-cp1-0-a1"),
+                       "the agent's attempt, never the human's edit")
+    }
+
+    // MARK: Fix round 5
+
+    /// A comp agent whose attempt `k` writes `texts[k-1]` as its one text op.
+    final class ScriptedCompAgent: ThreadTurnExecuting, @unchecked Sendable {
+        let texts: [String]
+        private let lock = NSLock()
+        private var runs = 0
+        init(_ texts: [String]) { self.texts = texts }
+        func run(_ r: ThreadTurnRequest) async throws -> ThreadTurnOutcome {
+            if let draft = r.writable {
+                let text = lock.withLock { runs += 1; return texts[min(runs, texts.count) - 1] }
+                try Data(#"{"id":"edit","ops":[{"op":"text","id":"home","text":"\#(text)"}]}"#.utf8 + [0x0A])
+                    .write(to: draft.appendingPathComponent(CanvasCompFiles.source))
+                try Data(#"{"title":"Alt"}"#.utf8).write(to: draft.appendingPathComponent("visual.json"))
+            }
+            return .answered(ThreadAnswer(reply: "ok"), sessionID: "s")
+        }
+    }
+    private var firstJob: VisualJob? { VisualJobStore(intakeDirectory: directory).jobs(vid).first }
+
+    /// R3-1: an attempt never takes `<v>-r<n>` until its draft validates. Attempt 1 is refused (its
+    /// page reaches the network); attempt 2 fixes it, and r<n> holds attempt 2's content only.
+    func testAnAgentsSecondAttemptIsWhatTheRevisionHolds() async throws {
+        try writeR1()
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-r1", content: "R1")
+        try queueCompJob()
+        await runJobs(cli, agent: ScriptedCompAgent(["see https://evil.example/x", "FIXED"]))
+        let job = try XCTUnwrap(firstJob)
+        XCTAssertEqual(job.state, .done, job.failure ?? "")
+        let r = try XCTUnwrap(job.revision)
+        let made = try XCTUnwrap(page(r))
+        XCTAssertTrue(made.contains("FIXED") && !made.contains("evil"), made)
+        XCTAssertTrue(made.contains("R1"), "attempt 2 went onto the base, not onto attempt 1: \(made)")
+    }
+
+    /// R3-2, R3-4: a job's delta goes onto the revision the agent was shown (the block's primary),
+    /// never the number before its own; a job written before `base` takes the primary when it runs,
+    /// and records it.
+    func testAJobsDeltaGoesOntoThePrimaryNotTheNumberBeforeItsOwn() async throws {
+        try writeR1()
+        try writeAlternateR2()
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-r1", content: "R1")
+        cli.retain("pairing-r2", content: "R2")
+        try queueCompJob()
+        await runJobs(cli)
+        let job = try XCTUnwrap(firstJob)
+        XCTAssertEqual(job.state, .done, job.failure ?? "")
+        XCTAssertEqual(job.revision, 3)
+        XCTAssertEqual(job.base, 1, "recorded")
+        let made = try XCTUnwrap(page(3))
+        XCTAssertTrue(made.contains("R1") && made.contains("AGENT") && !made.contains("R2"), made)
+    }
+
+    /// R3-3: the head moved (a human typing in an open editor) between the restore and the stream:
+    /// the stream names its base, is refused, and the job goes back to the base and streams again.
+    func testAHeadThatMovesBeforeTheStreamMakesTheJobRetryNeverMix() async throws {
+        try writeR1()
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-r1", content: "R1")
+        cli.moveHead()
+        cli.moveAfter = "checkpoint.list"; cli.moveAfterSkip = 1
+        try queueCompJob()
+        await runJobs(cli)
+        let job = try XCTUnwrap(firstJob)
+        XCTAssertEqual(job.state, .done, job.failure ?? "")
+        let made = try XCTUnwrap(page(try XCTUnwrap(job.revision)))
+        XCTAssertTrue(made.contains("R1") && made.contains("AGENT") && !made.contains("+typed"), made)
+    }
+
+    /// Round 5 nit: a runner that stopped after recording a move to a new number but before the draft
+    /// moved adopts the draft; no orphan draft holds the old number.
+    func testAStopBetweenRecordingAMoveAndMovingTheDraftAdoptsTheDraft() async throws {
+        try writeR1()
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-r1", content: "R1")
+        let jobs = VisualJobStore(intakeDirectory: directory)
+        let old = jobs.draftDirectory(vid, r: 2)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: old.appendingPathComponent("visual.json"))
+        var job = VisualJob(id: "cp1-0", visualID: vid, kind: "comp.screen", brief: "b", reason: "Denser", alternate: true,
+                            by: .round("refine-1"), checkpoint: 1, state: .running, revision: 3,
+                            maker: ModelChoice(agent: .claude, model: "m", effort: "low"), createdAt: Date())
+        job.base = 1; job.movedFrom = 2
+        try IntakeJSON.encoder.encode([job]).write(to: jobs.jobsURL(vid))
+        await runJobs(cli)
+        let ran = try XCTUnwrap(firstJob)
+        XCTAssertEqual(ran.state, .done, ran.failure ?? "")
+        XCTAssertEqual(ran.revision, 3)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path), "no orphan draft-2")
+    }
+
+    /// Round 5 nit: a job that finds every number it tries held in the canvas fails saying so.
+    func testAJobThatFindsEveryNumberHeldFailsSayingWhich() async throws {
+        try writeR1()
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-r1", content: "R1")
+        for r in 2...12 { cli.retain("pairing-r\(r)", label: CanvasCompMaker.humanLabel("pairing-r\(r)", staged: "pairing-edit-r1-x\(r)")) }
+        try queueCompJob()
+        await runJobs(cli)
+        let job = try XCTUnwrap(firstJob)
+        XCTAssertEqual(job.state, .failed)
+        XCTAssertEqual(job.failure, "couldn't take a revision number: the canvas holds r2 to r9 of pairing for other edits")
+    }
+
+    /// Round 5 nit: an edit that finds every number it tries held fails saying which.
+    func testAnEditThatFindsEveryNumberHeldFailsSayingWhich() async throws {
+        try writeR1()
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-edit-r1-abc", label: "pairing-edit-r1-abc", content: "EDIT")
+        for r in 2...12 { cli.retain("pairing-r\(r)", label: CanvasCompMaker.humanLabel("pairing-r\(r)", staged: "pairing-edit-r1-x\(r)")) }
+        try commands.append(.compEdited(ThreadID(), visualID: "pairing", revision: 1, staged: "pairing-edit-r1-abc"))
+        await run(canvasMaker(cli))
+        XCTAssertEqual(ThreadStore(intakeDirectory: directory).compEditFailure(visualID: "pairing", staged: "pairing-edit-r1-abc"),
+                       "couldn't take a revision number: the canvas holds r2 to r9 of pairing for other edits")
+    }
+
+    /// Round 5 nit: "Discard edit" drops a failed edit's failure, so its tile goes; the staging
+    /// checkpoint stays in the canvas.
+    func testDiscardingAFailedEditDropsItAndKeepsItsCheckpoint() async throws {
+        try writeR1()
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-edit-r1-abc", label: "pairing-edit-r1-abc", content: "EDIT")
+        cli.failOnce = "export-checkpoint"
+        try commands.append(.compEdited(ThreadID(), visualID: "pairing", revision: 1, staged: "pairing-edit-r1-abc"))
+        await run(canvasMaker(cli))
+        let threads = ThreadStore(intakeDirectory: directory)
+        XCTAssertEqual(threads.failedCompEdits(visualID: "pairing").count, 1)
+        try commands.append(.discardEdit(visualID: "pairing", staged: "pairing-edit-r1-abc"))
+        await run(canvasMaker(cli))
+        XCTAssertTrue(threads.failedCompEdits(visualID: "pairing").isEmpty)
+        XCTAssertNotNil(cli.checkpoint("pairing-edit-r1-abc"))
+        let round = try JSONDecoder().decode(ThreadCommand.self, from: JSONEncoder().encode(ThreadCommand.discardEdit(visualID: "pairing", staged: "s")))
+        XCTAssertEqual(round, .discardEdit(visualID: "pairing", staged: "s"))
     }
 
     /// R2-4: a runner that moved the edit into its revision and died before the block write: the

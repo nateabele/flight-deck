@@ -89,7 +89,9 @@ public enum ProviderSample {
             case .answered(_, let s): session = s
             }
             var comp: CanvasCompResult?
-            switch await host.generate(offer, draft: draft, intake: UUID(), visualID: id, revision: 1) {
+            let sample = CanvasCompAttempt(visualID: id.rawValue, base: nil,
+                                           staging: CanvasCompAttempt.stagingID(visualID: id.rawValue, job: "sample", attempt: attempt), author: "round")
+            switch await host.generate(offer, draft: draft, intake: UUID(), visualID: id, revision: 1, attempt: sample) {
             case .nothingToRun, .generated: break
             case .comp(let made): comp = made
             case .failed(let why):
@@ -97,7 +99,7 @@ public enum ProviderSample {
                 prompt = VisualPrompts.retry(problems, draft: draft)
                 continue
             case .taken:
-                // A scratch canvas that already holds the revision: nothing to retry.
+                // Only keeping takes a number, and a sample is never kept.
                 return ["the canvas already holds revision 1 of the sample"]
             }
             switch VisualDraftValidator.validate(draft: draft, offer: offer, comp: comp) {

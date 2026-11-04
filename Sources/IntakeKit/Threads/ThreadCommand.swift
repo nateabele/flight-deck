@@ -55,6 +55,9 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
     case makeSuggested(visualID: String, job: String)
     case makePrimary(visualID: String, revision: Int)
     case snapshots(visualID: String, revision: Int)
+    /// "Discard edit" on a staged comp edit that failed (round 5): its failure is dropped, so its tile
+    /// goes; the staging checkpoint stays in the canvas.
+    case discardEdit(visualID: String, staged: String)
 
     /// The `messageID` of the first message in a thread the phone opened with `token` (see
     /// `ThreadID.opened(byToken:)`): the token's string, so a retried send runs no second turn.
@@ -68,14 +71,14 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
              .setAgent(let t, _, _, _), .resolve(let t), .reopen(let t), .repropose(let t, _), .decideDiff(let t, _, _),
              .reopenDiff(let t, _, _, _), .pins(let t, _, _, _), .compEdited(let t, _, _, _):
             t
-        case .stop, .makeSuggested, .makePrimary, .snapshots: nil
+        case .stop, .makeSuggested, .makePrimary, .snapshots, .discardEdit: nil
         }
     }
 
     private enum Kind: String, Codable {
         case open, message, answer, setAutoAccept, setAgent, resolve, reopen, repropose, decideDiff, stop, reopenDiff
         case pins, compEdited
-        case makeSuggested, makePrimary, snapshots
+        case makeSuggested, makePrimary, snapshots, discardEdit
     }
     private enum CodingKeys: String, CodingKey {
         case kind, thread, anchor, title, agent, model, effort, text, messageID, source, elementID, subjectRevision
@@ -98,11 +101,14 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
         case .snapshots:
             self = .snapshots(visualID: try c.decode(String.self, forKey: .visualID), revision: try c.decode(Int.self, forKey: .revision))
             return
+        case .discardEdit:
+            self = .discardEdit(visualID: try c.decode(String.self, forKey: .visualID), staged: try c.decode(String.self, forKey: .staged))
+            return
         default: break
         }
         let thread = try c.decode(ThreadID.self, forKey: .thread)
         switch kind {
-        case .stop, .makeSuggested, .makePrimary, .snapshots: throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "handled above")
+        case .stop, .makeSuggested, .makePrimary, .snapshots, .discardEdit: throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "handled above")
         case .open:
             self = .open(thread, try c.decodeIfPresent(ThreadAnchor.self, forKey: .anchor) ?? .wholePlan,
                          title: try c.decode(String.self, forKey: .title), agent: try c.decode(AgentID.self, forKey: .agent),
@@ -156,6 +162,10 @@ public enum ThreadCommand: Codable, Equatable, Sendable {
             try c.encode(Kind.snapshots, forKey: .kind)
             try c.encode(visualID, forKey: .visualID)
             try c.encode(revision, forKey: .revision)
+        case .discardEdit(let visualID, let staged):
+            try c.encode(Kind.discardEdit, forKey: .kind)
+            try c.encode(visualID, forKey: .visualID)
+            try c.encode(staged, forKey: .staged)
         case .open(_, let anchor, let title, let agent, let model, let effort):
             try c.encode(Kind.open, forKey: .kind)
             try c.encode(anchor, forKey: .anchor)

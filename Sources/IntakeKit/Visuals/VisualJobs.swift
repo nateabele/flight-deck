@@ -60,6 +60,9 @@ public struct VisualJob: Codable, Equatable, Sendable {
     /// a number, so taking another number later (a canvas checkpoint someone else holds) keeps it.
     /// nil on jobs written before, which use the revision before their own.
     public var base: Int? = nil
+    /// The draft number a move to `revision` started from (a canvas checkpoint someone else holds):
+    /// written before the draft moves, so a runner that stops between the two adopts the draft.
+    public var movedFrom: Int? = nil
 
     public init(id: String, visualID: VisualID, kind: String, brief: String, reason: String? = nil, caption: String? = nil,
                 alternate: Bool = false, by: VisualMaker, thread: ThreadID? = nil, checkpoint: Int, state: State = .queued,

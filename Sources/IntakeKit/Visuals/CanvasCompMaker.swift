@@ -60,88 +60,200 @@ public struct CanvasCompMaker: CanvasCompMaking {
         self.cli = cli; self.readyAttempts = readyAttempts; self.readyInterval = readyInterval; self.deadline = deadline
     }
 
-    /// The label an agent's checkpoint carries. A human's saved edit is labelled with its bare checkpoint id
-    /// (`CanvasAttachmentModel.save`), so a retained `<visual>-r<n>` says which path made it.
+    /// The label an agent's checkpoint carried before attempts were staged (round 5); kept for reading old canvases.
     public static func producerLabel(_ checkpoint: String) -> String { "\(checkpoint) · agent" }
-    /// A human's edit retained under its number names the staging checkpoint it was saved as, so a
-    /// retry knows its own (R2-1). One saved under its number (before staging) is labelled bare.
+    /// A `<visual>-r<n>` retained from a staging checkpoint (a human's edit, or an agent's validated
+    /// attempt) names it, so a retry knows its own (R2-1, R3-1). One saved under its number before
+    /// staging is labelled bare.
     public static func humanLabel(_ checkpoint: String, staged: String?) -> String { staged.map { "\(checkpoint) · \($0)" } ?? checkpoint }
 
+    /// A human's saved edit made into revision `revision`: the canvas retains the checkpoint the app
+    /// saved under that number (or finds it retained), and it is exported and snapshotted into the
+    /// draft. Never streams anything: the edit is already a checkpoint.
     public func makeComp(intake: UUID, visualID: String, revision: Int, draft: URL) async throws -> CanvasCompResult {
         guard revision >= 1, VisualID(rawValue: visualID) != nil else { throw CanvasCompError.failed("not a usable visual id or revision") }
+        guard Self.author(draft) == "you" else { throw CanvasCompError.failed("an agent's comp is made by attempts (makeAttempt), not here") }
         let checkpoint = CanvasCompFiles.checkpointID(visualID: visualID, revision: revision)
-        let created = try await json(["create", "--intake", intake.uuidString, "--visual", visualID])
-        guard let canvas = created["canvasId"] as? String, let document = created["documentId"] as? String else {
-            throw CanvasCompError.failed("the canvas did not say which canvas it made")
-        }
-        try await waitUntilReady(canvas, state: created["state"] as? String)
-
-        // A human's saved edit is already a checkpoint the app made: this path retains or exports it, never streams.
-        let human = Self.author(draft) == "you"
-        let staged = human ? Self.stagedFrom(draft) : nil
-        var list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
+        let (canvas, document) = try await open(intake: intake, visualID: visualID)
+        let staged = Self.stagedFrom(draft)
+        var list = try await listing(canvas)
         if let existing = Self.entry(checkpoint, in: list) {
-            // A retry of this same path finds its own checkpoint: for a staged edit, one whose label names
-            // this edit's staging checkpoint (R2-1). Anything else under the name is another writer's,
-            // and a staged edit then takes the next number.
-            // and the maker then takes the next number, whoever it is: an edit or an agent's job.
-            guard existing["label"] as? String == (human ? Self.humanLabel(checkpoint, staged: staged) : Self.producerLabel(checkpoint)) else {
-                throw CanvasCompError.taken(checkpoint)
-            }
+            // A retry of this same edit finds its own checkpoint: one whose label names this edit's staging
+            // checkpoint (R2-1). Anything else under the name is another writer's: the edit takes the next number.
+            guard existing["label"] as? String == Self.humanLabel(checkpoint, staged: staged) else { throw CanvasCompError.taken(checkpoint) }
         } else if let from = staged {
-            // A human's edit saved under a staging checkpoint (NEW-1): ThreadRunner gave it revision
-            // `revision`, so the canvas goes back to the saved edit and retains it under that number,
-            // labelled as the human's. The canvas checkpoint and the revision then agree.
+            // Saved under a staging checkpoint (NEW-1): the canvas goes back to the saved edit and retains it
+            // under the number ThreadRunner gave it, so the canvas checkpoint and the revision agree.
             guard let saved = Self.entry(from, in: list), saved["label"] as? String == from else {
                 throw CanvasCompError.failed("\(from) is not a saved edit")
             }
             let base = try await settle(canvas, on: from, saved: saved, list: &list)
             try await create(canvas, checkpoint: checkpoint, actor: "you", label: Self.humanLabel(checkpoint, staged: from), at: base)
-            list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
+            list = try await listing(canvas)
         } else {
-            guard !human else { throw CanvasCompError.failed("\(checkpoint) is not a saved edit") }
-            // The agent's NDJSON is a delta against the previous revision. The head may have moved off it (an older
-            // revision opened in edit mode, an unsaved text edit), so it goes back to that checkpoint first, on a new
-            // branch, and nothing newer is lost.
-            let from = Self.base(draft) ?? revision - 1
-            let parent = CanvasCompFiles.checkpointID(visualID: visualID, revision: from)
-            if from >= 1, let base = Self.entry(parent, in: list) {
-                _ = try await settle(canvas, on: parent, saved: base, list: &list)
-            }
-            let source = draft.appendingPathComponent(CanvasCompFiles.source)
-            if FileManager.default.fileExists(atPath: source.path) {
-                let streamed = try await call(["stream", canvas], stdin: source)
-                guard streamed.exitCode == 0 else { throw Self.failure(streamed, doing: "stream the comp") }
-                list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
-            }
-            guard let head = list["revision"] as? String, let branch = list["branchId"] as? String else {
-                throw CanvasCompError.failed("the canvas did not report its head revision")
-            }
-            try await create(canvas, checkpoint: checkpoint, actor: "producer", label: Self.producerLabel(checkpoint), at: (head, branch))
-            list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
+            throw CanvasCompError.failed("\(checkpoint) is not a saved edit")
         }
-        guard let entry = Self.entry(checkpoint, in: list), let branch = entry["branchId"] as? String else {
-            throw CanvasCompError.failed("checkpoint \(checkpoint) was not retained")
-        }
+        return try await finish(canvas, document: document, checkpoint: checkpoint, list: list, author: "you",
+                                intake: intake, visualID: visualID, revision: revision, draft: draft)
+    }
 
+    /// One agent attempt (R3-1): the agent's NDJSON streamed onto the attempt's base and retained under
+    /// its own staging checkpoint, never under `<visual>-r<n>`; exported and snapshotted into the draft
+    /// for validation. A rerun of the same attempt (a crash, a re-check) finds its checkpoint and streams
+    /// nothing again; a new attempt goes back to the base and streams its new delta.
+    ///
+    /// The stream names the head it was composed for (R3-3): the first record's `at` is the head the
+    /// base was settled to, so a head that moved meanwhile (a human typing in an open editor) refuses it,
+    /// and the attempt settles again. Every record id carries the attempt's tag, so a retried delta is
+    /// never taken for one already in the journal.
+    public func makeAttempt(intake: UUID, attempt: CanvasCompAttempt, draft: URL) async throws -> CanvasCompResult {
+        guard VisualID(rawValue: attempt.visualID) != nil else { throw CanvasCompError.failed("not a usable visual id") }
+        let (canvas, _) = try await open(intake: intake, visualID: attempt.visualID)
+        var list = try await listing(canvas)
+        if let existing = Self.entry(attempt.staging, in: list) {
+            guard existing["label"] as? String == attempt.staging else { throw CanvasCompError.failed("\(attempt.staging) is another writer's checkpoint") }
+        } else {
+            let records = try Self.records(draft.appendingPathComponent(CanvasCompFiles.source))
+            var retained = false
+            for round in 0..<Self.settleAttempts where !retained {
+                let base: (revision: String, branch: String)
+                if let r = attempt.base {
+                    let id = CanvasCompFiles.checkpointID(visualID: attempt.visualID, revision: r)
+                    guard let entry = Self.entry(id, in: list) else {
+                        throw CanvasCompError.failed("\(id), the revision this comp changes, is not in the canvas")
+                    }
+                    base = try await settle(canvas, on: id, saved: entry, list: &list)
+                } else {
+                    guard let head = list["revision"] as? String, let branch = list["branchId"] as? String else {
+                        throw CanvasCompError.failed("the canvas did not report its head revision")
+                    }
+                    base = (head, branch)
+                }
+                let tagged = try Self.tag(records, as: "\(attempt.staging)-s\(round)", at: base.revision)
+                defer { try? FileManager.default.removeItem(at: tagged) }
+                let streamed = try await call(["stream", canvas], stdin: tagged)
+                list = try await listing(canvas)
+                guard let head = list["revision"] as? String, let branch = list["branchId"] as? String else {
+                    throw CanvasCompError.failed("the canvas did not report its head revision")
+                }
+                // The stream ran whole, and nothing moved the head after its last record: retain exactly that.
+                if streamed.exitCode == 0, Self.lastCommitted(streamed.stdout).map({ $0 == head }) ?? true {
+                    try await create(canvas, checkpoint: attempt.staging, actor: "producer", label: attempt.staging, at: (head, branch))
+                    list = try await listing(canvas)
+                    retained = true
+                } else if streamed.exitCode != 0, head == base.revision || round == Self.settleAttempts - 1 {
+                    // Refused with nothing moved: the delta itself, which the agent is told about.
+                    throw Self.failure(streamed, doing: "stream the comp")
+                }
+            }
+            guard retained else { throw CanvasCompError.failed("the canvas head kept moving while the comp was streamed") }
+        }
+        return try await exportInto(draft, canvas: canvas, checkpoint: attempt.staging)
+    }
+
+    /// The validated attempt kept as revision `revision` (R3-1): `<visual>-r<n>` retained at the
+    /// attempt's checkpoint, labelled with it, and the draft's export, snapshots and reference made
+    /// from `<visual>-r<n>`. A `<visual>-r<n>` another writer holds is `taken`.
+    public func keep(intake: UUID, attempt: CanvasCompAttempt, revision: Int, draft: URL) async throws -> CanvasCompResult {
+        let checkpoint = CanvasCompFiles.checkpointID(visualID: attempt.visualID, revision: revision)
+        let label = Self.humanLabel(checkpoint, staged: attempt.staging)
+        let (canvas, document) = try await open(intake: intake, visualID: attempt.visualID)
+        var list = try await listing(canvas)
+        if let existing = Self.entry(checkpoint, in: list) {
+            guard existing["label"] as? String == label else { throw CanvasCompError.taken(checkpoint) }
+        } else {
+            guard let saved = Self.entry(attempt.staging, in: list) else { throw CanvasCompError.failed("\(attempt.staging) is not in the canvas") }
+            let base = try await settle(canvas, on: attempt.staging, saved: saved, list: &list)
+            try await create(canvas, checkpoint: checkpoint, actor: "producer", label: label, at: base)
+            list = try await listing(canvas)
+        }
+        VisualDraft.clearCanvasOutput(draft)
+        return try await finish(canvas, document: document, checkpoint: checkpoint, list: list, author: attempt.author,
+                                intake: intake, visualID: attempt.visualID, revision: revision, draft: draft)
+    }
+
+    // MARK: Pieces
+
+    /// The intake's canvas for the visual, made or found, once it is ready.
+    private func open(intake: UUID, visualID: String) async throws -> (canvas: String, document: String) {
+        let created = try await json(["create", "--intake", intake.uuidString, "--visual", visualID])
+        guard let canvas = created["canvasId"] as? String, let document = created["documentId"] as? String else {
+            throw CanvasCompError.failed("the canvas did not say which canvas it made")
+        }
+        try await waitUntilReady(canvas, state: created["state"] as? String)
+        return (canvas, document)
+    }
+
+    private func listing(_ canvas: String) async throws -> [String: Any] { try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#]) }
+
+    /// `checkpoint`'s export and snapshots in the draft.
+    private func exportInto(_ draft: URL, canvas: String, checkpoint: String) async throws -> CanvasCompResult {
         let export = draft.appendingPathComponent(CanvasCompFiles.export, isDirectory: true)
+        try? FileManager.default.removeItem(at: export)
         let exported = try await call(["export-checkpoint", canvas, checkpoint, "--out", export.path], stdin: nil)
         guard exported.exitCode == 0 else { throw Self.failure(exported, doing: "export \(checkpoint)") }
         let manifest = try Self.exportManifest(export)
         // The default set, which is `VisualSnapshotPlan`'s: every screen at the default viewport, the default screen at every viewport.
         let snapped = try await call(["snapshot", canvas, checkpoint, "--out", draft.path], stdin: nil)
         guard snapped.exitCode == 0 else { throw Self.failure(snapped, doing: "snapshot \(checkpoint)") }
-
-        let states = Self.defaultFirst(manifest.screens, manifest.defaultScreen)
-        let sizes = Self.defaultFirst(manifest.viewports, manifest.defaultViewport)
-        let ref = CanvasCompRef(canvasID: canvas, documentID: document, branchID: branch, checkpointID: checkpoint, screens: states,
-                                viewports: sizes, createdBy: Self.author(draft), intakeID: intake, visualID: visualID, revision: revision)
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
-        try encoder.encode(ref).write(to: draft.appendingPathComponent(CanvasCompFiles.ref), options: .atomic)
-        return CanvasCompResult(states: states, sizes: sizes, entry: CanvasCompFiles.export + "/" + manifest.entry)
+        return CanvasCompResult(states: Self.defaultFirst(manifest.screens, manifest.defaultScreen),
+                                sizes: Self.defaultFirst(manifest.viewports, manifest.defaultViewport),
+                                entry: CanvasCompFiles.export + "/" + manifest.entry)
     }
 
-    // MARK: Pieces
+    /// The revision's export, snapshots and `canvas.ref.json`, from its retained checkpoint.
+    private func finish(_ canvas: String, document: String, checkpoint: String, list: [String: Any], author: String,
+                        intake: UUID, visualID: String, revision: Int, draft: URL) async throws -> CanvasCompResult {
+        guard let entry = Self.entry(checkpoint, in: list), let branch = entry["branchId"] as? String else {
+            throw CanvasCompError.failed("checkpoint \(checkpoint) was not retained")
+        }
+        let result = try await exportInto(draft, canvas: canvas, checkpoint: checkpoint)
+        let ref = CanvasCompRef(canvasID: canvas, documentID: document, branchID: branch, checkpointID: checkpoint, screens: result.states,
+                                viewports: result.sizes, createdBy: author, intakeID: intake, visualID: visualID, revision: revision)
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        try encoder.encode(ref).write(to: draft.appendingPathComponent(CanvasCompFiles.ref), options: .atomic)
+        return result
+    }
+
+    /// The agent's NDJSON as compact records (`{id, ops, …}`), the only lines an agent's comp may hold:
+    /// a raw engine command could retain or restore checkpoints itself.
+    static func records(_ source: URL) throws -> [[String: Any]] {
+        guard let text = try? String(contentsOf: source, encoding: .utf8) else {
+            throw CanvasCompError.failed("\(CanvasCompFiles.source) is missing; write the comp's records there")
+        }
+        let lines = text.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !lines.isEmpty else { throw CanvasCompError.failed("\(CanvasCompFiles.source) holds no records") }
+        return try lines.enumerated().map { i, line in
+            guard let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  record["id"] is String, record["ops"] is [Any] else {
+                throw CanvasCompError.failed("line \(i + 1) of \(CanvasCompFiles.source) is not a record {\"id\", \"ops\"}")
+            }
+            return record
+        }
+    }
+
+    /// The records as streamed: each id prefixed with `tag`, the first naming its base `at`, the rest
+    /// following it. Written to a file of their own; the draft's source is left as the agent wrote it.
+    static func tag(_ records: [[String: Any]], as tag: String, at base: String) throws -> URL {
+        var lines: [String] = []
+        for (i, var record) in records.enumerated() {
+            record["id"] = "\(tag)-\(record["id"] as? String ?? "")"
+            record["at"] = i == 0 ? base : nil
+            lines.append(String(decoding: try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]), as: UTF8.self))
+        }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("fd-comp-\(UUID().uuidString).ndjson")
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: url)
+        return url
+    }
+
+    /// The revision the stream's last committed record made, from its result lines; nil when none says.
+    static func lastCommitted(_ stdout: Data) -> String? {
+        String(decoding: stdout, as: UTF8.self).split(whereSeparator: \.isNewline).compactMap { line -> String? in
+            guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  object["status"] as? String == "committed" else { return nil }
+            return object["revision"] as? String
+        }.last
+    }
 
     /// One `flightdeck canvas` run, bounded by `deadline`.
     private func call(_ arguments: [String], stdin: URL?) async throws -> CanvasCLIResult {
@@ -274,13 +386,6 @@ public struct CanvasCompMaker: CanvasCompMaking {
         guard let data = try? Data(contentsOf: draft.appendingPathComponent("visual.json")),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return object["from"] as? String
-    }
-
-    /// `visual.json`'s `base`: the revision an agent's delta goes onto, which ThreadRunner writes.
-    static func base(_ draft: URL) -> Int? {
-        guard let data = try? Data(contentsOf: draft.appendingPathComponent("visual.json")),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return object["base"] as? Int
     }
 
     /// `visual.json`'s `createdBy` (`round` for a round's request), else `thread`.

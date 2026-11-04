@@ -119,16 +119,27 @@ public final class ProviderHost: VisualProviderHosting, @unchecked Sendable {
 
     // MARK: - Generating
 
-    public func generate(_ offer: VisualKindOffer, draft: URL, intake: UUID, visualID: VisualID, revision: Int) async
-        -> VisualGenerateOutcome {
+    public func keepComp(intake: UUID, attempt: CanvasCompAttempt, revision: Int, draft: URL) async -> VisualGenerateOutcome {
+        guard let canvas else { return .failed(Self.compsUnavailable) }
+        return await Self.comp { try await canvas.keep(intake: intake, attempt: attempt, revision: revision, draft: draft) }
+    }
+
+    /// A canvas call's outcome, in the job's words.
+    static func comp(_ call: () async throws -> CanvasCompResult) async -> VisualGenerateOutcome {
+        do { return .comp(try await call()) }
+        catch CanvasCompError.appNotRunning { return .failed("open Flight Deck to make comps") }
+        catch CanvasCompError.canvasDisabled { return .failed(Self.compsUnavailable) }
+        catch CanvasCompError.taken { return .taken }
+        catch CanvasCompError.failed(let why) { return .failed("the canvas couldn't make the comp: \(why)") }
+        catch { return .failed("the canvas couldn't make the comp: \(error)") }
+    }
+
+    public func generate(_ offer: VisualKindOffer, draft: URL, intake: UUID, visualID: VisualID, revision: Int,
+                         attempt: CanvasCompAttempt?) async -> VisualGenerateOutcome {
         if offer.output == ProviderKind.Output.canvas.rawValue {
             guard let canvas else { return .failed(Self.compsUnavailable) }
-            do { return .comp(try await canvas.makeComp(intake: intake, visualID: visualID.rawValue, revision: revision, draft: draft)) }
-            catch CanvasCompError.appNotRunning { return .failed("open Flight Deck to make comps") }
-            catch CanvasCompError.canvasDisabled { return .failed(Self.compsUnavailable) }
-            catch CanvasCompError.taken { return .taken }
-            catch CanvasCompError.failed(let why) { return .failed("the canvas couldn't make the comp: \(why)") }
-            catch { return .failed("the canvas couldn't make the comp: \(error)") }
+            guard let attempt else { return .failed("a comp is made by an attempt, which this job did not name") }
+            return await Self.comp { try await canvas.makeAttempt(intake: intake, attempt: attempt, draft: draft) }
         }
         guard offer.hasGenerator else { return .nothingToRun }
         guard let folder = offer.providerFolder,

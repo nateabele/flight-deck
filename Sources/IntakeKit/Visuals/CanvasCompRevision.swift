@@ -144,7 +144,8 @@ public enum CanvasCompRevision {
             }
         }
         var revision = try reserve()
-        for _ in 0..<8 {
+        let first = revision
+        for hop in 1...TurnContext.keepHops {
             if let made = store.revision(id, r: revision) {
                 guard made.manifest.madeBy == .you, made.manifest.job == job.key else { revision = try reserve(past: revision); continue }
                 try VisualLock.with(id, intakeDirectory: intakeDirectory) {
@@ -156,9 +157,12 @@ public enum CanvasCompRevision {
             }
             do { return try await make(job, revision: revision, id: id, tapes: tapes, store: store, threads: threads, intake: intake,
                                        maker: maker, madeOnCheckpoint: madeOnCheckpoint) }
-            catch Failure.maker(.taken) { revision = try reserve(past: revision) }
+            catch Failure.maker(.taken) {
+                guard hop < TurnContext.keepHops else { throw Failure.taken(TurnContext.heldMessage(job.visualID, first: first, last: revision)) }
+                revision = try reserve(past: revision)
+            }
         }
-        throw Failure.taken("no free revision of \(job.visualID) was found for the edit")
+        throw Failure.taken(TurnContext.heldMessage(job.visualID, first: first, last: revision))
     }
 
     private static func make(_ job: CanvasCompEditJob, revision: Int, id: VisualID, tapes: TapeStore, store: DiskVisualStore, threads: ThreadStore,
