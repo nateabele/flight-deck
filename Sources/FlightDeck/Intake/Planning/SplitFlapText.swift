@@ -72,13 +72,6 @@ struct SplitFlapText: View {
         focused && event == .keyDown
     }
 
-    /// The same, read from `NSApp.currentEvent` as focus moves. That is the last event the app
-    /// took, kept until the next: a keystroke from earlier counts only while it is current, so a
-    /// focus move VoiceOver or code makes later does not open the card.
-    static func isKeyboardFocus(focused: Bool, current: NSEvent?) -> Bool {
-        isKeyboardFocus(focused: focused, event: HandledEvent.current(current)?.type)
-    }
-
     /// Width as drawn: the font's advance plus `tracking` after every character.
     private var measure: (String) -> CGFloat {
         let base = LabelFit.measureWith(nsFont)
@@ -112,7 +105,7 @@ struct SplitFlapText: View {
                 .focusable(abbreviated && isFocusable, interactions: .activate)
                 .focused($focused)
                 .onChange(of: focused) { _, now in
-                    keyboardFocused = Self.isKeyboardFocus(focused: now, current: NSApp.currentEvent)
+                    keyboardFocused = Self.isKeyboardFocus(focused: now, event: NSApp.currentEvent?.type)
                 }
                 .onHover { inside in if ownsHover { intent.hover(hoverID, inside) } }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

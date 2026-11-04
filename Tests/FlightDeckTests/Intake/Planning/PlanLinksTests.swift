@@ -171,18 +171,20 @@ final class PlanLinksTests: XCTestCase {
     }
 
     @MainActor
-    private func mouse(_ type: NSEvent.EventType, at point: NSPoint, in view: NSView, command: Bool, window: NSWindow) -> NSEvent {
+    private func mouse(_ type: NSEvent.EventType, at point: NSPoint, in view: NSView, command: Bool, window: NSWindow,
+                       age: TimeInterval = 0) -> NSEvent {
         NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: command ? [.command] : [],
-                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                           timestamp: ProcessInfo.processInfo.systemUptime - age, windowNumber: window.windowNumber, context: nil,
                            eventNumber: 0, clickCount: 1, pressure: 1)!
     }
 
     @MainActor
-    private func click(_ view: PlanNSTextView, at point: NSPoint, command: Bool, window: NSWindow) {
+    /// `age` dates the click's events that many seconds back: a click AppKit dispatches late.
+    private func click(_ view: PlanNSTextView, at point: NSPoint, command: Bool, window: NSWindow, age: TimeInterval = 0) {
         // AppKit's own click tracks the mouse until the up: queue it first, so the loop ends. A
         // ⌘-click on a link never reaches it, so its up is drained here.
-        window.postEvent(mouse(.leftMouseUp, at: point, in: view, command: command, window: window), atStart: false)
-        view.mouseDown(with: mouse(.leftMouseDown, at: point, in: view, command: command, window: window))
+        window.postEvent(mouse(.leftMouseUp, at: point, in: view, command: command, window: window, age: age), atStart: false)
+        view.mouseDown(with: mouse(.leftMouseDown, at: point, in: view, command: command, window: window, age: age))
         while window.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) != nil {}
     }
 
@@ -249,7 +251,7 @@ final class PlanLinksTests: XCTestCase {
     /// AppKit keeps `NSApp.currentEvent` as the last event the app took until it takes another,
     /// so a press that arrives with no event of its own (VoiceOver's) can find an old plain click
     /// there: one another window handled, or one this window handled seconds ago. Neither is this
-    /// press, and it opens. A plain click this window is handling now still places the caret.
+    /// press, and it opens.
     @MainActor
     func testAnAccessibilityPressAfterAnOldPlainClickStillOpens() {
         let text = "Read [the doc](docs/x.md)."
@@ -269,10 +271,38 @@ final class PlanLinksTests: XCTestCase {
         view.clicked(onLink: "docs/x.md", at: at + 1)
         XCTAssertEqual(recorder.opened, [target], "this window's click from five seconds ago is not this press")
 
-        recorder.opened = []
-        Self.take(Self.plainUp(window: window.windowNumber, at: ProcessInfo.processInfo.systemUptime))
-        view.clicked(onLink: "docs/x.md", at: at + 1)
-        XCTAssertEqual(recorder.opened, [], "the plain click being handled places the caret and opens nothing")
+    }
+
+    /// AppKit calls `clicked(onLink:at:)` from inside `-[NSTextView mouseDown:]` for a click, and
+    /// from `-[NSAccessibilityElement accessibilityPerformPress]` (the text's AXLink) for VoiceOver.
+    /// A plain click dispatched late — a busy main thread, a long layout — is still a click in an
+    /// editor: the caret goes there and nothing opens, however old its events are.
+    @MainActor
+    func testALatePlainClickStillPlacesTheCaret() {
+        let text = "Read [the doc](docs/x.md) now."
+        let (coordinator, view, window, recorder) = editor(text)
+        defer { coordinator.timer?.invalidate(); window.close(); Self.take(Self.harmless()) }
+        let doc = (text as NSString).range(of: "the doc")
+        click(view, at: point(of: "the doc", in: view), command: false, window: window, age: 5)
+        XCTAssertEqual(recorder.opened, [], "a plain click never navigates")
+        XCTAssertTrue(NSLocationInRange(view.selectedRange().location, NSRange(location: doc.location, length: doc.length + 1)),
+                      "\(view.selectedRange())")
+    }
+
+    /// VoiceOver's press on the AXLink right after a plain click in the same window: the click's
+    /// mouse-up is still `NSApp.currentEvent`, and is not this press's cause. It opens.
+    @MainActor
+    func testAnAccessibilityPressRightAfterAPlainClickOpens() throws {
+        let text = "Read [the doc](docs/x.md) now."
+        let (coordinator, view, window, recorder) = editor(text)
+        defer { coordinator.timer?.invalidate(); window.close(); Self.take(Self.harmless()) }
+        click(view, at: point(of: "the doc", in: view), command: false, window: window)
+        XCTAssertEqual(recorder.opened, [])
+        XCTAssertEqual(NSApp.currentEvent?.type, .leftMouseUp, "the click's up is still the current event")
+        let link = try XCTUnwrap(((view.accessibilityAttributeValue(.children) as? [Any]) ?? [])
+            .compactMap { $0 as? NSAccessibilityElement }.first { $0.accessibilityRole() == .link }, "the AXLink")
+        _ = link.accessibilityPerformPress()
+        XCTAssertEqual(recorder.opened, [URL(fileURLWithPath: "/Users/me/larkOS/docs/x.md")])
     }
 
     @MainActor
