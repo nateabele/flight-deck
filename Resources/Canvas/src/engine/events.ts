@@ -154,7 +154,7 @@ export class Replayer {
   /** The state after the last event that left the document at `revision`, rebuilt from the nearest keyframe. */
   /**
    * What a rollback to `source` leaves tombstoned, from the journal so far. These records, and only these, keep a removed node ID tombstoned:
-   * - a checkpoint made by `checkpoint.create`: every node ID in it;
+   * - a checkpoint made by `checkpoint.create`: every node ID in it, and every node its dependencies reference (external and inherited cross-node edges), on any branch;
    * - an annotation: its `nodeId` and its `fallback.ancestry` IDs;
    * - a sent comment (`feedback.sent`, the delivery outbox's frozen context): its selection node and its threads' `nodeId` and ancestry.
    * The before/source captures history takes of itself (`history-` checkpoints, carried by `restore.applied` lineage and `history.applied`) do not count.
@@ -164,7 +164,13 @@ export class Replayer {
   rollbackRetention(source: HydratedCheckpoint): RollbackRetention {
     const referenced = new Set<string>(), thread = (t: Annotation) => { referenced.add(t.nodeId); for (const id of t.fallback.ancestry) referenced.add(id); };
     for (const event of this.events) {
-      if (event.kind === 'checkpoint.created') for (const id of Object.keys(event.payload.nodes)) referenced.add(id);
+      if (event.kind === 'checkpoint.created') {
+        for (const id of Object.keys(event.payload.nodes)) referenced.add(id);
+        // The nodes its semantic dependencies point at (external and inherited references) are not in its node set but it still names them.
+        const held = this.seenCheckpoints.get(event.payload.id)?.dependencies;
+        for (const ref of held?.nodeReferences ?? []) referenced.add(ref.to);
+        for (const id of held?.inheritedContext.nodeRefs ?? []) referenced.add(id);
+      }
       else if (event.kind === 'annotation.changed') thread(event.payload);
       else if (event.kind === 'feedback.sent') {
         const { selection, threads } = event.originalIntent.context;

@@ -267,3 +267,37 @@ test('scoped release agrees between a sealed snapshot and full replay when the r
   assert.equal(fast.recoveryStatus!.mode, 'snapshot'); assert.equal(full.recoveryStatus!.mode, 'full');
   assert.deepEqual(fast.state, engine.state); assert.deepEqual(full.state, engine.state);
 });
+
+// P2-4: a retained checkpoint also names the nodes its semantic dependencies point at, though they are not in its node set.
+test('a retained scoped checkpoint reserves the external node its reference points at', async () => {
+  const { engine, add, checkpoint, restore } = await setup();
+  await checkpoint('base');
+  await add('home');
+  await add('lab', 'sidebar', { type: 'Label', props: { text: 'Home', forId: 'home' } });
+  await checkpoint('side', 'sidebar');
+  assert.ok(!Object.keys(engine.checkpoints.find((c: any) => c.id === 'side')!.nodes).includes('home'));
+  await restore('base');
+  assert.ok(engine.state.tombstones.includes('home'), 'the sidebar checkpoint still points at home');
+  assert.ok(engine.state.tombstones.includes('lab'), 'and holds lab, which the restore removed');
+  await refuses(add('home'));
+});
+test('a retained checkpoint on another branch reserves its reference targets too', async () => {
+  const { engine, add, checkpoint, restore } = await setup();
+  await checkpoint('base');
+  await engine.submit({ kind: 'branch.fork', eventId: 'fork-x', actorId: 'tester', branchId: 'x', label: 'x', expectedRevision: engine.state.revision } as any);
+  await add('home'); await add('lab', 'sidebar', { type: 'Label', props: { text: 'Home', forId: 'home' } });
+  await checkpoint('side', 'sidebar');
+  await restore('base');
+  await refuses(add('home'));
+});
+test('a reference target survives sealed-snapshot recovery of the rollback', async () => {
+  const { engine, host, options, add, edit, checkpoint, restore } = await setup(4, true);
+  await checkpoint('base'); await add('home'); await add('lab', 'sidebar', { type: 'Label', props: { text: 'Home', forId: 'home' } }); await checkpoint('side', 'sidebar');
+  while (engine.lastSeq % 4 !== 0) await edit([{ op: 'setProps', nodeId: 'main', set: { pad: engine.lastSeq }, unset: [] }]);
+  await restore('base'); await add('other');
+  assert.ok(host.bundle.snapshot!.sealed && host.bundle.snapshot!.throughSeq < host.bundle.lastSeq);
+  const reopened = await CanvasEngine.open(Object.assign(new MemoryCanvasHost(), { bundle: structuredClone(host.bundle), blobs: new Map(host.blobs) }), 'canvas-a', { ...options, lease: host.lease });
+  await reopened.verified();
+  assert.equal(reopened.recoveryStatus!.mode, 'snapshot'); assert.deepEqual(reopened.state, engine.state);
+  assert.ok(reopened.state.tombstones.includes('home'));
+});
