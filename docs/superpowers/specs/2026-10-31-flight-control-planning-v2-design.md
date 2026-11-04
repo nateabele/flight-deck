@@ -853,8 +853,9 @@ The code and `docs/ARCHITECTURE.md` ("Visual providers") are the truth.
     and streams its new delta; every streamed record id carries the attempt's tag, so the engine never
     takes a retried record for one it has. `comp.ndjson` may hold only compact records.
   - **The base is the job's (R3-2, R3-4, W2A-16).** `VisualJob.base` is set when the job is made: the
-    newest comp revision in the block the agent is shown, never a non-comp primary (nil when there is
-    none). A job made before takes it when it runs and keeps it; one whose number another maker
+    block's primary when it is a comp, else the newest comp in the block (never a non-comp primary,
+    and never an alternate the human did not choose over a comp primary, NEW-8); nil when there is
+    none. A job made before takes it when it runs and keeps it; one whose number another maker
     published takes it again. The maker gets it as an argument, never from the draft and never as the
     number before its own.
   - **The stream names its base (R3-3).** The first record's `at` is the head the base was settled

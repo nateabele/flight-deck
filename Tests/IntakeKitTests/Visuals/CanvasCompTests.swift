@@ -5,7 +5,7 @@ import CryptoKit
 /// A canvas behind `flightdeck canvas …`, as the app answers it: one intake canvas, its head, its checkpoints, and the
 /// files `export-checkpoint` and `snapshot` write. Every call is logged by its verb.
 final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
-    struct Checkpoint { var rev: Int; var branch: String; var label: String; var content = ""; var children: [String] = [] }
+    struct Checkpoint { var rev: Int; var branch: String; var label: String; var content = ""; var children: [String] = []; var parents: [String: String] = [:] }
     private let lock = NSLock()
     private var _log: [[String]] = []
     private var nextRev = 1
@@ -15,6 +15,12 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
     private(set) var content = ""
     /// The root's children at the head: every node an op names; a `del` of each empties the head.
     private(set) var children: [String] = []
+    /// Each node's parent, for the subtree a `del` removes.
+    private var parents: [String: String] = [:]
+    /// Ids the head can never take again, as the engine keeps them (NEW-7): a `del` tombstones its
+    /// subtree (`reduce.ts`), and a restore tombstones every node of the head the checkpoint does not
+    /// hold, keeping the head's own tombstones (`restore.ts`). An `add` of one is refused (`identity`).
+    private(set) var tombstones: Set<String> = []
     /// A verb that fails once (exit 1), then answers as usual.
     var failOnce: String?
     /// After this `apply` kind (or verb) answers, the head moves once, as another writer would;
@@ -46,7 +52,7 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
             if let content { self.content = content; nextRev += 1; head.rev = nextRev }
             if let children { self.children = children }
             checkpoints[checkpoint] = Checkpoint(rev: head.rev, branch: head.branch, label: label ?? CanvasCompMaker.producerLabel(checkpoint),
-                                                 content: self.content, children: self.children)
+                                                 content: self.content, children: self.children, parents: parents)
         }
     }
     /// What an unsaved human text edit does: a new revision on another branch (a restore, then a `text` op).
@@ -90,19 +96,45 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
             // What the head holds afterwards: each record's ops, whatever its id.
             let halt = haltAfterRecords
             haltAfterRecords = nil
+            var refused: [String] = []
             for record in records.prefix(halt ?? records.count) {
                 let ops = record["ops"] as? [[String: Any]] ?? []
                 let deleted = ops.filter { $0["op"] as? String == "del" }.compactMap { $0["id"] as? String }
                 if !deleted.isEmpty || ops.contains(where: { $0["id"] as? String == "root" }) {
-                    children.removeAll { deleted.contains($0) }
+                    for id in deleted {
+                        let gone = children.filter { node in
+                            var at: String? = node
+                            while let a = at { if a == id { return true }; at = parents[a] }
+                            return false
+                        }
+                        children.removeAll { gone.contains($0) }
+                        tombstones.formUnion(gone)
+                    }
                     if children.isEmpty { content = "" }
                     continue
                 }
+                // An `add` names its node and every kid; none may be held or tombstoned.
+                var added: [(id: String, parent: String)] = []
+                func collect(_ node: [String: Any], under parent: String) {
+                    guard let id = node["id"] as? String else { return }
+                    added.append((id, parent))
+                    for kid in node["kids"] as? [[String: Any]] ?? [] { collect(kid, under: id) }
+                }
+                for op in ops where op["op"] as? String == "add" { collect(op, under: op["to"] as? String ?? "root") }
+                if added.contains(where: { children.contains($0.id) || tombstones.contains($0.id) }) {
+                    refused.append(#"{"status":"refused","code":"identity","message":"ID cannot be reused"}"#)
+                    continue
+                }
+                for (id, parent) in added { children.append(id); parents[id] = parent }
                 for id in ops.compactMap({ $0["id"] as? String }) where id != "root" && !children.contains(id) { children.append(id) }
                 content += String(decoding: try JSONSerialization.data(withJSONObject: ops, options: [.sortedKeys]), as: UTF8.self)
             }
             nextRev += 1; head.rev = nextRev
             if halt != nil { return CanvasCLIResult(exitCode: 1, stdout: Data(), stderr: "flightdeck: stream halted (1 committed)") }
+            if !refused.isEmpty {
+                return CanvasCLIResult(exitCode: 1, stdout: Data(refused.joined(separator: "\n").utf8),
+                                       stderr: "flightdeck: stream finished: \(records.count - refused.count) committed, 0 rejected, \(refused.count) refused")
+            }
             return CanvasCLIResult(exitCode: 0, stdout: Data(), stderr: "")
         case "apply":
             let command = try JSONSerialization.jsonObject(with: Data(arguments[2].utf8)) as! [String: Any]
@@ -116,7 +148,7 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
                     return CanvasCLIResult(exitCode: 1, stdout: Data(), stderr: "flightdeck: stale: the head moved")
                 }
                 checkpoints[command["checkpointId"] as! String] = Checkpoint(rev: head.rev, branch: head.branch, label: command["label"] as? String ?? "",
-                                                                             content: content, children: children)
+                                                                             content: content, children: children, parents: parents)
                 return ok(["revision": "rev\(head.rev)"])
             case "scope.inspect": return ok(["scopeHash": String(repeating: "a", count: 64), "revision": "rev\(head.rev)"])
             case "restore.preview": return ok(["plan": ["planHash": String(repeating: "b", count: 64)]])
@@ -127,7 +159,11 @@ final class FakeCanvasCLI: CanvasCLI, @unchecked Sendable {
                 let target = request["checkpointId"] as! String
                 restoredTo.append(target)
                 content = checkpoints[target]?.content ?? ""
-                children = checkpoints[target]?.children ?? []
+                let restored = checkpoints[target]?.children ?? []
+                tombstones.formUnion(children.filter { !restored.contains($0) })
+                tombstones.subtract(restored)
+                children = restored
+                parents = checkpoints[target]?.parents ?? [:]
                 nextRev += 1; head = (nextRev, "restored-\(nextRev)")
                 return ok(["revision": "rev\(head.rev)", "branchId": head.branch])
             default: return ok([:])
@@ -803,9 +839,10 @@ final class CanvasCompThreadTests: XCTestCase {
         XCTAssertTrue(made.contains("R1"), "attempt 2 went onto the base, not onto attempt 1: \(made)")
     }
 
-    /// R3-2, R3-4, NEW-6: a job's delta goes onto the newest comp the agent was shown, never the number
-    /// before its own; a job written before `base` takes it when it runs, and records it.
-    func testAJobsDeltaGoesOntoTheNewestCompNotTheNumberBeforeItsOwn() async throws {
+    /// R3-2, R3-4, NEW-8: a job's delta goes onto the primary when it is a comp (the newest comp only when
+    /// it is not, NEW-6), never an alternate the human did not choose nor the number before its own; a
+    /// job written before `base` takes it when it runs, and records it.
+    func testAJobsDeltaGoesOntoTheCompPrimaryNotTheNewestCompNorTheNumberBeforeItsOwn() async throws {
         try writeR1()
         try writeAlternateR2()
         let cli = FakeCanvasCLI()
@@ -824,10 +861,10 @@ final class CanvasCompThreadTests: XCTestCase {
         let job = try XCTUnwrap(jobs.jobs(vid).first { $0.id == "cp1-0" })
         XCTAssertEqual(job.state, .done, job.failure ?? "")
         XCTAssertEqual(job.revision, 4)
-        XCTAssertEqual(job.base, 2, "the newest comp in the filmstrip, recorded")
-        XCTAssertEqual(job.baseCheckpoint, "pairing-r2")
+        XCTAssertEqual(job.base, 1, "the primary, a comp, recorded (NEW-8)")
+        XCTAssertEqual(job.baseCheckpoint, "pairing-r1")
         let made = try XCTUnwrap(page(4))
-        XCTAssertTrue(made.contains("R2") && made.contains("AGENT") && !made.contains("R3"), made)
+        XCTAssertTrue(made.contains("R1") && made.contains("AGENT") && !made.contains("R2") && !made.contains("R3"), made)
     }
 
     /// R3-3: the head moved (a human typing in an open editor) between the restore and the stream:
@@ -985,6 +1022,73 @@ final class CanvasCompThreadTests: XCTestCase {
         let made = try XCTUnwrap(page(1))
         XCTAssertEqual(made.components(separatedBy: "ONE").count - 1, 1, made)
         XCTAssertEqual(made.components(separatedBy: "TWO").count - 1, 1, made)
+    }
+
+    // MARK: NEW-7 (tombstones)
+
+    /// A comp agent whose attempt `k` adds `home` with `titles[k-1]` as its title, as the provider's
+    /// own instructions do, and declares its one screen.
+    final class AddingCompAgent: ThreadTurnExecuting, @unchecked Sendable {
+        let titles: [String]
+        let lock = NSLock()
+        var runs = 0
+        init(_ titles: [String]) { self.titles = titles }
+        static func records(_ title: String) -> String {
+            #"{"id":"home","ops":[{"op":"add","to":"root","id":"home","type":"VStack","kids":[{"id":"home-title","type":"Text","props":{"text":"\#(title)"}}]}]}"#
+                + "\n" + #"{"id":"settings","ops":[{"op":"add","to":"root","id":"settings","type":"VStack"}]}"# + "\n"
+        }
+        func run(_ r: ThreadTurnRequest) async throws -> ThreadTurnOutcome {
+            if let draft = r.writable {
+                let title = lock.withLock { runs += 1; return titles[min(runs, titles.count) - 1] }
+                try Data(Self.records(title).utf8).write(to: draft.appendingPathComponent(CanvasCompFiles.source))
+                try Data(#"{"title":"Pairing"}"#.utf8).write(to: draft.appendingPathComponent("visual.json"))
+            }
+            return .answered(ThreadAnswer(reply: "ok"), sessionID: "s")
+        }
+    }
+
+    /// Skips (naming NEW-7 and the job's failure) while the engine refuses the re-added ids; once NEW-7
+    /// is fixed the job is made and the test's own assertions run.
+    private func skipWhileNEW7(_ job: VisualJob, _ why: String) throws {
+        if job.state != .done { throw XCTSkip("\(why). The job failed: \(job.failure ?? "")") }
+    }
+
+    /// NEW-7: a retry adds `home` again after the restore to the base tombstoned it.
+    func testARetryThatAddsTheSameIdsIsMade() async throws {
+        let cli = FakeCanvasCLI()
+        try queueCompJob(alternate: false)
+        await runJobs(cli, agent: AddingCompAgent(["see https://evil.example/x", "FIXED"]))
+        let job = try XCTUnwrap(firstJob)
+        try skipWhileNEW7(job, "NEW-7: a restore to the base tombstones attempt 1's ids, so the retry's `add home` is refused (identity); waits for the canvas session's answer")
+        XCTAssertEqual(job.state, .done, job.failure ?? "")
+        let made = try XCTUnwrap(page(1))
+        XCTAssertTrue(made.contains("FIXED") && !made.contains("evil"), made)
+    }
+
+    /// NEW-7: a new job adds `home` on a canvas whose failed job used `home`.
+    func testANewJobAddsAnIdAFailedJobUsed() async throws {
+        let cli = FakeCanvasCLI()
+        cli.retain("pairing-job-old-a1", label: "pairing-job-old-a1", content: "OLDJOB", children: ["home", "home-title"])
+        try queueCompJob(alternate: false)
+        await runJobs(cli, agent: AddingCompAgent(["Welcome"]))
+        let job = try XCTUnwrap(firstJob)
+        try skipWhileNEW7(job, "NEW-7: the anchor's `del` tombstones the failed job's `home`, so the new job's `add home` is refused (identity); waits for the canvas session's answer")
+        XCTAssertEqual(job.state, .done, job.failure ?? "")
+        let made = try XCTUnwrap(page(1))
+        XCTAssertTrue(made.contains("Welcome") && !made.contains("OLDJOB"), made)
+    }
+
+    /// NEW-7: a stream that committed `home` and halted resumes: its retry adds `home` again.
+    func testAPartlyCommittedStreamThatAddsResumes() async throws {
+        let cli = FakeCanvasCLI()
+        cli.haltAfterRecords = 1
+        try queueCompJob(alternate: false)
+        await runJobs(cli, agent: AddingCompAgent(["Welcome"]))
+        let job = try XCTUnwrap(firstJob)
+        try skipWhileNEW7(job, "NEW-7: the restore after a partial stream tombstones the committed `home`, so the resumed `add home` is refused (identity); waits for the canvas session's answer")
+        XCTAssertEqual(job.state, .done, job.failure ?? "")
+        let made = try XCTUnwrap(page(1))
+        XCTAssertEqual(made.components(separatedBy: "Welcome").count - 1, 1, made)
     }
 
     /// R2-4: a runner that moved the edit into its revision and died before the block write: the

@@ -288,8 +288,8 @@ extension ThreadKeeper {
                                     alternate: ask.alternate, by: .round(label), checkpoint: cp,
                                     state: approved.contains(ask.kind) ? .queued : .suggested, cost: offer?.cost,
                                     maker: record.maker, createdAt: now())
-                // The comp the round was shown, which its comp changes (R3-2, R3-4, NEW-6).
-                job.base = DiskVisualStore(intakeDirectory: tapeStore.intakeDirectory).newestComp(id)
+                // The comp the round was shown, which its comp changes (R3-2, R3-4, NEW-6, NEW-8).
+                job.base = DiskVisualStore(intakeDirectory: tapeStore.intakeDirectory).compBase(id)
                 if offer == nil || offer?.unavailable != nil {
                     job.state = .failed
                     job.failure = offer?.unavailable ?? "there is no visual kind \(ask.kind)"
@@ -335,8 +335,8 @@ extension TurnContext {
             }
             // A turn rerun after a crash finds its job already there, maybe already made.
             if await keeper.jobs(job.visualID).contains(where: { $0.id == job.id }) { continue }
-            // The comp the agent is shown, which its comp changes (R3-2, R3-4, NEW-6).
-            job.base = DiskVisualStore(intakeDirectory: keeper.tapeStore.intakeDirectory).newestComp(job.visualID)
+            // The comp the agent is shown, which its comp changes (R3-2, R3-4, NEW-6, NEW-8).
+            job.base = DiskVisualStore(intakeDirectory: keeper.tapeStore.intakeDirectory).compBase(job.visualID)
             await keeper.saveJob(job)
         }
     }
@@ -494,10 +494,10 @@ extension TurnContext {
         guard HeadlessCommand.threadConfinesWrites(choice.agent) else { return await fail(VisualKindCatalogue.agentCannotMakeVisuals) }
 
         // The comp the agent is shown, which a comp's delta goes onto (R3-2, R3-4, NEW-6): set when the job
-        // was made; a job made before that takes the newest comp in the block now, and keeps it. A comp job
+        // was made; a job made before that takes it now (the comp primary, else the newest comp), and keeps it. A comp job
         // records the checkpoint its attempts go back to before attempt 1: that comp's, or with none, its
         // own anchor at the canvas head (NEW-5), which a rerun reuses.
-        if job.baseCheckpoint == nil, job.base == nil { job.base = DiskVisualStore(intakeDirectory: directory).newestComp(job.visualID) }
+        if job.baseCheckpoint == nil, job.base == nil { job.base = DiskVisualStore(intakeDirectory: directory).compBase(job.visualID) }
         if offer.output == "canvas", job.baseCheckpoint == nil {
             job.baseCheckpoint = job.base.map { CanvasCompFiles.checkpointID(visualID: job.visualID.rawValue, revision: $0) }
                 ?? CanvasCompAttempt.anchorID(visualID: job.visualID.rawValue, job: job.id)

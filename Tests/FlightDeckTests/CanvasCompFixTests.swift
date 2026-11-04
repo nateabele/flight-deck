@@ -309,6 +309,28 @@ final class CanvasCompFixTests: XCTestCase {
         XCTAssertNil(nodes["home"], "r1's screen is not in the anchor")
     }
 
+    /// NEW-7 on the real engine: attempt 2 adds the same ids as attempt 1 (`home`, as the provider's
+    /// instructions do). The restore to the base tombstones attempt 1's ids, so the engine refuses the
+    /// re-add; skipped, with the engine's own words, until the canvas session's answer lands.
+    func testARetryThatAddsTheSameIdsIsMadeOnTheRealEngine() async throws {
+        let draft = root.appendingPathComponent("draft-retry", isDirectory: true)
+        try FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
+        func attempt(_ k: Int, title: String) async throws {
+            let records = #"{"id":"home","ops":[{"op":"add","to":"root","id":"home","type":"VStack","kids":[{"id":"home-title","type":"Text","props":{"text":"\#(title)"}}]}]}"#
+                + "\n" + #"{"id":"declare","ops":[{"op":"set","id":"root","props":{"screens":[{"id":"home","label":"Home"}],"viewports":[{"id":"phone","profile":"iPhone 15","width":390,"height":844}],"defaultScreen":"home","defaultViewport":"phone"}}]}"# + "\n"
+            try Data(records.utf8).write(to: draft.appendingPathComponent(CanvasCompFiles.source))
+            let a = CanvasCompAttempt(visualID: "pairing", base: CanvasCompAttempt.anchorID(visualID: "pairing", job: "cp1-0"), anchors: true,
+                                      staging: CanvasCompAttempt.stagingID(visualID: "pairing", job: "cp1-0", attempt: k), author: "round")
+            _ = try await maker.makeAttempt(intake: intake, attempt: a, draft: draft)
+        }
+        try await attempt(1, title: "First try")
+        do { try await attempt(2, title: "Second try") }
+        catch { throw XCTSkip("NEW-7: the restore to the anchor tombstones attempt 1's `home`, so attempt 2's `add home` is refused: \(error)") }
+        let document = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: draft.appendingPathComponent("export/checkpoint.json"))) as? [String: Any])
+        let nodes = try XCTUnwrap((document["document"] as? [String: Any])?["nodes"] as? [String: Any])
+        XCTAssertEqual(((nodes["home-title"] as? [String: Any])?["props"] as? [String: Any])?["text"] as? String, "Second try")
+    }
+
     /// D-M6: the same pins are not appended again.
     func testUnchangedPinsAreNotAppendedAgain() async throws {
         try await makeRevision(r: 1, ndjson: CanvasCompSpikeTests.ndjson)
