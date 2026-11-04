@@ -152,6 +152,12 @@ actor ThreadKeeper {
         return job
     }
 
+    /// The job was interrupted, not finished: it stays in `threads/comp-edits/` and runs again.
+    func compEditStopped() {
+        compEditRunning = false
+        wake()
+    }
+
     func compEditEnded(_ job: CanvasCompEditJob, failure: String?) {
         store.finish(job, failure: failure)
         compEditRunning = false
@@ -424,6 +430,10 @@ private struct TurnContext: Sendable {
                 try await CanvasCompRevision.finalizeHumanEdit(intakeDirectory: tapes.intakeDirectory, intake: intake.id, visualID: job.visualID,
                                                                revision: job.revision, maker: compMaker,
                                                                madeOnCheckpoint: tapes.headPlanCheckpoint(in: tapes.loadTape()) ?? 0)
+            } catch is CancellationError {
+                // The runner is stopping (a signal, Trash): the job stays queued for the next runner, not failed.
+                await keeper.compEditStopped()
+                return
             } catch { failure = String(describing: error) }
         } else {
             failure = "comps aren't available yet"

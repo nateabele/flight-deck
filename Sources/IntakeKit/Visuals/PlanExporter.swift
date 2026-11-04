@@ -70,6 +70,8 @@ public enum PlanExporter {
         case unreadable(visual: String, path: String)
         /// A manifest path that is absolute, has `..`, or would land on a name the export owns.
         case unsafePath(String)
+        /// A canvas comp revision without its stored export entry page or a snapshot (§18).
+        case incompleteComp(visual: String)
     }
 
     // MARK: Slug
@@ -186,6 +188,15 @@ public enum PlanExporter {
                               store: VisualStoreReading) throws -> [ExportedFile] {
         let base = "visuals/\(id.rawValue)"
         var out: [ExportedFile] = []
+        // A comp revision is final only with its stored export and snapshots (§18). One without them is refused here,
+        // and never exported again from the canvas.
+        if CanvasCompFiles.isCanvas(rev.manifest) {
+            let listed = Set(rev.manifest.files.map(\.path))
+            guard rev.manifest.entry.hasPrefix(CanvasCompFiles.export + "/"), listed.contains(rev.manifest.entry),
+                  listed.contains(where: { $0.hasPrefix("snapshot@") && $0.hasSuffix(".png") }) else {
+                throw Failure.incompleteComp(visual: id.rawValue)
+            }
+        }
         var seen = Set<String>()
         for entry in rev.manifest.files {
             guard isSafe(entry.path) else { throw Failure.unsafePath(entry.path) }

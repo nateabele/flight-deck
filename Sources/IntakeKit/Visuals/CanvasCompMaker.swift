@@ -53,10 +53,16 @@ public struct CanvasCompMaker: CanvasCompMaking {
     /// A canvas made a moment ago boots offscreen; it is asked again this often, this many times, before the job fails.
     let readyAttempts: Int
     let readyInterval: Duration
-    /// Who made the revision when the draft's `visual.json` does not say: `thread`.
-    public init(cli: any CanvasCLI, readyAttempts: Int = 40, readyInterval: Duration = .milliseconds(250)) {
-        self.cli = cli; self.readyAttempts = readyAttempts; self.readyInterval = readyInterval
+    /// The most one `flightdeck canvas` run may take. An app that stops answering fails the job instead of holding
+    /// ThreadRunner open; the run is cancelled, which terminates the process.
+    let deadline: Duration
+    public init(cli: any CanvasCLI, readyAttempts: Int = 40, readyInterval: Duration = .milliseconds(250), deadline: Duration = .seconds(180)) {
+        self.cli = cli; self.readyAttempts = readyAttempts; self.readyInterval = readyInterval; self.deadline = deadline
     }
+
+    /// The label an agent's checkpoint carries. A human's saved edit is labelled with its bare checkpoint id
+    /// (`CanvasAttachmentModel.save`), so a retained `<visual>-r<n>` says which path made it.
+    public static func producerLabel(_ checkpoint: String) -> String { "\(checkpoint) · agent" }
 
     public func makeComp(intake: UUID, visualID: String, revision: Int, draft: URL) async throws -> CanvasCompResult {
         guard revision >= 1, VisualID(rawValue: visualID) != nil else { throw CanvasCompError.failed("not a usable visual id or revision") }
@@ -67,12 +73,28 @@ public struct CanvasCompMaker: CanvasCompMaking {
         }
         try await waitUntilReady(canvas, state: created["state"] as? String)
 
+        // A human's saved edit is already a checkpoint the app made: this path exports it and never creates one.
+        let human = Self.author(draft) == "you"
         var list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
-        // A retry after a failure past this point finds its checkpoint already retained: the design is not streamed again.
-        if Self.entry(checkpoint, in: list) == nil {
+        if let existing = Self.entry(checkpoint, in: list) {
+            // A retry of this same path finds its own checkpoint; one another writer took under this name is not ours.
+            guard existing["label"] as? String == (human ? checkpoint : Self.producerLabel(checkpoint)) else {
+                throw CanvasCompError.failed("\(checkpoint) is already taken by another edit")
+            }
+        } else {
+            guard !human else { throw CanvasCompError.failed("\(checkpoint) is not a saved edit") }
+            // The agent's NDJSON is a delta against the previous revision. The head may have moved off it (an older
+            // revision opened in edit mode, an unsaved text edit), so it goes back to that checkpoint first, on a new
+            // branch, and nothing newer is lost.
+            let parent = CanvasCompFiles.checkpointID(visualID: visualID, revision: revision - 1)
+            if revision > 1, let base = Self.entry(parent, in: list),
+               base["revision"] as? String != list["revision"] as? String || base["branchId"] as? String != list["branchId"] as? String {
+                try await restore(canvas, to: parent, head: list["revision"] as? String ?? "")
+                list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
+            }
             let source = draft.appendingPathComponent(CanvasCompFiles.source)
             if FileManager.default.fileExists(atPath: source.path) {
-                let streamed = try await cli.run(["stream", canvas], stdin: source)
+                let streamed = try await call(["stream", canvas], stdin: source)
                 guard streamed.exitCode == 0 else { throw Self.failure(streamed, doing: "stream the comp") }
                 list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
             }
@@ -82,7 +104,7 @@ public struct CanvasCompMaker: CanvasCompMaking {
             // The event id names this checkpoint at this head, so a retry is the same command and the engine answers it once.
             let event = "\(checkpoint)-\(Self.shortHash(branch + "|" + head))"
             let create: [String: Any] = ["kind": "checkpoint.create", "eventId": event, "actorId": "producer", "checkpointId": checkpoint,
-                                         "scopeId": "root", "expectedRevision": head, "expectedBranchId": branch, "label": checkpoint,
+                                         "scopeId": "root", "expectedRevision": head, "expectedBranchId": branch, "label": Self.producerLabel(checkpoint),
                                          "parentCheckpointId": NSNull(), "capture": NSNull()]
             _ = try await json(["apply", canvas, String(decoding: try JSONSerialization.data(withJSONObject: create, options: [.sortedKeys]), as: UTF8.self)])
             list = try await json(["apply", canvas, #"{"kind":"checkpoint.list"}"#])
@@ -92,11 +114,11 @@ public struct CanvasCompMaker: CanvasCompMaking {
         }
 
         let export = draft.appendingPathComponent(CanvasCompFiles.export, isDirectory: true)
-        let exported = try await cli.run(["export-checkpoint", canvas, checkpoint, "--out", export.path], stdin: nil)
+        let exported = try await call(["export-checkpoint", canvas, checkpoint, "--out", export.path], stdin: nil)
         guard exported.exitCode == 0 else { throw Self.failure(exported, doing: "export \(checkpoint)") }
         let manifest = try Self.exportManifest(export)
         // The default set, which is `VisualSnapshotPlan`'s: every screen at the default viewport, the default screen at every viewport.
-        let snapped = try await cli.run(["snapshot", canvas, checkpoint, "--out", draft.path], stdin: nil)
+        let snapped = try await call(["snapshot", canvas, checkpoint, "--out", draft.path], stdin: nil)
         guard snapped.exitCode == 0 else { throw Self.failure(snapped, doing: "snapshot \(checkpoint)") }
 
         let states = Self.defaultFirst(manifest.screens, manifest.defaultScreen)
@@ -110,9 +132,38 @@ public struct CanvasCompMaker: CanvasCompMaking {
 
     // MARK: Pieces
 
+    /// One `flightdeck canvas` run, bounded by `deadline`.
+    private func call(_ arguments: [String], stdin: URL?) async throws -> CanvasCLIResult {
+        let cli = self.cli, deadline = self.deadline
+        return try await withThrowingTaskGroup(of: CanvasCLIResult?.self) { group in
+            group.addTask { try await cli.run(arguments, stdin: stdin) }
+            group.addTask { try await Task.sleep(for: deadline); return nil }
+            let first = try await group.next() ?? nil
+            group.cancelAll()
+            guard let first else { throw CanvasCompError.failed("the canvas did not answer \(arguments.first ?? "canvas") in time") }
+            return first
+        }
+    }
+
+    /// Brings the head back to `checkpoint` with the engine's own whole-document restore (preview, then apply its plan),
+    /// keeping compatible state. The engine puts the result on a new branch, so nothing newer is lost.
+    private func restore(_ canvas: String, to checkpoint: String, head: String) async throws {
+        let scope = try await json(["apply", canvas, #"{"kind":"scope.inspect","scopeId":"root"}"#])
+        guard let scopeHash = scope["scopeHash"] as? String else { throw CanvasCompError.failed("the canvas did not report its scope") }
+        let request: [String: Any] = ["eventId": "restore-\(checkpoint)-\(Self.shortHash(head))", "actorId": "producer", "checkpointId": checkpoint,
+                                      "scopeId": "root", "expectedRevision": head, "expectedScopeHash": scopeHash,
+                                      "statePolicy": "preserve-compatible", "insertion": NSNull()]
+        let encode = { (o: [String: Any]) in String(decoding: try JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]), as: UTF8.self) }
+        let preview = try await json(["apply", canvas, try encode(["kind": "restore.preview", "request": request])])
+        guard let plan = (preview["plan"] as? [String: Any])?["planHash"] as? String else {
+            throw CanvasCompError.failed("the canvas could not plan going back to \(checkpoint)")
+        }
+        _ = try await json(["apply", canvas, try encode(["kind": "restore.apply", "request": request, "planHash": plan])])
+    }
+
     /// One verb whose reply is a JSON object.
     private func json(_ arguments: [String]) async throws -> [String: Any] {
-        let result = try await cli.run(arguments, stdin: nil)
+        let result = try await call(arguments, stdin: nil)
         guard result.exitCode == 0 else { throw Self.failure(result, doing: arguments.first ?? "canvas") }
         guard let object = try? JSONSerialization.jsonObject(with: result.stdout) as? [String: Any] else {
             throw CanvasCompError.failed("canvas \(arguments.first ?? ""): the reply was not JSON")

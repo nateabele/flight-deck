@@ -47,10 +47,10 @@ extension ThreadStore {
 
 public enum CanvasCompRevision {
     public enum Failure: Error, Equatable, CustomStringConvertible {
-        case noParent(String), notCanvas(String), maker(CanvasCompError), write(String)
+        case noParent(String), notCanvas(String), maker(CanvasCompError), write(String), taken(String)
         public var description: String {
             switch self {
-            case .noParent(let s), .notCanvas(let s), .write(let s): s
+            case .noParent(let s), .notCanvas(let s), .write(let s), .taken(let s): s
             case .maker(.appNotRunning): CanvasCompMaker.appAbsent
             case .maker(.canvasDisabled): CanvasCompMaker.disabled
             case .maker(.failed(let s)): s
@@ -59,27 +59,46 @@ public enum CanvasCompRevision {
     }
 
     /// Makes revision `revision` of `visualID` from the canvas checkpoint `<visualID>-r<revision>` the human saved, and
-    /// puts it in the block where revision `revision - 1` was. Idempotent: a revision already on disk is left alone.
+    /// puts it in the block where revision `revision - 1` was. Idempotent: this same edit already on disk is left alone,
+    /// and an `r<revision>` someone else made (an agent's revision that took the number first) is a failure, never passed off
+    /// as the edit.
+    ///
+    /// The draft is staged in `threads/comp-edits/<visualID>-r<n>.draft/`, outside `visuals/`: the app's canvas writes the
+    /// export and snapshots there (`--out`), and only this runner moves the finished folder into `visuals/`.
     public static func finalizeHumanEdit(intakeDirectory: URL, intake: UUID, visualID: String, revision: Int,
                                          maker: any CanvasCompMaking, madeOnCheckpoint: Int) async throws {
         guard let id = VisualID(rawValue: visualID), revision >= 2 else { throw Failure.noParent("not a usable visual id or revision") }
         let tapes = TapeStore(intakeDirectory: intakeDirectory)
         let store = DiskVisualStore(intakeDirectory: intakeDirectory)
         let folder = tapes.revisionDirectory(id, r: revision)
-        if store.revision(id, r: revision) != nil { return }
+        if store.revision(id, r: revision) != nil {
+            let ref = store.read(id, r: revision, name: CanvasCompFiles.ref, offset: 0, limit: 64 * 1024)
+                .flatMap { try? JSONDecoder().decode(CanvasCompRef.self, from: $0.data) }
+            guard let ref, ref.createdBy == "you", ref.checkpointID == CanvasCompFiles.checkpointID(visualID: visualID, revision: revision) else {
+                throw Failure.taken("r\(revision) of \(visualID) is already taken by another edit")
+            }
+            return
+        }
         guard let parent = store.revision(id, r: revision - 1) else { throw Failure.noParent("revision \(revision - 1) of \(visualID) is not on disk") }
         guard CanvasCompFiles.isCanvas(parent.manifest) else { throw Failure.notCanvas("\(visualID) r\(revision - 1) is not a canvas comp") }
 
-        let draft = tapes.visualsDirectory(id).appendingPathComponent("draft-edit-r\(revision)", isDirectory: true)
+        let threads = ThreadStore(intakeDirectory: intakeDirectory)
+        let draft = threads.compEditsDirectory.appendingPathComponent("\(visualID)-r\(revision).draft", isDirectory: true)
         let fm = FileManager.default
         try? fm.removeItem(at: draft)
         do {
+            try IntakeDirectory.create(threads.compEditsDirectory, in: intakeDirectory)
             try fm.createDirectory(at: draft, withIntermediateDirectories: true)
             try Data(#"{"createdBy":"you"}"#.utf8).write(to: draft.appendingPathComponent("visual.json"))
         } catch { throw Failure.write("couldn't make the draft: \(error)") }
         let result: CanvasCompResult
         do { result = try await maker.makeComp(intake: intake, visualID: visualID, revision: revision, draft: draft) }
-        catch let error as CanvasCompError { try? fm.removeItem(at: draft); throw Failure.maker(error) }
+        catch {
+            // Every failure, a cancellation included, leaves no draft; the job's own fate is the runner's to decide.
+            try? fm.removeItem(at: draft)
+            if let error = error as? CanvasCompError { throw Failure.maker(error) }
+            throw error
+        }
         do {
             let p = parent.manifest
             let manifest = VisualManifest(provider: p.provider, providerVersion: p.providerVersion, kind: p.kind, title: p.title, entry: result.entry,

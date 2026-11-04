@@ -22,7 +22,7 @@ public struct ThreadCommandStore: Sendable {
     public func append(_ command: ThreadCommand) throws -> Int {
         try IntakeDirectory.create(threadsDirectory, in: intakeDirectory)
         // Read-max-then-write under a lock on a sibling file: the app and ThreadRunner append here.
-        return try LockedAppend.withLock(on: LockedAppend.lockURL(for: commandsURL)) { try appendLocked(command) }
+        return try LockedAppend.withLock(on: LockedAppend.lockURL(for: commandsURL)) { try appendLocked(command, after: maxSeq(lines())) }
     }
 
     /// Appends each of `commands` that `present` does not find among the commands already in the
@@ -34,19 +34,25 @@ public struct ThreadCommandStore: Sendable {
     public func append(_ commands: [ThreadCommand], unlessPresent present: (ThreadCommand, [ThreadCommand]) -> Bool) throws -> [Int] {
         try IntakeDirectory.create(threadsDirectory, in: intakeDirectory)
         return try LockedAppend.withLock(on: LockedAppend.lockURL(for: commandsURL)) {
-            var existing = self.commands(after: 0).map(\.command)
+            // The log is read once: the commands to check against and the highest seq, which each append then moves on.
+            let lines = lines()
+            var existing = lines.compactMap { try? Self.decoder.decode(ThreadCommandEnvelope.self, from: $0) }.map(\.command)
+            var seq = maxSeq(lines)
             var seqs: [Int] = []
             for command in commands where !present(command, existing) {
-                seqs.append(try appendLocked(command))
+                seq = try appendLocked(command, after: seq)
+                seqs.append(seq)
                 existing.append(command)
             }
             return seqs
         }
     }
 
-    /// The write itself, for a caller holding the lock.
-    private func appendLocked(_ command: ThreadCommand) throws -> Int {
-        let seq = (lines().compactMap { try? Self.decoder.decode(SeqOnly.self, from: $0).seq }.max() ?? 0) + 1
+    private func maxSeq(_ lines: [Data]) -> Int { lines.compactMap { try? Self.decoder.decode(SeqOnly.self, from: $0).seq }.max() ?? 0 }
+
+    /// The write itself, for a caller holding the lock: the command as seq `last + 1`.
+    private func appendLocked(_ command: ThreadCommand, after last: Int) throws -> Int {
+        let seq = last + 1
         var line = try Self.encoder.encode(ThreadCommandEnvelope(seq: seq, command: command))
         line.append(0x0A) // one line per command, never a multi-line pretty-print
 
