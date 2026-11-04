@@ -223,7 +223,6 @@ public struct AgentSandbox: Sendable {
         case .failing(let why):
             throw .containerUnavailable(why)
         case .ready(let docker, let image):
-            container.reapOrphans(docker: docker)
             let scratch = try makeScratch()
             var env = environment
             if case .copied(let beads) = Self.copyTaskDatabase(from: policy.readable.map { Self.real($0.path) }, into: scratch) {
@@ -231,12 +230,23 @@ public struct AgentSandbox: Sendable {
             } else {
                 env["BEADS_DIR"] = nil
             }
-            do {
-                var launch = try container.launch(command, environment: env, cwd: cwd, policy: policy, image: image, docker: docker,
-                                                  scratch: scratch, userHome: userHome)
+            // The turn's network and proxy are made here, seconds of blocking work: off the
+            // cooperative pool.
+            let home = userHome, temp = tempRoot, made = env
+            let result = await withCheckedContinuation { (done: CheckedContinuation<Result<AgentLaunch, AgentContainerError>, Never>) in
+                DispatchQueue.global().async {
+                    container.reapOrphans(docker: docker, tempRoot: temp)
+                    done.resume(returning: Result { () throws(AgentContainerError) in
+                        try container.launch(command, environment: made, cwd: cwd, policy: policy, image: image, docker: docker,
+                                             scratch: scratch, userHome: home)
+                    })
+                }
+            }
+            switch result {
+            case .success(var launch):
                 launch.withheldLogins = Self.withheldLogins(environment)
                 return launch
-            } catch {
+            case .failure(let error):
                 Self.remove(scratch)
                 throw .containerUnavailable(error.description)
             }

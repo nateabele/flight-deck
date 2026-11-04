@@ -41,7 +41,7 @@ public struct AgentMount: Sendable, Equatable {
 public enum AgentContainerError: Error, Equatable, Sendable, CustomStringConvertible {
     /// A folder whose mount would expose the disk or the home folder.
     case refusedMount(String)
-    /// The CLI's login could not be handed to the container: the turn runs in the sandbox.
+    /// The CLI's login could not be handed to the turn's proxy: the agent is refused.
     case loginUnavailable(AgentID, String)
     /// No container runtime answers, or the image is not built yet.
     case unavailable(String)
@@ -57,37 +57,36 @@ public enum AgentContainerError: Error, Equatable, Sendable, CustomStringConvert
 
 /// Runs a headless planning agent in a fresh Linux container (planning v2 wave 2, stream F).
 /// Measured on this Mac on 2026-11-04 (`docs/superpowers/research/2026-11-04-agent-containers.md`):
-/// inside, no Mac process, environment, keychain, ssh-agent or home is visible, and the image's
-/// `fd-agent-init` firewall leaves the internet open but the Mac (its loopback through the
-/// runtime, its LAN and Tailscale addresses) unreachable. The container:
-/// - mounts only the repo and the workspace (read-only, a worktree's main `.git` too), the
-///   writable folders and the scratch (read-write, the task copy is there), the agent's own home
-///   (`agentHome`: sessions survive for `--resume`) and the turn's login folder; every Mac path
-///   keeps its path inside, so citations, diffs and quotes need no translation;
-/// - gets the sandbox's environment allow-list, with every CLI home moved to `/home/agent`;
-/// - gets its CLI's login alone (`AgentLogin`), which its tools' shells cannot read;
-/// - is fresh, removed after the turn (`--rm`, then `docker rm -f` on cleanup), labelled
-///   Flight Deck's, and swept if the runner that started it has gone (`reapOrphans`).
+/// inside, no Mac process, environment, keychain, ssh-agent or home is visible. Each turn is two
+/// containers on a network of their own, created with `--internal` so it has no route out:
+/// - **the agent** (`fd-agent-init`): its firewall allows the proxy alone. It mounts the repo and
+///   the workspace (read-only, a worktree's main `.git` too), the writable folders and the scratch
+///   (read-write, the task copy is there), each at its Mac path, so citations, diffs and quotes
+///   need no translation. Its home is a fresh tmpfs, seeded with a placeholder login and the
+///   sessions `--resume` needs (`AgentSessions`); no login is ever inside it (review F-1, F-2);
+/// - **the proxy** (`fd-proxy-init`): also on the default bridge, holds the real token, passes
+///   requests to the CLI's one API host with the auth header set, and reaches nothing on the Mac
+///   or the LAN.
+/// Both are labelled Flight Deck's, removed with the network when the turn ends, and stop
+/// themselves within 45 s of Flight Deck's heartbeat stopping (review F-5).
 public struct AgentContainer: Sendable {
     public static let imageName = "flightdeck-agent"
     public static let label = "dev.flightdeck.agent"
     public static let runnerLabel = "dev.flightdeck.agent.runner"
     /// The container's own paths.
     public static let home = "/home/agent"
-    public static let loginMount = "/run/fd-login"
     public static let path = "/opt/fd/bin:/usr/local/bin:/usr/bin:/bin"
-    /// No turn outlives this, even if the runner that started it dies without cleaning up.
+    /// No turn outlives this, even with its heartbeat still beating.
     public static let ceilingSeconds = 3 * 60 * 60
     static let log = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "AgentContainer")
 
     /// The runtime's CLI (`docker`, OrbStack's included) and the image tag it runs.
     public let runtime: AgentContainerRuntime
-    /// Where each agent's persistent container home lives on the Mac.
+    /// Flight Deck's session store, one folder per agent, account and project.
     public let homesRoot: URL
     public let login: AgentLogin
-    /// Agents whose own in-process file tools would read the login the CLI must keep readable:
-    /// agy (`AgentSandbox.unconfinableAgents`; measured, its `view_file` reads anything the
-    /// process can). Only a probe passes `[]`.
+    /// Agents refused in a container: agy, which can't work through the login proxy. Only a
+    /// probe passes `[]`.
     public let refusedAgents: Set<AgentID>
 
     public init(runtime: AgentContainerRuntime, homesRoot: URL = AgentContainer.defaultHomesRoot, login: AgentLogin = .system,
@@ -121,12 +120,12 @@ public struct AgentContainer: Sendable {
 
     // MARK: - Mounts
 
-    /// Every mount, sorted by target so a folder's parent mounts first. A folder inside a mount
-    /// with the same or stronger access is left to it; a folder both readable and writable is
-    /// writable; a writable folder inside a read-only one is its own mount. Each Mac path keeps
-    /// its path. The disk, `/Users` and the home folder or any parent of it are refused.
-    public static func mounts(readable: [String], writable: [String], scratch: String, agentHome: String,
-                              logins: [AgentMount], userHome: String) throws(AgentContainerError) -> [AgentMount] {
+    /// The Mac folders the agent sees, sorted by target so a folder's parent mounts first. A
+    /// folder inside a mount with the same or stronger access is left to it; a folder both
+    /// readable and writable is writable; a writable folder inside a read-only one is its own
+    /// mount. Each Mac path keeps its path. The disk, `/Users` and the home folder or any parent
+    /// of it are refused.
+    public static func mounts(readable: [String], writable: [String], scratch: String, userHome: String) throws(AgentContainerError) -> [AgentMount] {
         func clean(_ path: String) -> String {
             let lexical = AgentSandbox.lexical(path)
             return lexical.count > 1 && lexical.hasSuffix("/") ? String(lexical.dropLast()) : lexical
@@ -139,21 +138,20 @@ public struct AgentContainer: Sendable {
         func inside(_ path: String, _ folder: String) -> Bool { path == folder || path.hasPrefix(folder + "/") }
         let rw = AgentSandbox.unique(writable.map(clean) + [clean(scratch)])
         let ro = AgentSandbox.unique(readable.map(clean))
-        var mounts = [AgentMount(source: agentHome, target: AgentContainer.home, readOnly: false)]
+        var mounts: [AgentMount] = []
         for path in rw where !rw.contains(where: { $0 != path && inside(path, $0) }) {
             mounts.append(AgentMount(source: path, target: path, readOnly: false))
         }
         for path in ro where !rw.contains(where: { inside(path, $0) }) && !ro.contains(where: { $0 != path && inside(path, $0) }) {
             mounts.append(AgentMount(source: path, target: path, readOnly: true))
         }
-        let head = mounts.removeFirst()
-        return [head] + mounts.sorted { $0.target < $1.target } + logins
+        return mounts.sorted { $0.target < $1.target }
     }
 
     // MARK: - Environment
 
     /// The sandbox's allow-list (`AgentSandbox.allowListed`), with every home a CLI reads moved
-    /// to the container's: no Mac path to a home survives.
+    /// to the container's fresh one: no Mac path to a home survives.
     public static func environment(_ environment: [String: String]) -> [String: String] {
         var env = AgentSandbox.allowListed(environment).filter { key, _ in
             key != "DEVELOPER_DIR" && key != "__CF_USER_TEXT_ENCODING" && !key.hasPrefix("XDG_")
@@ -190,41 +188,74 @@ public struct AgentContainer: Sendable {
 
     // MARK: - docker run
 
-    /// `docker run`'s arguments: fresh, removed after, Flight Deck's labels, every capability
-    /// dropped but the ones `fd-agent-init` needs before it drops them all, read-only root,
+    /// The flags both containers share: removed after, Flight Deck's labels, every capability
+    /// dropped but the ones the init scripts need before they drop them all, read-only root,
     /// IPv6 off, no image pull, never a tty or stdin.
-    public static func runArguments(name: String, image: String, cwd: String, mounts: [AgentMount],
+    static func commonArguments(name: String, runnerPID: Int32, runnerStart: Int, caps: [String]) -> [String] {
+        var args = ["--rm", "--init", "--name", name, "--pull", "never",
+                    "--label", "\(label)=1", "--label", "\(runnerLabel)=\(runnerPID)" + (runnerStart > 0 ? ":\(runnerStart)" : ""),
+                    "--cap-drop", "ALL"]
+        for cap in caps { args += ["--cap-add", cap] }
+        return args + ["--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,exec,size=2g",
+                       "--tmpfs", "/run:rw,size=16m", "--sysctl", "net.ipv6.conf.all.disable_ipv6=1", "--pids-limit", "2048"]
+    }
+
+    static let initCaps = ["NET_ADMIN", "SETUID", "SETGID", "SETPCAP", "KILL"]
+
+    /// The agent's `docker run`: on the turn's internal network alone, a fresh tmpfs home.
+    public static func runArguments(name: String, image: String, network: String, cwd: String, mounts: [AgentMount],
                                     environment: [String: String], runnerPID: Int32, runnerStart: Int = 0,
                                     command: [String]) -> [String] {
-        var args = ["run", "--rm", "--init", "--name", name, "--pull", "never",
-                    "--label", "\(label)=1", "--label", "\(runnerLabel)=\(runnerPID)" + (runnerStart > 0 ? ":\(runnerStart)" : ""),
-                    "--network", "bridge", "--cap-drop", "ALL"]
-        for cap in ["NET_ADMIN", "SETUID", "SETGID", "SETPCAP"] { args += ["--cap-add", cap] }
-        args += ["--security-opt", "no-new-privileges", "--read-only",
-                 "--tmpfs", "/tmp:rw,exec,size=2g", "--tmpfs", "/run:rw,size=16m",
-                 "--sysctl", "net.ipv6.conf.all.disable_ipv6=1", "--pids-limit", "2048", "-w", cwd]
+        var args = ["run"] + commonArguments(name: name, runnerPID: runnerPID, runnerStart: runnerStart, caps: initCaps)
+        args += ["--network", network, "--tmpfs", "\(home):rw,uid=1000,gid=1000,mode=0700,size=1g", "-w", cwd]
         for mount in mounts { args += ["--mount", mount.argument] }
         for key in environment.keys.sorted() { args += ["-e", "\(key)=\(environment[key]!)"] }
         return args + [image] + command
     }
 
-    /// The command inside: the CLI under a hard ceiling (`ceilingSeconds`), and the nested
-    /// sandboxes it would start given way, as in the Mac sandbox (codex's Linux sandbox needs
-    /// namespaces the container does not grant; the container is the boundary).
-    static func command(_ executable: String, _ arguments: [String], agent: AgentID?) -> [String] {
+    /// The proxy's `docker run -d`: started on the default bridge (its way out), joined to the
+    /// turn's network as `fd-proxy` afterwards. No log is kept.
+    static func proxyArguments(name: String, image: String, login: String, tls: String, heartbeat: String,
+                               runnerPID: Int32, runnerStart: Int) -> [String] {
+        ["run", "-d"] + commonArguments(name: name, runnerPID: runnerPID, runnerStart: runnerStart, caps: initCaps + ["CHOWN"])
+            + ["--network", "bridge", "--log-driver", "none", "--entrypoint", "/opt/fd/bin/fd-proxy-init",
+               "--mount", AgentMount(source: login, target: "/run/fd-login", readOnly: false).argument,
+               "--mount", AgentMount(source: tls, target: "/run/fd-tls", readOnly: false).argument,
+               "--mount", AgentMount(source: heartbeat, target: "/run/fd-heartbeat", readOnly: true).argument,
+               image]
+    }
+
+    /// The command inside: the CLI under a hard ceiling (`ceilingSeconds`), its proxy settings
+    /// first, and the nested sandboxes it would start given way, as in the Mac sandbox (codex's
+    /// Linux sandbox needs namespaces the container does not grant; the container is the boundary).
+    static func command(_ executable: String, _ arguments: [String], agent: AgentID?, proxy: [String] = []) -> [String] {
         ["timeout", "-k", "10", "\(ceilingSeconds)", (executable as NSString).lastPathComponent]
-            + AgentSandbox.yieldingNestedSandboxes(agent, arguments)
+            + proxy + AgentSandbox.yieldingNestedSandboxes(agent, arguments)
     }
 
     // MARK: - The launch
 
-    /// `command` in a container, or the reason it cannot run in one (the caller then uses the
-    /// sandbox). `scratch` is made by the caller's sandbox, with the task copy in it.
+    /// The turn's folders on the Mac, each beside the scratch (never inside it: the scratch is
+    /// mounted where the agent writes): the proxy's login, the agent's seed and session output,
+    /// the proxy's CA, and the heartbeat.
+    public struct TurnFolders: Sendable {
+        public let login, seed, out, tls, heartbeat: URL
+        public init(scratch: URL) {
+            func beside(_ suffix: String) -> URL {
+                scratch.deletingLastPathComponent().appendingPathComponent(scratch.lastPathComponent + "-" + suffix, isDirectory: true)
+            }
+            login = beside("login"); seed = beside("seed"); out = beside("out"); tls = beside("tls"); heartbeat = beside("hb")
+        }
+        var all: [URL] { [login, seed, out, tls, heartbeat] }
+    }
+
+    /// `command` in a container, or why it can't run in one (the caller refuses the agent).
+    /// `scratch` is made by the caller's sandbox, with the task copy in it.
     func launch(_ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
                 environment: [String: String], cwd: URL, policy: AgentSandboxPolicy, image: String,
                 docker: String, scratch: URL, userHome: URL) throws(AgentContainerError) -> AgentLaunch {
         let agent = AgentID.allCases.first { AgentProfiles.profile(for: $0).binaryName == command.executable }
-        if let agent, refusedAgents.contains(agent) { throw .unavailable("\(agent.displayName)'s own file tools would read its login") }
+        if let agent, refusedAgents.contains(agent) { throw .unavailable("\(agent.displayName) can't go through Flight Deck's login proxy") }
         let real = { (url: URL) in AgentSandbox.real(url.path) }
         var readable = policy.readable.map(real)
         readable += readable.compactMap(AgentSandbox.commonGitFolder)
@@ -233,62 +264,99 @@ public struct AgentContainer: Sendable {
         let named = policy.readable.map { AgentSandbox.lexical($0.path) }.filter { !readable.contains($0) }
         let writable = policy.writable.map(real)
         let namedWritable = policy.writable.map { AgentSandbox.lexical($0.path) }.filter { !writable.contains($0) }
-
-        let homeKey = agentHomeKey(agent: agent, environment: environment, project: real(cwd))
-        let agentHome = homesRoot.appendingPathComponent(homeKey, isDirectory: true)
-        var mounts = try Self.mounts(readable: readable, writable: writable, scratch: scratch.path, agentHome: agentHome.path,
-                                     logins: [], userHome: userHome.path)
-        do { try FileManager.default.createDirectory(at: agentHome, withIntermediateDirectories: true) } catch {
-            throw .unavailable("could not make the agent's container home: \(error.localizedDescription)")
-        }
-        // Last, so nothing after it can fail and leave a login behind.
-        let loginFolder = Self.loginFolder(for: scratch)
-        var staged: [AgentLogin.Staged] = []
-        if let agent {
-            do { staged = try login.stage(agent, environment: environment, arguments: command.arguments, into: loginFolder) } catch {
-                AgentSandbox.remove(loginFolder)
-                throw error
-            }
-        }
+        var mounts = try Self.mounts(readable: readable, writable: writable, scratch: scratch.path, userHome: userHome.path)
         for alias in named + namedWritable {
             guard let source = mounts.first(where: { $0.target == AgentSandbox.real(alias) }) else { continue }
             mounts.append(AgentMount(source: source.source, target: alias, readOnly: source.readOnly))
         }
-        if !staged.isEmpty { mounts.append(AgentMount(source: loginFolder.path, target: Self.loginMount, readOnly: false)) }
+
+        let plan = try agent.map { a throws(AgentContainerError) in try login.stage(a, environment: environment, arguments: command.arguments) }
+        let folders = TurnFolders(scratch: scratch)
+        let turn = String(UUID().uuidString.prefix(12).lowercased())
+        let name = "\(Self.imageName)-\(turn)", proxyName = name + "-proxy", network = name + "-net"
+        let runtime = self.runtime
+        let store = agent.map { homesRoot.appendingPathComponent(agentHomeKey(agent: $0, environment: environment, project: real(cwd)), isDirectory: true) }
+        let roots = agent.map { AgentSessions.roots($0, cwd: real(cwd)) } ?? []
+        var heartbeat: AgentHeartbeat?
+        func undo() {
+            for container in [name, proxyName] { Self.remove(container, runtime: runtime, docker: docker) }
+            _ = runtime.exec(["network", "rm", network], docker: docker, timeout: 20)
+            heartbeat?.stop()
+            for folder in folders.all { SafeFiles.removeTree(folder) }
+        }
+        do {
+            for folder in [folders.seed, folders.out, folders.tls] where mkdir(folder.path, 0o700) != 0 {
+                throw AgentContainerError.unavailable("could not make the turn's folders: errno \(errno)")
+            }
+            heartbeat = try AgentHeartbeat(folder: folders.heartbeat)
+            // The fresh home's seed: the placeholder login, then the sessions to resume.
+            for (relative, data) in plan?.placeholders ?? [:] where !SafeFiles.write(data, under: folders.seed, at: relative) {
+                throw AgentContainerError.unavailable("could not write the placeholder login")
+            }
+            if let store { AgentSessions.copy(roots, from: store, to: folders.seed) }
+            let start = Self.processStart(getpid()) ?? 0
+            guard let made = runtime.exec(["network", "create", "--internal", "--label", "\(Self.label)=1",
+                                           "--label", "\(Self.runnerLabel)=\(getpid()):\(start)", network], docker: docker, timeout: 30),
+                  made.status == 0 else { throw AgentContainerError.unavailable("could not make the turn's network") }
+            if let plan {
+                try plan.write(into: folders.login)
+                guard let proxy = runtime.exec(Self.proxyArguments(name: proxyName, image: image, login: folders.login.path,
+                                                                   tls: folders.tls.path, heartbeat: folders.heartbeat.path,
+                                                                   runnerPID: getpid(), runnerStart: start), docker: docker, timeout: 60),
+                      proxy.status == 0,
+                      let joined = runtime.exec(["network", "connect", "--alias", "fd-proxy", network, proxyName], docker: docker, timeout: 30),
+                      joined.status == 0 else { throw AgentContainerError.unavailable("the turn's login proxy didn't start") }
+                // Ready once it has published its CA (after its firewall, before nginx).
+                let ca = folders.tls.appendingPathComponent("ca.pem").path
+                var waited = 0.0
+                while !FileManager.default.fileExists(atPath: ca), waited < 30 { Thread.sleep(forTimeInterval: 0.2); waited += 0.2 }
+                guard FileManager.default.fileExists(atPath: ca) else { throw AgentContainerError.unavailable("the turn's login proxy didn't start") }
+            }
+        } catch let error as AgentContainerError {
+            undo()
+            throw error
+        } catch {
+            undo()
+            throw .unavailable("\(error)")
+        }
+        mounts += [AgentMount(source: folders.seed.path, target: "/run/fd-seed", readOnly: true),
+                   AgentMount(source: folders.out.path, target: "/run/fd-out", readOnly: false),
+                   AgentMount(source: folders.tls.path, target: "/run/fd-tls", readOnly: true),
+                   AgentMount(source: folders.heartbeat.path, target: "/run/fd-heartbeat", readOnly: true)]
 
         var env = Self.environment(environment)
         Self.isolateGit(&env)
         if let beads = environment["BEADS_DIR"] { env["BEADS_DIR"] = beads; env["BEADS_DB"] = beads + "/beads.db" }
-        let name = "\(Self.imageName)-\(UUID().uuidString.prefix(12).lowercased())"
-        let start = Self.processStart(getpid()) ?? 0
-        let arguments = Self.runArguments(name: name, image: image, cwd: real(cwd), mounts: mounts, environment: env,
-                                          runnerPID: getpid(), runnerStart: start,
-                                          command: Self.command(command.executable, command.arguments, agent: agent))
-        let targets = staged.map { agentHome.path + "/" + $0.target.dropFirst(Self.home.count + 1) }
-        let runtime = self.runtime
+        env.merge(plan?.environment ?? [:]) { _, new in new }
+        if !roots.isEmpty { env["FD_SESSION_PATHS"] = roots.map(\.path).joined(separator: ":") }
+        let arguments = Self.runArguments(name: name, image: image, network: network, cwd: real(cwd), mounts: mounts, environment: env,
+                                          runnerPID: getpid(), runnerStart: Self.processStart(getpid()) ?? 0,
+                                          command: Self.command(command.executable, command.arguments, agent: agent,
+                                                                proxy: plan?.arguments ?? []))
         var launch = AgentLaunch(executable: docker, arguments: arguments, environment: runtime.clientEnvironment(environment),
                                  scratch: scratch)
         launch.confinement = .container
+        let beat = heartbeat
         launch.teardown = {
-            // `--rm` removes a container whose CLI exited; one whose `docker run` was killed
-            // (a stopped turn) is removed here. Never anything but this turn's container.
-            Self.remove(name, runtime: runtime, docker: docker)
-            AgentSandbox.remove(loginFolder)
-            // The login's place in the home: a link to a file that is gone, or a copy a CLI
-            // wrote back. Neither stays.
-            for target in targets { unlink(target) }
+            // `--rm` removes a container whose CLI exited; one whose `docker run` was killed (a
+            // stopped turn) is removed here, then the proxy and the network. Never anything but
+            // this turn's. Then the sessions the turn wrote go to the store, file by file.
+            for container in [name, proxyName] { Self.remove(container, runtime: runtime, docker: docker) }
+            _ = runtime.exec(["network", "rm", network], docker: docker, timeout: 20)
+            beat?.stop()
+            if let store, (try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)) != nil {
+                AgentSessions.copy(roots, from: folders.out, to: store)
+            }
+            for folder in folders.all { SafeFiles.removeTree(folder) }
         }
         return launch
     }
 
-    /// The turn's login folder, beside its scratch (never inside it: the scratch is mounted
-    /// where the agent reads it).
-    public static func loginFolder(for scratch: URL) -> URL {
-        scratch.deletingLastPathComponent().appendingPathComponent(scratch.lastPathComponent + "-login", isDirectory: true)
-    }
+    /// Removes a turn folder the agent could write into, following none of its links (F-3).
+    public static func removeTurnFolder(_ folder: URL) { SafeFiles.removeTree(folder) }
 
-    /// One persistent home per agent, account and project: sessions survive for `--resume`,
-    /// and nothing one project's turn leaves there reaches another project's.
+    /// One session store per agent, account and project: nothing one project's turn leaves
+    /// there reaches another project's.
     func agentHomeKey(agent: AgentID?, environment: [String: String], project: String) -> String {
         let account = agent.map { environment[$0.homeVariable] ?? "" } ?? ""
         let digest = SHA256.hash(data: Data("\(agent?.rawValue ?? "tool")\n\(account)\n\(project)".utf8))
@@ -316,22 +384,52 @@ public struct AgentContainer: Sendable {
         return Int(info.kp_proc.p_starttime.tv_sec)
     }
 
-    /// Removes every Flight Deck agent container whose runner (`runnerLabel`: pid and start
-    /// time) is no longer running. Only containers carrying Flight Deck's label are listed.
-    public func reapOrphans(docker: String) {
-        guard let listing = runtime.exec(["ps", "-a", "--filter", "label=\(Self.label)=1", "--format",
-                                          "{{.Names}} {{.Label \"\(Self.runnerLabel)\"}}"], docker: docker, timeout: 10),
-              listing.status == 0 else { return }
-        for line in listing.stdout.split(separator: "\n") {
-            let parts = line.split(separator: " ")
-            guard parts.count == 2, parts[0].hasPrefix(Self.imageName + "-") else { continue }
-            let owner = parts[1].split(separator: ":")
-            guard let pid = Int32(owner[0]) else { continue }
-            let started = owner.count > 1 ? Int(owner[1]) : nil
-            let alive = kill(pid, 0) == 0 || errno == EPERM
-            if alive, started == nil || Self.processStart(pid) == started { continue }
-            Self.log.info("removing an agent container its runner left: \(parts[0], privacy: .public)")
-            Self.remove(String(parts[0]), runtime: runtime, docker: docker)
+    static func runnerGone(_ owner: Substring) -> Bool {
+        let parts = owner.split(separator: ":")
+        guard let pid = parts.first.flatMap({ Int32($0) }) else { return false }
+        let started = parts.count > 1 ? Int(parts[1]) : nil
+        let alive = kill(pid, 0) == 0 || errno == EPERM
+        return !(alive && (started == nil || processStart(pid) == started))
+    }
+
+    /// Removes every Flight Deck agent container and network whose runner (`runnerLabel`: pid
+    /// and start time) is no longer running, and every turn folder older than ten minutes that
+    /// a crash left in `tempRoot` (review F-5: a staged login among them). Only objects carrying
+    /// Flight Deck's label are listed.
+    public func reapOrphans(docker: String, tempRoot: URL = FileManager.default.temporaryDirectory) {
+        if let listing = runtime.exec(["ps", "-a", "--filter", "label=\(Self.label)=1", "--format",
+                                       "{{.Names}} {{.Label \"\(Self.runnerLabel)\"}}"], docker: docker, timeout: 10), listing.status == 0 {
+            for line in listing.stdout.split(separator: "\n") {
+                let parts = line.split(separator: " ")
+                guard parts.count == 2, parts[0].hasPrefix(Self.imageName + "-"), Self.runnerGone(parts[1]) else { continue }
+                Self.log.info("removing an agent container its runner left: \(parts[0], privacy: .public)")
+                Self.remove(String(parts[0]), runtime: runtime, docker: docker)
+            }
+        }
+        if let listing = runtime.exec(["network", "ls", "--filter", "label=\(Self.label)=1", "--format",
+                                       "{{.Name}} {{.Label \"\(Self.runnerLabel)\"}}"], docker: docker, timeout: 10), listing.status == 0 {
+            for line in listing.stdout.split(separator: "\n") {
+                let parts = line.split(separator: " ")
+                guard parts.count == 2, parts[0].hasPrefix(Self.imageName + "-"), Self.runnerGone(parts[1]) else { continue }
+                _ = runtime.exec(["network", "rm", String(parts[0])], docker: docker, timeout: 20)
+            }
+        }
+        Self.removeStaleTurnFolders(in: tempRoot)
+    }
+
+    /// Turn folders (`fd-agent-*-login`, `-seed`, `-out`, `-tls`, `-hb`) older than ten minutes: a
+    /// live turn's login folder is emptied by its proxy within seconds of the launch.
+    static func removeStaleTurnFolders(in tempRoot: URL, olderThan age: TimeInterval = 600, now: Date = Date()) {
+        let root = AgentSandbox.real(tempRoot.path)
+        let fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        let suffixes = ["-login", "-seed", "-out", "-tls", "-hb"]
+        for name in SafeFiles.entries(fd) where name.hasPrefix("fd-agent-") && suffixes.contains(where: name.hasSuffix) {
+            var info = stat()
+            guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0, (info.st_mode & S_IFMT) == S_IFDIR,
+                  now.timeIntervalSince1970 - Double(info.st_mtimespec.tv_sec) > age else { continue }
+            SafeFiles.removeTree(URL(fileURLWithPath: root).appendingPathComponent(name))
         }
     }
 }

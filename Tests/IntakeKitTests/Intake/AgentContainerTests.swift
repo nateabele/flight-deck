@@ -35,7 +35,11 @@ final class AgentContainerTests: XCTestCase {
     func testTheCommittedDockerfileShipsAndPinsEveryInput() throws {
         let text = String(decoding: try XCTUnwrap(AgentContainer.dockerfile, "the Dockerfile is a resource of IntakeKit"), as: UTF8.self)
         XCTAssertTrue(text.contains("FROM debian:trixie-slim@sha256:"), "the base is pinned by digest")
-        for pin in ["git=", "iptables=", "ca-certificates=", "claude-code-releases/2.1.318", "rust-v0.166.0",
+        // Review F-4: Debian packages from one fixed snapshot, so the file builds the same on any day.
+        XCTAssertTrue(text.contains("http://snapshot.debian.org/archive/debian/20261101T000000Z trixie main"))
+        XCTAssertTrue(text.contains("http://snapshot.debian.org/archive/debian-security/20261101T000000Z trixie-security main"))
+        XCTAssertFalse(text.contains("deb.debian.org"), "never the live mirror")
+        for pin in ["claude-code-releases/2.1.318", "rust-v0.166.0",
                     "grok-1.0.30", "v1.18.34", "br-0.6.0", "ripgrep-15.2.0"] {
             XCTAssertTrue(text.contains(pin), "pinned: \(pin)")
         }
@@ -43,7 +47,12 @@ final class AgentContainerTests: XCTestCase {
                        "every download is checked against its pinned sha256")
         for pin in ["code-mode-host:", "exec-server:"] { XCTAssertTrue(text.contains(pin), "pinned: \(pin)") }
         XCTAssertTrue(text.contains("install -m 0711 claude"), "the CLIs are execute-only, so non-dumpable")
-        XCTAssertTrue(text.contains("--landlock-access fs") && text.contains("/run/fd-live"), "tools can't read the login")
+        // Review F-1: the login is the proxy's, which logs nothing; the agent's firewall allows the proxy alone.
+        XCTAssertTrue(text.contains("/opt/fd/bin/fd-proxy-init") && text.contains("access_log off"))
+        XCTAssertTrue(text.contains("$ipt -P OUTPUT DROP"), "the agent's default is drop")
+        XCTAssertFalse(text.contains("/run/fd-live"), "no login is ever in the agent's container")
+        // Review F-5: both containers stop when Flight Deck's heartbeat does.
+        XCTAssertEqual(text.components(separatedBy: "/opt/fd/bin/fd-watchdog &").count, 3)
         XCTAssertFalse(text.contains(":latest"))
     }
 
@@ -52,10 +61,8 @@ final class AgentContainerTests: XCTestCase {
     func testTheRepoIsReadOnlyTheWritableFoldersReadWriteAndBothKeepTheirHostPaths() throws {
         let mounts = try AgentContainer.mounts(readable: ["/Users/u/Projects/app", "/Users/u/Library/FD/intakes/1/ws"],
                                                writable: ["/Users/u/Library/FD/intakes/1/visuals/v/draft"],
-                                               scratch: "/private/var/folders/x/T/fd-agent-1", agentHome: "/Users/u/Library/FD/agent-homes/k",
-                                               logins: [], userHome: "/Users/u")
+                                               scratch: "/private/var/folders/x/T/fd-agent-1", userHome: "/Users/u")
         XCTAssertEqual(mounts, [
-            AgentMount(source: "/Users/u/Library/FD/agent-homes/k", target: "/home/agent", readOnly: false),
             AgentMount(source: "/Users/u/Library/FD/intakes/1/visuals/v/draft", target: "/Users/u/Library/FD/intakes/1/visuals/v/draft", readOnly: false),
             AgentMount(source: "/Users/u/Library/FD/intakes/1/ws", target: "/Users/u/Library/FD/intakes/1/ws", readOnly: true),
             AgentMount(source: "/Users/u/Projects/app", target: "/Users/u/Projects/app", readOnly: true),
@@ -65,8 +72,7 @@ final class AgentContainerTests: XCTestCase {
 
     func testOverlappingFoldersMountOnceWithTheStrongerAccess() throws {
         let mounts = try AgentContainer.mounts(readable: ["/w/repo", "/w/repo/sub", "/w/draft", "/w/draft/inner"],
-                                               writable: ["/w/draft", "/w/repo/out"], scratch: "/s", agentHome: "/h",
-                                               logins: [], userHome: "/Users/u")
+                                               writable: ["/w/draft", "/w/repo/out"], scratch: "/s", userHome: "/Users/u")
         let byTarget = Dictionary(uniqueKeysWithValues: mounts.map { ($0.target, $0.readOnly) })
         XCTAssertEqual(byTarget["/w/repo"], true)
         XCTAssertNil(byTarget["/w/repo/sub"], "inside a read-only mount already")
@@ -78,13 +84,11 @@ final class AgentContainerTests: XCTestCase {
 
     func testAFolderThatWouldExposeTheHomeOrTheDiskIsRefused() {
         for bad in ["/", "/Users", "/Users/u", "/Users/u/"] {
-            XCTAssertThrowsError(try AgentContainer.mounts(readable: [bad], writable: [], scratch: "/s", agentHome: "/h",
-                                                           logins: [], userHome: "/Users/u"), bad) { error in
+            XCTAssertThrowsError(try AgentContainer.mounts(readable: [bad], writable: [], scratch: "/s", userHome: "/Users/u"), bad) { error in
                 guard case AgentContainerError.refusedMount = error else { return XCTFail("\(error)") }
             }
         }
-        XCTAssertThrowsError(try AgentContainer.mounts(readable: ["/w/repo"], writable: ["/Users/u"], scratch: "/s", agentHome: "/h",
-                                                       logins: [], userHome: "/Users/u"))
+        XCTAssertThrowsError(try AgentContainer.mounts(readable: ["/w/repo"], writable: ["/Users/u"], scratch: "/s", userHome: "/Users/u"))
     }
 
     func testAMountArgumentQuotesAPathWithACommaOrQuote() {
@@ -126,7 +130,8 @@ final class AgentContainerTests: XCTestCase {
     // MARK: - docker run
 
     func testTheRunIsFreshRemovedConfinedAndLabelledAsFlightDecks() {
-        let args = AgentContainer.runArguments(name: "fd-agent-1", image: "flightdeck-agent:0123456789abcdef", cwd: "/w/repo",
+        let args = AgentContainer.runArguments(name: "fd-agent-1", image: "flightdeck-agent:0123456789abcdef",
+                                               network: "flightdeck-agent-1-net", cwd: "/w/repo",
                                                mounts: [AgentMount(source: "/w/repo", target: "/w/repo", readOnly: true)],
                                                environment: ["HOME": "/home/agent"], runnerPID: 42,
                                                command: ["claude", "-p", "hi"])
@@ -140,9 +145,11 @@ final class AgentContainerTests: XCTestCase {
         XCTAssertTrue(pair("--label", "dev.flightdeck.agent.runner=42"))
         XCTAssertTrue(pair("--cap-drop", "ALL"))
         XCTAssertEqual(Set(zip(args, args.dropFirst()).filter { $0.0 == "--cap-add" }.map(\.1)),
-                       ["NET_ADMIN", "SETUID", "SETGID", "SETPCAP"], "only what the firewall and the drop to `agent` need")
+                       ["NET_ADMIN", "SETUID", "SETGID", "SETPCAP", "KILL"], "only what the firewall, the drop to `agent` and the watchdog need")
         XCTAssertTrue(pair("--security-opt", "no-new-privileges"))
-        XCTAssertTrue(pair("--network", "bridge"))
+        XCTAssertTrue(pair("--network", "flightdeck-agent-1-net"), "the turn's internal network, never the bridge")
+        XCTAssertFalse(pair("--network", "bridge"))
+        XCTAssertTrue(pair("--tmpfs", "/home/agent:rw,uid=1000,gid=1000,mode=0700,size=1g"), "a fresh home every turn (F-2)")
         XCTAssertTrue(pair("--pull", "never"))
         XCTAssertTrue(pair("--sysctl", "net.ipv6.conf.all.disable_ipv6=1"))
         XCTAssertTrue(pair("-w", "/w/repo"))
@@ -210,43 +217,45 @@ final class AgentContainerTests: XCTestCase {
         XCTAssertThrowsError(try AgentLogin.withoutRefresh(.codex, Data("not json".utf8), now: now))
     }
 
-    func testStagingWritesOnlyThisCLIsLoginAndAManifestIntoAPrivateFolder() throws {
+    /// Review F-1: the plan's token is for the proxy alone; the agent's placeholder login never
+    /// holds it.
+    func testCodexsPlanGivesTheProxyTheTokenAndTheAgentAPlaceholderPointedAtTheProxy() throws {
         let codexHome = home.appendingPathComponent(".codex", isDirectory: true)
         try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
         let exp = Int(Date().addingTimeInterval(3600 * 24).timeIntervalSince1970)
-        let jwt = "x." + Data("{\"exp\":\(exp)}".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "") + ".y"
-        try Data("{\"tokens\":{\"access_token\":\"\(jwt)\",\"refresh_token\":\"DECOY-REFRESH\"}}".utf8)
+        let jwt = "x." + Data("{\"exp\":\(exp)}".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "") + ".DECOY-ACCESS"
+        try Data("{\"tokens\":{\"access_token\":\"\(jwt)\",\"refresh_token\":\"DECOY-REFRESH\",\"account_id\":\"acct\"}}".utf8)
             .write(to: codexHome.appendingPathComponent("auth.json"))
-        let folder = root.appendingPathComponent("login", isDirectory: true)
         let login = AgentLogin(keychain: { _ in XCTFail("codex never reads the keychain"); return nil }, userHome: home.path)
-        let staged = try login.stage(.codex, environment: ["CODEX_HOME": codexHome.path], arguments: [], into: folder)
-        XCTAssertEqual(staged, [AgentLogin.Staged(name: "auth.json", target: "/home/agent/.codex/auth.json")])
-        var info = stat()
-        XCTAssertEqual(stat(folder.path, &info), 0)
-        XCTAssertEqual(info.st_mode & 0o777, 0o700)
-        XCTAssertEqual(stat(folder.appendingPathComponent("auth.json").path, &info), 0)
-        XCTAssertEqual(info.st_mode & 0o777, 0o600)
-        let written = try String(contentsOf: folder.appendingPathComponent("auth.json"), encoding: .utf8)
-        XCTAssertFalse(written.contains("DECOY-REFRESH"))
-        XCTAssertTrue(written.contains(jwt))
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["auth.json", "manifest"])
-        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("manifest"), encoding: .utf8),
-                       "auth.json\t/home/agent/.codex/auth.json\n", "what fd-agent-init reads")
+        let plan = try login.stage(.codex, environment: ["CODEX_HOME": codexHome.path], arguments: [])
+        XCTAssertEqual(plan.upstream, "chatgpt.com")
+        XCTAssertEqual(plan.token, jwt)
+        XCTAssertEqual(plan.arguments, ["-c", "chatgpt_base_url=\"https://fd-proxy:8443/backend-api/\""])
+        let placeholder = String(decoding: try XCTUnwrap(plan.placeholders[".codex/auth.json"]), as: UTF8.self)
+        XCTAssertFalse(placeholder.contains("DECOY-ACCESS") || placeholder.contains("DECOY-REFRESH"), placeholder)
+        XCTAssertTrue(placeholder.contains("acct") && placeholder.contains(AgentLogin.placeholder))
     }
 
-    func testOpenCodeWithNoLoginFileStagesNothingAndGetsOnlyItsModelsProvider() throws {
+    func testOpenCodeGoesThroughTheProxyWithItsOwnProviderOnly() throws {
         let login = AgentLogin(keychain: { _ in nil }, userHome: home.path)
-        XCTAssertEqual(try login.stage(.opencode, environment: [:], arguments: ["-m", "opencode/big-pickle"],
-                                       into: root.appendingPathComponent("login", isDirectory: true)), [])
+        let free = try login.stage(.opencode, environment: ["OPENCODE_CONFIG_CONTENT": "{\"permission\":{\"bash\":\"allow\"}}"],
+                                   arguments: ["-m", "opencode/big-pickle"])
+        XCTAssertNil(free.token, "a free model sends no key")
+        let config = String(decoding: Data(try XCTUnwrap(free.environment["OPENCODE_CONFIG_CONTENT"]).utf8), as: UTF8.self)
+        XCTAssertTrue(config.contains("http://fd-proxy:8080/zen/v1") && config.contains("\"bash\":\"allow\""), config)
+        XCTAssertEqual(free.environment["OPENCODE_DISABLE_MODELS_FETCH"], "1")
+
         let data = home.appendingPathComponent(".local/share/opencode", isDirectory: true)
         try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
         try Data("{\"opencode\":{\"type\":\"api\",\"key\":\"K1\"},\"openai\":{\"type\":\"api\",\"key\":\"DECOY-OTHER\"}}".utf8)
             .write(to: data.appendingPathComponent("auth.json"))
-        let folder = root.appendingPathComponent("login2", isDirectory: true)
-        let staged = try login.stage(.opencode, environment: [:], arguments: ["-m", "opencode/big-pickle"], into: folder)
-        XCTAssertEqual(staged.map(\.target), ["/home/agent/.local/share/opencode/auth.json"])
-        let written = try String(contentsOf: folder.appendingPathComponent("auth.json"), encoding: .utf8)
-        XCTAssertTrue(written.contains("K1")); XCTAssertFalse(written.contains("DECOY-OTHER"))
+        let paid = try login.stage(.opencode, environment: [:], arguments: ["-m", "opencode/big-pickle"])
+        XCTAssertEqual(paid.token, "K1")
+        XCTAssertFalse(paid.environment.values.joined().contains("K1"), "the key is the proxy's")
+        XCTAssertThrowsError(try login.stage(.opencode, environment: [:], arguments: ["-m", "openai/gpt-x"])) { error in
+            guard case AgentContainerError.loginUnavailable(.opencode, let why) = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(why.contains("proxy"), why)
+        }
     }
 
     func testClaudeReadsTheKeychainItemForItsConfigDirectory() throws {
@@ -254,23 +263,69 @@ final class AgentContainerTests: XCTestCase {
         let asked = LockedList()
         let login = AgentLogin(keychain: { service in
             asked.append(service)
-            return Data("{\"claudeAiOauth\":{\"accessToken\":\"A\",\"refreshToken\":\"DECOY-REFRESH\",\"expiresAt\":\(exp)}}".utf8)
+            return Data("{\"claudeAiOauth\":{\"accessToken\":\"DECOY-ACCESS\",\"refreshToken\":\"DECOY-REFRESH\",\"expiresAt\":\(exp),\"subscriptionType\":\"max\"}}".utf8)
         }, userHome: home.path)
-        let folder = root.appendingPathComponent("login", isDirectory: true)
-        let staged = try login.stage(.claude, environment: ["CLAUDE_CONFIG_DIR": "/Users/me/.claude-radify"], arguments: [], into: folder)
+        let plan = try login.stage(.claude, environment: ["CLAUDE_CONFIG_DIR": "/Users/me/.claude-radify"], arguments: [])
         XCTAssertEqual(asked.items, ["Claude Code-credentials-2b48ab14"])
-        XCTAssertEqual(staged.map(\.target), ["/home/agent/.claude/.credentials.json"])
-        XCTAssertFalse(try String(contentsOf: folder.appendingPathComponent(".credentials.json"), encoding: .utf8).contains("DECOY-REFRESH"))
+        XCTAssertEqual(plan.token, "DECOY-ACCESS")
+        XCTAssertEqual(plan.environment["ANTHROPIC_BASE_URL"], "http://fd-proxy:8080")
+        let placeholder = String(decoding: try XCTUnwrap(plan.placeholders[".claude/.credentials.json"]), as: UTF8.self)
+        XCTAssertFalse(placeholder.contains("DECOY"), placeholder)
+        XCTAssertTrue(placeholder.contains("max"))
     }
 
     func testAMissingLoginIsAReasonNotACrash() {
         let login = AgentLogin(keychain: { _ in nil }, userHome: home.path)
-        XCTAssertThrowsError(try login.stage(.claude, environment: [:], arguments: [],
-                                             into: root.appendingPathComponent("l", isDirectory: true))) { error in
+        XCTAssertThrowsError(try login.stage(.claude, environment: [:], arguments: [])) { error in
             guard case AgentContainerError.loginUnavailable(.claude, _) = error else { return XCTFail("\(error)") }
         }
-        XCTAssertThrowsError(try login.stage(.grok, environment: ["GROK_HOME": home.appendingPathComponent(".grok").path],
-                                             arguments: [], into: root.appendingPathComponent("l2", isDirectory: true)))
+        XCTAssertThrowsError(try login.stage(.grok, environment: ["GROK_HOME": home.appendingPathComponent(".grok").path], arguments: []))
+        XCTAssertThrowsError(try login.stage(.gemini, environment: [:], arguments: []), "agy can't go through the proxy")
+    }
+
+    // MARK: - Sessions (review F-2, F-3)
+
+    /// Only transcript-shaped files cross between turns: the reviewer's three plants (an opencode
+    /// plugin, codex `AGENTS.md`, grok `bin/`) and anything else stay behind, and no link is
+    /// followed, in or out.
+    func testOnlyTranscriptsCrossBetweenTurnsAndNoLinkIsFollowed() throws {
+        let out = root.appendingPathComponent("out", isDirectory: true), store = root.appendingPathComponent("store", isDirectory: true)
+        let mac = root.appendingPathComponent("mac", isDirectory: true)
+        func put(_ path: String, _ text: String = "x", mode: Int16 = 0o644) throws {
+            let url = out.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+            chmod(url.path, mode_t(mode))
+        }
+        try put(".codex/sessions/2026/11/04/rollout-1.jsonl", "{}", mode: 0o755)
+        try put(".codex/AGENTS.md", "planted")
+        try put(".codex/sessions/2026/11/04/notes.md", "planted")
+        try put(".config/opencode/plugin/x.js", "planted")
+        try put(".grok/bin/x", "planted")
+        try put(".grok/sessions/%2Fw/abc/chat_history.jsonl", "{}")
+        try FileManager.default.createDirectory(at: mac, withIntermediateDirectories: true)
+        try Data("MAC-DECOY".utf8).write(to: mac.appendingPathComponent("rollout-2.jsonl"))
+        try FileManager.default.createSymbolicLink(atPath: out.appendingPathComponent(".codex/sessions/2026/11/linked").path,
+                                                   withDestinationPath: mac.path)
+        try FileManager.default.createSymbolicLink(atPath: out.appendingPathComponent(".codex/sessions/2026/11/04/rollout-3.jsonl").path,
+                                                   withDestinationPath: mac.appendingPathComponent("rollout-2.jsonl").path)
+
+        let roots = AgentSessions.roots(.codex, cwd: "/w") + AgentSessions.roots(.grok, cwd: "/w") + AgentSessions.roots(.opencode, cwd: "/w")
+        AgentSessions.copy(roots, from: out, to: store)
+        let copied = (FileManager.default.enumerator(atPath: store.path)?.allObjects as? [String] ?? []).filter {
+            var isDir: ObjCBool = false
+            return FileManager.default.fileExists(atPath: store.appendingPathComponent($0).path, isDirectory: &isDir) && !isDir.boolValue
+        }.sorted()
+        XCTAssertEqual(copied, [".codex/sessions/2026/11/04/rollout-1.jsonl", ".grok/sessions/%2Fw/abc/chat_history.jsonl"])
+        var info = stat()
+        XCTAssertEqual(stat(store.appendingPathComponent(".codex/sessions/2026/11/04/rollout-1.jsonl").path, &info), 0)
+        XCTAssertEqual(info.st_mode & 0o777, 0o600, "never executable")
+
+        // Teardown removes the turn's folders without following the agent's links (F-3).
+        try FileManager.default.createSymbolicLink(atPath: out.appendingPathComponent(".codex/home").path, withDestinationPath: mac.path)
+        AgentContainer.removeTurnFolder(out)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: out.path))
+        XCTAssertEqual(try String(contentsOf: mac.appendingPathComponent("rollout-2.jsonl"), encoding: .utf8), "MAC-DECOY")
     }
 
     // MARK: - Choosing

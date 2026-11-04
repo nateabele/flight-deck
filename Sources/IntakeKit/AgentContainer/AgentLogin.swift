@@ -2,13 +2,13 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// A turn's login for its container (planning v2 wave 2, stream F): only its own CLI's, read
-/// from where that CLI keeps it on the Mac, its refresh token removed (a leaked copy expires
-/// with its access token), written into a private folder with a `manifest` naming where each file
-/// goes in the agent's home. The image's `fd-agent-init` moves each file off that folder (so off
-/// the Mac) into root-owned memory and links it into the home. The CLI reads it there; every
-/// shell, `rg` and `git` it starts runs under a Landlock ruleset that cannot (`fd-landlock`).
-/// The folder is removed when the turn ends.
+/// A turn's login (planning v2 wave 2, stream F; review F-1): the real token never enters the
+/// agent's container. `stage` reads only this CLI's login from where the CLI keeps it on the Mac
+/// and returns a `AgentProxyPlan`: the token and the one API host for the turn's proxy
+/// container (`fd-proxy-init`), which sets the auth header on the way out, and for the agent a
+/// placeholder login of the same shape plus the settings that point the CLI at the proxy.
+/// Measured (scripts/agent-proxy-spike.sh, 2026-11-04): claude, codex and grok answer that way
+/// with no route to the internet; codex only over HTTPS (the proxy's per-turn CA).
 public struct AgentLogin: Sendable {
     /// The keychain item's secret for a service name, or nil. Claude alone keeps its login there.
     let keychain: @Sendable (String) -> Data?
@@ -23,18 +23,12 @@ public struct AgentLogin: Sendable {
 
     public static let system = AgentLogin(keychain: AgentLogin.readKeychain)
 
-    /// A login whose access token ends sooner than this is not staged: the turn runs in the
-    /// sandbox, where the CLI can refresh it, and the next turn gets the fresh one.
+    /// A login whose access token ends sooner than this is not handed to the proxy, which cannot
+    /// refresh it: the agent is refused until its CLI has refreshed it on the Mac.
     public static let minimumLife: TimeInterval = 30 * 60
 
-    public struct Staged: Sendable, Equatable {
-        /// The file's name in the staging folder.
-        public var name: String
-        /// Where it goes in the container (`/home/agent/…`).
-        public var target: String
-
-        public init(name: String, target: String) { self.name = name; self.target = target }
-    }
+    /// The value every placeholder login carries where the token goes.
+    public static let placeholder = "fd-placeholder"
 
     /// Claude's keychain item: "Claude Code-credentials", suffixed with the first 8 hex of
     /// sha256(CLAUDE_CONFIG_DIR) when that is set (measured against the keychain).
@@ -44,52 +38,107 @@ public struct AgentLogin: Sendable {
         return "Claude Code-credentials-" + digest.prefix(8)
     }
 
-    /// Writes `agent`'s login into `folder` (made 0700) with its manifest. Nothing for a CLI
-    /// that needs none (opencode's free models). Throws `loginUnavailable` when there is no
-    /// login, it can't be read, or it is about to expire.
-    public func stage(_ agent: AgentID, environment: [String: String], arguments: [String],
-                      into folder: URL) throws(AgentContainerError) -> [Staged] {
+    /// The turn's proxy plan for `agent`. Throws `loginUnavailable` when there is no login, it
+    /// can't be read, it is about to expire, or the CLI can't work through the proxy.
+    public func stage(_ agent: AgentID, environment: [String: String], arguments: [String]) throws(AgentContainerError) -> AgentProxyPlan {
         func home(_ key: String, _ fallback: String) -> String {
             environment[key].flatMap { $0.isEmpty ? nil : $0 } ?? (userHome + "/" + fallback)
         }
-        let files: [(name: String, target: String, data: Data)]
+        func json(_ object: Any) -> Data {
+            (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
+        }
+        let far = 4_102_444_800 // 2100-01-01: the placeholder never looks expired
         switch agent {
         case .claude:
             let service = Self.claudeService(configDirectory: environment[ClaudeProfile.homeEnvironmentKey])
             guard let item = keychain(service) else { throw .loginUnavailable(agent, "no keychain login (\(service))") }
-            files = [(".credentials.json", AgentContainer.home + "/.claude/.credentials.json", try Self.withoutRefresh(agent, item, now: now()))]
+            let oauth = try Self.object(agent, try Self.withoutRefresh(agent, item, now: now()))["claudeAiOauth"] as? [String: Any] ?? [:]
+            guard let token = oauth["accessToken"] as? String else { throw .loginUnavailable(agent, "its login holds no access token") }
+            var shape = oauth.filter { ["scopes", "subscriptionType", "rateLimitTier"].contains($0.key) }
+            shape["accessToken"] = Self.placeholder
+            shape["expiresAt"] = far * 1000
+            return AgentProxyPlan(upstream: "api.anthropic.com", token: token,
+                                  environment: ["ANTHROPIC_BASE_URL": "http://fd-proxy:8080",
+                                                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"],
+                                  placeholders: [".claude/.credentials.json": json(["claudeAiOauth": shape])])
         case .codex:
-            let file = home(CodexProfile.homeEnvironmentKey, ".codex") + "/auth.json"
-            files = [("auth.json", AgentContainer.home + "/.codex/auth.json", try Self.withoutRefresh(agent, try Self.read(agent, file), now: now()))]
+            let auth = try Self.object(agent, try Self.withoutRefresh(agent, try Self.read(agent, home(CodexProfile.homeEnvironmentKey, ".codex") + "/auth.json"), now: now()))
+            guard let tokens = auth["tokens"] as? [String: Any], let token = tokens["access_token"] as? String else {
+                throw .loginUnavailable(agent, "only a ChatGPT login can go through Flight Deck's login proxy")
+            }
+            // The claims codex reads (account, plan), in unsigned tokens that authenticate nothing.
+            let claims = (tokens["id_token"] as? String).flatMap(Self.jwtClaims)?["https://api.openai.com/auth"] as? [String: Any] ?? [:]
+            let kept = claims.filter { ["chatgpt_account_id", "chatgpt_plan_type", "chatgpt_user_id"].contains($0.key) }
+            let fake = Self.unsignedJWT(["exp": far, "https://api.openai.com/auth": kept])
+            var placeholderTokens: [String: Any] = ["access_token": fake, "id_token": fake, "refresh_token": ""]
+            if let account = tokens["account_id"] { placeholderTokens["account_id"] = account }
+            return AgentProxyPlan(upstream: "chatgpt.com", token: token,
+                                  environment: ["SSL_CERT_FILE": "/tmp/fd-ca-bundle.pem"],
+                                  arguments: ["-c", "chatgpt_base_url=\"https://fd-proxy:8443/backend-api/\""],
+                                  placeholders: [".codex/auth.json": json(["auth_mode": "chatgpt", "last_refresh": "2099-01-01T00:00:00Z",
+                                                                           "tokens": placeholderTokens])])
         case .grok:
-            let file = home(GrokProfile.homeEnvironmentKey, ".grok") + "/auth.json"
-            files = [("auth.json", AgentContainer.home + "/.grok/auth.json", try Self.withoutRefresh(agent, try Self.read(agent, file), now: now()))]
-        case .gemini:
-            let file = userHome + "/.gemini/antigravity-cli/antigravity-oauth-token"
-            files = [("antigravity-oauth-token", AgentContainer.home + "/.gemini/antigravity-cli/antigravity-oauth-token",
-                      try Self.withoutRefresh(agent, try Self.read(agent, file), now: now()))]
+            let auth = try Self.object(agent, try Self.withoutRefresh(agent, try Self.read(agent, home(GrokProfile.homeEnvironmentKey, ".grok") + "/auth.json"), now: now()))
+            guard let (name, value) = auth.first, var entry = value as? [String: Any], let token = entry["key"] as? String else {
+                throw .loginUnavailable(agent, "its login holds no key")
+            }
+            entry["key"] = Self.placeholder
+            entry["expires_at"] = "2099-01-01T00:00:00.000000Z"
+            return AgentProxyPlan(upstream: "cli-chat-proxy.grok.com", token: token,
+                                  environment: ["GROK_CLI_CHAT_PROXY_BASE_URL": "http://fd-proxy:8080/v1"],
+                                  placeholders: [".grok/auth.json": json([name: entry])])
         case .opencode:
+            let model = Self.model(arguments) ?? ""
+            guard model.hasPrefix("opencode/") else {
+                throw .loginUnavailable(agent, "only OpenCode's own models can go through Flight Deck's login proxy (\(model))")
+            }
+            var token: String?
             let file = home(OpenCodeProfile.homeEnvironmentKey, ".local/share") + "/opencode/auth.json"
-            guard FileManager.default.fileExists(atPath: file) else { return [] }
-            guard let only = try Self.openCodeProvider(try Self.read(agent, file), model: Self.model(arguments), now: now()) else { return [] }
-            files = [("auth.json", AgentContainer.home + "/.local/share/opencode/auth.json", only)]
+            if FileManager.default.fileExists(atPath: file),
+               let only = try Self.openCodeProvider(try Self.read(agent, file), model: model, now: now()),
+               let entry = try Self.object(agent, only)["opencode"] as? [String: Any] {
+                token = entry["key"] as? String ?? entry["access"] as? String
+            }
+            var config = environment["OPENCODE_CONFIG_CONTENT"].flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any] ?? [:]
+            var providers = config["provider"] as? [String: Any] ?? [:]
+            var opencode = providers["opencode"] as? [String: Any] ?? [:]
+            var options = opencode["options"] as? [String: Any] ?? [:]
+            options["baseURL"] = "http://fd-proxy:8080/zen/v1"
+            if token != nil { options["apiKey"] = Self.placeholder }
+            opencode["options"] = options; providers["opencode"] = opencode; config["provider"] = providers
+            // Measured: with no route out, its models fetch, default plugins and LSP downloads hang
+            // the turn; none is needed for a turn.
+            return AgentProxyPlan(upstream: "opencode.ai", token: token,
+                                  environment: ["OPENCODE_CONFIG_CONTENT": String(decoding: json(config), as: UTF8.self),
+                                                "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_DEFAULT_PLUGINS": "1",
+                                                "OPENCODE_DISABLE_LSP_DOWNLOAD": "1", "OPENCODE_DISABLE_SHARE": "1"])
+        case .gemini:
+            throw .loginUnavailable(agent, "agy can't go through Flight Deck's login proxy")
         }
-        AgentSandbox.remove(folder)
-        guard mkdir(folder.path, 0o700) == 0 else { throw .loginUnavailable(agent, "could not make the login folder: errno \(errno)") }
-        var manifest = ""
-        for file in files {
-            let path = folder.appendingPathComponent(file.name).path
-            let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-            guard fd >= 0 else { throw .loginUnavailable(agent, "could not write the login: errno \(errno)") }
-            let wrote = file.data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
-            close(fd)
-            guard wrote == file.data.count else { throw .loginUnavailable(agent, "could not write the login") }
-            manifest += "\(file.name)\t\(file.target)\n"
+    }
+
+    static func object(_ agent: AgentID, _ data: Data) throws(AgentContainerError) -> [String: Any] {
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw .loginUnavailable(agent, "its login isn't JSON")
         }
-        do { try Data(manifest.utf8).write(to: folder.appendingPathComponent("manifest")) } catch {
-            throw .loginUnavailable(agent, "could not write the login manifest")
+        return object
+    }
+
+    static func jwtClaims(_ token: String) -> [String: Any]? {
+        let parts = token.split(separator: ".")
+        guard parts.count >= 2 else { return nil }
+        var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while payload.count % 4 != 0 { payload += "=" }
+        return Data(base64Encoded: payload).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+    }
+
+    /// A JWT with `alg: none` and no signature: shaped like a login, worth nothing to any server.
+    static func unsignedJWT(_ claims: [String: Any]) -> String {
+        func encode(_ object: Any) -> String {
+            ((try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         }
-        return files.map { Staged(name: $0.name, target: $0.target) }
+        return encode(["alg": "none", "typ": "JWT"]) + "." + encode(claims) + "." + placeholder
     }
 
     static func read(_ agent: AgentID, _ path: String) throws(AgentContainerError) -> Data {
