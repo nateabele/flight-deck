@@ -47,8 +47,8 @@ public struct AgentSandboxPlan: Sendable, Equatable {
     public var homeDir: String
     public var userVarDir: String
     public var scratch: String
-    /// Open to every process in the sandbox: the repo, the workspace, the CLI's install, git's
-    /// config and the tools agents shell out to.
+    /// Open to every process in the sandbox: the repo, the workspace, the CLI's install and the
+    /// tools agents shell out to. Never the user's git config (`isolateGit`).
     public var readFolders: [String]
     public var readFiles: [String]
     public var writeFolders: [String]
@@ -101,8 +101,8 @@ public struct AgentLaunch: Sendable {
 /// and send it anywhere. The profile:
 /// - **reads:** denied in the home folder and shared scratch (`/private/tmp`, the per-user
 ///   `/var/folders` area, `/private/var/tmp`, `/Users/Shared`), then allowed back in the repo,
-///   the workspace, the writable folders, the CLI's install, git's config and the reading tools
-///   agents run; the CLI's own config, credentials and sessions are readable by the CLI binary
+///   the workspace, the writable folders, the CLI's install and the reading tools agents run
+///   (git reads no user or system config: `isolateGit`); the CLI's own config, credentials and sessions are readable by the CLI binary
 ///   ALONE (`process-path`), so a shell it starts cannot `cat` its login;
 /// - **writes:** only the private scratch folder, the caller's writable folders, the pty and
 ///   null devices, and the CLI's own session/state folders (again for the CLI binary alone),
@@ -171,11 +171,11 @@ public struct AgentSandbox: Sendable {
         var readFolders = policy.readable.map { Self.real($0.path) } + runtime.readFolders
         readFolders += readFolders.compactMap(Self.commonGitFolder)
         let writeFolders = policy.writable.map { Self.real($0.path) }
-        let readFiles = runtime.readFiles + Self.gitConfigFiles(home: home)
+        let readFiles = runtime.readFiles
         let granted = [scratch.path] + readFolders + readFiles + writeFolders + runtime.agentReadFolders
             + runtime.agentReadFiles + runtime.agentWriteFolders
         let plan = AgentSandboxPlan(homeDir: home, userVarDir: Self.userVarFolder(), scratch: scratch.path,
-                                    readFolders: Self.unique(readFolders + [home + "/.config/git"]), readFiles: Self.unique(readFiles),
+                                    readFolders: Self.unique(readFolders), readFiles: Self.unique(readFiles),
                                     writeFolders: Self.unique(writeFolders), ancestors: Self.ancestors(of: granted),
                                     agentBinaries: runtime.binaries, agentReadFolders: runtime.agentReadFolders,
                                     agentReadFiles: runtime.agentReadFiles, agentWriteFolders: runtime.agentWriteFolders,
@@ -190,6 +190,7 @@ public struct AgentSandbox: Sendable {
         // create cache file" and took 1.1 s, against 0.01 s warm in the scratch.
         for key in ["TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR"] { env[key] = scratch.path }
         env["xcrun_db"] = scratch.appendingPathComponent("xcrun_db").path
+        try Self.isolateGit(&env, scratch: scratch, folders: Self.unique((policy.readable + policy.writable).map { Self.real($0.path) }))
         let arguments = Self.parameters(plan).flatMap { ["-D", $0] } + ["-p", Self.profile(plan), invoked]
             + Self.yieldingNestedSandboxes(agent, command.arguments)
         return AgentLaunch(executable: sandboxExecPath, arguments: arguments, environment: env, scratch: scratch)
@@ -337,10 +338,39 @@ public struct AgentSandbox: Sendable {
         return "/" + parts.joined(separator: "/")
     }
 
-    /// git reads its global config and attributes at every start, and stops with "unable to
-    /// access '~/.gitconfig': Operation not permitted" when it can't (measured).
-    static func gitConfigFiles(home: String) -> [String] {
-        [home + "/.gitconfig", home + "/.gitattributes"]
+    /// Review C-1: the user's global and system git config define diff drivers, textconv,
+    /// filters, credential helpers and `insteadOf` rewrites, and a repo's committed
+    /// `.gitattributes` can name any of them, so an allowed `git show` would run a configured
+    /// command on repo bytes. The agent's git reads neither: its global config is a file
+    /// written here holding `safe.directory` alone (git otherwise stops on the home deny,
+    /// "unable to access '~/.gitconfig'", measured), and these command-line-level overrides,
+    /// which beat repo config too (measured on git 2.50.1), turn off the other settings that
+    /// start a command.
+    static let gitOverrides: [(String, String)] = [
+        ("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null"), ("core.attributesFile", "/dev/null"),
+        ("core.excludesFile", "/dev/null"), ("core.pager", "cat"), ("diff.external", ""),
+    ]
+
+    static func isolateGit(_ env: inout [String: String], scratch: URL, folders: [String]) throws(AgentSandboxError) {
+        func quoted(_ value: String) -> String {
+            "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        }
+        let config = scratch.appendingPathComponent("gitconfig")
+        let text = "[safe]\n" + folders.map { "\tdirectory = \(quoted($0))\n" }.joined()
+        do { try Data(text.utf8).write(to: config) } catch { throw .scratchFailed(error.localizedDescription) }
+        for key in env.keys where key.hasPrefix("GIT_CONFIG_") { env.removeValue(forKey: key) }
+        for key in ["GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_EDITOR",
+                    "GIT_ATTR_SOURCE"] {
+            env.removeValue(forKey: key)
+        }
+        env["GIT_CONFIG_GLOBAL"] = config.path
+        env["GIT_CONFIG_NOSYSTEM"] = "1"
+        env["GIT_ATTR_NOSYSTEM"] = "1"
+        env["GIT_CONFIG_COUNT"] = "\(gitOverrides.count)"
+        for (i, (key, value)) in gitOverrides.enumerated() {
+            env["GIT_CONFIG_KEY_\(i)"] = key
+            env["GIT_CONFIG_VALUE_\(i)"] = value
+        }
     }
 
     /// A linked worktree's `.git` is a file naming its folder inside the main checkout's

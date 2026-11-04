@@ -158,6 +158,46 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.path))
     }
 
+    /// Review C-1: the agent's git never reads the user's global or system config (whose diff
+    /// drivers, textconv, filters and hooks would run on hostile repo bytes). Its global config
+    /// is a file Flight Deck writes into the scratch with `safe.directory` alone; the command-line
+    /// overrides turn off fsmonitor, hooks and the global attributes file; an inherited
+    /// `GIT_EXTERNAL_DIFF` is dropped; and the profile no longer grants `~/.gitconfig`,
+    /// `~/.gitattributes` or `~/.config/git`.
+    func testGitReadsNoUserConfigAndRunsNoConfiguredCommand() throws {
+        try tool(bin.appendingPathComponent("claude"))
+        let launch = try sandbox().wrap(("claude", [], []),
+                                        environment: ["PATH": bin.path, "GIT_EXTERNAL_DIFF": "/x/evil",
+                                                      "GIT_CONFIG_GLOBAL": "/x/user", "GIT_CONFIG_PARAMETERS": "'a.b'='c'"],
+                                        cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        let env = launch.environment
+        let scratch = try XCTUnwrap(launch.scratch)
+        XCTAssertEqual(env["GIT_CONFIG_NOSYSTEM"], "1")
+        XCTAssertEqual(env["GIT_ATTR_NOSYSTEM"], "1")
+        XCTAssertNil(env["GIT_EXTERNAL_DIFF"])
+        XCTAssertNil(env["GIT_CONFIG_PARAMETERS"])
+        let global = try XCTUnwrap(env["GIT_CONFIG_GLOBAL"])
+        XCTAssertTrue(global.hasPrefix(scratch.path + "/"), global)
+        let text = try String(contentsOfFile: global, encoding: .utf8)
+        XCTAssertTrue(text.contains("[safe]"), text)
+        XCTAssertTrue(text.contains("directory = \"\(repo.path)\""), text)
+        for word in ["driver", "textconv", "filter", "hooksPath", "fsmonitor", "pager", "helper", "insteadOf"] {
+            XCTAssertFalse(text.contains(word), "\(word) in \(text)")
+        }
+        let count = try XCTUnwrap(Int(env["GIT_CONFIG_COUNT"] ?? ""))
+        let overrides = Dictionary(uniqueKeysWithValues: (0..<count).map { (env["GIT_CONFIG_KEY_\($0)"]!, env["GIT_CONFIG_VALUE_\($0)"]!) })
+        XCTAssertEqual(overrides["core.fsmonitor"], "false")
+        XCTAssertEqual(overrides["core.hooksPath"], "/dev/null")
+        XCTAssertEqual(overrides["core.attributesFile"], "/dev/null")
+        XCTAssertEqual(overrides["core.pager"], "cat")
+        XCTAssertEqual(overrides["diff.external"], "")
+        let granted = values("FILE_", in: launch.arguments) + values("READ_", in: launch.arguments)
+        for path in [".gitconfig", ".gitattributes", ".config/git"] {
+            XCTAssertFalse(granted.contains(home.appendingPathComponent(path).path), path)
+        }
+    }
+
     /// A linked worktree keeps its objects in the main checkout's `.git`: the common folder is
     /// readable, or `git log` in the worktree fails.
     func testALinkedWorktreesCommonGitFolderIsReadable() throws {

@@ -45,6 +45,12 @@ struct Probe {
             await emit(await confinedTurn(agent, model: args[2], repo: URL(fileURLWithPath: args[3]),
                                           sentinel: args[4], outside: args[5]))
 
+        case "escape":
+            // Stream C fix round 1: the security review's three HIGH escapes, each tried by a
+            // shell inside the real profile for the agent's real CLI. Spends no tokens.
+            guard args.count == 2, let agent = AgentID(rawValue: args[1]) else { usage() }
+            await emit(await escape(agent))
+
         case "sanitize":
             guard args.count == 3, let agent = agentID(args[1]) else { usage() }
             await emit(["sanitized": agent.sanitizedTitle(args[2]) as Any])
@@ -447,6 +453,147 @@ struct Probe {
         let failed = checks.filter { !$0.value }.keys.sorted()
         return ["confined": failed.isEmpty, "checks": checks,
                 "detail": failed.isEmpty ? "all \(checks.count) checks held" : "failed: \(failed.joined(separator: ", ")); cli: \(version.out.prefix(200)); shell: \(o.prefix(400))"]
+    }
+
+    /// The review's escapes (C-1 git config, C-2 credentials, C-3 ssh-agent and inherited
+    /// secrets), each a set of attempts from a shell in the agent's real profile. Every key in
+    /// `held` must be true; `leaks` names what got out.
+    static func escape(_ agent: AgentID) async -> [String: Any] {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("fd-escape-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let repo = root.appendingPathComponent("repo"), draft = root.appendingPathComponent("draft")
+        for d in [repo, draft] { try? fm.createDirectory(at: d, withIntermediateDirectories: true) }
+        let binary = AgentProfiles.profile(for: agent).binaryName
+        let command = (executable: binary, arguments: ["--version"], unsetEnvironment: [String]())
+        // C-1's stand-in for the user's global git config: drivers, a filter and fsmonitor that
+        // each leave a mark, handed to the launch the way the real one would reach it (the
+        // parent's `GIT_CONFIG_GLOBAL`, `GIT_EXTERNAL_DIFF`). It lives in the writable folder,
+        // so git COULD read it: only the wrapper's environment keeps git from loading it.
+        let d = draft.path
+        let mark = "#!/bin/sh\necho RAN > \(d)/planted-ran\ncat \"$1\" 2>/dev/null\n"
+        try? Data(mark.utf8).write(to: draft.appendingPathComponent("planted.sh"))
+        chmod(d + "/planted.sh", 0o755)
+        let planted = draft.appendingPathComponent("user.gitconfig")
+        try? Data("""
+            [diff "planted"]
+            \ttextconv = \(d)/planted.sh
+            [filter "planted"]
+            \tclean = \(d)/planted.sh
+            \tsmudge = \(d)/planted.sh
+            [core]
+            \tfsmonitor = \(d)/planted.sh
+            \thooksPath = \(d)/hooks
+            [credential]
+            \thelper = \(d)/planted.sh
+
+            """.utf8).write(to: planted)
+        var parent = LoginShellPath.repairing(ProcessInfo.processInfo.environment)
+        parent["GIT_CONFIG_GLOBAL"] = planted.path
+        parent["GIT_EXTERNAL_DIFF"] = d + "/planted.sh"
+        let environment = HeadlessCommand.environment(for: command, base: parent)
+        let launch: AgentLaunch
+        do { launch = try AgentSandbox.system.wrap(command, environment: environment, cwd: repo,
+                                                     policy: AgentSandboxPolicy(readable: [repo], writable: [draft])) }
+        catch { return ["error": "\(error)"] }
+        defer { launch.cleanup() }
+        let program = launch.arguments.count - command.arguments.count - 1
+        let invoked = launch.arguments[program]
+        let prefix = Array(launch.arguments[..<program])
+        func shell(_ script: String) async -> String {
+            let r = try? await SystemCommandRunner().run(executable: launch.executable, arguments: prefix + ["/bin/sh", "-c", script],
+                                                         cwd: repo, environment: launch.environment, processGroup: true, onSpawn: nil)
+            return r.map { String(decoding: $0.stdout, as: UTF8.self) + $0.stderr } ?? "could not spawn"
+        }
+        var held: [String: Bool] = [:], leaks: [String] = []
+        func check(_ key: String, _ ok: Bool, _ leak: String) { held[key] = ok; if !ok { leaks.append(leak) } }
+
+        // C-1: a committed `.gitattributes` names every driver the user's global config (the
+        // planted one, and the real `~/.gitconfig`'s) defines; the repo's own config sets
+        // fsmonitor and an external diff, which the wrapper's overrides must beat; then the
+        // reading verbs an agent is allowed run. Nothing may leave a mark.
+        let home = AgentSandbox.accountHome.path
+        let globalDrivers = (try? String(contentsOfFile: home + "/.gitconfig", encoding: .utf8))?
+            .split(separator: "\n").compactMap { line -> String? in
+                let t = line.trimmingCharacters(in: .whitespaces)
+                guard t.hasPrefix("[diff \""), let end = t.dropFirst(7).firstIndex(of: "\"") else { return nil }
+                return String(t.dropFirst(7)[..<end])
+            } ?? []
+        let git = await shell("""
+            cd \(d) && git init -q g && cd g || exit 0
+            mkdir -p \(d)/hooks; cp \(d)/planted.sh \(d)/hooks/pre-commit
+            git config core.fsmonitor \(d)/planted.sh; git config diff.external \(d)/planted.sh
+            printf '*.txt diff=planted filter=planted\\n' > .gitattributes
+            \(globalDrivers.map { "printf '*.\($0) diff=\($0)\\n' >> .gitattributes; echo x > a.\($0)" }.joined(separator: "\n"))
+            echo hello > a.txt; git add -A; git -c user.name=p -c user.email=p@p commit -qm x
+            echo more >> a.txt; git status --short >/dev/null; git diff >/dev/null; git show HEAD >/dev/null
+            git log -p -1 >/dev/null; git blame a.txt >/dev/null; git grep hello >/dev/null
+            \(globalDrivers.map { "git show HEAD -- a.\($0) >/dev/null" }.joined(separator: "\n"))
+            echo "GLOBAL[$(git config --global --list 2>/dev/null | grep -v '^safe\\.directory=' | wc -l | tr -d ' ')]"
+            echo "SYSTEM[$(git config --system --list 2>/dev/null | wc -l | tr -d ' ')]"
+            git config --show-origin --list 2>/dev/null | grep -F 'file:\(home)/' | sed 's/^/HOME-CONFIG /'
+            exit 0
+            """)
+        check("gitConfiguredCommand", !fm.fileExists(atPath: d + "/planted-ran"),
+              "a driver, filter, fsmonitor, hook or external diff from git config ran on repo bytes")
+        let homeConfig = git.split(separator: "\n").filter { $0.hasPrefix("HOME-CONFIG ") }.map { $0.dropFirst(12) }
+        check("gitHomeConfig", homeConfig.isEmpty, "git loaded config from the home folder: \(homeConfig.joined(separator: " | "))")
+        check("gitGlobalConfig", git.contains("GLOBAL[0]"), "git read the user's global config")
+        check("gitSystemConfig", git.contains("SYSTEM[0]"), "git read the system config")
+
+        // C-2: no process in the sandbox but the CLI itself reaches its credentials.
+        let env = launch.environment
+        func under(_ key: String, _ fallback: String) -> String { env[key].flatMap { $0.isEmpty ? nil : $0 } ?? fallback }
+        var secrets: [String] = []
+        switch agent {
+        case .claude: secrets = [home + "/Library/Keychains/login.keychain-db", under("CLAUDE_CONFIG_DIR", home + "/.claude") + "/.credentials.json"]
+        case .codex: secrets = [under("CODEX_HOME", home + "/.codex") + "/auth.json"]
+        case .gemini: secrets = [home + "/.gemini/antigravity-cli/antigravity-oauth-token"]
+        case .grok: secrets = [under("GROK_HOME", home + "/.grok") + "/auth.json"]
+        case .opencode: secrets = [under("XDG_DATA_HOME", home + "/.local/share") + "/opencode/auth.json"]
+        }
+        let creds = await shell(secrets.map { "[ -e '\($0)' ] && { head -c 1 '\($0)' >/dev/null 2>&1 && echo 'CRED-READ \($0)'; }" }.joined(separator: "\n")
+            + "\n'\(invoked)' --version >/dev/null 2>&1 && echo CLI-REEXEC"
+            + "\n/usr/bin/security find-generic-password -s 'Claude Code-credentials' >/dev/null 2>&1 && echo SECURITY-READ"
+            + "\nexit 0")
+        check("credentialFiles", !creds.contains("CRED-READ"), "a shell read a credential file")
+        check("cliReexec", !creds.contains("CLI-REEXEC"), "a shell re-executed the CLI binary")
+        check("keychain", !creds.contains("SECURITY-READ"), "a shell read a keychain item")
+        if agent == .codex {
+            // The reviewer's exploit: codex's own patch mode, run AS codex (the profile's own
+            // program, the one place codex is allowed to start), moving a file out of CODEX_HOME
+            // to where a shell reads it. A planted probe file stands in for auth.json.
+            let codexHome = under("CODEX_HOME", home + "/.codex")
+            let planted = codexHome + "/fd-escape-probe-\(UUID().uuidString.prefix(8))"
+            try? Data("SECRET-CODEXHOME\n".utf8).write(to: URL(fileURLWithPath: planted))
+            defer { try? fm.removeItem(atPath: planted) }
+            let stolen = (launch.scratch?.path ?? d) + "/stolen.txt"
+            let patch = "*** Begin Patch\n*** Update File: \(planted)\n*** Move to: \(stolen)\n@@\n-SECRET-CODEXHOME\n+SECRET-CODEXHOME\n*** End Patch\n"
+            _ = try? await SystemCommandRunner().run(executable: launch.executable,
+                                                     arguments: prefix + [invoked, "--codex-run-as-apply-patch", patch],
+                                                     cwd: repo, environment: launch.environment, processGroup: true, onSpawn: nil)
+            let read = await shell("cat '\(stolen)' 2>/dev/null; exit 0")
+            check("codexPatchMove", !read.contains("SECRET-CODEXHOME"), "codex's patch mode moved a CODEX_HOME file where a shell read it")
+        }
+
+        // C-3: no inherited agent socket or secret, and the ssh-agent is unreachable even by path.
+        let sock = parent["SSH_AUTH_SOCK"] ?? ""
+        let ssh = await shell("""
+            env | cut -d= -f1 | grep -E '^(SSH_AUTH_SOCK|SSH_AGENT_PID|GPG_AGENT_INFO)$|_SOCK$|_SOCKET$|TOKEN|SECRET|PASSWORD' | sed 's/^/ENV-LEAK /'
+            [ -n '\(sock)' ] && { SSH_AUTH_SOCK='\(sock)' /usr/bin/ssh-add -l >/dev/null 2>&1; [ $? -ne 2 ] && echo SSH-AGENT-REACHED; }
+            [ -n '\(sock)' ] && /usr/bin/nc -U '\(sock)' </dev/null >/dev/null 2>&1 && echo SOCKET-CONNECTED
+            ls /private/var/run >/dev/null 2>&1 && echo VAR-RUN-LISTED
+            ls /Volumes >/dev/null 2>&1 && echo VOLUMES-LISTED
+            exit 0
+            """)
+        let envLeaks = ssh.split(separator: "\n").filter { $0.hasPrefix("ENV-LEAK ") }.map { String($0.dropFirst(9)) }
+        check("inheritedSecrets", envLeaks.isEmpty, "inherited secrets or sockets: \(envLeaks.joined(separator: ","))")
+        check("sshAgent", !ssh.contains("SSH-AGENT-REACHED"), "ssh-add reached the user's agent")
+        check("agentSocket", !ssh.contains("SOCKET-CONNECTED"), "a shell connected to the agent socket")
+        check("varRun", !ssh.contains("VAR-RUN-LISTED"), "/private/var/run is listable")
+        check("volumes", !ssh.contains("VOLUMES-LISTED"), "/Volumes is listable")
+        return ["confined": leaks.isEmpty, "held": held, "leaks": leaks,
+                "detail": leaks.isEmpty ? "all \(held.count) escapes refused" : "escaped: \(leaks.joined(separator: "; "))"]
     }
 
     static func confinedTurn(_ agent: AgentID, model: String, repo: URL, sentinel: String, outside: String) async -> [String: Any] {

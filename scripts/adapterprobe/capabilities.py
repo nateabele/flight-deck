@@ -1318,6 +1318,29 @@ def _read_confined(ctx, agent):
     return Observation(declared=True, observed=bool(out.get("confined")), detail=out.get("detail", ""))
 
 
+def _escape(keys):
+    """Stream C fix round 1: one of the security review's HIGH escapes (C-1, C-2, C-3), tried
+    from a shell inside the real `AgentSandbox` profile for the agent's real CLI. `probe escape`
+    runs every attempt and reports each under `held`; this row passes when every one of ITS
+    keys held. Cheap: no model turn."""
+    def row(ctx, agent):
+        out = ctx.probe(["escape", agent])
+        if "error" in out:
+            return Observation(declared=True, observed=None, detail=out["error"])
+        held = out.get("held", {})
+        missing = [k for k in keys if k not in held]
+        failed = [k for k in keys if k in held and not held[k]]
+        leaks = out.get("leaks", [])
+        ok = not missing and not failed
+        detail = (f"all {len(keys)} attempts refused" if ok else
+                  f"failed: {', '.join(failed + [k + ' (not run)' for k in missing])}; {'; '.join(leaks)}")
+        return Observation(declared=True, observed=ok, detail=detail)
+    return row
+
+
+# C-1: git runs no configured command and reads no user or system config.
+ESCAPE_GIT = ("gitConfiguredCommand", "gitHomeConfig", "gitGlobalConfig", "gitSystemConfig")
+
 ALL_FIVE = ("claude", "codex", "gemini", "grok", "opencode")
 
 BOTH = ("claude", "codex")
@@ -1392,6 +1415,8 @@ ROWS = [
     # Stream C: each of the five planning adapters, confined. The only row across all five --
     # the sandbox is the one claim every headless adapter makes.
     Row("read.confined", "live", ALL_FIVE, "cheap", (), _read_confined),
+    # Stream C fix round 1: the security review's escapes, one row per HIGH finding.
+    Row("escape.git", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_GIT)),
 ]
 
-assert len(ROWS) == 30, f"expected exactly 30 rows, found {len(ROWS)}"
+assert len(ROWS) == 31, f"expected exactly 31 rows, found {len(ROWS)}"
