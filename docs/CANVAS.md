@@ -235,11 +235,14 @@ deleted again), located by replaying the removing command's operations in order 
 in one command is outside (an ID deleted outside the scope, or whose location the journal cannot establish, stays tombstoned). IDs tombstoned before the
 checkpoint stay tombstoned in both. The freed IDs are recorded in the event's plan (`released`), so replay and snapshot
 recovery reproduce them exactly; plans recorded without `released` replay with the earlier rule (every removed ID
-tombstoned) and keep their hashes. An anchor names an incarnation of its node: an incarnation begins at the mutation that last inserted the ID (the initial
-document's nodes begin at 0; a restore that brings a node back does not begin one). An annotation whose subject revision predates the
-current incarnation is an orphan (the comment stays, tied to the removed node), whether it arrives before or after the ID is
-reborn, and a frozen sent selection cannot name a reborn node by a revision that predates it. Journals recorded earlier never insert
-an ID twice, so they are unaffected. A reborn ID may match an abandoned branch tip's node of the same ID in a comparison,
+tombstoned) and keep their hashes. An anchor names an incarnation of its node. An incarnation is named by the journal position of the event that made it: a mutation's
+insert of the ID starts a new one, and a restore, undo, history apply or branch adoption that brings the ID back gives it the
+incarnation it had in the source it restores from (the incarnation at the source checkpoint's revision). The initial document's nodes
+are incarnation 0, and a removal needs no entry because only an insert or a restore can bring an ID back. An annotation is an orphan
+when the node there now is another incarnation than its subject revision showed (the comment stays, tied to the removed node): a
+comment on the reborn B is orphaned once undo restores the earlier A, and a late comment on A attaches again; a frozen sent selection
+cannot name a node by a revision of another incarnation. Nothing is stored in the document: it is derived from the journal prefix, so
+replay and snapshot recovery agree, and journals recorded earlier (which never insert an ID twice) are unaffected. A reborn ID may match an abandoned branch tip's node of the same ID in a comparison,
 which is accepted: the same screen ID means the same screen.
 
 No deliveries or control actions are executed by restore/replay. The mounted History panel

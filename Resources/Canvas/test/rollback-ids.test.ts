@@ -381,3 +381,39 @@ test('a user checkpoint whose ID has the history- form is a user checkpoint, not
   assert.equal((await engine.inspectCheckpoint(id) as any).checkpoint.id, id);
   assert.ok((await engine.exportCheckpoint(id).catch((e: any) => e)).code !== 'checkpoint_internal');
 });
+
+// P2-3 (restore across incarnations): the current incarnation of an ID follows what a restore, undo, history apply or adoption actually brings back.
+async function twoIncarnations(adopt: boolean) {
+  const t = await setup(4, true);
+  await t.checkpoint('base');
+  if (adopt) await t.engine.submit({ kind: 'branch.fork', eventId: 'fork-b', actorId: 'tester', branchId: 'b', label: 'b', expectedRevision: t.engine.state.revision } as any);
+  await t.add('home'); const r1 = t.engine.state.revision;                      // incarnation A
+  const rollbackId = await t.restore('base');                                      // rollback frees home
+  await t.add('home', 'page', { props: { b: 1 } }); const r2 = t.engine.state.revision;   // incarnation B
+  await annotate(t.engine, 'on-b', 'home', r2);
+  const request = adopt
+    ? { eventId: 'adopt-b', actorId: 'tester', scopeId: 'page', direction: 'branch', targetId: 'b', expectedRevision: t.engine.state.revision, statePolicy: 'preserve-compatible', insertion: null }
+    : { eventId: 'undo-1', actorId: 'tester', scopeId: 'page', direction: 'undo', targetId: rollbackId, expectedRevision: t.engine.state.revision, statePolicy: 'preserve-compatible', insertion: null };
+  const plan = await (t.engine as any).previewHistory(request); assert.deepEqual(plan.conflicts, []);
+  await t.engine.submit({ kind: 'history.apply', request, planHash: plan.planHash } as any);
+  return { ...t, r1, r2 };
+}
+for (const adopt of [false, true]) {
+  test(`restoring incarnation A over B moves the anchors with it (${adopt ? 'branch adoption' : 'undo'})`, async () => {
+    const t = await twoIncarnations(adopt);
+    assert.deepEqual(t.engine.state.nodes.home.props, {}, 'A is back');
+    await annotate(t.engine, 'on-a', 'home', t.r1);                                // a late comment of the restored incarnation
+    assert.deepEqual(orphans(t.engine), { 'on-b': true, 'on-a': false });
+    assert.throws(() => t.engine.freezeFeedback(t.r2, { nodeId: 'home', subjectRevision: t.r2 }, 'revise-selection'), /unknown feedback subject/);
+    t.engine.freezeFeedback(t.r1, { nodeId: 'home', subjectRevision: t.r1 }, 'revise-selection');
+    // Live, sealed-snapshot and full-journal state agree.
+    while (t.engine.lastSeq % 4 !== 0) await t.edit([{ op: 'setProps', nodeId: 'sidebar', set: { pad: t.engine.lastSeq }, unset: [] }]);
+    const clone = () => Object.assign(new MemoryCanvasHost(), { bundle: structuredClone(t.host.bundle), blobs: new Map(t.host.blobs) });
+    const fullHost = clone(); fullHost.bundle.snapshot = null;
+    const fast = await CanvasEngine.open(clone(), 'canvas-a', { ...t.options, lease: t.host.lease }), full = await CanvasEngine.open(fullHost, 'canvas-a', { ...t.options, lease: fullHost.lease });
+    await fast.verified(); await full.verified();
+    assert.equal(fast.recoveryStatus!.mode, 'snapshot'); assert.equal(full.recoveryStatus!.mode, 'full');
+    for (const e of [fast, full]) assert.deepEqual(orphans(e), { 'on-b': true, 'on-a': false });
+    for (const e of [fast, full]) assert.throws(() => e.freezeFeedback(t.r2, { nodeId: 'home', subjectRevision: t.r2 }, 'revise-selection'), /unknown feedback subject/);
+  });
+}

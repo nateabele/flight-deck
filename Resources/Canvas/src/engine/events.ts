@@ -95,6 +95,12 @@ export function advance(state: DocumentState, event: EventEnvelope, checkpoints:
 export const chainDigest = (previous: string, event: EventEnvelope) => hashJsonTrusted({ previous, event: hashJsonTrusted(event as unknown as Json) });
 /** One full document state is kept per this many events; any other revision is rebuilt from the nearest one on demand. */
 export const KEYFRAME_EVERY = 32;
+/** The incarnation an ID had at journal position `at`: its last change at or before it, or 0 (the initial document's). */
+function incarnationAt(changes: [number, number][] | undefined, at: number): number {
+  let value = 0;
+  for (const [position, incarnation] of changes ?? []) { if (position > at) break; value = incarnation; }
+  return value;
+}
 /**
  * Incremental, validating replay. `apply` checks one event against everything before it and advances; a caller that must not
  * commit an event until storage accepts it validates against `fork()`, which is a cheap copy of the bookkeeping (never of
@@ -118,7 +124,7 @@ export class Replayer {
   private resources = new Map<string, Resource>(); private actions = new Map<string, Action>();
   private seenCheckpoints = new Map<string, HydratedCheckpoint>(); private scopedHeads = new Map<string, string>();
   private annotationVersions = new Map<string, Set<string>>();
-  private insertions: { length: number; last: Map<string, number> } | undefined;
+  private timeline: { done: number; byId: Map<string, [number, number][]> } | undefined;
   private registered = new Map<string, Resource | Action>();
   private captured = new Map<string, { revision: string; control: InteractionSnapshot['controls'][number] }>();
   private index = new Map<string, number>(); private keyframes = new Map<number, DocumentState>();
@@ -219,19 +225,35 @@ export class Replayer {
     return { referenced, baseTombstones: this.stateAt(source.checkpoint.revision)?.tombstones ?? null, deletedWithin };
   }
   /**
-   * Whether `nodeId` as it is now is the node that existed at `subjectRevision`. A node's incarnation begins at the mutation that last inserted its ID (the
-   * initial document's nodes begin at 0); a restore that brings a node back does not begin one, so a deleted node a restore resurrects keeps its anchors. A rollback
-   * frees an ID, so a later insert of the same ID is a new incarnation, and an anchor whose subject revision is earlier than that insert belongs to the old one.
-   * Journals recorded before rollbacks freed IDs never insert an ID twice, so for them this is always true. Derived from the journal prefix, so replay agrees.
+   * Whether `nodeId` as it is now is the node that existed at `subjectRevision`: the same incarnation. An incarnation is named by the journal position of the event that made it:
+   * a mutation's insert of the ID starts a new one, and a restore, undo, history apply or branch adoption that brings the ID back gives it the incarnation it had in the source
+   * it restores from (the source's revision S: `incarnationAt(S)`). A removal leaves nothing to track, since only an insert or a restore can bring an ID back. The initial
+   * document's nodes are incarnation 0. So an anchor made against incarnation B is orphaned once undo restores incarnation A, and a late anchor of A attaches again. Nothing
+   * is stored in the document; it is derived from the journal prefix, so replay and sealed-snapshot recovery agree. Journals recorded before rollbacks freed IDs never insert an ID twice and
+   * restore it only from its own incarnation, so for them this is always true.
    */
   sameIncarnation(nodeId: string, subjectRevision: string): boolean {
-    if (this.insertions?.length !== this.events.length) {
-      const last = new Map<string, number>();
-      this.events.forEach((event, i) => { if (event.kind === 'mutation') for (const op of event.payload.operations) if (op.op === 'insert') last.set(op.node.id, i + 1); });
-      this.insertions = { length: this.events.length, last };
-    }
     const at = this.index.get(subjectRevision);
-    return at === undefined || (this.insertions.last.get(nodeId) ?? 0) <= at;
+    if (at === undefined) return true;
+    const changes = this.incarnations().byId.get(nodeId);
+    return incarnationAt(changes, at) === incarnationAt(changes, Infinity);
+  }
+  /** Per ID, the (journal position, incarnation) changes in order; extended event by event, never rebuilt. */
+  private incarnations() {
+    const timeline = this.timeline ??= { done: 0, byId: new Map<string, [number, number][]>() };
+    for (; timeline.done < this.events.length; timeline.done++) {
+      const event = timeline.done, position = event + 1, e = this.events[event];
+      const set = (id: string, incarnation: number) => { const list = timeline.byId.get(id) ?? []; list.push([position, incarnation]); timeline.byId.set(id, list); };
+      const restored = (scopeId: string, operations: readonly { op: string; node?: { id: string } }[], sourceId: string) => {
+        const source = this.checkpoints.get(sourceId)?.checkpoint.revision, sourceAt = source === undefined ? undefined : this.index.get(source);
+        if (sourceAt === undefined) return;
+        for (const id of new Set([scopeId, ...operations.flatMap(op => op.op === 'insert' && op.node ? [op.node.id] : [])])) set(id, incarnationAt(timeline.byId.get(id), sourceAt));
+      };
+      if (e.kind === 'mutation') for (const op of e.payload.operations) { if (op.op === 'insert') set(op.node.id, position); }
+      else if (e.kind === 'restore.applied') restored(e.originalIntent.request.scopeId, e.payload.plan.operations, e.payload.sourceCheckpointId);
+      else if (e.kind === 'history.applied' && e.payload.plan.restore) restored(e.scopeId, e.payload.plan.restore.operations, e.payload.sourceCheckpointId);
+    }
+    return timeline;
   }
   stateAt(revision: string): DocumentState | undefined {
     const at = this.index.get(revision);
