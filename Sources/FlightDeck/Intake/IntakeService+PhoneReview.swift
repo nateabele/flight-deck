@@ -47,7 +47,33 @@ extension IntakeService {
             confirmation: "Writes " + releaseSentence(i, review, model: model) + ".",
             exportRefusal: review.exportRefusal, visualWarnings: review.visualWarnings,
             canSendBack: Self.canSendBack(i),
-            tasks: tasks.nodes.compactMap { wireTask($0, in: tasks, intake: i, amendments: am) }))
+            tasks: tasks.nodes.compactMap { wireTask($0, in: tasks, intake: i, amendments: am) },
+            contextTasks: tasks.nodes.filter { $0.opIndex == nil && !$0.isDropped }.map { Self.contextTask($0, in: tasks) }))
+    }
+
+    /// A task only a kept edge names, as the phone's wave map draws it: faded, an end for its lines
+    /// (one only dropped edges name has no line to end).
+    private static func contextTask(_ node: TaskSet.Node, in set: TaskSet) -> WireContextTask {
+        WireContextTask(id: node.id, title: node.title, shownID: TaskItemStyle.shownID(node), wave: shownWave(node, in: set),
+                        status: node.status.rawValue, dependsOnIDs: set.dependsOn(node.id).map(\.id),
+                        neededByIDs: set.neededBy(node.id).map(\.id))
+    }
+
+    /// The node's wave, except that a dropped task (whose edges were dropped with it, so the set
+    /// puts it in the first wave) goes where its dropped `blocks` edges would have put it — the
+    /// phone draws a struck row where the task was, not at the start of the plan.
+    private static func shownWave(_ node: TaskSet.Node, in set: TaskSet) -> Int {
+        var memo: [String: Int] = [:]
+        func wave(_ id: String, _ seen: Set<String>) -> Int {
+            if let known = memo[id] { return known }
+            guard let n = set.node(id) else { return 0 }
+            guard n.isDropped, !seen.contains(id) else { return n.wave }
+            let w = set.edges.filter { $0.from == id && $0.kind == .blocks && $0.to != id }
+                .map { wave($0.to, seen.union([id])) + 1 }.max() ?? 0
+            memo[id] = w
+            return w
+        }
+        return wave(node.id, [])
     }
 
     /// Release has started or finished: the counts, and what came of it. Nothing to decide.
@@ -117,7 +143,9 @@ extension IntakeService {
             revised: node.tone == .revised, reviewEdited: !node.reviewEdited.isEmpty,
             waitsForRelease: set.edges.contains { $0.from == node.id && $0.isHeld && !$0.isDropped },
             dependsOn: set.dependsOn(node.id).map(\.title), neededBy: set.neededBy(node.id).map(\.title),
-            shownID: TaskItemStyle.shownID(node))
+            shownID: TaskItemStyle.shownID(node), wave: Self.shownWave(node, in: set),
+            dependsOnIDs: set.dependsOn(node.id).map(\.id), neededByIDs: set.neededBy(node.id).map(\.id),
+            status: node.status.rawValue)
     }
 
     /// Moves with every review edit, so a phone showing the review hears about one made on the Mac

@@ -622,11 +622,37 @@ final class IntakeRenderHarness: XCTestCase {
         }
     }
 
+    /// The review's wave map (`ReviewWaveMapView`) on the mockup's three-wave plan: Store open on
+    /// wave 2, then Menu items, then Document on wave 3; a dropped row with Undo; and the List
+    /// one tap away. Scrolled so the map is on screen, as it is once the summary is read.
+    func testDrawWaveMap() throws {
+        try begin()
+        let map = try XCTUnwrap(ReviewWaveMap(WaveMapFixture.review))
+        let cases: [(String, WireReleaseReview, String, ReviewTaskView)] = [
+            ("store", WaveMapFixture.review, WaveMapFixture.store, .map),
+            ("menu", WaveMapFixture.review, WaveMapFixture.menu, .map),
+            ("document", WaveMapFixture.review, WaveMapFixture.document, .map),
+            ("settings", WaveMapFixture.review, WaveMapFixture.settings, .map),
+            ("dropped", WaveMapFixture.withDrop, WaveMapFixture.surface, .map),
+            ("list", WaveMapFixture.review, WaveMapFixture.store, .list),
+        ]
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            for (name, review, focus, view) in cases {
+                try drawReview(Fixture.reviewDetail, review, style: style, to: "wavemap-\(name)-\(Self.styleName(style)).png",
+                               scrolledBy: 160) { model in
+                    model.taskView = view
+                    model.hop(to: focus, in: map)
+                }
+            }
+        }
+    }
+
     // MARK: - Drawing
 
     private func drawReview(_ detail: WireIntakeDetail, _ review: WireReleaseReview, style: UIUserInterfaceStyle,
                             to name: String, size: DynamicTypeSize? = nil, height: CGFloat = screenHeight,
-                            confirming: Bool = false, only: Bool = true) throws {
+                            confirming: Bool = false, only: Bool = true, scrolledBy offset: CGFloat = 0,
+                            prepare: (IntakeReviewModel) -> Void = { _ in }) throws {
         guard only else { return }
         let fleet = FleetModel(store: InMemoryPairedMacStore())
         let model = IntakeDetailModel(id: detail.summary.id, fetcher: stub(detail))
@@ -634,8 +660,9 @@ final class IntakeRenderHarness: XCTestCase {
         let reviewModel = fleet.flightControl.reviewModel(for: detail.summary.id)
         reviewModel.load(review)
         reviewModel.confirmingRelease = confirming
+        prepare(reviewModel)
         let view = NavigationStack { IntakeScreen(id: detail.summary.id, model: model, fleet: fleet) }
-        try write(screenImage(of: view, style: style, size: size, height: height), to: name)
+        try write(screenImage(of: view, style: style, size: size, height: height, scrolledBy: offset), to: name)
     }
 
     private func draw(intake detail: WireIntakeDetail, style: UIUserInterfaceStyle, size: DynamicTypeSize?,
