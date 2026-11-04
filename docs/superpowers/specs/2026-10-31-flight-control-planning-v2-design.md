@@ -739,16 +739,18 @@ Stream C: planning agents' reads are confined to the repo and the workspace. The
   the reason (K-R3's rule); it never runs unconfined. The rule compiler and the capability-index
   refresh are not planning agents and are not wrapped (follow-up).
 - **C-R2, the profile.** `(allow default)`; reads denied in the home folder (from `getpwuid`, never
-  `$HOME`) and in shared scratch (`/private/tmp`, the per-user `/var/folders` area,
-  `/private/var/tmp`, `/Users/Shared`), then allowed back in the policy's readable and writable
-  folders, a linked worktree's common `.git`, the CLI's install, `~/.gitconfig`,
-  `~/.gitattributes`, `~/.config/git`, and `rg`/`git`/`br`/`bv` when they live under home (the
-  file, never its folder). Writes denied except the run's private 0700 scratch, the writable
-  folders and the tty/pty/null devices. Network allowed. `lsopen`, `appleevent-send`, the
+  `$HOME`), every folder under `/Users`, shared scratch (`/private/tmp`, the per-user
+  `/var/folders` area, `/private/var/tmp`), `/private/var/run` and `/Volumes`, then allowed back
+  in the policy's readable and writable folders, a linked worktree's common `.git`, the CLI's
+  install, and `rg`/`git`/`br`/`bv` when they live under home (the file, never its folder). The
+  user's git config is never granted (C-R8). Writes denied except the run's private 0700 scratch, the writable
+  folders and the tty/pty/null devices. Network allowed, but no local unix socket except
+  `/private/var/run/mDNSResponder` (C-R10). `lsopen`, `appleevent-send`, the
   pasteboard and signals outside the sandbox denied. Every path is a `-D` define.
 - **C-R3, the CLI's own state is the CLI's alone.** Its config, credentials and sessions are granted
   with `process-path` to its resolved binary only (claude also to `/usr/bin/security`, which it
-  runs to read its keychain login), so a shell it starts cannot read its login. Files a later,
+  runs to read its keychain login), and only the launch may start those binaries (C-R9), so no
+  process the agent starts can reach its login. Files a later,
   unsandboxed run would execute (codex `config.toml`/`hooks.json`/`rules`/`skills`/`plugins`/
   `packages`, grok config/skills/plugins/memory/install, agy settings/rules/skills) stay
   unwritable by anyone. Claude may write only `projects/` (transcripts).
@@ -768,6 +770,33 @@ Stream C: planning agents' reads are confined to the repo and the workspace. The
 - **Measured cost:** 11–18 ms added per launch (median of 30, `sandbox-exec` profile compile and
   exec), plus up to 0.8 s on a turn's first `git` call, whose xcrun cache starts cold in the
   fresh scratch (0.01 s after).
-- **Known gap:** `br` read verbs fail inside the sandbox: `br list` takes `.beads` write locks and
-  "database write authority" even to read (measured). `.beads` is not opened to agents (FD is the
-  only `br` writer); triage reads FD's `graph.json`. The triage prompt still offers `br` reads.
+- **Superseded gap:** `br` read verbs used to fail inside the sandbox (they take `.beads` locks
+  even to read); C-R11 gives each launch a throwaway copy.
+
+### Fix round 1 (security review C, 2026-11-04)
+
+- **C-R8, git reads no user or system config (review C-1).** A repo's committed `.gitattributes`
+  could name a diff driver, textconv or filter from the user's `~/.gitconfig`, so an allowed
+  `git show` would run a configured command on repo bytes. Every launch sets
+  `GIT_CONFIG_NOSYSTEM`, `GIT_ATTR_NOSYSTEM` and `GIT_CONFIG_GLOBAL` (a scratch file holding
+  `safe.directory` alone), drops inherited `GIT_CONFIG_*`, `GIT_EXTERNAL_DIFF`, pager, ssh, askpass
+  and editor variables, and passes `GIT_CONFIG_COUNT` overrides that beat repo config too:
+  `core.fsmonitor=false`, `core.hooksPath`, `core.attributesFile` and `core.excludesFile` set to
+  `/dev/null`, `core.pager=cat`, an empty `diff.external`.
+- **C-R9, only the launch starts the binaries that hold the login (review C-2).** The CLI is
+  exec'd by `sandbox-exec` alone; its helper (claude's `/usr/bin/security`) by the CLI alone. A
+  shell cannot re-run the CLI by path or through a link, nor run `security`; a copy runs with no
+  rights, since `process-path` follows the path; the sandbox refuses to make a hardlink to a
+  guarded binary (all measured). codex applies patches in-process, so the codex process itself
+  writes only `CODEX_HOME` (`cliWritesOwnFoldersOnly`); its shell writes the scratch and the work
+  folder, and an integrator turn still writes its file (measured).
+- **C-R10, no sockets, no inherited secrets (review C-3, C-6).** The environment is an allow-list:
+  `SSH_AUTH_SOCK`, `SSH_AGENT_PID`, `GPG_AGENT_INFO`, every `*_SOCK`/`*_SOCKET`, and every token,
+  API key, secret or password variable are dropped, as is anything not listed. Outbound unix-socket
+  connects are denied except DNS's. `/opt` and `/usr/local` stay readable: measured, they hold only
+  public CA certificates and Homebrew's public signing key.
+- **C-R11, a throwaway task database (review C-4).** Each launch copies the project's `.beads` into
+  its scratch as `.beads` (database snapshotted with `VACUUM INTO` from a read-only open) and sets
+  `BEADS_DIR`/`BEADS_DB` to it. `br` read verbs work; FD stays the only writer of the real one.
+- **C-R12, the sign-in check is confined too (review C-5).** A gemini seat's `agy models` preflight
+  runs inside the sandbox, with nothing writable.

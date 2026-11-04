@@ -352,6 +352,10 @@ Spec §5, §6, §10, §11, with the plan's rulings R1–R9 and the ledger's ruli
   Every turn, round seat and triage agent runs inside `AgentSandbox` (wave 2 stream C): reads
   only in the repo, the workspace and the CLI's own runtime, writes only its scratch and the
   request's `writable` folders, network on, and no `sandbox-exec` means the agent is refused.
+  Since the security review's fix round: no local socket but DNS's, an allow-listed environment
+  (no agent sockets or tokens), git that reads no user or system config, a CLI binary only the
+  launch may start (so no child reaches its login), and a throwaway copy of `.beads` per launch
+  so `br` read verbs work. The `agy models` sign-in check is confined too.
   Grok (`run_terminal_cmd`) and OpenCode (`bash`) threads have a shell under it;
   `threadReadsFilesOnly` is false for all. See ARCHITECTURE.md, "Agent confinement".
   At most 2 turns run at once per intake (R3). Actions are validated (R6) and retried twice.

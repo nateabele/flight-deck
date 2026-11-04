@@ -3212,16 +3212,30 @@ triage fails with the reason; nothing runs unconfined. Tests with scripted runne
 `AgentSandbox.disabled`; no production caller may.
 
 *The profile* (`AgentSandbox.profile`, every path a `-D` define): `(allow default)`; reads denied
-in the home folder (`getpwuid`, never `$HOME`, which grok's environment moves) and shared scratch
-(`/private/tmp`, the per-user `/var/folders/<xx>/<yy>`, `/private/var/tmp`, `/Users/Shared`), then
-allowed back in the readable and writable folders, the scratch, a linked worktree's common `.git`,
-the CLI's install, git's global config, and `rg`/`git`/`br`/`bv` binaries that live under home;
-metadata of every ancestor; writes only to the scratch, the writable folders and the
-null/tty/pty/`dtracehelper` devices; network on; `lsopen`, `appleevent-send`, the pasteboard and
-signals outside the sandbox off. The CLI's own config, credentials and session state are granted
-by `process-path` to its resolved binary alone, so the shells it starts cannot read its login,
-and the files a later unsandboxed run would execute stay unwritable by anyone. `TMPDIR`, `TMP`,
-`TEMP`, `CLAUDE_CODE_TMPDIR` and `xcrun_db` point into the scratch.
+in the home folder (`getpwuid`, never `$HOME`, which grok's environment moves), every folder under
+`/Users`, shared scratch (`/private/tmp`, the per-user `/var/folders/<xx>/<yy>`, `/private/var/tmp`),
+`/private/var/run` and `/Volumes`, then allowed back in the readable and writable folders, the
+scratch, a linked worktree's common `.git`, the CLI's install, and `rg`/`git`/`br`/`bv` binaries
+that live under home; metadata of every ancestor; writes only to the scratch, the writable folders
+and the null/tty/pty/`dtracehelper` devices; network on, but no outbound unix-socket connect except
+`/private/var/run/mDNSResponder` (DNS needs it, measured); `lsopen`, `appleevent-send`, the
+pasteboard and signals outside the sandbox off. The CLI's own config, credentials and session
+state are granted by `process-path` to its resolved binary alone, and only the launch may start
+that binary: the CLI is exec'd by `sandbox-exec` alone and its helper (claude's `/usr/bin/security`)
+by the CLI alone, so no shell re-runs either (by path, link or hardlink; a copy runs with no
+rights). codex patches files in-process, so the codex process writes only `CODEX_HOME`
+(`cliWritesOwnFoldersOnly`) and its shell writes the rest. The files a later unsandboxed run would
+execute stay unwritable by anyone. `TMPDIR`, `TMP`, `TEMP`, `CLAUDE_CODE_TMPDIR` and `xcrun_db`
+point into the scratch.
+
+*The environment* is an allow-list (`AgentSandbox.allowListed`): no `*_SOCK`/`*_SOCKET`, ssh or
+gpg agent variable, token, API key, secret or password reaches the agent. git reads no user or
+system config (`isolateGit`): `GIT_CONFIG_GLOBAL` is a scratch file holding `safe.directory`
+alone, `GIT_CONFIG_NOSYSTEM`/`GIT_ATTR_NOSYSTEM` are set, and `GIT_CONFIG_COUNT` overrides turn
+off fsmonitor, hooks, the global attributes and excludes files, the pager and any external diff.
+The project's `.beads` is copied into the scratch (database by `VACUUM INTO` from a read-only
+open) with `BEADS_DIR`/`BEADS_DB` naming the copy, so `br` read verbs work and FD stays the only
+writer of the real one. A gemini seat's `agy models` sign-in check runs inside the sandbox too.
 
 *Per adapter* (`AgentRuntime.paths`; measured 2026-11-03 with `sandbox-exec` probes and the
 kernel's sandbox log on claude 2.1.318, codex-cli 0.166.0, agy, grok 1.0.30, opencode 1.18.34):
@@ -3239,8 +3253,10 @@ grok threads run `run_terminal_cmd` (`--allow Bash`), OpenCode threads `bash: al
 `threadReadsFilesOnly` is false for all. `scripts/test-adapters.sh`'s `read.confined` row checks
 each of the five CLIs' real profile with no tokens (the CLI starts; a shell in it reads the repo,
 is refused a sentinel, `~/.ssh/config` and a write outside, writes its writable folder, and
-reaches the API host). Cost: 11–18 ms per launch, plus up to 0.8 s for a turn's first cold `git`.
-`br` read verbs fail inside (they take `.beads` write locks); `.beads` stays closed.
+reaches the API host, and `br list` reads the throwaway task database). The `escape.git`,
+`escape.sockets`, `escape.credentials` and `escape.codexPatch` rows try the security review's
+escapes from a shell in the same profile (`probe escape <agent>`). Cost: 11–18 ms per launch,
+plus up to 0.8 s for a turn's first cold `git`.
 
 ### Visual blocks (planning v2 P2a, `Sources/IntakeKit/Visuals/`, `Intake/Planning/Visuals/`)
 

@@ -2534,10 +2534,17 @@ flagged as most likely to differ from the tests. The maintainer's to run.
 - ~~**Confine every adapter's reads to the repo and the workspace.**~~ **Closed (wave 2, stream
   C).** Every round seat, thread turn and triage agent runs inside `AgentSandbox`
   (ARCHITECTURE.md, "Agent confinement"); grok and OpenCode threads got their shells back.
+  The security review's fix round (2026-11-04) closed git config execution, credential re-exec,
+  the ssh-agent and local sockets, `br` reads (a throwaway task database per launch) and the
+  unwrapped `agy models` preflight (spec, "Errata: wave 2 confine", C-R8 to C-R12).
   Still open beside it: the rule compiler and the capability-index refresh spawn agents
-  unwrapped (not planning agents); `br` read verbs fail inside the sandbox because they take
-  `.beads` write locks, while the triage prompt still offers them; the sign-in preflight a seat
-  runs first (`agy models`) is not wrapped.
+  unwrapped (not planning agents). Grok's integrator-shaped write turn writes nothing, with or
+  without the sandbox (measured 2026-11-04: it ends "cancelled"), so it predates the sandbox.
+  A CLI that reads its credentials in-process can still show them to its own model through an
+  in-process read tool, if it has one that reaches its own folder; the sandbox cannot tell the
+  CLI's tools from the CLI. claude's file tools are confined by `--restricted` and opencode's by
+  its `external_directory` rule (measured: it refused a file outside the repo); codex, agy and
+  grok were not probed for this, since doing so puts a real login in a model transcript.
 - **`.invalid` callers pass every command at the `.full` scope level**, as a tab does. Accepted:
   `.full` is the user's explicit grant to all callers. A thread agent and a round seat carry
   `thread-agent:none` (`.invalid`), so under `.full` they reach what any tab reaches.
