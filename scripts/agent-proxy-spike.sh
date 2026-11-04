@@ -16,7 +16,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/fd-proxy-spike-XXXXXXXX"); chmod 700 "$WORK"
 NET=fd-spike-net-$RANDOM
 L=(--label dev.flightdeck.agent=1 --label dev.flightdeck.spike=1)
 cleanup() {
-  timeout 20 docker rm -f fd-spike-proxy >/dev/null 2>&1
+  timeout 20 docker rm -f fd-spike-proxy fd-spike-agent >/dev/null 2>&1
   timeout 20 docker network rm "$NET" >/dev/null 2>&1
   rm -rf "$WORK"
 }
@@ -88,7 +88,7 @@ upstream() { case "$1" in claude) echo api.anthropic.com ;; codex) echo chatgpt.
 run_one() {
   local agent=$1 d="$WORK/$1" up; up=$(upstream "$1")
   stage "$agent" || { echo "== $agent: could not stage"; return; }
-  timeout 20 docker rm -f fd-spike-proxy >/dev/null 2>&1
+  timeout 20 docker rm -f fd-spike-proxy fd-spike-agent >/dev/null 2>&1
   # The proxy: real token on its own tmpfs, auth header set on the way out, no access log.
   timeout 60 docker run -d --name fd-spike-proxy "${L[@]}" --read-only --tmpfs /tmp --tmpfs /run \
     --mount "type=bind,src=$d,dst=/run/fd-login" --mount "type=bind,src=$CA,dst=/run/fd-tls,readonly" -e UPSTREAM="$up" -e AGENT="$agent" -e ONLY="${SPIKE_ONLY:-^/}" \
@@ -136,7 +136,7 @@ CONF
   esac
   local s; s=$(date +%s)
   local out
-  out=$(timeout -k 10 120 docker run --rm "${L[@]}" --network "$NET" --user 1000:1000 --tmpfs /home/agent:uid=1000,gid=1000 --tmpfs /tmp \
+  out=$(timeout -k 10 120 docker run --rm --name fd-spike-agent "${L[@]}" --network "$NET" --user 1000:1000 --tmpfs /home/agent:uid=1000,gid=1000 --tmpfs /tmp \
     --mount "type=bind,src=$d/seed,dst=/run/fd-seed,readonly" --mount "type=bind,src=$CA/ca.pem,dst=/run/fd-tls/ca.pem,readonly" "${env[@]}" --entrypoint /bin/bash "$AGENT_IMAGE" -c '
       cp -a /run/fd-seed/. /home/agent/ 2>/dev/null; cd /tmp
       curl -s -o /dev/null -m 8 -w "direct internet: %{http_code}\n" https://1.1.1.1/
