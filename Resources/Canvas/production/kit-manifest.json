@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kitVersion": "apple-kit-1.4.0",
-  "rendererVersion": "canvas-renderer-2.6.3",
+  "rendererVersion": "canvas-renderer-2.6.4",
   "profiles": {
     "macOS-15-v2": "builtin.profile.macOS-15-v2",
     "macOS-26-v2": "builtin.profile.macOS-26-v2"
@@ -58,26 +58,26 @@
     {
       "resource": {
         "resourceId": "builtin.renderer",
-        "version": "canvas-renderer-2.6.3",
+        "version": "canvas-renderer-2.6.4",
         "kind": "provider",
         "dependencies": [],
-        "hash": "85867f4a149db496e6cd2b4833f4c355677fac6fdf59cfd8caccb44e0b0d7925"
+        "hash": "fba2aeded16c086ef5c7a316b7bf404e0de1dcffc4456b627ba739fdfdd3eea6"
       },
       "file": "preview.js",
-      "blobHash": "bea5b6f1f12001482c4246f8832c940580cc271dba435c84b807b2d1f26c2311",
+      "blobHash": "213986054c9b9904514be3702b34015c4ab38c91661305a40506682ad53b3319",
       "byteLength": 511199
     },
     {
       "resource": {
         "resourceId": "builtin.engine",
-        "version": "canvas-engine-1+recovery-1.4.1",
+        "version": "canvas-engine-1+recovery-1.4.2",
         "kind": "engine",
         "dependencies": [],
-        "hash": "a6639515e008c1e621b67496896f1f7a1fe61b54e5ebecef30d06bdccdc35296"
+        "hash": "d3416fdc5d28cddf870fd991edaf85c71873786cb29924555907322eeb669a9c"
       },
       "file": "shell.js",
-      "blobHash": "8fe9c725c31659538042fbcdb5f3303920bfd6b0a11e4005ba727c345ed79b76",
-      "byteLength": 1193300
+      "blobHash": "83c97e08f4d8479b3ba33466aeb5ee9e633a58815100f1abfcbce27005d64e16",
+      "byteLength": 1194917
     },
     {
       "resource": {

@@ -388,6 +388,14 @@
     "builtin.engine@canvas-engine-1+recovery-1.4.1": {
       "blobHash": "8fe9c725c31659538042fbcdb5f3303920bfd6b0a11e4005ba727c345ed79b76",
       "dependencyHash": "a6639515e008c1e621b67496896f1f7a1fe61b54e5ebecef30d06bdccdc35296"
+    },
+    "builtin.renderer@canvas-renderer-2.6.4": {
+      "blobHash": "213986054c9b9904514be3702b34015c4ab38c91661305a40506682ad53b3319",
+      "dependencyHash": "fba2aeded16c086ef5c7a316b7bf404e0de1dcffc4456b627ba739fdfdd3eea6"
+    },
+    "builtin.engine@canvas-engine-1+recovery-1.4.2": {
+      "blobHash": "83c97e08f4d8479b3ba33466aeb5ee9e633a58815100f1abfcbce27005d64e16",
+      "dependencyHash": "d3416fdc5d28cddf870fd991edaf85c71873786cb29924555907322eeb669a9c"
     }
   }
 }
