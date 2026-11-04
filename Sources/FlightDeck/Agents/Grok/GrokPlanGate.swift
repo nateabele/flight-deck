@@ -123,38 +123,56 @@ enum GrokPlanGate {
             /// `s` pressed: the prompt holds a note for the revision.
             case requestChanges(draft: String)
             /// `c` pressed: the editor for the comment on this plan line.
-            case comment(line: Int, draft: String)
+            /// `line` is nil when the border that names it was cut off.
+            case comment(line: Int?, draft: String)
         }
 
         let mode: Mode
-        /// Saved comments, from the action bar's `comment N ●`.
-        let comments: Int
+        /// Saved comments, from the action bar's `comment N ●`; nil when the bar was cut off.
+        let comments: Int?
     }
 
     private static let reviewBorder = "· plan approval ─╯"
     private static let commentBorder = try! NSRegularExpression(pattern: #"· commenting L(\d+) ─╯"#)
 
-    /// The plan overlay on `viewport`, or nil when none is up. Needs the action bar AND a prompt
-    /// border that names the review — either alone is a transcript line quoting the other.
+    /// The plan overlay on `viewport`, or nil when none is up.
+    ///
+    /// **Anchored on the left edge, because the right one is not always there.** The phone drives
+    /// a tab through a surface that can be narrower than the pty grok drew for: measured live
+    /// (2026-11-04), a 222-column grok read back as 93 columns (`plan-review-clipped.live.txt`).
+    /// That cuts off the centred action bar and the right-aligned prompt border this used to need,
+    /// so the overlay is known by what survives: the key-hint line, which starts at column 2 and
+    /// sits under the composer. grok draws those hints only while the overlay holds the keyboard,
+    /// and a transcript line quoting one sits above the composer, never below it. What only the
+    /// clipped parts carry (the comment count, the line a comment is on) reads as unknown rather
+    /// than as a guess.
     static func screen(inViewport viewport: String) -> Screen? {
         let lines = viewport.components(separatedBy: "\n")
-        guard let bar = lines.last(where: { $0.contains("request changes") && $0.contains("quit plan") }),
-              let border = lines.lastIndex(where: { $0.contains(reviewBorder) || commentLine(in: $0) != nil })
+        let trimmed = lines.map { $0.trimmingCharacters(in: .whitespaces) }
+        // The composer, then the key hints under it: a transcript line quoting a hint sits above it.
+        guard let prompt = trimmed.lastIndex(where: { $0.hasPrefix("│ ❯") }),
+              let hint = trimmed[(prompt + 1)...].last(where: isOverlayHint)
         else { return nil }
+        let bar = lines.last { $0.contains("request changes") && $0.contains("quit plan") }
+        let border = lines.lastIndex { $0.contains(reviewBorder) || commentLine(in: $0) != nil }
 
-        let hint = lines.last { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? ""
-        let draft = border > 0 ? promptText(lines[border - 1]) : ""
+        let draft = promptText(lines[prompt])
         let mode: Screen.Mode
-        if let line = commentLine(in: lines[border]), hint.contains("Enter:save comment") {
-            mode = .comment(line: line, draft: draft)
-        } else if lines[border].contains(reviewBorder), hint.contains("Enter:request changes") {
+        if hint.hasPrefix("Enter:save comment") {
+            mode = .comment(line: border.flatMap { commentLine(in: lines[$0]) }, draft: draft)
+        } else if hint.hasPrefix("Enter:request changes") {
             mode = .requestChanges(draft: draft)
-        } else if lines[border].contains(reviewBorder) {
+        } else if hint.contains("q:quit plan"), hint.contains("a:approve") || hint.contains("s:send") {
             mode = .review
         } else {
             return nil
         }
-        return Screen(mode: mode, comments: commentCount(inBar: bar))
+        return Screen(mode: mode, comments: bar.map(commentCount(inBar:)))
+    }
+
+    private static func isOverlayHint(_ line: String) -> Bool {
+        line.hasPrefix("Enter:save comment") || line.hasPrefix("Enter:request changes")
+            || (line.contains("q:quit plan") && (line.contains("a:approve") || line.contains("s:send")))
     }
 
     private static func commentLine(in text: String) -> Int? {
@@ -229,7 +247,7 @@ struct GrokPlanDriver {
     /// drawn in colour only, so it is learned the one way the screen states it: open the editor
     /// and read `commenting L<n>`; if that is not the line, back out, move by the difference
     /// (`j`/`k`) and look again.
-    private func comment(_ text: String, line target: Int?, before: Int) async -> Result<Void, TimelineErrorCode> {
+    private func comment(_ text: String, line target: Int?, before: Int?) async -> Result<Void, TimelineErrorCode> {
         var opened = false
         for _ in 0..<4 {
             injector.sendCharacterKey("c")
@@ -237,6 +255,8 @@ struct GrokPlanDriver {
                   case .comment(let line, _)? = read().flatMap(GrokPlanGate.screen(inViewport:))?.mode
             else { return .failure("unreadable_screen") }
             guard let target, target != line else { opened = true; break }
+            // The border naming the line was cut off: moving blind could comment on the wrong one.
+            guard let line else { return .failure("unreadable_screen") }
             injector.sendEscape()
             guard await expect({ $0?.mode == .review }) else { return .failure("unreadable_screen") }
             let key: Character = target > line ? "j" : "k"
@@ -247,7 +267,9 @@ struct GrokPlanDriver {
         guard await type(text, into: { if case .comment(_, let draft)? = $0?.mode { return draft } else { return nil } })
         else { return .failure("unreadable_screen") }
         injector.sendReturn()
-        guard await expect({ $0?.mode == .review && ($0?.comments ?? 0) > before })
+        // A count that was cut off cannot prove the save, but the editor closing back to the
+        // review can: grok only leaves the editor on Return by saving.
+        guard await expect({ $0?.mode == .review && ($0?.comments).map { $0 > (before ?? -1) } ?? true })
         else { return .failure("unreadable_screen") }
         return .success(())
     }

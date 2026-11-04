@@ -110,6 +110,43 @@ final class GrokPlanGateTests: XCTestCase {
         GrokPlanDriver(injector: overlay, settle: {})
     }
 
+    /// Measured live (2026-11-04): the phone's surface read a 222-column grok as 93 columns, which
+    /// cut off the action bar and the border. The overlay must still read as the review.
+    func testAClippedReviewStillReadsAsTheReview() throws {
+        let read = try XCTUnwrap(GrokPlanGate.screen(inViewport: screen("plan-review-clipped.live")))
+        XCTAssertEqual(read, GrokPlanGate.Screen(mode: .review, comments: nil))
+    }
+
+    func testOnAClippedScreenApproveAndRequestChangesStillDrive() async throws {
+        let approving = try OverlayInjector()
+        approving.clipTo = 60
+        let approved = await driver(approving).perform(.approve)
+        XCTAssertNil(approved.failureCode)
+        XCTAssertEqual(approving.keys, ["a"])
+
+        let revising = try OverlayInjector()
+        revising.clipTo = 60
+        let revised = await driver(revising).perform(.requestChanges("make it shorter"))
+        XCTAssertNil(revised.failureCode)
+        XCTAssertEqual(revising.log, ["s", "text:make it shorter", "return"])
+    }
+
+    /// The line a comment lands on is named only by the right-aligned border. Cut off, the driver
+    /// will not move the selection blind; with no line asked for, the comment still goes in.
+    func testOnAClippedScreenACommentOnALineIsRefusedAndOneWithoutALineIsSaved() async throws {
+        let targeted = try OverlayInjector()
+        targeted.clipTo = 60
+        let refused = await driver(targeted).perform(.comment("tighten", line: 3))
+        XCTAssertEqual(refused.failureCode, "unreadable_screen")
+        XCTAssertFalse(targeted.log.contains { $0.hasPrefix("text:") }, "nothing typed on the wrong line")
+
+        let anywhere = try OverlayInjector()
+        anywhere.clipTo = 60
+        let saved = await driver(anywhere).perform(.comment("tighten", line: nil))
+        XCTAssertNil(saved.failureCode)
+        XCTAssertEqual(anywhere.comments, 1)
+    }
+
     func testApproveSendsAAndWaitsForTheOverlayToClose() async throws {
         let overlay = try OverlayInjector()
         let result = await driver(overlay).perform(.approve)
@@ -298,6 +335,8 @@ final class OverlayInjector: TextInjecting {
     var deaf = false
     var comments = 0
     var cursor = 1
+    /// Cut every line at this column, as a surface narrower than grok's pty reads it.
+    var clipTo: Int?
     private(set) var commentedLine: Int?
     private var draft = ""
     /// Every key and paste, in order.
@@ -315,6 +354,11 @@ final class OverlayInjector: TextInjecting {
     }
 
     func readViewport() -> String? {
+        guard let clipTo, let full = unclipped() else { return unclipped() }
+        return full.components(separatedBy: "\n").map { String($0.prefix(clipTo)) }.joined(separator: "\n")
+    }
+
+    private func unclipped() -> String? {
         if gone { return idle }
         switch mode {
         case .review: return comments > 0 ? withComments : review
