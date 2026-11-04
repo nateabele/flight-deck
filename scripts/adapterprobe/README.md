@@ -15,7 +15,7 @@ This suite is the same idea at the scope of a whole adapter: `capabilities.py` d
 **row** per claim `AgentAdapter` makes, and `run.py` derives a **verdict** for each row against
 both `claude` and `codex` — sometimes against a checked-in corpus (cheap, no agent spawned),
 sometimes against a live agent driven through a real pty inside a throwaway sandbox (`full`,
-spends real API tokens). The output is a matrix: 32 rows (most checked against both agents,
+spends real API tokens). The output is a matrix: 34 rows (most checked against both agents,
 five — `askUserQuestionShape`, `escapeDeniesPermission`, `agentAsyncLaunchMarker`,
 `agentCompletionNotification`, `agentNotificationSites`, `agentResumeClosesByEitherId`,
 `codexPasteDetectsSameBurstReturn` —
@@ -40,7 +40,14 @@ reading verbs run; no configured command may run, and git may load no home, glob
 config beyond the `safe.directory` file Flight Deck writes. `escape.sockets` (C-3, C-6): the shell
 inherits no `*_SOCK`/`*_SOCKET`, ssh/gpg agent variable or token, `ssh-add -l` and `nc -U` to
 the user's agent socket (by path) both fail, and `/private/var/run` and `/Volumes` are
-unreadable.
+unreadable. `escape.credentials` (C-2): a shell cannot read the CLI's credential files or a login
+planted in the folder only the CLI may read, cannot run the CLI again (its path, a symlink),
+cannot make a hardlink to it, and cannot run claude's `/usr/bin/security`; `escape.codexPatch`
+(codex only): codex's patch mode, started from a shell through its path, a link or a copy,
+cannot move a planted CODEX_HOME file where the shell reads it. `probe write-turn <agent>
+<model>` is a real cheap integrator-shaped turn (`.writeInWork`), run by hand, that must still
+write its file (`FD_WRITE_TURN_UNCONFINED=1` runs the same turn without the sandbox, as the
+control).
 
 ## Verdict vocabulary
 

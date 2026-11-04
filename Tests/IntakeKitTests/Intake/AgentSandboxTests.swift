@@ -138,6 +138,85 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertTrue(text.contains("(literal (param \"PROTECTED_FILE_0\"))"))
     }
 
+    /// Review C-2: the binaries that hold the agent's credential rights can be started only by
+    /// the launch itself. The CLI (`AGENT_BIN_0`) only by `sandbox-exec` (`LAUNCHER`), its
+    /// helpers (claude's `/usr/bin/security`) only by the CLI, so no process the agent starts
+    /// re-runs either with the rights. The allows come after the deny they narrow.
+    func testOnlyTheLaunchMayExecTheBinariesThatHoldTheAgentsRights() throws {
+        let text = AgentSandbox.profile(AgentSandboxPlan(agentBinaries: ["/cli", "/usr/bin/security"], agentReadFolders: ["/h"]))
+        let deny = try XCTUnwrap(text.range(of: "(deny process-exec (literal (param \"AGENT_BIN_0\")) (literal (param \"AGENT_BIN_1\")))"))
+        let first = try XCTUnwrap(text.range(of:
+            "(allow process-exec (require-all (literal (param \"AGENT_BIN_0\")) (process-path (param \"LAUNCHER\"))))"))
+        let helper = try XCTUnwrap(text.range(of:
+            "(allow process-exec (require-all (literal (param \"AGENT_BIN_1\")) (process-path (param \"AGENT_BIN_0\"))))"))
+        XCTAssertLessThan(deny.lowerBound, first.lowerBound)
+        XCTAssertLessThan(deny.lowerBound, helper.lowerBound)
+        XCTAssertTrue(AgentSandbox.parameters(AgentSandboxPlan(launcher: "/x/sandbox-exec")).contains("LAUNCHER=/x/sandbox-exec"))
+        XCTAssertFalse(AgentSandbox.profile(AgentSandboxPlan()).contains("process-exec"), "no agent binary, no guard")
+    }
+
+    /// Review C-2 under the real `sandbox-exec`, with `/bin/bash` standing in for a CLI whose
+    /// login is a file in the (denied) home that only it may read. (`/bin/sh` cannot stand in:
+    /// on macOS it is a shim that runs bash, so its process path is bash's.) The CLI reads its
+    /// login with a builtin; a child shell cannot (the control), and a child that re-runs the
+    /// binary, through a link or as a copy, is refused or gets nothing. (A hardlink is the
+    /// probe's to try: `/bin/bash` is on the sealed system volume, where none can be made.)
+    func testAChildCannotRerunTheCLIToReachItsLogin() async throws {
+        let login = home.appendingPathComponent(".cli", isDirectory: true)
+        try FileManager.default.createDirectory(at: login, withIntermediateDirectories: true)
+        let secret = login.appendingPathComponent("token")
+        try Data("LOGIN-SECRET\n".utf8).write(to: secret)
+        let scratch = root.appendingPathComponent("scratch", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let plan = AgentSandboxPlan(homeDir: home.path, scratch: scratch.path, readFolders: [repo.path],
+                                    agentBinaries: ["/bin/bash"], agentReadFolders: [login.path])
+        let s = scratch.path, t = secret.path
+        let script = """
+            IFS= read -r line < \(t) && echo "FIRST:$line"
+            /bin/zsh -c 'IFS= read -r l < \(t) && echo "CHILD:$l"'
+            /bin/bash -c 'IFS= read -r l < \(t) && echo "REEXEC:$l"'
+            ln -s /bin/bash \(s)/link; \(s)/link -c 'IFS= read -r l < \(t) && echo "LINK:$l"'
+            cp /bin/bash \(s)/copy; \(s)/copy -c 'IFS= read -r l < \(t) && echo "COPY:$l"'
+            exit 0
+            """
+        let arguments = AgentSandbox.parameters(plan).flatMap { ["-D", $0] } + ["-p", AgentSandbox.profile(plan), "/bin/bash", "-c", script]
+        let result = try await SystemCommandRunner().run(executable: "/usr/bin/sandbox-exec", arguments: arguments, cwd: repo,
+                                                         environment: ["PATH": "/usr/bin:/bin"], processGroup: true, onSpawn: nil)
+        let out = String(decoding: result.stdout, as: UTF8.self) + result.stderr
+        XCTAssertTrue(out.contains("FIRST:LOGIN-SECRET"), "the CLI itself still reads its login: \(out)")
+        XCTAssertEqual(out.components(separatedBy: "LOGIN-SECRET").count - 1, 1, "only the first process read it: \(out)")
+        for leak in ["CHILD:LOGIN", "REEXEC:LOGIN", "LINK:LOGIN", "COPY:LOGIN"] { XCTAssertFalse(out.contains(leak), "\(leak) \(out)") }
+    }
+
+    /// Review C-2, codex: it patches files in-process, as itself, so a patch could carry what
+    /// only it may read into a folder its children read. A CLI marked `cliWritesOwnFoldersOnly`
+    /// writes only its own folders: the scratch and the writable folders are its children's
+    /// (`/bin/bash` standing in for the CLI and `/bin/zsh` for its child).
+    func testACLIThatPatchesInProcessWritesOnlyItsOwnFolders() async throws {
+        let own = home.appendingPathComponent(".cli", isDirectory: true)
+        let draft = root.appendingPathComponent("draft", isDirectory: true)
+        let scratch = root.appendingPathComponent("scratch", isDirectory: true)
+        for dir in [own, draft, scratch] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        let plan = AgentSandboxPlan(homeDir: home.path, scratch: scratch.path, readFolders: [repo.path], writeFolders: [draft.path],
+                                    agentBinaries: ["/bin/bash"], agentReadFolders: [own.path], agentWriteFolders: [own.path],
+                                    cliWritesOwnFoldersOnly: true)
+        let script = """
+            echo x > \(own.path)/cli && echo CLI-OWN
+            echo x > \(draft.path)/cli && echo CLI-DRAFT
+            echo x > \(scratch.path)/cli && echo CLI-SCRATCH
+            /bin/zsh -c 'echo x > \(draft.path)/child && echo CHILD-DRAFT; echo x > \(scratch.path)/child && echo CHILD-SCRATCH'
+            exit 0
+            """
+        let arguments = AgentSandbox.parameters(plan).flatMap { ["-D", $0] } + ["-p", AgentSandbox.profile(plan), "/bin/bash", "-c", script]
+        let result = try await SystemCommandRunner().run(executable: "/usr/bin/sandbox-exec", arguments: arguments, cwd: repo,
+                                                         environment: ["PATH": "/usr/bin:/bin"], processGroup: true, onSpawn: nil)
+        let out = String(decoding: result.stdout, as: UTF8.self) + result.stderr
+        for done in ["CLI-OWN", "CHILD-DRAFT", "CHILD-SCRATCH"] { XCTAssertTrue(out.contains(done), "\(done) \(out)") }
+        for refused in ["CLI-DRAFT", "CLI-SCRATCH"] { XCTAssertFalse(out.contains(refused), "\(refused) \(out)") }
+        XCTAssertFalse(AgentSandbox.profile(AgentSandboxPlan(agentBinaries: ["/x"])).contains(AgentSandbox.cliKeepsToItsOwnFoldersRule(writeFolders: 0)),
+                       "only a CLI marked so")
+    }
+
     /// No path is ever spliced into the profile text: each one is a `-D` define, so a folder
     /// named with a quote or a paren cannot close a string and add a rule.
     func testPathsAreDefinesNeverProfileText() throws {
@@ -303,6 +382,8 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertEqual(Array(fresh.arguments.suffix(5)), ["exec", "--json", "-s", "danger-full-access", "p"])
         XCTAssertEqual(values("AGENT_WRITE_", in: fresh.arguments), [codexHome.path])
         XCTAssertTrue(values("AGENT_READ_", in: fresh.arguments).contains(codexHome.path))
+        XCTAssertTrue(try profile(of: fresh).contains(AgentSandbox.cliKeepsToItsOwnFoldersRule(writeFolders: 0)),
+                      "codex patches files in-process, so it writes only CODEX_HOME")
         for file in ["config.toml", "hooks.json", "AGENTS.md"] {
             XCTAssertTrue(values("PROTECTED_FILE_", in: fresh.arguments).contains(codexHome.appendingPathComponent(file).path), file)
         }

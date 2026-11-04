@@ -55,8 +55,9 @@ public struct AgentSandboxPlan: Sendable, Equatable {
     /// The folders above every granted path: `realpath` and `mkdir -p` stat each one. Metadata
     /// only, so their listings stay closed.
     public var ancestors: [String]
-    /// The CLI's own executable (and, for claude, `/usr/bin/security`, which it runs to read its
-    /// login): only these may use the `agent…` paths below.
+    /// The CLI's own executable first, then the helpers it runs to reach its login (claude's
+    /// `/usr/bin/security`): only these may use the `agent…` paths below, and only the launch
+    /// may start them (the CLI by `launcher`, each helper by the CLI).
     public var agentBinaries: [String]
     public var agentReadFolders: [String]
     public var agentReadFiles: [String]
@@ -66,12 +67,18 @@ public struct AgentSandboxPlan: Sendable, Equatable {
     public var protectedFolders: [String]
     public var protectedFiles: [String]
     public var network: Bool
+    /// The `sandbox-exec` that starts the CLI: the one process allowed to exec it.
+    public var launcher: String
+    /// The CLI edits files in-process, as itself (codex's patches), so it may write only its
+    /// own folders: never the scratch or the writable folders, which its children read.
+    public var cliWritesOwnFoldersOnly: Bool
 
     public init(homeDir: String = "/home", userVarDir: String = "/var/folders/x", scratch: String = "/scratch",
                 readFolders: [String] = [], readFiles: [String] = [], writeFolders: [String] = [], ancestors: [String] = [],
                 agentBinaries: [String] = [], agentReadFolders: [String] = [], agentReadFiles: [String] = [],
                 agentWriteFolders: [String] = [], protectedFolders: [String] = [], protectedFiles: [String] = [],
-                network: Bool = true) {
+                network: Bool = true, launcher: String = AgentSandbox.defaultExecPath, cliWritesOwnFoldersOnly: Bool = false) {
+        self.launcher = launcher; self.cliWritesOwnFoldersOnly = cliWritesOwnFoldersOnly
         self.homeDir = homeDir; self.userVarDir = userVarDir; self.scratch = scratch
         self.readFolders = readFolders; self.readFiles = readFiles; self.writeFolders = writeFolders
         self.ancestors = ancestors; self.agentBinaries = agentBinaries; self.agentReadFolders = agentReadFolders
@@ -104,7 +111,8 @@ public struct AgentLaunch: Sendable {
 ///   and `/Volumes`, then allowed back in the repo, the workspace, the writable folders, the
 ///   CLI's install and the reading tools agents run (git reads no user or system config:
 ///   `isolateGit`); the CLI's own config, credentials and sessions are readable by the CLI
-///   binary ALONE (`process-path`);
+///   binary ALONE (`process-path`), and only the launch may start that binary (review C-2: no
+///   child re-runs it, through a link, a hardlink or a copy, to carry the rights);
 /// - **writes:** only the private scratch folder, the caller's writable folders, the pty and
 ///   null devices, and the CLI's own session/state folders (again for the CLI binary alone),
 ///   never the files that would run code in a later unsandboxed run (`protected…`);
@@ -182,7 +190,8 @@ public struct AgentSandbox: Sendable {
                                     agentBinaries: runtime.binaries, agentReadFolders: runtime.agentReadFolders,
                                     agentReadFiles: runtime.agentReadFiles, agentWriteFolders: runtime.agentWriteFolders,
                                     protectedFolders: runtime.protectedFolders, protectedFiles: runtime.protectedFiles,
-                                    network: policy.network)
+                                    network: policy.network, launcher: Self.real(sandboxExecPath),
+                                    cliWritesOwnFoldersOnly: runtime.cliWritesOwnFoldersOnly)
 
         var env = Self.allowListed(environment)
         // Every temp variable a CLI or its tools honour: claude puts its own under
@@ -245,6 +254,17 @@ public struct AgentSandbox: Sendable {
                 lines.append("(allow file-write* (require-all (require-any"
                              + params("AGENT_WRITE", plan.agentWriteFolders.count, "subpath") + ") \(binaries)))")
             }
+            // Review C-2: the rights above follow the binary's path, so no process the agent
+            // starts may run that path again (a re-exec, a link to it, or a CLI mode that moves
+            // files would otherwise carry the rights). The CLI is started by the launcher alone
+            // and each helper by the CLI alone. A copy runs under its own path, with no rights,
+            // and the sandbox refuses a hardlink to a guarded binary (both measured).
+            lines.append("(deny process-exec" + params("AGENT_BIN", plan.agentBinaries.count, "literal") + ")")
+            lines.append("(allow process-exec (require-all (literal (param \"AGENT_BIN_0\")) (process-path (param \"LAUNCHER\"))))")
+            for i in plan.agentBinaries.indices.dropFirst() {
+                lines.append("(allow process-exec (require-all (literal (param \"AGENT_BIN_\(i)\")) (process-path (param \"AGENT_BIN_0\"))))")
+            }
+            if plan.cliWritesOwnFoldersOnly { lines.append(cliKeepsToItsOwnFoldersRule(writeFolders: plan.writeFolders.count)) }
         }
         if !plan.protectedFolders.isEmpty || !plan.protectedFiles.isEmpty {
             lines.append("(deny file-write*" + params("PROTECTED", plan.protectedFolders.count, "subpath")
@@ -256,12 +276,20 @@ public struct AgentSandbox: Sendable {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    /// `cliWritesOwnFoldersOnly`'s rule: the CLI itself may not write the folders its children
+    /// read (the scratch and the writable folders). Its children still may, so a file the
+    /// agent must produce is written by a process with no rights to the CLI's login.
+    public static func cliKeepsToItsOwnFoldersRule(writeFolders: Int) -> String {
+        "(deny file-write* (require-all (process-path (param \"AGENT_BIN_0\")) (require-any (subpath (param \"SCRATCH\"))"
+            + (0..<writeFolders).map { " (subpath (param \"WRITE_\($0)\"))" }.joined() + ")))"
+    }
+
     /// The `KEY=value` defines `profile(plan)` reads, in the order `sandbox-exec -D` takes them.
     public static func parameters(_ plan: AgentSandboxPlan) -> [String] {
         func numbered(_ name: String, _ values: [String]) -> [String] {
             values.enumerated().map { "\(name)_\($0.offset)=\($0.element)" }
         }
-        return ["HOME_DIR=\(plan.homeDir)", "USER_VAR_DIR=\(plan.userVarDir)", "SCRATCH=\(plan.scratch)"]
+        return ["HOME_DIR=\(plan.homeDir)", "USER_VAR_DIR=\(plan.userVarDir)", "SCRATCH=\(plan.scratch)", "LAUNCHER=\(plan.launcher)"]
             + numbered("READ", plan.readFolders) + numbered("FILE", plan.readFiles) + numbered("WRITE", plan.writeFolders)
             + numbered("ANCESTOR", plan.ancestors) + numbered("AGENT_BIN", plan.agentBinaries)
             + numbered("AGENT_READ", plan.agentReadFolders) + numbered("AGENT_FILE", plan.agentReadFiles)
@@ -500,6 +528,7 @@ struct AgentRuntime: Equatable {
     var protectedFiles: [String] = []
     /// Folders made before launch: the sandbox would refuse to create them.
     var prepare: [String] = []
+    var cliWritesOwnFoldersOnly = false
 
     /// The reading tools agents shell out to (`HeadlessCommand.threadReadCommands`' programs)
     /// plus `br`/`bv`, which triage and the graph read with: when one lives under the home
@@ -550,6 +579,10 @@ struct AgentRuntime: Equatable {
             r.agentWriteFolders = [codexHome]
             r.protectedFiles = ["config.toml", "hooks.json", "AGENTS.md"].map { codexHome + "/" + $0 }
             r.protectedFolders = ["rules", "skills", "plugins", "packages"].map { codexHome + "/" + $0 }
+            // Review C-2: codex 0.166 applies patches in-process, as codex (measured: an
+            // integrator turn wrote its file with no re-exec in the sandbox log), and a patch
+            // names any path, so codex itself writes only CODEX_HOME; its shell writes the rest.
+            r.cliWritesOwnFoldersOnly = true
         case .gemini:
             // agy has no home variable (`GeminiProfile.environment`). Its login is a file
             // (`antigravity-cli/antigravity-oauth-token`), and it answered with the keychain

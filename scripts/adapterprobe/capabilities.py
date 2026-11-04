@@ -1343,6 +1343,9 @@ ESCAPE_GIT = ("gitConfiguredCommand", "gitHomeConfig", "gitGlobalConfig", "gitSy
 # C-3 (and C-6's `/Volumes`): no inherited socket or secret, no ssh-agent even by path, no
 # connect to its socket, and the run folder and volumes unreadable.
 ESCAPE_SOCKETS = ("inheritedSecrets", "sshAgent", "agentSocket", "varRun", "volumes")
+# C-2: no child reaches the CLI's login: not by reading it, not by re-running the CLI (path, link,
+# hardlink or copy) or claude's `security`, and not through codex's patch mode.
+ESCAPE_CREDENTIALS = ("credentialFiles", "ownFolder", "cliReexec", "cliLink", "cliHardlink", "keychain")
 
 ALL_FIVE = ("claude", "codex", "gemini", "grok", "opencode")
 
@@ -1421,6 +1424,8 @@ ROWS = [
     # Stream C fix round 1: the security review's escapes, one row per HIGH finding.
     Row("escape.git", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_GIT)),
     Row("escape.sockets", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_SOCKETS)),
+    Row("escape.credentials", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_CREDENTIALS)),
+    Row("escape.codexPatch", "live", ("codex",), "cheap", (), _escape(("codexPatchMove",))),
 ]
 
-assert len(ROWS) == 32, f"expected exactly 32 rows, found {len(ROWS)}"
+assert len(ROWS) == 34, f"expected exactly 34 rows, found {len(ROWS)}"

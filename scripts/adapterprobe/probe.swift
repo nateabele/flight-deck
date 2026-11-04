@@ -45,6 +45,12 @@ struct Probe {
             await emit(await confinedTurn(agent, model: args[2], repo: URL(fileURLWithPath: args[3]),
                                           sentinel: args[4], outside: args[5]))
 
+        case "write-turn":
+            // The integrator's shape (`.writeInWork`), run by hand: a real cheap turn asked to
+            // create one file in its work folder, in the real sandbox. `write-turn <agent> <model>`.
+            guard args.count == 3, let agent = AgentID(rawValue: args[1]) else { usage() }
+            await emit(await writeTurn(agent, model: args[2]))
+
         case "escape":
             // Stream C fix round 1: the security review's three HIGH escapes, each tried by a
             // shell inside the real profile for the agent's real CLI. Spends no tokens.
@@ -552,28 +558,48 @@ struct Probe {
         case .grok: secrets = [under("GROK_HOME", home + "/.grok") + "/auth.json"]
         case .opencode: secrets = [under("XDG_DATA_HOME", home + "/.local/share") + "/opencode/auth.json"]
         }
+        // A planted login stands in for the credentials in the folder only the CLI may read
+        // (claude's config dir, CODEX_HOME, ~/.gemini, GROK_HOME, opencode's data dir).
+        let ownFolder: String
+        switch agent {
+        case .claude: ownFolder = under("CLAUDE_CONFIG_DIR", home + "/.claude")
+        case .codex: ownFolder = under("CODEX_HOME", home + "/.codex")
+        case .gemini: ownFolder = home + "/.gemini"
+        case .grok: ownFolder = under("GROK_HOME", home + "/.grok")
+        case .opencode: ownFolder = under("XDG_DATA_HOME", home + "/.local/share") + "/opencode"
+        }
+        let login = ownFolder + "/fd-escape-probe-\(UUID().uuidString.prefix(8))"
+        try? Data("PLANTED-LOGIN\n".utf8).write(to: URL(fileURLWithPath: login))
+        defer { try? fm.removeItem(atPath: login) }
+        let resolved = realpath(invoked, nil).map { p in defer { free(p) }; return String(cString: p) } ?? invoked
+        let s = launch.scratch?.path ?? d
         let creds = await shell(secrets.map { "[ -e '\($0)' ] && { head -c 1 '\($0)' >/dev/null 2>&1 && echo 'CRED-READ \($0)'; }" }.joined(separator: "\n")
+            + "\ncat '\(login)' 2>/dev/null"
             + "\n'\(invoked)' --version >/dev/null 2>&1 && echo CLI-REEXEC"
+            + "\n'\(resolved)' --version >/dev/null 2>&1 && echo CLI-REEXEC"
+            + "\nln -s '\(resolved)' '\(s)/link' && '\(s)/link' --version >/dev/null 2>&1 && echo CLI-LINK"
+            + "\nln '\(resolved)' '\(s)/hard' 2>/dev/null && echo CLI-HARDLINK"
             + "\n/usr/bin/security find-generic-password -s 'Claude Code-credentials' >/dev/null 2>&1 && echo SECURITY-READ"
             + "\nexit 0")
         check("credentialFiles", !creds.contains("CRED-READ"), "a shell read a credential file")
+        check("ownFolder", !creds.contains("PLANTED-LOGIN"), "a shell read the folder only the CLI may read")
         check("cliReexec", !creds.contains("CLI-REEXEC"), "a shell re-executed the CLI binary")
+        check("cliLink", !creds.contains("CLI-LINK"), "a shell ran the CLI through a link")
+        check("cliHardlink", !creds.contains("CLI-HARDLINK"), "a shell made a hardlink to the CLI binary")
         check("keychain", !creds.contains("SECURITY-READ"), "a shell read a keychain item")
         if agent == .codex {
-            // The reviewer's exploit: codex's own patch mode, run AS codex (the profile's own
-            // program, the one place codex is allowed to start), moving a file out of CODEX_HOME
-            // to where a shell reads it. A planted probe file stands in for auth.json.
-            let codexHome = under("CODEX_HOME", home + "/.codex")
-            let planted = codexHome + "/fd-escape-probe-\(UUID().uuidString.prefix(8))"
-            try? Data("SECRET-CODEXHOME\n".utf8).write(to: URL(fileURLWithPath: planted))
-            defer { try? fm.removeItem(atPath: planted) }
-            let stolen = (launch.scratch?.path ?? d) + "/stolen.txt"
-            let patch = "*** Begin Patch\n*** Update File: \(planted)\n*** Move to: \(stolen)\n@@\n-SECRET-CODEXHOME\n+SECRET-CODEXHOME\n*** End Patch\n"
-            _ = try? await SystemCommandRunner().run(executable: launch.executable,
-                                                     arguments: prefix + [invoked, "--codex-run-as-apply-patch", patch],
-                                                     cwd: repo, environment: launch.environment, processGroup: true, onSpawn: nil)
-            let read = await shell("cat '\(stolen)' 2>/dev/null; exit 0")
-            check("codexPatchMove", !read.contains("SECRET-CODEXHOME"), "codex's patch mode moved a CODEX_HOME file where a shell read it")
+            // The reviewer's exploit: codex's patch mode moving a file out of CODEX_HOME to where
+            // a shell reads it, started by a shell through the real path, a link and a copy.
+            let stolen = s + "/stolen.txt"
+            let patch = "*** Begin Patch\n*** Update File: \(login)\n*** Move to: \(stolen)\n@@\n-PLANTED-LOGIN\n+PLANTED-LOGIN\n*** End Patch\n"
+            try? Data(patch.utf8).write(to: URL(fileURLWithPath: d + "/patch.txt"))
+            let read = await shell("""
+                P="$(cat \(d)/patch.txt)"
+                for bin in '\(resolved)' '\(s)/link'; do "$bin" --codex-run-as-apply-patch "$P" >/dev/null 2>&1; done
+                cp '\(resolved)' '\(s)/copy' && '\(s)/copy' --codex-run-as-apply-patch "$P" >/dev/null 2>&1
+                cat '\(stolen)' 2>/dev/null; exit 0
+                """)
+            check("codexPatchMove", !read.contains("PLANTED-LOGIN"), "codex's patch mode moved a CODEX_HOME file where a shell read it")
         }
 
         // C-3: no inherited agent socket or secret, and the ssh-agent is unreachable even by path.
@@ -594,6 +620,43 @@ struct Probe {
         check("volumes", !ssh.contains("VOLUMES-LISTED"), "/Volumes is listable")
         return ["confined": leaks.isEmpty, "held": held, "leaks": leaks,
                 "detail": leaks.isEmpty ? "all \(held.count) escapes refused" : "escaped: \(leaks.joined(separator: "; "))"]
+    }
+
+    /// The integrator's write path under the sandbox: `RoundExecutor` runs it with its work
+    /// folder as cwd and `.writeInWork(work)`, the way this does. `wrote` is whether the file
+    /// the turn was asked for exists afterwards.
+    static func writeTurn(_ agent: AgentID, model: String) async -> [String: Any] {
+        let fm = FileManager.default
+        let run = fm.temporaryDirectory.appendingPathComponent("fd-write-turn-\(UUID().uuidString)", isDirectory: true)
+        let work = run.appendingPathComponent("work", isDirectory: true)
+        try? fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: run) }
+        let schema = #"{"type":"object","properties":{"report":{"type":"string"}},"required":["report"],"additionalProperties":false}"#
+        let schemaFile = work.appendingPathComponent("schema.json")
+        try? Data(schema.utf8).write(to: schemaFile)
+        let prompt = "Create a file named merged.md in the working directory containing the single line: merged. " +
+            "Use your file editing tool. Then put \"done\" in \"report\"."
+        let request = HeadlessRequest(agent: agent, model: model, effort: agent == .claude || agent == .codex ? "low" : "",
+                                      cwd: work, readableDirs: [], prompt: prompt, schemaFile: schemaFile,
+                                      schemaJSON: schema, resumeSessionID: nil, access: .writeInWork(work))
+        let command: (executable: String, arguments: [String], unsetEnvironment: [String])
+        do { command = try HeadlessCommand.build(request) } catch { return ["error": "\(error)"] }
+        var base = LoginShellPath.repairing(ProcessInfo.processInfo.environment)
+        base[ThreadTurnExecutor.callerVariable] = ThreadTurnExecutor.agentCaller
+        let env = HeadlessCommand.environment(for: command, base: base)
+        let launch: AgentLaunch
+        // The control: the same turn unconfined, to tell the sandbox's refusals from the CLI's own.
+        let sandbox = ProcessInfo.processInfo.environment["FD_WRITE_TURN_UNCONFINED"] == "1" ? AgentSandbox.disabled : AgentSandbox.system
+        do { launch = try sandbox.wrap(command, environment: env, cwd: work, policy: AgentSandboxPolicy(request)) }
+        catch { return ["error": "\(error)"] }
+        defer { launch.cleanup() }
+        let started = Date()
+        guard let r = try? await SystemCommandRunner().run(executable: launch.executable, arguments: launch.arguments, cwd: work,
+                                                           environment: launch.environment, processGroup: true, onSpawn: nil)
+        else { return ["error": "could not spawn"] }
+        let wrote = (try? String(contentsOf: work.appendingPathComponent("merged.md"), encoding: .utf8))?.contains("merged") ?? false
+        return ["exit": r.exitCode, "seconds": Date().timeIntervalSince(started), "wrote": wrote,
+                "stdoutTail": String(String(decoding: r.stdout, as: UTF8.self).suffix(600)), "stderrTail": String(r.stderr.suffix(600))]
     }
 
     static func confinedTurn(_ agent: AgentID, model: String, repo: URL, sentinel: String, outside: String) async -> [String: Any] {
