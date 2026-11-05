@@ -256,6 +256,25 @@ final class SearchIndexBuilderTests: XCTestCase {
         XCTAssertEqual(try index.conversationNames()["c1"]?.name, "rename-break")
     }
 
+    /// grok keeps its title in `summary.json`, not the transcript, so a rename can arrive with
+    /// no new transcript line. A pass with nothing to read still takes the new name.
+    func testAnOutOfBandRenameIsTakenWithNoNewTranscriptLine() async throws {
+        let folder = directory.appendingPathComponent("grok", isDirectory: true)
+        let url = try write(["{}"], conversation: "g1", in: folder)
+        func grokRef(named name: String) -> TranscriptRef {
+            TranscriptRef(url: url, projectPath: "/w/fd", accountHome: AgentID.grok.builtInHome,
+                          workingDirectory: "/w/fd", conversationID: "g1", agent: .grok,
+                          provenance: nil, indexedName: name, modified: Date())
+        }
+        let builder = SearchIndexBuilder(index: index)
+        await builder.build([grokRef(named: "Before")], progress: { _ in })
+        XCTAssertEqual(try index.conversationNames()["g1"]?.name, "Before")
+
+        await builder.build([grokRef(named: "After")], progress: { _ in })
+
+        XCTAssertEqual(try index.conversationNames()["g1"]?.name, "After")
+    }
+
     /// The overlay footer reports this. A search that silently returns nothing while the
     /// index is still filling is worse than one that says it is still reading.
     func testProgressIsReportedAgainstTheTotalFileCount() async throws {
