@@ -4010,3 +4010,11 @@ The acceptance report is `.superpowers/sdd/2026-10-24-visual-companion-canvas/ta
   Dividing the old 2 s budget by the 60-node per-event rate gives about 220 events, an **estimate**, not a tested boundary.
 - **Live-model token measurement.** Output tokens at equal rendered quality were not measured; the benchmark is an offline estimate (CANVAS.md,
   "Measured costs").
+
+## Confined opencode on a local model (2026-11-05, wave 2 stream I)
+
+- **A slow sender can hold both body-check slots.** The login proxy checks at most two local chat bodies at once, and each read has only the 120 s idle timeout. A client that sends one byte every 119 s keeps a slot, so two of them make every other chat request wait 120 s and then get a 503. Through the VM or Docker this harms only the agent's own turn; on the sandbox's loopback port any local process with the right `Host` could do it. Fix: one overall deadline for reading a body (for example 60 s plus a size-based allowance). Review: `rereview2-I`, Low 1.
+- **A local `GET /models` with a body forwards that body.** Harmless (no model named, headers filtered, `Connection: close`); refuse it for tidiness.
+- **The Zen path still forwards every agent header.** Dropping `X-Original-URL`, `X-Rewrite-URL`, `X-HTTP-Method-Override`, `Forwarded` and `X-Forwarded-*` is defence in depth only, and needs an agent image rebuild for the Docker nginx.
+- **An orphaned `flightdeck-agent-vm` helper outlives a killed parent for minutes**, holding its VM (seen on master too). The parent-death watch from stream H does not end it promptly.
+- **`OPENCODE_CONFIG` reaches the VM and containers as a Mac path.** Harmless unless that file sits in a readable folder; strip it from the guest environment.
