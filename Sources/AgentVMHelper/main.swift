@@ -14,6 +14,10 @@ import Foundation
 //       ext4, each verified against its pin, written to `status.json` as it goes and to
 //       `ready.json` when done. The two local options are honoured by Debug builds alone.
 
+// A server: a peer that hangs up (the guest's relay, an upstream) is an error on that write, never
+// the death of the turn (measured: a grok turn died of SIGPIPE in 3 s without this).
+signal(SIGPIPE, SIG_IGN)
+
 let arguments = CommandLine.arguments
 func usage() -> Never {
     FileHandle.standardError.write(Data("usage: flightdeck-agent-vm run <spec.json> | prepare <root> [--image-local DIR] [--kernel-local FILE]\n".utf8))
