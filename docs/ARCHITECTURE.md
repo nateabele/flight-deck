@@ -3201,13 +3201,83 @@ and sends `intake.thread.*` and `intake.diff.decide` only while the detail's `th
 
 ### Agent confinement (planning v2 wave 2, `Sources/IntakeKit/AgentSandbox.swift`, `Sources/IntakeKit/AgentContainer/`)
 
-*Containers first (stream F, 2026-11-04).* Every caller below goes through
+*Which runtime (stream H, 2026-11-04).* Every caller goes through `AgentSandbox.confine`, which
+asks `AgentRuntimeChoice.choose`:
+
+| Runtime | When | What the agent reaches | Header |
+|---|---|---|---|
+| Micro-VM (`AgentMicroVM`, `flightdeck-agent-vm`) | macOS 26+, VM supported, supply published | no network interface; one relayed socket to the in-process login proxy | in a VM |
+| Container (`AgentContainer`, Docker or OrbStack) | the VM is not this Mac's runtime, and `docker` answers | the turn's proxy container only | in a container |
+| Refused (`AgentSandboxError.containerUnavailable`) | the runtime that is this Mac's is not ready, or there is none | nothing: the turn fails with the reason | (none) |
+| Sandbox (`AgentSandbox.wrap`) | records from before stream H, and tests/probes that call `wrap` | see below | sandboxed |
+
+A VM that is this Mac's runtime but not ready refuses the turn and never falls back to Docker.
+Not ready means still downloading, a failed or mismatched download, or a VZ error. A Docker
+runtime that is installed but failing refuses as before. With no runtime at all, the agent is
+refused too (stream H replaced F's sandbox fallback).
+
+*The micro-VM (stream H).* The owner is `flightdeck-agent-vm`, in Contents/MacOS beside
+`flightdeck`. It is the only executable that links Apple's Containerization (pinned `exact`
+0.54.0) and holds `com.apple.security.virtualization`, and its deployment target is macOS 26. The
+launch (`AgentMicroVM.launch`) writes these and returns `flightdeck-agent-vm run <spec>` as the
+turn's process:
+- the turn's folders (`<scratch>-owner`, `-login`, `-seed`, `-out`, W-1 and W-2 as for
+  containers);
+- the token in `-login/token` (0600), which the helper reads and unlinks before the VM boots;
+- a JSON spec (`AgentVMTurnSpec`) with no secret in it.
+
+The helper then:
+- serves the login proxy (`AgentLoginProxy`: F's nginx rules in `AgentProxyRules`, TLS upstream
+  over Network.framework) on `$TMPDIR/fdvm-<pid>-<id>.sock`;
+- clones the base ext4 (APFS clonefile) to `agent-vm/turns/<id>.ext4`;
+- boots the VM: 8 vCPUs, 2 GiB, no NIC, the shares (readable folders read-only, enforced by the
+  host; writable folders, scratch and `/run/fd-out` read-write; `/run/fd-seed` read-only), and the
+  socket relayed to `/run/fd-proxy.sock`;
+- runs `AgentMicroVM.guestSetup` as guest root: the `fd-proxy` hosts entry, nginx forwarding 8080
+  (and 8443 with the per-turn certificate, for codex) to the socket, path links, the CA bundle, and
+  the seeded home;
+- runs the CLI as uid 1000, with no capabilities and `no_new_privs`, streaming its stdout and
+  stderr;
+- copies the session folders out as the agent;
+- stops the VM and removes the disk, the container folder and the socket.
+
+On SIGTERM, or when the parent dies, the helper unlinks the socket and the disk first, then stops
+the VM: the runner SIGKILLs half a second after its SIGTERM. The VM dies with the helper (kill -9
+measured: gone in 10–15 ms). `AgentMicroVM.sweep` runs at each launch and at app start
+(`sweepAtStartup`). It removes `fdvm-<pid>-…` disks, container folders and sockets whose pid is
+gone, then F's owner-marked turn folders. There is no watchdog and no heartbeat.
+
+The supply lives in `~/Library/Application Support/Flight Deck/agent-vm/` and is written by
+`flightdeck-agent-vm prepare`, one at a time under `prepare.lock`:
+- the kernel, a GHCR blob fetched anonymously, whose digest is its sha256;
+- `store/initfs.ext4`, from Apple's vminit 0.54.0, by digest;
+- the agent image, from GHCR by digest;
+- `agent-base-<digest>.ext4`, unpacked once.
+
+Every piece is checked against `AgentVMPins` before use. Progress goes to `status.json`, which
+the thread header shows as "Preparing the agent VM: … N%", with the kernel's GPL source link.
+`ready.json` is written last. `.github/workflows/agent-image.yml` builds and publishes the image
+and the kernel (with its source tarball and config), and `scripts/agent-vm-pins.sh <run>` writes
+their digests. Until then the pins are placeholders, the VM is "not published", and Docker stays
+the runtime. Debug builds take `FD_AGENT_IMAGE_LOCAL` (an OCI layout from `docker save`) and
+`FD_AGENT_KERNEL_LOCAL` (`scripts/agent-vm-test-supply.sh`).
+
+Measured on this Mac (load 18–24, 10 runs each, whole turn from helper start to exit, warm page
+cache, 8 vCPUs):
+- `true`: median 410 ms, p90 423;
+- a first `rg -c TODO .` over the main checkout: median 1,555 ms, p90 1,737;
+- `git log --oneline -200`: median 535 ms, p90 564.
+
+Seccomp is not applied (Containerization applies it only through an OCI runtime in the guest).
+The VM is the boundary.
+
+*Containers (stream F, 2026-11-04).* On a Mac where the VM is not the runtime, every caller below goes through
 `AgentSandbox.confine`, not `wrap`. When `docker` answers (OrbStack or Docker Desktop) and the
 agent image is built, the agent runs in a fresh Linux container (`AgentContainer`) that never
-holds its login. Only on a Mac
-with no runtime installed (`Availability.absent`: no `docker` command and no runtime socket) does
-it run in the `sandbox-exec` profile described after this, with the reason on the launch
-(`AgentLaunch.confinementNote`). An installed runtime that can't run the turn (`.failing`) refuses
+holds its login. A Mac
+with no runtime installed (`Availability.absent`: no `docker` command and no runtime socket) and
+no micro-VM refuses the agent (stream H; before it, such a Mac ran the `sandbox-exec` profile
+described after this). An installed runtime that can't run the turn (`.failing`) refuses
 the agent with `AgentSandboxError.containerUnavailable`. That covers a stopped daemon, an image
 still building or failed, and a login that can't be handed over. The reason is re-review 3 N-2b:
 the sandbox cannot deny the runtime's bridge subnet, where container services are reachable. The Mac sandbox cannot close one hole: any same-user process
@@ -3304,7 +3374,8 @@ none of the Mac's processes.
   1–3 s for the network and the proxy (the per-turn CA is a 2048-bit RSA key). The research note
   is `docs/superpowers/research/2026-11-04-agent-containers.md`.
 
-The sandbox, unchanged, is the fallback on a Mac with no container runtime:
+The sandbox is no runtime fallback since stream H (a Mac with no runtime refuses the agent). It is
+what `AgentSandbox.wrap` builds, which records from before stream H show and probes call:
 
 
 Every headless planning agent — round seats (`RoundExecutor.attempt`), thread turns

@@ -16,6 +16,19 @@ Found during the P3-core build (2026-11-01). Nothing here blocks the core.
 - **W-5, the player comp's manifest entry (final review).** The player errata says a comp's manifest `entry` is `export/index.html` from a player export; master's `CanvasCompMaker` records the static page. `cc81d86d` (on `integrate/canvas-player`) fixes it and must land in the same merge as the player; that merge's real-player test should check the entry.
 - **Concurrent opencode turns on one store still race** (final review W-2). Its sessions live in one `opencode.db`, so the merge's per-file rule is per database: a later-ending turn that changed the database replaces an earlier one's. Claude, codex and grok merge per session file.
 - **The session prune reads only the default intakes folder** beside the store. A debug instance with its own state folder shares the store, so its sessions count as unreferenced and go after 30 days unused.
+- **Publish the agent VM's supply (stream H).** Run `.github/workflows/agent-image.yml` (on master,
+  or by hand), make the `agent` and `agent-kernel` GHCR packages public, then
+  `scripts/agent-vm-pins.sh <run id>` and commit. Until then the pins are placeholders and macOS 26
+  Macs keep using Docker.
+- **A per-HEAD repo snapshot for micro-VM turns** (stream G's mitigation). The repo is a virtio-fs
+  share, and a first tree walk pays a round trip per stat: `rg` over this repo takes about 1.2 s on
+  8 vCPUs, against 0.3–0.5 s in Docker. A cached read-only ext4 of the tracked files per HEAD
+  measured 0.75 s first and 0.07 s warm, but a per-turn build costs more than it saves (906 MB
+  tracked).
+- **Notarize a build with `flightdeck-agent-vm`.** Developer ID signing with the hardened runtime and
+  the virtualization entitlement was measured to run VMs (G). A notarized build has not been made.
+- **Seccomp in the micro-VM.** Containerization applies it only through an OCI runtime in the guest.
+  The VM is the boundary today.
 - **Session files' times come from the container's copy at exit** (`cp -R` without `-p`), so "newer write wins" orders turns by when they ended. Preserving the CLI's own times needs a Dockerfile change (an image rebuild).
 - **`visuals.md` still lists a provider's `Instructions:` path,** which a confined agent can't read; a visual job inlines the instructions, so it is only noise for a thread turn.
 - **Image reading is claude only.** Codex, grok, gemini and OpenCode reviewers get visual sources; a full-tier `image.read` cell that has each read a known PNG would settle which can see it.

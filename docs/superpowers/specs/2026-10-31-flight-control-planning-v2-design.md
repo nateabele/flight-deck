@@ -1278,3 +1278,57 @@ not a static page, whenever its revision carries the player. These bind over §8
   above) is not seen by the refusal, and a script-running srcdoc frame in it runs (tested). A frame there still loads no URL: the
   response policy's `frame-src 'none'` stops a frame `src` before it is a navigation, and the navigation rule is behind it. It
   reaches nothing: the rule list and `connect-src` (tested against the beacon).
+
+## Errata: wave 2 H (micro-VMs, 2026-11-04)
+
+Stream H: planning agents run in Apple Containerization micro-VMs, the default runtime on macOS
+26 and later (the maintainer's decision after stream G's spike,
+`docs/superpowers/research/2026-11-04-agent-microvms.md` on `planning-v2-w2-containerization`).
+The code (`Sources/IntakeKit/AgentContainer/AgentMicroVM.swift`, `AgentLoginProxy.swift`,
+`AgentProxyRules.swift`, `AgentVMPins.swift`, `Sources/AgentVMHelper/`) and `docs/ARCHITECTURE.md`
+("Agent confinement") are the truth. These override F-R1 where they differ.
+
+- **H-R1, the runtime choice** (`AgentRuntimeChoice.choose`). The micro-VM when this Mac runs it
+  (macOS 26 or later, Virtualization supported, the helper present, the supply published). Else
+  Docker or OrbStack when one answers, as F. Else the agent is **refused**, with the reason. This
+  replaces F-R1's sandbox fallback on a Mac with no runtime: the maintainer's decision says "with no runtime
+  at all, the agent is refused". A VM that is this Mac's runtime but not ready (still downloading,
+  a failed or mismatched download, a VZ error) refuses the turn with the reason and its progress.
+  It never falls back to Docker or the sandbox on that turn.
+- **H-R2, no network interface.** The VM has none. Its one way out is a unix socket relayed over
+  vsock into the guest at `/run/fd-proxy.sock`, served by `AgentLoginProxy` inside the process
+  that owns the VM. The proxy ports F's nginx rules (`AgentProxyRules`): one upstream host; the
+  per-CLI allow-list (`ANY`, or `GET` with no query, F-R18); the path checked after nginx's
+  normalisation and that checked path sent upstream (H-1); `Host` and `Authorization` rewritten,
+  other credential headers dropped; `Connection: close` (a WebSocket upgrade passes as one); the
+  body forwarded exactly as framed, never a request pipelined after it; an absolute URI, `CONNECT`
+  or malformed request refused; only refusals logged, by method and path.
+- **H-R3, the guest forwarder.** Guest root runs nginx on `127.0.0.1:8080` (and `:8443` for codex),
+  forwarding to the socket; `fd-proxy` resolves to `127.0.0.1` in `/etc/hosts`, so F's
+  `AgentLogin` settings work unchanged. Codex's listener uses a per-turn CA minted in the helper's
+  memory (P-256, `TurnTLS`): the guest gets the CA certificate (its bundle), and the listener's
+  certificate and key through the setup's environment. The CA key never leaves the helper, and
+  nothing is written on the Mac.
+- **H-R4, the VM's owner is `flightdeck-agent-vm`** (Contents/MacOS), the one executable that links
+  Containerization and holds `com.apple.security.virtualization`. The runner starts it as the
+  turn's process (`AgentLaunch.executable`). A stopped turn stops the VM. The VM dies with the
+  helper (kill -9: gone in 10–15 ms, measured), and the helper ends its turn when its parent dies.
+  There is no watchdog and no heartbeat.
+- **H-R5, shares and root.** The policy's readable folders are shared read-only at their Mac paths,
+  enforced by the host. The writable folders and the scratch are shared read-write, and the seed
+  and session-out folders too. Nothing else is shared. A path named through a link is a link in the
+  guest. The root is an APFS clone of one base ext4 per turn. The home is seeded with the one
+  resumed session (W-2), and only changed transcripts merge back.
+- **H-R6, supply.** The kernel is built in CI from Containerization 0.54.0's `kernel/config-arm64`
+  and published to GHCR beside its source. The agent image is built in CI from F's Dockerfile. The
+  vminit is Apple's, at 0.54.0. All three are pinned (`AgentVMPins`), fetched on first use by the
+  helper's `prepare`, and verified before use. Progress shows in the thread header. Until the
+  workflow has run, the pins are placeholders: the VM counts as not published, and Docker stays
+  the runtime. Debug builds take `FD_AGENT_IMAGE_LOCAL` and `FD_AGENT_KERNEL_LOCAL` instead.
+- **H-R7, the GPL source** for the kernel is linked from the thread header while the VM's first
+  download runs, and from Settings → Agents (`docs/agent-vm-kernel-source.md`). Nothing GPL is in
+  the app bundle.
+- **H-R8, resources.** 8 vCPUs (G: a first `rg` over this repo in 1.3 s, against 4 s with 2) and a
+  2 GiB guest per turn (`AgentMicroVM.cpus`, `memoryMiB`).
+- **Header.** "in a VM", "in a container" or "sandboxed" (the last for records from before H, and
+  tests).

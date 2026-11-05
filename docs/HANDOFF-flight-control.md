@@ -380,6 +380,17 @@ Spec §5, §6, §10, §11, with the plan's rulings R1–R9 and the ledger's ruli
   (final review W-2). The store is pruned at startup. A turn's folders are swept only once the
   runner that owns them is gone, never by age (W-1). agy stays refused. Each turn records where it ran, and
   the thread header says "in a container" or "sandboxed".
+  **Wave 2 stream H (micro-VMs):** on macOS 26 and later every planning agent runs in a Linux
+  micro-VM instead (`AgentMicroVM`, owned by `flightdeck-agent-vm` in Contents/MacOS, the one
+  executable with the virtualization entitlement). The VM has no network interface. Its one way
+  out is a relayed socket to the login proxy inside that process (`AgentLoginProxy`, F's nginx
+  rules in Swift). Docker stays the runtime on macOS 14 and 15. With no runtime at all, the agent
+  is now refused (no sandbox fallback). A VM still downloading or failed refuses the turn with its
+  progress, never falling back. Its kernel, vminit and image are fetched on first use and verified
+  against `AgentVMPins`. Those pins are placeholders until `.github/workflows/agent-image.yml`
+  runs and `scripts/agent-vm-pins.sh` writes them; until then Docker is used. Seeding, merging,
+  the owner-marker sweep and the read-only visuals share are the containers'. The header says
+  "in a VM". See ARCHITECTURE.md, "Agent confinement", and the spec's "Errata: wave 2 H".
   At most 2 turns run at once per intake (R3). Actions are validated (R6) and retried twice.
 - **Accepting a diff** (`ThreadAccept.append`, used by the Mac's `decideDiff` and the phone's
   `phoneDiffDecide`): `applyThreadDiff` is composed on the newest version of the head — the last
