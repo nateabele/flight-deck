@@ -121,6 +121,17 @@ final class AgentLocalModelTests: XCTestCase {
         XCTAssertEqual(chosen.upstream.models, ["a", "b"])
     }
 
+    /// Re-review I, info: opencode 1.18.34 sends a model's `id` as the API name (measured: key
+    /// `alias` with `"id":"real-name"` went out as `"model":"real-name"`), so `id` is kept and is
+    /// the name a body may carry.
+    func testAModelsIDIsKeptAndIsTheNameABodyMayCarry() throws {
+        try write(#"{"provider":{"ollama":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"http://localhost:8787/v1"},"models":{"alias":{"id":"real-name","name":"A"},"plain":{}}}}}"#,
+                  "home/.config/opencode/opencode.json")
+        let chosen = try XCTUnwrap(try AgentLocalModel.provider(model: "ollama/alias", environment: [:], userHome: root.appendingPathComponent("home").path))
+        XCTAssertEqual((chosen.block["models"] as? [String: [String: Any]])?["alias"]?["id"] as? String, "real-name")
+        XCTAssertEqual(chosen.upstream.models, ["plain", "real-name"])
+    }
+
     // MARK: - The upstream: loopback only
 
     func testOnlyLoopbackHTTPUpstreamsAreAcceptedAndLocalhostIsResolvedHere() throws {

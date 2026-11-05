@@ -170,9 +170,11 @@ public enum AgentLocalModel {
         var upstream = try AgentLocalUpstream.parse(base)
         // Review I, L-2: each model keeps its descriptive fields alone (a per-model `options` or
         // `headers` could hold a key); L-4: their names are the only ones a chat body may name.
-        let described = ["name", "limit", "modalities", "tool_call", "reasoning", "attachment", "temperature", "cost"]
+        // Re-review I: `id` too, which opencode 1.18.34 sends as the API name (measured), so it is
+        // the name a body may carry; else the model's key.
+        let described = ["id", "name", "limit", "modalities", "tool_call", "reasoning", "attachment", "temperature", "cost"]
         let models = (block["models"] as? [String: Any] ?? [:]).mapValues { ($0 as? [String: Any] ?? [:]).filter { described.contains($0.key) } }
-        upstream.models = models.keys.sorted()
+        upstream.models = models.map { ($0.value["id"] as? String) ?? $0.key }.sorted()
         var kept = block.filter { ["npm", "name"].contains($0.key) }
         kept["models"] = models
         kept["options"] = [String: Any]()
