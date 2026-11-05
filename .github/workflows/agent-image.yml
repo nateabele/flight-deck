@@ -7,8 +7,10 @@
 #     package version project.yml pins, as a one-blob OCI artifact
 #     ghcr.io/<owner>/flight-deck/agent-kernel, the kernel's GPL-2.0 source tarball and
 #     configuration beside it.
-# Each job ends by printing an `FD_PIN` line; scripts/agent-vm-pins.sh <run id> copies them into
-# Sources/IntakeKit/AgentContainer/AgentVMPins.swift. The GHCR packages must be public (once, in
+# Each job prints one `FD_PIN` line, in its "Print the digest" step (image) and its "Push the
+# kernel, its source and its configuration" step (kernel). scripts/agent-vm-pins.sh <run id> reads
+# them from those two steps alone, of a successful master run, checks each against GHCR, and
+# copies them into Sources/IntakeKit/AgentContainer/AgentVMPins.swift. The GHCR packages must be public (once, in
 # the package settings) for Flight Deck's anonymous pull.
 name: Agent VM image and kernel
 
@@ -20,9 +22,8 @@ on:
       - .github/workflows/agent-image.yml
   workflow_dispatch:
 
-permissions:
-  contents: read
-  packages: write
+# Review H-4: nothing at the top; each job asks for what it uses.
+permissions: {}
 
 env:
   # project.yml: Containerization `exactVersion`; AgentVMPins.containerization.
@@ -32,10 +33,16 @@ jobs:
   image:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    # Review H-4: every third-party action by full commit SHA, its release in the comment.
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -50,7 +57,7 @@ jobs:
           echo "ref=ghcr.io/$owner/flight-deck/agent:$tag" >> "$GITHUB_OUTPUT"
       - name: Build and push (linux/arm64)
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: Sources/IntakeKit/AgentContainer
           file: Sources/IntakeKit/AgentContainer/Dockerfile
@@ -66,9 +73,13 @@ jobs:
   kernel:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
+    # It checks out a public repository (no contents permission needed) and pushes one artifact.
+    permissions:
+      packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           repository: apple/containerization
           ref: ${{ env.CONTAINERIZATION_VERSION }}
           path: containerization
@@ -98,7 +109,7 @@ jobs:
           make ARCH=arm64 olddefconfig
           make ARCH=arm64 -j"$(nproc)" LOCALVERSION="-cz-${CONTAINERIZATION_VERSION}" Image
           cp arch/arm64/boot/Image ../vmlinux
-      - uses: oras-project/setup-oras@v1
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
       - name: Push the kernel, its source and its configuration
         run: |
           set -euo pipefail
