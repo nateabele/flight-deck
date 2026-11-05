@@ -282,9 +282,11 @@ final class AgentContainerTests: XCTestCase {
         let paid = try login.stage(.opencode, environment: [:], arguments: ["-m", "opencode/big-pickle"])
         XCTAssertEqual(paid.token, "K1")
         XCTAssertFalse(paid.environment.values.joined().contains("K1"), "the key is the proxy's")
+        // Stream I: another provider's model is the user's local model, or refused with why; never its key.
         XCTAssertThrowsError(try login.stage(.opencode, environment: [:], arguments: ["-m", "openai/gpt-x"])) { error in
-            guard case AgentContainerError.loginUnavailable(.opencode, let why) = error else { return XCTFail("\(error)") }
-            XCTAssertTrue(why.contains("proxy"), why)
+            guard case AgentContainerError.localModelUnavailable(let why) = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(why.contains("no \"openai\" provider"), why)
+            XCTAssertFalse(why.contains("DECOY"), why)
         }
     }
 
