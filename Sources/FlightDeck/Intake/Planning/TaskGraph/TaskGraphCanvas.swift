@@ -589,7 +589,11 @@ struct TaskGraphCanvas: View {
         // as on the phone; everything else goes quiet.
         // Zoomed out, the plain lines thin and fade so a large graph's bundles do not set
         // solid, and only lit lines keep their stations.
+        // Below 1x the lines and stations shrink with the cards (to a floor), so a zoomed-out
+        // graph is not all line: `line(w)` is a w-point line at 1x, in graph units.
         let far = scale < titleOnlyBelow
+        let weight = min(1, max(scale, 0.35))
+        func line(_ w: CGFloat) -> CGFloat { max(w * weight, 0.75) * px }
         var stations: [Station.Key: Station] = [:]
         var lit: [(Path, Color, StrokeStyle)] = []
         for route in layout.routes where route.points.count >= 2 {
@@ -598,7 +602,7 @@ struct TaskGraphCanvas: View {
             let path = smoothPath(route.points)
             if !path.boundingRect.insetBy(dx: -20, dy: -20).intersects(visible) { continue }
             let isCritical = edge.kind == .blocks && !edge.isDropped && critical.contains([edge.from, edge.to])
-            var width: CGFloat = edge.kind == .parentChild ? 2 : (far ? 1.5 : 3)
+            var width: CGFloat = edge.kind == .parentChild ? 2 : 3
             var color: Color = edge.kind == .blocks ? Color(nsColor: .systemGray) : .gray.opacity(0.6)
             var rank = 1
             if chain != nil {
@@ -616,9 +620,9 @@ struct TaskGraphCanvas: View {
             }
             if edge.isDropped { color = color.opacity(0.4) }
             if edge == state.selectedEdge { width = 5; color = .accentColor; rank = 3 }
-            var style = StrokeStyle(lineWidth: width * px, lineCap: .round, lineJoin: .round)
-            if edge.kind == .related { style.dash = [1 * px, 5 * px]; style.lineWidth = 2 * px }
-            else if edge.isHeld { style.dash = [8 * px, 5 * px] }
+            var style = StrokeStyle(lineWidth: line(width), lineCap: .round, lineJoin: .round)
+            if edge.kind == .related { style.dash = [line(1), line(5)]; style.lineWidth = line(2) }
+            else if edge.isHeld { style.dash = [line(8), line(5)] }
             // Lit lines go on top of the rest, so a bundle never buries them.
             if rank >= 2 { lit.append((path, color, style)) } else { context.stroke(path, with: .color(color), style: style) }
             if far && rank < 2 { continue }
@@ -642,9 +646,10 @@ struct TaskGraphCanvas: View {
         let background = Color(nsColor: .controlBackgroundColor)
         for station in stations.values {
             let point = station.point
-            let dot = CGRect(x: point.x - 5 * px, y: point.y - 5 * px, width: 10 * px, height: 10 * px)
+            let r = max(5 * weight, 2.5) * px
+            let dot = CGRect(x: point.x - r, y: point.y - r, width: 2 * r, height: 2 * r)
             context.fill(Path(ellipseIn: dot), with: .color(background))
-            context.stroke(Path(ellipseIn: dot), with: .color(station.color), lineWidth: (station.rank >= 2 ? 3 : 2.5) * px)
+            context.stroke(Path(ellipseIn: dot), with: .color(station.color), lineWidth: line(station.rank >= 2 ? 3 : 2.5))
         }
 
         for node in set.nodes {
