@@ -38,8 +38,8 @@ public enum AgentSandboxError: Error, Equatable, Sendable, CustomStringConvertib
     /// The agent's own file tools read its login, and its CLI has no setting that stops them
     /// (re-review C-2: agy). It is refused until it has one.
     case toolsReachLogin(AgentID)
-    /// A container runtime is installed but can't run the agent (stream F, re-review 3 N-2b):
-    /// the sandbox can't keep an agent off the runtime's bridge, so it is no fallback here.
+    /// No agent runtime can run the agent (streams F and H): the micro-VM or Docker is not
+    /// ready, or this Mac has neither. The sandbox is no fallback.
     case containerUnavailable(String)
 
     public var description: String {
@@ -59,7 +59,7 @@ public enum AgentSandboxError: Error, Equatable, Sendable, CustomStringConvertib
     public func action(for executable: String) -> String {
         switch self {
         case .toolsReachLogin: "Pick another agent for this slot."
-        case .containerUnavailable: "Planning agents on a Mac with Docker or OrbStack run only in a container. Start it, or wait for the image build, then retry."
+        case .containerUnavailable: "Planning agents run only in Flight Deck's agent VM (macOS 26 and later) or a Docker or OrbStack container. Wait for the download or the image build, or start Docker or OrbStack, then retry."
         default: "Check that \(executable) is installed and /usr/bin/sandbox-exec exists, then retry."
         }
     }
@@ -165,7 +165,7 @@ public struct AgentSandbox: Sendable {
     public static let defaultExecPath = "/usr/bin/sandbox-exec"
     static let log = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "AgentSandbox")
     /// What every production launch uses.
-    public static let system = AgentSandbox(container: .system)
+    public static let system = AgentSandbox(container: .system, microVM: .system)
     /// Tests only: passes the command through unchanged, for a scripted `CommandRunner` that
     /// matches on the CLI's own argv. No production caller may use it.
     public static let disabled = AgentSandbox(mode: .disabled)
@@ -182,22 +182,25 @@ public struct AgentSandbox: Sendable {
     /// test that checks the profile itself passes `[]`; no production caller may.
     public let refusedAgents: Set<AgentID>
     public static let unconfinableAgents: Set<AgentID> = [.gemini]
-    /// Stream F: runs each agent in a container first when one works (`confine`); nil runs
-    /// every agent in the sandbox. Only `.system` and a test that runs real containers set it.
+    /// Stream F: runs each agent in a container when Docker works (`confine`). Only `.system`
+    /// and a test that runs real containers set it.
     public let container: AgentContainer?
+    /// Stream H: runs each agent in a micro-VM on macOS 26 and later (`confine`). With neither
+    /// runtime set, every agent runs in the sandbox (tests and probes only).
+    public let microVM: AgentMicroVM?
 
     public init(sandboxExecPath: String = AgentSandbox.defaultExecPath, userHome: URL = AgentSandbox.accountHome,
                 tempRoot: URL = FileManager.default.temporaryDirectory, refusedAgents: Set<AgentID> = AgentSandbox.unconfinableAgents,
-                container: AgentContainer? = nil) {
+                container: AgentContainer? = nil, microVM: AgentMicroVM? = nil) {
         self.init(mode: .confined, sandboxExecPath: sandboxExecPath, userHome: userHome, tempRoot: tempRoot, refusedAgents: refusedAgents,
-                  container: container)
+                  container: container, microVM: microVM)
     }
 
     init(mode: Mode, sandboxExecPath: String = AgentSandbox.defaultExecPath, userHome: URL = AgentSandbox.accountHome,
          tempRoot: URL = FileManager.default.temporaryDirectory, refusedAgents: Set<AgentID> = AgentSandbox.unconfinableAgents,
-         container: AgentContainer? = nil) {
+         container: AgentContainer? = nil, microVM: AgentMicroVM? = nil) {
         self.mode = mode; self.sandboxExecPath = sandboxExecPath; self.userHome = userHome; self.tempRoot = tempRoot
-        self.refusedAgents = refusedAgents; self.container = container
+        self.refusedAgents = refusedAgents; self.container = container; self.microVM = microVM
     }
 
     public static var accountHome: URL {
@@ -207,56 +210,62 @@ public struct AgentSandbox: Sendable {
         return FileManager.default.homeDirectoryForCurrentUser
     }
 
-    /// Stream F: `command` in a fresh container when a runtime works and the image is built,
-    /// else in the sandbox (`wrap`), with the reason on the launch. The container gets the
-    /// same scratch and task copy the sandbox makes. An agent the sandbox refuses
-    /// (`refusedAgents`) runs only in a container, where its login is gone before its tools run.
+    /// Streams F and H: `command` in the runtime `AgentRuntimeChoice` picks (the micro-VM on
+    /// macOS 26 and later, else Docker or OrbStack), or refused with the reason. Never the
+    /// sandbox once a runtime is configured: a runtime that fails, or none at all, refuses the
+    /// agent. Each runtime gets the same scratch and task copy the sandbox makes. An agent the
+    /// sandbox refuses (`refusedAgents`) runs only in a runtime, where its login is gone before
+    /// its tools run.
     public func confine(_ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
                         environment: [String: String], cwd: URL,
                         policy: AgentSandboxPolicy) async throws(AgentSandboxError) -> AgentLaunch {
-        guard mode == .confined, let container else { return try wrap(command, environment: environment, cwd: cwd, policy: policy) }
-        let availability = await withCheckedContinuation { (done: CheckedContinuation<AgentContainerRuntime.Availability, Never>) in
-            DispatchQueue.global().async { done.resume(returning: container.runtime.availability(path: environment["PATH"] ?? "")) }
+        guard mode == .confined, container != nil || microVM != nil else {
+            return try wrap(command, environment: environment, cwd: cwd, policy: policy)
         }
-        let note: String
-        switch availability {
-        case .absent(let why):
-            note = why
-        case .failing(let why):
-            throw .containerUnavailable(why)
-        case .ready(let docker, let image):
-            let scratch = try makeScratch()
-            var env = environment
-            if case .copied(let beads) = Self.copyTaskDatabase(from: policy.readable.map { Self.real($0.path) }, into: scratch) {
-                env["BEADS_DIR"] = beads
-            } else {
-                env["BEADS_DIR"] = nil
-            }
-            // The turn's network and proxy are made here, seconds of blocking work: off the
-            // cooperative pool.
-            let home = userHome, temp = tempRoot, made = env
-            let result = await withCheckedContinuation { (done: CheckedContinuation<Result<AgentLaunch, AgentContainerError>, Never>) in
-                DispatchQueue.global().async {
-                    container.reapOrphans(docker: docker, tempRoot: temp)
-                    done.resume(returning: Result { () throws(AgentContainerError) in
-                        try container.launch(command, environment: made, cwd: cwd, policy: policy, image: image, docker: docker,
-                                             scratch: scratch, userHome: home)
-                    })
-                }
-            }
-            switch result {
-            case .success(var launch):
-                launch.withheldLogins = Self.withheldLogins(environment)
-                return launch
-            case .failure(let error):
-                Self.remove(scratch)
-                throw .containerUnavailable(error.description)
+        let container = self.container, microVM = self.microVM
+        let choice = await withCheckedContinuation { (done: CheckedContinuation<AgentRuntimeChoice, Never>) in
+            DispatchQueue.global().async {
+                done.resume(returning: AgentRuntimeChoice.choose(vm: microVM?.availability(),
+                                                                 docker: { container?.runtime.availability(path: environment["PATH"] ?? "") }))
             }
         }
-        Self.log.info("agent runs sandboxed: \(note, privacy: .public)")
-        var launch = try wrap(command, environment: environment, cwd: cwd, policy: policy)
-        launch.confinementNote = note
-        return launch
+        if case .refused(let why) = choice { throw .containerUnavailable(why) }
+        let scratch = try makeScratch()
+        var env = environment
+        if case .copied(let beads) = Self.copyTaskDatabase(from: policy.readable.map { Self.real($0.path) }, into: scratch) {
+            env["BEADS_DIR"] = beads
+        } else {
+            env["BEADS_DIR"] = nil
+        }
+        // A container turn's network and proxy are made here, seconds of blocking work: off the
+        // cooperative pool.
+        let home = userHome, temp = tempRoot, made = env
+        let result = await withCheckedContinuation { (done: CheckedContinuation<Result<AgentLaunch, AgentContainerError>, Never>) in
+            DispatchQueue.global().async {
+                done.resume(returning: Result { () throws(AgentContainerError) in
+                    switch choice {
+                    case .vm(let ready):
+                        AgentMicroVM.sweep(root: microVM!.root, tempRoot: temp)
+                        return try microVM!.launch(command, environment: made, cwd: cwd, policy: policy, ready: ready,
+                                                   scratch: scratch, userHome: home)
+                    case .docker(let docker, let image):
+                        container!.reapOrphans(docker: docker, tempRoot: temp)
+                        return try container!.launch(command, environment: made, cwd: cwd, policy: policy, image: image, docker: docker,
+                                                     scratch: scratch, userHome: home)
+                    case .refused(let why):
+                        throw .unavailable(why)
+                    }
+                })
+            }
+        }
+        switch result {
+        case .success(var launch):
+            launch.withheldLogins = Self.withheldLogins(environment)
+            return launch
+        case .failure(let error):
+            Self.remove(scratch)
+            throw .containerUnavailable(error.description)
+        }
     }
 
     /// `command` as `HeadlessCommand.build` made it, `environment` as `HeadlessCommand.environment`

@@ -52,6 +52,20 @@ public struct RunRecord: Codable, Equatable, Sendable {
         self.confinement = confinement; self.confinementNote = confinementNote
     }
 
+    enum CodingKeys: String, CodingKey { case pid, sessionID, started, finished, exitCode, confinement, confinementNote }
+
+    /// A confinement this build doesn't know (a later one's) reads as nil, never a failed record.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pid = try c.decodeIfPresent(Int32.self, forKey: .pid)
+        sessionID = try c.decodeIfPresent(String.self, forKey: .sessionID)
+        started = try c.decode(Date.self, forKey: .started)
+        finished = try c.decodeIfPresent(Date.self, forKey: .finished)
+        exitCode = try c.decodeIfPresent(Int32.self, forKey: .exitCode)
+        confinement = try? c.decodeIfPresent(AgentConfinement.self, forKey: .confinement)
+        confinementNote = try c.decodeIfPresent(String.self, forKey: .confinementNote)
+    }
+
     /// This record with where `launch` runs.
     func confined(_ launch: AgentLaunch) -> RunRecord {
         var record = self

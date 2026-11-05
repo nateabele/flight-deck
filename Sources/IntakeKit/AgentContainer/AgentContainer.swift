@@ -3,18 +3,53 @@ import Darwin
 import Foundation
 import os
 
-/// Where a planning agent's turn ran (planning v2 wave 2, stream F): recorded on a round seat's
-/// `run.json` and a thread turn, and shown in the thread header.
+/// Where a planning agent's turn ran (planning v2 wave 2, streams F and H): recorded on a round
+/// seat's `run.json` and a thread turn, and shown in the thread header.
 public enum AgentConfinement: String, Codable, Sendable, Equatable {
+    /// A Linux micro-VM (`AgentMicroVM`, stream H): no network interface, no Mac process, file,
+    /// keychain or loopback; its one way out is the login proxy's socket.
+    case vm
     /// A fresh Linux container (`AgentContainer`): no Mac process, file, keychain or loopback.
     case container
-    /// Stream C's `sandbox-exec` profile, the fallback when no container runtime works.
+    /// Stream C's `sandbox-exec` profile: turns recorded before stream H, and tests.
     case sandbox
 
     public var label: String {
         switch self {
+        case .vm: "in a VM"
         case .container: "in a container"
         case .sandbox: "sandboxed"
+        }
+    }
+}
+
+/// Which runtime a planning agent's turn runs in (stream H): the micro-VM when this Mac runs it
+/// (macOS 26 and later, its supply published); else Docker or OrbStack when one answers; else
+/// refused. A runtime that is this Mac's but not ready (the VM still downloading or failed, Docker
+/// installed but not answering or still building) refuses the turn with the reason: never a
+/// fallback to another runtime or the sandbox on that turn.
+public enum AgentRuntimeChoice: Equatable, Sendable {
+    case vm(AgentMicroVM.Ready)
+    case docker(docker: String, image: String)
+    case refused(String)
+
+    /// `docker` is asked only when the VM is not this Mac's runtime. Nil for either: not configured.
+    public static func choose(vm: AgentMicroVM.Availability?, docker: () -> AgentContainerRuntime.Availability?) -> AgentRuntimeChoice {
+        var unsupported: String?
+        switch vm {
+        case .ready(let ready): return .vm(ready)
+        case .failing(let why): return .refused(why)
+        case .unsupported(let why): unsupported = why
+        case nil: break
+        }
+        switch docker() {
+        case .ready(let docker, let image): return .docker(docker: docker, image: image)
+        case .failing(let why): return .refused(why)
+        case .absent(let why):
+            return .refused("Planning agents run only in Flight Deck's agent VM or a container, and this Mac has neither: "
+                            + (unsupported.map { $0 + "; " } ?? "") + why + ". Install Docker or OrbStack, then retry.")
+        case nil:
+            return .refused(unsupported ?? "no agent runtime is configured")
         }
     }
 }
@@ -381,6 +416,10 @@ public struct AgentContainer: Sendable {
     /// One session store per agent, account and project: nothing one project's turn leaves
     /// there reaches another project's.
     func agentHomeKey(agent: AgentID?, environment: [String: String], project: String) -> String {
+        Self.homeKey(agent: agent, environment: environment, project: project)
+    }
+
+    static func homeKey(agent: AgentID?, environment: [String: String], project: String) -> String {
         let account = agent.map { environment[$0.homeVariable] ?? "" } ?? ""
         let digest = SHA256.hash(data: Data("\(agent?.rawValue ?? "tool")\n\(account)\n\(project)".utf8))
         return "\(agent?.rawValue ?? "tool")-" + digest.map { String(format: "%02x", $0) }.joined().prefix(16)

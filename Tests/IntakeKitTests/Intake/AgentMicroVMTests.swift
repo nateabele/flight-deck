@@ -1,0 +1,313 @@
+import Darwin
+import XCTest
+@testable import IntakeKit
+
+/// `AgentMicroVM` and `AgentRuntimeChoice` (planning v2 wave 2, stream H), as values: which
+/// runtime a turn gets, what the supply must hold before a VM boots, what the launch hands the
+/// VM's owner, and what the launch sweep removes. `AgentMicroVMIntegrationTests` boots real VMs.
+final class AgentMicroVMTests: XCTestCase {
+    private var root: URL!
+    private var home: URL { root.appendingPathComponent("home", isDirectory: true) }
+    private var repo: URL { root.appendingPathComponent("repo", isDirectory: true) }
+    private var supply: URL { root.appendingPathComponent("agent-vm", isDirectory: true) }
+
+    override func setUpWithError() throws {
+        let made = FileManager.default.temporaryDirectory.appendingPathComponent("fd-agent-vm-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+        root = URL(fileURLWithPath: try XCTUnwrap(realpath(made.path, nil).map { p in defer { free(p) }; return String(cString: p) }),
+                   isDirectory: true)
+        for dir in [home, repo, supply] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+    }
+
+    override func tearDown() { try? FileManager.default.removeItem(at: root) }
+
+    // MARK: - Choosing the runtime
+
+    func testTheVMIsChosenFirstThenDockerAndAFailingVMNeverFallsBack() {
+        let ready = AgentMicroVM.Ready(kernel: "/k", initfs: "/i", base: "/b", imageReference: "r")
+        var asked = 0
+        func docker(_ a: AgentContainerRuntime.Availability?) -> () -> AgentContainerRuntime.Availability? { { asked += 1; return a } }
+        XCTAssertEqual(AgentRuntimeChoice.choose(vm: .ready(ready), docker: docker(.ready(docker: "/d", image: "i"))), .vm(ready))
+        XCTAssertEqual(asked, 0, "Docker isn't asked when the VM runs")
+        XCTAssertEqual(AgentRuntimeChoice.choose(vm: .failing("still downloading"), docker: docker(.ready(docker: "/d", image: "i"))),
+                       .refused("still downloading"), "a VM that is this Mac's runtime but not ready refuses: no fallback")
+        XCTAssertEqual(asked, 0)
+        XCTAssertEqual(AgentRuntimeChoice.choose(vm: .unsupported("macOS 15"), docker: docker(.ready(docker: "/d", image: "i"))),
+                       .docker(docker: "/d", image: "i"))
+        XCTAssertEqual(AgentRuntimeChoice.choose(vm: .unsupported("macOS 15"), docker: docker(.failing("not answering"))),
+                       .refused("not answering"))
+        guard case .refused(let why) = AgentRuntimeChoice.choose(vm: .unsupported("macOS 15"), docker: docker(.absent("no docker"))) else {
+            return XCTFail("no runtime at all refuses")
+        }
+        XCTAssertTrue(why.contains("macOS 15") && why.contains("no docker"), why)
+        XCTAssertEqual(AgentRuntimeChoice.choose(vm: nil, docker: docker(.ready(docker: "/d", image: "i"))), .docker(docker: "/d", image: "i"))
+    }
+
+    // MARK: - Pins
+
+    func testPinsAreDigestsAndADownloadIsCheckedAgainstItsPin() throws {
+        XCTAssertTrue(AgentVMPins.isDigest(AgentVMPins.vminitDigest))
+        XCTAssertFalse(AgentVMPins.isDigest(AgentVMPins.placeholder))
+        XCTAssertFalse(AgentVMPins.isDigest("sha256:ABCDEF"))
+        XCTAssertTrue(AgentVMPins.vminitRepository.hasSuffix("/vminit") && AgentVMPins.containerization == "0.54.0")
+        let file = root.appendingPathComponent("kernel")
+        try Data("not a kernel".utf8).write(to: file)
+        let sha = try XCTUnwrap(AgentVMPins.sha256(of: file))
+        XCTAssertTrue(AgentVMPins.isSHA256(sha), sha)
+        XCTAssertTrue(AgentVMPins.verify(file, sha256: sha))
+        XCTAssertTrue(AgentVMPins.verify(file, sha256: "sha256:" + sha))
+        XCTAssertFalse(AgentVMPins.verify(file, sha256: String(repeating: "0", count: 64)), "a different file fails its pin")
+        XCTAssertFalse(AgentVMPins.verify(file, sha256: AgentVMPins.placeholder), "a placeholder verifies nothing")
+        XCTAssertFalse(AgentVMPins.verify(root.appendingPathComponent("missing"), sha256: sha))
+    }
+
+    /// Until the workflow has published, nothing is expected from the registry; a local
+    /// layout and kernel (Debug) stand in, by their own digests.
+    func testWhatASupplyMustHoldComesFromThePinsOrTheLocalOverrides() throws {
+        if !AgentVMPins.published { XCTAssertNil(AgentVMPins.expected(local: nil)) }
+        let layout = root.appendingPathComponent("layout")
+        try FileManager.default.createDirectory(at: layout, withIntermediateDirectories: true)
+        let digest = "sha256:" + String(repeating: "a", count: 64)
+        try Data(#"{"schemaVersion":2,"manifests":[{"digest":"\#(digest)"}]}"#.utf8).write(to: layout.appendingPathComponent("index.json"))
+        let kernel = root.appendingPathComponent("vmlinux")
+        try Data("kernel".utf8).write(to: kernel)
+        let expected = try XCTUnwrap(AgentVMPins.expected(local: .init(imageLayout: layout.path, kernel: kernel.path)))
+        XCTAssertEqual(expected.imageDigest, digest)
+        XCTAssertEqual(expected.kernelSHA256, AgentVMPins.sha256(of: kernel))
+        XCTAssertEqual(expected.vminitDigest, AgentVMPins.vminitDigest)
+        #if DEBUG
+        XCTAssertEqual(AgentVMPins.Local.from(["FD_AGENT_IMAGE_LOCAL": layout.path])?.imageLayout, layout.path)
+        #endif
+        XCTAssertNil(AgentVMPins.Local.from([:]))
+    }
+
+    // MARK: - Availability
+
+    private func helperScript() throws -> String {
+        let path = root.appendingPathComponent("flightdeck-agent-vm").path
+        try Data("#!/bin/sh\necho \"$@\" >> \(root.path)/helper-calls\n".utf8).write(to: URL(fileURLWithPath: path))
+        chmod(path, 0o755)
+        return path
+    }
+
+    private func local() throws -> AgentVMPins.Local {
+        let layout = root.appendingPathComponent("layout")
+        try FileManager.default.createDirectory(at: layout, withIntermediateDirectories: true)
+        try Data(#"{"manifests":[{"digest":"sha256:\#(String(repeating: "b", count: 64))"}]}"#.utf8).write(to: layout.appendingPathComponent("index.json"))
+        let kernel = root.appendingPathComponent("vmlinux")
+        try Data("kernel".utf8).write(to: kernel)
+        return .init(imageLayout: layout.path, kernel: kernel.path)
+    }
+
+    private func vm(helper: String?, local: AgentVMPins.Local?, supported: Bool = true,
+                    login: AgentLogin = AgentLogin(keychain: { _ in nil })) -> AgentMicroVM {
+        AgentMicroVM(root: supply, helper: helper, homesRoot: root.appendingPathComponent("homes"), login: login, local: local,
+                     supported: { supported })
+    }
+
+    /// Writes a supply that holds what `local` expects.
+    private func readySupply(_ local: AgentVMPins.Local) throws {
+        let expected = try XCTUnwrap(AgentVMPins.expected(local: local))
+        try FileManager.default.createDirectory(at: supply.appendingPathComponent("store"), withIntermediateDirectories: true)
+        for name in ["vmlinux-x", "store/initfs.ext4", "agent-base-x.ext4"] { FileManager.default.createFile(atPath: supply.appendingPathComponent(name).path, contents: Data()) }
+        try JSONEncoder().encode(AgentMicroVM.Manifest(expected: expected, kernel: "vmlinux-x", base: "agent-base-x.ext4", imageReference: "img"))
+            .write(to: supply.appendingPathComponent("ready.json"))
+    }
+
+    func testTheVMIsNotThisMacsRuntimeBeforeMacOS26WithoutAHelperOrWithNothingPublished() throws {
+        let helper = try helperScript()
+        guard case .unsupported = vm(helper: helper, local: try local(), supported: false).availability() else { return XCTFail("before macOS 26") }
+        guard case .unsupported = vm(helper: nil, local: try local()).availability() else { return XCTFail("no helper") }
+        if !AgentVMPins.published {
+            guard case .unsupported(let why) = vm(helper: helper, local: nil).availability() else { return XCTFail("nothing published") }
+            XCTAssertTrue(why.contains("published"), why)
+        }
+    }
+
+    func testAMissingSupplyStartsOnePrepareAndRefusesWithItsProgress() throws {
+        let helper = try helperScript(), local = try local()
+        let machine = vm(helper: helper, local: local)
+        guard case .failing(let why) = machine.availability() else { return XCTFail("a supply not yet prepared refuses") }
+        XCTAssertTrue(why.contains("Preparing the agent VM"), why)
+        let calls = root.appendingPathComponent("helper-calls").path
+        let deadline = Date().addingTimeInterval(10)
+        while !FileManager.default.fileExists(atPath: calls), Date() < deadline { usleep(50_000) }
+        let call = try String(contentsOfFile: calls, encoding: .utf8)
+        XCTAssertEqual(call, "prepare \(supply.path) --image-local \(local.imageLayout!) --kernel-local \(local.kernel!)\n")
+        // A second turn while it runs starts none and says where it stands.
+        try JSONEncoder.withISODates.encode(AgentMicroVM.Status(state: .preparing, step: "downloading the Linux kernel", fraction: 0.4))
+            .write(to: machine.statusFile)
+        guard case .failing(let again) = machine.availability() else { return XCTFail() }
+        XCTAssertTrue(again.contains("Preparing the agent VM: downloading the Linux kernel… 40%"), again)
+        XCTAssertEqual(try String(contentsOfFile: calls, encoding: .utf8).split(separator: "\n").count, 1, "one prepare at a time")
+    }
+
+    func testAPreparedSupplyIsReadyAndOneForOtherPinsIsNot() throws {
+        let local = try local()
+        try readySupply(local)
+        guard case .ready(let ready) = vm(helper: try helperScript(), local: local).availability() else { return XCTFail("ready") }
+        XCTAssertEqual(ready.kernel, supply.appendingPathComponent("vmlinux-x").path)
+        XCTAssertEqual(ready.initfs, supply.appendingPathComponent("store/initfs.ext4").path)
+        XCTAssertEqual(ready.imageReference, "img")
+        try Data("another kernel".utf8).write(to: URL(fileURLWithPath: local.kernel!))
+        guard case .failing = vm(helper: try helperScript(), local: local).availability() else {
+            return XCTFail("a supply for another kernel is not this one: it is prepared again")
+        }
+    }
+
+    func testTheStatusReadsAsProgress() {
+        typealias S = AgentMicroVM.Status
+        XCTAssertEqual(S(state: .preparing).label, "Preparing the agent VM…")
+        XCTAssertEqual(S(state: .preparing, step: "unpacking the agent image", fraction: 0.5).label, "Preparing the agent VM: unpacking the agent image… 50%")
+        XCTAssertEqual(S(state: .failed, why: "the kernel didn't match its pin").label, "The agent VM could not be prepared: the kernel didn't match its pin")
+        XCTAssertNil(S(state: .ready).label)
+    }
+
+    // MARK: - The launch
+
+    func testAVMTurnRunsTheHelperWithASpecThatHoldsNoSecret() async throws {
+        let local = try local()
+        try readySupply(local)
+        let grokHome = home.appendingPathComponent(".grok", isDirectory: true)
+        try FileManager.default.createDirectory(at: grokHome, withIntermediateDirectories: true)
+        try Data(#"{"decoy":{"key":"DECOY-KEY-1","expires_at":"2099-01-01T00:00:00.000000Z"}}"#.utf8).write(to: grokHome.appendingPathComponent("auth.json"))
+        let draft = root.appendingPathComponent("draft", isDirectory: true)
+        try FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
+        let helper = try helperScript()
+        let machine = vm(helper: helper, local: local, login: AgentLogin(keychain: { _ in nil }, userHome: home.path))
+        let sandbox = AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"), microVM: machine)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("tmp"), withIntermediateDirectories: true)
+        let launch = try await sandbox.confine(("grok", ["-p", "hi"], []),
+                                               environment: ["PATH": "/usr/bin:/bin", "GROK_HOME": grokHome.path, "NPM_TOKEN": "DECOY-ENV"],
+                                               cwd: repo, policy: AgentSandboxPolicy(readable: [repo], writable: [draft]))
+        XCTAssertEqual(launch.confinement, .vm)
+        XCTAssertEqual(launch.executable, helper)
+        XCTAssertEqual(launch.arguments.first, "run")
+        let specFile = try XCTUnwrap(launch.arguments.last)
+        let data = try Data(contentsOf: URL(fileURLWithPath: specFile))
+        let text = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(text.contains("DECOY-KEY-1") || text.contains("DECOY-ENV"), "no secret in the spec: \(text)")
+        XCTAssertFalse(launch.environment.values.joined().contains("DECOY"))
+        let spec = try JSONDecoder().decode(AgentVMTurnSpec.self, from: data)
+        XCTAssertEqual(spec.cpus, 8); XCTAssertEqual(spec.memoryMiB, 2048)
+        XCTAssertTrue(spec.shares.contains(.init(source: repo.path, target: repo.path, readOnly: true)), "the repo, read-only at its Mac path")
+        XCTAssertTrue(spec.shares.contains(.init(source: draft.path, target: draft.path, readOnly: false)))
+        XCTAssertEqual(spec.shares.filter { !$0.readOnly }.map(\.target).filter { $0 != draft.path && $0 != "/run/fd-out" }.count, 1,
+                       "the writable shares: the draft, the scratch and the sessions' way out, nothing else")
+        XCTAssertFalse(spec.shares.contains { $0.source == home.path || $0.source == grokHome.path }, "no home is shared")
+        XCTAssertEqual(spec.environment["HOME"], "/home/agent")
+        XCTAssertEqual(spec.environment["GROK_CLI_CHAT_PROXY_BASE_URL"], "http://fd-proxy:8080/v1")
+        XCTAssertNil(spec.environment["NPM_TOKEN"])
+        XCTAssertEqual(Array(spec.command.prefix(5)), ["timeout", "-k", "10", "10800", "grok"])
+        let proxy = try XCTUnwrap(spec.proxy)
+        XCTAssertEqual(proxy.upstream, "cli-chat-proxy.grok.com")
+        XCTAssertEqual(proxy.allowedPaths, AgentLogin.allowedPaths[.grok])
+        XCTAssertFalse(proxy.tls)
+        let tokenFile = try XCTUnwrap(proxy.tokenFile)
+        XCTAssertEqual(try String(contentsOfFile: tokenFile, encoding: .utf8), "DECOY-KEY-1")
+        var info = stat()
+        XCTAssertEqual(stat(tokenFile, &info), 0); XCTAssertEqual(info.st_mode & 0o777, 0o600)
+        let seed = try XCTUnwrap(spec.shares.first { $0.target == "/run/fd-seed" })
+        let placeholder = try String(contentsOfFile: seed.source + "/.grok/auth.json", encoding: .utf8)
+        XCTAssertFalse(placeholder.contains("DECOY"), placeholder)
+
+        // After the turn: the sessions it wrote go to the store; every turn folder is gone.
+        let out = try XCTUnwrap(spec.shares.first { $0.target == "/run/fd-out" })
+        try FileManager.default.createDirectory(atPath: out.source + "/.grok/sessions/s", withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: URL(fileURLWithPath: out.source + "/.grok/sessions/s/a.jsonl"))
+        try Data("x".utf8).write(to: URL(fileURLWithPath: out.source + "/.grok/config.toml"))
+        launch.cleanup()
+        for path in [tokenFile, seed.source, out.source, specFile] { XCTAssertFalse(FileManager.default.fileExists(atPath: path), path) }
+        let stored = try FileManager.default.subpathsOfDirectory(atPath: root.appendingPathComponent("homes").path)
+        XCTAssertTrue(stored.contains { $0.hasSuffix(".grok/sessions/s/a.jsonl") }, "\(stored)")
+        XCTAssertFalse(stored.contains { $0.hasSuffix("config.toml") }, "only transcripts come out")
+    }
+
+    func testCodexsTurnGetsTheGuestsTLSListener() async throws {
+        let local = try local()
+        try readySupply(local)
+        let codexHome = home.appendingPathComponent(".codex", isDirectory: true)
+        try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
+        let claims = Data(#"{"exp":4102444800}"#.utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        try Data(#"{"tokens":{"access_token":"x.\#(claims).DECOY","account_id":"a"}}"#.utf8).write(to: codexHome.appendingPathComponent("auth.json"))
+        let machine = vm(helper: try helperScript(), local: local, login: AgentLogin(keychain: { _ in nil }, userHome: home.path))
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("tmp"), withIntermediateDirectories: true)
+        let launch = try await AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"), microVM: machine)
+            .confine(("codex", ["exec", "hi"], []), environment: ["PATH": "/usr/bin:/bin", "CODEX_HOME": codexHome.path],
+                     cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        let spec = try JSONDecoder().decode(AgentVMTurnSpec.self, from: Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(launch.arguments.last))))
+        XCTAssertEqual(spec.proxy?.tls, true)
+        XCTAssertEqual(spec.environment["SSL_CERT_FILE"], "/tmp/fd-ca-bundle.pem")
+        let setup = AgentMicroVM.guestSetup(spec)
+        XCTAssertTrue(setup.contains("listen 127.0.0.1:8443 ssl"), setup)
+        XCTAssertTrue(setup.contains("$FD_TLS_CA") && setup.contains("$FD_TLS_KEY"), "the certificate comes from the setup's environment")
+    }
+
+    func testAVMThatIsStillPreparingRefusesTheAgentEvenWithDockerReady() async throws {
+        let machine = vm(helper: try helperScript(), local: try local())
+        let sandbox = AgentSandbox(userHome: home, tempRoot: root, container: AgentContainer(runtime: AgentContainerRuntime(docker: "/bin/echo", sockets: [])),
+                                   microVM: machine)
+        var why = ""
+        do {
+            let launch = try await sandbox.confine(("sh", ["-c", "true"], []), environment: ["PATH": "/bin"], cwd: repo,
+                                                   policy: AgentSandboxPolicy(readable: [repo]))
+            launch.cleanup()
+            XCTFail("ran \(launch.confinement.label)")
+        } catch {
+            why = "\(error)"
+        }
+        XCTAssertTrue(why.contains("Preparing the agent VM"), why)
+    }
+
+    func testTheGuestSetupResolvesTheProxyLinksNamedPathsAndSeedsAsTheAgent() {
+        let spec = AgentVMTurnSpec(root: "/r", kernel: "/k", initfs: "/i", base: "/b", imageReference: "img", cpus: 8, memoryMiB: 2048,
+                                   shares: [], links: ["/var/folders/x/T/s": "/private/var/folders/x/T/s"], seed: "/run/fd-seed",
+                                   out: "/run/fd-out",
+                                   proxy: .init(upstream: "api.anthropic.com", allowedPaths: ["ANY ^/v1/messages$"], tokenFile: "/private/tmp/fd-agent-x-login/token", tls: false),
+                                   cwd: "/w", environment: [:], command: ["claude"], sessionPaths: [".claude/projects/x"], rootProbe: nil)
+        let setup = AgentMicroVM.guestSetup(spec)
+        XCTAssertTrue(setup.contains("echo '127.0.0.1 fd-proxy' >> /etc/hosts"))
+        XCTAssertTrue(setup.contains("proxy_pass http://unix:/run/fd-proxy.sock;"), "the forwarder's one upstream is the relayed socket")
+        XCTAssertFalse(setup.contains("8443"), "no TLS listener for a CLI that doesn't need one")
+        XCTAssertTrue(setup.contains("ln -sfn '/private/var/folders/x/T/s' '/var/folders/x/T/s'"))
+        XCTAssertTrue(setup.contains("as_agent cp -R --no-dereference --no-preserve=ownership '/run/fd-seed'/. /home/agent/"))
+        XCTAssertFalse(setup.contains("fd-agent-x-login"), "the token file is the host's alone")
+        XCTAssertTrue(AgentMicroVM.sessionsOut(spec).contains("! -L \"$HOME/$root\""), "a linked session folder is not copied out")
+    }
+
+    // MARK: - The sweep
+
+    func testTheSweepRemovesWhatAStoppedVMLeftAndNothingElse() throws {
+        let fm = FileManager.default
+        let turns = supply.appendingPathComponent("turns"), containers = supply.appendingPathComponent("store/containers")
+        let temp = root.appendingPathComponent("tmp")
+        for d in [turns, containers, temp] { try fm.createDirectory(at: d, withIntermediateDirectories: true) }
+        let dead: Int32 = 999_991, live = getpid()
+        let gone = [turns.appendingPathComponent("fdvm-\(dead)-aaaa0000.ext4"), containers.appendingPathComponent("fdvm-\(dead)-aaaa0000"),
+                    temp.appendingPathComponent("fdvm-\(dead)-aaaa0000.sock")]
+        let kept = [turns.appendingPathComponent("fdvm-\(live)-bbbb0000.ext4"), containers.appendingPathComponent("fdvm-\(live)-bbbb0000"),
+                    temp.appendingPathComponent("fdvm-\(live)-bbbb0000.sock"), turns.appendingPathComponent("someone-else.ext4"),
+                    temp.appendingPathComponent("fdvm-notapid-x.sock")]
+        for url in gone + kept {
+            if url.pathExtension.isEmpty { try fm.createDirectory(at: url, withIntermediateDirectories: true) } else { fm.createFile(atPath: url.path, contents: Data()) }
+        }
+        try fm.createSymbolicLink(at: containers.appendingPathComponent("fdvm-\(dead)-aaaa0000/link"), withDestinationURL: home)
+        AgentMicroVM.sweep(root: supply, tempRoot: temp, alive: { $0 == live })
+        for url in gone { XCTAssertFalse(fm.fileExists(atPath: url.path), url.lastPathComponent) }
+        for url in kept { XCTAssertTrue(fm.fileExists(atPath: url.path), url.lastPathComponent) }
+        XCTAssertTrue(fm.fileExists(atPath: home.path), "a link inside is removed, never followed")
+        XCTAssertTrue(AgentMicroVM.vmID(pid: 42).hasPrefix("fdvm-42-"))
+    }
+
+    // MARK: - The record
+
+    func testAVMTurnIsRecordedAndAnUnknownConfinementReadsAsNone() throws {
+        XCTAssertEqual(AgentConfinement.vm.label, "in a VM")
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode(AgentConfinement.vm), as: UTF8.self), "\"vm\"")
+        let run = try IntakeJSON.decoder.decode(RunRecord.self, from: Data(#"{"started":"2026-11-01T00:00:00Z","confinement":"vm"}"#.utf8))
+        XCTAssertEqual(run.confinement, .vm)
+        let later = try IntakeJSON.decoder.decode(RunRecord.self, from: Data(#"{"started":"2026-11-01T00:00:00Z","confinement":"pod"}"#.utf8))
+        XCTAssertNil(later.confinement, "a later build's runtime never fails the record")
+    }
+}

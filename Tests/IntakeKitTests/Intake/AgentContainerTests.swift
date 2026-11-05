@@ -477,13 +477,12 @@ final class AgentContainerTests: XCTestCase {
         } catch { XCTFail("\(error)"); return "" }
     }
 
-    /// No runtime installed (no docker command, no runtime socket): the sandbox, with the reason.
-    func testWithNoContainerRuntimeInstalledTheAgentRunsSandboxedAndTheLaunchSaysWhy() async throws {
-        let launch = try await confined(sandbox(AgentContainerRuntime(docker: root.appendingPathComponent("no-docker").path, sockets: [])))
-        defer { launch.cleanup() }
-        XCTAssertEqual(launch.confinement, .sandbox)
-        XCTAssertEqual(launch.executable, AgentSandbox.defaultExecPath)
-        XCTAssertEqual(launch.confinementNote, "no container runtime (docker or OrbStack) is installed")
+    /// Stream H (the maintainer's decision, 2026-11-04): no runtime at all (no VM on this Mac, no docker
+    /// command, no runtime socket) refuses the agent with the reason. The sandbox is no fallback.
+    func testWithNoAgentRuntimeAtAllTheAgentIsRefusedWithTheReason() async throws {
+        let why = await refusal(sandbox(AgentContainerRuntime(docker: root.appendingPathComponent("no-docker").path, sockets: [])))
+        XCTAssertTrue(why.contains("no container runtime (docker or OrbStack) is installed"), why)
+        XCTAssertTrue(why.contains("Install Docker or OrbStack"), why)
     }
 
     /// Re-review 3 N-2b: a runtime that is installed but not answering refuses the agent; the
