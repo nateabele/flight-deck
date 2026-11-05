@@ -352,6 +352,33 @@ final class FleetServiceTests: XCTestCase {
         await fulfillment(of: [refused], timeout: 10)
     }
 
+    /// A plan verdict is answered once the gate has been driven, so a session with no plan
+    /// open is refused to the caller, not acked and logged.
+    func testAPlanVerdictWithNoOpenPlanIsRefusedToTheCaller() async throws {
+        let provider = StubProvider()
+        retainedProviders.append(provider)
+        let harness = FleetTestHarness(store: SessionStore(provider: provider, persistence: nil))
+        self.harness = harness
+        self.service = harness.service
+        let (key, port) = (harness.key, try await harness.start())
+
+        let refused = expectation(description: "not_waiting")
+        let client = FleetClient(key: key)
+        self.client = client
+        client.onFrame = { frame in
+            if case .snapshot = frame {
+                _ = client.send(.resolvePlan(id: UUID(), token: UUID(), call: "c", approve: true, feedback: nil))
+            }
+            if case .ack = frame { XCTFail("acked a plan verdict that reached no gate") }
+            if case .err(_, let code, _) = frame {
+                XCTAssertEqual(code, "not_waiting")
+                refused.fulfill()
+            }
+        }
+        client.connect(to: .hostPort(host: "127.0.0.1", port: port), lastSeq: 0)
+        await fulfillment(of: [refused], timeout: 10)
+    }
+
     /// A stub the display guard can flip mid-test — `Display` above is a `let`-only struct,
     /// which cannot express "becomes drawable once woken" from inside a `DisplayWaking`.
     private final class MutableDisplay: DisplayInspecting, @unchecked Sendable {

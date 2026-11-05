@@ -74,11 +74,13 @@ actor SearchIndexBuilder {
             projects: Set(files.map(\.projectPath))
         )
 
+        // Read once per build, for `index(_:stored:)`'s out-of-band rename check.
+        let stored = (try? index.conversationNames()) ?? [:]
         for (position, ref) in files.enumerated() {
             // Checked per file rather than per line: a cancelled build should stop promptly,
             // but tearing out of the middle of a file would abandon work already parsed.
             if Task.isCancelled { return }
-            index(ref)
+            index(ref, stored: stored[ref.conversationID]?.name)
             progress(Progress(indexed: position + 1, total: files.count))
             // Hands the thread back between files so a backfill cannot monopolise a core
             // while agents are running in the same process.
@@ -87,7 +89,11 @@ actor SearchIndexBuilder {
     }
 
     /// One transcript: everything appended since the offset the index remembers.
-    private func index(_ ref: TranscriptRef) {
+    ///
+    /// `stored` is the name the index held when this build started. An agent that names a
+    /// conversation outside its transcript (grok's `summary.json`, codex's session index) can
+    /// rename it with no new line written, so a pass with nothing to read still checks that name.
+    private func index(_ ref: TranscriptRef, stored: String?) {
         // An agent that answers nil is a refusal, not a crash — a ref for an agent that
         // hasn't shipped a corpus yet (or never will) simply contributes nothing, the same
         // answer `AgentSearchCorpus?` gives everywhere else it is consulted.
@@ -99,7 +105,16 @@ actor SearchIndexBuilder {
         // existing file, because a watcher attaching to a running session does not want its
         // backlog. A backfill wants exactly that backlog — it *is* the backlog.
         let read = TailReader.read(url: ref.url, offset: startOffset, hasChosenStart: true)
-        guard !read.lines.isEmpty else { return }
+        guard !read.lines.isEmpty else {
+            if case .authoritative(let name) = corpus.conversationName(inLines: [], for: ref),
+               name != stored {
+                try? index.setConversationName(
+                    name, projectPath: ref.projectPath, agent: ref.agent.rawValue,
+                    for: ref.conversationID
+                )
+            }
+            return
+        }
 
         // Drop whatever this source already holds, once, before inserting anything new. Two
         // cases reach here: a source never seen before (the delete is a no-op) and one whose

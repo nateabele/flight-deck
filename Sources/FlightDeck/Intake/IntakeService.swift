@@ -552,8 +552,8 @@ final class IntakeService: ObservableObject {
     /// Each intake's Graph | Board | Outline choice, for the session: view state, never written to
     /// disk and not `@Published` (a click on the control redraws the tasks, not the window).
     private var taskViewModes: [UUID: TaskViewMode] = [:]
-    /// Each intake's Tasks | Plan choice from review on, kept the way `taskViewModes` is.
-    private var tasksOrPlans: [UUID: DetailLayout.TasksOrPlan] = [:]
+    /// Each intake's pane tab from review on, kept the way `taskViewModes` is.
+    private var paneTabs: [UUID: ShapingModel.ViewerMode] = [:]
     /// How long a pending start may stay silent before it reads as queued rather than starting.
     static let queuedAfter: TimeInterval = 15
     /// Each seat file's mtime at its last read, per intake, keyed by path — the same stat-first
@@ -1020,7 +1020,7 @@ final class IntakeService: ObservableObject {
         pending[id] = nil
         inspectorModeStore.forget(id)
         taskViewModes[id] = nil
-        tasksOrPlans[id] = nil
+        paneTabs[id] = nil
         reviseDiffs[id] = nil
         flapPolicies[id] = nil
         flapSeeded.remove(id)
@@ -1823,11 +1823,11 @@ final class IntakeService: ObservableObject {
 
     func setTaskViewMode(_ mode: TaskViewMode, for id: UUID) { taskViewModes[id] = mode }
 
-    /// The Tasks | Plan side last chosen for intake `id`; nil before the human chose one, which
-    /// `DetailLayout.tasksOrPlan(stored:preset:)` turns into Tasks.
-    func tasksOrPlan(_ id: UUID) -> DetailLayout.TasksOrPlan? { tasksOrPlans[id] }
+    /// The pane tab last chosen for intake `id` from review on; nil before the human chose one, which
+    /// `DetailLayout.paneTab(stored:preset:)` turns into Tasks.
+    func paneTab(_ id: UUID) -> ShapingModel.ViewerMode? { paneTabs[id] }
 
-    func setTasksOrPlan(_ side: DetailLayout.TasksOrPlan, for id: UUID) { tasksOrPlans[id] = side }
+    func setPaneTab(_ tab: ShapingModel.ViewerMode, for id: UUID) { paneTabs[id] = tab }
 
     /// `project`'s expanded composer's reading position and caret, as `planScroll`.
     func composerScroll(forProject project: String) -> PlanScrollMemory {
@@ -2285,7 +2285,7 @@ final class IntakeService: ObservableObject {
         inspectorModeStore.forget(id)
         taskViewModes[id] = nil
         reviseDiffs[id] = nil
-        tasksOrPlans[id] = nil
+        paneTabs[id] = nil
         flapPolicies[id] = nil
         flapSeeded.remove(id)
         return true

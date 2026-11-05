@@ -115,6 +115,29 @@ final class GrokStoreTests: XCTestCase {
         XCTAssertEqual(spy.events, [.control("c")])
     }
 
+    func testTheInterruptCommandStopsABusyTabWithItsAgentsKey() async throws {
+        let (store, spy, id) = try await makeStore(activity: .busy, screen: "tui-busy.synthetic")
+        XCTAssertNil(store.interruptSession(id))
+        XCTAssertEqual(spy.events, [.control("c")])
+    }
+
+    func testTheInterruptCommandRefusesAnIdleTabAndTypesNothing() async throws {
+        let (store, spy, id) = try await makeStore(activity: .idle, screen: "tui-idle.synthetic")
+        XCTAssertEqual(store.interruptSession(id), "not_busy")
+        XCTAssertEqual(spy.events, [])
+    }
+
+    func testTheInterruptCommandRefusesAWaitingTab() async throws {
+        let (store, spy, id) = try await makeStore(activity: .waiting, screen: "permission-write.synthetic")
+        XCTAssertEqual(store.interruptSession(id), "waiting")
+        XCTAssertEqual(spy.events, [])
+    }
+
+    func testTheInterruptCommandRefusesAnUnknownTab() async throws {
+        let (store, _, _) = try await makeStore(activity: .busy, screen: "tui-busy.synthetic")
+        XCTAssertEqual(store.interruptSession(UUID()), "unknown_session")
+    }
+
     func testARenameIsTypedAsOneSlashCommand() async throws {
         let (store, spy, id) = try await makeStore(activity: .idle, screen: "tui-idle.synthetic")
         XCTAssertTrue(store.rename(id, to: "new name"))

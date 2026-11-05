@@ -81,7 +81,20 @@ struct RoundCard: Identifiable, Equatable {
 struct ShapingModel {
     /// The plan area's tabs. The task tabs draw a checkpoint's change set as tasks
     /// (`TaskSet`, `TaskSetDiff`), not as text.
-    enum ViewerMode: Hashable, CaseIterable { case plan, diff, taskGraph, taskChanges }
+    /// The pane's four tabs, in every state: the plan, the round's change to it, the tasks (in
+    /// Graph, Board or Outline), and the round's change to them.
+    enum ViewerMode: String, Hashable, CaseIterable {
+        case plan, diff, taskGraph, taskChanges
+
+        var title: String {
+            switch self {
+            case .plan: "Plan"
+            case .diff: "Diff vs Previous"
+            case .taskGraph: "Tasks"
+            case .taskChanges: "Task Changes"
+            }
+        }
+    }
 
     let intake: Intake
     let tape: Tape

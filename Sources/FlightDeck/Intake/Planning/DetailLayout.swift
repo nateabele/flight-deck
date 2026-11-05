@@ -16,25 +16,17 @@ enum DetailLayout {
         case tasksOrPlan, reviewBar, releasedBar
     }
 
-    /// The two sides of the takeover's toggle. Tasks is the default; the choice is the view's,
-    /// remembered per intake (`IntakeService.tasksOrPlan`).
-    enum TasksOrPlan: String, CaseIterable {
-        case tasks, plan
+    /// How much of the pane the header over the Tasks tab may take before it scrolls in place.
+    static let pinnedHeaderShare: CGFloat = 0.4
 
-        var title: String {
-            switch self {
-            case .tasks: "Tasks"
-            case .plan: "Plan"
-            }
-        }
-    }
-
-    /// A single task has no plan to read: it shows its task alone, with no toggle.
+    /// A single task has no plan to read: it shows its task alone, with no tabs.
     static func showsPlanToggle(preset: Preset?) -> Bool { preset != .bead }
 
-    /// The side shown: the one last chosen while the toggle is offered, else Tasks.
-    static func tasksOrPlan(stored: TasksOrPlan?, preset: Preset?) -> TasksOrPlan {
-        showsPlanToggle(preset: preset) ? stored ?? .tasks : .tasks
+    /// The takeover's tab (Plan | Diff vs Previous | Tasks | Task Changes, the same four as every
+    /// earlier state): the one last chosen while the tabs are offered, else Tasks. Remembered per
+    /// intake (`IntakeService.paneTab`).
+    static func paneTab(stored: ShapingModel.ViewerMode?, preset: Preset?) -> ShapingModel.ViewerMode {
+        showsPlanToggle(preset: preset) ? stored ?? .taskGraph : .taskGraph
     }
 
     /// The inspector's modes, chosen by the human with the segmented control in its header,

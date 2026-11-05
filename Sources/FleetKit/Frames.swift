@@ -207,7 +207,13 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// **checks the agent matches** before using the index; if it does not, it falls back to the
     /// project's default rather than opening a session as an account nobody chose. A refusal is
     /// recoverable and a silent wrong account is not.
-    case newSession(project: UUID, agent: String? = nil, accountIndex: Int? = nil)
+    ///
+    /// `model` and `effort` launch this one tab on a model and effort other than the project's
+    /// settings (`LaunchOverrides`), for agents that take them; an agent that cannot is refused
+    /// `launch_failed` rather than opened on its defaults. They need `agent`. An older Mac
+    /// ignores both keys.
+    case newSession(project: UUID, agent: String? = nil, accountIndex: Int? = nil,
+                    model: String? = nil, effort: String? = nil)
 
     /// Type `text` into tab `id`'s live agent and submit it.
     ///
@@ -287,6 +293,15 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// rather than on a call, which is also why it is gated behind an explicit opt-in rather
     /// than riding on `answerPrompt`'s existing plumbing: see `WireSession.allowsBlockedAbort`.
     case abortPrompt(id: UUID, token: UUID)
+
+    /// Stop the turn this tab's agent is running: the agent's own stop key (Escape, or Ctrl+C
+    /// for grok), or its API where it has one (opencode). Refused `not_busy` for an idle tab,
+    /// whose draft the key would clear, and `waiting` for a tab in a dialog, where the key is a
+    /// denial: `answerPrompt` and `abortPrompt` say that with intent.
+    ///
+    /// An older Mac drops the socket on an unknown `op`, so a phone sends this only to a Mac
+    /// that advertises it.
+    case interruptSession(id: UUID)
 
     /// The phone steering a Flight Control intake: transport key, default play, a note, and a
     /// note's withdrawal. `id` is the intake's, `token` the idempotency key (a retry after a
@@ -406,6 +421,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case threadID, anchor, diffID, accept, turn
         case intent, report
         case action, chosen
+        case model, effort
     }
 
     private enum Op: String, Codable {
@@ -422,6 +438,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case annotatePlan = "plan.annotate"
         case resolvePlan = "plan.resolve"
         case abortPrompt = "prompt.abort"
+        case interruptSession = "session.interrupt"
         case intakeTape = "intake.tape"
         case intakeDefaultPlay = "intake.defaultPlay"
         case intakeRetry = "intake.retry"
@@ -477,8 +494,10 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(Op.setProjectCollapsed, forKey: .op)
             try c.encode(id, forKey: .id)
             try c.encode(isCollapsed, forKey: .isCollapsed)
-        case .newSession(let project, let agent, let accountIndex):
+        case .newSession(let project, let agent, let accountIndex, let model, let effort):
             try c.encode(Op.newSession, forKey: .op)
+            try c.encodeIfPresent(model, forKey: .model)
+            try c.encodeIfPresent(effort, forKey: .effort)
             try c.encode(project, forKey: .project)
             // `encodeIfPresent`, so a plain `+` tap puts exactly the bytes on the wire it put
             // there before this feature existed — and an older Mac decoding it sees the frame
@@ -641,6 +660,9 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(Op.abortPrompt, forKey: .op)
             try c.encode(id, forKey: .id)
             try c.encode(token, forKey: .token)
+        case .interruptSession(let id):
+            try c.encode(Op.interruptSession, forKey: .op)
+            try c.encode(id, forKey: .id)
         }
     }
 
@@ -689,7 +711,9 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             self = .newSession(
                 project: try c.decode(UUID.self, forKey: .project),
                 agent: try c.decodeIfPresent(String.self, forKey: .agent),
-                accountIndex: try c.decodeIfPresent(Int.self, forKey: .accountIndex)
+                accountIndex: try c.decodeIfPresent(Int.self, forKey: .accountIndex),
+                model: try c.decodeIfPresent(String.self, forKey: .model),
+                effort: try c.decodeIfPresent(String.self, forKey: .effort)
             )
         case .prompt:
             self = .prompt(
@@ -726,6 +750,8 @@ public enum FleetCommand: Codable, Equatable, Sendable {
                 id: try c.decode(UUID.self, forKey: .id),
                 token: try c.decode(UUID.self, forKey: .token)
             )
+        case .interruptSession:
+            self = .interruptSession(id: try c.decode(UUID.self, forKey: .id))
         case .intakeTape:
             self = .intakeTape(
                 id: try c.decode(UUID.self, forKey: .id),

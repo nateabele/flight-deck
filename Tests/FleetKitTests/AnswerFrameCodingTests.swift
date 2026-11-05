@@ -44,6 +44,27 @@ final class AnswerFrameCodingTests: XCTestCase {
         XCTAssertNil(try object(bare)["agent"])
     }
 
+    func testAnInterruptIsOneFlatCommandThatRoundTrips() throws {
+        let frame = ClientFrame.cmd(cid: 9, .interruptSession(id: session))
+        let json = try object(frame)
+        XCTAssertEqual(json["op"] as? String, "session.interrupt")
+        XCTAssertEqual(Set(json.keys), ["t", "cid", "op", "id"])
+        XCTAssertEqual(try JSONDecoder().decode(ClientFrame.self, from: JSONEncoder().encode(frame)), frame)
+    }
+
+    /// A model and effort ride a new-session frame only when named, so a plain `+` keeps its bytes.
+    func testANewSessionCarriesAModelAndEffortOnlyWhenNamed() throws {
+        let project = UUID()
+        let named = ClientFrame.cmd(cid: 2, .newSession(
+            project: project, agent: "grok", accountIndex: 0, model: "grok-4.7-build-fast", effort: "low"))
+        XCTAssertEqual(try JSONDecoder().decode(ClientFrame.self, from: JSONEncoder().encode(named)), named)
+        XCTAssertEqual(try object(named)["model"] as? String, "grok-4.7-build-fast")
+        XCTAssertEqual(try object(named)["effort"] as? String, "low")
+        let bare = try object(.cmd(cid: 2, .newSession(project: project, agent: "grok", accountIndex: 0)))
+        XCTAssertNil(bare["model"])
+        XCTAssertNil(bare["effort"])
+    }
+
     /// **Deny carries nothing, and that is the point.** It is delivered as a single Escape on
     /// the Mac with no screen read, so there is nothing for it to name and nothing a client
     /// could get wrong about it.

@@ -398,6 +398,14 @@ protocol AgentPromptResponder {
     /// counterpart of `AgentDialogDriver.deny` for `abortPrompt`, which exists precisely for a
     /// dialog this Mac cannot name.
     func abort(for target: AgentTarget)
+
+    /// Stop this tab's running turn over the agent's own API, or `false` to leave it to
+    /// `AgentAdapter.interruptKey`. `SessionStore.interruptSession` asks this first.
+    func interruptTurn(for target: AgentTarget) -> Bool
+}
+
+extension AgentPromptResponder {
+    func interruptTurn(for target: AgentTarget) -> Bool { false }
 }
 
 /// How `SessionStore.interruptTurn` stops a turn. A stated key rather than a method so the store

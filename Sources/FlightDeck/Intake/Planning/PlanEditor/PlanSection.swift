@@ -24,6 +24,9 @@ struct PlanSection: View {
     var focus: PlanFocus?
     /// Every checkpoint read-only, the head included — see `readOnly(_:)`.
     var readOnly = false
+    /// The pane's tab, when the pane owns it (from review on, where Tasks is the takeover's) —
+    /// see `tab(_:)`. Nil keeps the tab here.
+    var tab: Binding<ShapingModel.ViewerMode>?
 
     init(intakeID: UUID, tape: Tape, loadFile: @escaping (Int, String) -> Data?, onSend: @escaping (TapeCommand) -> Void,
          selection: Binding<Int?> = .constant(nil), mode: ShapingModel.ViewerMode = .plan, notes: PlanNotesController? = nil) {
@@ -40,7 +43,7 @@ struct PlanSection: View {
         // Keyed on the intake so switching intakes starts a fresh editor, instead of offering
         // the other intake's plan as "a new round landed".
         PlanSectionBody(tape: tape, loadFile: loadFile, onSend: onSend, selection: $selection, mode: initialMode,
-                        hooks: editHooks, notes: notes, churn: churn, focus: focus, readOnly: readOnly)
+                        hooks: editHooks, notes: notes, churn: churn, focus: focus, readOnly: readOnly, tab: tab)
             .id(intakeID)
     }
 
@@ -64,6 +67,13 @@ struct PlanSection: View {
     func focus(_ focus: PlanFocus?) -> PlanSection {
         var view = self
         view.focus = focus
+        return view
+    }
+
+    /// The pane's tab lives with the pane: picking Tasks there hands the pane to its task views.
+    func tab(_ tab: Binding<ShapingModel.ViewerMode>?) -> PlanSection {
+        var view = self
+        view.tab = tab
         return view
     }
 
@@ -116,7 +126,18 @@ struct PlanSectionBody: View {
     let loadFile: (Int, String) -> Data?
     let onSend: (TapeCommand) -> Void
     @Binding var selection: Int?
-    @State private var mode: ShapingModel.ViewerMode
+    @State private var ownMode: ShapingModel.ViewerMode
+    /// The pane's tab, when the pane keeps it (`PlanSection.tab`); else `ownMode`.
+    let tab: Binding<ShapingModel.ViewerMode>?
+    /// Which of the four tabs shows: one control for the pane, Plan | Diff vs Previous | Tasks |
+    /// Task Changes (`PaneTabPicker`).
+    private var mode: ShapingModel.ViewerMode {
+        get { tab?.wrappedValue ?? ownMode }
+        nonmutating set { if let tab { tab.wrappedValue = newValue } else { ownMode = newValue } }
+    }
+    private var modeBinding: Binding<ShapingModel.ViewerMode> {
+        tab ?? $ownMode
+    }
 
     /// The checkpoint whose plan the editor holds, and whether it may be edited — both fixed
     /// when the text is loaded, so a round landing mid-edit neither retargets the edit nor
@@ -183,15 +204,17 @@ struct PlanSectionBody: View {
 
     init(tape: Tape, loadFile: @escaping (Int, String) -> Data?, onSend: @escaping (TapeCommand) -> Void,
          selection: Binding<Int?>, mode: ShapingModel.ViewerMode, hooks: PlanEditHooks,
-         notes: PlanNotesController? = nil, churn: ChurnLaneInput? = nil, focus: PlanFocus? = nil, readOnly: Bool = false) {
+         notes: PlanNotesController? = nil, churn: ChurnLaneInput? = nil, focus: PlanFocus? = nil, readOnly: Bool = false,
+         tab: Binding<ShapingModel.ViewerMode>? = nil) {
         self.readOnly = readOnly
+        self.tab = tab
         self.churn = churn
         self.focus = focus
         self.tape = tape
         self.loadFile = loadFile
         self.onSend = onSend
         _selection = selection
-        _mode = State(initialValue: mode)
+        _ownMode = State(initialValue: mode)
         self.hooks = hooks
         self.notes = notes
     }
@@ -200,18 +223,14 @@ struct PlanSectionBody: View {
         let key = ShapingModel.viewerKey(selected: selection, mode: mode, tape: tape, accepted: hooks.acceptedStamp)
         let hunks = userHunks
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Picker("View", selection: $mode) {
-                    Text("Plan").tag(ShapingModel.ViewerMode.plan)
-                    Text("Diff vs Previous").tag(ShapingModel.ViewerMode.diff)
-                    Text("Task Graph").tag(ShapingModel.ViewerMode.taskGraph)
-                    Text("Task Changes").tag(ShapingModel.ViewerMode.taskChanges)
+            // The task tabs carry the tabs in their own toolbar, beside the view style and search,
+            // so the pane never stacks two rows of controls.
+            if !Self.showsTasks(mode, message: message) {
+                HStack(spacing: 10) {
+                    PaneTabPicker(selection: modeBinding)
+                    if mode == .plan, let chip = EditLayer.chip(hunks) { editChip(chip) }
+                    Spacer(minLength: 0)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                if mode == .plan, let chip = EditLayer.chip(hunks) { editChip(chip) }
-                Spacer(minLength: 0)
             }
             if mode == .plan, showKeptNote, !hunks.isEmpty { keptNote }
 
@@ -227,7 +246,7 @@ struct PlanSectionBody: View {
                 .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
         }
         .accessibilityIdentifier("plan-viewer")
-        .onAppear { notes?.showPlan = { [$mode] in $mode.wrappedValue = .plan } }
+        .onAppear { notes?.showPlan = { [modeBinding] in modeBinding.wrappedValue = .plan } }
         .onChange(of: key, initial: true) { _, key in reload(key) }
         .onChange(of: !hunks.isEmpty, initial: true) { _, edited in
             // Once per plan: the first time it carries edits, and never again for this intake.
@@ -246,6 +265,11 @@ struct PlanSectionBody: View {
             pendingFocus = focus
             if mode == .diff { reload(ShapingModel.viewerKey(selected: selection, mode: mode, tape: tape, accepted: hooks.acceptedStamp)) } else { mode = .diff }
         }
+    }
+
+    /// Whether the task views are on screen (and so hold the tabs in their toolbar).
+    static func showsTasks(_ mode: ShapingModel.ViewerMode, message: String?) -> Bool {
+        message == nil && (mode == .taskGraph || mode == .taskChanges)
     }
 
     // MARK: - Edit layer
@@ -394,11 +418,11 @@ struct PlanSectionBody: View {
                 .onChange(of: diff.checkpoint, initial: true) { _, checkpoint in notes?.checkpoint = checkpoint }
         } else if mode == .taskGraph, let taskGraph {
             TaskViews(set: taskGraph, mode: hooks.taskViewMode(), focus: hooks.tasks ?? ownTaskFocus,
-                      onModeChange: hooks.onTaskViewMode)
+                      onModeChange: hooks.onTaskViewMode, tabs: modeBinding)
         } else if mode == .taskChanges, let taskChanges {
             TaskViews(set: taskChanges.overlay, diff: taskChanges.diff, previous: taskChanges.previousSet,
                       mode: hooks.taskViewMode(), modes: [.graph, .outline], focus: hooks.tasks ?? ownTaskFocus,
-                      onModeChange: hooks.onTaskViewMode)
+                      onModeChange: hooks.onTaskViewMode, tabs: modeBinding)
         }
     }
 

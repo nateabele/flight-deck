@@ -80,11 +80,8 @@ struct TaskInspector: View {
             }
             .accessibilityIdentifier("task-inspector")
         } else {
-            Text(Self.placeholder)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("task-inspector-empty")
+            // No task selected: the set at a glance.
+            TaskSetSummaryView(set: set, onSelect: onSelect)
         }
     }
 
