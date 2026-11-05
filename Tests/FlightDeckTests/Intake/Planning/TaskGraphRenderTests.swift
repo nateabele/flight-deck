@@ -107,7 +107,7 @@ final class TaskGraphRenderTests: XCTestCase {
         }
         let service = IntakeService(store: store, triageSettings: TriageSettings(agent: .codex, model: "gpt-6-sol", effort: "high"),
                                     availableModels: .defaults, inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
-        service.setTasksOrPlan(.plan, for: planSide.id)
+        service.setPaneTab(.plan, for: planSide.id)
 
         // fd-9 was claimed since triage: its edit (op 6) is drifted and blocks Release.
         let live = Precondition(status: "in_progress", assignee: "BlueFalcon")

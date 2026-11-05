@@ -5,7 +5,7 @@ import SwiftUI
 /// calm scrolling document (spec §3, Direction D) — the header, the answered Clarifications, the
 /// stage's live card or body, the plan while shaping — over a pinned action bar, with the
 /// inspector on the trailing edge. From review on the task views take the document's place, with
-/// the final plan a Tasks | Plan toggle away, over the review or released bar (spec §7.1).
+/// the plan, its diff and the task changes a tab away, over the review or released bar (spec §7.1).
 /// `DetailLayout` decides which parts show and what the bars say; this view lays them out and
 /// wires them to the service.
 ///
@@ -135,8 +135,11 @@ struct IntakeDetailView: View {
     /// Once released, the released tasks' live snapshots while the Tasks view is on screen
     /// (`ReleasedTaskWatcher`); nil until the first read lands. Kept when the view leaves.
     @State private var liveTasks: [String: BeadSnapshot]?
-    /// The Tasks | Plan side the human last chose here, as `IntakeService` keeps it.
-    @State private var tasksOrPlanChoice: DetailLayout.TasksOrPlan?
+    /// The pane tab the human last chose here from review on, as `IntakeService` keeps it.
+    @State private var paneTabChoice: ShapingModel.ViewerMode?
+    /// The Tasks tab's header at its full height, measured, so its box is exactly as tall as it
+    /// (`takeoverHeader`) up to the cap.
+    @State private var takeoverHeaderHeight: CGFloat?
     private let reviewExpanded: Bool
     /// The document's own scroll view, which the pinned block hands its wheel events to.
     @State private var documentScroll = DocumentScroll()
@@ -163,7 +166,7 @@ struct IntakeDetailView: View {
         _liveTasks = State(initialValue: liveTasks)
         _taskFocus = State(initialValue: taskFocus)
         self.reviewExpanded = reviewExpanded
-        _tasksOrPlanChoice = State(initialValue: service.tasksOrPlan(intake.id))
+        _paneTabChoice = State(initialValue: service.paneTab(intake.id))
         _showsInspector = showsInspector
         _columnPresented = State(initialValue: showsInspector.wrappedValue)
         _expandedRounds = State(initialValue: expandedRounds)
@@ -186,21 +189,23 @@ struct IntakeDetailView: View {
         let _ = RenderProbe.hit("detail")
         let sections = DetailLayout.sections(for: intake.state, hasClarifications: !answeredRounds.isEmpty)
         VStack(spacing: 0) {
-            if sections.contains(.tasksOrPlan) && side == .tasks {
-                // In a reader, which takes the room it is offered and asks for none: under
-                // `.inspector` the pane is sized from its content's ideal height, and the task
-                // views' own ran past the window and pushed the bar out of it. The document's
-                // scroller asks for none either, which is why it never did.
-                GeometryReader { _ in taskTakeover(sections) }
-            } else if sections.contains(.tasksOrPlan) {
-                // The Plan side: the same pinned header and one control row as the Tasks side,
-                // so switching between them moves nothing but the content under the row.
-                takeoverHeader(sections)
-                planSideRow
-                Divider()
-                document(sections, header: false)
-            } else {
-                document(sections)
+            // In a reader, which takes the room it is offered and asks for none, in every state:
+            // what is pinned over the bars must never be taller than the window. Under
+            // `.inspector` the pane is sized from its content, and a pinned header with the
+            // plan under it (larkOS: a long request, its questions, a 143-line plan) ran past
+            // the window — the whole window's content, both sidebars with it, was pushed up out
+            // of reach and stayed up under the toolbar after the plan was left.
+            GeometryReader { proxy in
+                Group {
+                    if sections.contains(.tasksOrPlan) && paneTab == .taskGraph {
+                        taskTakeover(sections, height: proxy.size.height)
+                    } else {
+                        // Every other tab, and every state before review: one scrolling page,
+                        // the header at its top and the tabs in the plan's own row.
+                        document(sections)
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
             }
             // Pinned outside the ScrollView so the way forward (and out) is always in reach,
             // however long the questions or the plan run.
@@ -296,15 +301,16 @@ struct IntakeDetailView: View {
     }
 
     /// The scrolling document every state but the review's Tasks side reads as.
-    private func document(_ sections: [DetailLayout.Section], header: Bool = true) -> some View {
+    private func document(_ sections: [DetailLayout.Section]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    if header { headerBlock(sections) }
+                    headerBlock(sections)
                     if sections.contains(.liveCard) { liveCard.id(Self.cardAnchor) }
                     if sections.contains(.stageBody) { stageBody }
                     if sections.contains(.plan) { planSection }
-                    // The Plan side of the review's toggle: today's final plan, under it.
+                    // From review on, every tab but Tasks: the final plan, its diff, or its
+                    // task changes, under the same tabs.
                     if sections.contains(.tasksOrPlan) { planSection }
                 }
                 .padding(.horizontal, Metrics.margin)
@@ -349,66 +355,57 @@ struct IntakeDetailView: View {
         }
     }
 
-    // MARK: - Tasks | Plan
+    // MARK: - Pane tabs
 
-    /// The side of the takeover shown (`DetailLayout.tasksOrPlan`): Tasks unless the human chose
-    /// Plan here, and always Tasks for a single task.
-    private var side: DetailLayout.TasksOrPlan {
-        DetailLayout.tasksOrPlan(stored: tasksOrPlanChoice, preset: intake.chosenPreset)
+    /// The takeover's tab (`DetailLayout.paneTab`): Tasks unless the human chose another here,
+    /// and always Tasks for a single task.
+    private var paneTab: ShapingModel.ViewerMode {
+        DetailLayout.paneTab(stored: paneTabChoice, preset: intake.chosenPreset)
     }
 
-    private func show(_ side: DetailLayout.TasksOrPlan) {
-        tasksOrPlanChoice = side
-        service.setTasksOrPlan(side, for: intake.id)
+    private func show(_ tab: ShapingModel.ViewerMode) {
+        paneTabChoice = tab
+        service.setPaneTab(tab, for: intake.id)
     }
 
-    /// The Plan side's copy of the task views' control (Graph | Board | Outline | Plan), so the
-    /// pane has one row of tabs on either side: a view picked here goes back to the tasks in it.
-    /// Sized and inset as `TaskViews`' toolbar, so the control sits where it did on the Tasks side.
-    private var planSideRow: some View {
-        HStack(spacing: 10) {
-            TaskPanePicker(modes: TaskViewMode.allCases, showsPlan: true, selection: .plan) { choice in
-                guard case .view(let mode) = choice else { return }
-                service.setTaskViewMode(mode, for: intake.id)
-                show(.tasks)
-            }
-            Spacer(minLength: 0)
-        }
-        .controlSize(.small)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+    /// The tabs from review on, shared by the task views' toolbar and the plan's row; nil for a
+    /// single task, which has only its task to show.
+    private var paneTabs: Binding<ShapingModel.ViewerMode>? {
+        guard DetailLayout.showsPlanToggle(preset: intake.chosenPreset) else { return nil }
+        return Binding(get: { paneTab }, set: { show($0) })
     }
 
-    /// The header and answered rounds over either side of the takeover, then a divider.
+    /// The header and answered rounds over the Tasks tab, then a divider: as tall as it is up to
+    /// `DetailLayout.pinnedHeaderShare` of the pane, then scrolling inside that, so an open
+    /// request or a long round of questions never squeezes the task views out.
     @ViewBuilder
-    private func takeoverHeader(_ sections: [DetailLayout.Section]) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            headerBlock(sections)
+    private func takeoverHeader(_ sections: [DetailLayout.Section], height: CGFloat) -> some View {
+        let header = VStack(alignment: .leading, spacing: 14) { headerBlock(sections) }
+            .padding(.horizontal, Metrics.margin)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        ScrollView {
+            header.background(GeometryReader { Color.clear.preference(key: TakeoverHeaderHeightKey.self, value: $0.size.height) })
         }
-        .padding(.horizontal, Metrics.margin)
-        .padding(.top, 18)
-        .padding(.bottom, 12)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(takeoverHeaderHeight ?? 120, height * DetailLayout.pinnedHeaderShare))
+        .onPreferenceChange(TakeoverHeaderHeightKey.self) { takeoverHeaderHeight = $0 }
         Divider()
-    }
-
-    /// Plan as the view control's fourth segment; nil for a single task, which has no plan side.
-    private var showPlan: (() -> Void)? {
-        DetailLayout.showsPlanToggle(preset: intake.chosenPreset) ? { show(.plan) } : nil
     }
 
     /// From review on, the Tasks side: the header and the toggle over the task views, which fill
     /// the pane down to the bar (spec §7.1). Not in the document's scroller: the graph pans and
     /// zooms on its own, and a page scrolling around it would fight it for the wheel.
-    private func taskTakeover(_ sections: [DetailLayout.Section]) -> some View {
+    private func taskTakeover(_ sections: [DetailLayout.Section], height: CGFloat) -> some View {
         VStack(spacing: 0) {
-            takeoverHeader(sections)
+            takeoverHeader(sections, height: height)
             Group {
                 if let reviewTasks, !reviewTasks.nodes.isEmpty {
                     TaskViews(set: reviewTasks, mode: service.taskViewMode(intake.id) ?? TaskViewState.defaultMode(for: intake.state),
                               focus: taskFocus, editing: editActions,
                               onModeChange: { [service, id = intake.id] in service.setTaskViewMode($0, for: id) },
-                              onShowPlan: showPlan)
+                              tabs: paneTabs)
                         .task(id: releasedWatchKey) { await watchReleasedTasks() }
                 } else {
                     InspectorPlaceholder(title: "No Tasks", message: "This change set writes no tasks.")
@@ -491,7 +488,7 @@ struct IntakeDetailView: View {
         let model = ReviewBarModel(ops: service.reviewOps(intake.id), drift: review.drift, dropped: intake.droppedOps,
                                    confirmed: intake.confirmedDrift, titles: review.titles)
         guard let id = model.nextDriftedTask(after: taskFocus.focus, in: reviewTasks) else { return }
-        show(.tasks)
+        show(.taskGraph)
         taskFocus.focus = id
         showInspector(.task)
     }
@@ -849,6 +846,7 @@ struct IntakeDetailView: View {
                             noteShown: service.editNoteShown.contains(intake.id), notes: final ? nil : notes,
                             acceptedStamp: final ? nil : service.threadEditStamp(intake.id),
                             taskFocus: taskFocus, defaultTaskView: TaskViewState.defaultMode(for: intake.state),
+                            tab: final ? paneTabs : nil,
                             onOpenNotes: { showInspector(.notes) })
             .equatable()
             .environment(\.pageObscuredTop, pinnedHeight)
@@ -1436,6 +1434,12 @@ private struct BarFrames: Equatable {
     var heatmap: CGRect?
 }
 
+/// The Tasks tab's header, measured inside its scroller (`IntakeDetailView.takeoverHeader`).
+private struct TakeoverHeaderHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
 private struct BarGeometryKey: PreferenceKey {
     enum Part { case bar, board }
     static let defaultValue = BarFrames()
@@ -1687,6 +1691,8 @@ private struct DocumentPlan: View, Equatable {
     let taskFocus: TaskFocusModel
     /// The task view an intake with no remembered choice opens in (`TaskViewState.defaultMode`).
     let defaultTaskView: TaskViewMode
+    /// From review on, the takeover's tabs (Tasks among them); nil keeps the tab in the plan.
+    let tab: Binding<ShapingModel.ViewerMode>?
     let onOpenNotes: () -> Void
 
     static func == (a: Self, b: Self) -> Bool {
@@ -1699,10 +1705,13 @@ private struct DocumentPlan: View, Equatable {
     var body: some View {
         let _ = RenderProbe.hit("plan")
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(title).font(.headline)
-                Spacer(minLength: 0)
-                if let notes { NotesChip(controller: notes, onOpen: onOpenNotes) }
+            // From review on the tabs say what is shown, right under the header as on Tasks.
+            if !final {
+                HStack(spacing: 8) {
+                    Text(title).font(.headline)
+                    Spacer(minLength: 0)
+                    if let notes { NotesChip(controller: notes, onOpen: onOpenNotes) }
+                }
             }
             PlanSection(intakeID: intakeID, tape: tape,
                         loadFile: { [service, intakeID] checkpoint, path in
@@ -1728,6 +1737,7 @@ private struct DocumentPlan: View, Equatable {
                 .churnLane(churn)
                 .focus(focus)
                 .readOnly(final)
+                .tab(tab)
         }
     }
 }
