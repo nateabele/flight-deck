@@ -395,7 +395,9 @@ public final class AgentLoginProxy: @unchecked Sendable {
         var buffer = [UInt8](repeating: 0, count: 65536)
         switch framing {
         case .length(let length):
-            var body = Data(rest.prefix(length))
+            // Exactly its length, reserved once: a growing buffer would briefly hold twice the body.
+            var body = Data(capacity: length)
+            body.append(rest.prefix(length))
             while body.count < length {
                 let n = read(client, &buffer, min(buffer.count, length - body.count))
                 if n < 0, errno == EINTR { continue }
