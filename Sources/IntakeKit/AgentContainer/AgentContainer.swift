@@ -276,16 +276,20 @@ public struct AgentContainer: Sendable {
 
     /// The turn's folders on the Mac, each beside the scratch (never inside it: the scratch is
     /// mounted where the agent writes): the proxy's login, the agent's seed and session output,
-    /// the proxy's CA, and the heartbeat.
+    /// the proxy's CA, and the heartbeat. `owner` is a file, not a folder (final review W-1): the
+    /// runner's `pid:start`, written before the folders and removed after them, so a sweep can
+    /// tell a live turn from a dead one at any age.
     public struct TurnFolders: Sendable {
-        public let login, seed, out, tls, heartbeat: URL
+        public let login, seed, out, tls, heartbeat, owner: URL
         public init(scratch: URL) {
             func beside(_ suffix: String) -> URL {
                 scratch.deletingLastPathComponent().appendingPathComponent(scratch.lastPathComponent + "-" + suffix, isDirectory: true)
             }
             login = beside("login"); seed = beside("seed"); out = beside("out"); tls = beside("tls"); heartbeat = beside("hb")
+            owner = scratch.deletingLastPathComponent().appendingPathComponent(scratch.lastPathComponent + "-owner", isDirectory: false)
         }
-        var all: [URL] { [login, seed, out, tls, heartbeat] }
+        /// The owner marker last: removed in this order, a turn's folders are never left unowned.
+        var all: [URL] { [login, seed, out, tls, heartbeat, owner] }
     }
 
     /// `command` in a container, or why it can't run in one (the caller refuses the agent).
@@ -323,7 +327,11 @@ public struct AgentContainer: Sendable {
             heartbeat?.stop()
             for folder in folders.all { SafeFiles.removeTree(folder) }
         }
+        let start = Self.processStart(getpid()) ?? 0
         do {
+            guard SafeFiles.write(Data("\(getpid()):\(start)".utf8), to: folders.owner.path) else {
+                throw AgentContainerError.unavailable("could not mark the turn's folders as this runner's: errno \(errno)")
+            }
             for folder in [folders.seed, folders.out, folders.tls] where mkdir(folder.path, 0o700) != 0 {
                 throw AgentContainerError.unavailable("could not make the turn's folders: errno \(errno)")
             }
@@ -332,8 +340,7 @@ public struct AgentContainer: Sendable {
             for (relative, data) in plan?.placeholders ?? [:] where !SafeFiles.write(data, under: folders.seed, at: relative) {
                 throw AgentContainerError.unavailable("could not write the placeholder login")
             }
-            if let store { AgentSessions.copy(roots, from: store, to: folders.seed) }
-            let start = Self.processStart(getpid()) ?? 0
+            if let store { AgentSessions.seed(roots, session: policy.resumeSessionID, from: store, to: folders.seed) }
             let labels = ["--label", "\(Self.label)=1", "--label", "\(Self.runnerLabel)=\(getpid()):\(start)"]
             guard let made = runtime.exec(["network", "create", "--internal"] + labels + [network], docker: docker, timeout: 30),
                   made.status == 0 else { throw AgentContainerError.unavailable("could not make the turn's network") }
@@ -382,7 +389,7 @@ public struct AgentContainer: Sendable {
         if !roots.isEmpty { env["FD_SESSION_PATHS"] = roots.map(\.path).joined(separator: ":") }
         if plan == nil { env["FD_NO_PROXY"] = "1" }
         let arguments = Self.runArguments(name: name, image: image, network: network, cwd: real(cwd), mounts: mounts, environment: env,
-                                          runnerPID: getpid(), runnerStart: Self.processStart(getpid()) ?? 0,
+                                          runnerPID: getpid(), runnerStart: start,
                                           command: Self.command(command.executable, command.arguments, agent: agent,
                                                                 proxy: plan?.arguments ?? []))
         var launch = AgentLaunch(executable: docker, arguments: arguments, environment: runtime.clientEnvironment(environment),
@@ -392,7 +399,7 @@ public struct AgentContainer: Sendable {
         launch.teardown = {
             // `--rm` removes a container whose CLI exited; one whose `docker run` was killed (a
             // stopped turn) is removed here, then the proxy and the network. Never anything but
-            // this turn's. Then the sessions the turn wrote go to the store, file by file. The
+            // this turn's. Then the session files the turn changed or made go to the store (final review W-2). The
             // proxy's refusals (method and path only, NEW-2) are logged first.
             let logs = AgentContainerRuntime.Collected()
             _ = runtime.exec(["logs", "--tail", "200", proxyName], docker: docker, timeout: 15, onOutput: { logs.append($0) })
@@ -402,9 +409,7 @@ public struct AgentContainer: Sendable {
             for container in [name, proxyName] { Self.remove(container, runtime: runtime, docker: docker) }
             for net in [network, egress] { _ = runtime.exec(["network", "rm", net], docker: docker, timeout: 20) }
             beat?.stop()
-            if let store, (try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)) != nil {
-                AgentSessions.copy(roots, from: folders.out, to: store)
-            }
+            if let store { AgentSessions.merge(roots, from: folders.out, seed: folders.seed, to: store) }
             for folder in folders.all { SafeFiles.removeTree(folder) }
         }
         return launch
@@ -455,9 +460,9 @@ public struct AgentContainer: Sendable {
     }
 
     /// Removes every Flight Deck agent container and network whose runner (`runnerLabel`: pid
-    /// and start time) is no longer running, and every turn folder older than ten minutes that
-    /// a crash left in `tempRoot` (review F-5: a staged login among them). Only objects carrying
-    /// Flight Deck's label are listed.
+    /// and start time) is no longer running, and the turn folders of every turn that is over
+    /// (`removeStaleTurnFolders`), a staged login a crash left among them (review F-5). Only
+    /// objects carrying Flight Deck's label are listed.
     public func reapOrphans(docker: String, tempRoot: URL = FileManager.default.temporaryDirectory) {
         if let listing = runtime.exec(["ps", "-a", "--filter", "label=\(Self.label)=1", "--format",
                                        "{{.Names}} {{.Label \"\(Self.runnerLabel)\"}}"], docker: docker, timeout: 10), listing.status == 0 {
@@ -483,6 +488,7 @@ public struct AgentContainer: Sendable {
     /// happens on a Mac with no container runtime, or one that doesn't answer.
     public static func reapAtStartup(_ container: AgentContainer = .system) {
         DispatchQueue.global(qos: .utility).async {
+            container.pruneSessions()
             guard let docker = container.runtime.docker(path: ProcessInfo.processInfo.environment["PATH"] ?? ""),
                   container.runtime.exec(["version", "--format", "{{.Server.Version}}"], docker: docker, timeout: 30)?.status == 0
             else { removeStaleTurnFolders(in: FileManager.default.temporaryDirectory); return }
@@ -490,20 +496,57 @@ public struct AgentContainer: Sendable {
         }
     }
 
-    /// Turn folders (`fd-agent-*-login`, `-seed`, `-out`, `-tls`, `-hb`) older than ten minutes: a
-    /// live turn's login folder is emptied by its proxy within seconds of the launch.
+    /// The folders (`fd-agent-*-login`, `-seed`, `-out`, `-tls`, `-hb`) of every turn that is
+    /// provably over (final review W-1). A turn's `-owner` marker names its runner's pid and start
+    /// time; its folders go only once that runner is gone, never because of their age: a turn may
+    /// run for hours, and its `-out` keeps its launch time until the CLI exits. A turn with no
+    /// marker (left by a build before it) goes once every folder is older than `age` and its
+    /// heartbeat has not beaten for as long. An unreadable marker keeps the turn.
     public static func removeStaleTurnFolders(in tempRoot: URL, olderThan age: TimeInterval = 600, now: Date = Date()) {
         let root = AgentSandbox.real(tempRoot.path)
         let fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { return }
         defer { close(fd) }
         let suffixes = ["-login", "-seed", "-out", "-tls", "-hb"]
-        for name in SafeFiles.entries(fd) where name.hasPrefix("fd-agent-") && suffixes.contains(where: name.hasSuffix) {
+        func info(_ name: String) -> stat? {
             var info = stat()
-            guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0, (info.st_mode & S_IFMT) == S_IFDIR,
-                  now.timeIntervalSince1970 - Double(info.st_mtimespec.tv_sec) > age else { continue }
-            SafeFiles.removeTree(URL(fileURLWithPath: root).appendingPathComponent(name))
+            return fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 ? info : nil
         }
+        var turns: [String: [String]] = [:]
+        for name in SafeFiles.entries(fd) where name.hasPrefix("fd-agent-") {
+            if let suffix = suffixes.first(where: name.hasSuffix), let found = info(name), (found.st_mode & S_IFMT) == S_IFDIR {
+                turns[String(name.dropLast(suffix.count)), default: []].append(name)
+            } else if name.hasSuffix("-owner") {
+                // A marker whose folders were never made (a crash between the two) goes with its runner.
+                turns[String(name.dropLast("-owner".count)), default: []] += []
+            }
+        }
+        for (turn, folders) in turns {
+            let over: Bool
+            if let owner = info(turn + "-owner") {
+                guard (owner.st_mode & S_IFMT) == S_IFREG, let text = readOwner(fd, turn + "-owner") else { continue }
+                over = runnerGone(Substring(text))
+            } else {
+                let old = { (name: String) in info(name).map { now.timeIntervalSince1970 - Double($0.st_mtimespec.tv_sec) > age } ?? true }
+                over = folders.allSatisfy(old) && old(turn + "-hb")
+            }
+            guard over else { continue }
+            Self.log.info("removing the folders of a turn that is over: \(turn, privacy: .public)")
+            for name in folders { SafeFiles.removeTree(URL(fileURLWithPath: root).appendingPathComponent(name)) }
+            unlinkat(fd, turn + "-owner", 0)
+        }
+    }
+
+    /// A turn's owner marker (`pid:start`), read without following a link; nil when it is not one.
+    private static func readOwner(_ folder: Int32, _ name: String) -> String? {
+        let file = openat(folder, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard file >= 0 else { return nil }
+        defer { close(file) }
+        var buffer = [UInt8](repeating: 0, count: 64)
+        let n = read(file, &buffer, buffer.count)
+        guard n > 0 else { return nil }
+        let text = String(decoding: buffer.prefix(n), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.allSatisfy { $0.isNumber || $0 == ":" } && !text.isEmpty ? text : nil
     }
 }
 

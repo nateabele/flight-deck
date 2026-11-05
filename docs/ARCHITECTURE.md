@@ -3174,7 +3174,10 @@ command past `threads/cursor`, or a queued turn), and it exits when idle after a
 
 **A turn** is one resumed headless run of the thread's agent through `HeadlessCommand` with
 `.threadRead` access: the repo is the working directory, the workspace is readable, and the
-answer is the `ThreadActions` schema. Every agent runs inside `AgentSandbox` (below); claude
+answer is the `ThreadActions` schema. When the plan has visuals, the intake's `visuals/` is
+readable too, read-only (`ThreadRunner.turnReadable`, final review W-3), so the sources and
+snapshots the workspace's `visuals.md` lists open in a container and in the sandbox. Every agent
+runs confined (`AgentSandbox.confine`, below); claude
 also keeps its read-command allow-list, and grok and OpenCode have a shell. The agent CLI carries a
 `FLIGHT_DECK_CALLER` the socket reads as invalid; round seats now carry the same. A turn is
 written to `turns.jsonl` before the cursor moves past its command and keeps its seq for good,
@@ -3259,8 +3262,11 @@ none of the Mac's processes.
   stop it, and any step that fails kills the container. Flight Deck also reaps orphans when it
   starts (`AgentContainer.reapAtStartup`). Cleanup runs
   `docker rm -f` on both containers and removes the network. Each launch first removes Flight Deck
-  containers and networks whose runner is gone, and turn folders older than ten minutes
-  (`reapOrphans`). Nothing without the label is ever touched.
+  containers and networks whose runner is gone (`reapOrphans`), and the turn folders of every turn
+  that is over (`removeStaleTurnFolders`, final review W-1): each turn writes `<scratch>-owner`
+  (the runner's `pid:start`) before its folders and removes it after them, and its folders go only
+  once that runner is gone, at any age. A turn with no marker (an older build) goes once its
+  folders and its heartbeat are ten minutes old. Nothing without the label is ever touched.
 - **Mounts:** the policy's readable folders and a worktree's common `.git`, read-only; the
   writable folders and the scratch (task copy, `BEADS_DIR`), read-write. Each sits at its Mac
   path, so paths in prompts, citations, diffs and `ThreadActions` quotes need no translation. A
@@ -3268,12 +3274,19 @@ none of the Mac's processes.
   (read-only), session output, CA and heartbeat folders. `/`, `/Users`, `/Volumes`, the home folder
   and any parent of it are refused.
 - **Home** (review F-2): a fresh tmpfs every turn, seeded from `<scratch>-seed/` (the placeholder
-  login and the sessions to resume). After the CLI exits, the init kills every agent process and
+  login and the one session the turn resumes, `AgentSandboxPolicy.resumeSessionID`, with the files
+  every session shares: grok's prompt history, opencode's database; final review W-2). After the CLI exits, the init kills every agent process and
   copies the CLI's session folders to `<scratch>-out/`. Flight Deck imports from there into its
   store (`agent-containers/<agent>-<hash of agent, account home, project>`). Only named folders
   cross (claude `projects/<repo>/*.jsonl`, codex `sessions/**/rollout-*.jsonl`, grok
   `sessions/**/*.json{,l}`, opencode `opencode.db*`), as regular files of 64 MB at most, written
-  0600 (`AgentSessions`). Config, plugins, hooks, `AGENTS*.md` and `bin/` never cross.
+  0600 (`AgentSessions`). Config, plugins, hooks, `AGENTS*.md` and `bin/` never cross. Only the
+  files the turn changed or made (by content against its seed) are written back, each under the
+  store's `flock` (`.fd-store.lock`) and only when the store's copy is not newer
+  (`AgentSessions.merge`), so overlapping turns on one store never revert each other's sessions.
+  At startup `AgentContainer.pruneSessions` drops sessions no intake names (any `…sessionID` in
+  an intake's JSON) that are older than 30 days, then the oldest over a 1 GB cap, never one written
+  in the last day, and logs one line of what it removed or skipped (`AgentSessions.prune`).
 - **No link is followed on the Mac** (review F-3): the seed, the import and the removal of every
   turn folder are descriptor-relative (`openat` with `O_NOFOLLOW | O_DIRECTORY`, `unlinkat`,
   `renameat`; `SafeFiles`).
@@ -3429,9 +3442,11 @@ loader fetches only the files a page runs from (`VisualLoader.liveFiles`), never
 `PlanExporter` (pure) and `RepoCommitter`, which commits that folder only and refuses a folder with
 uncommitted changes, then writes the tasks, each citing its visuals' exported folder.
 
-**Comps (P2b).** A `comp.screen` or `comp.flow` revision is a canvas document (`CanvasCompFiles.isCanvas`): its folder holds
+**Comps (P2b).** Agents make none until the canvas's atomic stream (W2A-17): `AgentComps` marks
+every `output = "canvas"` kind unavailable to agents, so what follows on making a comp is the
+machinery behind that gate; human edits and comments work. A `comp.screen` or `comp.flow` revision is a canvas document (`CanvasCompFiles.isCanvas`): its folder holds
 `canvas.ref.json` (`CanvasCompRef`, the `CanvasArtifact` keys), the checkpoint's static `export/` and the canvas's snapshots.
-ThreadRunner makes one through `CanvasCompMaking` = `CanvasCompMaker` over `FlightdeckCanvasCLI`, the same `flightdeck` binary
+ThreadRunner would make one through `CanvasCompMaking` = `CanvasCompMaker` over `FlightdeckCanvasCLI`, the same `flightdeck` binary
 calling `canvas create --intake/stream/apply/export-checkpoint/snapshot` over the control socket as the intake's runner; exit 69
 is "open Flight Deck to make comps". On the Mac a comp block mounts `CanvasAttachmentView` read-only at its checkpoint (modes View,
 ✎ Edit text, Comment in the header; `CanvasCompHost` is the app's seam), and its pictures are the stored snapshots, or
@@ -3460,7 +3475,8 @@ maker) on an agent's draft. Validation and finalizing are IntakeKit's (`VisualDr
 
 **Making a visual (wave 2).** A thread's `makeVisual`/`addAlternate` or a round's request becomes
 a job (`visuals/<id>/jobs.json`). ThreadRunner runs it with the agent's Write confined to the
-draft (`HeadlessAccess.threadWrite`: claude only, until stream C's sandbox), then the generator, then validation
+draft (`HeadlessAccess.threadWrite`: claude only; the landed sandbox and containers did not change
+that, see `HeadlessCommand.threadConfinesWrites`), then the generator, then validation
 (entry exists, declared states exist, no external URL, 10 MB and 64 files), with two retries; a
 pass is renamed to `r<n>` and named in `block.json`. A round's request is made at once when its
 kind was approved (triage's `visual-offer`, or a "Make it"), else waits as a suggestion. The app

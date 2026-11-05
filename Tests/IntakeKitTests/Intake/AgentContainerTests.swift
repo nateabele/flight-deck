@@ -414,6 +414,159 @@ final class AgentContainerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: other.path), "nothing that isn't Flight Deck's")
     }
 
+    /// Final review W-1: a turn that has run for two hours, far past the old ten-minute age limit,
+    /// keeps every folder while another launch sweeps, because its owner marker names a runner
+    /// that is still running. Turns whose runner is gone (an exited pid, or this pid with another
+    /// start time, as after a reuse) lose theirs, marker last.
+    func testALiveTurnKeepsItsFoldersHoweverOldWhileAnotherLaunchSweeps() throws {
+        let temp = root.appendingPathComponent("tmp", isDirectory: true)
+        let exited = Process()
+        exited.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        exited.standardInput = FileHandle.nullDevice
+        try exited.run()
+        exited.waitUntilExit()
+        let start = try XCTUnwrap(Self.processStart(getpid()))
+        let turns = ["fd-agent-LIVE0001": "\(getpid()):\(start)", "fd-agent-GONE0001": "\(exited.processIdentifier):\(start)",
+                     "fd-agent-REUSED01": "\(getpid()):\(start - 100)"]
+        let old = Date().addingTimeInterval(-2 * 3600)
+        for (turn, owner) in turns {
+            for suffix in ["login", "seed", "out", "tls", "hb"] {
+                let folder = temp.appendingPathComponent("\(turn)-\(suffix)", isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data("{\"turn\":1}".utf8).write(to: folder.appendingPathComponent("chat_history.jsonl"))
+                try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: folder.path)
+            }
+            let marker = temp.appendingPathComponent("\(turn)-owner")
+            try Data(owner.utf8).write(to: marker)
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: marker.path)
+        }
+        // A crash between the marker and the folders leaves a marker alone; it goes with its runner.
+        try Data("\(exited.processIdentifier):\(start)".utf8).write(to: temp.appendingPathComponent("fd-agent-BARE0001-owner"))
+        AgentContainer.removeStaleTurnFolders(in: temp)
+        let left = try FileManager.default.contentsOfDirectory(atPath: temp.path).sorted()
+        XCTAssertEqual(left, ["hb", "login", "out", "owner", "seed", "tls"].map { "fd-agent-LIVE0001-\($0)" },
+                       "only the live turn's folders and marker stay")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: temp.appendingPathComponent("fd-agent-LIVE0001-out/chat_history.jsonl").path),
+                      "its session output is still there for teardown")
+    }
+
+    // MARK: - The session store (final review W-2)
+
+    private func put(_ text: String, at path: String, under base: URL, age: TimeInterval = 0) throws {
+        let url = base.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+        if age > 0 { try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: url.path) }
+    }
+
+    private func files(under base: URL) -> [String] {
+        (FileManager.default.enumerator(atPath: base.path)?.allObjects as? [String] ?? []).filter {
+            var isDir: ObjCBool = false
+            return FileManager.default.fileExists(atPath: base.appendingPathComponent($0).path, isDirectory: &isDir) && !isDir.boolValue
+                && !($0 as NSString).lastPathComponent.hasPrefix(".fd-")
+        }.sorted()
+    }
+
+    private func text(_ path: String, under base: URL) -> String? {
+        try? String(contentsOf: base.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    /// Two overlapping claude turns on one store: R starts a session of its own and ends last;
+    /// T resumes S and adds a turn. Each is seeded with only the session it resumes; each brings
+    /// back only the files it changed or made. R's out still holding S as it was seeded (an
+    /// unchanged copy) never reverts T's turn, and a session neither touched stays as it was.
+    func testOverlappingTurnsEachKeepTheirOwnTranscript() throws {
+        let roots = AgentSessions.roots(.claude, cwd: "/w")
+        let project = try XCTUnwrap(roots.first?.path)
+        let store = root.appendingPathComponent("store"), turns = root.appendingPathComponent("turns")
+        try put("t1\n", at: "\(project)/S.jsonl", under: store)
+        try put("other\n", at: "\(project)/O.jsonl", under: store)
+        let rSeed = turns.appendingPathComponent("r-seed"), rOut = turns.appendingPathComponent("r-out")
+        let tSeed = turns.appendingPathComponent("t-seed"), tOut = turns.appendingPathComponent("t-out")
+
+        AgentSessions.seed(roots, session: nil, from: store, to: rSeed)
+        XCTAssertEqual(files(under: rSeed), [], "a new session is seeded with none of the store's")
+        AgentSessions.seed(roots, session: "S", from: store, to: tSeed)
+        XCTAssertEqual(files(under: tSeed), ["\(project)/S.jsonl"], "a resumed one with itself alone")
+
+        try put("t1\nt2\n", at: "\(project)/S.jsonl", under: tOut)
+        // R, as if it had been seeded with S too, hands S back unchanged with its own new session.
+        try put("t1\n", at: "\(project)/S.jsonl", under: rSeed)
+        try put("t1\n", at: "\(project)/S.jsonl", under: rOut)
+        try put("r1\n", at: "\(project)/R.jsonl", under: rOut)
+
+        XCTAssertEqual(AgentSessions.merge(roots, from: tOut, seed: tSeed, to: store), ["\(project)/S.jsonl"])
+        XCTAssertEqual(AgentSessions.merge(roots, from: rOut, seed: rSeed, to: store), ["\(project)/R.jsonl"], "never S: R didn't change it")
+        XCTAssertEqual(text("\(project)/S.jsonl", under: store), "t1\nt2\n", "T's turn survives R's later end")
+        XCTAssertEqual(text("\(project)/R.jsonl", under: store), "r1\n")
+        XCTAssertEqual(text("\(project)/O.jsonl", under: store), "other\n")
+
+        // Both changed S: the newer write wins, whichever merges last.
+        let older = turns.appendingPathComponent("older-out"), olderSeed = turns.appendingPathComponent("older-seed")
+        try put("t1\n", at: "\(project)/S.jsonl", under: olderSeed)
+        try put("t1\nstale\n", at: "\(project)/S.jsonl", under: older, age: 60)
+        XCTAssertEqual(AgentSessions.merge(roots, from: older, seed: olderSeed, to: store), [])
+        XCTAssertEqual(text("\(project)/S.jsonl", under: store), "t1\nt2\n", "an older write never replaces a newer one")
+    }
+
+    /// Codex and grok name a session differently: codex by the id at the end of its rollout file,
+    /// grok by its folder. Grok's per-project prompt history is every session's, so it is seeded too.
+    func testOnlyTheResumedSessionIsSeededForEachCLI() throws {
+        let store = root.appendingPathComponent("store"), seed = root.appendingPathComponent("seed")
+        let id = "01a198b0-2f28-7510-80ab-49f9c64312a3", other = "01a198b0-66a3-7721-a5d4-0d28bb963fed"
+        try put("{}", at: ".codex/sessions/2026/11/01/rollout-2026-11-01T13-57-25-\(id).jsonl", under: store)
+        try put("{}", at: ".codex/sessions/2026/11/01/rollout-2026-11-01T13-57-39-\(other).jsonl", under: store)
+        try put("{}", at: ".grok/sessions/%2Fw/g1/chat_history.jsonl", under: store)
+        try put("{}", at: ".grok/sessions/%2Fw/g2/chat_history.jsonl", under: store)
+        try put("{}", at: ".grok/sessions/%2Fw/prompt_history.jsonl", under: store)
+        AgentSessions.seed(AgentSessions.roots(.codex, cwd: "/w"), session: id, from: store, to: seed)
+        AgentSessions.seed(AgentSessions.roots(.grok, cwd: "/w"), session: "g1", from: store, to: seed)
+        XCTAssertEqual(files(under: seed), [".codex/sessions/2026/11/01/rollout-2026-11-01T13-57-25-\(id).jsonl",
+                                            ".grok/sessions/%2Fw/g1/chat_history.jsonl", ".grok/sessions/%2Fw/prompt_history.jsonl"])
+    }
+
+    /// The store is pruned: a session no thread or seat names and older than 30 days goes; one an
+    /// intake names stays at any age, and so does a new one. Over the size cap, the oldest go
+    /// first, unreferenced before referenced, never one written in the last day. Each prune says
+    /// what it removed, and says so when it removed nothing or skipped a step.
+    func testThePruneDropsOldUnreferencedSessionsAndKeepsToTheCap() throws {
+        let homes = root.appendingPathComponent("agent-containers"), intakes = root.appendingPathComponent("intakes")
+        let project = ".claude/projects/-w"
+        let store = homes.appendingPathComponent("claude-0123456789abcdef")
+        let day: TimeInterval = 86_400
+        try put(String(repeating: "x", count: 100), at: "\(project)/old-unref.jsonl", under: store, age: 40 * day)
+        try put(String(repeating: "x", count: 100), at: "\(project)/old-ref.jsonl", under: store, age: 40 * day)
+        try put(String(repeating: "x", count: 100), at: "\(project)/mid-ref.jsonl", under: store, age: 5 * day)
+        try put(String(repeating: "x", count: 100), at: "\(project)/new-unref.jsonl", under: store)
+        try put(#"{"sessionID" : "old-ref", "x": 1}"#, at: "\(UUID().uuidString)/threads/t1/thread.json", under: intakes)
+        try put(#"{"seats":[{"sessionID":"mid-ref"}]}"#, at: "\(UUID().uuidString)/tape.json", under: intakes)
+
+        let referenced = try XCTUnwrap(AgentSessions.referencedSessions(intakes: intakes))
+        XCTAssertEqual(referenced, ["old-ref", "mid-ref"])
+        let aged = AgentSessions.prune(homesRoot: homes, referenced: referenced)
+        XCTAssertEqual(aged.removed, ["claude-0123456789abcdef/old-unref"])
+        XCTAssertTrue(aged.summary.contains("removed 1 session"), aged.summary)
+        XCTAssertEqual(files(under: store), ["\(project)/mid-ref.jsonl", "\(project)/new-unref.jsonl", "\(project)/old-ref.jsonl"])
+
+        let capped = AgentSessions.prune(homesRoot: homes, referenced: referenced, cap: 200)
+        XCTAssertEqual(capped.removed, ["claude-0123456789abcdef/old-ref"], "the oldest referenced, while new-unref is a day young")
+        XCTAssertEqual(files(under: store), ["\(project)/mid-ref.jsonl", "\(project)/new-unref.jsonl"])
+        XCTAssertTrue(capped.summary.contains("over the"), capped.summary)
+
+        let unknown = AgentSessions.prune(homesRoot: homes, referenced: nil)
+        XCTAssertEqual(unknown.removed, [])
+        XCTAssertTrue(unknown.summary.contains("skipped"), "never skips silently: \(unknown.summary)")
+        XCTAssertTrue(AgentSessions.prune(homesRoot: homes, referenced: referenced).summary.contains("removed nothing"))
+    }
+
+    static func processStart(_ pid: Int32) -> Int? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return Int(info.kp_proc.p_starttime.tv_sec)
+    }
+
     /// Review F-7: what the thread header shows while the image builds, read from the status
     /// another Flight Deck process writes.
     func testTheBuildStatusReadsAsProgress() throws {

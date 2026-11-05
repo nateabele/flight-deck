@@ -761,6 +761,19 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertEqual(beacon.hits, 0)
     }
 
+    /// Final review W-3, in the sandbox: a thread turn reads the source and snapshot its
+    /// `visuals.md` lists, can't change or add to them, and can't reach another intake's visuals.
+    func testAThreadTurnReadsTheListedVisualsAndCannotWriteThem() async throws {
+        let fixture = try ThreadVisualsFixture(in: root)
+        let launch = try AgentSandbox(userHome: home).wrap(("/bin/sh", ["-c", fixture.script], []), environment: ["PATH": "/usr/bin:/bin"],
+                                                          cwd: fixture.repo, policy: fixture.policy)
+        defer { launch.cleanup() }
+        let result = try await SystemCommandRunner().run(executable: launch.executable, arguments: launch.arguments, cwd: fixture.repo,
+                                                         environment: launch.environment, processGroup: true, onSpawn: nil)
+        let out = String(decoding: result.stdout, as: UTF8.self) + result.stderr
+        XCTAssertEqual(fixture.failures(out), [], out)
+    }
+
     /// Review C-3 under the real `sandbox-exec`: a stand-in agent cannot connect to a local unix
     /// socket (the shape of the user's ssh-agent) that the same command outside reaches (the
     /// control), cannot list `/private/var/run` or `/Volumes`, cannot reach a TCP server on

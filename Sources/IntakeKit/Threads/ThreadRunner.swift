@@ -19,6 +19,13 @@ public struct ThreadRunner: Sendable {
     /// in "couldn't apply" (spec §5).
     public static let retries = 2
 
+    /// What a thread turn may read besides the repo: its workspace, and `visuals` (the intake's
+    /// `visuals/`, read-only) when the plan has visuals for its `visuals.md` to list (final
+    /// review W-3).
+    public static func turnReadable(workspace: URL, visuals: URL?) -> [URL] {
+        [workspace] + (visuals.map { [$0] } ?? [])
+    }
+
     private let root: URL
     private let intakeID: UUID
     private let executor: any ThreadTurnExecuting
@@ -568,11 +575,11 @@ struct TurnContext: Sendable {
 
         let offers = visualHost == nil ? nil : self.offers
         let workspace: ThreadWorkspace
+        var listsVisuals = false
         do {
-            let visuals = offers.map {
-                VisualKindCatalogue.markdown($0, agent: record.agent,
-                                             visuals: VisualCatalogue.entries(plan: plan, store: DiskVisualStore(tape: tapeStore), tape: tapeStore))
-            }
+            let entries = offers == nil ? [] : VisualCatalogue.entries(plan: plan, store: DiskVisualStore(tape: tapeStore), tape: tapeStore)
+            listsVisuals = !entries.isEmpty
+            let visuals = offers.map { VisualKindCatalogue.markdown($0, agent: record.agent, visuals: entries) }
             workspace = try ThreadWorkspace.build(in: store.workspaceDirectory(id), anchor: record.anchor, checkpoint: head,
                                                   plan: plan, tape: tape, store: tapeStore, intake: intake, visuals: visuals)
         } catch {
@@ -590,7 +597,10 @@ struct TurnContext: Sendable {
         for attempt in 0...ThreadRunner.retries {
             let session = await keeper.record(id)?.sessionID
             let request = ThreadTurnRequest(thread: id, agent: record.agent, model: record.model, effort: record.effort,
-                                            project: project, readable: [workspace.directory], prompt: prompt,
+                                            project: project,
+                                            readable: ThreadRunner.turnReadable(workspace: workspace.directory,
+                                                                        visuals: listsVisuals ? tapeStore.visualsRoot : nil),
+                                            prompt: prompt,
                                             resumeSessionID: session,
                                             runDirectory: store.runDirectory(id, name: "\(seq)-\(attempt)"),
                                             activityURL: store.activityURL(id), account: account?.ref,

@@ -758,6 +758,47 @@ final class ThreadRunnerVisualTests: XCTestCase {
         XCTAssertEqual(jobs.jobs(VisualID(rawValue: "handshake")!).first?.state, .done)
     }
 
+    /// Final review W-3: a thread turn may read the plan's visuals its `visuals.md` lists. Before
+    /// the plan has any, the turn reads its workspace alone; once it has one, the intake's
+    /// `visuals/` is readable too (read-only: never writable), and the listed source and snapshot
+    /// are inside what the turn's confinement policy lets it read.
+    func testAThreadTurnCanReadTheVisualsItsWorkspaceLists() async throws {
+        let agent = VisualAgent()
+        let thread = try ask("DRAW the handshake")
+        await runner(agent).run()
+        let first = try XCTUnwrap(agent.requests.first { $0.writable == nil })
+        XCTAssertEqual(first.readable, [store.workspaceDirectory(thread)], "no visuals yet: the workspace alone")
+
+        let id = try onlyVisual()
+        let inbox = VisualSnapshotInbox.directory(id, r: 1, intakeDirectory: directory)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4]).write(to: inbox.appendingPathComponent("snapshot@default-default.png"))
+        try commands.append(.snapshots(visualID: id.rawValue, revision: 1))
+        let plan = Self.plan + "\n\n```fd-visual id=\(id.rawValue)\nThe handshake\n```\n"
+        try Data(plan.utf8).write(to: tapeStore.userEditsURL(checkpoint: 1))
+        try commands.append(.message(thread, text: "what does the diagram say?", messageID: "m2", source: nil, elementID: nil,
+                                     subjectRevision: nil))
+        await runner(agent).run()
+
+        let turn = try XCTUnwrap(agent.requests.last { $0.writable == nil })
+        XCTAssertEqual(turn.readable, [store.workspaceDirectory(thread), tapeStore.visualsRoot])
+        let text = try String(contentsOf: store.workspaceDirectory(thread).appendingPathComponent("visuals.md"), encoding: .utf8)
+        let listed = text.split(separator: "\n").compactMap { line -> String? in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            for key in ["Source: ", "Snapshot: "] where trimmed.hasPrefix(key) { return String(trimmed.dropFirst(key.count)) }
+            return nil
+        }
+        XCTAssertEqual(listed.count, 2, "a source and a snapshot are listed: \(text)")
+        let request = HeadlessRequest(agent: .claude, model: "m", effort: "high", cwd: root.appendingPathComponent("repo"),
+                                      readableDirs: turn.readable, prompt: "", schemaFile: URL(fileURLWithPath: "/s.json"),
+                                      schemaJSON: "{}", resumeSessionID: nil, access: .threadRead)
+        let policy = AgentSandboxPolicy(request)
+        for path in listed {
+            XCTAssertTrue(policy.readable.contains { path.hasPrefix($0.path + "/") }, "\(path) is readable")
+            XCTAssertFalse(policy.writable.contains { path.hasPrefix($0.path + "/") }, "\(path) is never writable")
+        }
+    }
+
     /// A2-2: a thread's `visuals.md` shows each visual as `block.json` has it now.
     func testTheThreadCatalogueReadsTheCurrentBlockState() async throws {
         let agent = VisualAgent()

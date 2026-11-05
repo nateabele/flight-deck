@@ -11,7 +11,13 @@ Found during the P3-core build (2026-11-01). Nothing here blocks the core.
 
 - **Done in wave 2 (stream A):** `ProviderHost` reads `visualProviders.disabled.v2`, the bundled `fd.diagram.mermaid` and `fd.diagram.svg` ship, ThreadRunner and rounds call providers, and `provider check --sample` makes one visual per kind.
 - **`fd.comp.canvas` ships (P2b)** in `Resources/VisualProviders/fd.comp.canvas/`, bundled through the `Resources/VisualProviders` folder reference.
-- **Only claude makes visuals.** Grok is off until a live `write.scoped` probe; codex, gemini and OpenCode wait on stream C's sandbox as the write boundary (review ruling 4).
+- **Only claude makes visuals.** Streams C (the sandbox) and F (containers) have landed, and the ruling is unchanged (`HeadlessCommand.threadConfinesWrites`): grok, codex and OpenCode wait on a live `write.scoped` run that shows a job's writes kept to its draft inside a container; gemini (agy) is refused as a planning agent.
+- **Agents make no canvas comps (W2A-17)** until the canvas's atomic stream. The P2b and player checklist sections are blocked on it.
+- **W-5, the player comp's manifest entry (final review).** The player errata says a comp's manifest `entry` is `export/index.html` from a player export; master's `CanvasCompMaker` records the static page. `cc81d86d` (on `integrate/canvas-player`) fixes it and must land in the same merge as the player; that merge's real-player test should check the entry.
+- **Concurrent opencode turns on one store still race** (final review W-2). Its sessions live in one `opencode.db`, so the merge's per-file rule is per database: a later-ending turn that changed the database replaces an earlier one's. Claude, codex and grok merge per session file.
+- **The session prune reads only the default intakes folder** beside the store. A debug instance with its own state folder shares the store, so its sessions count as unreferenced and go after 30 days unused.
+- **Session files' times come from the container's copy at exit** (`cp -R` without `-p`), so "newer write wins" orders turns by when they ended. Preserving the CLI's own times needs a Dockerfile change (an image rebuild).
+- **`visuals.md` still lists a provider's `Instructions:` path,** which a confined agent can't read; a visual job inlines the instructions, so it is only noise for a thread turn.
 - **Image reading is claude only.** Codex, grok, gemini and OpenCode reviewers get visual sources; a full-tier `image.read` cell that has each read a known PNG would settle which can see it.
 - **The Mac draws `svg`, `png` and Mermaid revisions only.** An `html` provider's page is not drawn on the Mac yet (the phone runs it); the Mac's content rules are already in place for it.
 - **Triage's cost is time and tokens, not money.** There is no model price table; `VisualOffer.scale` scales a manifest's estimate by model family.
