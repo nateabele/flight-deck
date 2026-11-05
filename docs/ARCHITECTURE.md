@@ -3235,9 +3235,13 @@ has no token, and its allow-list is `POST ^<base>/chat/completions$` and `GET ^<
 forwards only `Content-Type`, `Accept`, `User-Agent` and the framing header (review I, H-1:
 Headroom obeys `X-Headroom-Base-Url` and sends the request to any public host), sets `Host` to the
 loopback address and port, refuses a browser's request (`Origin`, `Sec-Fetch-*`), reads a chat
-body whole (32 MiB cap) and refuses with a 400 one whose `model` is not among the provider's
-configured models (L-4), and streams answers as they arrive. The agent's config keeps only each
-model's descriptive fields (L-2). A local `https` base URL must pass the system's trust; a
+body whole (32 MiB cap, two bodies at a time per turn: 16 x 32 MiB peaked at 190 MiB) and checks
+it with a streaming scanner (`AgentProxyRules.BodyScan`, no object graph): strict UTF-8 JSON, one
+object, exactly one key that case-folds to `model`, spelled `model`, whose value is a configured
+model's API name (its `id`, else its key), compared as bytes; anything else is a 400 (L-4,
+re-review 1: Headroom and Ollama keep the last duplicate key and Ollama folds case). After the
+request it drains whatever else the client sends. It streams answers as they arrive. The agent's
+config keeps only each model's descriptive fields and `id` (L-2). A local `https` base URL must pass the system's trust; a
 self-signed endpoint fails. A model that is down refuses the turn
 (`AgentSandboxError.localModelUnavailable`) naming its URL; a request after that gets a 502 naming it.
 The agent's opencode config (`OPENCODE_CONFIG_CONTENT`, which outranks a repo's `opencode.json`,

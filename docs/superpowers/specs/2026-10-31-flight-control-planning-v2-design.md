@@ -1384,6 +1384,18 @@ model") are the truth.
   the relay holds back unread bytes (1 MiB a stream, 8 MiB in all, a stalled stream cut at 30 s)
   and ends an open over 16 before any socket pair. A self-signed local `https` endpoint fails the
   system trust check.
+- **I-R11, fix round 2 (re-review I).** The L-4 check is a streaming scanner, not
+  `JSONSerialization` (which keeps the first duplicate key where Python and Go keep the last, and
+  accepts a BOM, UTF-16 and trailing commas): strict UTF-8 JSON, exactly one `model` key and none
+  that case-folds to it, nothing after the object, the model compared as bytes; the original bytes
+  go on only after a clean scan. At most two bodies are read and checked at once per proxy
+  (measured: 16 concurrent 32 MiB bodies peaked at 190 MiB resident, against 7,860 MiB before).
+  After a local request the proxy drains the client (Darwin's `SHUT_RD` does not wake a relay
+  writer already blocked), so one stuck stream no longer holds the relay (measured: a legit 2 MiB
+  body under nine stuck streams, 37 s before, 0.0 s after). A model's `id` is kept: opencode
+  1.18.34 sends it as the API name (measured), so it is the name a body may carry. In the sandbox,
+  a turn with no model and no default is refused with why. The optional Zen header drops were not
+  made: F's nginx can drop them only by editing `fd-proxy-init`, which is an image rebuild.
 - **I-R9, failure.** A model that is down refuses the turn before it starts
   (`localModelUnavailable`), naming its URL; the turn never runs unproxied or unconfined. The
   header label is unchanged.
