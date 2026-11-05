@@ -3210,6 +3210,7 @@ asks `AgentRuntimeChoice.choose`:
 | Container (`AgentContainer`, Docker or OrbStack) | the VM is not this Mac's runtime, and `docker` answers | the turn's proxy container only | in a container |
 | Refused (`AgentSandboxError.containerUnavailable`) | the runtime that is this Mac's is installed but not ready | nothing: the turn fails with the reason | (none) |
 | Sandbox (`AgentSandbox.wrap`, F-R1) | neither runtime is installed: the VM is not this Mac's, and no `docker` command or runtime socket | see below | sandboxed |
+| Local model (stream I, `AgentLocalModel`) | an opencode turn whose model's provider is not `opencode`, in any of the runtimes above | the user's model on the Mac's loopback through Flight Deck's own proxy: exactly `POST <base>/chat/completions` and `GET <base>/models`, no credential | unchanged |
 
 The five cases, in order:
 1. The VM is ready: the turn runs in the VM.
@@ -3218,6 +3219,42 @@ The five cases, in order:
 3. Docker is installed and answering: Docker.
 4. Docker is installed but failing: refused (re-review 3 N-2b).
 5. Neither is installed: the sandbox, with why (`AgentLaunch.confinementNote`).
+
+*A local model (stream I, 2026-11-05).* An opencode turn on a provider other than `opencode`
+(Ollama behind Headroom, say) reaches that model through Flight Deck's own login proxy, in every
+runtime, and nothing else on the Mac. `AgentLocalModel.provider` reads the user's opencode config
+as opencode 1.18.34 does (measured with stand-in servers): `config.json`, `opencode.json`,
+`opencode.jsonc` in `$XDG_CONFIG_HOME/opencode` (else `~/.config/opencode`), then the file
+`OPENCODE_CONFIG` names, deep-merged, read only. The model is `-m`, else the config's `model`. The
+provider must be `@ai-sdk/openai-compatible` and have `options.baseURL` (opencode ignores
+`_baseURL`: measured, "undefined/chat/completions"). `AgentLocalUpstream.parse` accepts only `http`
+or `https` to `localhost`, `127.0.0.1` or `::1`, any port, no user, query, fragment, escape or dot
+segment; `localhost` is taken as 127.0.0.1, never asked of DNS. The plan (`AgentProxyPlan.local`)
+has no token, and its allow-list is `POST ^<base>/chat/completions$` and `GET ^<base>/models$`
+(no query on either), checked after normalisation and forwarded as checked (F's H-1). The proxy
+drops `Authorization`, `Proxy-Authorization`, cookies and key headers, sets `Host` to the loopback
+address and port, and streams answers as they arrive. A model that is down refuses the turn
+(`AgentSandboxError.localModelUnavailable`) naming its URL; a request after that gets a 502 naming it.
+The agent's opencode config (`OPENCODE_CONFIG_CONTENT`, which outranks a repo's `opencode.json`,
+measured) holds the provider's `npm`, `name` and `models` and the proxy's base URL, never a key.
+How each runtime reaches the proxy:
+- **Micro-VM:** the helper's in-process proxy, plain HTTP (or TLS, as the base URL says) to the
+  model's port; the guest's nginx forwards `fd-proxy:8080` to the relayed socket as for every CLI.
+- **Docker (`AgentStdioRelay`):** OrbStack 2.2.5 carries no unix socket between the Mac and a
+  container in either direction (measured: `ECONNREFUSED` on a bind-mounted Mac socket, as root
+  and uid 1000, folder or file, ro or rw; the reverse refused on the Mac too), and the sidecar may
+  not reach the Mac's loopback. So there is no nginx sidecar and no egress network: the sidecar is
+  `docker run -i` of the image's Perl, `fd-proxy:8080` on the turn's internal network alone, uid
+  1001, no capability, which frames each connection over its stdio to the runner's in-process
+  proxy (a socket pair per connection). It exits when its stdin closes (measured: 0.65 s after its
+  owner's SIGKILL). No image change.
+- **Sandbox:** the proxy listens on one ephemeral `127.0.0.1` port (`startLoopback`), the profile
+  allows `(remote ip4 "localhost:<port>")` after its loopback deny, and the turn's config points
+  the provider there. The model's own port and every other stay denied.
+
+Idle: the proxy waits up to `upstreamIdle` (3600 s) for the model; a cold `qwen3-coder:32k` gave
+its first token after 18.4 s through Headroom (warm 0.9 s), so the local upstream has no limit of
+its own. The 120 s idle applies to the agent's side while it sends a request.
 
 *The micro-VM (stream H).* The owner is `flightdeck-agent-vm`, in Contents/MacOS beside
 `flightdeck`. It is the only executable that links Apple's Containerization (pinned `exact`

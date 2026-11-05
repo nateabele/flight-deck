@@ -1333,3 +1333,45 @@ The code (`Sources/IntakeKit/AgentContainer/AgentMicroVM.swift`, `AgentLoginProx
 - **H-R8, resources.** 8 vCPUs (G: a first `rg` over this repo in 1.3 s, against 4 s with 2) and a
   2 GiB guest per turn (`AgentMicroVM.cpus`, `memoryMiB`).
 - **Header.** "in a VM", "in a container" or "sandboxed" (a Mac with neither runtime installed).
+
+## Errata: wave 2 I (a local model, 2026-11-05)
+
+Stream I: a confined opencode planning turn reaches the user's local model (Ollama behind
+Headroom) through Flight Deck's own login proxy, chat paths only (the maintainer's decision, 2026-11-05:
+"Proxy chat paths only"). The code (`AgentLocalModel.swift`, `AgentStdioRelay.swift`, and the
+local branches of `AgentLogin`, `AgentProxyRules`, `AgentLoginProxy`, `AgentContainer`,
+`AgentMicroVM` and `AgentSandbox`) and `docs/ARCHITECTURE.md` ("Agent confinement", "A local
+model") are the truth.
+
+- **I-R1, which model.** `-m`, else the config's `model`. A model of the `opencode` provider keeps
+  the Zen path exactly as before. Any other provider is read from the user's opencode config, as
+  opencode 1.18.34 reads it (measured with five stand-in servers): `config.json`, `opencode.json`,
+  `opencode.jsonc` in `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`, then `OPENCODE_CONFIG`,
+  deep-merged. Read only.
+- **I-R2, the effective base URL is `options.baseURL`.** Measured: with the key spelled
+  `_baseURL` (the maintainer's config on 2026-11-05) opencode has no base URL and fails every turn
+  ("undefined/chat/completions cannot be parsed as a URL"), confined or not. That provider is
+  refused with a reason that names `_baseURL`. `sync-ollama-models.py` writes `baseURL`.
+- **I-R3, loopback only.** `http` or `https` to `localhost`, `127.0.0.1` or `::1`, any port.
+  `localhost` is 127.0.0.1, never DNS's answer. Anything else is refused, naming the URL. Only an
+  `@ai-sdk/openai-compatible` provider is accepted (its chat path is the one the allow-list names).
+- **I-R4, the allow-list.** Exactly `POST <base>/chat/completions` and `GET <base>/models`, no
+  query string, after normalisation; the checked path goes upstream. A `POST` rule exists only in a
+  local plan (nginx knows `ANY` and `GET`).
+- **I-R5, no credential.** The proxy drops `Authorization`, `Proxy-Authorization`, `Cookie`,
+  `Cookie2`, `X-Api-Key` and `Api-Key`, and sets none. The provider's `apiKey` and `headers` never
+  reach the agent. Measured: Ollama 0.31.1 and Headroom answer `/v1/chat/completions` with no key.
+- **I-R6, Docker.** OrbStack 2.2.5 carries no unix socket between the Mac and a container in
+  either direction (measured), so the in-process proxy is reached through a stdio relay
+  (`AgentStdioRelay`): the sidecar is `docker run -i` of the agent image's Perl as uid 1001 with
+  no capability, on the turn's internal network alone, framing each connection to the runner's
+  proxy. No nginx sidecar, no egress network, no `host.docker.internal`, no image change. Docker
+  Desktop is not installed here; the relay does not depend on its socket sharing.
+- **I-R7, sandbox.** The proxy listens on one ephemeral loopback port; the profile allows that
+  port alone after its loopback deny. A provider whose base URL is not on loopback runs as before
+  (direct, the sandbox's network open); one on loopback that is down refuses the turn.
+- **I-R8, idle.** No separate limit: the proxy waits up to 3600 s for the model (`upstreamIdle`).
+  Measured: a cold `qwen3-coder:32k` first token after 18.4 s through Headroom, warm 0.9 s.
+- **I-R9, failure.** A model that is down refuses the turn before it starts
+  (`localModelUnavailable`), naming its URL; the turn never runs unproxied or unconfined. The
+  header label is unchanged.

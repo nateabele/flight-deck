@@ -391,6 +391,15 @@ Spec §5, §6, §10, §11, with the plan's rulings R1–R9 and the ledger's ruli
   runs and `scripts/agent-vm-pins.sh` writes them; until then Docker is used. Seeding, merging,
   the owner-marker sweep and the read-only visuals share are the containers'. The header says
   "in a VM". See ARCHITECTURE.md, "Agent confinement", and the spec's "Errata: wave 2 H".
+  **Wave 2 stream I (a local model):** an opencode turn on a provider other than `opencode`
+  (Ollama behind Headroom) reaches it through Flight Deck's own login proxy, in every runtime:
+  exactly `POST <base>/chat/completions` and `GET <base>/models`, no credential, the base URL
+  read from the user's opencode config (`options.baseURL`, loopback only; `_baseURL` is ignored by
+  opencode and refused with a reason). The VM's helper proxy speaks plain HTTP to the model's
+  port; Docker reaches the runner's in-process proxy through a stdio relay sidecar
+  (`AgentStdioRelay`, OrbStack carries no unix socket); the sandbox allows the proxy's one
+  loopback port. A model that is down refuses the turn naming its URL. See the spec's
+  "Errata: wave 2 I".
   At most 2 turns run at once per intake (R3). Actions are validated (R6) and retried twice.
 - **Accepting a diff** (`ThreadAccept.append`, used by the Mac's `decideDiff` and the phone's
   `phoneDiffDecide`): `applyThreadDiff` is composed on the newest version of the head — the last
