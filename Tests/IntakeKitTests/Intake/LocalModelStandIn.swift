@@ -1,6 +1,21 @@
 import Darwin
 import Foundation
 
+/// A loopback port nothing listens on: bound, then closed without ever listening. A stopped
+/// listener is no such port: under heavy load (measured, load average over 200) a listener closed
+/// while its thread is blocked in `accept` went on answering. For "the model is down" tests.
+func closedLoopbackPort() -> UInt16 {
+    let sock = socket(AF_INET, SOCK_STREAM, 0)
+    defer { close(sock) }
+    var addr = sockaddr_in()
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+    _ = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+    var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+    _ = withUnsafeMutablePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(sock, $0, &len) } }
+    return UInt16(bigEndian: addr.sin_port)
+}
+
 /// Stream I's stand-in for the user's local model (Ollama behind Headroom): an OpenAI-compatible
 /// server on a random loopback port. It records every request it gets (method, path, headers,
 /// body) and answers `POST …/chat/completions` with a streamed SSE reply in two chunks a little

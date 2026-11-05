@@ -191,9 +191,7 @@ final class AgentLocalModelTests: XCTestCase {
     }
 
     func testALocalEndpointThatIsDownRefusesTheTurnNamingItsURL() throws {
-        let server = try XCTUnwrap(LocalModelListener())
-        let port = server.port
-        server.stop()
+        let port = closedLoopbackPort()
         let home = try stagedHome("http://localhost:\(port)/v1")
         XCTAssertThrowsError(try AgentLogin(keychain: { _ in nil }, userHome: home).stage(.opencode, environment: [:], arguments: ["-m", "ollama/llama3.2:latest"])) { error in
             XCTAssertEqual(error as? AgentContainerError,

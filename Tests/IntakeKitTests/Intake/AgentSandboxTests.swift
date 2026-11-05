@@ -899,9 +899,7 @@ extension AgentSandboxTests {
     /// Decision 8, sandboxed: the model down refuses the turn, naming its URL; the sandbox never
     /// runs it unproxied. OpenCode's own models and remote providers are untouched.
     func testASandboxedLocalTurnWithTheModelDownIsRefusedAndOtherModelsAreUntouched() throws {
-        let model = try XCTUnwrap(LocalModelStandIn())
-        let url = model.baseURL
-        model.stop()
+        let url = "http://localhost:\(closedLoopbackPort())/v1"
         let config = home.appendingPathComponent(".config/opencode", isDirectory: true)
         try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
         try Data(#"{"provider":{"ollama":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"\#(url)"},"models":{"m":{}}},"remote":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"https://api.example.com/v1"},"models":{"m":{}}}}}"#.utf8)

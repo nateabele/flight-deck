@@ -309,8 +309,7 @@ final class AgentLoginProxyTests: XCTestCase {
 
     func testAnUnreachableUpstreamIsA502() throws {
         let rules = try AgentProxyRules(AgentProxyPlan(upstream: "localhost", token: nil, allowedPaths: ["ANY ^/a$"]))
-        upstream.stop()
-        let p = AgentLoginProxy(socketPath: folder.appendingPathComponent("q.sock").path, rules: rules, port: upstream.port, tls: false)
+        let p = AgentLoginProxy(socketPath: folder.appendingPathComponent("q.sock").path, rules: rules, port: closedLoopbackPort(), tls: false)
         try p.start()
         defer { p.stop() }
         XCTAssertTrue(try send(p, "GET /a HTTP/1.1\r\n\r\n").hasPrefix("HTTP/1.1 502"))
@@ -373,12 +372,12 @@ final class AgentLoginProxyTests: XCTestCase {
 
     /// Decision 8: a local model that is down fails the request with a reason naming its URL.
     func testALocalModelThatIsDownIsA502NamingItsURL() throws {
-        upstream.stop()
-        let p = try localProxy(port: upstream.port)
+        let down = closedLoopbackPort()
+        let p = try localProxy(port: down)
         defer { p.stop() }
         let answer = try send(p, "POST /v1/chat/completions HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
         XCTAssertTrue(answer.hasPrefix("HTTP/1.1 502"), answer)
-        XCTAssertTrue(answer.hasSuffix("fd-proxy: the local model at http://localhost:\(upstream.port)/v1 is not answering\n"), answer)
+        XCTAssertTrue(answer.hasSuffix("fd-proxy: the local model at http://localhost:\(down)/v1 is not answering\n"), answer)
     }
 
     /// The sandbox's way in: the same proxy on one ephemeral loopback port.

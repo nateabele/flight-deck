@@ -320,7 +320,9 @@ final class AgentMicroVMTests: XCTestCase {
         XCTAssertEqual(built.port, model.port); XCTAssertFalse(built.tls)
 
         // The model down: refused, naming the URL; never another runtime or unconfined.
-        model.stop()
+        let down = closedLoopbackPort()
+        try Data(#"{"provider":{"ollama":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"http://localhost:\#(down)/v1"},"models":{"llama3.2:latest":{}}}}}"#.utf8)
+            .write(to: config.appendingPathComponent("opencode.json"))
         do {
             let refused = try await sandbox.confine(("opencode", ["run", "-m", "ollama/llama3.2:latest", "--", "hi"], []),
                                                     environment: ["PATH": "/usr/bin:/bin"], cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
@@ -328,7 +330,7 @@ final class AgentMicroVMTests: XCTestCase {
             XCTFail("a local model that is down refuses the turn")
         } catch {
             guard case .localModelUnavailable(let why) = error else { return XCTFail("\(error)") }
-            XCTAssertTrue(why.contains("http://localhost:\(model.port)/v1") && why.contains("not answering"), why)
+            XCTAssertTrue(why.contains("http://localhost:\(down)/v1") && why.contains("not answering"), why)
             XCTAssertTrue(error.action(for: "opencode").contains("local model"), error.action(for: "opencode"))
         }
     }
