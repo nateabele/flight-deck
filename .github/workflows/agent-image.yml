@@ -1,0 +1,116 @@
+# Publishes what Flight Deck's planning-agent micro-VM downloads on first use (planning v2 wave 2,
+# stream H), both public on GHCR and pulled anonymously:
+#   - the agent image, built for linux/arm64 from Sources/IntakeKit/AgentContainer/Dockerfile
+#     (stream F's, the one source of truth for what the agents run), as
+#     ghcr.io/<owner>/flight-deck/agent;
+#   - the guest kernel, built from apple/containerization's own `kernel/` configuration at the
+#     package version project.yml pins, as a one-blob OCI artifact
+#     ghcr.io/<owner>/flight-deck/agent-kernel, the kernel's GPL-2.0 source tarball and
+#     configuration beside it.
+# Each job ends by printing an `FD_PIN` line; scripts/agent-vm-pins.sh <run id> copies them into
+# Sources/IntakeKit/AgentContainer/AgentVMPins.swift. The GHCR packages must be public (once, in
+# the package settings) for Flight Deck's anonymous pull.
+name: Agent VM image and kernel
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - Sources/IntakeKit/AgentContainer/Dockerfile
+      - .github/workflows/agent-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  # project.yml: Containerization `exactVersion`; AgentVMPins.containerization.
+  CONTAINERIZATION_VERSION: 0.54.0
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Name the image
+        id: name
+        run: |
+          set -euo pipefail
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          # The same tag the Docker runtime uses locally: the Dockerfile's sha256, first 16 hex.
+          tag=$(sha256sum Sources/IntakeKit/AgentContainer/Dockerfile | cut -c1-16)
+          echo "ref=ghcr.io/$owner/flight-deck/agent:$tag" >> "$GITHUB_OUTPUT"
+      - name: Build and push (linux/arm64)
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: Sources/IntakeKit/AgentContainer
+          file: Sources/IntakeKit/AgentContainer/Dockerfile
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.name.outputs.ref }}
+      - name: Print the digest
+        run: |
+          echo "FD_PIN image ${{ steps.build.outputs.digest }}"
+          echo "Agent image: ${{ steps.name.outputs.ref }}@${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+
+  kernel:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: apple/containerization
+          ref: ${{ env.CONTAINERIZATION_VERSION }}
+          path: containerization
+      - name: Build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bc bison flex gcc make libelf-dev libssl-dev xz-utils
+      - name: Fetch the kernel source Containerization names
+        id: source
+        run: |
+          set -euo pipefail
+          url=$(sed -n 's/^KSOURCE ?= //p' containerization/kernel/Makefile)
+          version=$(basename "$url" .tar.xz | sed 's/^linux-//')
+          curl -fsSL --retry 3 -o "linux-$version.tar.xz" "$url"
+          # kernel.org's published checksums for the release.
+          curl -fsSL --retry 3 -o sha256sums.asc "$(dirname "$url")/sha256sums.asc"
+          grep " linux-$version.tar.xz\$" sha256sums.asc | sha256sum -c -
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build (Containerization's config-arm64, as its kernel/build.sh does)
+        run: |
+          set -euo pipefail
+          mkdir kbuild
+          tar -xf "linux-${{ steps.source.outputs.version }}.tar.xz" -C kbuild --strip-components=1
+          cp containerization/kernel/config-arm64 kbuild/.config
+          cd kbuild
+          make ARCH=arm64 olddefconfig
+          make ARCH=arm64 -j"$(nproc)" LOCALVERSION="-cz-${CONTAINERIZATION_VERSION}" Image
+          cp arch/arm64/boot/Image ../vmlinux
+      - uses: oras-project/setup-oras@v1
+      - name: Push the kernel, its source and its configuration
+        run: |
+          set -euo pipefail
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          ref=ghcr.io/$owner/flight-deck/agent-kernel:${{ steps.source.outputs.version }}-cz${CONTAINERIZATION_VERSION}
+          cp containerization/kernel/config-arm64 config-arm64
+          echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
+          oras push "$ref" --artifact-type application/vnd.flightdeck.agent-kernel.v1 \
+            vmlinux:application/vnd.flightdeck.kernel.arm64 \
+            "linux-${{ steps.source.outputs.version }}.tar.xz:application/x-xz" \
+            config-arm64:text/plain
+          # The kernel's blob digest is its sha256: what Flight Deck pins and fetches.
+          sha=$(sha256sum vmlinux | cut -d' ' -f1)
+          echo "FD_PIN kernel $sha"
+          echo "Kernel: $ref, vmlinux sha256 $sha ($(stat -c %s vmlinux) bytes)" >> "$GITHUB_STEP_SUMMARY"
