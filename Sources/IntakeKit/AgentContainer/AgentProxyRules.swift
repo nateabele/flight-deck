@@ -28,8 +28,10 @@ public struct AgentProxyRules: Sendable {
     public let rules: [Rule]
     /// Review H-1: the paths where an `Upgrade` is passed (the plan's `upgradePaths`).
     public let upgradePatterns: [String]
-    /// nginx's `client_max_body_size 64m`.
-    public static let bodyLimit = 64 * 1024 * 1024
+    /// Review H-2: 32 MiB, the coordinator's figure. The largest body measured from a real turn here
+    /// was far smaller (one-word prompts); a long claude thread with images stays well under it.
+    /// F's nginx allowed 64m, but buffered nothing; this proxy streams too, and the cap bounds a turn.
+    public static let bodyLimit = 32 * 1024 * 1024
     /// Longer request heads are refused (nginx's `large_client_header_buffers` is 4 × 8k).
     public static let headLimit = 64 * 1024
 

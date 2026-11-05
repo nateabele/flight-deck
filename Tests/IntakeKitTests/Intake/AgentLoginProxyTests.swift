@@ -129,6 +129,157 @@ final class AgentLoginProxyTests: XCTestCase {
         XCTAssertTrue(answer.contains("ECHO:FRAME-1"), "frames pass once the upstream switched: \(answer)")
     }
 
+    // MARK: - Review H-2: bounded connections, memory and time
+
+    private func limitedProxy(_ sock: String, upstreamPort: UInt16) throws -> AgentLoginProxy {
+        let rules = try AgentProxyRules(AgentProxyPlan(upstream: "localhost", token: "DECOY-TOKEN", allowedPaths: ["ANY ^/v1/messages$"]))
+        let p = AgentLoginProxy(socketPath: folder.appendingPathComponent(sock).path, rules: rules, port: upstreamPort, tls: false,
+                                limits: .init(connections: 16, headDeadline: 1, idle: 3, upstreamIdle: 30))
+        try p.start()
+        return p
+    }
+
+    private func connectUnix(_ path: String) -> Int32 {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { raw in for (i, b) in path.utf8.enumerated() { raw[i] = b } }
+        let ok = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+        var one: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        if ok != 0 { close(fd); return -1 }
+        return fd
+    }
+
+    /// The reviewer's first load: many connections each streaming a large body to an upstream
+    /// that accepts and never reads. Measured as this process's footprint and threads (the proxy
+    /// runs in it, as it does in the helper): bounded by the connection cap and backpressure.
+    func testManyLargeBodiesToAStalledUpstreamStayBounded() throws {
+        Self.raiseFileLimit()
+        let hole = try XCTUnwrap(BlackHole())
+        defer { hole.stop() }
+        let p = try limitedProxy("b.sock", upstreamPort: hole.port)
+        defer { p.stop() }
+        let before = (Self.footprint(), Self.threads())
+        let body = 32 * 1024 * 1024
+        let chunk = [UInt8](repeating: 0, count: 1 << 20)
+        let group = DispatchGroup()
+        let busy = Counter()
+        // The peak while the load runs, sampled every 100 ms.
+        let peak = Peak()
+        let sampling = Flag()
+        Thread.detachNewThread {
+            while !sampling.isSet { peak.see(footprint: Self.footprint(), threads: Self.threads()); usleep(100_000) }
+        }
+        for _ in 0..<64 {
+            group.enter()
+            Thread.detachNewThread { [self] in
+                defer { group.leave() }
+                let fd = connectUnix(p.socketPath)
+                guard fd >= 0 else { return }
+                defer { close(fd) }
+                var timeout = timeval(tv_sec: 2, tv_usec: 0)
+                setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+                _ = "POST /v1/messages HTTP/1.1\r\nContent-Length: \(body)\r\n\r\n".withCString { write(fd, $0, strlen($0)) }
+                var sent = 0
+                while sent < body {
+                    let n = chunk.withUnsafeBytes { write(fd, $0.baseAddress, min($0.count, body - sent)) }
+                    if n <= 0 { break }
+                    sent += n
+                }
+                if sent >= body { busy.add() }
+            }
+        }
+        _ = group.wait(timeout: .now() + 60)
+        sampling.set()
+        let during = peak.value
+        print("FD-MEASURE H-2 large bodies: footprint \(before.0 / 1_048_576) -> \(during.0 / 1_048_576) MiB, threads \(before.1) -> \(during.1), bodies fully sent \(busy.value)")
+        XCTAssertLessThan(during.0 - before.0, 200 * 1_048_576, "the proxy buffers no body it can't pass on")
+        XCTAssertLessThan(during.1 - before.1, 40, "threads stay bounded")
+        XCTAssertLessThanOrEqual(hole.accepted, 16, "at most the cap reaches the upstream at once")
+    }
+
+    /// The reviewer's second load: thousands of connections that never send a head. Over the
+    /// cap they are turned away at once; under it they close at the head deadline.
+    func testThousandsOfIdleConnectionsAreTurnedAwayOrClosedAtTheHeadDeadline() throws {
+        Self.raiseFileLimit()
+        let p = try limitedProxy("i.sock", upstreamPort: upstream.port)
+        defer { p.stop() }
+        let before = Self.threads()
+        var fds: [Int32] = []
+        for _ in 0..<3000 { let fd = connectUnix(p.socketPath); if fd >= 0 { fds.append(fd) } }
+        defer { fds.forEach { close($0) } }
+        usleep(300_000)
+        let during = Self.threads()
+        print("FD-MEASURE H-2 idle connections: \(fds.count) open, threads \(before) -> \(during)")
+        XCTAssertLessThan(during - before, 40, "no thread per idle connection")
+        usleep(1_800_000)
+        var closed = 0
+        var turnedAway = 0
+        for fd in fds {
+            var flags = fcntl(fd, F_GETFL); flags |= O_NONBLOCK; _ = fcntl(fd, F_SETFL, flags)
+            var buffer = [UInt8](repeating: 0, count: 64)
+            let n = read(fd, &buffer, buffer.count)
+            if n == 0 { closed += 1 } else if n > 0, String(decoding: buffer[0..<n], as: UTF8.self).hasPrefix("HTTP/1.1 503") { turnedAway += 1 }
+        }
+        print("FD-MEASURE H-2 idle connections: \(turnedAway) answered 503, \(closed) closed at the head deadline")
+        XCTAssertGreaterThanOrEqual(turnedAway, fds.count - 16, "over the cap: refused at once")
+        XCTAssertGreaterThan(fds.count, 2000)
+        XCTAssertEqual(closed + turnedAway, fds.count, "every one turned away or closed after the head deadline")
+        XCTAssertEqual(upstream.connections, 0)
+    }
+
+    /// Slowloris: a head trickled in a byte at a time is closed at the deadline, not per read.
+    func testAHeadTrickledInSlowlyIsClosedAtTheDeadline() throws {
+        let p = try limitedProxy("s.sock", upstreamPort: upstream.port)
+        defer { p.stop() }
+        let fd = connectUnix(p.socketPath)
+        defer { close(fd) }
+        let started = Date()
+        var closedAt: TimeInterval?
+        for byte in "POST /v1/messages HTTP/1.1\r\nX: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".utf8 {
+            var b = byte
+            if write(fd, &b, 1) <= 0 { closedAt = Date().timeIntervalSince(started); break }
+            usleep(200_000)
+        }
+        if closedAt == nil { closedAt = Date().timeIntervalSince(started) }
+        XCTAssertLessThan(try XCTUnwrap(closedAt), 3, "closed at the 1 s head deadline")
+        XCTAssertEqual(upstream.connections, 0)
+    }
+
+    /// A body over the cap is refused with a 413 before any of it goes upstream.
+    func testABodyOverTheCapIsRefusedBeforeItGoesUpstream() throws {
+        let p = try limitedProxy("o.sock", upstreamPort: upstream.port)
+        defer { p.stop() }
+        let answer = try send(p, "POST /v1/messages HTTP/1.1\r\nContent-Length: \(AgentProxyRules.bodyLimit + 1)\r\n\r\nxx")
+        XCTAssertTrue(answer.hasPrefix("HTTP/1.1 413"), answer)
+        XCTAssertEqual(upstream.connections, 0)
+        XCTAssertEqual(AgentProxyRules.bodyLimit, 32 * 1024 * 1024)
+    }
+
+    static func raiseFileLimit() {
+        var limit = rlimit()
+        getrlimit(RLIMIT_NOFILE, &limit)
+        limit.rlim_cur = min(limit.rlim_max, 12_000)
+        setrlimit(RLIMIT_NOFILE, &limit)
+    }
+
+    static func threads() -> Int {
+        var list: thread_act_array_t?
+        var count: mach_msg_type_number_t = 0
+        guard task_threads(mach_task_self_, &list, &count) == KERN_SUCCESS, let list else { return -1 }
+        for i in 0..<Int(count) { mach_port_deallocate(mach_task_self_, list[i]) }
+        vm_deallocate(mach_task_self_, vm_address_t(bitPattern: list), vm_size_t(Int(count) * MemoryLayout<thread_t>.stride))
+        return Int(count)
+    }
+
+    static func footprint() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
+        return kr == KERN_SUCCESS ? Int(info.phys_footprint) : -1
+    }
+
     func testTheSocketIsTheOwnersAlone() throws {
         let p = try proxy(["ANY ^/v1/messages$"])
         defer { p.stop() }
@@ -241,4 +392,60 @@ private final class EchoAfter101: @unchecked Sendable {
     }
 
     func stop() { shutdown(fd, SHUT_RDWR); close(fd) }
+}
+
+/// An upstream that accepts and never reads: what a slow vendor looks like to a flood.
+private final class BlackHole: @unchecked Sendable {
+    let port: UInt16
+    private let fd: Int32
+    private let lock = NSLock()
+    private var held: [Int32] = []
+    var accepted: Int { lock.lock(); defer { lock.unlock() }; return held.count }
+
+    init?() {
+        let sock = socket(AF_INET, SOCK_STREAM, 0)
+        guard sock >= 0 else { return nil }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        guard bound == 0, listen(sock, 256) == 0 else { close(sock); return nil }
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(sock, $0, &len) } }
+        port = UInt16(bigEndian: addr.sin_port)
+        fd = sock
+        Thread.detachNewThread { [self] in
+            while true {
+                let c = accept(sock, nil, nil)
+                guard c >= 0 else { return }
+                lock.lock(); held.append(c); lock.unlock()
+            }
+        }
+    }
+
+    func stop() {
+        shutdown(fd, SHUT_RDWR); close(fd)
+        lock.lock(); held.forEach { close($0) }; held = []; lock.unlock()
+    }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func add() { lock.lock(); n += 1; lock.unlock() }
+    var value: Int { lock.lock(); defer { lock.unlock() }; return n }
+}
+
+private final class Peak: @unchecked Sendable {
+    private let lock = NSLock()
+    private var f = 0, t = 0
+    func see(footprint: Int, threads: Int) { lock.lock(); f = max(f, footprint); t = max(t, threads); lock.unlock() }
+    var value: (Int, Int) { lock.lock(); defer { lock.unlock() }; return (f, t) }
+}
+
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+    func set() { lock.lock(); on = true; lock.unlock() }
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return on }
 }

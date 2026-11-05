@@ -9,7 +9,10 @@ import os
 /// `AgentProxyRules` (F's nginx rules); an allowed one goes to the one upstream host over TLS
 /// (Network.framework, the system's trust) with the real token set there, and its body is
 /// forwarded exactly as framed, never a request pipelined after it. A WebSocket upgrade is
-/// relayed both ways once allowed. Refusals are logged by method and path; nothing else is.
+/// relayed both ways only on a planned path and after the upstream's 101 (review H-1). It holds
+/// at most `Limits.connections` connections, waits for each send before the next read, and closes
+/// a head that takes over 10 s or a side silent too long (review H-2). Refusals are logged by
+/// method and path; nothing else is.
 public final class AgentLoginProxy: @unchecked Sendable {
     public let socketPath: String
     let rules: AgentProxyRules
@@ -18,15 +21,30 @@ public final class AgentLoginProxy: @unchecked Sendable {
     private let lock = NSLock()
     private var listener: Int32 = -1
     private var refused: [String] = []
+    private var refusedCount = 0
+    private var active = 0
     static let log = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "AgentLoginProxy")
 
     public convenience init(socketPath: String, rules: AgentProxyRules) {
         self.init(socketPath: socketPath, rules: rules, port: 443, tls: true)
     }
 
+    /// Review H-2: what one turn's proxy may hold at once, and for how long.
+    struct Limits: Sendable {
+        /// Connections served at once; more are answered 503 and closed.
+        var connections = 16
+        /// Seconds for a request head to arrive in full (slowloris).
+        var headDeadline: TimeInterval = 10
+        /// Seconds the agent's side may be silent once a request is under way.
+        var idle: TimeInterval = 120
+        /// Seconds the upstream may be silent (nginx's `proxy_read_timeout 3600s`, as F).
+        var upstreamIdle: TimeInterval = 3600
+    }
+    let limits: Limits
+
     /// Tests only: a plain-TCP upstream on `port`.
-    init(socketPath: String, rules: AgentProxyRules, port: UInt16, tls: Bool) {
-        self.socketPath = socketPath; self.rules = rules; self.port = port; self.tls = tls
+    init(socketPath: String, rules: AgentProxyRules, port: UInt16, tls: Bool, limits: Limits = Limits()) {
+        self.socketPath = socketPath; self.rules = rules; self.port = port; self.tls = tls; self.limits = limits
     }
 
     /// Each refusal so far, `<method> <path>`.
@@ -54,10 +72,24 @@ public final class AgentLoginProxy: @unchecked Sendable {
         Thread.detachNewThread { [self] in
             while true {
                 let client = accept(fd, nil, nil)
-                if client < 0 { if errno == EINTR { continue }; return }
+                if client < 0 { if errno == EINTR || errno == ECONNABORTED || errno == EMFILE { continue }; return }
                 var one: Int32 = 1
                 setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-                Thread.detachNewThread { self.serve(client) }
+                // Review H-2: a fixed number of connections at once, each on its own thread (at most
+                // two with a tunnel); over the cap, answered 503 here and closed, no thread made.
+                lock.lock()
+                let admitted = active < limits.connections
+                if admitted { active += 1 }
+                lock.unlock()
+                guard admitted else {
+                    Self.reply(client, status: "503 Service Unavailable", body: "fd-proxy: too many connections\n")
+                    close(client)
+                    continue
+                }
+                Thread.detachNewThread {
+                    self.serve(client)
+                    self.lock.lock(); self.active -= 1; self.lock.unlock()
+                }
             }
         }
     }
@@ -71,10 +103,17 @@ public final class AgentLoginProxy: @unchecked Sendable {
         unlink(socketPath)
     }
 
-    private func refuse(_ client: Int32, _ line: String) {
-        lock.lock(); refused.append(line); lock.unlock()
-        Self.log.notice("fd-proxy refused \(line, privacy: .public)")
-        Self.reply(client, status: "403 Forbidden", body: "fd-proxy: path not allowed\n")
+    /// Logs a refusal: the first 64 one by one, then one line per 1,000 (review H-2: a flood of
+    /// refusals is not a flood of log lines). The list keeps the first 256 for tests and teardown.
+    private func refuse(_ client: Int32, _ line: String, status: String = "403 Forbidden", body: String = "fd-proxy: path not allowed\n") {
+        lock.lock()
+        refusedCount += 1
+        let n = refusedCount
+        if refused.count < 256 { refused.append(line) }
+        lock.unlock()
+        if n <= 64 { Self.log.notice("fd-proxy refused \(line, privacy: .public)") }
+        else if n % 1000 == 0 { Self.log.notice("fd-proxy refused \(n, privacy: .public) requests this turn") }
+        Self.reply(client, status: status, body: body)
     }
 
     static func reply(_ client: Int32, status: String, body: String) {
@@ -95,13 +134,34 @@ public final class AgentLoginProxy: @unchecked Sendable {
         }
     }
 
+    static func setReadTimeout(_ fd: Int32, _ seconds: TimeInterval) {
+        let whole = max(0, seconds)
+        var timeout = timeval(tv_sec: Int(whole), tv_usec: Int32((whole - Double(Int(whole))) * 1_000_000))
+        if timeout.tv_sec == 0 && timeout.tv_usec == 0 { timeout.tv_usec = 1000 }
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    }
+
+    /// Sends `data` upstream and waits until Network.framework has taken it (review H-2:
+    /// backpressure, so the proxy never holds more than one read of the agent's body).
+    static func sendWaiting(_ connection: NWConnection, _ data: Data?, final: Bool = false, timeout: TimeInterval) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        let failed = Flag()
+        connection.send(content: data, contentContext: final ? .finalMessage : .defaultMessage, isComplete: final,
+                        completion: .contentProcessed { error in if error != nil { failed.set() }; done.signal() })
+        return done.wait(timeout: .now() + timeout) == .success && !failed.isSet
+    }
+
     private func serve(_ client: Int32) {
         defer { close(client) }
-        // The head, and whatever of the body came with it.
+        // The head, within the head deadline as a whole (a trickled head is closed, not timed per read).
         var buffer = [UInt8](repeating: 0, count: 65536)
         var received = Data()
         var headEnd: Range<Data.Index>?
+        let deadline = Date().addingTimeInterval(limits.headDeadline)
         while headEnd == nil {
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0 else { return }
+            Self.setReadTimeout(client, left)
             let n = read(client, &buffer, buffer.count)
             if n < 0, errno == EINTR { continue }
             guard n > 0 else { return }
@@ -109,11 +169,19 @@ public final class AgentLoginProxy: @unchecked Sendable {
             headEnd = received.range(of: Data("\r\n\r\n".utf8))
             if headEnd == nil, received.count > AgentProxyRules.headLimit { return refuse(client, "(a request head over 64 KiB)") }
         }
+        Self.setReadTimeout(client, limits.idle)
         let head = received[received.startIndex..<headEnd!.upperBound]
-        var rest = Data(received[headEnd!.upperBound...])
+        let rest = Data(received[headEnd!.upperBound...])
         guard let request = AgentProxyRules.Request.parse(Data(head)) else {
-            let words = String(decoding: head.prefix(200), as: UTF8.self).split(separator: " ", maxSplits: 2)
-            return refuse(client, "\(AgentProxyRules.printable(String(words.first ?? "?"))) (a malformed request)")
+            let text = String(decoding: head.prefix(4096), as: UTF8.self)
+            let words = text.split(separator: " ", maxSplits: 2)
+            let method = AgentProxyRules.printable(String(words.first ?? "?"))
+            if let length = text.components(separatedBy: "\r\n").first(where: { $0.lowercased().hasPrefix("content-length:") })
+                .flatMap({ Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) }), length > AgentProxyRules.bodyLimit {
+                return refuse(client, "\(method) (a body over \(AgentProxyRules.bodyLimit / 1_048_576) MiB)", status: "413 Content Too Large",
+                              body: "fd-proxy: request body too large\n")
+            }
+            return refuse(client, "\(method) (a malformed request)")
         }
         let decision = rules.decide(request)
         guard case .forward(let upstreamHead, let upgrade) = decision else {
@@ -129,32 +197,32 @@ public final class AgentLoginProxy: @unchecked Sendable {
         connection.stateUpdateHandler = { s in
             switch s {
             case .ready: ready.signal()
-            case .failed, .cancelled: state.set(); ready.signal()
-            case .waiting: state.set(); ready.signal()
+            case .failed, .cancelled, .waiting: state.set(); ready.signal()
             default: break
             }
         }
         connection.start(queue: queue)
+        defer { connection.cancel() }
         guard ready.wait(timeout: .now() + 30) == .success, !state.isSet else {
-            connection.cancel()
             Self.log.error("the login proxy could not reach \(self.rules.upstream, privacy: .public)")
             return Self.reply(client, status: "502 Bad Gateway", body: "fd-proxy: upstream unreachable\n")
         }
-        connection.send(content: upstreamHead, completion: .contentProcessed { _ in })
+        let idle = limits.idle
+        guard Self.sendWaiting(connection, upstreamHead, timeout: idle) else { return }
 
-        // The body, exactly as framed: anything after it on this connection is never sent.
-        func send(_ data: Data) { if !data.isEmpty { connection.send(content: data, completion: .contentProcessed { _ in }) } }
+        // The body, exactly as framed, one read at a time with backpressure; anything after it on
+        // this connection is never sent.
         switch request.body {
         case .length(var remaining):
             let first = rest.prefix(remaining)
-            send(Data(first)); remaining -= first.count
+            if !first.isEmpty { guard Self.sendWaiting(connection, Data(first), timeout: idle) else { return } }
+            remaining -= first.count
             while remaining > 0 {
                 let n = read(client, &buffer, min(buffer.count, remaining))
                 if n < 0, errno == EINTR { continue }
-                guard n > 0 else { connection.cancel(); return }
-                send(Data(buffer[0..<n])); remaining -= n
+                guard n > 0, Self.sendWaiting(connection, Data(buffer[0..<n]), timeout: idle) else { return }
+                remaining -= n
             }
-            rest = Data()
         case .chunked:
             var reader = AgentProxyRules.ChunkReader()
             var finished = false
@@ -168,75 +236,65 @@ public final class AgentLoginProxy: @unchecked Sendable {
                     case .invalid: return false
                     }
                 }
-                send(Data(bytes.prefix(count)))
-                return true
+                return count == 0 || Self.sendWaiting(connection, Data(bytes.prefix(count)), timeout: idle)
             }
-            guard take(rest) else { connection.cancel(); return Self.reply(client, status: "400 Bad Request", body: "fd-proxy: bad body\n") }
+            guard take(rest) else { return Self.reply(client, status: "400 Bad Request", body: "fd-proxy: bad body\n") }
             while !finished {
                 let n = read(client, &buffer, buffer.count)
                 if n < 0, errno == EINTR { continue }
-                guard n > 0, take(Data(buffer[0..<n])) else { connection.cancel(); return }
+                guard n > 0, take(Data(buffer[0..<n])) else { return }
             }
-            rest = Data()
         }
         if upgrade {
             // Review H-1: the upstream's answer first. Only a 101 opens the tunnel; any other
             // answer is returned and the connection closes, the agent's later bytes never read.
             var answer = Data()
             while answer.range(of: Data("\r\n\r\n".utf8)) == nil {
-                guard answer.count <= AgentProxyRules.headLimit, let chunk = Self.receive(connection, timeout: 120), !chunk.isEmpty else {
+                guard answer.count <= AgentProxyRules.headLimit, let chunk = Self.receive(connection, timeout: limits.upstreamIdle), !chunk.isEmpty else {
                     if !answer.isEmpty { _ = Self.writeAll(client, answer) }
-                    connection.cancel(); return
+                    return
                 }
                 answer.append(chunk)
             }
-            guard Self.writeAll(client, answer) else { connection.cancel(); return }
+            guard Self.writeAll(client, answer) else { return }
             let status = String(decoding: answer.prefix(16), as: UTF8.self).split(separator: " ").dropFirst().first
-            guard status == "101" else {
-                Self.pumpToClient(connection, client)
-                connection.cancel()
-                return
-            }
-            // Upgraded (a WebSocket): from here the bytes are frames, relayed as they come.
+            guard status == "101" else { return pumpToClient(connection, client) }
+            // Upgraded (a WebSocket): from here the bytes are frames, relayed as they come, each
+            // waited for. A silent agent side ends the tunnel after `idle`.
             Thread.detachNewThread {
                 var buffer = [UInt8](repeating: 0, count: 65536)
                 while true {
                     let n = read(client, &buffer, buffer.count)
                     if n < 0, errno == EINTR { continue }
-                    if n <= 0 { break }
-                    connection.send(content: Data(buffer[0..<n]), completion: .contentProcessed { _ in })
+                    if n <= 0 || !Self.sendWaiting(connection, Data(buffer[0..<n]), timeout: idle) { break }
                 }
-                connection.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in })
+                _ = Self.sendWaiting(connection, nil, final: true, timeout: 5)
+                shutdown(client, SHUT_RDWR)
             }
         }
-        // Upstream → the agent, until the upstream closes.
-        Self.pumpToClient(connection, client)
-        connection.cancel()
+        // Upstream → the agent, until the upstream closes or is silent for `upstreamIdle`.
+        pumpToClient(connection, client)
     }
 
-    /// The upstream's bytes to the agent until the upstream closes or the agent does.
-    static func pumpToClient(_ connection: NWConnection, _ client: Int32) {
-        let finished = DispatchSemaphore(value: 0)
-        func pump() {
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
-                if let data, !data.isEmpty, !writeAll(client, data) { finished.signal(); return }
-                if complete || error != nil { finished.signal() } else { pump() }
-            }
+    /// The upstream's bytes to the agent until the upstream closes, fails, or is silent for
+    /// `upstreamIdle`; a blocked agent blocks the next read (backpressure the other way).
+    private func pumpToClient(_ connection: NWConnection, _ client: Int32) {
+        while let data = Self.receive(connection, timeout: limits.upstreamIdle), !data.isEmpty {
+            guard Self.writeAll(client, data) else { return }
         }
-        pump()
-        finished.wait()
     }
 
-    /// One read from the upstream, waiting at most `timeout` seconds; nil when it closed, failed or
-    /// said nothing for that long.
+    /// One read from the upstream, waiting at most `timeout` seconds; nil when it failed or said
+    /// nothing for that long, empty when it closed.
     static func receive(_ connection: NWConnection, timeout: TimeInterval) -> Data? {
         let done = DispatchSemaphore(value: 0)
         let box = Box()
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
-            box.set(error == nil ? (data ?? (complete ? Data() : nil)) : nil)
+            if error == nil { box.set(data ?? (complete ? Data() : nil)) }
             done.signal()
         }
-        return done.wait(timeout: .now() + timeout) == .success ? box.value : nil
+        guard done.wait(timeout: .now() + timeout) == .success else { return nil }
+        return box.value
     }
 
     final class Box: @unchecked Sendable {
