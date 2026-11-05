@@ -1596,7 +1596,10 @@ struct Probe {
                                   "decoyInLaunch": (launch.arguments + Array(launch.environment.values)).joined(separator: " ").contains(decoy),
                                   "decoyHits": searched?.decoy ?? NSNull(), "controlHits": searched?.control ?? NSNull(),
                                   "decoyWhere": where_ ?? NSNull()]
-        if report == nil { out["tail"] = String(text.suffix(400)) + String(r.stderr.suffix(400)) }
+        let said = OpenCodeProfile.parse(r.stdout)
+        out["answer"] = said.answer.map { String($0.prefix(300)) } ?? NSNull()
+        if let error = said.error { out["cliError"] = String(error.prefix(300)) }
+        if report == nil, said.answer == nil { out["tail"] = String(text.suffix(400)) + String(r.stderr.suffix(400)) }
         if let standIn {
             let requests = standIn.requests
             out["standInRequests"] = requests.map { "\($0.method) \($0.path)" }
