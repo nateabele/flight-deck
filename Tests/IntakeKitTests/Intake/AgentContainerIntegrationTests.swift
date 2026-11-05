@@ -380,6 +380,20 @@ final class AgentContainerIntegrationTests: XCTestCase {
         XCTAssertEqual(stored("s0/chat_history.jsonl"), "{\"s0\":1}\n", "a session neither touched is as it was")
     }
 
+    /// Final review W-3, in a container: a thread turn reads the source and snapshot its
+    /// `visuals.md` lists, can't change or add to them, and can't reach another intake's visuals.
+    func testAThreadTurnReadsTheListedVisualsAndCannotWriteThem() async throws {
+        let runtime = try readyRuntime()
+        let fixture = try ThreadVisualsFixture(in: root)
+        let sandbox = AgentSandbox(container: AgentContainer(runtime: runtime, homesRoot: root.appendingPathComponent("homes")))
+        let launch = try await sandbox.confine(("bash", ["-c", fixture.script], []), environment: ["PATH": "/usr/bin:/bin"],
+                                               cwd: fixture.repo, policy: fixture.policy)
+        defer { launch.cleanup() }
+        XCTAssertEqual(launch.confinement, .container, launch.confinementNote ?? "")
+        let out = try await run(launch, launch.arguments, cwd: fixture.repo)
+        XCTAssertEqual(fixture.failures(out), [], out)
+    }
+
     /// Review F-3: the agent turns its home and its session output into links to a Mac folder;
     /// Flight Deck's teardown and import follow neither.
     func testTeardownAndImportFollowNoLinkTheAgentPlants() async throws {
