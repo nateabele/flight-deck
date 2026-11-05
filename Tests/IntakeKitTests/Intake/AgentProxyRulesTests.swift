@@ -398,9 +398,14 @@ extension AgentProxyRulesTests {
         var body = Data(#"{"model":"qwen3-coder:32k","x":["#.utf8)
         while body.count < AgentProxyRules.bodyLimit - 8 { body.append(contentsOf: Array("1.5,".utf8)) }
         body.removeLast(); body.append(contentsOf: Array("]}".utf8))
-        let before = AgentLoginProxyTests.footprint()
-        XCTAssertNil(r.localBodyRefusal(body))
-        XCTAssertLessThan(AgentLoginProxyTests.footprint() - before, 16 * 1_048_576, "no object graph")
+        // The least of three: other tests' threads only ever add to the process's footprint.
+        var grew = Int.max
+        for _ in 0..<3 {
+            let before = AgentLoginProxyTests.footprint()
+            XCTAssertNil(r.localBodyRefusal(body))
+            grew = min(grew, AgentLoginProxyTests.footprint() - before)
+        }
+        XCTAssertLessThan(grew, 16 * 1_048_576, "no object graph")
     }
 }
 
