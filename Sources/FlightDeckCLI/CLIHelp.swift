@@ -160,7 +160,7 @@ public enum CLIHelp {
                 ),
                 Page(
                     name: "new", summary: "open a new session in a project",
-                    usage: ["flightdeck new P [--agent A [--account N]]"],
+                    usage: ["flightdeck new P [--agent A [--account N] [--model M] [--effort E]]"],
                     about: """
                     Opens a new tab in project P with its default agent, or with agent A. See
                     options P for the agents and accounts a project offers. An agent/account that
@@ -170,8 +170,11 @@ public enum CLIHelp {
                     options: [
                         ("--agent A", "the agent to start (e.g. claude, codex); see flightdeck options P"),
                         ("--account N", "with --agent: that agent's Nth account, from 0 (the default)"),
+                        ("--model M", "with --agent: start this tab on model M instead of the project's setting"),
+                        ("--effort E", "with --agent: start this tab at reasoning effort E (e.g. low, high)"),
                     ],
-                    examples: ["flightdeck new .", "flightdeck new . --agent codex --account 1"]
+                    examples: ["flightdeck new .", "flightdeck new . --agent codex --account 1",
+                               "flightdeck new . --agent grok --model grok-4.7-build-fast --effort low"]
                 ),
                 Page(
                     name: "options", summary: "list the agents and accounts new can open in a project",
@@ -307,6 +310,17 @@ public enum CLIHelp {
                     be stuck that way; use answer for an ordinary dialog.
                     """,
                     arguments: [sessionArg]
+                ),
+                Page(
+                    name: "interrupt", summary: "stop the turn a session is running",
+                    usage: ["flightdeck interrupt S"],
+                    about: """
+                    Stops session S's running turn, as its agent's own stop key does (Escape, or
+                    Ctrl+C for grok). Refused with not_busy when S is idle, because the key would
+                    clear its draft, and with waiting when S is in a dialog: use answer or abort.
+                    """,
+                    arguments: [sessionArg],
+                    examples: ["flightdeck interrupt cafe1234"]
                 ),
                 Page(
                     name: "plan approve", summary: "approve the plan a session is waiting on",

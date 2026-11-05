@@ -12109,6 +12109,27 @@ final class SessionStore: ObservableObject {
         return true
     }
 
+    /// `FleetCommand.interruptSession`: stop the turn a tab's agent is running, for the CLI and a
+    /// phone. Returns the wire code of a refusal, or nil when the stop was sent.
+    ///
+    /// The same guard as `interruptTurn`, with each refusal named: an idle tab would lose its
+    /// draft to the key, and a waiting tab's key is a denial, which `prompt.answer` and
+    /// `prompt.abort` already say with a call in hand. An agent with an API stop (opencode)
+    /// takes that instead of the key.
+    func interruptSession(_ id: UUID) -> String? {
+        guard let session = session(for: id) else { return "unknown_session" }
+        guard let status = statuses[id] else { return "not_busy" }
+        if status.activity == .waiting { return "waiting" }
+        guard status.agentActivity == .busy else { return "not_busy" }
+        if let responder = session.agent.promptResponder, let target = agentTarget(for: id),
+           responder.interruptTurn(for: target) {
+            return nil
+        }
+        guard let injector = injector(for: id) else { return "unreadable_screen" }
+        sendInterruptKey(id, to: injector)
+        return nil
+    }
+
     /// The agent's own stop key: Escape for claude and codex, Ctrl+C for grok, whose Escape
     /// neither cancels a turn nor answers a card (`GrokAdapter.interruptKey`).
     private func sendInterruptKey(_ id: UUID, to injector: TextInjecting) {

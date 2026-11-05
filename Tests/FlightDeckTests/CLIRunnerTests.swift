@@ -159,7 +159,7 @@ final class CLIRunnerTests: XCTestCase {
         let t = FakeTransport()
         _ = runner("new", "/w/a", transport: t)
         t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
-        guard case .cmd(let cid, .newSession(project, nil, nil)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        guard case .cmd(let cid, .newSession(project, nil, nil, nil, nil)) = t.sent.last else { return XCTFail("\(t.sent)") }
         t.push(.ack(cid: cid))
         let elsewhere = WireSession(id: UUID(), title: "x", agent: "claude")
         t.push(.event(seq: 2, .sessionAdded(elsewhere, project: other, at: 0)))
@@ -491,7 +491,7 @@ final class CLIRunnerTests: XCTestCase {
         t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
         guard case .req(let cid, .newSessionOptions(project)) = t.sent.last else { return XCTFail("\(t.sent)") }
         t.push(options(cid))
-        guard case .cmd(_, .newSession(project, "codex", 0)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        guard case .cmd(_, .newSession(project, "codex", 0, nil, nil)) = t.sent.last else { return XCTFail("\(t.sent)") }
         XCTAssertNil(code)
     }
 

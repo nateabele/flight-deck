@@ -145,6 +145,18 @@ final class CLIArgumentsTests: XCTestCase {
                        .new(project: "p", agent: "codex", account: 2))
     }
 
+    func testNewTakesAModelAndEffortForANamedAgentOnly() throws {
+        XCTAssertEqual(try parse("new", "p", "--agent", "grok", "--model", "m", "--effort", "low").command,
+                       .new(project: "p", agent: "grok", account: 0, model: "m", effort: "low"))
+        XCTAssertNotNil(usageMessage("new", "p", "--model", "m"))
+        XCTAssertNotNil(usageMessage("new", "p", "--effort", "low"))
+    }
+
+    func testInterruptNamesOneSession() throws {
+        XCTAssertEqual(try parse("interrupt", "s").command, .interrupt(session: "s"))
+        XCTAssertNotNil(usageMessage("interrupt"))
+    }
+
     func testWaitForTakesOnlyARealCondition() {
         XCTAssertNotNil(usageMessage("wait", "s", "--for", "idel"))
         for condition in ["idle", "busy", "waiting", "gone"] {

@@ -276,14 +276,16 @@ final class CLIRunner {
             command(on: token) { .renameSession(id: $0, title: title) }
         case .abort(let token):
             command(on: token) { .abortPrompt(id: $0, token: UUID()) }
+        case .interrupt(let token):
+            command(on: token) { .interruptSession(id: $0) }
         case .reopen(let id):
             // Not resolved: a closed tab is by definition absent from the fleet.
             send(.reopenClosed(session: id))
         case .collapse(let token, let collapsed):
             guard let id = project(token) else { return }
             send(.setProjectCollapsed(id: id, isCollapsed: collapsed))
-        case .new(let token, let agent, let account):
-            new(token, agent: agent, account: account)
+        case .new(let token, let agent, let account, let model, let effort):
+            new(token, agent: agent, account: account, model: model, effort: effort)
         case .prompt(let token):
             derivePrompt(token) { _, prompt in
                 self.out(self.wantsJSON ? CLIOutput.promptJSON(prompt) : CLIOutput.prompt(prompt))
@@ -496,7 +498,7 @@ final class CLIRunner {
     /// With `--agent`, the row is checked against the project's own menu first: FleetService
     /// reads an agent/account it cannot match as a plain `+`, so an unchecked typo would open
     /// the project's default agent and exit 0 as if it had worked.
-    private func new(_ token: String, agent: String?, account: Int?) {
+    private func new(_ token: String, agent: String?, account: Int?, model: String? = nil, effort: String? = nil) {
         guard let projectID = project(token) else { return }
         guard let agent, let account else { return launch(projectID, agent: nil, account: nil) }
         let cid = transport.send(.newSessionOptions(project: projectID))
@@ -510,11 +512,11 @@ final class CLIRunner {
                 return self.usage((["no such agent/account for this project: \(agent) \(account); available:"]
                                    + (rows.isEmpty ? ["  (none)"] : rows)).joined(separator: "\n"))
             }
-            self.launch(projectID, agent: agent, account: account)
+            self.launch(projectID, agent: agent, account: account, model: model, effort: effort)
         }
     }
 
-    private func launch(_ projectID: UUID, agent: String?, account: Int?) {
+    private func launch(_ projectID: UUID, agent: String?, account: Int?, model: String? = nil, effort: String? = nil) {
         // The Mac names the tab it made (`.session`, spec §5). Its row arrives as `sessionAdded`,
         // possibly before the reply; only `--json` needs the row. An older Mac acks before it
         // creates and names nothing: then the first tab in this project is the best answer left,
@@ -539,7 +541,8 @@ final class CLIRunner {
             if firstAdded == nil { firstAdded = session }
             settle()
         }
-        let cid = transport.send(.newSession(project: projectID, agent: agent, accountIndex: account))
+        let cid = transport.send(.newSession(project: projectID, agent: agent, accountIndex: account,
+                                             model: model, effort: effort))
         replies[cid] = { frame in
             switch frame {
             case .err(_, let code, let message): self.fail(code, message)

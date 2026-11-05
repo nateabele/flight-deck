@@ -110,6 +110,8 @@ enum ControlScope {
             return id == me
         case .abortPrompt(let id, _):
             return id == me
+        case .interruptSession(let id):
+            return id == me
         case .viewing:
             return true
         case .intakeTape, .intakeRetry, .intakeDefaultPlay, .intakeNote, .intakeRemoveNote, .intakeSetNoteKind, .intakeChoose,

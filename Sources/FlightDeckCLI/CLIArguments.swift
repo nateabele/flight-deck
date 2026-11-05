@@ -32,7 +32,7 @@ public enum CLICommand: Equatable {
     /// `wait`: after the ack, block until the turn this text started has ended — see
     /// `CLIRunner.sendAndWait` for why a bare `wait` after `send` cannot do that.
     case send(session: String, text: String, wait: Bool = false, timeout: TimeInterval? = nil)
-    case new(project: String, agent: String?, account: Int?)
+    case new(project: String, agent: String?, account: Int?, model: String? = nil, effort: String? = nil)
     case close(String)
     case reopen(UUID)
     case rename(String, title: String)
@@ -42,6 +42,7 @@ public enum CLICommand: Equatable {
     case prompt(session: String)
     case answer(session: String, choice: CLIAnswerChoice, call: String?)
     case abort(session: String)
+    case interrupt(session: String)
     case planResolve(session: String, approve: Bool, feedback: String?)
     case planAnnotate(session: String, text: String, block: Int?)
     case timeline(session: String, anchor: TimelineAnchor, limit: Int)
@@ -248,18 +249,27 @@ public enum CLIArguments {
             let project = try c.requirePositional("new: missing project")
             var agent: String?
             var account: Int?
+            var model: String?
+            var effort: String?
             while let flag = c.nextFlag() {
                 switch flag {
                 case "--agent": agent = try c.require(after: flag)
                 case "--account": account = try c.int(after: flag)
+                case "--model": model = try c.require(after: flag)
+                case "--effort": effort = try c.require(after: flag)
                 default: throw Cursor.unknownFlag(flag, in: "new")
                 }
             }
             // FleetService reads a nil on either side as a plain `+`, so an account with no
             // agent would silently open the project's default agent instead.
             if account != nil, agent == nil { throw CLIUsageError("new: --account needs --agent") }
+            // A model is one agent's, so it is never applied to whichever agent the project defaults to.
+            if model != nil || effort != nil, agent == nil {
+                throw CLIUsageError("new: --model and --effort need --agent")
+            }
             // An agent alone means its first account — the row a flat menu entry stands for.
-            return .new(project: project, agent: agent, account: agent == nil ? nil : account ?? 0)
+            return .new(project: project, agent: agent, account: agent == nil ? nil : account ?? 0,
+                        model: model, effort: effort)
 
         case "close":
             return .close(try c.requirePositional("close: missing session"))
@@ -311,6 +321,9 @@ public enum CLIArguments {
 
         case "abort":
             return .abort(session: try c.requirePositional("abort: missing session"))
+
+        case "interrupt":
+            return .interrupt(session: try c.requirePositional("interrupt: missing session"))
 
         case "plan":
             return try parsePlan(&c)
@@ -540,7 +553,7 @@ public enum CLIArguments {
     private static let valueFlags: Set<String> = [
         "--session", "--since", "--for", "--timeout", "--agent", "--account", "--call",
         "--before", "--after", "--around", "--limit", "--project", "--feedback", "--block",
-        "--root",
+        "--root", "--model", "--effort",
         // Delegation (DelegateArguments).
         "--on", "--include", "--fetch", "--env", "--port", "--host", "--run", "--down", "--apply",
         "--pool", "--repo", "--from",
