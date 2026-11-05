@@ -24,13 +24,16 @@ public enum AgentConfinement: String, Codable, Sendable, Equatable {
 }
 
 /// Which runtime a planning agent's turn runs in (stream H): the micro-VM when this Mac runs it
-/// (macOS 26 and later, its supply published); else Docker or OrbStack when one answers; else
-/// refused. A runtime that is this Mac's but not ready (the VM still downloading or failed, Docker
-/// installed but not answering or still building) refuses the turn with the reason: never a
-/// fallback to another runtime or the sandbox on that turn.
+/// (macOS 26 and later, its supply published); else Docker or OrbStack when one answers; else, on
+/// a Mac with neither installed, stream C's sandbox with the reason (F-R1). A runtime that is this
+/// Mac's but not ready (the VM still downloading or failed, Docker installed but not answering or
+/// still building) refuses the turn with the reason: never a fallback to another runtime or the
+/// sandbox on that turn (re-review 3 N-2b).
 public enum AgentRuntimeChoice: Equatable, Sendable {
     case vm(AgentMicroVM.Ready)
     case docker(docker: String, image: String)
+    /// Neither runtime is installed: stream C's sandbox, with why (F-R1).
+    case sandbox(String)
     case refused(String)
 
     /// `docker` is asked only when the VM is not this Mac's runtime. Nil for either: not configured.
@@ -46,10 +49,9 @@ public enum AgentRuntimeChoice: Equatable, Sendable {
         case .ready(let docker, let image): return .docker(docker: docker, image: image)
         case .failing(let why): return .refused(why)
         case .absent(let why):
-            return .refused("Planning agents run only in Flight Deck's agent VM or a container, and this Mac has neither: "
-                            + (unsupported.map { $0 + "; " } ?? "") + why + ". Install Docker or OrbStack, then retry.")
+            return .sandbox(why)
         case nil:
-            return .refused(unsupported ?? "no agent runtime is configured")
+            return .sandbox(unsupported ?? "no agent runtime is configured")
         }
     }
 }

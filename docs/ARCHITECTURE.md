@@ -3208,13 +3208,16 @@ asks `AgentRuntimeChoice.choose`:
 |---|---|---|---|
 | Micro-VM (`AgentMicroVM`, `flightdeck-agent-vm`) | macOS 26+, VM supported, supply published | no network interface; one relayed socket to the in-process login proxy | in a VM |
 | Container (`AgentContainer`, Docker or OrbStack) | the VM is not this Mac's runtime, and `docker` answers | the turn's proxy container only | in a container |
-| Refused (`AgentSandboxError.containerUnavailable`) | the runtime that is this Mac's is not ready, or there is none | nothing: the turn fails with the reason | (none) |
-| Sandbox (`AgentSandbox.wrap`) | records from before stream H, and tests/probes that call `wrap` | see below | sandboxed |
+| Refused (`AgentSandboxError.containerUnavailable`) | the runtime that is this Mac's is installed but not ready | nothing: the turn fails with the reason | (none) |
+| Sandbox (`AgentSandbox.wrap`, F-R1) | neither runtime is installed: the VM is not this Mac's, and no `docker` command or runtime socket | see below | sandboxed |
 
-A VM that is this Mac's runtime but not ready refuses the turn and never falls back to Docker.
-Not ready means still downloading, a failed or mismatched download, or a VZ error. A Docker
-runtime that is installed but failing refuses as before. With no runtime at all, the agent is
-refused too (stream H replaced F's sandbox fallback).
+The five cases, in order:
+1. The VM is ready: the turn runs in the VM.
+2. The VM is this Mac's runtime but not ready: refused. Not ready means still downloading, a
+   failed or mismatched download, or a VZ error. Never Docker, never the sandbox.
+3. Docker is installed and answering: Docker.
+4. Docker is installed but failing: refused (re-review 3 N-2b).
+5. Neither is installed: the sandbox, with why (`AgentLaunch.confinementNote`).
 
 *The micro-VM (stream H).* The owner is `flightdeck-agent-vm`, in Contents/MacOS beside
 `flightdeck`. It is the only executable that links Apple's Containerization (pinned `exact`
@@ -3274,10 +3277,10 @@ The VM is the boundary.
 *Containers (stream F, 2026-11-04).* On a Mac where the VM is not the runtime, every caller below goes through
 `AgentSandbox.confine`, not `wrap`. When `docker` answers (OrbStack or Docker Desktop) and the
 agent image is built, the agent runs in a fresh Linux container (`AgentContainer`) that never
-holds its login. A Mac
+holds its login. Only on a Mac
 with no runtime installed (`Availability.absent`: no `docker` command and no runtime socket) and
-no micro-VM refuses the agent (stream H; before it, such a Mac ran the `sandbox-exec` profile
-described after this). An installed runtime that can't run the turn (`.failing`) refuses
+no usable micro-VM does it run in the `sandbox-exec` profile described after this, with the
+reason on the launch (`AgentLaunch.confinementNote`). An installed runtime that can't run the turn (`.failing`) refuses
 the agent with `AgentSandboxError.containerUnavailable`. That covers a stopped daemon, an image
 still building or failed, and a login that can't be handed over. The reason is re-review 3 N-2b:
 the sandbox cannot deny the runtime's bridge subnet, where container services are reachable. The Mac sandbox cannot close one hole: any same-user process
@@ -3374,8 +3377,7 @@ none of the Mac's processes.
   1–3 s for the network and the proxy (the per-turn CA is a 2048-bit RSA key). The research note
   is `docs/superpowers/research/2026-11-04-agent-containers.md`.
 
-The sandbox is no runtime fallback since stream H (a Mac with no runtime refuses the agent). It is
-what `AgentSandbox.wrap` builds, which records from before stream H show and probes call:
+The sandbox, unchanged, is the fallback on a Mac with neither runtime installed:
 
 
 Every headless planning agent — round seats (`RoundExecutor.attempt`), thread turns

@@ -23,24 +23,42 @@ final class AgentMicroVMTests: XCTestCase {
 
     // MARK: - Choosing the runtime
 
-    func testTheVMIsChosenFirstThenDockerAndAFailingVMNeverFallsBack() {
-        let ready = AgentMicroVM.Ready(kernel: "/k", initfs: "/i", base: "/b", imageReference: "r")
-        var asked = 0
-        func docker(_ a: AgentContainerRuntime.Availability?) -> () -> AgentContainerRuntime.Availability? { { asked += 1; return a } }
-        XCTAssertEqual(AgentRuntimeChoice.choose(vm: .ready(ready), docker: docker(.ready(docker: "/d", image: "i"))), .vm(ready))
-        XCTAssertEqual(asked, 0, "Docker isn't asked when the VM runs")
+    private let ready = AgentMicroVM.Ready(kernel: "/k", initfs: "/i", base: "/b", imageReference: "r")
+    private func docker(_ a: AgentContainerRuntime.Availability?) -> () -> AgentContainerRuntime.Availability? { { a } }
+
+    /// Case 1: the VM ready runs the turn there, Docker never asked.
+    func testAReadyVMRunsTheTurn() {
+        var asked = false
+        XCTAssertEqual(AgentRuntimeChoice.choose(vm: .ready(ready), docker: { asked = true; return .ready(docker: "/d", image: "i") }), .vm(ready))
+        XCTAssertFalse(asked, "Docker isn't asked when the VM runs")
+    }
+
+    /// Case 2: the VM is this Mac's runtime but not ready: refused, even with Docker ready.
+    func testAVMThatIsThisMacsRuntimeButNotReadyRefusesEvenWithDockerReady() {
         XCTAssertEqual(AgentRuntimeChoice.choose(vm: .failing("still downloading"), docker: docker(.ready(docker: "/d", image: "i"))),
-                       .refused("still downloading"), "a VM that is this Mac's runtime but not ready refuses: no fallback")
-        XCTAssertEqual(asked, 0)
+                       .refused("still downloading"))
+        XCTAssertEqual(AgentRuntimeChoice.choose(vm: .failing("still downloading"), docker: docker(.absent("no docker"))),
+                       .refused("still downloading"), "nor the sandbox")
+    }
+
+    /// Case 3: no VM on this Mac, Docker installed and answering: Docker.
+    func testWithNoVMADockerThatAnswersRunsTheTurn() {
         XCTAssertEqual(AgentRuntimeChoice.choose(vm: .unsupported("macOS 15"), docker: docker(.ready(docker: "/d", image: "i"))),
                        .docker(docker: "/d", image: "i"))
+        XCTAssertEqual(AgentRuntimeChoice.choose(vm: nil, docker: docker(.ready(docker: "/d", image: "i"))), .docker(docker: "/d", image: "i"))
+    }
+
+    /// Case 4: no VM on this Mac, Docker installed but failing: refused (re-review 3 N-2b).
+    func testWithNoVMAnInstalledDockerThatFailsRefuses() {
         XCTAssertEqual(AgentRuntimeChoice.choose(vm: .unsupported("macOS 15"), docker: docker(.failing("not answering"))),
                        .refused("not answering"))
-        guard case .refused(let why) = AgentRuntimeChoice.choose(vm: .unsupported("macOS 15"), docker: docker(.absent("no docker"))) else {
-            return XCTFail("no runtime at all refuses")
-        }
-        XCTAssertTrue(why.contains("macOS 15") && why.contains("no docker"), why)
-        XCTAssertEqual(AgentRuntimeChoice.choose(vm: nil, docker: docker(.ready(docker: "/d", image: "i"))), .docker(docker: "/d", image: "i"))
+    }
+
+    /// Case 5: neither installed: stream C's sandbox, with why (F's rule, kept by stream H).
+    func testWithNeitherRuntimeInstalledTheTurnRunsSandboxedWithTheReason() {
+        XCTAssertEqual(AgentRuntimeChoice.choose(vm: .unsupported("macOS 15"), docker: docker(.absent("no docker"))),
+                       .sandbox("no docker"))
+        XCTAssertEqual(AgentRuntimeChoice.choose(vm: .unsupported("macOS 15"), docker: docker(nil)), .sandbox("macOS 15"))
     }
 
     // MARK: - Pins
@@ -258,6 +276,21 @@ final class AgentMicroVMTests: XCTestCase {
             why = "\(error)"
         }
         XCTAssertTrue(why.contains("Preparing the agent VM"), why)
+    }
+
+    /// Case 5 through the real launch: a Mac whose VM isn't usable and with no Docker runs the
+    /// agent in the sandbox, the reason on the launch.
+    func testWithNoVMAndNoDockerTheLaunchIsSandboxedAndSaysWhy() async throws {
+        let machine = vm(helper: try helperScript(), local: try local(), supported: false)
+        let sandbox = AgentSandbox(userHome: home, tempRoot: root,
+                                   container: AgentContainer(runtime: AgentContainerRuntime(docker: root.appendingPathComponent("no-docker").path, sockets: [])),
+                                   microVM: machine)
+        let launch = try await sandbox.confine(("sh", ["-c", "true"], []), environment: ["PATH": "/bin:/usr/bin"], cwd: repo,
+                                               policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        XCTAssertEqual(launch.confinement, .sandbox)
+        XCTAssertEqual(launch.executable, AgentSandbox.defaultExecPath)
+        XCTAssertEqual(launch.confinementNote, "no container runtime (docker or OrbStack) is installed")
     }
 
     func testTheGuestSetupResolvesTheProxyLinksNamedPathsAndSeedsAsTheAgent() {

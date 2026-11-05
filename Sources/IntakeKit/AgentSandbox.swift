@@ -41,8 +41,8 @@ public enum AgentSandboxError: Error, Equatable, Sendable, CustomStringConvertib
     /// The agent's own file tools read its login, and its CLI has no setting that stops them
     /// (re-review C-2: agy). It is refused until it has one.
     case toolsReachLogin(AgentID)
-    /// No agent runtime can run the agent (streams F and H): the micro-VM or Docker is not
-    /// ready, or this Mac has neither. The sandbox is no fallback.
+    /// The agent runtime this Mac has can't run the agent (streams F and H): the micro-VM or an
+    /// installed Docker is not ready. The sandbox is no fallback there (re-review 3 N-2b).
     case containerUnavailable(String)
 
     public var description: String {
@@ -214,9 +214,8 @@ public struct AgentSandbox: Sendable {
     }
 
     /// Streams F and H: `command` in the runtime `AgentRuntimeChoice` picks (the micro-VM on
-    /// macOS 26 and later, else Docker or OrbStack), or refused with the reason. Never the
-    /// sandbox once a runtime is configured: a runtime that fails, or none at all, refuses the
-    /// agent. Each runtime gets the same scratch and task copy the sandbox makes. An agent the
+    /// macOS 26 and later, else Docker or OrbStack), or refused with the reason when the runtime
+    /// that is this Mac's fails. Only a Mac with neither installed runs the sandbox (F-R1). Each runtime gets the same scratch and task copy the sandbox makes. An agent the
     /// sandbox refuses (`refusedAgents`) runs only in a runtime, where its login is gone before
     /// its tools run.
     public func confine(_ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
@@ -232,7 +231,18 @@ public struct AgentSandbox: Sendable {
                                                                  docker: { container?.runtime.availability(path: environment["PATH"] ?? "") }))
             }
         }
-        if case .refused(let why) = choice { throw .containerUnavailable(why) }
+        switch choice {
+        case .refused(let why):
+            throw .containerUnavailable(why)
+        case .sandbox(let why):
+            // Neither runtime is installed (F-R1): the sandbox, with why.
+            Self.log.info("agent runs sandboxed: \(why, privacy: .public)")
+            var launch = try wrap(command, environment: environment, cwd: cwd, policy: policy)
+            launch.confinementNote = why
+            return launch
+        case .vm, .docker:
+            break
+        }
         let scratch = try makeScratch()
         var env = environment
         if case .copied(let beads) = Self.copyTaskDatabase(from: policy.readable.map { Self.real($0.path) }, into: scratch) {
@@ -255,7 +265,7 @@ public struct AgentSandbox: Sendable {
                         container!.reapOrphans(docker: docker, tempRoot: temp)
                         return try container!.launch(command, environment: made, cwd: cwd, policy: policy, image: image, docker: docker,
                                                      scratch: scratch, userHome: home)
-                    case .refused(let why):
+                    case .refused(let why), .sandbox(let why):
                         throw .unavailable(why)
                     }
                 })

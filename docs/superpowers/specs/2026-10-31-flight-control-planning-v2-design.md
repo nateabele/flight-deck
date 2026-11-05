@@ -1290,11 +1290,13 @@ The code (`Sources/IntakeKit/AgentContainer/AgentMicroVM.swift`, `AgentLoginProx
 
 - **H-R1, the runtime choice** (`AgentRuntimeChoice.choose`). The micro-VM when this Mac runs it
   (macOS 26 or later, Virtualization supported, the helper present, the supply published). Else
-  Docker or OrbStack when one answers, as F. Else the agent is **refused**, with the reason. This
-  replaces F-R1's sandbox fallback on a Mac with no runtime: the maintainer's decision says "with no runtime
-  at all, the agent is refused". A VM that is this Mac's runtime but not ready (still downloading,
-  a failed or mismatched download, a VZ error) refuses the turn with the reason and its progress.
-  It never falls back to Docker or the sandbox on that turn.
+  Docker or OrbStack when one answers, as F. A Docker that is installed but failing refuses, as F
+  (N-2b). On a Mac with neither installed, F-R1's sandbox fallback stands: the turn runs
+  sandboxed, with the reason on the launch. A VM that is this Mac's runtime but not ready (still
+  downloading, a failed or mismatched download, a VZ error) refuses the turn with the reason and
+  its progress. It never falls back to Docker or the sandbox on that turn. (Corrected
+  2026-11-04: an earlier draft of this stream refused a Mac with no runtime; the coordinator
+  confirmed F's rule stands.)
 - **H-R2, no network interface.** The VM has none. Its one way out is a unix socket relayed over
   vsock into the guest at `/run/fd-proxy.sock`, served by `AgentLoginProxy` inside the process
   that owns the VM. The proxy ports F's nginx rules (`AgentProxyRules`): one upstream host; the
@@ -1330,5 +1332,4 @@ The code (`Sources/IntakeKit/AgentContainer/AgentMicroVM.swift`, `AgentLoginProx
   the app bundle.
 - **H-R8, resources.** 8 vCPUs (G: a first `rg` over this repo in 1.3 s, against 4 s with 2) and a
   2 GiB guest per turn (`AgentMicroVM.cpus`, `memoryMiB`).
-- **Header.** "in a VM", "in a container" or "sandboxed" (the last for records from before H, and
-  tests).
+- **Header.** "in a VM", "in a container" or "sandboxed" (a Mac with neither runtime installed).

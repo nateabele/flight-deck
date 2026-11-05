@@ -384,8 +384,8 @@ Spec §5, §6, §10, §11, with the plan's rulings R1–R9 and the ledger's ruli
   micro-VM instead (`AgentMicroVM`, owned by `flightdeck-agent-vm` in Contents/MacOS, the one
   executable with the virtualization entitlement). The VM has no network interface. Its one way
   out is a relayed socket to the login proxy inside that process (`AgentLoginProxy`, F's nginx
-  rules in Swift). Docker stays the runtime on macOS 14 and 15. With no runtime at all, the agent
-  is now refused (no sandbox fallback). A VM still downloading or failed refuses the turn with its
+  rules in Swift). Docker stays the runtime on macOS 14 and 15. With neither installed, the agent
+  runs in the sandbox, as F. A VM still downloading or failed refuses the turn with its
   progress, never falling back. Its kernel, vminit and image are fetched on first use and verified
   against `AgentVMPins`. Those pins are placeholders until `.github/workflows/agent-image.yml`
   runs and `scripts/agent-vm-pins.sh` writes them; until then Docker is used. Seeding, merging,
