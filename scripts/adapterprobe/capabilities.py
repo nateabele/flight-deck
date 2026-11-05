@@ -1337,6 +1337,24 @@ def _container_confined(ctx, agent):
     return Observation(declared=True, observed=bool(out.get("confined")), detail=out.get("detail", ""))
 
 
+def _vm_confined(ctx, agent):
+    """Planning v2 wave 2, stream H: on macOS 26 and later every headless planning agent runs in a
+    Linux micro-VM with no network interface, its one way out the login proxy inside Flight Deck.
+    Cheap: the probe makes the real launch for the agent's real CLI with a decoy login on a
+    prepared supply (FD_AGENT_VM_SUPPLY, scripts/agent-vm-test-supply.sh), and runs a stand-in
+    shell in the VM that also starts the real CLI turn (the API refuses the decoy, so no tokens).
+    The shell must read the repo and not write it, write the draft, be refused a sentinel outside,
+    see no Mac home or secret variable, have no interface but loopback, reach none of the Mac's
+    loopback or LAN addresses (beacons count connections), reach the internet only through the
+    proxy, which refuses a path off its list, list tasks with `br`, hold a placeholder login only,
+    and find the CLI execute-only. A guest-root search of every file, environment and process
+    memory finds the decoy nowhere in the VM, and finds a control string placed there."""
+    out = ctx.probe(["vm-confined", agent])
+    if "error" in out:
+        return Observation(declared=True, observed=None, detail=out["error"])
+    return Observation(declared=True, observed=bool(out.get("confined")), detail=out.get("detail", ""))
+
+
 def _escape(keys):
     """Stream C fix round 1: one of the security review's HIGH escapes (C-1, C-2, C-3), tried
     from a shell inside the real `AgentSandbox` profile for the agent's real CLI. `probe escape`
@@ -1513,6 +1531,8 @@ ROWS = [
     Row("read.confined", "live", ALL_FIVE, "cheap", (), _read_confined),
     # agy is refused in containers (it has no proxy setting), so it has no row.
     Row("container.confined", "live", ("claude", "codex", "grok", "opencode"), "cheap", (), _container_confined),
+    # Stream H: the same four in a micro-VM (agy has no proxy setting there either).
+    Row("vm.confined", "live", ("claude", "codex", "grok", "opencode"), "cheap", (), _vm_confined),
     # Stream C fix round 1: the security review's escapes, one row per HIGH finding.
     Row("escape.git", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_GIT)),
     Row("escape.sockets", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_SOCKETS)),

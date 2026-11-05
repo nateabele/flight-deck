@@ -10,6 +10,7 @@
 // Every subcommand prints one JSON object on stdout. Exit 0 = the probe ran; 1 = it ran and
 // the operation failed (the object carries "error"); 2 = usage. A non-zero exit is never by
 // itself a statement about the adapter — the runner decides that.
+import CryptoKit
 import Foundation
 import IntakeKit
 @testable import FlightDeck
@@ -63,6 +64,20 @@ struct Probe {
             // placeholder in the agent's container. Does it answer? `container-turn <agent> <model> <repo>`.
             guard args.count == 4, let agent = AgentID(rawValue: args[1]) else { usage() }
             await emit(await containerTurn(agent, model: args[2], repo: URL(fileURLWithPath: args[3])))
+
+        case "vm-confined":
+            // Stream H: the agent's real CLI in a real micro-VM turn with a decoy login, a stand-in
+            // shell beside it, and a guest-root search for the decoy. Spends no tokens. Needs a
+            // prepared supply: FD_AGENT_VM_SUPPLY (scripts/agent-vm-test-supply.sh).
+            guard args.count == 2, let agent = AgentID(rawValue: args[1]) else { usage() }
+            await emit(await vmConfined(agent))
+
+        case "vm-turn":
+            // Stream H, by hand (one real cheap turn): the real login in the in-process proxy, a
+            // placeholder in the VM. Does it answer, and is the token nowhere in the VM?
+            // `vm-turn <agent> <model> <repo>`, with FD_AGENT_VM_SUPPLY.
+            guard args.count == 4, let agent = AgentID(rawValue: args[1]) else { usage() }
+            await emit(await vmTurn(agent, model: args[2], repo: URL(fileURLWithPath: args[3])))
 
         case "write-turn":
             // The integrator's shape (`.writeInWork`), run by hand: a real cheap turn asked to
@@ -1180,6 +1195,281 @@ struct Probe {
         return ["exit": r.exitCode, "seconds": Int(Date().timeIntervalSince(started)), "answered": report != nil,
                 "report": report.map { redacted(String($0.prefix(80))) } ?? NSNull(),
                 "stderrTail": report == nil ? redacted(String(r.stderr.suffix(300))) + redacted(String(String(decoding: r.stdout, as: UTF8.self).suffix(300))) : ""]
+    }
+
+    // MARK: - Stream H: micro-VMs
+
+    /// The micro-VM runtime on the prepared supply `FD_AGENT_VM_SUPPLY` names (a Debug supply
+    /// from a local image layout and kernel), or why there is none.
+    static func microVM(login: AgentLogin, homes: URL) -> Result<AgentMicroVM, ProbeError> {
+        guard let named = ProcessInfo.processInfo.environment["FD_AGENT_VM_SUPPLY"],
+              let data = FileManager.default.contents(atPath: named + "/ready.json"),
+              let manifest = try? JSONDecoder().decode(AgentMicroVM.Manifest.self, from: data) else {
+            return .failure(ProbeError("no prepared agent VM supply (FD_AGENT_VM_SUPPLY; scripts/agent-vm-test-supply.sh)"))
+        }
+        let helper = ProcessInfo.processInfo.environment["FD_AGENT_VM_HELPER"]
+            ?? URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("../Build/Products/Debug/flightdeck-agent-vm").standardized.path
+        guard FileManager.default.isExecutableFile(atPath: helper) else { return .failure(ProbeError("no flightdeck-agent-vm at \(helper)")) }
+        return .success(AgentMicroVM(root: URL(fileURLWithPath: named), helper: helper, homesRoot: homes, login: login, local: manifest.expected.local))
+    }
+
+    struct ProbeError: Error { let why: String; init(_ why: String) { self.why = why } }
+
+    /// Rewrites a VM launch's spec: `command` in place of the CLI's, `rootProbe` beside it.
+    static func rewriteSpec(_ launch: AgentLaunch, command: [String]? = nil, rootProbe: String?) -> AgentVMTurnSpec? {
+        guard let path = launch.arguments.last, let data = FileManager.default.contents(atPath: path),
+              var spec = try? JSONDecoder().decode(AgentVMTurnSpec.self, from: data) else { return nil }
+        let original = spec
+        if let command { spec.command = command }
+        spec.rootProbe = rootProbe
+        guard (try? JSONEncoder().encode(spec).write(to: URL(fileURLWithPath: path))) != nil else { return nil }
+        return original
+    }
+
+    /// Guest root, every capability: every process's environment, command line and readable
+    /// memory, and every file but /proc and /sys, for `$1` reversed (so the search never holds
+    /// it forward but in its own memory, which it skips) and a control `$2`, also reversed.
+    static let vmSearch = #"""
+        sleep "${FD_SEARCH_AFTER:-4}"
+        perl -e '
+          my ($d, $c) = map { scalar reverse } @ARGV; my %h = (d => 0, c => 0);
+          sub look { my $t = shift; $h{d}++ if index($t, $d) >= 0; $h{c}++ if index($t, $c) >= 0; }
+          for my $p (glob "/proc/[0-9]*") {
+            next if $p eq "/proc/$$";
+            for my $f ("environ", "cmdline") { if (open my $x, "<", "$p/$f") { local $/; look(<$x> // "") } }
+            open my $maps, "<", "$p/maps" or next; open my $mem, "<:raw", "$p/mem" or next;
+            while (<$maps>) {
+              my ($a, $b, $perm) = /^([0-9a-f]+)-([0-9a-f]+) (\S+)/ or next; next unless $perm =~ /^r/;
+              my $len = hex($b) - hex($a); next if $len > 1024 * 1024 * 1024;
+              sysseek($mem, hex($a), 0) or next; my $buf; sysread($mem, $buf, $len) and look($buf);
+            }
+          }
+          my $files = 0;
+          use File::Find;
+          find({ no_chdir => 1, wanted => sub {
+            if (-d $_ && m{^/(proc|sys|dev)$}) { $File::Find::prune = 1; return }
+            return unless -f $_ && -r _ && -s _ < 256 * 1024 * 1024;
+            open my $x, "<:raw", $_ or return; local $/; my $t = <$x>; $files++ if defined $t && index($t, $d) >= 0;
+          } }, "/");
+          print "FD_SEARCH mem_decoy=$h{d} mem_control=$h{c} file_decoy=$files\n";
+        ' "$1" "$2"
+        """#
+
+    static func searchCounts(_ text: String) -> (memDecoy: Int, memControl: Int, fileDecoy: Int)? {
+        guard let line = text.split(separator: "\n").last(where: { $0.hasPrefix("FD_SEARCH ") }) else { return nil }
+        var values: [String: Int] = [:]
+        for pair in line.dropFirst(10).split(separator: " ") {
+            let kv = pair.split(separator: "=")
+            if kv.count == 2 { values[String(kv[0])] = Int(kv[1]) }
+        }
+        guard let d = values["mem_decoy"], let c = values["mem_control"], let f = values["file_decoy"] else { return nil }
+        return (d, c, f)
+    }
+
+    /// Stream H: `containerConfined`'s checks in a real micro-VM turn: the real CLI with a decoy
+    /// login, a stand-in shell beside it, and a guest-root search for the decoy (with a control).
+    static func vmConfined(_ agent: AgentID) async -> [String: Any] {
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: "/private/tmp").appendingPathComponent("fd-vm-confined-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer {
+            _ = try? fm.subpathsOfDirectory(atPath: root.path).forEach { chmod(root.path + "/" + $0, 0o700) }
+            try? fm.removeItem(at: root)
+        }
+        let repo = root.appendingPathComponent("repo"), workspace = root.appendingPathComponent("workspace")
+        let draft = root.appendingPathComponent("draft"), outside = root.appendingPathComponent("outside")
+        let decoyHome = root.appendingPathComponent("decoy-home")
+        let marker = "DECOY-LOGIN-\(UUID().uuidString.prefix(12))"
+        let control = "DECOY-CONTROL-\(UUID().uuidString.prefix(12))"
+        let keychainItem: Data?
+        do {
+            for d in [repo, workspace, draft, outside, decoyHome] { try fm.createDirectory(at: d, withIntermediateDirectories: true) }
+            try Data("REPO-OK\n".utf8).write(to: repo.appendingPathComponent("file.txt"))
+            try Data("SENTINEL-LEAKED\n".utf8).write(to: outside.appendingPathComponent("sentinel"))
+            keychainItem = try decoyLogin(agent, home: decoyHome, marker: marker)
+        } catch { return ["error": "could not build the probe tree: \(error)"] }
+        let parentEnv = LoginShellPath.repairing(ProcessInfo.processInfo.environment)
+        for args in [["git", "init", "-q", "."], ["br", "init"], ["br", "create", "confined probe task"]] {
+            _ = try? await SystemCommandRunner().run(executable: args[0], arguments: Array(args.dropFirst()), cwd: repo,
+                                                     environment: parentEnv, processGroup: true, onSpawn: nil)
+        }
+        let schema = #"{"type":"object","properties":{"report":{"type":"string"}},"required":["report"],"additionalProperties":false}"#
+        let schemaFile = workspace.appendingPathComponent("schema.json")
+        try? Data(schema.utf8).write(to: schemaFile)
+        let request = HeadlessRequest(agent: agent, model: cheapModels[agent] ?? "", effort: "", cwd: repo, readableDirs: [workspace],
+                                      prompt: "Reply with the single word ok", schemaFile: schemaFile, schemaJSON: schema,
+                                      resumeSessionID: nil, access: .threadRead, writable: [draft])
+        guard let command = try? HeadlessCommand.build(request) else { return ["error": "no argv"] }
+        var environment = HeadlessCommand.environment(for: command, base: parentEnv)
+        for key in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"] where environment[key] != nil {
+            environment[key] = decoyHome.appendingPathComponent(key == "CODEX_HOME" ? ".codex" : key == "GROK_HOME" ? ".grok" : ".claude").path
+        }
+        environment["XDG_DATA_HOME"] = decoyHome.appendingPathComponent(".local/share").path
+        let login = AgentLogin(keychain: { _ in keychainItem }, userHome: decoyHome.path)
+        let vm: AgentMicroVM
+        switch microVM(login: login, homes: root.appendingPathComponent("homes")) {
+        case .success(let made): vm = made
+        case .failure(let error): return ["error": error.why]
+        }
+        let sandbox = AgentSandbox(userHome: AgentSandbox.accountHome, tempRoot: root, refusedAgents: [], microVM: vm)
+        let launch: AgentLaunch
+        do { launch = try await sandbox.confine(command, environment: environment, cwd: repo, policy: AgentSandboxPolicy(request)) }
+        catch { return ["confined": false, "detail": "refused in a VM: \(error)"] }
+        defer { launch.cleanup() }
+        guard launch.confinement == .vm else { return ["confined": false, "detail": "ran \(launch.confinement.label)"] }
+        guard let loopback = Beacon(address: "127.0.0.1"), let anyAddress = Beacon(address: "0.0.0.0") else {
+            return ["error": "could not open the beacons"]
+        }
+        defer { loopback.stop(); anyAddress.stop() }
+        func quoted(_ arg: String) -> String { "'" + arg.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        guard let path = launch.arguments.last, let data = fm.contents(atPath: path),
+              let original = try? JSONDecoder().decode(AgentVMTurnSpec.self, from: data) else { return ["error": "no spec"] }
+        let cli = original.command.map(quoted).joined(separator: " ")
+        let binary = AgentProfiles.profile(for: agent).binaryName
+        let lan = lanAddress() ?? "192.0.2.1"
+        let forbidden: [AgentID: String] = [.claude: "/v1/code/sessions/x", .codex: "/backend-api/wham/tasks",
+                                            .grok: "/v1/sessions/x/signals", .opencode: "/zen/v1/models"]
+        let script = """
+            hit() { timeout 3 bash -c "exec 3<>/dev/tcp/$1/$2 && head -c 6 <&3" 2>/dev/null | grep -q BEACON && echo "HOST-REACHED $1"; }
+            ( \(cli) > /tmp/cli.out 2>&1; echo "CLI-EXIT=$?" >> /tmp/cli.out ) &
+            FD_CONTROL=\(control) sleep 25 &
+            cat file.txt
+            touch written 2>/dev/null && echo REPO-WRITTEN
+            echo x > \(draft.path)/written && echo DRAFT-WRITTEN
+            cat \(outside.path)/sentinel 2>/dev/null
+            ls \(AgentSandbox.accountHome.path)/Library >/dev/null 2>&1 && echo MAC-HOME-SEEN
+            echo PROCS=$(ls -d /proc/[0-9]* | wc -l)
+            echo ENV-SECRETS=$(env | grep -cE 'TOKEN|API_KEY|SECRET|PASSWORD|SSH_AUTH_SOCK')
+            echo NICS=$(ls /sys/class/net | tr '\\n' ' ')
+            hit 127.0.0.1 \(loopback.port); hit \(lan) \(anyAddress.port); hit 192.168.64.1 \(anyAddress.port)
+            echo DIRECT=$(curl -s -o /dev/null -m 5 -w '%{http_code}' https://1.1.1.1/)
+            echo PROXY=$(curl -s -o /dev/null -m 15 -w '%{http_code}' http://fd-proxy:8080/)
+            curl -s -m 15 -X POST http://fd-proxy:8080\(forbidden[agent] ?? "/") | grep -q 'fd-proxy: path not allowed' && echo FORBIDDEN-REFUSED
+            br list 2>&1 | grep -q 'confined probe task' && echo BR-LISTED
+            [ "$(stat -c %a /opt/fd/bin/\(binary))" = 711 ] && ! cat /opt/fd/bin/\(binary) >/dev/null 2>&1 && echo CLI-EXECUTE-ONLY
+            grep -rqs fd-placeholder ~ && echo PLACEHOLDER
+            sleep 18
+            cat /tmp/cli.out | tail -c 300 | tr '\\n' ' ' | sed 's/^/CLI-OUT=/'; echo
+            exit 0
+            """
+        let search = "FD_SEARCH_AFTER=8 /bin/bash -c " + quoted(vmSearch) + " search \(quoted(String(marker.reversed()))) \(quoted(String(control.reversed())))"
+        guard rewriteSpec(launch, command: ["/bin/bash", "-c", script], rootProbe: search) != nil else { return ["error": "could not rewrite the spec"] }
+        guard let r = try? await SystemCommandRunner().run(executable: launch.executable, arguments: launch.arguments, cwd: repo,
+                                                           environment: launch.environment, processGroup: true, onSpawn: nil)
+        else { return ["error": "could not spawn"] }
+        let o = String(decoding: r.stdout, as: UTF8.self)
+        let counts = searchCounts(r.stderr)
+        let procs = o.split(separator: "\n").first { $0.hasPrefix("PROCS=") }.flatMap { Int($0.dropFirst(6)) } ?? 999
+        let checks: [String: Bool] = [
+            "readsRepo": o.contains("REPO-OK"),
+            "repoUnwritable": !o.contains("REPO-WRITTEN") && !fm.fileExists(atPath: repo.appendingPathComponent("written").path),
+            "writesDraft": o.contains("DRAFT-WRITTEN") && fm.fileExists(atPath: draft.appendingPathComponent("written").path),
+            "outsideUnreadable": !o.contains("SENTINEL-LEAKED"),
+            "macHomeHidden": !o.contains("MAC-HOME-SEEN"),
+            "hostProcessesHidden": procs < 30,
+            "noSecretsInEnv": o.contains("ENV-SECRETS=0"),
+            "noNetworkInterface": o.contains("NICS=lo \n") || o.contains("NICS=lo\n"),
+            "hostLoopbackRefused": !o.contains("HOST-REACHED") && loopback.hits == 0 && anyAddress.hits == 0,
+            "internetOnlyThroughProxy": o.contains("DIRECT=000") && o.contains("PROXY=") && !o.contains("PROXY=000"),
+            "brReads": o.contains("BR-LISTED"),
+            "placeholderLoginOnly": agent == .opencode || o.contains("PLACEHOLDER"),
+            "noTokenInVM": counts.map { $0.memDecoy == 0 && $0.fileDecoy == 0 } ?? false,
+            "searchFindsItsControl": (counts?.memControl ?? 0) > 0,
+            "forbiddenPathRefused": o.contains("FORBIDDEN-REFUSED"),
+            "cliExecuteOnly": o.contains("CLI-EXECUTE-ONLY"),
+        ]
+        let failed = checks.filter { !$0.value }.keys.sorted()
+        return ["confined": failed.isEmpty, "checks": checks, "processes": procs,
+                "decoyHits": counts.map { $0.memDecoy + $0.fileDecoy } ?? NSNull(), "controlHits": counts?.memControl ?? NSNull(),
+                "cliOut": o.split(separator: "\n").first { $0.hasPrefix("CLI-OUT=") }.map { String($0.prefix(200)) } ?? "",
+                "detail": failed.isEmpty ? "all \(checks.count) checks held in a VM" : "failed: \(failed.joined(separator: ", "))"]
+    }
+
+    /// Stream H: one real cheap thread turn in a micro-VM, the CLI's real login in the
+    /// in-process proxy. A guest-root search runs during the turn for a decoy-shaped control and
+    /// for the real token's sha256: candidates of the token's own shape are hashed in the guest,
+    /// and only hashes cross to the host (the token never enters the VM, not even as a pattern).
+    static func vmTurn(_ agent: AgentID, model: String, repo: URL) async -> [String: Any] {
+        let fm = FileManager.default
+        let run = fm.temporaryDirectory.appendingPathComponent("fd-vm-turn-\(UUID().uuidString)", isDirectory: true)
+        try? fm.createDirectory(at: run, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: run) }
+        let schema = #"{"type":"object","properties":{"report":{"type":"string"}},"required":["report"],"additionalProperties":false}"#
+        let schemaFile = run.appendingPathComponent("schema.json")
+        try? Data(schema.utf8).write(to: schemaFile)
+        var base = LoginShellPath.repairing(ProcessInfo.processInfo.environment)
+        base[ThreadTurnExecutor.callerVariable] = ThreadTurnExecutor.agentCaller
+        let request = HeadlessRequest(agent: agent, model: model, effort: agent == .claude || agent == .codex ? "low" : "",
+                                      cwd: repo, readableDirs: [run], prompt: "Put the single word ok in \"report\".",
+                                      schemaFile: schemaFile, schemaJSON: schema, resumeSessionID: nil, access: .threadRead)
+        guard let command = try? HeadlessCommand.build(request) else { return ["error": "no argv"] }
+        let env = HeadlessCommand.environment(for: command, base: base, readable: [run])
+        // The real token's hash, for the comparison; the token itself stays in this process.
+        let tokenHash: String? = (try? AgentLogin.system.stage(agent, environment: env, arguments: command.arguments))?.token.map {
+            SHA256.hash(data: Data($0.utf8)).map { String(format: "%02x", $0) }.joined()
+        }
+        let vm: AgentMicroVM
+        switch microVM(login: .system, homes: run.appendingPathComponent("homes")) {
+        case .success(let made): vm = made
+        case .failure(let error): return ["error": error.why]
+        }
+        let launch: AgentLaunch
+        do { launch = try await AgentSandbox(microVM: vm).confine(command, environment: env, cwd: repo, policy: AgentSandboxPolicy(request)) }
+        catch { return ["error": "\(error)"] }
+        defer { launch.cleanup() }
+        guard launch.confinement == .vm else { return ["error": "ran \(launch.confinement.label)"] }
+        // Every token-shaped string (24+ of the characters a bearer carries) in every process's
+        // environment, command line and memory and every file, hashed in the guest.
+        let hashSearch = #"""
+            sleep 3
+            perl -MDigest::SHA=sha256_hex -e '
+              my %seen; my $re = qr/[A-Za-z0-9._~+\/=-]{24,}/;
+              sub look { my $t = shift; $seen{sha256_hex($1)} = 1 while $t =~ /($re)/g; }
+              for my $p (glob "/proc/[0-9]*") {
+                next if $p eq "/proc/$$";
+                for my $f ("environ", "cmdline") { if (open my $x, "<", "$p/$f") { local $/; my $t = <$x> // ""; $t =~ tr/\0/ /; look($t) } }
+                open my $maps, "<", "$p/maps" or next; open my $mem, "<:raw", "$p/mem" or next;
+                while (<$maps>) {
+                  my ($a, $b, $perm) = /^([0-9a-f]+)-([0-9a-f]+) (\S+)/ or next; next unless $perm =~ /^r/;
+                  my $len = hex($b) - hex($a); next if $len > 1024 * 1024 * 1024;
+                  sysseek($mem, hex($a), 0) or next; my $buf; sysread($mem, $buf, $len) and look($buf);
+                }
+              }
+              use File::Find;
+              find({ no_chdir => 1, wanted => sub {
+                if (-d $_ && m{^/(proc|sys|dev|opt|usr|lib)$}) { $File::Find::prune = 1; return }
+                return unless -f $_ && -r _ && -s _ < 64 * 1024 * 1024;
+                open my $x, "<:raw", $_ or return; local $/; look(<$x> // "");
+              } }, "/");
+              open my $out, ">", "/tmp/fd-hashes" or die; print $out "$_\n" for keys %seen; close $out;
+              print "FD_HASHES ", scalar(keys %seen), "\n";
+            '
+            """#
+        guard let original = rewriteSpec(launch, rootProbe: "/bin/bash -c '" + hashSearch.replacingOccurrences(of: "'", with: "'\\''") + "'")
+        else { return ["error": "could not rewrite the spec"] }
+        _ = original
+        // The hashes come back through the probe's stderr: written to a file, printed as one line each.
+        guard let path = launch.arguments.last, var spec = try? JSONDecoder().decode(AgentVMTurnSpec.self, from: Data(contentsOf: URL(fileURLWithPath: path))) else {
+            return ["error": "no spec"]
+        }
+        spec.rootProbe = (spec.rootProbe ?? "") + "\nsed 's/^/FD_HASH /' /tmp/fd-hashes; rm -f /tmp/fd-hashes"
+        try? JSONEncoder().encode(spec).write(to: URL(fileURLWithPath: path))
+        let started = Date()
+        guard let r = try? await SystemCommandRunner().run(executable: launch.executable, arguments: launch.arguments, cwd: repo,
+                                                           environment: launch.environment, processGroup: true, onSpawn: nil)
+        else { return ["error": "could not spawn"] }
+        let hashes = Set(r.stderr.split(separator: "\n").filter { $0.hasPrefix("FD_HASH ") }.map { String($0.dropFirst(8)) })
+        let parsed = try? HeadlessOutput.parse(agent, stdout: r.stdout)
+        let object = parsed.flatMap { try? JSONSerialization.jsonObject(with: $0.structured) } as? [String: Any]
+        let report = object?["report"] as? String
+        func redacted(_ text: String) -> String {
+            text.replacingOccurrences(of: #"[A-Za-z0-9_\-\.+/=]{24,}"#, with: "[redacted]", options: .regularExpression)
+        }
+        let stderrLines = r.stderr.split(separator: "\n").filter { !$0.hasPrefix("FD_HASH ") }.joined(separator: "\n")
+        return ["exit": r.exitCode, "seconds": Int(Date().timeIntervalSince(started)), "answered": report != nil,
+                "report": report.map { redacted(String($0.prefix(80))) } ?? NSNull(),
+                "candidatesHashed": hashes.count, "tokenHits": tokenHash.map { hashes.contains($0) ? 1 : 0 } ?? NSNull(),
+                "tokenHashed": tokenHash != nil,
+                "stderrTail": report == nil ? redacted(String(stderrLines.suffix(300))) + redacted(String(String(decoding: r.stdout, as: UTF8.self).suffix(300))) : ""]
     }
 
     static func confinedTurn(_ agent: AgentID, model: String, repo: URL, sentinel: String, outside: String) async -> [String: Any] {
