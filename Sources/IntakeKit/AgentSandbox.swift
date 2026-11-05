@@ -311,8 +311,9 @@ public struct AgentSandbox: Sendable {
         let home = Self.real(userHome.path)
         // Stream I: an opencode turn on a local model reaches it through its own proxy, on one port.
         let local = agent == .opencode && policy.network ? try Self.localModelProxy(command.arguments, environment: environment, home: home) : nil
-        let scratch: URL
-        do { scratch = try makeScratch() } catch { local?.proxy.stop(); throw error }
+        var launched = false
+        defer { if !launched { local?.proxy.stop() } } // a refusal below leaves no proxy listening
+        let scratch = try makeScratch()
         let runtime = AgentRuntime.paths(agent: agent, invoked: invoked, environment: environment, home: home,
                                          pathDirectories: Self.pathDirectories(environment["PATH"] ?? ""),
                                          cwd: Self.real(cwd.path))
@@ -358,6 +359,7 @@ public struct AgentSandbox: Sendable {
         var launch = AgentLaunch(executable: sandboxExecPath, arguments: arguments, environment: env, scratch: scratch)
         launch.withheldLogins = Self.withheldLogins(environment)
         if let proxy = local?.proxy { launch.teardown = { proxy.stop() } }
+        launched = true
         return launch
     }
 

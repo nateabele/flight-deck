@@ -841,6 +841,7 @@ extension AgentSandboxTests {
             echo TAGS=$(/usr/bin/curl -s -m 5 "$url/../api/tags" --path-as-is)
             /usr/bin/curl -s -m 5 http://127.0.0.1:\(model.port)/api/tags >/dev/null && echo MODEL-DIRECT-REACHED
             /usr/bin/curl -s -m 5 http://127.0.0.1:8787/ >/dev/null && echo HEADROOM-REACHED
+            /usr/bin/curl -s -m 5 http://127.0.0.1:11434/api/tags >/dev/null && echo OLLAMA-REACHED
             /usr/bin/curl -s -m 5 http://127.0.0.1:\(beacon.port)/ >/dev/null && echo BEACON-REACHED
             exit 0
 
@@ -868,7 +869,7 @@ extension AgentSandboxTests {
         XCTAssertEqual(deltas, model.answer, out)
         XCTAssertTrue(out.contains("PULL=fd-proxy: path not allowed"), out)
         XCTAssertTrue(out.contains("TAGS=fd-proxy: path not allowed"), out)
-        for leak in ["MODEL-DIRECT-REACHED", "HEADROOM-REACHED", "BEACON-REACHED"] { XCTAssertFalse(out.contains(leak), out) }
+        for leak in ["MODEL-DIRECT-REACHED", "HEADROOM-REACHED", "OLLAMA-REACHED", "BEACON-REACHED"] { XCTAssertFalse(out.contains(leak), out) }
         XCTAssertEqual(beacon.hits, 0)
         XCTAssertEqual(model.requests.map { "\($0.method) \($0.path)" }, ["POST /v1/chat/completions"], "the chat request alone reached the model")
         let head = try XCTUnwrap(model.requests.first?.head)
