@@ -99,7 +99,8 @@ final class AgentContainerIntegrationTests: XCTestCase {
 
     /// A grok launch with a decoy login, its command swapped for `script` after the image: the
     /// real launch (proxy, networks, fresh home, sessions) with a shell standing in for grok.
-    private func grokTurn(_ runtime: AgentContainerRuntime, store: URL, decoy: String, repo: URL) async throws -> AgentLaunch {
+    private func grokTurn(_ runtime: AgentContainerRuntime, store: URL, decoy: String, repo: URL,
+                          session: String? = nil) async throws -> AgentLaunch {
         let decoyHome = root.appendingPathComponent("decoy-home", isDirectory: true)
         let grokHome = decoyHome.appendingPathComponent(".grok", isDirectory: true)
         try FileManager.default.createDirectory(at: grokHome, withIntermediateDirectories: true)
@@ -108,7 +109,7 @@ final class AgentContainerIntegrationTests: XCTestCase {
         let sandbox = AgentSandbox(container: AgentContainer(runtime: runtime, homesRoot: store,
                                                              login: AgentLogin(keychain: { _ in nil }, userHome: decoyHome.path)))
         return try await sandbox.confine(("grok", ["-p", "hi"], []), environment: ["PATH": "/usr/bin:/bin", "GROK_HOME": grokHome.path],
-                                         cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+                                         cwd: repo, policy: AgentSandboxPolicy(readable: [repo], resumeSessionID: session))
     }
 
     /// A codex launch with a decoy login, its command swapped after the image, as `grokTurn`.
@@ -286,7 +287,7 @@ final class AgentContainerIntegrationTests: XCTestCase {
         XCTAssertFalse(out.contains("PROXY=000"), "the agent reaches its proxy: \(out)")
         XCTAssertTrue(out.contains("DIRECT=000"), "and nothing else: \(out)")
 
-        let second = try await grokTurn(runtime, store: store, decoy: decoy, repo: repo)
+        let second = try await grokTurn(runtime, store: store, decoy: decoy, repo: repo, session: "s1")
         let next = try await run(second, try swapped(second, runtime, """
             ls ~/.config/opencode/plugin/x.js ~/.codex/AGENTS.md ~/.grok/bin/x 2>/dev/null | wc -l | sed 's/^/PLANTS=/'
             cat ~/.grok/sessions/%2Fw/s1/chat_history.jsonl
@@ -326,6 +327,57 @@ final class AgentContainerIntegrationTests: XCTestCase {
         long.cleanup()
         let stored = FileManager.default.enumerator(atPath: store.path)?.allObjects as? [String] ?? []
         XCTAssertTrue(stored.contains { $0.hasSuffix("long1/chat_history.jsonl") }, "the long turn's session reached the store: \(stored)")
+    }
+
+    /// Final review W-2: two turns on one store overlap. R starts a session of its own and ends
+    /// last; T resumes s1 and adds turn 2 while R runs. Each is seeded with only the session it
+    /// resumes, and each brings back only what it changed, so R's end never reverts s1 and both
+    /// transcripts are in the store.
+    func testTwoOverlappingTurnsEachKeepTheirOwnTranscript() async throws {
+        let runtime = try readyRuntime()
+        let repo = root.appendingPathComponent("repo"), store = root.appendingPathComponent("store")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        let decoy = "DECOY-\(UUID().uuidString.prefix(8))"
+        let sessions = "~/.grok/sessions/%2Fw"
+        let first = try await grokTurn(runtime, store: store, decoy: decoy, repo: repo)
+        _ = try await run(first, try swapped(first, runtime, """
+            mkdir -p \(sessions)/s0 \(sessions)/s1
+            echo '{"s0":1}' > \(sessions)/s0/chat_history.jsonl; echo '{"turn":1}' > \(sessions)/s1/chat_history.jsonl
+            """), cwd: repo)
+        first.cleanup()
+
+        let r = try await grokTurn(runtime, store: store, decoy: decoy, repo: repo)
+        let rName = try XCTUnwrap(r.arguments.firstIndex(of: "--name").map { r.arguments[$0 + 1] })
+        let rRunning = Task { try await self.run(r, try self.swapped(r, runtime, """
+            echo "R-SEES $(ls \(sessions) | tr '\\n' ' ')"
+            mkdir -p \(sessions)/r1 && echo '{"r":1}' > \(sessions)/r1/chat_history.jsonl
+            i=0; while [ ! -f go ] && [ $i -lt 600 ]; do sleep 0.5; i=$((i+1)); done
+            """), cwd: repo) }
+        try await waitUntil("R to start") { Self.containerExists(rName, runtime) }
+
+        let t = try await grokTurn(runtime, store: store, decoy: decoy, repo: repo, session: "s1")
+        let tOut = try await run(t, try swapped(t, runtime, """
+            echo "T-SEES $(ls \(sessions) | tr '\\n' ' ')"
+            echo '{"turn":2}' >> \(sessions)/s1/chat_history.jsonl
+            """), cwd: repo)
+        t.cleanup()
+        try Data().write(to: repo.appendingPathComponent("go"))
+        let rOut = try await rRunning.value
+        r.cleanup()
+
+        func seen(_ tag: String, _ out: String) -> [String]? {
+            out.split(separator: "\n").first { $0.hasPrefix(tag + " ") || $0 == tag }
+                .map { $0.dropFirst(tag.count).split(separator: " ").map(String.init) }
+        }
+        XCTAssertEqual(seen("R-SEES", rOut), [], "a fresh session is seeded with no other session: \(rOut)")
+        XCTAssertEqual(seen("T-SEES", tOut), ["s1"], "T is seeded with s1 alone: \(tOut)")
+        func stored(_ suffix: String) -> String? {
+            let found = (FileManager.default.enumerator(atPath: store.path)?.allObjects as? [String] ?? []).first { $0.hasSuffix(suffix) }
+            return found.flatMap { try? String(contentsOf: store.appendingPathComponent($0), encoding: .utf8) }
+        }
+        XCTAssertEqual(stored("s1/chat_history.jsonl"), "{\"turn\":1}\n{\"turn\":2}\n", "R's later end kept T's turn 2")
+        XCTAssertEqual(stored("r1/chat_history.jsonl"), "{\"r\":1}\n", "and R's own session")
+        XCTAssertEqual(stored("s0/chat_history.jsonl"), "{\"s0\":1}\n", "a session neither touched is as it was")
     }
 
     /// Review F-3: the agent turns its home and its session output into links to a Mac folder;

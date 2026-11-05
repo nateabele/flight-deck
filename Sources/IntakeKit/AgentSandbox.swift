@@ -11,9 +11,12 @@ public struct AgentSandboxPolicy: Sendable, Equatable {
     public var readable: [URL]
     public var writable: [URL]
     public var network: Bool
+    /// The session the turn resumes (final review W-2): the only one a container's fresh home is
+    /// seeded with. Nil starts a new one.
+    public var resumeSessionID: String?
 
-    public init(readable: [URL], writable: [URL] = [], network: Bool = true) {
-        self.readable = readable; self.writable = writable; self.network = network
+    public init(readable: [URL], writable: [URL] = [], network: Bool = true, resumeSessionID: String? = nil) {
+        self.readable = readable; self.writable = writable; self.network = network; self.resumeSessionID = resumeSessionID
     }
 
     /// A headless request's policy: its working directory and `readableDirs` readable; the
@@ -23,7 +26,7 @@ public struct AgentSandboxPolicy: Sendable, Equatable {
         if case .writeInWork(let dir) = request.access { writable.append(dir) }
         // A visual job's draft (spec §5): the one folder its thread turn writes.
         if case .threadWrite(let dir) = request.access { writable.append(dir) }
-        self.init(readable: [request.cwd] + request.readableDirs, writable: writable)
+        self.init(readable: [request.cwd] + request.readableDirs, writable: writable, resumeSessionID: request.resumeSessionID)
     }
 }
 

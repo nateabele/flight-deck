@@ -305,7 +305,7 @@ public struct AgentContainer: Sendable {
             for (relative, data) in plan?.placeholders ?? [:] where !SafeFiles.write(data, under: folders.seed, at: relative) {
                 throw AgentContainerError.unavailable("could not write the placeholder login")
             }
-            if let store { AgentSessions.copy(roots, from: store, to: folders.seed) }
+            if let store { AgentSessions.seed(roots, session: policy.resumeSessionID, from: store, to: folders.seed) }
             let labels = ["--label", "\(Self.label)=1", "--label", "\(Self.runnerLabel)=\(getpid()):\(start)"]
             guard let made = runtime.exec(["network", "create", "--internal"] + labels + [network], docker: docker, timeout: 30),
                   made.status == 0 else { throw AgentContainerError.unavailable("could not make the turn's network") }
@@ -364,7 +364,7 @@ public struct AgentContainer: Sendable {
         launch.teardown = {
             // `--rm` removes a container whose CLI exited; one whose `docker run` was killed (a
             // stopped turn) is removed here, then the proxy and the network. Never anything but
-            // this turn's. Then the sessions the turn wrote go to the store, file by file. The
+            // this turn's. Then the session files the turn changed or made go to the store (final review W-2). The
             // proxy's refusals (method and path only, NEW-2) are logged first.
             let logs = AgentContainerRuntime.Collected()
             _ = runtime.exec(["logs", "--tail", "200", proxyName], docker: docker, timeout: 15, onOutput: { logs.append($0) })
@@ -374,9 +374,7 @@ public struct AgentContainer: Sendable {
             for container in [name, proxyName] { Self.remove(container, runtime: runtime, docker: docker) }
             for net in [network, egress] { _ = runtime.exec(["network", "rm", net], docker: docker, timeout: 20) }
             beat?.stop()
-            if let store, (try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)) != nil {
-                AgentSessions.copy(roots, from: folders.out, to: store)
-            }
+            if let store { AgentSessions.merge(roots, from: folders.out, seed: folders.seed, to: store) }
             for folder in folders.all { SafeFiles.removeTree(folder) }
         }
         return launch
@@ -451,6 +449,7 @@ public struct AgentContainer: Sendable {
     /// happens on a Mac with no container runtime, or one that doesn't answer.
     public static func reapAtStartup(_ container: AgentContainer = .system) {
         DispatchQueue.global(qos: .utility).async {
+            container.pruneSessions()
             guard let docker = container.runtime.docker(path: ProcessInfo.processInfo.environment["PATH"] ?? ""),
                   container.runtime.exec(["version", "--format", "{{.Server.Version}}"], docker: docker, timeout: 30)?.status == 0
             else { removeStaleTurnFolders(in: FileManager.default.temporaryDirectory); return }
