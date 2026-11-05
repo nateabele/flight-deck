@@ -317,7 +317,8 @@ final class AgentLoginProxyTests: XCTestCase {
     // MARK: - Stream I: the local model
 
     private func localProxy(port: UInt16) throws -> AgentLoginProxy {
-        let local = try AgentLocalUpstream.parse("http://localhost:\(port)/v1")
+        var local = try AgentLocalUpstream.parse("http://localhost:\(port)/v1")
+        local.models = ["llama3.2:latest"]
         let rules = try AgentProxyRules(AgentProxyPlan(upstream: local.host, token: nil, allowedPaths: local.allowedPaths, local: local))
         // The public init: the port and plain HTTP come from the plan's local upstream.
         let proxy = AgentLoginProxy(socketPath: folder.appendingPathComponent("l.sock").path, rules: rules)
@@ -333,7 +334,7 @@ final class AgentLoginProxyTests: XCTestCase {
         defer { p.stop() }
         let fd = connectUnix(p.socketPath)
         defer { close(fd) }
-        let body = #"{"stream":true}"#
+        let body = #"{"model":"llama3.2:latest","stream":true}"#
         let request = "POST /v1/chat/completions HTTP/1.1\r\nHost: fd-proxy:8080\r\nAuthorization: Bearer DECOY\r\nCookie: c=DECOY\r\n"
             + "Content-Length: \(body.utf8.count)\r\n\r\n" + body
         let start = Date()
@@ -375,9 +376,61 @@ final class AgentLoginProxyTests: XCTestCase {
         let down = closedLoopbackPort()
         let p = try localProxy(port: down)
         defer { p.stop() }
-        let answer = try send(p, "POST /v1/chat/completions HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
+        let body = #"{"model":"llama3.2:latest"}"#
+        let answer = try send(p, "POST /v1/chat/completions HTTP/1.1\r\nContent-Length: \(body.utf8.count)\r\n\r\n" + body)
         XCTAssertTrue(answer.hasPrefix("HTTP/1.1 502"), answer)
         XCTAssertTrue(answer.hasSuffix("fd-proxy: the local model at http://localhost:\(down)/v1 is not answering\n"), answer)
+    }
+
+    /// Review I, L-4 end to end: a chat body naming an unconfigured model gets a 400 and never
+    /// reaches the model; a configured one goes upstream whole, a chunked one re-framed by length.
+    func testALocalChatBodyNamingAnUnconfiguredModelIsA400() throws {
+        var local = try AgentLocalUpstream.parse("http://localhost:\(upstream.port)/v1")
+        local.models = ["llama3.2:latest"]
+        let rules = try AgentProxyRules(AgentProxyPlan(upstream: local.host, token: nil, allowedPaths: local.allowedPaths, local: local))
+        let p = AgentLoginProxy(socketPath: folder.appendingPathComponent("m.sock").path, rules: rules)
+        try p.start()
+        defer { p.stop() }
+        let big = #"{"model":"qwen3.6:35b"}"#
+        let refused = try send(p, "POST /v1/chat/completions HTTP/1.1\r\nContent-Length: \(big.utf8.count)\r\n\r\n" + big)
+        XCTAssertTrue(refused.hasPrefix("HTTP/1.1 400"), refused)
+        XCTAssertEqual(upstream.connections, 0)
+        XCTAssertEqual(p.refusals.last, "POST /v1/chat/completions (model qwen3.6:35b not configured)")
+        let ok = #"{"model":"llama3.2:latest","stream":true}"#
+        let half = ok.utf8.count / 2
+        let chunked = String(half, radix: 16) + "\r\n" + String(ok.prefix(half)) + "\r\n" + String(ok.utf8.count - half, radix: 16) + "\r\n"
+            + String(ok.dropFirst(half)) + "\r\n0\r\n\r\n"
+        XCTAssertTrue(try send(p, "POST /v1/chat/completions HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n" + chunked).hasPrefix("HTTP/1.1 200"))
+        let got = try XCTUnwrap(upstream.received.first)
+        XCTAssertTrue(got.contains("\r\nContent-Length: \(ok.utf8.count)\r\n") && !got.lowercased().contains("transfer-encoding"), got)
+        XCTAssertTrue(got.hasSuffix("\r\n\r\n" + ok), got)
+    }
+
+    /// Review I, L-3: the loopback listener serves only a request addressed to it by its own
+    /// address and port (no DNS-rebound name, no `localhost` from another client).
+    func testTheLoopbackListenerRequiresItsOwnHost() throws {
+        var local = try AgentLocalUpstream.parse("http://127.0.0.1:\(upstream.port)/v1")
+        local.models = ["m"]
+        let rules = try AgentProxyRules(AgentProxyPlan(upstream: local.host, token: nil, allowedPaths: local.allowedPaths, local: local))
+        let p = AgentLoginProxy(loopbackRules: rules)
+        let port = try p.startLoopback()
+        defer { p.stop() }
+        func get(_ host: String) -> String {
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            defer { close(fd) }
+            var addr = sockaddr_in()
+            addr.sin_family = sa_family_t(AF_INET); addr.sin_port = port.bigEndian; addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+            _ = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+            _ = "GET /v1/models HTTP/1.1\r\nHost: \(host)\r\n\r\n".withCString { write(fd, $0, strlen($0)) }
+            var answer = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+            while true { let n = read(fd, &buffer, buffer.count); if n <= 0 { break }; answer.append(contentsOf: buffer[0..<n]) }
+            return String(decoding: answer, as: UTF8.self)
+        }
+        for host in ["evil.example:\(port)", "localhost:\(port)", "127.0.0.1", "127.0.0.1:1"] {
+            XCTAssertTrue(get(host).hasPrefix("HTTP/1.1 403"), host)
+        }
+        XCTAssertEqual(upstream.connections, 0)
+        XCTAssertTrue(get("127.0.0.1:\(port)").hasPrefix("HTTP/1.1 200"))
     }
 
     /// The sandbox's way in: the same proxy on one ephemeral loopback port.
@@ -396,7 +449,7 @@ final class AgentLoginProxyTests: XCTestCase {
         addr.sin_port = port.bigEndian
         addr.sin_addr.s_addr = inet_addr("127.0.0.1")
         XCTAssertEqual(withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }, 0)
-        _ = "GET /v1/models HTTP/1.1\r\nCookie: DECOY\r\n\r\n".withCString { write(fd, $0, strlen($0)) }
+        _ = "GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nCookie: DECOY\r\n\r\n".withCString { write(fd, $0, strlen($0)) }
         var answer = Data(), buffer = [UInt8](repeating: 0, count: 4096)
         while true { let n = read(fd, &buffer, buffer.count); if n <= 0 { break }; answer.append(contentsOf: buffer[0..<n]) }
         XCTAssertTrue(String(decoding: answer, as: UTF8.self).hasPrefix("HTTP/1.1 200"))

@@ -60,6 +60,11 @@ public final class AgentLoginProxy: @unchecked Sendable {
         self.socketPath = socketPath; self.rules = rules; self.port = port; self.tls = tls; self.limits = limits
     }
 
+    var activeConnections: Int { lock.lock(); defer { lock.unlock() }; return active }
+    /// Review I, L-3: on the loopback listener, the one `Host` a request may carry (its own
+    /// address and port), so no other local client or rebound name is served.
+    private var requiredHost: String?
+
     /// Each refusal so far, `<method> <path>`.
     public var refusals: [String] { lock.lock(); defer { lock.unlock() }; return refused }
 
@@ -98,8 +103,10 @@ public final class AgentLoginProxy: @unchecked Sendable {
         guard bound == 0, listen(fd, 64) == 0 else { let e = errno; close(fd); throw .socket(e) }
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         _ = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) } }
+        let port = UInt16(bigEndian: address.sin_port)
+        requiredHost = "127.0.0.1:\(port)"
         acceptLoop(fd)
-        return UInt16(bigEndian: address.sin_port)
+        return port
     }
 
     private func acceptLoop(_ fd: Int32) {
@@ -224,7 +231,24 @@ public final class AgentLoginProxy: @unchecked Sendable {
             }
             return refuse(client, "\(method) (a malformed request)")
         }
-        let decision = rules.decide(request)
+        if let requiredHost, request.header("host") != requiredHost {
+            return refuse(client, "\(request.method) \(AgentProxyRules.printable(request.target.split(separator: "?").first.map(String.init) ?? "")) (Host \(AgentProxyRules.printable(request.header("host") ?? "none")))")
+        }
+        var decision = rules.decide(request)
+        // Review I, L-4: a local chat body is read whole (within the cap) and must name a
+        // configured model before anything goes upstream; it is then sent by length.
+        var localBody: Data?
+        if rules.local != nil, request.method == "POST", case .forward = decision {
+            guard let body = readWhole(client, request.body, rest) else {
+                return Self.reply(client, status: "400 Bad Request", body: "fd-proxy: bad body\n")
+            }
+            if let why = rules.localBodyRefusal(body) {
+                let path = AgentProxyRules.normalise(String(request.target.split(separator: "?").first ?? "")) ?? "?"
+                return refuse(client, "\(request.method) \(AgentProxyRules.printable(path)) (\(why))", status: "400 Bad Request", body: "fd-proxy: \(why)\n")
+            }
+            localBody = body
+            decision = rules.decide(request, bodyLength: body.count)
+        }
         guard case .forward(let upstreamHead, let upgrade) = decision else {
             if case .refuse(let line) = decision { refuse(client, line) }
             return
@@ -256,7 +280,10 @@ public final class AgentLoginProxy: @unchecked Sendable {
         guard Self.sendWaiting(connection, upstreamHead, timeout: idle) else { return }
 
         // The body, exactly as framed, one read at a time with backpressure; anything after it on
-        // this connection is never sent.
+        // this connection is never sent. A local chat body was read whole above.
+        if let localBody {
+            guard localBody.isEmpty || Self.sendWaiting(connection, localBody, timeout: idle) else { return }
+        } else {
         switch request.body {
         case .length(var remaining):
             let first = rest.prefix(remaining)
@@ -299,6 +326,7 @@ public final class AgentLoginProxy: @unchecked Sendable {
             case .sent: break
             }
         }
+        }
         if upgrade {
             // Review H-1: the upstream's answer first. Only a 101 opens the tunnel; any other
             // answer is returned and the connection closes, the agent's later bytes never read.
@@ -328,6 +356,42 @@ public final class AgentLoginProxy: @unchecked Sendable {
         }
         // Upstream → the agent, until the upstream closes or is silent for `upstreamIdle`.
         pumpToClient(connection, client)
+    }
+
+    /// A request body read whole, its chunks' framing removed; nil when it is malformed, cut
+    /// short, or over the cap.
+    private func readWhole(_ client: Int32, _ framing: AgentProxyRules.Body, _ rest: Data) -> Data? {
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        switch framing {
+        case .length(let length):
+            var body = Data(rest.prefix(length))
+            while body.count < length {
+                let n = read(client, &buffer, min(buffer.count, length - body.count))
+                if n < 0, errno == EINTR { continue }
+                guard n > 0 else { return nil }
+                body.append(contentsOf: buffer[0..<n])
+            }
+            return body
+        case .chunked:
+            var reader = AgentProxyRules.ChunkReader()
+            var body = Data()
+            var pending = rest
+            while true {
+                for byte in pending {
+                    let data = reader.atData
+                    switch reader.feed(byte) {
+                    case .more: if data { body.append(byte) }
+                    case .withheld: continue
+                    case .done: return body
+                    case .invalid: return nil
+                    }
+                }
+                let n = read(client, &buffer, buffer.count)
+                if n < 0, errno == EINTR { pending = Data(); continue }
+                guard n > 0 else { return nil }
+                pending = Data(buffer[0..<n])
+            }
+        }
     }
 
     /// The upstream's bytes to the agent until the upstream closes, fails, or is silent for

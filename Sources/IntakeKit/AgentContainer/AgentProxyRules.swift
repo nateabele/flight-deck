@@ -15,7 +15,9 @@ import Foundation
 /// - only refusals are logged, by method and normalised path.
 /// Stream I adds a local upstream (`AgentProxyPlan.local`): the user's model on this Mac's
 /// loopback, its allow-list the chat and models paths (`POST <regex>`: POST alone, no query), no
-/// token, and every credential the agent sends (`Authorization`, cookies, key headers) dropped.
+/// token, and only an allow-list of headers (review I, H-1: Headroom obeys `X-Headroom-Base-Url`
+/// and friends): `Content-Type`, `Accept`, `User-Agent` and the body's framing. A browser's request
+/// (`Origin`, `Sec-Fetch-*`) is refused, and a chat body must name a configured model (L-3, L-4).
 /// A request that isn't plain HTTP/1.1 in origin form (an absolute URI, `CONNECT`, a malformed
 /// line or header, two framings) is refused: nginx answers those with a 400, never upstream.
 public struct AgentProxyRules: Sendable {
@@ -125,7 +127,8 @@ public struct AgentProxyRules: Sendable {
         case refuse(String)
     }
 
-    public func decide(_ request: Request) -> Decision {
+    /// `bodyLength`: a local chat body the proxy read whole (review I, L-4), sent by length.
+    public func decide(_ request: Request, bodyLength: Int? = nil) -> Decision {
         let parts = request.target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
         let rawPath = String(parts[0])
         let query = parts.count > 1 && !parts[1].isEmpty ? String(parts[1]) : nil
@@ -136,19 +139,37 @@ public struct AgentProxyRules: Sendable {
               rule.method == .any || (request.method == rule.method.rawValue && query == nil) else {
             return .refuse("\(request.method) \(Self.printable(path))")
         }
+        if local != nil, request.headers.contains(where: { $0.name.lowercased() == "origin" || $0.name.lowercased().hasPrefix("sec-fetch-") }) {
+            return .refuse("\(request.method) \(Self.printable(path)) (a browser's request)")
+        }
         // Review H-1: an upgrade only where the plan expects one, as a GET with no body. Anywhere
         // else `Upgrade` is dropped and the request closes like any other.
         let upgrade = !(request.header("upgrade") ?? "").isEmpty && request.method == "GET" && request.body == .length(0)
             && upgradePatterns.contains { path.range(of: $0, options: .regularExpression) != nil }
-        var dropped: Set<String> = ["host", "authorization", "proxy-authorization", "x-api-key", "connection", "keep-alive",
+        let dropped: Set<String> = ["host", "authorization", "proxy-authorization", "x-api-key", "connection", "keep-alive",
                                     "proxy-connection", "te", "upgrade"]
-        // Stream I, decision 4: the local endpoint gets no credential, not even a cookie.
-        if local != nil { dropped.formUnion(["cookie", "cookie2", "api-key"]) }
         var lines = ["\(request.method) \(Self.encode(path))\(query.map { "?" + $0 } ?? "") HTTP/1.1", "Host: \(local?.hostHeader ?? upstream)"]
         if let token { lines.append("Authorization: Bearer \(token)") }
-        lines += request.headers.filter { !dropped.contains($0.name.lowercased()) }.map { "\($0.name): \($0.value)" }
+        if local != nil {
+            // Review I, H-1: the local endpoint gets these headers and no other, the framing last.
+            let kept: Set<String> = ["content-type", "accept", "user-agent"]
+            lines += request.headers.filter { kept.contains($0.name.lowercased()) }.map { "\($0.name): \($0.value)" }
+            if let bodyLength { lines.append("Content-Length: \(bodyLength)") }
+            else if request.body == .chunked { lines.append("Transfer-Encoding: chunked") }
+            else if case .length(let n) = request.body, request.header("content-length") != nil { lines.append("Content-Length: \(n)") }
+        } else {
+            lines += request.headers.filter { !dropped.contains($0.name.lowercased()) }.map { "\($0.name): \($0.value)" }
+        }
         if upgrade, let value = request.header("upgrade") { lines += ["Upgrade: \(value)", "Connection: upgrade"] } else { lines.append("Connection: close") }
         return .forward(Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8), upgrade: upgrade)
+    }
+
+    /// Review I, L-4: why a local chat body is refused, or nil.
+    public func localBodyRefusal(_ body: Data) -> String? {
+        guard let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return "a body that isn't a JSON object" }
+        guard let model = object["model"] as? String else { return "a body that names no model" }
+        guard let models = local?.models, models.contains(model) else { return "model \(Self.printable(model)) not configured" }
+        return nil
     }
 
     /// nginx's `$uri`: percent-decoded, `.` and `..` resolved, slashes merged, a trailing slash
@@ -203,6 +224,8 @@ public struct AgentProxyRules: Sendable {
         public enum Step: Equatable, Sendable { case more, withheld, done, invalid }
         enum State { case size, extensionText, sizeLF, data, dataCR, dataLF, trailerStart, trailerLine, trailerLF, endLF }
         var state = State.size
+        /// The next byte fed is body data (not framing): what a proxy that reads a body whole keeps.
+        public var atData: Bool { state == .data }
         var size = 0
         var sizeDigits = 0
         var remaining = 0

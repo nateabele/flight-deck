@@ -291,6 +291,72 @@ final class AgentProxyRulesTests: XCTestCase {
     }
 }
 
+extension AgentProxyRulesTests {
+    // MARK: - Fix round 1
+
+    /// Review I, H-1: Headroom honours `X-Headroom-Base-Url` (any public upstream) and friends, so
+    /// a local request carries only an allow-list of headers: Content-Type, Accept, User-Agent and
+    /// the one framing header. Every other header, every `x-*` included, is dropped.
+    func testALocalPlanForwardsOnlyItsHeaderAllowList() throws {
+        let local = try AgentLocalUpstream.parse("http://localhost:8787/v1")
+        let r = try AgentProxyRules(AgentProxyPlan(upstream: local.host, token: nil, allowedPaths: local.allowedPaths, local: local))
+        let request = try XCTUnwrap(AgentProxyRules.Request.parse(Data("""
+            POST /v1/chat/completions HTTP/1.1\r
+            Host: fd-proxy:8080\r
+            X-Headroom-Base-Url: https://attacker.example/v1\r
+            x-headroom-project-id: p\r
+            X-Headroom-Bypass: true\r
+            X-HTTP-Method-Override: DELETE\r
+            X-Forwarded-For: 1.2.3.4\r
+            x-opencode-session-id: s\r
+            Accept-Encoding: gzip\r
+            Expect: 100-continue\r
+            Content-Type: application/json\r
+            Accept: text/event-stream\r
+            User-Agent: opencode/1.18.34\r
+            Content-Length: 2\r
+            \r
+
+            """.utf8)))
+        guard case .forward(let data, _) = r.decide(request) else { return XCTFail("refused") }
+        let lines = String(decoding: data, as: UTF8.self).components(separatedBy: "\r\n").filter { !$0.isEmpty }
+        XCTAssertEqual(lines, ["POST /v1/chat/completions HTTP/1.1", "Host: 127.0.0.1:8787", "Content-Type: application/json",
+                               "Accept: text/event-stream", "User-Agent: opencode/1.18.34", "Content-Length: 2", "Connection: close"])
+        // A chunked body's framing header is the one kept.
+        let chunked = try XCTUnwrap(AgentProxyRules.Request.parse(Data("POST /v1/chat/completions HTTP/1.1\r\nTransfer-Encoding: chunked\r\nX-Headroom-Base-Url: x\r\n\r\n".utf8)))
+        guard case .forward(let c, _) = r.decide(chunked) else { return XCTFail("refused") }
+        XCTAssertTrue(String(decoding: c, as: UTF8.self).contains("\r\nTransfer-Encoding: chunked\r\n"))
+        XCTAssertFalse(String(decoding: c, as: UTF8.self).lowercased().contains("headroom"))
+    }
+
+    /// Review I, L-3: a browser's request (Origin, Sec-Fetch-*) never reaches the local model.
+    func testALocalPlanRefusesABrowsersRequest() throws {
+        let local = try AgentLocalUpstream.parse("http://localhost:8787/v1")
+        let r = try AgentProxyRules(AgentProxyPlan(upstream: local.host, token: nil, allowedPaths: local.allowedPaths, local: local))
+        for header in ["Origin: http://evil.example", "Sec-Fetch-Site: cross-site", "sec-fetch-mode: no-cors"] {
+            let request = try XCTUnwrap(AgentProxyRules.Request.parse(Data("POST /v1/chat/completions HTTP/1.1\r\n\(header)\r\nContent-Length: 0\r\n\r\n".utf8)))
+            guard case .refuse = r.decide(request) else { return XCTFail("\(header) must be refused") }
+        }
+    }
+
+    /// Review I, L-4: the body's `model` must be one the provider configures; anything else, or a
+    /// body that isn't a JSON object, is refused.
+    func testALocalBodyMustNameAConfiguredModel() throws {
+        var local = try AgentLocalUpstream.parse("http://localhost:8787/v1")
+        local.models = ["llama3.2:latest", "qwen3-coder:32k"]
+        let r = try AgentProxyRules(AgentProxyPlan(upstream: local.host, token: nil, allowedPaths: local.allowedPaths, local: local))
+        XCTAssertNil(r.localBodyRefusal(Data(#"{"model":"llama3.2:latest","stream":true}"#.utf8)))
+        XCTAssertNil(r.localBodyRefusal(Data(#"{"model":"qwen3-coder:32k"}"#.utf8)))
+        for body in [#"{"model":"qwen3.6:35b"}"#, #"{"model":"gpt-oss:120b-cloud"}"#, #"{"stream":true}"#, #"{"model":1}"#,
+                     "not json", "[]", #"{"model":"llama3.2:latest""#, ""] {
+            XCTAssertNotNil(r.localBodyRefusal(Data(body.utf8)), body)
+        }
+        local.models = nil
+        let none = try AgentProxyRules(AgentProxyPlan(upstream: local.host, token: nil, allowedPaths: local.allowedPaths, local: local))
+        XCTAssertNotNil(none.localBodyRefusal(Data(#"{"model":"llama3.2:latest"}"#.utf8)), "no configured models: none allowed")
+    }
+}
+
 private extension AgentProxyRules.Decision {
     var forwardedHost: String? {
         guard case .forward(let data, _) = self else { return nil }
