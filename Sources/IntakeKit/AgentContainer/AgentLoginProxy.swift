@@ -226,23 +226,32 @@ public final class AgentLoginProxy: @unchecked Sendable {
         case .chunked:
             var reader = AgentProxyRules.ChunkReader()
             var finished = false
-            func take(_ bytes: Data) -> Bool {
-                var count = 0
+            // Review H-5: only chunk bytes go upstream; trailers are withheld and the body ends
+            // with the proxy's own CRLF after the last-chunk line. Bad framing is a 400.
+            enum Taken { case sent, invalid, failed }
+            func take(_ bytes: Data) -> Taken {
+                var out = Data()
                 loop: for byte in bytes {
-                    count += 1
                     switch reader.feed(byte) {
-                    case .more: continue
-                    case .done: finished = true; break loop
-                    case .invalid: return false
+                    case .more: out.append(byte)
+                    case .withheld: continue
+                    case .done: finished = true; out.append(contentsOf: [0x0d, 0x0a]); break loop
+                    case .invalid: return .invalid
                     }
                 }
-                return count == 0 || Self.sendWaiting(connection, Data(bytes.prefix(count)), timeout: idle)
+                return out.isEmpty || Self.sendWaiting(connection, out, timeout: idle) ? .sent : .failed
             }
-            guard take(rest) else { return Self.reply(client, status: "400 Bad Request", body: "fd-proxy: bad body\n") }
-            while !finished {
+            var taken = take(rest)
+            while taken == .sent, !finished {
                 let n = read(client, &buffer, buffer.count)
                 if n < 0, errno == EINTR { continue }
-                guard n > 0, take(Data(buffer[0..<n])) else { return }
+                guard n > 0 else { return }
+                taken = take(Data(buffer[0..<n]))
+            }
+            switch taken {
+            case .invalid: return Self.reply(client, status: "400 Bad Request", body: "fd-proxy: bad body\n")
+            case .failed: return
+            case .sent: break
             }
         }
         if upgrade {

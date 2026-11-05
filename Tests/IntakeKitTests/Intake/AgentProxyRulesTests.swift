@@ -184,6 +184,29 @@ final class AgentProxyRulesTests: XCTestCase {
         XCTAssertNil(head("POST /a HTTP/1.1\nContent-Length: -1\n\n"))
     }
 
+    /// Review H-5: a bare LF anywhere in chunked framing (size lines or trailers) is invalid, and
+    /// trailers are withheld: the proxy ends the body with its own `0\r\n\r\n`.
+    func testABareLFInChunkedFramingIsInvalidAndTrailersAreWithheld() {
+        func run(_ text: String) -> (last: AgentProxyRules.ChunkReader.Step, forwarded: String) {
+            var reader = AgentProxyRules.ChunkReader()
+            var out = [UInt8]()
+            var last = AgentProxyRules.ChunkReader.Step.more
+            for byte in Data(text.utf8) {
+                last = reader.feed(byte)
+                if last == .more { out.append(byte) }
+                if last == .done || last == .invalid { break }
+            }
+            return (last, String(decoding: out, as: UTF8.self))
+        }
+        let smuggled = run("0\r\nX-T: a\n\nPOST /backend-api/wham/tasks HTTP/1.1\nHost: evil.example\nContent-Length: 0\n\r\n\r\n")
+        XCTAssertEqual(smuggled.last, .invalid, "the reviewer's trailer with a bare LF")
+        XCTAssertEqual(run("4\nWiki\r\n0\r\n\r\n").last, .invalid, "a bare LF ending a size line")
+        XCTAssertEqual(run("4\r\nWiki\n").last, .invalid, "a bare LF ending a chunk")
+        let trailed = run("4\r\nWiki\r\n0\r\nX-T: a\r\nX-U: b\r\n\r\n")
+        XCTAssertEqual(trailed.last, .done)
+        XCTAssertEqual(trailed.forwarded, "4\r\nWiki\r\n0\r\n", "the trailers are withheld; the proxy adds the final CRLF")
+    }
+
     func testChunksAreFollowedToTheirEnd() {
         var reader = AgentProxyRules.ChunkReader()
         let body = Data("4\r\nWiki\r\n5;x=y\r\npedia\r\n0\r\nTrailer: t\r\n\r\nNEXT REQUEST".utf8)

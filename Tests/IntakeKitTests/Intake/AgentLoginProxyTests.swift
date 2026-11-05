@@ -280,6 +280,23 @@ final class AgentLoginProxyTests: XCTestCase {
         return kr == KERN_SUCCESS ? Int(info.phys_footprint) : -1
     }
 
+    /// Review H-5, the reviewer's case: a request smuggled behind a trailer with a bare LF never
+    /// reaches the upstream (400); a chunked body with trailers still passes, its trailers dropped.
+    func testASmuggledRequestBehindATrailerNeverReachesTheUpstream() throws {
+        let p = try proxy(["ANY ^/v1/responses$"])
+        defer { p.stop() }
+        let smuggled = try send(p, "POST /v1/responses HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"
+                                + "0\r\nX-T: a\n\nPOST /backend-api/wham/tasks HTTP/1.1\nHost: evil.example\nContent-Length: 0\n\r\n\r\n")
+        XCTAssertTrue(smuggled.hasPrefix("HTTP/1.1 400"), smuggled)
+        XCTAssertFalse(upstream.received.joined().contains("wham") || upstream.received.joined().contains("evil"), upstream.received.joined())
+
+        let normal = try send(p, "POST /v1/responses HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n0\r\nX-T: a\r\n\r\n")
+        XCTAssertTrue(normal.hasPrefix("HTTP/1.1 200"), normal)
+        let forwarded = try XCTUnwrap(upstream.received.last)
+        XCTAssertTrue(forwarded.hasSuffix("\r\n\r\n4\r\nWiki\r\n0\r\n\r\n"), forwarded)
+        XCTAssertFalse(forwarded.contains("X-T"), "trailers are not forwarded")
+    }
+
     func testTheSocketIsTheOwnersAlone() throws {
         let p = try proxy(["ANY ^/v1/messages$"])
         defer { p.stop() }

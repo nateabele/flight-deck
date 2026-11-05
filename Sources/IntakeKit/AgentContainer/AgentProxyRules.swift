@@ -180,9 +180,13 @@ public struct AgentProxyRules: Sendable {
     // MARK: - Chunked bodies
 
     /// Follows a chunked body byte by byte, so the proxy forwards exactly the body and never a
-    /// pipelined request after it.
+    /// pipelined request after it. Review H-5: every line ends in CRLF (a bare LF anywhere is
+    /// invalid, a 400), and the trailers are withheld: the proxy forwards the chunks up to the
+    /// last-chunk line `0\r\n` and ends the body with its own `\r\n`, as F's nginx re-frames it.
     public struct ChunkReader: Sendable {
-        public enum Step: Equatable, Sendable { case more, done, invalid }
+        /// `more`: forward this byte. `withheld`: a trailer byte, not forwarded. `done`: the body
+        /// ended (send the final CRLF). `invalid`: refuse the request.
+        public enum Step: Equatable, Sendable { case more, withheld, done, invalid }
         enum State { case size, extensionText, sizeLF, data, dataCR, dataLF, trailerStart, trailerLine, trailerLF, endLF }
         var state = State.size
         var size = 0
@@ -231,12 +235,15 @@ public struct AgentProxyRules: Sendable {
                 state = .size
             case .trailerStart:
                 if byte == UInt8(ascii: "\r") { state = .endLF } else if byte == UInt8(ascii: "\n") { return .invalid } else { state = .trailerLine }
+                return .withheld
             case .trailerLine:
-                if byte == UInt8(ascii: "\r") { state = .trailerLF }
+                if byte == UInt8(ascii: "\r") { state = .trailerLF } else if byte == UInt8(ascii: "\n") { return .invalid }
+                return .withheld
             case .trailerLF:
                 guard byte == UInt8(ascii: "\n") else { return .invalid }
                 lineLength = 0
                 state = .trailerStart
+                return .withheld
             case .endLF:
                 return byte == UInt8(ascii: "\n") ? .done : .invalid
             }
