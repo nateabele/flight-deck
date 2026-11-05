@@ -9,12 +9,19 @@ protocol FlywheelProcessRunner: Sendable {
 
 /// Spawns real processes via `Foundation.Process`, going through `/usr/bin/env` so a
 /// bare executable name (e.g. `"am"`) resolves on `PATH` the same way it would in a
-/// shell, without this type having to duplicate `LoginShellPath`'s PATH-repair logic.
+/// shell. The PATH is the login shell's (`LoginShellPath.repairing`): an app opened from
+/// the Finder or Dock inherits launchd's `/usr/bin:/bin:/usr/sbin:/sbin`, where `br` and
+/// `am` (in `~/.local/bin`) are not found, so every task-graph read and release failed
+/// with 127 and Release stayed disabled.
 struct SystemFlywheelProcessRunner: FlywheelProcessRunner {
+    /// The environment children get: Flight Deck's own, with the login shell's PATH added.
+    var environment: @Sendable () -> [String: String] = { LoginShellPath.repairing() }
+
     func run(_ executable: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = [executable] + args
+        process.environment = environment()
         if let cwd {
             process.currentDirectoryURL = URL(fileURLWithPath: cwd)
         }
