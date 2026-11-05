@@ -81,9 +81,9 @@ final class AgentStdioRelayTests: XCTestCase {
         XCTAssertEqual(p.activeConnections, 1, "one connection reached the proxy, not four")
     }
 
-    /// Review I, M-1: bytes the proxy doesn't read (sent after a request's body, while it waits on
-    /// a silent model) are held back, not queued: the relay's backlog stays near 1 MiB, and a
-    /// stream stalled past its limit is cut.
+    /// Review I, M-1: bytes the proxy doesn't read yet (here: a request waiting for one of the
+    /// two body-check slots, both held by bodies that never finish) are held back, not queued:
+    /// the relay's backlog stays near 1 MiB, and a stream stalled past its limit is cut.
     func testUnreadBytesAreHeldBackAndAStalledStreamIsCut() throws {
         let hold = try XCTUnwrap(HoldingListener())
         defer { hold.stop() }
@@ -93,19 +93,22 @@ final class AgentStdioRelayTests: XCTestCase {
         let log = folder.appendingPathComponent("frames")
         let body = #"{"model":"m"}"#
         let script = """
-            frame(1, 1);
-            frame(2, 1, "POST /v1/chat/completions HTTP/1.1\\r\\nContent-Length: \(body.utf8.count)\\r\\n\\r\\n" . '\(body)');
-            my $mib = 'x' x 1048576; frame(2, 1, $mib) for 1..40;
-            frame(1, 2);
+            frame(1, 1); frame(2, 1, "POST /v1/chat/completions HTTP/1.1\\r\\nContent-Length: 1000\\r\\n\\r\\n{");
+            frame(1, 2); frame(2, 2, "POST /v1/chat/completions HTTP/1.1\\r\\nContent-Length: 1000\\r\\n\\r\\n{");
+            select(undef, undef, undef, 0.5);
+            frame(1, 3);
+            frame(2, 3, "POST /v1/chat/completions HTTP/1.1\\r\\nContent-Length: \(body.utf8.count)\\r\\n\\r\\n" . '\(body)');
+            my $mib = 'x' x 1048576; frame(2, 3, $mib) for 1..40;
+            frame(1, 4);
             """
         try relay.start(docker: "/usr/bin/perl", arguments: fake(script, log: log), environment: [:])
         defer { relay.stop() }
         let deadline = Date().addingTimeInterval(15)
-        while !frames(log).contains(where: { $0.type == 3 && $0.id == 1 }), Date() < deadline { usleep(100_000) }
-        XCTAssertTrue(frames(log).contains { $0.type == 3 && $0.id == 1 }, "the stalled stream was cut")
+        while !frames(log).contains(where: { $0.type == 3 && $0.id == 3 }), Date() < deadline { usleep(100_000) }
+        XCTAssertTrue(frames(log).contains { $0.type == 3 && $0.id == 3 }, "the stalled stream was cut")
         XCTAssertLessThanOrEqual(relay.peakBacklog, 2 * 1_048_576, "at most about 1 MiB held for the proxy")
-        while relay.liveStreams == 0 || !relay.hasStream(2), Date() < deadline { usleep(100_000) }
-        XCTAssertTrue(relay.hasStream(2), "the relay goes on after the cut")
+        while !relay.hasStream(4), Date() < deadline { usleep(100_000) }
+        XCTAssertTrue(relay.hasStream(4), "the relay goes on after the cut")
     }
 
     /// Review I hardening, the real relay script under the Mac's Perl: connections that come and

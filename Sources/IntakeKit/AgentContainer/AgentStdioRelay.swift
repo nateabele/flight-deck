@@ -166,7 +166,7 @@ public final class AgentStdioRelay: @unchecked Sendable {
             case 1: open(id)
             case 2:
                 lock.lock(); let stream = streams[id]; lock.unlock()
-                guard let stream, !stream.isCut else { continue }
+                guard let stream, !stream.isCut, !stream.isDiscarding else { continue }
                 if waitForRoom(stream, payload.count) { deliver(payload, to: stream) } else { stream.cut() }
             case 3:
                 lock.lock(); let stream = streams[id]; lock.unlock()
@@ -244,11 +244,15 @@ public final class AgentStdioRelay: @unchecked Sendable {
         init(fd: Int32) { self.fd = fd }
 
         var isCut: Bool { lock.lock(); defer { lock.unlock() }; return dropped }
+        /// Re-review I, 3: the proxy reads no more of this connection (its request is read), so
+        /// whatever else the agent sends on it is dropped here, holding no room.
+        var isDiscarding: Bool { lock.lock(); defer { lock.unlock() }; return discarding }
+        private var discarding = false
 
         /// On the queue.
         func write(_ data: Data) {
-            lock.lock(); let skip = closed || dropped; lock.unlock()
-            if !skip { _ = AgentLoginProxy.writeAll(fd, data) }
+            lock.lock(); let skip = closed || dropped || discarding; lock.unlock()
+            if !skip, !AgentLoginProxy.writeAll(fd, data) { lock.lock(); discarding = true; lock.unlock() }
         }
 
         /// The agent sent all it will: the proxy reads the end of the request.
