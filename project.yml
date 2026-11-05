@@ -63,6 +63,22 @@ packages:
   # target so both builds compile the one manifest and cannot drift in sources or settings.
   HostKit:
     path: Packages/HostKit
+  # Apple's Containerization (planning v2 wave 2, stream H): the planning agents' micro-VMs.
+  # Pre-1.0, source-stable only within a minor version, so pinned exactly and upgraded on
+  # purpose; the vminit image's tag must match (`AgentVMPins.containerization`). Linked by
+  # `AgentVMHelper` alone, never the app or the runner.
+  Containerization:
+    url: https://github.com/apple/containerization
+    exactVersion: 0.54.0
+  # X509, for the micro-VM turn's per-turn CA (`TurnTLS`). Already in Containerization's graph;
+  # named here at the version it resolves to so the helper can import it.
+  SwiftCertificates:
+    url: https://github.com/apple/swift-certificates
+    exactVersion: 1.21.1
+  # SystemPackage's `FilePermissions`, which Containerization's socket relay takes.
+  SwiftSystem:
+    url: https://github.com/apple/swift-system
+    exactVersion: 1.8.1
 targets:
   FlightDeck:
     type: application
@@ -192,6 +208,13 @@ targets:
         copy:
           destination: executables
       - target: PeerHelper
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
+      # The planning agents' micro-VM owner (`AgentVMHelper`, below), beside `flightdeck`, which
+      # finds it there (`AgentMicroVM.findHelper`).
+      - target: AgentVMHelper
         embed: true
         codeSign: true
         copy:
@@ -393,6 +416,11 @@ targets:
     dependencies:
       - target: IntakeKit
         embed: false
+      # Built, not linked: `AgentMicroVMIntegrationTests` boots real VMs through it, found beside
+      # IntakeKit.framework in the products folder.
+      - target: AgentVMHelper
+        embed: false
+        link: false
     settings:
       base:
         GENERATE_INFOPLIST_FILE: "YES"
@@ -527,6 +555,45 @@ targets:
         PRODUCT_NAME: flightdeck-peer
         PRODUCT_MODULE_NAME: PeerHelper
         SKIP_INSTALL: "YES"
+        DEVELOPMENT_TEAM: ZM74LQ6QWG
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
+
+  # `flightdeck-agent-vm` (planning v2 wave 2, stream H): runs one planning agent's turn in a
+  # Linux micro-VM, and prepares the VM's supply on first use. The only executable that links
+  # Containerization and holds `com.apple.security.virtualization`, so the VM dies with it: the
+  # runner (`flightdeck`, which runs ThreadRunner and IntakeRunner) starts it as the turn's
+  # process. macOS 26 is the package's floor; the app and the runner stay on 14 and only start
+  # it on 26 (`AgentMicroVM.hostSupportsVMs`).
+  AgentVMHelper:
+    type: tool
+    platform: macOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Sources/AgentVMHelper
+        excludes: ["*.entitlements"]
+    dependencies:
+      - target: IntakeKit
+        embed: false
+      - package: Containerization
+        product: Containerization
+      - package: Containerization
+        product: ContainerizationOCI
+      - package: Containerization
+        product: ContainerizationExtras
+      - package: SwiftCertificates
+        product: X509
+      - package: SwiftSystem
+        product: SystemPackage
+    settings:
+      base:
+        PRODUCT_NAME: flightdeck-agent-vm
+        PRODUCT_MODULE_NAME: AgentVMHelper
+        MACOSX_DEPLOYMENT_TARGET: "26.0"
+        SKIP_INSTALL: "YES"
+        # In the app: Contents/Frameworks. In a build's products folder (the tests): beside it.
+        LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks @executable_path"
+        CODE_SIGN_ENTITLEMENTS: Sources/AgentVMHelper/AgentVMHelper.entitlements
         DEVELOPMENT_TEAM: ZM74LQ6QWG
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_IDENTITY: Apple Development
