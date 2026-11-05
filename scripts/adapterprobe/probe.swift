@@ -1559,6 +1559,8 @@ struct Probe {
                 return ["error": "could not rewrite the spec"]
             }
             spec.environment["FD_PROBE_CONTROL"] = control
+            // Held 12 s after the CLI (as in a container), so the search always overlaps the turn.
+            spec.command = ["/bin/bash", "-c", "\"$@\"; rc=$?; sleep 12; exit $rc", "fd-probe"] + spec.command
             try? JSONEncoder().encode(spec).write(to: URL(fileURLWithPath: path))
         case "container":
             guard let at = arguments.firstIndex(where: { $0.hasPrefix(AgentContainer.imageName + ":") }),
