@@ -64,6 +64,9 @@ public final class AgentLoginProxy: @unchecked Sendable {
     /// Review I, L-3: on the loopback listener, the one `Host` a request may carry (its own
     /// address and port), so no other local client or rebound name is served.
     private var requiredHost: String?
+    /// Re-review I, 2: local bodies are read whole to be checked, two at a time at most, so a
+    /// turn's sixteen connections hold at most two bodies (each within the 32 MiB cap) at once.
+    private let bodyChecks = DispatchSemaphore(value: 2)
 
     /// Each refusal so far, `<method> <path>`.
     public var refusals: [String] { lock.lock(); defer { lock.unlock() }; return refused }
@@ -231,14 +234,20 @@ public final class AgentLoginProxy: @unchecked Sendable {
             }
             return refuse(client, "\(method) (a malformed request)")
         }
-        if let requiredHost, request.header("host") != requiredHost {
+        if let requiredHost, request.header("host") != requiredHost || request.headers.filter({ $0.name.lowercased() == "host" }).count != 1 {
             return refuse(client, "\(request.method) \(AgentProxyRules.printable(request.target.split(separator: "?").first.map(String.init) ?? "")) (Host \(AgentProxyRules.printable(request.header("host") ?? "none")))")
         }
         var decision = rules.decide(request)
         // Review I, L-4: a local chat body is read whole (within the cap) and must name a
         // configured model before anything goes upstream; it is then sent by length.
         var localBody: Data?
+        var checking = false
+        defer { if checking { bodyChecks.signal() } }
         if rules.local != nil, request.method == "POST", case .forward = decision {
+            guard bodyChecks.wait(timeout: .now() + limits.idle) == .success else {
+                return Self.reply(client, status: "503 Service Unavailable", body: "fd-proxy: busy checking other requests\n")
+            }
+            checking = true
             guard let body = readWhole(client, request.body, rest) else {
                 return Self.reply(client, status: "400 Bad Request", body: "fd-proxy: bad body\n")
             }
@@ -281,8 +290,10 @@ public final class AgentLoginProxy: @unchecked Sendable {
 
         // The body, exactly as framed, one read at a time with backpressure; anything after it on
         // this connection is never sent. A local chat body was read whole above.
-        if let localBody {
-            guard localBody.isEmpty || Self.sendWaiting(connection, localBody, timeout: idle) else { return }
+        if let body = localBody {
+            localBody = nil
+            guard body.isEmpty || Self.sendWaiting(connection, body, timeout: idle) else { return }
+            bodyChecks.signal(); checking = false
         } else {
         switch request.body {
         case .length(var remaining):
@@ -326,6 +337,26 @@ public final class AgentLoginProxy: @unchecked Sendable {
             case .sent: break
             }
         }
+        }
+        // Re-review I, 3: a local request is read; whatever else the client sends is read and
+        // dropped until the connection ends, so a relay's writes for it never wait (Darwin's
+        // SHUT_RD alone leaves a writer already blocked on a full unix socket blocked: measured).
+        // The drain is woken and joined before the descriptor closes.
+        if rules.local != nil, !upgrade {
+            let drained = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                var sink = [UInt8](repeating: 0, count: 65536)
+                while true {
+                    let n = read(client, &sink, sink.count)
+                    if n < 0, errno == EINTR || errno == EAGAIN { continue }
+                    if n <= 0 { break }
+                }
+                drained.signal()
+            }
+            pumpToClient(connection, client)
+            shutdown(client, SHUT_RD)
+            drained.wait()
+            return
         }
         if upgrade {
             // Review H-1: the upstream's answer first. Only a 101 opens the tunnel; any other

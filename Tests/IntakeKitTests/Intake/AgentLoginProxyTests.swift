@@ -406,6 +406,77 @@ final class AgentLoginProxyTests: XCTestCase {
         XCTAssertTrue(got.hasSuffix("\r\n\r\n" + ok), got)
     }
 
+    /// Re-review I, 2: at most two local bodies are read and checked at once, so sixteen
+    /// concurrent 32 MiB bodies stay far below sixteen bodies' worth of memory.
+    func testConcurrentLocalBodiesAreCheckedTwoAtATime() throws {
+        Self.raiseFileLimit()
+        let sink = try XCTUnwrap(Sink())
+        defer { sink.stop() }
+        var local = try AgentLocalUpstream.parse("http://localhost:\(sink.port)/v1")
+        local.models = ["m"]
+        let rules = try AgentProxyRules(AgentProxyPlan(upstream: local.host, token: nil, allowedPaths: local.allowedPaths, local: local))
+        let p = AgentLoginProxy(socketPath: folder.appendingPathComponent("c.sock").path, rules: rules)
+        try p.start()
+        defer { p.stop() }
+        var body = Data(#"{"model":"m","x":["#.utf8)
+        while body.count < AgentProxyRules.bodyLimit - 8 { body.append(contentsOf: Array("1.5,".utf8)) }
+        body.removeLast(); body.append(contentsOf: Array("]}".utf8))
+        let request = Data("POST /v1/chat/completions HTTP/1.1\r\nContent-Length: \(body.count)\r\n\r\n".utf8) + body
+        let before = Self.footprint()
+        let peak = Peak(), sampling = Flag(), group = DispatchGroup(), answered = Counter()
+        Thread.detachNewThread { while !sampling.isSet { peak.see(footprint: Self.footprint(), threads: 0); usleep(50_000) } }
+        for _ in 0..<16 {
+            group.enter()
+            Thread.detachNewThread { [self] in
+                defer { group.leave() }
+                let fd = connectUnix(p.socketPath)
+                defer { close(fd) }
+                _ = AgentLoginProxy.writeAll(fd, request)
+                var buffer = [UInt8](repeating: 0, count: 64)
+                if read(fd, &buffer, 64) > 0, String(decoding: buffer.prefix(12), as: UTF8.self) == "HTTP/1.1 200" { answered.add() }
+            }
+        }
+        _ = group.wait(timeout: .now() + 240)
+        sampling.set()
+        let grew = (peak.value.0 - before) / 1_048_576
+        print("FD-MEASURE re-review I-2: 16 x 32 MiB local bodies, footprint \(before / 1_048_576) -> \(peak.value.0 / 1_048_576) MiB (+\(grew)), answered \(answered.value)")
+        XCTAssertEqual(answered.value, 16)
+        XCTAssertLessThan(grew, 16 * 32 / 2, "far below sixteen bodies held at once")
+    }
+
+    /// Re-review I, 3: once a request is read, the proxy reads nothing more from that client, so
+    /// bytes an agent pushes after it are dropped at once rather than wait in a relay.
+    func testAfterARequestTheClientsFurtherBytesAreRefused() throws {
+        let hold = try XCTUnwrap(HoldingListener())
+        defer { hold.stop() }
+        var local = try AgentLocalUpstream.parse("http://localhost:\(hold.port)/v1")
+        local.models = ["m"]
+        let rules = try AgentProxyRules(AgentProxyPlan(upstream: local.host, token: nil, allowedPaths: local.allowedPaths, local: local))
+        let p = AgentLoginProxy(loopbackRules: rules)
+        var pair: [Int32] = [-1, -1]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair), 0)
+        var one: Int32 = 1
+        setsockopt(pair[1], SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        defer { close(pair[1]) }
+        p.serve(connection: pair[0])
+        let body = #"{"model":"m"}"#
+        XCTAssertTrue(AgentLoginProxy.writeAll(pair[1], Data("POST /v1/chat/completions HTTP/1.1\r\nContent-Length: \(body.utf8.count)\r\n\r\n\(body)".utf8)))
+        usleep(500_000)
+        var timeout = timeval(tv_sec: 3, tv_usec: 0)
+        setsockopt(pair[1], SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        let junk = [UInt8](repeating: 0x78, count: 65536)
+        let start = Date()
+        var failure: Int32 = 0
+        for _ in 0..<64 {
+            let n = write(pair[1], junk, junk.count)
+            if n < 0 { failure = errno; break }
+        }
+        // Darwin discards what arrives after SHUT_RD on a unix socket (measured: 4 MiB accepted at
+        // once); a stalled read side made the same writes wait out SO_SNDTIMEO (EAGAIN, 10 s).
+        XCTAssertTrue(failure == 0 || failure == EPIPE, "never left waiting (errno \(failure))")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1, "4 MiB after the request go at once, holding nothing")
+    }
+
     /// Review I, L-3: the loopback listener serves only a request addressed to it by its own
     /// address and port (no DNS-rebound name, no `localhost` from another client).
     func testTheLoopbackListenerRequiresItsOwnHost() throws {
@@ -426,7 +497,7 @@ final class AgentLoginProxyTests: XCTestCase {
             while true { let n = read(fd, &buffer, buffer.count); if n <= 0 { break }; answer.append(contentsOf: buffer[0..<n]) }
             return String(decoding: answer, as: UTF8.self)
         }
-        for host in ["evil.example:\(port)", "localhost:\(port)", "127.0.0.1", "127.0.0.1:1"] {
+        for host in ["evil.example:\(port)", "localhost:\(port)", "127.0.0.1", "127.0.0.1:1", "127.0.0.1:\(port)\r\nHost: evil.example"] {
             XCTAssertTrue(get(host).hasPrefix("HTTP/1.1 403"), host)
         }
         XCTAssertEqual(upstream.connections, 0)
@@ -503,6 +574,53 @@ private final class Streaming: @unchecked Sendable {
         }
     }
 
+    func stop() { shutdown(fd, SHUT_RDWR); close(fd) }
+}
+
+/// An upstream that reads each request's head and its Content-Length body, keeps none of it,
+/// and answers 200: what a model does with a big body, without the test holding it.
+private final class Sink: @unchecked Sendable {
+    let port: UInt16
+    private let fd: Int32
+    init?() {
+        let sock = socket(AF_INET, SOCK_STREAM, 0)
+        guard sock >= 0 else { return nil }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        guard bound == 0, listen(sock, 64) == 0 else { close(sock); return nil }
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(sock, $0, &len) } }
+        port = UInt16(bigEndian: addr.sin_port)
+        fd = sock
+        Thread.detachNewThread {
+            while true {
+                let c = accept(sock, nil, nil)
+                guard c >= 0 else { return }
+                Thread.detachNewThread {
+                    defer { close(c) }
+                    var head = Data(), buffer = [UInt8](repeating: 0, count: 65536), left = -1
+                    while left != 0 {
+                        let n = read(c, &buffer, buffer.count)
+                        if n <= 0 { return }
+                        if left < 0 {
+                            head.append(contentsOf: buffer[0..<n])
+                            guard let end = head.range(of: Data("\r\n\r\n".utf8)) else { continue }
+                            let text = String(decoding: head[..<end.lowerBound], as: UTF8.self)
+                            let length = text.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("content-length:") }
+                                .flatMap { Int($0.split(separator: ":")[1].trimmingCharacters(in: .whitespaces)) } ?? 0
+                            left = length - (head.count - end.upperBound)
+                            head = Data()
+                        } else {
+                            left -= n
+                        }
+                    }
+                    _ = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".withCString { write(c, $0, strlen($0)) }
+                }
+            }
+        }
+    }
     func stop() { shutdown(fd, SHUT_RDWR); close(fd) }
 }
 
