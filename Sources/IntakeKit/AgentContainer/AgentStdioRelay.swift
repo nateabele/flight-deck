@@ -23,21 +23,23 @@ import os
 public final class AgentStdioRelay: @unchecked Sendable {
     static let log = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "AgentStdioRelay")
     static let ready = Data("FDRELAY1\n".utf8)
-    /// A stream whose writes to the proxy are this far behind is cut (the relay buffers nothing
-    /// on its own; this bounds what one stream can hold here).
-    static let streamBacklog = 64 * 1024 * 1024
+    /// Review I, M-1: backpressure. Bytes for the proxy that it hasn't read yet are held to about
+    /// 1 MiB a stream and 8 MiB in all; past that the relay's frames wait (so the sidecar's stdout
+    /// does), and a stream that stays over for `stallLimit` seconds is cut.
+    static let streamBacklog = 1024 * 1024
+    static let totalBacklog = 8 * 1024 * 1024
 
     /// The relay, run by the agent image's `/usr/bin/perl` (perl-base: IO::Select, IO::Socket).
     public static let script = #"""
         use strict; use warnings; use IO::Select; use IO::Socket::INET; use Socket;
         $SIG{PIPE} = 'IGNORE'; binmode STDIN; binmode STDOUT;
-        my $l = IO::Socket::INET->new(LocalAddr => '0.0.0.0', LocalPort => 8080, Listen => 64, ReuseAddr => 1) or die "fd-relay: listen: $!\n";
+        my $l = IO::Socket::INET->new(LocalAddr => $ENV{FD_RELAY_ADDR} || '0.0.0.0', LocalPort => $ENV{FD_RELAY_PORT} || 8080, Listen => 64, ReuseAddr => 1) or die "fd-relay: listen: $!\n";
         $l->blocking(0);
         my $r = IO::Select->new($l, \*STDIN);
         my (%sock, %id, %out, %fin, %shut, %done); my $next = 0; my $in = '';
         sub put { my $d = shift; my $o = 0; while ($o < length $d) { my $n = syswrite(STDOUT, $d, length($d) - $o, $o); die "fd-relay: stdout\n" unless defined $n; $o += $n } }
         sub frame { my ($t, $i, $p) = @_; $p = '' unless defined $p; put(pack('CNN', $t, $i, length $p) . $p) }
-        sub drop { my $i = shift; $r->remove($sock{$i}) if $r->exists($sock{$i}); close $sock{$i}; delete $id{fileno $sock{$i}}; delete $_->{$i} for \%sock, \%out, \%fin, \%shut, \%done }
+        sub drop { my $i = shift; $r->remove($sock{$i}) if $r->exists($sock{$i}); delete $id{fileno $sock{$i}}; close $sock{$i}; delete $_->{$i} for \%sock, \%out, \%fin, \%shut, \%done }
         put("FDRELAY1\n");
         while (1) {
           my $w = IO::Select->new(map { $sock{$_} } grep { length $out{$_} } keys %sock);
@@ -75,10 +77,23 @@ public final class AgentStdioRelay: @unchecked Sendable {
     private let process = Process()
     private let toRelay = Pipe(), fromRelay = Pipe()
     private let writeLock = NSLock()
+    private var input: Int32 = -1
+    private var inputClosed = false
     private let lock = NSLock()
     private var streams: [UInt32: Stream] = [:]
+    private var lastID: UInt32 = 0
+    /// Frames sent from the demux's side go through here, never from the demux thread itself:
+    /// it must never block on the sidecar's stdin while the sidecar blocks on its stdout.
+    private let control = DispatchQueue(label: "dev.flightdeck.agent-relay.control")
+    private let room = NSCondition()
+    private var backlog = 0
+    private(set) var peakBacklog = 0
+    var stallLimit: TimeInterval = 30
 
     public init(proxy: AgentLoginProxy) { self.proxy = proxy }
+
+    var liveStreams: Int { lock.lock(); defer { lock.unlock() }; return streams.count }
+    func hasStream(_ id: UInt32) -> Bool { lock.lock(); defer { lock.unlock() }; return streams[id] != nil }
 
     /// Starts `docker` with `arguments` (a `docker run -i` of the relay) and returns once the
     /// relay listens; throws if it doesn't within `timeout` seconds.
@@ -90,6 +105,7 @@ public final class AgentStdioRelay: @unchecked Sendable {
         process.standardOutput = fromRelay
         process.standardError = FileHandle.nullDevice
         do { try process.run() } catch { throw .unavailable("the turn's local-model relay didn't start: \(error.localizedDescription)") }
+        writeLock.lock(); input = toRelay.fileHandleForWriting.fileDescriptor; writeLock.unlock()
         let out = fromRelay.fileHandleForReading.fileDescriptor
         var seen = Data()
         let deadline = Date().addingTimeInterval(timeout)
@@ -106,11 +122,14 @@ public final class AgentStdioRelay: @unchecked Sendable {
 
     /// Ends the relay (its stdin closes, so it exits) and every stream.
     public func stop() {
-        try? toRelay.fileHandleForWriting.close()
+        writeLock.lock()
+        if !inputClosed { inputClosed = true; try? toRelay.fileHandleForWriting.close() }
+        writeLock.unlock()
         if process.isRunning { process.terminate() }
         lock.lock(); let all = Array(streams.values); streams.removeAll(); lock.unlock()
         // Each stream's reader sees the end and closes its own descriptor (never one closed under it).
-        for stream in all { stream.queue.async { stream.end() } }
+        for stream in all { stream.end() }
+        room.lock(); room.broadcast(); room.unlock()
     }
 
     // MARK: - Frames
@@ -121,7 +140,8 @@ public final class AgentStdioRelay: @unchecked Sendable {
         withUnsafeBytes(of: UInt32(payload.count).bigEndian) { frame.append(contentsOf: $0) }
         frame.append(payload)
         writeLock.lock(); defer { writeLock.unlock() }
-        return AgentLoginProxy.writeAll(toRelay.fileHandleForWriting.fileDescriptor, frame)
+        guard !inputClosed, input >= 0 else { return false }
+        return AgentLoginProxy.writeAll(input, frame)
     }
 
     private func readExactly(_ fd: Int32, _ count: Int) -> Data? {
@@ -146,7 +166,8 @@ public final class AgentStdioRelay: @unchecked Sendable {
             case 1: open(id)
             case 2:
                 lock.lock(); let stream = streams[id]; lock.unlock()
-                stream?.deliver(payload)
+                guard let stream, !stream.isCut else { continue }
+                if waitForRoom(stream, payload.count) { deliver(payload, to: stream) } else { stream.cut() }
             case 3:
                 lock.lock(); let stream = streams[id]; lock.unlock()
                 stream?.queue.async { stream?.finishWriting() }
@@ -157,11 +178,38 @@ public final class AgentStdioRelay: @unchecked Sendable {
         stop()
     }
 
+    /// Waits until `stream` and the relay as a whole have room for `count` more bytes; false
+    /// when they still don't after `stallLimit` seconds.
+    private func waitForRoom(_ stream: Stream, _ count: Int) -> Bool {
+        let deadline = Date().addingTimeInterval(stallLimit)
+        room.lock(); defer { room.unlock() }
+        while (stream.backlog > 0 && stream.backlog + count > Self.streamBacklog) || (backlog > 0 && backlog + count > Self.totalBacklog) {
+            guard !stream.isCut, room.wait(until: deadline) || Date() < deadline else { return false }
+        }
+        stream.backlog += count; backlog += count
+        peakBacklog = max(peakBacklog, backlog)
+        return true
+    }
+
+    private func deliver(_ data: Data, to stream: Stream) {
+        stream.queue.async { [self] in
+            stream.write(data)
+            room.lock(); stream.backlog -= data.count; backlog -= data.count; room.broadcast(); room.unlock()
+        }
+    }
+
     /// A new connection from the agent: one end of a socket pair to the proxy, the other pumped
-    /// back to the relay.
+    /// back to the relay. Review I: an id not above the last is ignored; over the proxy's limit an
+    /// open is ended at once, before any socket pair (M-1).
     private func open(_ id: UInt32) {
+        lock.lock()
+        guard id > lastID else { lock.unlock(); return }
+        lastID = id
+        let full = streams.count >= proxy.limits.connections
+        lock.unlock()
+        if full { control.async { _ = self.send(3, id) }; return }
         var pair: [Int32] = [-1, -1]
-        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { _ = send(3, id); return }
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { control.async { _ = self.send(3, id) }; return }
         var one: Int32 = 1
         setsockopt(pair[1], SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
         let stream = Stream(fd: pair[1])
@@ -176,38 +224,43 @@ public final class AgentStdioRelay: @unchecked Sendable {
             }
             _ = send(3, id)
             lock.lock(); streams[id] = nil; lock.unlock()
+            stream.cut()
+            room.lock(); room.broadcast(); room.unlock()
             stream.queue.async { stream.close() }
         }
     }
 
     /// Our end of one connection: writes to the proxy in order on its own queue, so one slow
-    /// stream never holds up another.
+    /// stream never holds up another (until the relay's backlog is full).
     final class Stream: @unchecked Sendable {
         let fd: Int32
         let queue = DispatchQueue(label: "dev.flightdeck.agent-relay.stream")
         private let lock = NSLock()
-        private var backlog = 0
         private var closed = false
+        private var dropped = false
+        /// Bytes queued for the proxy, under the relay's `room`.
+        var backlog = 0
 
         init(fd: Int32) { self.fd = fd }
 
-        func deliver(_ data: Data) {
-            lock.lock(); backlog += data.count; let over = backlog > AgentStdioRelay.streamBacklog; lock.unlock()
-            if over { queue.async { self.finishWriting() }; return }
-            queue.async {
-                guard !self.closed else { return }
-                _ = AgentLoginProxy.writeAll(self.fd, data)
-                self.lock.lock(); self.backlog -= data.count; self.lock.unlock()
-            }
+        var isCut: Bool { lock.lock(); defer { lock.unlock() }; return dropped }
+
+        /// On the queue.
+        func write(_ data: Data) {
+            lock.lock(); let skip = closed || dropped; lock.unlock()
+            if !skip { _ = AgentLoginProxy.writeAll(fd, data) }
         }
 
         /// The agent sent all it will: the proxy reads the end of the request.
-        func finishWriting() { if !closed { shutdown(fd, SHUT_WR) } }
+        func finishWriting() { lock.lock(); if !closed { shutdown(fd, SHUT_WR) }; lock.unlock() }
 
-        /// Both ways at once (the relay ended): the reader then closes it.
-        func end() { if !closed { shutdown(fd, SHUT_RDWR) } }
+        /// Ended both ways, now (a stalled stream, or the relay ended): a write blocked on it
+        /// fails, the reader sees the end and closes it. Never closes the descriptor itself.
+        func cut() { lock.lock(); dropped = true; if !closed { shutdown(fd, SHUT_RDWR) }; lock.unlock() }
+
+        func end() { cut() }
 
         /// On the queue, after every write already queued.
-        func close() { if !closed { closed = true; Darwin.close(fd) } }
+        func close() { lock.lock(); if !closed { closed = true; Darwin.close(fd) }; lock.unlock() }
     }
 }
