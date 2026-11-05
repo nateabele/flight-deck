@@ -118,14 +118,21 @@ public struct AgentMicroVM: Sendable {
     /// `ready.json`, written by the helper's `prepare` once every piece is verified and in place.
     public struct Manifest: Codable, Sendable, Equatable {
         public var expected: AgentVMPins.Expected
-        /// File names in the supply folder.
+        /// File names in the supply folder (`initfs` in its `store/`), each named after the pin it
+        /// was made from (review H-3), so a changed pin never boots an artefact of the old one.
         public var kernel: String
+        public var initfs: String
         public var base: String
         public var imageReference: String
 
-        public init(expected: AgentVMPins.Expected, kernel: String, base: String, imageReference: String) {
-            self.expected = expected; self.kernel = kernel; self.base = base; self.imageReference = imageReference
+        public init(expected: AgentVMPins.Expected, kernel: String, initfs: String, base: String, imageReference: String) {
+            self.expected = expected; self.kernel = kernel; self.initfs = initfs; self.base = base; self.imageReference = imageReference
         }
+    }
+
+    /// The init filesystem built from the vminit image `vminitDigest` (review H-3).
+    public static func initfsName(vminitDigest: String) -> String {
+        "initfs-" + vminitDigest.replacingOccurrences(of: "sha256:", with: "").prefix(16) + ".ext4"
     }
 
     public struct Ready: Sendable, Equatable {
@@ -195,9 +202,9 @@ public struct AgentMicroVM: Sendable {
 
     func ready(_ expected: AgentVMPins.Expected) -> Ready? {
         guard let data = try? Data(contentsOf: manifestFile), let manifest = try? JSONDecoder().decode(Manifest.self, from: data),
-              manifest.expected == expected else { return nil }
+              manifest.expected == expected, manifest.initfs == Self.initfsName(vminitDigest: expected.vminitDigest) else { return nil }
         let ready = Ready(kernel: root.appendingPathComponent(manifest.kernel).path,
-                          initfs: root.appendingPathComponent("store/initfs.ext4").path,
+                          initfs: root.appendingPathComponent("store/" + manifest.initfs).path,
                           base: root.appendingPathComponent(manifest.base).path, imageReference: manifest.imageReference)
         return [ready.kernel, ready.initfs, ready.base].allSatisfy(FileManager.default.fileExists) ? ready : nil
     }

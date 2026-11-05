@@ -6,7 +6,7 @@ import IntakeKit
 
 /// The micro-VM's first-use supply, each piece checked against its pin before it is used:
 /// - the kernel (GHCR blob, anonymous; its digest is its sha256), or a local file (Debug);
-/// - Containerization's vminit image (GHCR, Apple's), turned into `store/initfs.ext4`;
+/// - Containerization's vminit image (GHCR, Apple's), turned into `store/initfs-<digest>.ext4`;
 /// - the agent image (GHCR, by digest), or an OCI layout exported from local Docker (Debug);
 /// - the base ext4 every turn clones, unpacked once from the image.
 /// One `prepare` at a time (`prepare.lock`); progress in `status.json`; `ready.json` last.
@@ -46,11 +46,13 @@ enum Supply {
             // 2. The init filesystem.
             reporter.step("downloading the VM's init")
             let store = try ImageStore(path: root.appendingPathComponent("store"))
-            let initfs = store.path.appendingPathComponent("initfs.ext4")
+            // Named after the vminit pin (review H-3): a changed pin is a new file, never the old one.
+            let initfsName = AgentMicroVM.initfsName(vminitDigest: expected.vminitDigest)
+            let initfs = store.path.appendingPathComponent(initfsName)
             let initImage = try await store.getInitImage(reference: AgentVMPins.vminitReference, progress: reporter.progress)
             guard try await store.get(reference: AgentVMPins.vminitReference).digest == expected.vminitDigest else { throw SupplyError("the VM's init doesn't match its pin") }
             if !fm.fileExists(atPath: initfs.path) {
-                let partial = store.path.appendingPathComponent("initfs.ext4.partial")
+                let partial = store.path.appendingPathComponent(initfsName + ".partial")
                 try? fm.removeItem(at: partial)
                 _ = try await initImage.initBlock(at: partial, for: .linuxArm)
                 try fm.moveItem(at: partial, to: initfs)
@@ -85,12 +87,18 @@ enum Supply {
                 try fm.moveItem(at: partial, to: base)
             }
 
-            let manifest = AgentMicroVM.Manifest(expected: expected, kernel: kernelName, base: baseName, imageReference: image.reference)
+            let manifest = AgentMicroVM.Manifest(expected: expected, kernel: kernelName, initfs: initfsName, base: baseName,
+                                                 imageReference: image.reference)
             try JSONEncoder().encode(manifest).write(to: root.appendingPathComponent("ready.json"), options: .atomic)
             // An older supply's kernel and base are no use now.
             for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
             where (name.hasPrefix("vmlinux-") && name != kernelName) || (name.hasPrefix("agent-base-") && name != baseName) {
                 try? fm.removeItem(at: root.appendingPathComponent(name))
+            }
+            // So is an init filesystem of another pin, or the unkeyed one earlier builds made.
+            for name in (try? fm.contentsOfDirectory(atPath: store.path.path)) ?? []
+            where name.hasPrefix("initfs") && name.hasSuffix(".ext4") && name != initfsName {
+                try? fm.removeItem(at: store.path.appendingPathComponent(name))
             }
             reporter.ready()
             return 0

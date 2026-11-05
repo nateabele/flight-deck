@@ -127,8 +127,9 @@ final class AgentMicroVMTests: XCTestCase {
     private func readySupply(_ local: AgentVMPins.Local) throws {
         let expected = try XCTUnwrap(AgentVMPins.expected(local: local))
         try FileManager.default.createDirectory(at: supply.appendingPathComponent("store"), withIntermediateDirectories: true)
-        for name in ["vmlinux-x", "store/initfs.ext4", "agent-base-x.ext4"] { FileManager.default.createFile(atPath: supply.appendingPathComponent(name).path, contents: Data()) }
-        try JSONEncoder().encode(AgentMicroVM.Manifest(expected: expected, kernel: "vmlinux-x", base: "agent-base-x.ext4", imageReference: "img"))
+        let initfs = AgentMicroVM.initfsName(vminitDigest: expected.vminitDigest)
+        for name in ["vmlinux-x", "store/" + initfs, "agent-base-x.ext4"] { FileManager.default.createFile(atPath: supply.appendingPathComponent(name).path, contents: Data()) }
+        try JSONEncoder().encode(AgentMicroVM.Manifest(expected: expected, kernel: "vmlinux-x", initfs: initfs, base: "agent-base-x.ext4", imageReference: "img"))
             .write(to: supply.appendingPathComponent("ready.json"))
     }
 
@@ -165,12 +166,33 @@ final class AgentMicroVMTests: XCTestCase {
         try readySupply(local)
         guard case .ready(let ready) = vm(helper: try helperScript(), local: local).availability() else { return XCTFail("ready") }
         XCTAssertEqual(ready.kernel, supply.appendingPathComponent("vmlinux-x").path)
-        XCTAssertEqual(ready.initfs, supply.appendingPathComponent("store/initfs.ext4").path)
+        XCTAssertEqual(ready.initfs, supply.appendingPathComponent("store/initfs-ab76bf71fbedcbf6.ext4").path, "keyed to the vminit pin")
         XCTAssertEqual(ready.imageReference, "img")
         try Data("another kernel".utf8).write(to: URL(fileURLWithPath: local.kernel!))
         guard case .failing = vm(helper: try helperScript(), local: local).availability() else {
             return XCTFail("a supply for another kernel is not this one: it is prepared again")
         }
+    }
+
+    /// Review H-3: the init filesystem is keyed to the vminit pin it was built from. A supply whose
+    /// initfs came from another pin (an older Containerization) is not ready, so it is rebuilt.
+    func testAnInitFilesystemFromAnotherPinIsNotUsed() throws {
+        let local = try local()
+        try readySupply(local)
+        let expected = try XCTUnwrap(AgentVMPins.expected(local: local))
+        let stale = "initfs-" + String(repeating: "0", count: 16) + ".ext4"
+        FileManager.default.createFile(atPath: supply.appendingPathComponent("store/" + stale).path, contents: Data())
+        try JSONEncoder().encode(AgentMicroVM.Manifest(expected: expected, kernel: "vmlinux-x", initfs: stale, base: "agent-base-x.ext4", imageReference: "img"))
+            .write(to: supply.appendingPathComponent("ready.json"))
+        guard case .failing = vm(helper: try helperScript(), local: local).availability() else {
+            return XCTFail("an initfs from another pin must not be booted")
+        }
+        // A manifest from before the initfs was keyed (no `initfs` field) is not ready either.
+        try Data(#"{"expected":\#(String(decoding: try JSONEncoder().encode(expected), as: UTF8.self)),"kernel":"vmlinux-x","base":"agent-base-x.ext4","imageReference":"img"}"#.utf8)
+            .write(to: supply.appendingPathComponent("ready.json"))
+        try? FileManager.default.removeItem(at: supply.appendingPathComponent("status.json"))
+        guard case .failing = vm(helper: try helperScript(), local: local).availability() else { return XCTFail("a legacy manifest is prepared again") }
+        XCTAssertEqual(AgentMicroVM.initfsName(vminitDigest: "sha256:" + String(repeating: "c", count: 64)), "initfs-cccccccccccccccc.ext4")
     }
 
     func testTheStatusReadsAsProgress() {
