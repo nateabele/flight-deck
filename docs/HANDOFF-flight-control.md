@@ -346,7 +346,9 @@ Spec §5, §6, §10, §11, with the plan's rulings R1–R9 and the ledger's ruli
   only append: thread commands to `threads/commands.jsonl` (R8), an accepted diff's
   `applyThreadDiff` to the tape's `commands.jsonl`.
 - **A turn** is one resumed headless run (`ThreadTurnExecutor`) with `.threadRead` access (R1),
-  cwd the repo, the workspace readable, and the `ThreadActions` schema. Its CLI carries
+  cwd the repo, the workspace readable, and the `ThreadActions` schema. When the plan has visuals,
+  the intake's `visuals/` is readable too, read-only, so the sources and snapshots `visuals.md`
+  lists open (final review W-3; `ThreadRunner.turnReadable`). Its CLI carries
   `FLIGHT_DECK_CALLER = ThreadTurnExecutor.agentCaller` ("thread-agent:none"), which the socket
   reads as `.invalid`. Round seats carry the same value (`RoundExecutor`), never the runner's token.
   Every turn, round seat and triage agent runs inside `AgentSandbox` (wave 2 stream C): reads
@@ -362,6 +364,10 @@ Spec §5, §6, §10, §11, with the plan's rulings R1–R9 and the ledger's ruli
   a sign-in that failed for a withheld key says so.
   Grok (`run_terminal_cmd`) and OpenCode (`bash`) threads have a shell under it;
   `threadReadsFilesOnly` is false for all. See ARCHITECTURE.md, "Agent confinement".
+  **Confinement as built (wave 2 streams C and F):** containers first, the sandbox as the
+  fallback only on a Mac with no container runtime installed, and a refusal with the reason when a
+  runtime is installed but failing (stopped, image building or failed, a login that can't be handed
+  over). The sandbox paragraph above describes that fallback.
   Wave 2 stream F: with docker or OrbStack running, every planning agent runs in a fresh Linux
   container instead (`AgentSandbox.confine` → `AgentContainer`). The image is built from
   `Sources/IntakeKit/AgentContainer/Dockerfile` on first use. A Mac with no runtime installed
@@ -369,7 +375,10 @@ Spec §5, §6, §10, §11, with the plan's rulings R1–R9 and the ledger's ruli
   (daemon stopped, image building or failed) is refused with the reason, never sandboxed
   (re-review 3, N-2b). The container sees only the repo, the workspace, the writable folders and its own home,
   and reaches nothing but its turn's login proxy, which holds the real token. Its home is fresh
-  each turn; only session transcripts carry over. agy stays refused. Each turn records where it ran, and
+  each turn; only session transcripts carry over: the turn is seeded with the one session it
+  resumes, and only the session files it changed or made go back to the store, newer write winning
+  (final review W-2). The store is pruned at startup. A turn's folders are swept only once the
+  runner that owns them is gone, never by age (W-1). agy stays refused. Each turn records where it ran, and
   the thread header says "in a container" or "sandboxed".
   At most 2 turns run at once per intake (R3). Actions are validated (R6) and retried twice.
 - **Accepting a diff** (`ThreadAccept.append`, used by the Mac's `decideDiff` and the phone's
@@ -936,8 +945,10 @@ passing draft gets its manifest and is renamed to `r<n>`; `block.json` names it.
 - `Resources/VisualProviders/fd.diagram.mermaid/` and `fd.diagram.svg/`, bundled.
 
 **Which agents can make visuals.** Only claude (`HeadlessCommand.threadConfinesWrites`), whose
-Write is limited to the draft by path. Grok is off until a live probe proves its confinement;
-codex, gemini and OpenCode see every kind as "this agent can't make visuals".
+Write is limited to the draft by path. That ruling stands now that the sandbox and the containers
+have landed: both confine where an agent may write, but no live `write.scoped` run has yet shown
+grok, codex or OpenCode keeping a job's writes to its draft. Grok, codex, gemini and OpenCode see
+every kind as "this agent can't make visuals". Canvas comps are gated for every agent (below).
 `scripts/test-adapters.sh`'s `write.scoped` row pins the argv for claude, codex and grok.
 
 **Made means stored.** Every reader counts a block with a stored primary as made, pending fence
@@ -963,6 +974,11 @@ kinds are approved for the intake; "Make it" approves a kind too (`visuals/.stat
 `fd.comp.canvas` (`Resources/VisualProviders/fd.comp.canvas/`, kinds `comp.screen` and `comp.flow`, `output = "canvas"`) is
 the bundled comp provider. Its instructions teach the agent the canvas's compact NDJSON records and kit; the agent writes
 `comp.ndjson` into the draft and never runs a command.
+
+**Agents make no comps yet (W2A-17).** Every `output = "canvas"` kind is offered to agents as
+unavailable ("comps from agents arrive with the canvas's atomic stream", `AgentComps`): a thread,
+a round or triage never makes one, and a job that asks is refused before anything streams. What
+follows is the machinery behind the gate. Humans still edit and comment on comps.
 
 **Making a comp.** ProviderHost hands the draft to `CanvasCompMaking` (`Sources/IntakeKit/Visuals/CanvasCompMaker.swift`).
 The live one, wired in `Sources/FlightDeckTool/main.swift`, runs this binary's own `canvas` verbs over the control socket as

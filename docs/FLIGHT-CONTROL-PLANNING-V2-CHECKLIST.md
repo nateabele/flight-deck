@@ -99,7 +99,9 @@ alternate files) are merged and listed below with the rest.
 
 ## P2b: canvas comps
 
-Needs a real Mac with Canvas on (Settings → Devices), an intake with a comp made by a thread or a round, and a paired phone.
+Blocked until the canvas's atomic stream: agents make no comps (W2A-17), so no thread or round can make the comp these need. Until then, only the human edit and comment items can be checked, on a comp made before the gate.
+
+Needs a real Mac with Canvas on (Settings → Devices), an intake with a comp, and a paired phone.
 
 ### Mac
 
@@ -112,7 +114,7 @@ Needs a real Mac with Canvas on (Settings → Devices), an intake with a comp ma
 - [ ] Unverified. A comp flow with several screens shows a storyboard strip, one tile per screen in order; a tile shows that screen.
 - [ ] Unverified. With Canvas off, a comp block shows its stored snapshots and never mounts.
 - [ ] Unverified. Release of a plan with a comp commits `visuals/<id>/export/` (open the entry page in a browser), the snapshots and `pins.json`, with the canvas off.
-- [ ] Unverified. A thread making a comp while Flight Deck is closed fails with "open Flight Deck to make comps".
+- [ ] Unverified. A thread asked for a comp says the kind is unavailable: "comps from agents arrive with the canvas's atomic stream" (W2A-17). Its "open Flight Deck to make comps" check returns with the atomic stream.
 
 ### Phone
 
@@ -120,7 +122,7 @@ Needs a real Mac with Canvas on (Settings → Devices), an intake with a comp ma
 
 ### Phone: interactive comps (wave 2 player)
 
-Needs a build that has the canvas player (`flightdeck canvas --help` lists `--player`) and a comp made after it, with at least two screens joined by a `navigate` control.
+Blocked until the canvas's atomic stream (W2A-17: agents make no comps) and the canvas player's merge. Needs a build that has the canvas player (`flightdeck canvas --help` lists `--player`) and a comp made after it, with at least two screens joined by a `navigate` control.
 
 - [ ] Unverified. The comp's card shows the comp at its first screen, live, and a tap on the card opens the viewer (the card's own controls do not respond).
 - [ ] Unverified. In the viewer, tapping a button, list row or segment that names another screen switches to that screen at once, with no reload flash.
@@ -188,7 +190,8 @@ Needs a real Mac with claude signed in, a shaping intake on a repo, and the phon
 
 - [ ] Unverified. In an ask thread on a claude agent, "draw the pairing handshake as a sequence diagram" ends the turn with a `makeVisual` row, and a dashed "Generating… · Sequence" block appears in the plan after the anchored paragraph.
 - [ ] Unverified. Within about a minute the block becomes the diagram, with its title, ★ Sequence chip and the source the agent wrote in `visuals/<id>/r1/diagram.mmd`.
-- [ ] Unverified. The same request in a thread on a codex, gemini or OpenCode agent is refused in the thread: "this agent can't make visuals". No block appears.
+- [ ] Unverified. The same request in a thread on a codex, grok, gemini or OpenCode agent is refused in the thread: "this agent can't make visuals". No block appears.
+- [ ] Unverified. In a thread on a plan that has a diagram, "what does the retry path in this diagram do?" gets an answer that quotes the diagram's source (the agent read `visuals/<id>/r<n>/diagram.mmd`, in a container and, on a Mac with no Docker or OrbStack, in the sandbox; final review W-3).
 - [ ] Unverified. An agent that writes a diagram loading a CDN is told why, retries twice, and then the block says "Couldn't make this visual" in red with the reason.
 - [ ] Unverified. ✦ Ask on a block opens the block's thread (or a new one anchored to the visual).
 - [ ] Unverified. "＋ Another view…" opens the block's thread with "Make another view of the visual <id> (addAlternate), showing " in the composer; sending it adds a dashed "Generating…" tile to the filmstrip, then the new representation.

@@ -924,6 +924,55 @@ RED).
 - **F-R14, build progress shows (F-7).** "Preparing the agent image… N%" appears in the thread
   header while the image builds.
 
+### Security round 2 (re-review F, 2026-11-04)
+
+Each item was reproduced RED with decoys against the shipped image first
+(`scripts/agent-container-rereview-f.sh`).
+
+- **F-R15, only the turn's agent reaches its proxy (NEW-1).** The proxy's way out is a per-turn
+  bridge with inter-container traffic off, never Docker's default bridge. Its firewall accepts
+  connections from the agent's subnet alone and drops the network's gateway, which the runtime
+  routes other containers through.
+- **F-R16, the proxy passes inference paths only (NEW-2).** Each CLI has an allow-list measured
+  from a real turn. Everything else, including codex's `wham/*` (cloud tasks, remote control,
+  credits) and claude's `/v1/code/*`, gets a 403 at the proxy and is logged by path.
+- **F-R18, codex's routing check, by the maintainer's ruling.** Measured on codex 0.166.0: a turn answers
+  only once `GET /backend-api/wham/accounts/check` ("workspace routing discovery") goes through.
+  codex's proxy passes exactly that: GET only, the exact path, no query string, the response
+  unchanged. Every other `wham` path, and POST, HEAD, a query or a suffix on that one, gets a 403
+  at the proxy. Cost if wrong: an agent can read the user's ChatGPT workspace routing information
+  through that GET.
+- **F-R17, the watchdog can't be starved (F-5).** Its loop forks nothing and fails closed. The
+  heartbeat is a counter, so the Mac's and the VM's clocks need not agree. Flight Deck also reaps
+  orphans when it starts.
+
+### Final review (2026-11-04)
+
+These bind over F-R8, F-R10 and F-R13.
+
+- **F-R19, a live turn's folders are never swept (W-1).** Each turn writes `<scratch>-owner`, its
+  runner's `pid:start`, before it makes its folders and removes it after them. A launch's sweep
+  removes a turn's folders only once that runner is gone (the pid is dead, or its start time
+  differs), at any age. A turn with no marker, from an older build, goes once its folders are ten
+  minutes old and its heartbeat has stopped for as long. An unreadable marker keeps the turn.
+- **F-R20, one session in, changed files out (W-2).** A turn's fresh home is seeded with only the
+  session it resumes (`AgentSandboxPolicy.resumeSessionID`; claude's `<id>.jsonl`, codex's rollout
+  ending in the id, grok's `<project>/<id>/` folder) and the files all sessions share (grok's
+  prompt history, opencode's one database). A new session is seeded with none. At teardown only
+  the files that differ from the seed, or are new, go back into the store, under the store's
+  `flock`, and a file the store holds with a later time is kept: the newer write wins. A session the
+  turn didn't touch is never written back. Opencode's one database still races between overlapping
+  turns (`docs/FOLLOWUPS.md`).
+- **F-R21, the store is pruned (W-2).** At startup, sessions no intake names (any `…sessionID` in an
+  intake's JSON files) and older than 30 days are removed; then, over 1 GB, the oldest go,
+  unreferenced before referenced, never one written in the last day. Shared files are never
+  pruned. One log line says what was removed, and says so when nothing was or the age step was
+  skipped because the intakes could not be read.
+- **F-R22, thread turns read the plan's visuals (W-3).** A thread turn on a plan with visuals gets
+  that intake's `visuals/` read-only (a read-only mount in a container, a read folder in the
+  sandbox), as round seats and visual jobs already did, so the sources and snapshots `visuals.md`
+  lists open. No other intake's visuals are reachable.
+
 ## Errata: wave 2 A (visuals)
 
 Agents make visuals (P2a-integration and P3-integration). These bind over §5, §7–§9, §11 and §14.
@@ -997,7 +1046,9 @@ The code and `docs/ARCHITECTURE.md` ("Visual providers") are the truth.
     Release refuses unmade placeholders by name and offers "Release without them" or "Keep them as
     notes". Make it (and Make primary) are taken in review, and the runner runs there.
   - **Grok makes no visuals (A1-1)** until a live probe proves its write confinement; its job would run
-    with `--cwd <draft>`. Claude is the only agent that makes visuals until stream C's sandbox lands.
+    with `--cwd <draft>`. Claude is the only agent that makes visuals. Streams C and F have landed
+    and the ruling stands (final review W-4): grok, codex and OpenCode wait on a live `write.scoped`
+    run inside a container, and agy is refused as a planning agent.
   - **Bookkeeping** is `visuals/.state/` (A1-7). Drafts may not hold Flight Deck's names (A1-6), are
     scanned whole (A1-9), and are capped while the agent writes (A1-14). A repo provider can't take a
     bundled kind id (A1-8). The triage estimate names its model and provider (A2-10).
@@ -1227,25 +1278,3 @@ not a static page, whenever its revision carries the player. These bind over §8
   above) is not seen by the refusal, and a script-running srcdoc frame in it runs (tested). A frame there still loads no URL: the
   response policy's `frame-src 'none'` stops a frame `src` before it is a navigation, and the navigation rule is behind it. It
   reaches nothing: the rule list and `connect-src` (tested against the beacon).
-
-### Security round 2 (re-review F, 2026-11-04)
-
-Each item was reproduced RED with decoys against the shipped image first
-(`scripts/agent-container-rereview-f.sh`).
-
-- **F-R15, only the turn's agent reaches its proxy (NEW-1).** The proxy's way out is a per-turn
-  bridge with inter-container traffic off, never Docker's default bridge. Its firewall accepts
-  connections from the agent's subnet alone and drops the network's gateway, which the runtime
-  routes other containers through.
-- **F-R16, the proxy passes inference paths only (NEW-2).** Each CLI has an allow-list measured
-  from a real turn. Everything else, including codex's `wham/*` (cloud tasks, remote control,
-  credits) and claude's `/v1/code/*`, gets a 403 at the proxy and is logged by path.
-- **F-R18, codex's routing check, by the maintainer's ruling.** Measured on codex 0.166.0: a turn answers
-  only once `GET /backend-api/wham/accounts/check` ("workspace routing discovery") goes through.
-  codex's proxy passes exactly that: GET only, the exact path, no query string, the response
-  unchanged. Every other `wham` path, and POST, HEAD, a query or a suffix on that one, gets a 403
-  at the proxy. Cost if wrong: an agent can read the user's ChatGPT workspace routing information
-  through that GET.
-- **F-R17, the watchdog can't be starved (F-5).** Its loop forks nothing and fails closed. The
-  heartbeat is a counter, so the Mac's and the VM's clocks need not agree. Flight Deck also reaps
-  orphans when it starts.
