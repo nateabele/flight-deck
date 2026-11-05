@@ -104,6 +104,9 @@ public struct AgentSandboxPlan: Sendable, Equatable {
     public var network: Bool
     /// The `sandbox-exec` that starts the CLI: the one process allowed to exec it.
     public var launcher: String
+    /// Stream I: the one loopback port the turn may reach, its own login proxy's (an opencode turn
+    /// on a local model). Every other loopback port stays denied, the model's own included.
+    public var loopbackPort: UInt16?
     /// The CLI edits files in-process, as itself (codex's patches), so it may write only its
     /// own folders: never the scratch or the writable folders, which its children read.
     public var cliWritesOwnFoldersOnly: Bool
@@ -112,8 +115,9 @@ public struct AgentSandboxPlan: Sendable, Equatable {
                 readFolders: [String] = [], readFiles: [String] = [], writeFolders: [String] = [], ancestors: [String] = [],
                 agentBinaries: [String] = [], agentReadFolders: [String] = [], agentReadFiles: [String] = [],
                 agentWriteFolders: [String] = [], agentWriteFiles: [String] = [], protectedFolders: [String] = [], protectedFiles: [String] = [],
-                network: Bool = true, launcher: String = AgentSandbox.defaultExecPath, cliWritesOwnFoldersOnly: Bool = false) {
-        self.launcher = launcher; self.cliWritesOwnFoldersOnly = cliWritesOwnFoldersOnly
+                network: Bool = true, launcher: String = AgentSandbox.defaultExecPath, cliWritesOwnFoldersOnly: Bool = false,
+                loopbackPort: UInt16? = nil) {
+        self.launcher = launcher; self.cliWritesOwnFoldersOnly = cliWritesOwnFoldersOnly; self.loopbackPort = loopbackPort
         self.homeDir = homeDir; self.userVarDir = userVarDir; self.scratch = scratch
         self.readFolders = readFolders; self.readFiles = readFiles; self.writeFolders = writeFolders
         self.ancestors = ancestors; self.agentBinaries = agentBinaries; self.agentReadFolders = agentReadFolders
@@ -304,8 +308,11 @@ public struct AgentSandbox: Sendable {
         }
         let agent = AgentID.allCases.first { AgentProfiles.profile(for: $0).binaryName == command.executable }
         if let agent, refusedAgents.contains(agent) { throw .toolsReachLogin(agent) }
-        let scratch = try makeScratch()
         let home = Self.real(userHome.path)
+        // Stream I: an opencode turn on a local model reaches it through its own proxy, on one port.
+        let local = agent == .opencode && policy.network ? try Self.localModelProxy(command.arguments, environment: environment, home: home) : nil
+        let scratch: URL
+        do { scratch = try makeScratch() } catch { local?.proxy.stop(); throw error }
         let runtime = AgentRuntime.paths(agent: agent, invoked: invoked, environment: environment, home: home,
                                          pathDirectories: Self.pathDirectories(environment["PATH"] ?? ""),
                                          cwd: Self.real(cwd.path))
@@ -325,9 +332,10 @@ public struct AgentSandbox: Sendable {
                                     agentWriteFiles: runtime.agentWriteFiles,
                                     protectedFolders: runtime.protectedFolders, protectedFiles: runtime.protectedFiles,
                                     network: policy.network, launcher: Self.real(sandboxExecPath),
-                                    cliWritesOwnFoldersOnly: runtime.cliWritesOwnFoldersOnly)
+                                    cliWritesOwnFoldersOnly: runtime.cliWritesOwnFoldersOnly, loopbackPort: local?.port)
 
         var env = Self.allowListed(environment)
+        if let local { env["OPENCODE_CONFIG_CONTENT"] = local.config }
         // Every temp variable a CLI or its tools honour: claude puts its own under
         // `CLAUDE_CODE_TMPDIR` (else a hard-coded `/tmp/claude-<uid>`, which the profile denies),
         // and xcrun's shims (`/usr/bin/git`) cache their lookups in `xcrun_db`, defaulting to the
@@ -349,7 +357,39 @@ public struct AgentSandbox: Sendable {
             + Self.yieldingNestedSandboxes(agent, command.arguments)
         var launch = AgentLaunch(executable: sandboxExecPath, arguments: arguments, environment: env, scratch: scratch)
         launch.withheldLogins = Self.withheldLogins(environment)
+        if let proxy = local?.proxy { launch.teardown = { proxy.stop() } }
         return launch
+    }
+
+    /// Stream I, sandboxed: when the turn's model belongs to a provider whose base URL is on this
+    /// Mac's loopback, Flight Deck's login proxy for it (chat and models paths, no credential) on
+    /// one ephemeral loopback port, and the opencode config that points the provider there. Nil
+    /// for OpenCode's own models and for a provider the config doesn't make local (those reach the
+    /// network as before). A local model that is down refuses the turn, naming its URL.
+    static func localModelProxy(_ arguments: [String], environment: [String: String], home: String) throws(AgentSandboxError)
+        -> (proxy: AgentLoginProxy, port: UInt16, config: String)? {
+        guard let provider = try? AgentLocalModel.provider(model: AgentLogin.model(arguments), environment: environment, userHome: home) else { return nil }
+        let upstream = provider.upstream
+        guard upstream.answers() else {
+            throw .localModelUnavailable("the local model at \(upstream.url) (opencode's \"\(provider.name)\" provider) is not answering: start it, then try again")
+        }
+        let proxy: AgentLoginProxy
+        let port: UInt16
+        do {
+            proxy = AgentLoginProxy(loopbackRules: try AgentProxyRules(AgentProxyPlan(upstream: upstream.host, token: nil,
+                                                                                      allowedPaths: upstream.allowedPaths, local: upstream)))
+            port = try proxy.startLoopback()
+        } catch {
+            throw .localModelUnavailable("Flight Deck's proxy for the local model at \(upstream.url) did not start: \(error)")
+        }
+        var config = environment["OPENCODE_CONFIG_CONTENT"].flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any] ?? [:]
+        var providers = config["provider"] as? [String: Any] ?? [:]
+        var block = providers[provider.name] as? [String: Any] ?? [:]
+        var options = block["options"] as? [String: Any] ?? [:]
+        options["baseURL"] = "http://127.0.0.1:\(port)" + upstream.basePath
+        block["options"] = options; providers[provider.name] = block; config["provider"] = providers
+        let json = (try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
+        return (proxy, port, String(decoding: json, as: UTF8.self))
     }
 
     // MARK: - The profile
@@ -385,6 +425,8 @@ public struct AgentSandbox: Sendable {
                       // one runs agents in a container or refuses them (`confine`).
                       "(deny network-outbound (remote ip4 \"localhost:*\"))",
                       "(deny network-outbound (remote ip6 \"*:*\"))"]
+            // Stream I: the turn's own login proxy, on the one port it listens on (a number, never text).
+            if let port = plan.loopbackPort { lines.append("(allow network-outbound (remote ip4 \"localhost:\(port)\"))") }
         } else {
             lines.append("(deny network*)")
         }

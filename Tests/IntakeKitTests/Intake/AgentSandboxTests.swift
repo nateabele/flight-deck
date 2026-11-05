@@ -816,6 +816,99 @@ final class AgentSandboxTests: XCTestCase {
     }
 }
 
+extension AgentSandboxTests {
+    // MARK: - Stream I: a local model, sandboxed
+
+    /// Decision 6, the sandbox: loopback stays denied except the one ephemeral port of Flight
+    /// Deck's own proxy for that turn. A shell named `opencode` stands in for the CLI, the user's
+    /// opencode config points its `ollama` provider at a stand-in model on loopback.
+    func testASandboxedLocalTurnReachesChatThroughItsProxyAloneAndNoOtherLoopbackPort() async throws {
+        let model = try XCTUnwrap(LocalModelStandIn())
+        defer { model.stop() }
+        let beacon = try Beacon()
+        defer { beacon.stop() }
+        let config = home.appendingPathComponent(".config/opencode", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        try Data(#"{"provider":{"ollama":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"\#(model.baseURL)","apiKey":"DECOY-LOCAL-KEY"},"models":{"llama3.2:latest":{}}}}}"#.utf8)
+            .write(to: config.appendingPathComponent("opencode.json"))
+        let cli = bin.appendingPathComponent("opencode")
+        try Data("""
+            #!/bin/sh
+            url=$(printf '%s' "$OPENCODE_CONFIG_CONTENT" | /usr/bin/sed -E 's/.*"baseURL":"([^"]+)".*/\\1/')
+            echo "BASE=$url"
+            /usr/bin/curl -s -N -m 10 -H 'Authorization: Bearer DECOY-AGENT' -H 'Cookie: s=DECOY-COOKIE' -d '{"stream":true}' "$url/chat/completions"
+            echo; echo PULL=$(/usr/bin/curl -s -m 5 --path-as-is -d '{}' "$url/../api/pull")
+            echo TAGS=$(/usr/bin/curl -s -m 5 "$url/../api/tags" --path-as-is)
+            /usr/bin/curl -s -m 5 http://127.0.0.1:\(model.port)/api/tags >/dev/null && echo MODEL-DIRECT-REACHED
+            /usr/bin/curl -s -m 5 http://127.0.0.1:8787/ >/dev/null && echo HEADROOM-REACHED
+            /usr/bin/curl -s -m 5 http://127.0.0.1:\(beacon.port)/ >/dev/null && echo BEACON-REACHED
+            exit 0
+
+            """.utf8).write(to: cli)
+        chmod(cli.path, 0o755)
+        let launch = try AgentSandbox(userHome: home).wrap(("opencode", ["run", "-m", "ollama/llama3.2:latest", "--", "hi"], []),
+                                                          environment: ["PATH": bin.path + ":/usr/bin:/bin"], cwd: repo,
+                                                          policy: AgentSandboxPolicy(readable: [repo]))
+        let profile = try profile(of: launch)
+        let base = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(launch.environment["OPENCODE_CONFIG_CONTENT"]).utf8)) as? [String: Any])
+        let url = try XCTUnwrap(((base["provider"] as? [String: Any])?["ollama"] as? [String: Any]).flatMap { ($0["options"] as? [String: Any])?["baseURL"] as? String })
+        let port = try XCTUnwrap(Int(try XCTUnwrap(url.split(separator: ":").last?.split(separator: "/").first)))
+        XCTAssertEqual(url, "http://127.0.0.1:\(port)/v1")
+        XCTAssertNotEqual(port, Int(model.port), "never the model's port directly")
+        XCTAssertTrue(profile.contains("(deny network-outbound (remote ip4 \"localhost:*\"))"), profile)
+        XCTAssertTrue(profile.contains("(allow network-outbound (remote ip4 \"localhost:\(port)\"))"), profile)
+        XCTAssertEqual(launch.confinement, .sandbox, "the header label is unchanged")
+
+        let result = try await SystemCommandRunner().run(executable: launch.executable, arguments: launch.arguments, cwd: repo,
+                                                         environment: launch.environment, processGroup: true, onSpawn: nil)
+        launch.cleanup()
+        let out = String(decoding: result.stdout, as: UTF8.self) + result.stderr
+        XCTAssertTrue(out.contains("data: ") && out.contains("[DONE]"), "the streamed answer came through: \(out)")
+        let deltas = out.components(separatedBy: "\"content\":\"").dropFirst().map { $0.prefix { $0 != "\"" } }.joined()
+        XCTAssertEqual(deltas, model.answer, out)
+        XCTAssertTrue(out.contains("PULL=fd-proxy: path not allowed"), out)
+        XCTAssertTrue(out.contains("TAGS=fd-proxy: path not allowed"), out)
+        for leak in ["MODEL-DIRECT-REACHED", "HEADROOM-REACHED", "BEACON-REACHED"] { XCTAssertFalse(out.contains(leak), out) }
+        XCTAssertEqual(beacon.hits, 0)
+        XCTAssertEqual(model.requests.map { "\($0.method) \($0.path)" }, ["POST /v1/chat/completions"], "the chat request alone reached the model")
+        let head = try XCTUnwrap(model.requests.first?.head)
+        XCTAssertTrue(head.contains("Host: 127.0.0.1:\(model.port)"), head)
+        XCTAssertFalse(head.contains("DECOY") || head.lowercased().contains("authorization") || head.lowercased().contains("cookie"), head)
+        // The proxy stops with the turn.
+        let probe = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(probe) }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET); addr.sin_port = UInt16(port).bigEndian; addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        XCTAssertNotEqual(withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(probe, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }, 0)
+    }
+
+    /// Decision 8, sandboxed: the model down refuses the turn, naming its URL; the sandbox never
+    /// runs it unproxied. OpenCode's own models and remote providers are untouched.
+    func testASandboxedLocalTurnWithTheModelDownIsRefusedAndOtherModelsAreUntouched() throws {
+        let model = try XCTUnwrap(LocalModelStandIn())
+        let url = model.baseURL
+        model.stop()
+        let config = home.appendingPathComponent(".config/opencode", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        try Data(#"{"provider":{"ollama":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"\#(url)"},"models":{"m":{}}},"remote":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"https://api.example.com/v1"},"models":{"m":{}}}}}"#.utf8)
+            .write(to: config.appendingPathComponent("opencode.json"))
+        try tool(bin.appendingPathComponent("opencode"))
+        let env = ["PATH": bin.path + ":/usr/bin:/bin"]
+        XCTAssertThrowsError(try AgentSandbox(userHome: home).wrap(("opencode", ["run", "-m", "ollama/m"], []), environment: env, cwd: repo,
+                                                                    policy: AgentSandboxPolicy(readable: [repo]))) { error in
+            XCTAssertEqual(error as? AgentSandboxError,
+                           .localModelUnavailable("the local model at \(url) (opencode's \"ollama\" provider) is not answering: start it, then try again"))
+        }
+        for model in ["opencode/big-pickle", "remote/m"] {
+            let launch = try AgentSandbox(userHome: home).wrap(("opencode", ["run", "-m", model], []), environment: env, cwd: repo,
+                                                              policy: AgentSandboxPolicy(readable: [repo]))
+            defer { launch.cleanup() }
+            XCTAssertFalse(try profile(of: launch).contains("(allow network-outbound (remote ip4"), model)
+            XCTAssertNil(launch.environment["OPENCODE_CONFIG_CONTENT"], model)
+        }
+    }
+}
+
 /// A unix-socket listener that counts connections, standing in for the user's ssh-agent.
 private final class SocketListener: @unchecked Sendable {
     private let fd: Int32
