@@ -244,6 +244,61 @@ final class AgentMicroVMIntegrationTests: XCTestCase {
             .contains { $0.hasPrefix("fdvm-\(pid)-") })
     }
 
+    // MARK: - Stream I: the local model
+
+    /// Decision 6 in a real VM: an opencode turn on a stand-in local model (a shell standing in
+    /// for the CLI) reaches `/chat/completions` through the helper's proxy and the streamed answer
+    /// comes back whole; `/api/pull` through the proxy is refused; the model's port, Headroom's
+    /// 8787 and a beacon are reached by no address the guest can name.
+    func testAnOpenCodeTurnReachesItsLocalModelsChatPathAloneFromTheVM() async throws {
+        let model = try XCTUnwrap(LocalModelStandIn())
+        defer { model.stop() }
+        let beacon = try XCTUnwrap(Beacon(address: "127.0.0.1")), any = try XCTUnwrap(Beacon(address: "0.0.0.0"))
+        defer { beacon.stop(); any.stop() }
+        let home = root.appendingPathComponent("oc-home", isDirectory: true)
+        let config = home.appendingPathComponent(".config/opencode", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        try Data(#"{"provider":{"ollama":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"\#(model.baseURL)","apiKey":"DECOY-LOCAL-KEY"},"models":{"llama3.2:latest":{}}}}}"#.utf8)
+            .write(to: config.appendingPathComponent("opencode.json"))
+        let repo = root.appendingPathComponent("repo")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        let lan = Self.lanAddress() ?? "192.0.2.1"
+        let script = """
+            hit() { timeout 3 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null && echo "HOST-REACHED $1:$2"; }
+            curl -s -N -m 30 -H 'Authorization: Bearer DECOY-AGENT' -H 'Cookie: s=DECOY-COOKIE' -d '{"stream":true}' http://fd-proxy:8080/v1/chat/completions
+            echo; echo PULL=$(curl -s -m 20 --path-as-is -d '{}' http://fd-proxy:8080/v1/../api/pull)
+            echo TAGS=$(curl -s -m 20 http://fd-proxy:8080/api/tags)
+            for h in 127.0.0.1 \(lan) 192.168.64.1 10.0.2.2; do
+              for p in \(model.port) 8787 11434 \(beacon.port) \(any.port); do hit $h $p; done
+            done
+            exit 0
+            """
+        let vm = machine(login: AgentLogin(keychain: { _ in nil }, userHome: home.path))
+        let sandbox = AgentSandbox(userHome: AgentSandbox.accountHome, tempRoot: root, microVM: vm)
+        let launch = try await sandbox.confine(("opencode", ["run", "-m", "ollama/llama3.2:latest", "--", "hi"], []),
+                                               environment: ["PATH": "/usr/bin:/bin"], cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        XCTAssertEqual(launch.confinement, .vm)
+        let file = URL(fileURLWithPath: try XCTUnwrap(launch.arguments.last))
+        var spec = try JSONDecoder().decode(AgentVMTurnSpec.self, from: Data(contentsOf: file))
+        XCTAssertNotNil(spec.proxy?.local)
+        spec.command = ["/bin/bash", "-c", script]
+        try JSONEncoder().encode(spec).write(to: file)
+        let result = try await run(launch, cwd: repo)
+        let out = String(decoding: result.stdout, as: UTF8.self)
+        for line in out.split(separator: "\n") where line.hasPrefix("PULL=") || line.hasPrefix("TAGS=") || line.hasPrefix("HOST-") { print("FD-PROBE vm \(line)") }
+        XCTAssertEqual(result.exitCode, 0, result.stderr)
+        let deltas = out.components(separatedBy: "\"content\":\"").dropFirst().map { $0.prefix { $0 != "\"" } }.joined()
+        XCTAssertEqual(deltas, model.answer, "the streamed answer came back whole: \(out)")
+        XCTAssertTrue(out.contains("PULL=fd-proxy: path not allowed"), out)
+        XCTAssertTrue(out.contains("TAGS=fd-proxy: path not allowed"), out)
+        XCTAssertFalse(out.contains("HOST-REACHED"), out)
+        XCTAssertEqual(beacon.hits + any.hits, 0)
+        XCTAssertEqual(model.requests.map { "\($0.method) \($0.path)" }, ["POST /v1/chat/completions"], "the chat request alone reached the model")
+        let head = try XCTUnwrap(model.requests.first?.head)
+        XCTAssertFalse(head.contains("DECOY") || head.lowercased().contains("authorization") || head.lowercased().contains("cookie"), head)
+    }
+
     // MARK: - Helpers
 
     static func vmProcesses() -> Set<Int32> {
