@@ -414,6 +414,50 @@ final class AgentContainerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: other.path), "nothing that isn't Flight Deck's")
     }
 
+    /// Final review W-1: a turn that has run for two hours, far past the old ten-minute age limit,
+    /// keeps every folder while another launch sweeps, because its owner marker names a runner
+    /// that is still running. Turns whose runner is gone (an exited pid, or this pid with another
+    /// start time, as after a reuse) lose theirs, marker last.
+    func testALiveTurnKeepsItsFoldersHoweverOldWhileAnotherLaunchSweeps() throws {
+        let temp = root.appendingPathComponent("tmp", isDirectory: true)
+        let exited = Process()
+        exited.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        exited.standardInput = FileHandle.nullDevice
+        try exited.run()
+        exited.waitUntilExit()
+        let start = try XCTUnwrap(Self.processStart(getpid()))
+        let turns = ["fd-agent-LIVE0001": "\(getpid()):\(start)", "fd-agent-GONE0001": "\(exited.processIdentifier):\(start)",
+                     "fd-agent-REUSED01": "\(getpid()):\(start - 100)"]
+        let old = Date().addingTimeInterval(-2 * 3600)
+        for (turn, owner) in turns {
+            for suffix in ["login", "seed", "out", "tls", "hb"] {
+                let folder = temp.appendingPathComponent("\(turn)-\(suffix)", isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data("{\"turn\":1}".utf8).write(to: folder.appendingPathComponent("chat_history.jsonl"))
+                try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: folder.path)
+            }
+            let marker = temp.appendingPathComponent("\(turn)-owner")
+            try Data(owner.utf8).write(to: marker)
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: marker.path)
+        }
+        // A crash between the marker and the folders leaves a marker alone; it goes with its runner.
+        try Data("\(exited.processIdentifier):\(start)".utf8).write(to: temp.appendingPathComponent("fd-agent-BARE0001-owner"))
+        AgentContainer.removeStaleTurnFolders(in: temp)
+        let left = try FileManager.default.contentsOfDirectory(atPath: temp.path).sorted()
+        XCTAssertEqual(left, ["hb", "login", "out", "owner", "seed", "tls"].map { "fd-agent-LIVE0001-\($0)" },
+                       "only the live turn's folders and marker stay")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: temp.appendingPathComponent("fd-agent-LIVE0001-out/chat_history.jsonl").path),
+                      "its session output is still there for teardown")
+    }
+
+    static func processStart(_ pid: Int32) -> Int? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return Int(info.kp_proc.p_starttime.tv_sec)
+    }
+
     /// Review F-7: what the thread header shows while the image builds, read from the status
     /// another Flight Deck process writes.
     func testTheBuildStatusReadsAsProgress() throws {

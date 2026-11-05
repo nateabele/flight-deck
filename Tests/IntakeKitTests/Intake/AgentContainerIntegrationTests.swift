@@ -296,6 +296,38 @@ final class AgentContainerIntegrationTests: XCTestCase {
         XCTAssertTrue(next.contains("{\"turn\":1}"), "the transcript does, for --resume: \(next)")
     }
 
+    /// Final review W-1: a turn that runs longer than the old ten-minute sweep limit (its folders
+    /// are dated two hours back) keeps its `-out` folder while another turn launches and sweeps,
+    /// so the session it writes at exit still reaches the store.
+    func testALongTurnKeepsItsSessionWhileAnotherLaunchSweeps() async throws {
+        let runtime = try readyRuntime()
+        let repo = root.appendingPathComponent("repo"), store = root.appendingPathComponent("store")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        let long = try await grokTurn(runtime, store: store, decoy: "DECOY-\(UUID().uuidString.prefix(8))", repo: repo)
+        let name = try XCTUnwrap(long.arguments.firstIndex(of: "--name").map { long.arguments[$0 + 1] })
+        let running = Task { try await self.run(long, try self.swapped(long, runtime, """
+            mkdir -p ~/.grok/sessions/%2Fw/long1 && echo '{"long":1}' > ~/.grok/sessions/%2Fw/long1/chat_history.jsonl
+            i=0; while [ ! -f go ] && [ $i -lt 600 ]; do sleep 0.5; i=$((i+1)); done
+            """), cwd: repo) }
+        try await waitUntil("the long turn to start") { Self.containerExists(name, runtime) }
+        let folders = AgentContainer.TurnFolders(scratch: try XCTUnwrap(long.scratch))
+        let old = Date().addingTimeInterval(-2 * 3600)
+        for folder in [folders.seed, folders.out, folders.tls] {
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: folder.path)
+        }
+
+        let other = try await grokTurn(runtime, store: root.appendingPathComponent("other-store"), decoy: "DECOY-2", repo: repo)
+        _ = try await run(other, try swapped(other, runtime, "true"), cwd: repo)
+        other.cleanup()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folders.out.path), "the other launch's sweep left the live turn's -out")
+
+        try Data().write(to: repo.appendingPathComponent("go"))
+        _ = try await running.value
+        long.cleanup()
+        let stored = FileManager.default.enumerator(atPath: store.path)?.allObjects as? [String] ?? []
+        XCTAssertTrue(stored.contains { $0.hasSuffix("long1/chat_history.jsonl") }, "the long turn's session reached the store: \(stored)")
+    }
+
     /// Review F-3: the agent turns its home and its session output into links to a Mac folder;
     /// Flight Deck's teardown and import follow neither.
     func testTeardownAndImportFollowNoLinkTheAgentPlants() async throws {
