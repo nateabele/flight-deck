@@ -357,6 +357,53 @@ extension AgentProxyRulesTests {
     }
 }
 
+extension AgentProxyRulesTests {
+    // MARK: - Fix round 2
+
+    private func scanned(_ models: [String]) throws -> AgentProxyRules {
+        var local = try AgentLocalUpstream.parse("http://localhost:8787/v1")
+        local.models = models
+        return try AgentProxyRules(AgentProxyPlan(upstream: local.host, token: nil, allowedPaths: local.allowedPaths, local: local))
+    }
+
+    /// Re-review I, 1: Python (Headroom) and Go (Ollama) read the LAST duplicate key and Go folds
+    /// case, so the check may pass only a body every parser reads the same: one `model` key, none
+    /// that case-folds to it, strict UTF-8 JSON with nothing after the object.
+    func testAChatBodyThatParsersCouldReadDifferentlyIsRefused() throws {
+        let r = try scanned(["qwen3-coder:32k", "caf\u{E9}"])
+        for ok in [#"{"model":"qwen3-coder:32k"}"#, #" {"stream":true, "model" : "qwen3-coder:32k", "x":[1,-2.5e3,{"model":"y"},null,true,"\"\u00e9"]} "#,
+                   #"{"model":"caf\u00e9"}"#, "{\"model\":\"caf\u{E9}\"}"] {
+            XCTAssertNil(r.localBodyRefusal(Data(ok.utf8)), ok)
+        }
+        var u16 = Data([0xFF, 0xFE]); u16.append(#"{"model":"qwen3-coder:32k"}"#.data(using: .utf16LittleEndian)!)
+        let refused: [Data] = [
+            #"{"model":"qwen3-coder:32k","model":"gpt-oss:120b-cloud"}"#, #"{"model":"qwen3-coder:32k","Model":"gpt-oss:120b-cloud"}"#,
+            #"{"model":"qwen3-coder:32k","MODEL":"x"}"#, #"{"model":"qwen3-coder:32k","\u006dodel":"x"}"#, #"{"Model":"qwen3-coder:32k"}"#,
+            #"{"model":"qwen3-coder:32k",}"#, #"{"model":"qwen3-coder:32k","x":[1,]}"#, #"{"model":"qwen3-coder:32k"} trailing"#,
+            #"{"model":"qwen3-coder:32k"}{"model":"x"}"#, #"{"model":"qwen3-coder:32k","x":NaN}"#, #"{"model":"qwen3-coder:32k","x":"\ud800"}"#,
+            #"{"model":"qwen3-coder:32k","x":01}"#, #"{"model":"qwen3-coder:32k\u0000"}"#, "{\"model\":\"cafe\u{301}\"}",
+            #"{"model":"qwen3-coder:32k","x":"a"#, #"{"model":qwen3}"#, "{\"model\":\"qwen3-coder:32k\",\"x\":\"\t\"}",
+        ].map { Data($0.utf8) } + [Data([0xEF, 0xBB, 0xBF]) + Data(#"{"model":"qwen3-coder:32k"}"#.utf8), u16,
+                                    Data(#"{"model":"qwen3-coder:32k","x":""#.utf8) + Data([0xC3, 0x28]) + Data(#""}"#.utf8),
+                                    Data(#"{"model":"qwen3-coder:32k","x":"#.utf8) + Data(repeating: UInt8(ascii: "["), count: 100_000)]
+        for body in refused {
+            XCTAssertNotNil(r.localBodyRefusal(body), String(decoding: body.prefix(80), as: UTF8.self))
+        }
+    }
+
+    /// Re-review I, 2: the check builds no object graph: a 32 MiB body of tiny values costs
+    /// next to nothing beyond the body itself.
+    func testCheckingABigBodyBuildsNoObjectGraph() throws {
+        let r = try scanned(["qwen3-coder:32k"])
+        var body = Data(#"{"model":"qwen3-coder:32k","x":["#.utf8)
+        while body.count < AgentProxyRules.bodyLimit - 8 { body.append(contentsOf: Array("1.5,".utf8)) }
+        body.removeLast(); body.append(contentsOf: Array("]}".utf8))
+        let before = AgentLoginProxyTests.footprint()
+        XCTAssertNil(r.localBodyRefusal(body))
+        XCTAssertLessThan(AgentLoginProxyTests.footprint() - before, 16 * 1_048_576, "no object graph")
+    }
+}
+
 private extension AgentProxyRules.Decision {
     var forwardedHost: String? {
         guard case .forward(let data, _) = self else { return nil }

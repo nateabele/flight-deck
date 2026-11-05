@@ -165,11 +165,233 @@ public struct AgentProxyRules: Sendable {
     }
 
     /// Review I, L-4: why a local chat body is refused, or nil.
+    /// Re-review I, 1 and 2: one streaming pass over the bytes, no object graph (`BodyScan`). The
+    /// body must be strict UTF-8 JSON, one object and nothing after it, with exactly one key that
+    /// case-folds to `model`, spelled `model`, whose string value is a configured model, compared
+    /// as UTF-8 bytes. Python (Headroom) and Go (Ollama) keep the last of duplicate keys and Go
+    /// folds case, so anything they could read differently is refused; a clean body goes on as it came.
     public func localBodyRefusal(_ body: Data) -> String? {
-        guard let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return "a body that isn't a JSON object" }
-        guard let model = object["model"] as? String else { return "a body that names no model" }
-        guard let models = local?.models, models.contains(model) else { return "model \(Self.printable(model)) not configured" }
-        return nil
+        let scanned: Result<[UInt8], BodyScan.Refusal> = body.withUnsafeBytes { raw in
+            var scan = BodyScan(raw)
+            do throws(BodyScan.Refusal) { return .success(try scan.model()) } catch { return .failure(error) }
+        }
+        switch scanned {
+        case .failure(let refusal): return refusal.why
+        case .success(let model):
+            guard let models = local?.models, models.contains(where: { Array($0.utf8) == model }) else {
+                return "model \(Self.printable(String(decoding: model, as: UTF8.self))) not configured"
+            }
+            return nil
+        }
+    }
+
+    /// The scanner behind `localBodyRefusal`: RFC 8259 JSON, checked iteratively (nesting at
+    /// most 256 deep), every string's escapes decoded and its surrogates paired.
+    struct BodyScan {
+        struct Refusal: Error { let why: String }
+        let b: UnsafeRawBufferPointer
+        var i = 0
+        init(_ bytes: UnsafeRawBufferPointer) { b = bytes }
+
+        static let bad = Refusal(why: "a body that isn't strict JSON")
+        static let modelKey = Array("model".utf8)
+
+        mutating func model() throws(Refusal) -> [UInt8] {
+            guard Self.validUTF8(b) else { throw Refusal(why: "a body that isn't UTF-8") }
+            var found: [UInt8]?
+            space()
+            try expect(UInt8(ascii: "{"))
+            space()
+            if peek == UInt8(ascii: "}") { i += 1 } else {
+                while true {
+                    space()
+                    guard peek == UInt8(ascii: "\"") else { throw Self.bad }
+                    let (key, keyFits) = try string(keep: 64)
+                    space()
+                    try expect(UInt8(ascii: ":"))
+                    if keyFits, Self.foldsToModel(key) {
+                        guard key == Self.modelKey else { throw Refusal(why: "a body with a key that case-folds to model") }
+                        guard found == nil else { throw Refusal(why: "a body with two model keys") }
+                        space()
+                        guard peek == UInt8(ascii: "\"") else { throw Refusal(why: "a body whose model isn't a string") }
+                        let (value, fits) = try string(keep: 512)
+                        guard fits else { throw Refusal(why: "a body whose model is too long") }
+                        found = value
+                    } else {
+                        try skipValue()
+                    }
+                    space()
+                    if peek == UInt8(ascii: ",") { i += 1; continue }
+                    try expect(UInt8(ascii: "}"))
+                    break
+                }
+            }
+            space()
+            guard i == b.count else { throw Refusal(why: "a body with something after its object") }
+            guard let found else { throw Refusal(why: "a body that names no model") }
+            return found
+        }
+
+        var peek: UInt8? { i < b.count ? b[i] : nil }
+
+        mutating func space() { while i < b.count, b[i] == 0x20 || b[i] == 0x09 || b[i] == 0x0a || b[i] == 0x0d { i += 1 } }
+
+        mutating func expect(_ c: UInt8) throws(Refusal) { guard peek == c else { throw Self.bad }; i += 1 }
+
+        static func foldsToModel(_ key: [UInt8]) -> Bool {
+            guard key.count <= 64, let text = String(bytes: key, encoding: .utf8) else { return false }
+            return text.lowercased() == "model" || text.uppercased() == "MODEL"
+        }
+
+        /// A string at `i` (its opening quote), decoded; the first `keep` bytes are returned, and
+        /// whether it all fit.
+        mutating func string(keep: Int) throws(Refusal) -> ([UInt8], Bool) {
+            i += 1
+            var out: [UInt8] = []
+            var fits = true
+            func add(_ bytes: [UInt8]) { if out.count + bytes.count <= keep { out += bytes } else { fits = false } }
+            while true {
+                guard let c = peek else { throw Self.bad }
+                i += 1
+                if c == UInt8(ascii: "\"") { return (out, fits) }
+                if c < 0x20 { throw Self.bad }
+                guard c == UInt8(ascii: "\\") else { add([c]); continue }
+                guard let e = peek else { throw Self.bad }
+                i += 1
+                switch e {
+                case UInt8(ascii: "\""), UInt8(ascii: "\\"), UInt8(ascii: "/"): add([e])
+                case UInt8(ascii: "b"): add([0x08])
+                case UInt8(ascii: "f"): add([0x0c])
+                case UInt8(ascii: "n"): add([0x0a])
+                case UInt8(ascii: "r"): add([0x0d])
+                case UInt8(ascii: "t"): add([0x09])
+                case UInt8(ascii: "u"):
+                    var scalar = try hex4()
+                    if (0xD800...0xDBFF).contains(scalar) {
+                        guard peek == UInt8(ascii: "\\"), i + 1 < b.count, b[i + 1] == UInt8(ascii: "u") else { throw Self.bad }
+                        i += 2
+                        let low = try hex4()
+                        guard (0xDC00...0xDFFF).contains(low) else { throw Self.bad }
+                        scalar = 0x10000 + ((scalar - 0xD800) << 10) + (low - 0xDC00)
+                    } else if (0xDC00...0xDFFF).contains(scalar) {
+                        throw Self.bad
+                    }
+                    guard let unicode = Unicode.Scalar(scalar) else { throw Self.bad }
+                    add(Array(String(Character(unicode)).utf8))
+                default: throw Self.bad
+                }
+            }
+        }
+
+        mutating func hex4() throws(Refusal) -> UInt32 {
+            guard i + 4 <= b.count else { throw Self.bad }
+            var v: UInt32 = 0
+            for _ in 0..<4 {
+                let c = b[i]
+                let d: UInt32
+                switch c {
+                case UInt8(ascii: "0")...UInt8(ascii: "9"): d = UInt32(c - UInt8(ascii: "0"))
+                case UInt8(ascii: "a")...UInt8(ascii: "f"): d = UInt32(c - UInt8(ascii: "a")) + 10
+                case UInt8(ascii: "A")...UInt8(ascii: "F"): d = UInt32(c - UInt8(ascii: "A")) + 10
+                default: throw Self.bad
+                }
+                v = v << 4 | d
+                i += 1
+            }
+            return v
+        }
+
+        mutating func digits() throws(Refusal) {
+            guard let c = peek, c >= UInt8(ascii: "0"), c <= UInt8(ascii: "9") else { throw Self.bad }
+            while let c = peek, c >= UInt8(ascii: "0"), c <= UInt8(ascii: "9") { i += 1 }
+        }
+
+        mutating func number() throws(Refusal) {
+            if peek == UInt8(ascii: "-") { i += 1 }
+            if peek == UInt8(ascii: "0") { i += 1 } else { try digits() }
+            if peek == UInt8(ascii: ".") { i += 1; try digits() }
+            if peek == UInt8(ascii: "e") || peek == UInt8(ascii: "E") {
+                i += 1
+                if peek == UInt8(ascii: "+") || peek == UInt8(ascii: "-") { i += 1 }
+                try digits()
+            }
+        }
+
+        mutating func literal(_ word: String) throws(Refusal) {
+            for c in word.utf8 { try expect(c) }
+        }
+
+        /// One value of any kind, its containers followed with a stack, never recursion.
+        mutating func skipValue() throws(Refusal) {
+            var stack: [UInt8] = []
+            while true {
+                space()
+                guard let c = peek else { throw Self.bad }
+                switch c {
+                case UInt8(ascii: "\""): _ = try string(keep: 0)
+                case UInt8(ascii: "-"), UInt8(ascii: "0")...UInt8(ascii: "9"): try number()
+                case UInt8(ascii: "t"): try literal("true")
+                case UInt8(ascii: "f"): try literal("false")
+                case UInt8(ascii: "n"): try literal("null")
+                case UInt8(ascii: "{"), UInt8(ascii: "["):
+                    i += 1
+                    space()
+                    let close = c == UInt8(ascii: "{") ? UInt8(ascii: "}") : UInt8(ascii: "]")
+                    if peek == close { i += 1; break }
+                    guard stack.count < 256 else { throw Refusal(why: "a body nested too deep") }
+                    stack.append(c)
+                    if c == UInt8(ascii: "{") { try member() }
+                    continue
+                default: throw Self.bad
+                }
+                // A value ended: a comma goes on to the next one, a bracket closes its container.
+                while let top = stack.last {
+                    space()
+                    if peek == UInt8(ascii: ",") {
+                        i += 1
+                        if top == UInt8(ascii: "{") { try member() }
+                        break
+                    }
+                    try expect(top == UInt8(ascii: "{") ? UInt8(ascii: "}") : UInt8(ascii: "]"))
+                    stack.removeLast()
+                }
+                if stack.isEmpty { return }
+            }
+        }
+
+        /// An object member's key and colon; its value follows.
+        mutating func member() throws(Refusal) {
+            space()
+            guard peek == UInt8(ascii: "\"") else { throw Self.bad }
+            _ = try string(keep: 0)
+            space()
+            try expect(UInt8(ascii: ":"))
+        }
+
+        /// Strict UTF-8: no overlong form, no surrogate, nothing past U+10FFFF.
+        static func validUTF8(_ b: UnsafeRawBufferPointer) -> Bool {
+            var i = 0
+            while i < b.count {
+                let c = b[i]
+                if c < 0x80 { i += 1; continue }
+                let need: Int, low: UInt8, high: UInt8
+                switch c {
+                case 0xC2...0xDF: need = 1; low = 0x80; high = 0xBF
+                case 0xE0: need = 2; low = 0xA0; high = 0xBF
+                case 0xE1...0xEC, 0xEE...0xEF: need = 2; low = 0x80; high = 0xBF
+                case 0xED: need = 2; low = 0x80; high = 0x9F
+                case 0xF0: need = 3; low = 0x90; high = 0xBF
+                case 0xF1...0xF3: need = 3; low = 0x80; high = 0xBF
+                case 0xF4: need = 3; low = 0x80; high = 0x8F
+                default: return false
+                }
+                guard i + need < b.count else { return false }
+                guard b[i + 1] >= low, b[i + 1] <= high else { return false }
+                for k in 2...max(2, need) where k <= need { guard b[i + k] >= 0x80, b[i + k] <= 0xBF else { return false } }
+                i += need + 1
+            }
+            return true
+        }
     }
 
     /// nginx's `$uri`: percent-decoded, `.` and `..` resolved, slashes merged, a trailing slash
