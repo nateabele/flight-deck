@@ -3232,8 +3232,13 @@ or `https` to `localhost`, `127.0.0.1` or `::1`, any port, no user, query, fragm
 segment; `localhost` is taken as 127.0.0.1, never asked of DNS. The plan (`AgentProxyPlan.local`)
 has no token, and its allow-list is `POST ^<base>/chat/completions$` and `GET ^<base>/models$`
 (no query on either), checked after normalisation and forwarded as checked (F's H-1). The proxy
-drops `Authorization`, `Proxy-Authorization`, cookies and key headers, sets `Host` to the loopback
-address and port, and streams answers as they arrive. A model that is down refuses the turn
+forwards only `Content-Type`, `Accept`, `User-Agent` and the framing header (review I, H-1:
+Headroom obeys `X-Headroom-Base-Url` and sends the request to any public host), sets `Host` to the
+loopback address and port, refuses a browser's request (`Origin`, `Sec-Fetch-*`), reads a chat
+body whole (32 MiB cap) and refuses with a 400 one whose `model` is not among the provider's
+configured models (L-4), and streams answers as they arrive. The agent's config keeps only each
+model's descriptive fields (L-2). A local `https` base URL must pass the system's trust; a
+self-signed endpoint fails. A model that is down refuses the turn
 (`AgentSandboxError.localModelUnavailable`) naming its URL; a request after that gets a 502 naming it.
 The agent's opencode config (`OPENCODE_CONFIG_CONTENT`, which outranks a repo's `opencode.json`,
 measured) holds the provider's `npm`, `name` and `models` and the proxy's base URL, never a key.
@@ -3247,10 +3252,13 @@ How each runtime reaches the proxy:
   `docker run -i` of the image's Perl, `fd-proxy:8080` on the turn's internal network alone, uid
   1001, no capability, which frames each connection over its stdio to the runner's in-process
   proxy (a socket pair per connection). It exits when its stdin closes (measured: 0.65 s after its
-  owner's SIGKILL). No image change.
-- **Sandbox:** the proxy listens on one ephemeral `127.0.0.1` port (`startLoopback`), the profile
-  allows `(remote ip4 "localhost:<port>")` after its loopback deny, and the turn's config points
-  the provider there. The model's own port and every other stay denied.
+  owner's SIGKILL). No image change. Bytes the proxy hasn't read are held to 1 MiB a stream and
+  8 MiB in all (the relay's frames wait), a stream stalled 30 s is cut, and an open over the
+  proxy's 16 connections is ended before any socket pair (review I, M-1).
+- **Sandbox:** the proxy listens on one ephemeral `127.0.0.1` port (`startLoopback`) and serves
+  only `Host: 127.0.0.1:<port>`; the profile allows `(remote ip4 "localhost:<port>")` after its
+  loopback deny, and the turn's config points the provider there. The model's own port and every
+  other stay denied. A model whose provider can't be used locally is refused, never run direct.
 
 Idle: the proxy waits up to `upstreamIdle` (3600 s) for the model; a cold `qwen3-coder:32k` gave
 its first token after 18.4 s through Headroom (warm 0.9 s), so the local upstream has no limit of

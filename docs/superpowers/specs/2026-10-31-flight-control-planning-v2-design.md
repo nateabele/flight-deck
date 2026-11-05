@@ -1372,6 +1372,18 @@ model") are the truth.
   (direct, the sandbox's network open); one on loopback that is down refuses the turn.
 - **I-R8, idle.** No separate limit: the proxy waits up to 3600 s for the model (`upstreamIdle`).
   Measured: a cold `qwen3-coder:32k` first token after 18.4 s through Headroom, warm 0.9 s.
+- **I-R10, fix round 1 (review I).** H-1: the local request carries only `Content-Type`,
+  `Accept`, `User-Agent` and its framing header (Headroom obeys `X-Headroom-Base-Url`). The Zen
+  path keeps its headers: its client sends `x-opencode-client`, `-project`, `-request`, `-session`
+  and `-session-id` (recorded with a stand-in), which its server may need. L-1 (coordinator's
+  ruling): in the sandbox too, a non-`opencode/` model whose provider can't be used locally is
+  refused with the reason; it never runs direct (this replaces I-R7's "runs as before"). L-2: each
+  model keeps only `name`, `limit`, `modalities`, `tool_call`, `reasoning`, `attachment`,
+  `temperature`, `cost`. L-3: the loopback listener serves its own `Host` alone; `Origin` and
+  `Sec-Fetch-*` are refused. L-4: a chat body whose `model` isn't a configured one is a 400. M-1:
+  the relay holds back unread bytes (1 MiB a stream, 8 MiB in all, a stalled stream cut at 30 s)
+  and ends an open over 16 before any socket pair. A self-signed local `https` endpoint fails the
+  system trust check.
 - **I-R9, failure.** A model that is down refuses the turn before it starts
   (`localModelUnavailable`), naming its URL; the turn never runs unproxied or unconfined. The
   header label is unchanged.
