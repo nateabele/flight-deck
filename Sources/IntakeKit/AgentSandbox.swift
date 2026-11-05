@@ -366,14 +366,15 @@ public struct AgentSandbox: Sendable {
     /// Stream I, sandboxed: when the turn's model belongs to a provider whose base URL is on this
     /// Mac's loopback, Flight Deck's login proxy for it (chat and models paths, no credential) on
     /// one ephemeral loopback port, and the opencode config that points the provider there. Nil
-    /// for OpenCode's own models (and a turn that names none). Any other model whose provider
+    /// for OpenCode's own models; a turn that names none, with no default in the config, is refused. Any other model whose provider
     /// can't be used locally is refused with the reason, never run direct (review I, L-1, the
     /// coordinator's ruling), as is a local model that is down, naming its URL.
     static func localModelProxy(_ arguments: [String], environment: [String: String], home: String) throws(AgentSandboxError)
         -> (proxy: AgentLoginProxy, port: UInt16, config: String)? {
         let named = AgentLogin.model(arguments)
         let chosen = named ?? AgentLocalModel.userConfig(environment: environment, userHome: home).merged["model"] as? String
-        guard let chosen, !chosen.hasPrefix("opencode/") else { return nil }
+        // Re-review I, the L-1 gap: no model at all is refused below too, with why.
+        if let chosen, chosen.hasPrefix("opencode/") { return nil }
         let found: AgentLocalModel.Provider?
         do { found = try AgentLocalModel.provider(model: named, environment: environment, userHome: home) } catch {
             if case .localModelUnavailable(let why) = error { throw .localModelUnavailable(why) }

@@ -694,7 +694,7 @@ final class AgentSandboxTests: XCTestCase {
     func testOpenCodeDataStateAndCacheAreItsOwn() throws {
         try tool(bin.appendingPathComponent("opencode"))
         let data = root.appendingPathComponent("share-work", isDirectory: true)
-        let launch = try sandbox().wrap(("opencode", ["run"], []), environment: ["PATH": bin.path, "XDG_DATA_HOME": data.path],
+        let launch = try sandbox().wrap(("opencode", ["run", "-m", "opencode/big-pickle"], []), environment: ["PATH": bin.path, "XDG_DATA_HOME": data.path],
                                         cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
         defer { launch.cleanup() }
         let own = data.appendingPathComponent("opencode")
@@ -714,7 +714,7 @@ final class AgentSandboxTests: XCTestCase {
     func testTheFileOpencodeConfigNamesIsReadableByTheCLIAlone() throws {
         try tool(bin.appendingPathComponent("opencode"))
         let custom = root.appendingPathComponent("elsewhere/custom.json")
-        let launch = try sandbox().wrap(("opencode", ["run"], []), environment: ["PATH": bin.path, "OPENCODE_CONFIG": custom.path],
+        let launch = try sandbox().wrap(("opencode", ["run", "-m", "opencode/big-pickle"], []), environment: ["PATH": bin.path, "OPENCODE_CONFIG": custom.path],
                                         cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
         defer { launch.cleanup() }
         XCTAssertTrue(values("AGENT_FILE_", in: launch.arguments).contains(custom.path), launch.arguments.joined(separator: " "))
@@ -912,6 +912,12 @@ extension AgentSandboxTests {
                                                                     policy: AgentSandboxPolicy(readable: [repo]))) { error in
             XCTAssertEqual(error as? AgentSandboxError,
                            .localModelUnavailable("the local model at \(url) (opencode's \"ollama\" provider) is not answering: start it, then try again"))
+        }
+        // Re-review I, L-1 gap: no model and no default in the config is refused too, with why.
+        XCTAssertThrowsError(try AgentSandbox(userHome: home).wrap(("opencode", ["run"], []), environment: env, cwd: repo,
+                                                                    policy: AgentSandboxPolicy(readable: [repo]))) { error in
+            guard case .localModelUnavailable(let why) = error as? AgentSandboxError else { return XCTFail("\(error)") }
+            XCTAssertTrue(why.contains("no model"), why)
         }
         // OpenCode's own models are untouched.
         let zen = try AgentSandbox(userHome: home).wrap(("opencode", ["run", "-m", "opencode/big-pickle"], []), environment: env, cwd: repo,
