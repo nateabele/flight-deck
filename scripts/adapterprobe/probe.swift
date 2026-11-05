@@ -1420,11 +1420,14 @@ struct Probe {
         // Every token-shaped string (24+ of the characters a bearer carries) in every process's
         // environment, command line and memory and every file, hashed in the guest.
         let hashSearch = #"""
-            sleep 3
+            sleep 1
             perl -MDigest::SHA=sha256_hex -e '
               my %seen; my $re = qr/[A-Za-z0-9._~+\/=-]{24,}/;
-              sub look { my $t = shift; $seen{sha256_hex($1)} = 1 while $t =~ /($re)/g; }
-              for my $p (glob "/proc/[0-9]*") {
+              # Each match, and each of its pieces around an `=` (`KEY=value` in an environment).
+              sub look { my $t = shift; while ($t =~ /($re)/g) { my $m = $1; $seen{sha256_hex($m)} = 1; $seen{sha256_hex($_)} = 1 for grep { length($_) >= 24 } split /=/, $m; } }
+              # The agent processes first (uid 1000: the CLI), while a short turn is still alive.
+              my %uid; for my $p (glob "/proc/[0-9]*") { open my $s, "<", "$p/status" or next; while (<$s>) { $uid{$p} = $1 if /^Uid:\s+(\d+)/ } }
+              for my $p (sort { ($uid{$a} != 1000) <=> ($uid{$b} != 1000) } keys %uid) {
                 next if $p eq "/proc/$$";
                 for my $f ("environ", "cmdline") { if (open my $x, "<", "$p/$f") { local $/; my $t = <$x> // ""; $t =~ tr/\0/ /; look($t) } }
                 open my $maps, "<", "$p/maps" or next; open my $mem, "<:raw", "$p/mem" or next;
@@ -1444,30 +1447,36 @@ struct Probe {
               print "FD_HASHES ", scalar(keys %seen), "\n";
             '
             """#
-        guard let original = rewriteSpec(launch, rootProbe: "/bin/bash -c '" + hashSearch.replacingOccurrences(of: "'", with: "'\\''") + "'")
+        guard rewriteSpec(launch, rootProbe: "/bin/bash -c '" + hashSearch.replacingOccurrences(of: "'", with: "'\\''") + "'") != nil
         else { return ["error": "could not rewrite the spec"] }
-        _ = original
-        // The hashes come back through the probe's stderr: written to a file, printed as one line each.
+        // The hashes come back through the session-out share (stderr is capped at 1 MB; measured,
+        // it held 14k of 42k hashes), read before the launch's cleanup removes it.
         guard let path = launch.arguments.last, var spec = try? JSONDecoder().decode(AgentVMTurnSpec.self, from: Data(contentsOf: URL(fileURLWithPath: path))) else {
             return ["error": "no spec"]
         }
-        spec.rootProbe = (spec.rootProbe ?? "") + "\nsed 's/^/FD_HASH /' /tmp/fd-hashes; rm -f /tmp/fd-hashes"
+        spec.rootProbe = (spec.rootProbe ?? "") + "\ncp /tmp/fd-hashes \(spec.out)/fd-hashes; rm -f /tmp/fd-hashes"
+        let hashFile = (spec.shares.first { $0.target == spec.out }?.source ?? "/nonexistent") + "/fd-hashes"
+        // The control: a token-shaped string the CLI's own environment holds; the search must find its hash.
+        let control = "fdcontrol" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        spec.environment["FD_PROBE_CONTROL"] = control
         try? JSONEncoder().encode(spec).write(to: URL(fileURLWithPath: path))
         let started = Date()
         guard let r = try? await SystemCommandRunner().run(executable: launch.executable, arguments: launch.arguments, cwd: repo,
                                                            environment: launch.environment, processGroup: true, onSpawn: nil)
         else { return ["error": "could not spawn"] }
-        let hashes = Set(r.stderr.split(separator: "\n").filter { $0.hasPrefix("FD_HASH ") }.map { String($0.dropFirst(8)) })
+        let hashes = Set(((try? String(contentsOfFile: hashFile, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init))
+        guard r.stderr.contains("FD_HASHES ") else { return ["error": "the guest search didn't run: " + String(r.stderr.suffix(400))] }
         let parsed = try? HeadlessOutput.parse(agent, stdout: r.stdout)
         let object = parsed.flatMap { try? JSONSerialization.jsonObject(with: $0.structured) } as? [String: Any]
         let report = object?["report"] as? String
         func redacted(_ text: String) -> String {
             text.replacingOccurrences(of: #"[A-Za-z0-9_\-\.+/=]{24,}"#, with: "[redacted]", options: .regularExpression)
         }
-        let stderrLines = r.stderr.split(separator: "\n").filter { !$0.hasPrefix("FD_HASH ") }.joined(separator: "\n")
+        let stderrLines = r.stderr
         return ["exit": r.exitCode, "seconds": Int(Date().timeIntervalSince(started)), "answered": report != nil,
                 "report": report.map { redacted(String($0.prefix(80))) } ?? NSNull(),
                 "candidatesHashed": hashes.count, "tokenHits": tokenHash.map { hashes.contains($0) ? 1 : 0 } ?? NSNull(),
+                "controlFound": hashes.contains(SHA256.hash(data: Data(control.utf8)).map { String(format: "%02x", $0) }.joined()),
                 "tokenHashed": tokenHash != nil,
                 "stderrTail": report == nil ? redacted(String(stderrLines.suffix(300))) + redacted(String(String(decoding: r.stdout, as: UTF8.self).suffix(300))) : ""]
     }
