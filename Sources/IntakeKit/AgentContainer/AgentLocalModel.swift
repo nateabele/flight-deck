@@ -15,6 +15,9 @@ public struct AgentLocalUpstream: Codable, Sendable, Equatable {
     public var port: UInt16
     /// The base URL's path, no trailing slash: `/v1`, or empty.
     public var basePath: String
+    /// Review I, L-4: the provider's configured model names (without `provider/`), the only ones
+    /// a chat body may name. Nil or empty: none.
+    public var models: [String]? = nil
 
     public var hostHeader: String { (host.contains(":") ? "[\(host)]" : host) + ":\(port)" }
 
@@ -164,8 +167,14 @@ public enum AgentLocalModel {
             let hint = options["_baseURL"] != nil ? " (it has `_baseURL`, which opencode ignores: rename it `baseURL`)" : ""
             throw .localModelUnavailable("the \"\(name)\" provider has no options.baseURL\(hint) (\(where_))")
         }
-        let upstream = try AgentLocalUpstream.parse(base)
-        var kept = block.filter { ["npm", "name", "models"].contains($0.key) }
+        var upstream = try AgentLocalUpstream.parse(base)
+        // Review I, L-2: each model keeps its descriptive fields alone (a per-model `options` or
+        // `headers` could hold a key); L-4: their names are the only ones a chat body may name.
+        let described = ["name", "limit", "modalities", "tool_call", "reasoning", "attachment", "temperature", "cost"]
+        let models = (block["models"] as? [String: Any] ?? [:]).mapValues { ($0 as? [String: Any] ?? [:]).filter { described.contains($0.key) } }
+        upstream.models = models.keys.sorted()
+        var kept = block.filter { ["npm", "name"].contains($0.key) }
+        kept["models"] = models
         kept["options"] = [String: Any]()
         return Provider(name: name, model: chosen, fromConfigDefault: model == nil, upstream: upstream, block: kept)
     }

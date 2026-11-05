@@ -75,7 +75,8 @@ final class AgentLocalModelTests: XCTestCase {
         XCTAssertEqual(chosen.name, "ollama")
         XCTAssertEqual(chosen.model, "ollama/llama3.2:latest")
         XCTAssertTrue(chosen.fromConfigDefault)
-        XCTAssertEqual(chosen.upstream, try AgentLocalUpstream.parse("http://localhost:8787/v1"))
+        XCTAssertEqual(chosen.upstream.url, "http://localhost:8787/v1")
+        XCTAssertEqual(chosen.upstream.models, ["llama3.2:latest"])
         let named = try XCTUnwrap(try AgentLocalModel.provider(model: "ollama/qwen3-coder:32k", environment: [:], userHome: home))
         XCTAssertEqual(named.model, "ollama/qwen3-coder:32k")
         XCTAssertFalse(named.fromConfigDefault)
@@ -104,6 +105,20 @@ final class AgentLocalModelTests: XCTestCase {
         XCTAssertThrowsError(try AgentLocalModel.provider(model: nil, environment: [:], userHome: root.appendingPathComponent("nobody").path)) { error in
             XCTAssertTrue("\(error)".contains("no model"), "\(error)")
         }
+    }
+
+    /// Review I, L-2: each model keeps only its descriptive fields; a per-model `options` or
+    /// `headers` (where a key could sit) never reaches the agent. The upstream knows the model names.
+    func testEachModelKeepsOnlyItsDescriptiveFields() throws {
+        try write(#"{"provider":{"ollama":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"http://localhost:8787/v1"},"models":{"a":{"name":"A","limit":{"context":4096,"output":512},"tool_call":true,"options":{"apiKey":"DECOY-M"},"headers":{"Authorization":"DECOY-H"},"provider":{"npm":"x"}},"b":{}}}}}"#,
+                  "home/.config/opencode/opencode.json")
+        let chosen = try XCTUnwrap(try AgentLocalModel.provider(model: "ollama/a", environment: [:], userHome: root.appendingPathComponent("home").path))
+        let models = try XCTUnwrap(chosen.block["models"] as? [String: [String: Any]])
+        XCTAssertEqual(Set(models.keys), ["a", "b"])
+        XCTAssertEqual(Set(try XCTUnwrap(models["a"]).keys), ["name", "limit", "tool_call"])
+        let text = String(decoding: try JSONSerialization.data(withJSONObject: chosen.block), as: UTF8.self)
+        XCTAssertFalse(text.contains("DECOY"), text)
+        XCTAssertEqual(chosen.upstream.models, ["a", "b"])
     }
 
     // MARK: - The upstream: loopback only
@@ -161,7 +176,9 @@ final class AgentLocalModelTests: XCTestCase {
                                    arguments: ["run", "-m", "ollama/llama3.2:latest", "--", "hi"])
         XCTAssertEqual(plan.upstream, "127.0.0.1")
         XCTAssertNil(plan.token, "the local endpoint gets no credential")
-        XCTAssertEqual(plan.local, try AgentLocalUpstream.parse("http://localhost:\(server.port)/v1"))
+        var expected = try AgentLocalUpstream.parse("http://localhost:\(server.port)/v1")
+        expected.models = ["llama3.2:latest"]
+        XCTAssertEqual(plan.local, expected)
         XCTAssertEqual(plan.allowedPaths, ["POST ^/v1/chat/completions$", "GET ^/v1/models$"])
         XCTAssertTrue(plan.placeholders.isEmpty)
         let content = try XCTUnwrap(plan.environment["OPENCODE_CONFIG_CONTENT"])
