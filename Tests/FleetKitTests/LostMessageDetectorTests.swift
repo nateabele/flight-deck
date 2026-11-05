@@ -18,7 +18,12 @@ final class LostMessageDetectorTests: XCTestCase {
     override func setUp() {
         super.setUp()
         let clock = self.clock
-        detector = LostMessageDetector(clock: { clock.now })
+        // These tests jump the clock between single observations to stand for an awake phone
+        // ticking all the way through, so the suspension rule is turned off here. The
+        // "a phone that was asleep" tests below tick for real, with the production thresholds.
+        var thresholds = LostMessageDetector.Thresholds()
+        thresholds.asleepAfter = .infinity
+        detector = LostMessageDetector(thresholds: thresholds, clock: { clock.now })
     }
 
     private func context(
@@ -196,6 +201,82 @@ final class LostMessageDetectorTests: XCTestCase {
                                              body: .init(text: "hello"))])
         clock.advance(600)
         XCTAssertTrue(observe().isEmpty)
+    }
+
+    // MARK: a phone that was asleep
+
+    /// A detector with the production thresholds, ticked the way `SessionTimelineModel`
+    /// ticks it: every five seconds while the app runs, and not at all while iOS has it
+    /// suspended.
+    private func awakeDetector() -> LostMessageDetector {
+        let clock = self.clock
+        return LostMessageDetector(clock: { clock.now })
+    }
+
+    private func tick(_ detector: inout LostMessageDetector, for seconds: TimeInterval) -> [LostMessageReport] {
+        var reports: [LostMessageReport] = []
+        var elapsed: TimeInterval = 0
+        while elapsed < seconds {
+            clock.advance(5)
+            elapsed += 5
+            reports += detector.observe(outbox.entries, context: context())
+        }
+        return reports
+    }
+
+    /// **The 2026-11-04 report.** Sent, typed into a busy agent, and the phone was locked
+    /// seconds later. The agent took the message mid-turn 23 s after it was typed, but the
+    /// phone was suspended and fetched nothing. It woke 17 minutes later. Its socket still
+    /// said `connected` (iOS had not yet noticed it was dead), so `connectedSince` gave no
+    /// cover, and the first tick reported `neverApplied` before any fetch could run.
+    /// Time the phone could not observe is not time the Mac was late.
+    func testTimeThePhoneSpentSuspendedDoesNotCountAgainstTheMac() {
+        var detector = awakeDetector()
+        let token = UUID()
+        outbox.add(id: token, text: "hello", alreadyShowing: [])
+        outbox.accept(token)
+        outbox.deliver(token)
+        XCTAssertTrue(detector.observe(outbox.entries, context: context()).isEmpty)
+        XCTAssertTrue(tick(&detector, for: 10).isEmpty)
+
+        clock.advance(17 * 60)
+        XCTAssertTrue(detector.observe(outbox.entries, context: context()).isEmpty,
+                      "the first observation after a suspension must not report")
+        XCTAssertTrue(tick(&detector, for: 85).isEmpty)
+        XCTAssertEqual(tick(&detector, for: 5).map(\.stage), ["neverApplied"],
+                       "still missing after a full awake allowance: that one is lost")
+    }
+
+    func testASuspensionRestartsTheNoAckAllowanceToo() {
+        var detector = awakeDetector()
+        outbox.add(id: UUID(), text: "hello", alreadyShowing: [])
+        XCTAssertTrue(detector.observe(outbox.entries, context: context()).isEmpty)
+        clock.advance(10 * 60)
+        XCTAssertTrue(detector.observe(outbox.entries, context: context()).isEmpty)
+        XCTAssertTrue(tick(&detector, for: 25).isEmpty)
+        XCTAssertEqual(tick(&detector, for: 5).map(\.stage), ["noAck"])
+    }
+
+    func testIdleSeenBeforeASuspensionIsNotIdleAfterIt() {
+        var detector = awakeDetector()
+        let token = UUID()
+        outbox.add(id: token, text: "hello", alreadyShowing: [])
+        outbox.accept(token)
+        XCTAssertTrue(detector.observe(outbox.entries, context: context(activity: "idle")).isEmpty)
+        clock.advance(10 * 60)
+        XCTAssertTrue(detector.observe(outbox.entries, context: context(activity: "idle")).isEmpty)
+    }
+
+    /// The ticker's own cadence is never mistaken for a suspension.
+    func testAnAwakePhoneTickingEveryFiveSecondsStillReportsOnTime() {
+        var detector = awakeDetector()
+        let token = UUID()
+        outbox.add(id: token, text: "hello", alreadyShowing: [])
+        outbox.accept(token)
+        outbox.deliver(token)
+        XCTAssertTrue(detector.observe(outbox.entries, context: context()).isEmpty)
+        XCTAssertTrue(tick(&detector, for: 85).isEmpty)
+        XCTAssertEqual(tick(&detector, for: 5).map(\.stage), ["neverApplied"])
     }
 
     // MARK: failed
