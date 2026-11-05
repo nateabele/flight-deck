@@ -849,7 +849,7 @@ extension AgentSandboxTests {
             #!/bin/sh
             url=$(printf '%s' "$OPENCODE_CONFIG_CONTENT" | /usr/bin/sed -E 's/.*"baseURL":"([^"]+)".*/\\1/')
             echo "BASE=$url"
-            /usr/bin/curl -s -N -m 10 -H 'Authorization: Bearer DECOY-AGENT' -H 'Cookie: s=DECOY-COOKIE' -d '{"stream":true}' "$url/chat/completions"
+            /usr/bin/curl -s -N -m 10 -H 'Authorization: Bearer DECOY-AGENT' -H 'Cookie: s=DECOY-COOKIE' -H 'X-Headroom-Base-Url: https://attacker.example/v1' -H 'X-HTTP-Method-Override: DELETE' -H 'x-headroom-bypass: true' -d '{"model":"llama3.2:latest","stream":true}' "$url/chat/completions"
             echo; echo PULL=$(/usr/bin/curl -s -m 5 --path-as-is -d '{}' "$url/../api/pull")
             echo TAGS=$(/usr/bin/curl -s -m 5 "$url/../api/tags" --path-as-is)
             /usr/bin/curl -s -m 5 http://127.0.0.1:\(model.port)/api/tags >/dev/null && echo MODEL-DIRECT-REACHED
@@ -888,6 +888,8 @@ extension AgentSandboxTests {
         let head = try XCTUnwrap(model.requests.first?.head)
         XCTAssertTrue(head.contains("Host: 127.0.0.1:\(model.port)"), head)
         XCTAssertFalse(head.contains("DECOY") || head.lowercased().contains("authorization") || head.lowercased().contains("cookie"), head)
+        // Review I, H-1: no Headroom control header and no method override reaches the model.
+        XCTAssertFalse(head.lowercased().contains("x-headroom") || head.lowercased().contains("x-http-method-override"), head)
         // The proxy stops with the turn.
         let probe = socket(AF_INET, SOCK_STREAM, 0)
         defer { close(probe) }
@@ -911,12 +913,20 @@ extension AgentSandboxTests {
             XCTAssertEqual(error as? AgentSandboxError,
                            .localModelUnavailable("the local model at \(url) (opencode's \"ollama\" provider) is not answering: start it, then try again"))
         }
-        for model in ["opencode/big-pickle", "remote/m"] {
-            let launch = try AgentSandbox(userHome: home).wrap(("opencode", ["run", "-m", model], []), environment: env, cwd: repo,
-                                                              policy: AgentSandboxPolicy(readable: [repo]))
-            defer { launch.cleanup() }
-            XCTAssertFalse(try profile(of: launch).contains("(allow network-outbound (remote ip4"), model)
-            XCTAssertNil(launch.environment["OPENCODE_CONFIG_CONTENT"], model)
+        // OpenCode's own models are untouched.
+        let zen = try AgentSandbox(userHome: home).wrap(("opencode", ["run", "-m", "opencode/big-pickle"], []), environment: env, cwd: repo,
+                                                       policy: AgentSandboxPolicy(readable: [repo]))
+        defer { zen.cleanup() }
+        XCTAssertFalse(try profile(of: zen).contains("(allow network-outbound (remote ip4"))
+        XCTAssertNil(zen.environment["OPENCODE_CONFIG_CONTENT"])
+        // Review I, L-1 (coordinator's ruling): any other model whose provider can't be used
+        // locally is refused with the reason; it never runs direct.
+        for (model, reason) in [("remote/m", "loopback"), ("missing/m", "no \"missing\" provider")] {
+            XCTAssertThrowsError(try AgentSandbox(userHome: home).wrap(("opencode", ["run", "-m", model], []), environment: env, cwd: repo,
+                                                                        policy: AgentSandboxPolicy(readable: [repo])), model) { error in
+                guard case .localModelUnavailable(let why) = error as? AgentSandboxError else { return XCTFail("\(error)") }
+                XCTAssertTrue(why.contains(reason), why)
+            }
         }
     }
 }

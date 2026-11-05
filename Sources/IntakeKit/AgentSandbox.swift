@@ -366,11 +366,20 @@ public struct AgentSandbox: Sendable {
     /// Stream I, sandboxed: when the turn's model belongs to a provider whose base URL is on this
     /// Mac's loopback, Flight Deck's login proxy for it (chat and models paths, no credential) on
     /// one ephemeral loopback port, and the opencode config that points the provider there. Nil
-    /// for OpenCode's own models and for a provider the config doesn't make local (those reach the
-    /// network as before). A local model that is down refuses the turn, naming its URL.
+    /// for OpenCode's own models (and a turn that names none). Any other model whose provider
+    /// can't be used locally is refused with the reason, never run direct (review I, L-1, the
+    /// coordinator's ruling), as is a local model that is down, naming its URL.
     static func localModelProxy(_ arguments: [String], environment: [String: String], home: String) throws(AgentSandboxError)
         -> (proxy: AgentLoginProxy, port: UInt16, config: String)? {
-        guard let provider = try? AgentLocalModel.provider(model: AgentLogin.model(arguments), environment: environment, userHome: home) else { return nil }
+        let named = AgentLogin.model(arguments)
+        let chosen = named ?? AgentLocalModel.userConfig(environment: environment, userHome: home).merged["model"] as? String
+        guard let chosen, !chosen.hasPrefix("opencode/") else { return nil }
+        let found: AgentLocalModel.Provider?
+        do { found = try AgentLocalModel.provider(model: named, environment: environment, userHome: home) } catch {
+            if case .localModelUnavailable(let why) = error { throw .localModelUnavailable(why) }
+            throw .localModelUnavailable(error.description)
+        }
+        guard let provider = found else { return nil }
         let upstream = provider.upstream
         guard upstream.answers() else {
             throw .localModelUnavailable("the local model at \(upstream.url) (opencode's \"\(provider.name)\" provider) is not answering: start it, then try again")
