@@ -1027,6 +1027,8 @@ struct AgentRuntime: Equatable {
             // written by opencode's snapshot logic; its file tools cannot reach it, measured) and
             // `tool-output/`, its state `locks/`, and its cache, never the ripgrep in `cache/bin`.
             r.agentReadFolders = [config, data, state, cache]
+            // Stream I: the file `OPENCODE_CONFIG` names is its config too, merged after the folder.
+            if let custom = environment["OPENCODE_CONFIG"], !custom.isEmpty { r.agentReadFiles.append(AgentSandbox.real(custom)) }
             r.agentWriteFolders = ["log", "snapshot", "tool-output"].map { data + "/" + $0 } + [state + "/locks", cache]
             r.agentWriteFiles = ["", "-wal", "-shm", "-journal"].map { data + "/opencode.db" + $0 }
             r.protectedFolders = [cache + "/bin"]

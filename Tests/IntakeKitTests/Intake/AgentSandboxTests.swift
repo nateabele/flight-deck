@@ -708,6 +708,19 @@ final class AgentSandboxTests: XCTestCase {
         XCTAssertTrue(values("READ_", in: launch.arguments).contains(home.appendingPathComponent(".cache/opencode/bin").path))
     }
 
+    /// Stream I: the file `OPENCODE_CONFIG` names is opencode's config too (measured: opencode
+    /// merges it after its config folder, and a sandboxed opencode that can't read it fails every
+    /// turn with "FileSystem.readFile"). The CLI alone may read it.
+    func testTheFileOpencodeConfigNamesIsReadableByTheCLIAlone() throws {
+        try tool(bin.appendingPathComponent("opencode"))
+        let custom = root.appendingPathComponent("elsewhere/custom.json")
+        let launch = try sandbox().wrap(("opencode", ["run"], []), environment: ["PATH": bin.path, "OPENCODE_CONFIG": custom.path],
+                                        cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        XCTAssertTrue(values("AGENT_FILE_", in: launch.arguments).contains(custom.path), launch.arguments.joined(separator: " "))
+        XCTAssertFalse(values("FILE_", in: launch.arguments).contains(custom.path), "never for the CLI's children")
+    }
+
     // MARK: - A stand-in agent under the real sandbox
 
     /// A shell standing in for an agent, under the real `sandbox-exec`: it reads the repo and
