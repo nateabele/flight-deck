@@ -151,6 +151,12 @@ public enum LostMessageStage: String, Sendable, CaseIterable {
 /// **Each stage fires once per entry**, remembered by token, so a timer that ticks every few
 /// seconds cannot turn one lost message into a flood. A retried send (`.failed → .sending`)
 /// restarts its transition clocks but keeps what it has already reported.
+///
+/// **A gap in the observations is a phone that was asleep**, not a Mac that was late. iOS
+/// suspends the app soon after the reader locks it, so nothing ticks and nothing fetches, and
+/// the first tick after waking sees every clock long expired. Those clocks restart at the wake
+/// (`Thresholds.asleepAfter`). Without this, a message the agent took seconds after it was
+/// typed was reported `neverApplied` 17 minutes later, on the first tick after waking.
 public struct LostMessageDetector: Sendable {
     public struct Thresholds: Equatable, Sendable {
         /// `.sending` this long with no ack.
@@ -162,6 +168,10 @@ public struct LostMessageDetector: Sendable {
         public var neverDeliveredCeiling: TimeInterval = 15 * 60
         /// Delivered this long and `reconcile` still has not retired it.
         public var neverApplied: TimeInterval = 90
+        /// A gap this long between two observations means the phone was asleep: iOS suspended
+        /// the app, so it could neither tick nor fetch. Six of `SessionTimelineModel`'s 5 s
+        /// ticks, so a slow main thread is never mistaken for one.
+        public var asleepAfter: TimeInterval = 30
 
         public init() {}
     }
@@ -206,6 +216,14 @@ public struct LostMessageDetector: Sendable {
     public var thresholds: Thresholds
     private let clock: @Sendable () -> Date
     private var tracks: [UUID: Track] = [:]
+    /// When the last observation ran, and when the phone last woke from a gap longer than
+    /// `asleepAfter`. Every clock below starts no earlier than `awakeSince`, for the reason
+    /// `connectedSince` gives: the phone could not hear `promptTyped` or fetch the transcript
+    /// while iOS had it suspended. And `connectedSince` is not enough by itself, because a
+    /// socket that died during the suspension still reads as connected on the first tick
+    /// after waking.
+    private var lastObservation: Date?
+    private var awakeSince: Date?
 
     public init(thresholds: Thresholds = Thresholds(), clock: @escaping @Sendable () -> Date = { Date() }) {
         self.thresholds = thresholds
@@ -216,6 +234,9 @@ public struct LostMessageDetector: Sendable {
     public mutating func observe(_ entries: [PromptOutboxEntry], context: Context) -> [LostMessageReport] {
         let now = clock()
         var due: [LostMessageReport] = []
+        let woke = lastObservation.map { now.timeIntervalSince($0) >= thresholds.asleepAfter } ?? false
+        if woke { awakeSince = now }
+        lastObservation = now
         // An entry the outbox no longer holds is finished, one way or another.
         tracks = tracks.filter { id, _ in entries.contains { $0.id == id } }
 
@@ -236,6 +257,8 @@ public struct LostMessageDetector: Sendable {
                 track.failedAt = track.failedAt ?? now
             }
 
+            // Idle seen before a suspension says nothing about the time asleep.
+            if woke { track.quietSince = nil }
             let quiet = ["idle", "waiting"].contains(context.activity ?? "")
             if case .accepted = entry.state, quiet, context.connectedSince != nil {
                 track.quietSince = track.quietSince ?? now
@@ -256,9 +279,11 @@ public struct LostMessageDetector: Sendable {
         of entry: PromptOutboxEntry, _ track: Track, _ context: Context, _ now: Date
     ) -> LostMessageStage? {
         let live = context.connectedSince
+        let awake = awakeSince ?? .distantPast
         switch entry.state {
         case .sending:
-            return now.timeIntervalSince(track.sentAt) >= thresholds.noAck ? .noAck : nil
+            let since = max(track.sentAt, awake)
+            return now.timeIntervalSince(since) >= thresholds.noAck ? .noAck : nil
         case .failed:
             switch entry.failureOrigin {
             case .transport: return .noAck
@@ -272,11 +297,11 @@ public struct LostMessageDetector: Sendable {
                now.timeIntervalSince(quiet) >= thresholds.idleBeforeNeverDelivered {
                 return .neverDelivered
             }
-            let since = max(track.acceptedAt ?? now, live)
+            let since = max(track.acceptedAt ?? now, live, awake)
             return now.timeIntervalSince(since) >= thresholds.neverDeliveredCeiling ? .neverDelivered : nil
         case .delivered:
             guard let live else { return nil }
-            let since = max(track.deliveredAt ?? now, live)
+            let since = max(track.deliveredAt ?? now, live, awake)
             return now.timeIntervalSince(since) >= thresholds.neverApplied ? .neverApplied : nil
         }
     }
