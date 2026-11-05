@@ -16,16 +16,21 @@ public struct AgentProxyPlan: Sendable, Equatable {
     /// The only paths the proxy passes to `upstream` (re-review NEW-2), as anchored regexes; every
     /// other path gets a 403 at the proxy and is logged by method and path alone.
     public var allowedPaths: [String]
+    /// Stream H, review H-1: the allowed paths (anchored regexes) where the CLI opens a WebSocket,
+    /// the only requests the micro-VM's proxy tunnels, and only once the upstream answers 101.
+    /// F's nginx proxy does not read it.
+    public var upgradePaths: [String]
 
     public init(upstream: String, token: String?, environment: [String: String] = [:], arguments: [String] = [],
-                placeholders: [String: Data] = [:], allowedPaths: [String] = []) {
+                placeholders: [String: Data] = [:], allowedPaths: [String] = [], upgradePaths: [String] = []) {
         self.upstream = upstream; self.token = token; self.environment = environment
         self.arguments = arguments; self.placeholders = placeholders; self.allowedPaths = allowedPaths
+        self.upgradePaths = upgradePaths
     }
 
     public static func == (a: Self, b: Self) -> Bool {
         a.upstream == b.upstream && a.token == b.token && a.environment == b.environment && a.arguments == b.arguments
-            && a.placeholders == b.placeholders && a.allowedPaths == b.allowedPaths
+            && a.placeholders == b.placeholders && a.allowedPaths == b.allowedPaths && a.upgradePaths == b.upgradePaths
     }
 
     /// The proxy's input files: `token` (0600) and `upstream` (`<host> bearer|none`), in a 0700

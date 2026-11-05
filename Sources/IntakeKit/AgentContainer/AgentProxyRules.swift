@@ -9,7 +9,9 @@ import Foundation
 /// - the path is checked after nginx's normalisation (percent-decoded, dot segments resolved,
 ///   slashes merged), and that checked path is the one sent upstream (re-review 2, H-1);
 /// - `Host` and `Authorization` rewritten; every other credential header dropped;
-/// - `Connection: close`, so each request is checked (a WebSocket upgrade is passed as one);
+/// - `Connection: close`, so each request is checked. A WebSocket upgrade is passed only on a
+///   path the plan names (`upgradePaths`: codex's responses stream), and the proxy tunnels it
+///   only once the upstream answers 101 (review H-1);
 /// - only refusals are logged, by method and normalised path.
 /// A request that isn't plain HTTP/1.1 in origin form (an absolute URI, `CONNECT`, a malformed
 /// line or header, two framings) is refused: nginx answers those with a 400, never upstream.
@@ -24,6 +26,8 @@ public struct AgentProxyRules: Sendable {
     public let upstream: String
     let token: String?
     public let rules: [Rule]
+    /// Review H-1: the paths where an `Upgrade` is passed (the plan's `upgradePaths`).
+    public let upgradePatterns: [String]
     /// nginx's `client_max_body_size 64m`.
     public static let bodyLimit = 64 * 1024 * 1024
     /// Longer request heads are refused (nginx's `large_client_header_buffers` is 4 × 8k).
@@ -45,7 +49,10 @@ public struct AgentProxyRules: Sendable {
                   (try? NSRegularExpression(pattern: String(parts[1]))) != nil else { throw .badRule(rule) }
             rules.append(Rule(method: method, pattern: String(parts[1])))
         }
-        upstream = plan.upstream; token = plan.token; self.rules = rules
+        for pattern in plan.upgradePaths where pattern.range(of: #"^\^/[\]\[A-Za-z0-9/._()|*+?-]*\$$"#, options: .regularExpression) == nil {
+            throw .badRule("upgrade " + pattern)
+        }
+        upstream = plan.upstream; token = plan.token; self.rules = rules; upgradePatterns = plan.upgradePaths
     }
 
     // MARK: - The request
@@ -115,7 +122,10 @@ public struct AgentProxyRules: Sendable {
               rule.method == .any || (request.method == "GET" && query == nil) else {
             return .refuse("\(request.method) \(Self.printable(path))")
         }
-        let upgrade = request.header("upgrade").map { !$0.isEmpty } ?? false
+        // Review H-1: an upgrade only where the plan expects one, as a GET with no body. Anywhere
+        // else `Upgrade` is dropped and the request closes like any other.
+        let upgrade = !(request.header("upgrade") ?? "").isEmpty && request.method == "GET" && request.body == .length(0)
+            && upgradePatterns.contains { path.range(of: $0, options: .regularExpression) != nil }
         let dropped: Set<String> = ["host", "authorization", "proxy-authorization", "x-api-key", "connection", "keep-alive",
                                     "proxy-connection", "te", "upgrade"]
         var lines = ["\(request.method) \(Self.encode(path))\(query.map { "?" + $0 } ?? "") HTTP/1.1", "Host: \(upstream)"]

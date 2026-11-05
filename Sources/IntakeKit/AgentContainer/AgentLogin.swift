@@ -49,6 +49,12 @@ public struct AgentLogin: Sendable {
         .opencode: ["ANY ^/zen/v1/chat/completions$", "ANY ^/zen/v1/responses$"],
     ]
 
+    /// Review H-1: where each CLI opens a WebSocket through the proxy. Codex alone, on its
+    /// responses stream (measured: its turns run over that websocket). No other CLI tunnels.
+    public static let upgradePaths: [AgentID: [String]] = [
+        .codex: ["^/backend-api/codex/responses$"],
+    ]
+
     /// The value every placeholder login carries where the token goes.
     public static let placeholder = "fd-placeholder"
 
@@ -100,7 +106,7 @@ public struct AgentLogin: Sendable {
                                   arguments: ["-c", "chatgpt_base_url=\"https://fd-proxy:8443/backend-api/\""],
                                   placeholders: [".codex/auth.json": json(["auth_mode": "chatgpt", "last_refresh": "2099-01-01T00:00:00Z",
                                                                            "tokens": placeholderTokens])],
-                                  allowedPaths: Self.allowedPaths[.codex] ?? [])
+                                  allowedPaths: Self.allowedPaths[.codex] ?? [], upgradePaths: Self.upgradePaths[.codex] ?? [])
         case .grok:
             let auth = try Self.object(agent, try Self.withoutRefresh(agent, try Self.read(agent, home(GrokProfile.homeEnvironmentKey, ".grok") + "/auth.json"), now: now()))
             guard let (name, value) = auth.first, var entry = value as? [String: Any], let token = entry["key"] as? String else {

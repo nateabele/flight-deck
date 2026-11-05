@@ -21,6 +21,8 @@ public struct AgentVMTurnSpec: Codable, Sendable, Equatable {
         public var tokenFile: String?
         /// The guest's TLS listener (8443) with a per-turn CA, for CLIs that speak HTTPS to the proxy.
         public var tls: Bool
+        /// Review H-1: where the CLI's WebSocket may be tunnelled (`AgentProxyPlan.upgradePaths`).
+        public var upgradePaths: [String]? = nil
     }
 
     /// The supply: the cache folder (its `store/` is Containerization's image store), the
@@ -301,7 +303,8 @@ public struct AgentMicroVM: Sendable {
                     tokenFile = file
                 }
                 proxy = .init(upstream: plan.upstream, allowedPaths: plan.allowedPaths, tokenFile: tokenFile,
-                              tls: plan.environment["SSL_CERT_FILE"] != nil || plan.arguments.contains { $0.contains("https://fd-proxy") })
+                              tls: plan.environment["SSL_CERT_FILE"] != nil || plan.arguments.contains { $0.contains("https://fd-proxy") },
+                              upgradePaths: plan.upgradePaths.isEmpty ? nil : plan.upgradePaths)
             }
             spec = AgentVMTurnSpec(
                 root: root.path, kernel: ready.kernel, initfs: ready.initfs, base: ready.base, imageReference: ready.imageReference,

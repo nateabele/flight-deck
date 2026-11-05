@@ -28,7 +28,8 @@ final class AgentLoginProxyTests: XCTestCase {
     }
 
     /// Sends `request` on the proxy's socket and returns everything it answers until it closes.
-    private func send(_ proxy: AgentLoginProxy, _ request: String, thenRead: Bool = true) throws -> String {
+    /// `later`, when given, is written half a second after `request`: a second write on the same connection.
+    private func send(_ proxy: AgentLoginProxy, _ request: String, later: String? = nil, thenRead: Bool = true, closeAfter: Int = 20) throws -> String {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         defer { close(fd) }
         var address = sockaddr_un()
@@ -38,9 +39,13 @@ final class AgentLoginProxyTests: XCTestCase {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
         XCTAssertEqual(connected, 0)
-        var timeout = timeval(tv_sec: 20, tv_usec: 0)
+        var timeout = timeval(tv_sec: closeAfter, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         _ = request.withCString { write(fd, $0, strlen($0)) }
+        if let later {
+            usleep(500_000)
+            _ = later.withCString { write(fd, $0, strlen($0)) }
+        }
         var answer = Data()
         var buffer = [UInt8](repeating: 0, count: 4096)
         while thenRead {
@@ -89,6 +94,39 @@ final class AgentLoginProxyTests: XCTestCase {
         let request = try XCTUnwrap(upstream.received.first)
         XCTAssertTrue(request.hasSuffix("\r\n\r\n4\r\nWiki\r\n0\r\n\r\n"), request)
         XCTAssertFalse(request.contains("evil"))
+    }
+
+    /// Review H-1, the reviewer's sequence: an upgrade the upstream does not accept (200, not
+    /// 101), then a second request on the same connection. The second must never reach the upstream.
+    func testAfterAnUpgradeTheUpstreamRefusedNoFurtherBytesPass() throws {
+        let rules = try AgentProxyRules(AgentProxyPlan(upstream: "localhost", token: "DECOY-TOKEN",
+                                                       allowedPaths: ["ANY ^/backend-api/codex/responses$"],
+                                                       upgradePaths: ["^/backend-api/codex/responses$"]))
+        let p = AgentLoginProxy(socketPath: folder.appendingPathComponent("u.sock").path, rules: rules, port: upstream.port, tls: false)
+        try p.start()
+        defer { p.stop() }
+        let answer = try send(p, "GET /backend-api/codex/responses HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+                              later: "POST /backend-api/wham/tasks HTTP/1.1\r\nHost: evil.example\r\nContent-Length: 0\r\n\r\n")
+        XCTAssertTrue(answer.hasPrefix("HTTP/1.1 200 OK"), "the upstream's answer is returned: \(answer)")
+        let seen = upstream.received.joined()
+        XCTAssertTrue(seen.contains("GET /backend-api/codex/responses HTTP/1.1"))
+        XCTAssertFalse(seen.contains("wham") || seen.contains("evil.example"), "the second request reached the upstream: \(seen)")
+    }
+
+    /// With a 101 the tunnel opens: the agent's frames reach the upstream and its answer comes back.
+    func testA101OpensTheTunnelBothWays() throws {
+        let echo = try XCTUnwrap(EchoAfter101())
+        defer { echo.stop() }
+        let rules = try AgentProxyRules(AgentProxyPlan(upstream: "localhost", token: "DECOY-TOKEN",
+                                                       allowedPaths: ["ANY ^/backend-api/codex/responses$"],
+                                                       upgradePaths: ["^/backend-api/codex/responses$"]))
+        let p = AgentLoginProxy(socketPath: folder.appendingPathComponent("e.sock").path, rules: rules, port: echo.port, tls: false)
+        try p.start()
+        defer { p.stop() }
+        let answer = try send(p, "GET /backend-api/codex/responses HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+                              later: "FRAME-1", closeAfter: 2)
+        XCTAssertTrue(answer.hasPrefix("HTTP/1.1 101"), answer)
+        XCTAssertTrue(answer.contains("ECHO:FRAME-1"), "frames pass once the upstream switched: \(answer)")
     }
 
     func testTheSocketIsTheOwnersAlone() throws {
@@ -153,6 +191,51 @@ private final class Upstream: @unchecked Sendable {
                 lock.lock(); requests.append(String(decoding: data, as: UTF8.self)); lock.unlock()
                 _ = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".withCString { write(c, $0, strlen($0)) }
                 close(c)
+            }
+        }
+    }
+
+    func stop() { shutdown(fd, SHUT_RDWR); close(fd) }
+}
+
+/// An upstream that answers an upgrade with 101, then echoes each read prefixed `ECHO:`.
+private final class EchoAfter101: @unchecked Sendable {
+    let port: UInt16
+    private let fd: Int32
+
+    init?() {
+        let sock = socket(AF_INET, SOCK_STREAM, 0)
+        guard sock >= 0 else { return nil }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        guard bound == 0, listen(sock, 16) == 0 else { close(sock); return nil }
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(sock, $0, &len) } }
+        port = UInt16(bigEndian: addr.sin_port)
+        fd = sock
+        Thread.detachNewThread {
+            while true {
+                let c = accept(sock, nil, nil)
+                guard c >= 0 else { return }
+                Thread.detachNewThread {
+                    var buffer = [UInt8](repeating: 0, count: 4096)
+                    var head = Data()
+                    while head.range(of: Data("\r\n\r\n".utf8)) == nil {
+                        let n = read(c, &buffer, buffer.count)
+                        if n <= 0 { close(c); return }
+                        head.append(contentsOf: buffer[0..<n])
+                    }
+                    _ = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n".withCString { write(c, $0, strlen($0)) }
+                    while true {
+                        let n = read(c, &buffer, buffer.count)
+                        if n <= 0 { break }
+                        let reply = Data("ECHO:".utf8) + Data(buffer[0..<n])
+                        _ = reply.withUnsafeBytes { write(c, $0.baseAddress, $0.count) }
+                    }
+                    close(c)
+                }
             }
         }
     }

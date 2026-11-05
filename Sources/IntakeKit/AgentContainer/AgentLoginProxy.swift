@@ -180,6 +180,23 @@ public final class AgentLoginProxy: @unchecked Sendable {
             rest = Data()
         }
         if upgrade {
+            // Review H-1: the upstream's answer first. Only a 101 opens the tunnel; any other
+            // answer is returned and the connection closes, the agent's later bytes never read.
+            var answer = Data()
+            while answer.range(of: Data("\r\n\r\n".utf8)) == nil {
+                guard answer.count <= AgentProxyRules.headLimit, let chunk = Self.receive(connection, timeout: 120), !chunk.isEmpty else {
+                    if !answer.isEmpty { _ = Self.writeAll(client, answer) }
+                    connection.cancel(); return
+                }
+                answer.append(chunk)
+            }
+            guard Self.writeAll(client, answer) else { connection.cancel(); return }
+            let status = String(decoding: answer.prefix(16), as: UTF8.self).split(separator: " ").dropFirst().first
+            guard status == "101" else {
+                Self.pumpToClient(connection, client)
+                connection.cancel()
+                return
+            }
             // Upgraded (a WebSocket): from here the bytes are frames, relayed as they come.
             Thread.detachNewThread {
                 var buffer = [UInt8](repeating: 0, count: 65536)
@@ -193,16 +210,40 @@ public final class AgentLoginProxy: @unchecked Sendable {
             }
         }
         // Upstream → the agent, until the upstream closes.
+        Self.pumpToClient(connection, client)
+        connection.cancel()
+    }
+
+    /// The upstream's bytes to the agent until the upstream closes or the agent does.
+    static func pumpToClient(_ connection: NWConnection, _ client: Int32) {
         let finished = DispatchSemaphore(value: 0)
         func pump() {
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
-                if let data, !data.isEmpty, !Self.writeAll(client, data) { finished.signal(); return }
+                if let data, !data.isEmpty, !writeAll(client, data) { finished.signal(); return }
                 if complete || error != nil { finished.signal() } else { pump() }
             }
         }
         pump()
         finished.wait()
-        connection.cancel()
+    }
+
+    /// One read from the upstream, waiting at most `timeout` seconds; nil when it closed, failed or
+    /// said nothing for that long.
+    static func receive(_ connection: NWConnection, timeout: TimeInterval) -> Data? {
+        let done = DispatchSemaphore(value: 0)
+        let box = Box()
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
+            box.set(error == nil ? (data ?? (complete ? Data() : nil)) : nil)
+            done.signal()
+        }
+        return done.wait(timeout: .now() + timeout) == .success ? box.value : nil
+    }
+
+    final class Box: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: Data?
+        func set(_ data: Data?) { lock.lock(); stored = data; lock.unlock() }
+        var value: Data? { lock.lock(); defer { lock.unlock() }; return stored }
     }
 
     final class Flag: @unchecked Sendable {

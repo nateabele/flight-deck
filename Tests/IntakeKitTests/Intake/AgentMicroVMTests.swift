@@ -243,6 +243,7 @@ final class AgentMicroVMTests: XCTestCase {
         XCTAssertEqual(proxy.upstream, "cli-chat-proxy.grok.com")
         XCTAssertEqual(proxy.allowedPaths, AgentLogin.allowedPaths[.grok])
         XCTAssertFalse(proxy.tls)
+        XCTAssertNil(proxy.upgradePaths, "grok never tunnels")
         let tokenFile = try XCTUnwrap(proxy.tokenFile)
         XCTAssertEqual(try String(contentsOfFile: tokenFile, encoding: .utf8), "DECOY-KEY-1")
         var info = stat()
@@ -278,6 +279,7 @@ final class AgentMicroVMTests: XCTestCase {
         defer { launch.cleanup() }
         let spec = try JSONDecoder().decode(AgentVMTurnSpec.self, from: Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(launch.arguments.last))))
         XCTAssertEqual(spec.proxy?.tls, true)
+        XCTAssertEqual(spec.proxy?.upgradePaths, ["^/backend-api/codex/responses$"], "codex's websocket, and nothing else, may tunnel")
         XCTAssertEqual(spec.environment["SSL_CERT_FILE"], "/tmp/fd-ca-bundle.pem")
         let setup = AgentMicroVM.guestSetup(spec)
         XCTAssertTrue(setup.contains("listen 127.0.0.1:8443 ssl"), setup)

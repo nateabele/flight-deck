@@ -90,14 +90,50 @@ final class AgentProxyRulesTests: XCTestCase {
         XCTAssertFalse(sent.lowercased().contains("authorization"), sent)
     }
 
-    func testAWebSocketUpgradeIsPassedOnAsAnUpgrade() throws {
-        let r = try rules(["ANY ^/backend-api/codex/responses$"], upstream: "chatgpt.com")
+    /// Review H-1: an upgrade is passed only where the CLI's plan expects one (codex's websocket
+    /// on `codex/responses`). Elsewhere `Upgrade` is dropped and the request closes like any other.
+    func testAWebSocketUpgradeIsPassedOnlyWhereThePlanExpectsOne() throws {
+        let plan = AgentProxyPlan(upstream: "chatgpt.com", token: "DECOY-TOKEN",
+                                  allowedPaths: ["ANY ^/backend-api/codex/responses$", "ANY ^/backend-api/codex/models$"],
+                                  upgradePaths: ["^/backend-api/codex/responses$"])
+        let r = try AgentProxyRules(plan)
         let decision = r.decide(try XCTUnwrap(head("GET /backend-api/codex/responses HTTP/1.1\nUpgrade: websocket\nConnection: Upgrade\nSec-WebSocket-Key: k\n\n")))
         guard case .forward(let data, let upgrade) = decision else { return XCTFail("refused") }
         let sent = String(decoding: data, as: UTF8.self)
         XCTAssertTrue(upgrade)
         XCTAssertTrue(sent.contains("\r\nUpgrade: websocket\r\n") && sent.contains("\r\nConnection: upgrade\r\n"), sent)
         XCTAssertTrue(sent.contains("Sec-WebSocket-Key: k"))
+
+        // An allowed path the plan expects no upgrade on: no tunnel.
+        guard case .forward(let other, let otherUpgrade) = r.decide(try XCTUnwrap(head("GET /backend-api/codex/models HTTP/1.1\nUpgrade: x\nConnection: Upgrade\n\n"))) else {
+            return XCTFail("refused")
+        }
+        let otherSent = String(decoding: other, as: UTF8.self)
+        XCTAssertFalse(otherUpgrade)
+        XCTAssertFalse(otherSent.lowercased().contains("upgrade"), otherSent)
+        XCTAssertTrue(otherSent.contains("\r\nConnection: close\r\n"))
+
+        // A CLI whose plan expects no upgrade at all (claude): never a tunnel.
+        let claude = try rules(["ANY ^/v1/messages$"], upstream: "api.anthropic.com")
+        guard case .forward(let c, let cUpgrade) = claude.decide(try XCTUnwrap(head("POST /v1/messages HTTP/1.1\nUpgrade: x\nContent-Length: 0\n\n"))) else {
+            return XCTFail("refused")
+        }
+        XCTAssertFalse(cUpgrade)
+        XCTAssertFalse(String(decoding: c, as: UTF8.self).lowercased().contains("upgrade"))
+        XCTAssertThrowsError(try AgentProxyRules(AgentProxyPlan(upstream: "a.b", token: nil, allowedPaths: ["ANY ^/a$"], upgradePaths: ["^/a\\w$"])),
+                             "an upgrade rule is checked like an allowed path")
+    }
+
+    /// Codex's real plan expects its websocket on `codex/responses` and nowhere else.
+    func testCodexsPlanExpectsItsWebSocketOnResponsesAlone() throws {
+        let codexHome = FileManager.default.temporaryDirectory.appendingPathComponent("fd-up-\(UUID().uuidString)/.codex")
+        try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: codexHome.deletingLastPathComponent()) }
+        let jwt = "x." + Data("{\"exp\":4102444800}".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "") + ".DECOY"
+        try Data("{\"tokens\":{\"access_token\":\"\(jwt)\"}}".utf8).write(to: codexHome.appendingPathComponent("auth.json"))
+        let plan = try AgentLogin(keychain: { _ in nil }).stage(.codex, environment: ["CODEX_HOME": codexHome.path], arguments: [])
+        XCTAssertEqual(plan.upgradePaths, ["^/backend-api/codex/responses$"])
+        for agent in [AgentID.claude, .grok, .opencode] { XCTAssertNil(AgentLogin.upgradePaths[agent], "\(agent) needs no tunnel") }
     }
 
     /// The proxy is reached at its own address only: an absolute URI, a CONNECT or a request
