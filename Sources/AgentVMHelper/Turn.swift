@@ -42,7 +42,7 @@ enum Turn {
         if let proxySpec = spec.proxy {
             let rules: AgentProxyRules
             do { rules = try AgentProxyRules(AgentProxyPlan(upstream: proxySpec.upstream, token: token, allowedPaths: proxySpec.allowedPaths,
-                                                                   upgradePaths: proxySpec.upgradePaths ?? [])) }
+                                                                   upgradePaths: proxySpec.upgradePaths ?? [], local: proxySpec.local)) }
             catch { return fail("the proxy's plan is malformed: \(error)") }
             token = nil
             let proxy = AgentLoginProxy(socketPath: temp.appendingPathComponent(id + ".sock").path, rules: rules)

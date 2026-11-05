@@ -44,6 +44,9 @@ public enum AgentSandboxError: Error, Equatable, Sendable, CustomStringConvertib
     /// The agent runtime this Mac has can't run the agent (streams F and H): the micro-VM or an
     /// installed Docker is not ready. The sandbox is no fallback there (re-review 3 N-2b).
     case containerUnavailable(String)
+    /// Stream I: an opencode turn's local model can't be reached through Flight Deck's proxy (no
+    /// such provider, not on loopback, or not answering). Refused with why, never a fallback.
+    case localModelUnavailable(String)
 
     public var description: String {
         switch self {
@@ -55,6 +58,7 @@ public enum AgentSandboxError: Error, Equatable, Sendable, CustomStringConvertib
                 + "login, so a turn steered by repo content could hand that login to its own shell. Its CLI has no "
                 + "setting that stops this, so Flight Deck refuses it (it reads its own login)"
         case .containerUnavailable(let why): why
+        case .localModelUnavailable(let why): "OpenCode's local model can't be used: \(why)"
         }
     }
 
@@ -62,6 +66,7 @@ public enum AgentSandboxError: Error, Equatable, Sendable, CustomStringConvertib
     public func action(for executable: String) -> String {
         switch self {
         case .toolsReachLogin: "Pick another agent for this slot."
+        case .localModelUnavailable: "Start the local model (Ollama, and any proxy in front of it), or give its provider an http://localhost base URL in your opencode config, then retry."
         case .containerUnavailable: "Planning agents run only in Flight Deck's agent VM (macOS 26 and later) or a Docker or OrbStack container. Wait for the download or the image build, or start Docker or OrbStack, then retry."
         default: "Check that \(executable) is installed and /usr/bin/sandbox-exec exists, then retry."
         }
@@ -277,6 +282,7 @@ public struct AgentSandbox: Sendable {
             return launch
         case .failure(let error):
             Self.remove(scratch)
+            if case .localModelUnavailable(let why) = error { throw .localModelUnavailable(why) }
             throw .containerUnavailable(error.description)
         }
     }

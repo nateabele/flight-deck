@@ -23,6 +23,9 @@ public struct AgentVMTurnSpec: Codable, Sendable, Equatable {
         public var tls: Bool
         /// Review H-1: where the CLI's WebSocket may be tunnelled (`AgentProxyPlan.upgradePaths`).
         public var upgradePaths: [String]? = nil
+        /// Stream I: the user's local model on the Mac's loopback; the helper's proxy speaks to its
+        /// port (plain HTTP unless its base URL is https) with no token.
+        public var local: AgentLocalUpstream? = nil
     }
 
     /// The supply: the cache folder (its `store/` is Containerization's image store), the
@@ -304,7 +307,7 @@ public struct AgentMicroVM: Sendable {
                 }
                 proxy = .init(upstream: plan.upstream, allowedPaths: plan.allowedPaths, tokenFile: tokenFile,
                               tls: plan.environment["SSL_CERT_FILE"] != nil || plan.arguments.contains { $0.contains("https://fd-proxy") },
-                              upgradePaths: plan.upgradePaths.isEmpty ? nil : plan.upgradePaths)
+                              upgradePaths: plan.upgradePaths.isEmpty ? nil : plan.upgradePaths, local: plan.local)
             }
             spec = AgentVMTurnSpec(
                 root: root.path, kernel: ready.kernel, initfs: ready.initfs, base: ready.base, imageReference: ready.imageReference,

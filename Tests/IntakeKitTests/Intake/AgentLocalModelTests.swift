@@ -153,7 +153,7 @@ final class AgentLocalModelTests: XCTestCase {
     }
 
     func testAnOllamaTurnIsPlannedToTheLoopbackUpstreamWithNoCredentialAndChatPathsOnly() throws {
-        let server = try XCTUnwrap(Listener())
+        let server = try XCTUnwrap(LocalModelListener())
         defer { server.stop() }
         let home = try stagedHome("http://localhost:\(server.port)/v1", extra: #","apiKey":"DECOY-LOCAL-KEY","headers":{"Authorization":"Bearer DECOY-HDR"}"#)
         let login = AgentLogin(keychain: { _ in nil }, userHome: home)
@@ -180,7 +180,7 @@ final class AgentLocalModelTests: XCTestCase {
     }
 
     func testWithNoModelArgumentTheConfigsDefaultModelGoesIntoTheTurnsConfig() throws {
-        let server = try XCTUnwrap(Listener())
+        let server = try XCTUnwrap(LocalModelListener())
         defer { server.stop() }
         try write(provider("http://127.0.0.1:\(server.port)/v1").replacingOccurrences(of: #"{"provider""#, with: #"{"model":"ollama/llama3.2:latest","provider""#),
                   "home/.config/opencode/opencode.json")
@@ -191,7 +191,7 @@ final class AgentLocalModelTests: XCTestCase {
     }
 
     func testALocalEndpointThatIsDownRefusesTheTurnNamingItsURL() throws {
-        let server = try XCTUnwrap(Listener())
+        let server = try XCTUnwrap(LocalModelListener())
         let port = server.port
         server.stop()
         let home = try stagedHome("http://localhost:\(port)/v1")
@@ -214,8 +214,9 @@ final class AgentLocalModelTests: XCTestCase {
     }
 }
 
-/// A loopback TCP listener that accepts and closes: "the local model answers".
-private final class Listener: @unchecked Sendable {
+/// A loopback TCP listener that accepts and closes: "the local model answers". Shared by the
+/// stream I tests of each runtime.
+final class LocalModelListener: @unchecked Sendable {
     let port: UInt16
     private let fd: Int32
 

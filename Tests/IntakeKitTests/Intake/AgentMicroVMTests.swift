@@ -286,6 +286,53 @@ final class AgentMicroVMTests: XCTestCase {
         XCTAssertTrue(setup.contains("$FD_TLS_CA") && setup.contains("$FD_TLS_KEY"), "the certificate comes from the setup's environment")
     }
 
+    /// Stream I: an opencode turn on the user's local model. The helper's proxy gets the loopback
+    /// upstream and no token; the agent gets the provider pointed at the proxy and no TLS listener.
+    func testAnOpenCodeTurnOnALocalModelGetsTheLoopbackUpstreamAndNoToken() async throws {
+        let local = try local()
+        try readySupply(local)
+        let model = try XCTUnwrap(LocalModelListener())
+        defer { model.stop() }
+        let config = home.appendingPathComponent(".config/opencode", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        try Data(#"{"provider":{"ollama":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"http://localhost:\#(model.port)/v1","apiKey":"DECOY-LOCAL"},"models":{"llama3.2:latest":{}}}}}"#.utf8)
+            .write(to: config.appendingPathComponent("opencode.json"))
+        let machine = vm(helper: try helperScript(), local: local, login: AgentLogin(keychain: { _ in nil }, userHome: home.path))
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("tmp"), withIntermediateDirectories: true)
+        let sandbox = AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"), microVM: machine)
+        let launch = try await sandbox.confine(("opencode", ["run", "-m", "ollama/llama3.2:latest", "--", "hi"], []),
+                                               environment: ["PATH": "/usr/bin:/bin"], cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+        defer { launch.cleanup() }
+        XCTAssertEqual(launch.confinement, .vm, "the header label is unchanged")
+        let data = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(launch.arguments.last)))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("DECOY"))
+        let spec = try JSONDecoder().decode(AgentVMTurnSpec.self, from: data)
+        let proxy = try XCTUnwrap(spec.proxy)
+        XCTAssertEqual(proxy.upstream, "127.0.0.1")
+        XCTAssertEqual(proxy.local, try AgentLocalUpstream.parse("http://localhost:\(model.port)/v1"))
+        XCTAssertEqual(proxy.allowedPaths, ["POST ^/v1/chat/completions$", "GET ^/v1/models$"])
+        XCTAssertNil(proxy.tokenFile, "the local model gets no credential")
+        XCTAssertFalse(proxy.tls)
+        XCTAssertTrue(try XCTUnwrap(spec.environment["OPENCODE_CONFIG_CONTENT"]).contains(#""baseURL":"http://fd-proxy:8080/v1""#))
+        // The helper's proxy, built from the spec as the helper builds it, goes to the local port in plain HTTP.
+        let rules = try AgentProxyRules(AgentProxyPlan(upstream: proxy.upstream, token: nil, allowedPaths: proxy.allowedPaths, local: proxy.local))
+        let built = AgentLoginProxy(socketPath: "/tmp/unused.sock", rules: rules)
+        XCTAssertEqual(built.port, model.port); XCTAssertFalse(built.tls)
+
+        // The model down: refused, naming the URL; never another runtime or unconfined.
+        model.stop()
+        do {
+            let refused = try await sandbox.confine(("opencode", ["run", "-m", "ollama/llama3.2:latest", "--", "hi"], []),
+                                                    environment: ["PATH": "/usr/bin:/bin"], cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+            refused.cleanup()
+            XCTFail("a local model that is down refuses the turn")
+        } catch {
+            guard case .localModelUnavailable(let why) = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(why.contains("http://localhost:\(model.port)/v1") && why.contains("not answering"), why)
+            XCTAssertTrue(error.action(for: "opencode").contains("local model"), error.action(for: "opencode"))
+        }
+    }
+
     func testAVMThatIsStillPreparingRefusesTheAgentEvenWithDockerReady() async throws {
         let machine = vm(helper: try helperScript(), local: try local())
         let sandbox = AgentSandbox(userHome: home, tempRoot: root, container: AgentContainer(runtime: AgentContainerRuntime(docker: "/bin/echo", sockets: [])),
