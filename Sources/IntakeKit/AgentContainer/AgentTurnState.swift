@@ -20,17 +20,23 @@ public struct AgentProxyPlan: Sendable, Equatable {
     /// the only requests the micro-VM's proxy tunnels, and only once the upstream answers 101.
     /// F's nginx proxy does not read it.
     public var upgradePaths: [String]
+    /// Stream I: the user's local model on this Mac's loopback (opencode on a provider other than
+    /// `opencode`). Then `upstream` is its address, `token` is nil, and the proxy speaks plain HTTP
+    /// (or TLS, as the base URL says) to its port. Nil for every hosted API.
+    public var local: AgentLocalUpstream?
 
     public init(upstream: String, token: String?, environment: [String: String] = [:], arguments: [String] = [],
-                placeholders: [String: Data] = [:], allowedPaths: [String] = [], upgradePaths: [String] = []) {
+                placeholders: [String: Data] = [:], allowedPaths: [String] = [], upgradePaths: [String] = [],
+                local: AgentLocalUpstream? = nil) {
         self.upstream = upstream; self.token = token; self.environment = environment
         self.arguments = arguments; self.placeholders = placeholders; self.allowedPaths = allowedPaths
-        self.upgradePaths = upgradePaths
+        self.upgradePaths = upgradePaths; self.local = local
     }
 
     public static func == (a: Self, b: Self) -> Bool {
         a.upstream == b.upstream && a.token == b.token && a.environment == b.environment && a.arguments == b.arguments
             && a.placeholders == b.placeholders && a.allowedPaths == b.allowedPaths && a.upgradePaths == b.upgradePaths
+            && a.local == b.local
     }
 
     /// The proxy's input files: `token` (0600) and `upstream` (`<host> bearer|none`), in a 0700

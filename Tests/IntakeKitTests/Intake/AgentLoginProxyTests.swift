@@ -315,6 +315,143 @@ final class AgentLoginProxyTests: XCTestCase {
         defer { p.stop() }
         XCTAssertTrue(try send(p, "GET /a HTTP/1.1\r\n\r\n").hasPrefix("HTTP/1.1 502"))
     }
+    // MARK: - Stream I: the local model
+
+    private func localProxy(port: UInt16) throws -> AgentLoginProxy {
+        let local = try AgentLocalUpstream.parse("http://localhost:\(port)/v1")
+        let rules = try AgentProxyRules(AgentProxyPlan(upstream: local.host, token: nil, allowedPaths: local.allowedPaths, local: local))
+        // The public init: the port and plain HTTP come from the plan's local upstream.
+        let proxy = AgentLoginProxy(socketPath: folder.appendingPathComponent("l.sock").path, rules: rules)
+        try proxy.start()
+        return proxy
+    }
+
+    /// Decision 5: a streamed answer reaches the agent as it is made, not when it ends.
+    func testALocalStreamedAnswerIsPassedOnAsItArrives() throws {
+        let streaming = try XCTUnwrap(Streaming(gap: 2))
+        defer { streaming.stop() }
+        let p = try localProxy(port: streaming.port)
+        defer { p.stop() }
+        let fd = connectUnix(p.socketPath)
+        defer { close(fd) }
+        let body = #"{"stream":true}"#
+        let request = "POST /v1/chat/completions HTTP/1.1\r\nHost: fd-proxy:8080\r\nAuthorization: Bearer DECOY\r\nCookie: c=DECOY\r\n"
+            + "Content-Length: \(body.utf8.count)\r\n\r\n" + body
+        let start = Date()
+        _ = request.withCString { write(fd, $0, strlen($0)) }
+        var seen = Data(), firstAt: TimeInterval?
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = read(fd, &buffer, buffer.count)
+            if n <= 0 { break }
+            seen.append(contentsOf: buffer[0..<n])
+            if firstAt == nil, String(decoding: seen, as: UTF8.self).contains("FIRST-TOKEN") { firstAt = Date().timeIntervalSince(start) }
+        }
+        let total = Date().timeIntervalSince(start)
+        let text = String(decoding: seen, as: UTF8.self)
+        XCTAssertTrue(text.hasPrefix("HTTP/1.1 200"), text)
+        XCTAssertTrue(text.contains("FIRST-TOKEN") && text.contains("LAST-TOKEN") && text.hasSuffix("0\r\n\r\n"), text)
+        let first = try XCTUnwrap(firstAt)
+        XCTAssertLessThan(first, 1.0, "the first chunk came through before the upstream finished")
+        XCTAssertGreaterThan(total, 1.9, "the upstream paused \(2) s between its chunks")
+        let got = try XCTUnwrap(streaming.request)
+        XCTAssertTrue(got.hasPrefix("POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:\(streaming.port)\r\n"), got)
+        XCTAssertFalse(got.contains("DECOY") || got.lowercased().contains("authorization") || got.lowercased().contains("cookie"), got)
+        XCTAssertTrue(got.hasSuffix(body), got)
+    }
+
+    func testALocalPullIsRefusedAndNeverReachesTheModel() throws {
+        let p = try localProxy(port: upstream.port)
+        defer { p.stop() }
+        for request in ["POST /api/pull HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}", "GET /api/tags HTTP/1.1\r\n\r\n",
+                        "POST /v1/../api/pull HTTP/1.1\r\nContent-Length: 0\r\n\r\n", "POST /v1/embeddings HTTP/1.1\r\nContent-Length: 0\r\n\r\n"] {
+            XCTAssertTrue(try send(p, request).hasPrefix("HTTP/1.1 403"), request)
+        }
+        XCTAssertEqual(upstream.connections, 0)
+        XCTAssertEqual(p.refusals, ["POST /api/pull", "GET /api/tags", "POST /api/pull", "POST /v1/embeddings"])
+    }
+
+    /// Decision 8: a local model that is down fails the request with a reason naming its URL.
+    func testALocalModelThatIsDownIsA502NamingItsURL() throws {
+        upstream.stop()
+        let p = try localProxy(port: upstream.port)
+        defer { p.stop() }
+        let answer = try send(p, "POST /v1/chat/completions HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
+        XCTAssertTrue(answer.hasPrefix("HTTP/1.1 502"), answer)
+        XCTAssertTrue(answer.hasSuffix("fd-proxy: the local model at http://localhost:\(upstream.port)/v1 is not answering\n"), answer)
+    }
+
+    /// The sandbox's way in: the same proxy on one ephemeral loopback port.
+    func testTheProxyCanListenOnOneEphemeralLoopbackPort() throws {
+        let local = try AgentLocalUpstream.parse("http://127.0.0.1:\(upstream.port)/v1")
+        let rules = try AgentProxyRules(AgentProxyPlan(upstream: local.host, token: nil, allowedPaths: local.allowedPaths, local: local))
+        let p = AgentLoginProxy(loopbackRules: rules)
+        let port = try p.startLoopback()
+        defer { p.stop() }
+        XCTAssertGreaterThan(port, 1023)
+        XCTAssertNotEqual(port, upstream.port)
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        XCTAssertEqual(withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }, 0)
+        _ = "GET /v1/models HTTP/1.1\r\nCookie: DECOY\r\n\r\n".withCString { write(fd, $0, strlen($0)) }
+        var answer = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+        while true { let n = read(fd, &buffer, buffer.count); if n <= 0 { break }; answer.append(contentsOf: buffer[0..<n]) }
+        XCTAssertTrue(String(decoding: answer, as: UTF8.self).hasPrefix("HTTP/1.1 200"))
+        XCTAssertTrue(try XCTUnwrap(upstream.received.first).hasPrefix("GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1:\(upstream.port)\r\n"))
+        XCTAssertFalse(try XCTUnwrap(upstream.received.first).contains("DECOY"))
+    }
+}
+
+/// A local model's stand-in: reads one request, answers with a chunked SSE stream whose two
+/// chunks are `gap` seconds apart, and records the request.
+private final class Streaming: @unchecked Sendable {
+    let port: UInt16
+    private let fd: Int32
+    private let lock = NSLock()
+    private var got: String?
+    var request: String? { lock.lock(); defer { lock.unlock() }; return got }
+
+    init?(gap: UInt32) {
+        let sock = socket(AF_INET, SOCK_STREAM, 0)
+        guard sock >= 0 else { return nil }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        guard bound == 0, listen(sock, 16) == 0 else { close(sock); return nil }
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(sock, $0, &len) } }
+        port = UInt16(bigEndian: addr.sin_port)
+        fd = sock
+        Thread.detachNewThread { [self] in
+            let c = accept(sock, nil, nil)
+            guard c >= 0 else { return }
+            var timeout = timeval(tv_sec: 1, tv_usec: 0)
+            setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            var data = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let n = read(c, &buffer, buffer.count)
+                if n <= 0 { break }
+                data.append(contentsOf: buffer[0..<n])
+                if let end = data.range(of: Data("\r\n\r\n".utf8)), data.count - end.upperBound >= 15 { break }
+            }
+            lock.lock(); got = String(decoding: data, as: UTF8.self); lock.unlock()
+            func put(_ s: String) { _ = s.withCString { write(c, $0, strlen($0)) } }
+            put("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n")
+            let first = "data: {\"choices\":[{\"delta\":{\"content\":\"FIRST-TOKEN\"}}]}\n\n"
+            put(String(first.utf8.count, radix: 16) + "\r\n" + first + "\r\n")
+            sleep(gap)
+            let last = "data: {\"choices\":[{\"delta\":{\"content\":\"LAST-TOKEN\"}}]}\n\ndata: [DONE]\n\n"
+            put(String(last.utf8.count, radix: 16) + "\r\n" + last + "\r\n0\r\n\r\n")
+            close(c)
+        }
+    }
+
+    func stop() { shutdown(fd, SHUT_RDWR); close(fd) }
 }
 
 /// A plain-TCP stand-in for the API host: records each request it gets (head and body, read until

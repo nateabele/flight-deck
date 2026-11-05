@@ -82,12 +82,16 @@ public enum AgentContainerError: Error, Equatable, Sendable, CustomStringConvert
     case loginUnavailable(AgentID, String)
     /// No container runtime answers, or the image is not built yet.
     case unavailable(String)
+    /// Stream I: the turn's local model can't be reached through the proxy (no such provider, not
+    /// on loopback, or not answering). Never a fallback to running unconfined.
+    case localModelUnavailable(String)
 
     public var description: String {
         switch self {
         case .refusedMount(let path): "\(path) would expose the Mac's disk or home folder to the agent"
         case .loginUnavailable(let agent, let why): "\(agent.displayName)'s login can't be handed to a container: \(why)"
         case .unavailable(let why): why
+        case .localModelUnavailable(let why): "OpenCode's local model can't be used: \(why)"
         }
     }
 }

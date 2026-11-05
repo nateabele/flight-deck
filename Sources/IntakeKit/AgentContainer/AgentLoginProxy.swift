@@ -13,6 +13,11 @@ import os
 /// at most `Limits.connections` connections, waits for each send before the next read, and closes
 /// a head that takes over 10 s or a side silent too long (review H-2). Refusals are logged by
 /// method and path; nothing else is.
+///
+/// Stream I: with a local upstream in its rules (the user's model on this Mac's loopback) it
+/// speaks plain HTTP, or TLS if the base URL says https, to that port, and it may instead listen on
+/// one ephemeral loopback port (`startLoopback`, the sandbox's way in) or be handed connections
+/// (`serve(connection:)`, Docker's relay). Responses are passed on as they arrive, never buffered.
 public final class AgentLoginProxy: @unchecked Sendable {
     public let socketPath: String
     let rules: AgentProxyRules
@@ -25,8 +30,14 @@ public final class AgentLoginProxy: @unchecked Sendable {
     private var active = 0
     static let log = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "AgentLoginProxy")
 
+    /// A hosted API over TLS on 443; a local upstream (stream I) on its own port, plain or TLS as its base URL says.
     public convenience init(socketPath: String, rules: AgentProxyRules) {
-        self.init(socketPath: socketPath, rules: rules, port: 443, tls: true)
+        self.init(socketPath: socketPath, rules: rules, port: rules.local?.port ?? 443, tls: rules.local?.tls ?? true)
+    }
+
+    /// Stream I: a proxy with no socket file, for `startLoopback` or `serve(connection:)`.
+    public convenience init(loopbackRules rules: AgentProxyRules) {
+        self.init(socketPath: "", rules: rules)
     }
 
     /// Review H-2: what one turn's proxy may hold at once, and for how long.
@@ -37,7 +48,9 @@ public final class AgentLoginProxy: @unchecked Sendable {
         var headDeadline: TimeInterval = 10
         /// Seconds the agent's side may be silent once a request is under way.
         var idle: TimeInterval = 120
-        /// Seconds the upstream may be silent (nginx's `proxy_read_timeout 3600s`, as F).
+        /// Seconds the upstream may be silent (nginx's `proxy_read_timeout 3600s`, as F). It also
+        /// covers a local model that is still loading (stream I: a cold `qwen3-coder:32k`, measured,
+        /// is far inside it), so the local upstream needs no limit of its own.
         var upstreamIdle: TimeInterval = 3600
     }
     let limits: Limits
@@ -68,29 +81,57 @@ public final class AgentLoginProxy: @unchecked Sendable {
         }
         umask(old)
         guard bound == 0, listen(fd, 64) == 0 else { let e = errno; close(fd); throw .socket(e) }
+        acceptLoop(fd)
+    }
+
+    /// Stream I, the sandbox's way in: listens on 127.0.0.1 at a port the system picks, and
+    /// returns it. The turn's profile allows that one loopback port and no other.
+    public func startLoopback() throws(ProxyError) -> UInt16 {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw .socket(errno) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard bound == 0, listen(fd, 64) == 0 else { let e = errno; close(fd); throw .socket(e) }
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) } }
+        acceptLoop(fd)
+        return UInt16(bigEndian: address.sin_port)
+    }
+
+    private func acceptLoop(_ fd: Int32) {
         lock.lock(); listener = fd; lock.unlock()
         Thread.detachNewThread { [self] in
             while true {
                 let client = accept(fd, nil, nil)
                 if client < 0 { if errno == EINTR || errno == ECONNABORTED || errno == EMFILE { continue }; return }
-                var one: Int32 = 1
-                setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-                // Review H-2: a fixed number of connections at once, each on its own thread (at most
-                // two with a tunnel); over the cap, answered 503 here and closed, no thread made.
-                lock.lock()
-                let admitted = active < limits.connections
-                if admitted { active += 1 }
-                lock.unlock()
-                guard admitted else {
-                    Self.reply(client, status: "503 Service Unavailable", body: "fd-proxy: too many connections\n")
-                    close(client)
-                    continue
-                }
-                Thread.detachNewThread {
-                    self.serve(client)
-                    self.lock.lock(); self.active -= 1; self.lock.unlock()
-                }
+                serve(connection: client)
             }
+        }
+    }
+
+    /// One connection, already accepted (or a relay's end of a socket pair: Docker, stream I):
+    /// served on its own thread, and closed when done.
+    public func serve(connection client: Int32) {
+        var one: Int32 = 1
+        setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        // Review H-2: a fixed number of connections at once, each on its own thread (at most
+        // two with a tunnel); over the cap, answered 503 here and closed, no thread made.
+        lock.lock()
+        let admitted = active < limits.connections
+        if admitted { active += 1 }
+        lock.unlock()
+        guard admitted else {
+            Self.reply(client, status: "503 Service Unavailable", body: "fd-proxy: too many connections\n")
+            close(client)
+            return
+        }
+        Thread.detachNewThread {
+            self.serve(client)
+            self.lock.lock(); self.active -= 1; self.lock.unlock()
         }
     }
 
@@ -100,7 +141,7 @@ public final class AgentLoginProxy: @unchecked Sendable {
         listener = -1
         lock.unlock()
         if fd >= 0 { shutdown(fd, SHUT_RDWR); close(fd) }
-        unlink(socketPath)
+        if !socketPath.isEmpty { unlink(socketPath) }
     }
 
     /// Logs a refusal: the first 64 one by one, then one line per 1,000 (review H-2: a flood of
@@ -204,6 +245,10 @@ public final class AgentLoginProxy: @unchecked Sendable {
         connection.start(queue: queue)
         defer { connection.cancel() }
         guard ready.wait(timeout: .now() + 30) == .success, !state.isSet else {
+            if let local = rules.local {
+                Self.log.error("the login proxy could not reach the local model at \(local.url, privacy: .public)")
+                return Self.reply(client, status: "502 Bad Gateway", body: "fd-proxy: the local model at \(local.url) is not answering\n")
+            }
             Self.log.error("the login proxy could not reach \(self.rules.upstream, privacy: .public)")
             return Self.reply(client, status: "502 Bad Gateway", body: "fd-proxy: upstream unreachable\n")
         }

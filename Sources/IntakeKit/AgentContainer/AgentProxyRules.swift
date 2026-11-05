@@ -13,10 +13,13 @@ import Foundation
 ///   path the plan names (`upgradePaths`: codex's responses stream), and the proxy tunnels it
 ///   only once the upstream answers 101 (review H-1);
 /// - only refusals are logged, by method and normalised path.
+/// Stream I adds a local upstream (`AgentProxyPlan.local`): the user's model on this Mac's
+/// loopback, its allow-list the chat and models paths (`POST <regex>`: POST alone, no query), no
+/// token, and every credential the agent sends (`Authorization`, cookies, key headers) dropped.
 /// A request that isn't plain HTTP/1.1 in origin form (an absolute URI, `CONNECT`, a malformed
 /// line or header, two framings) is refused: nginx answers those with a 400, never upstream.
 public struct AgentProxyRules: Sendable {
-    public enum Method: String, Sendable { case any = "ANY", get = "GET" }
+    public enum Method: String, Sendable { case any = "ANY", get = "GET", post = "POST" }
 
     public struct Rule: Sendable {
         public let method: Method
@@ -28,6 +31,8 @@ public struct AgentProxyRules: Sendable {
     public let rules: [Rule]
     /// Review H-1: the paths where an `Upgrade` is passed (the plan's `upgradePaths`).
     public let upgradePatterns: [String]
+    /// Stream I: the loopback upstream, when the plan has one.
+    public let local: AgentLocalUpstream?
     /// Review H-2: 32 MiB, the coordinator's figure. The largest body measured from a real turn here
     /// was far smaller (one-word prompts); a long claude thread with images stays well under it.
     /// F's nginx allowed 64m, but buffered nothing; this proxy streams too, and the cap bounds a turn.
@@ -40,7 +45,13 @@ public struct AgentProxyRules: Sendable {
     /// The plan's rules, checked as `fd-proxy-init` checks them: a plain lower-case host, a token
     /// a header can carry, and anchored rules from the same small alphabet.
     public init(_ plan: AgentProxyPlan) throws(PlanError) {
-        guard plan.upstream.range(of: #"^[a-z0-9.-]+$"#, options: .regularExpression) != nil else { throw .badUpstream }
+        if let local = plan.local {
+            // Stream I: the upstream is the loopback address the base URL named, and it gets no credential.
+            guard ["127.0.0.1", "::1"].contains(local.host), plan.upstream == local.host else { throw .badUpstream }
+            guard plan.token == nil else { throw .badToken }
+        } else {
+            guard plan.upstream.range(of: #"^[a-z0-9.-]+$"#, options: .regularExpression) != nil else { throw .badUpstream }
+        }
         if let token = plan.token, token.range(of: #"^[A-Za-z0-9._~+/=-]*$"#, options: .regularExpression) == nil { throw .badToken }
         guard !plan.allowedPaths.isEmpty else { throw .noAllowedPaths }
         var rules: [Rule] = []
@@ -48,13 +59,14 @@ public struct AgentProxyRules: Sendable {
             let parts = rule.split(separator: " ", omittingEmptySubsequences: false)
             guard parts.count == 2, let method = Method(rawValue: String(parts[0])),
                   String(parts[1]).range(of: #"^\^/[\]\[A-Za-z0-9/._()|*+?-]*\$$"#, options: .regularExpression) != nil,
-                  (try? NSRegularExpression(pattern: String(parts[1]))) != nil else { throw .badRule(rule) }
+                  (try? NSRegularExpression(pattern: String(parts[1]))) != nil,
+                  method != .post || plan.local != nil else { throw .badRule(rule) } // nginx knows ANY and GET alone
             rules.append(Rule(method: method, pattern: String(parts[1])))
         }
         for pattern in plan.upgradePaths where pattern.range(of: #"^\^/[\]\[A-Za-z0-9/._()|*+?-]*\$$"#, options: .regularExpression) == nil {
             throw .badRule("upgrade " + pattern)
         }
-        upstream = plan.upstream; token = plan.token; self.rules = rules; upgradePatterns = plan.upgradePaths
+        upstream = plan.upstream; token = plan.token; self.rules = rules; upgradePatterns = plan.upgradePaths; local = plan.local
     }
 
     // MARK: - The request
@@ -121,16 +133,18 @@ public struct AgentProxyRules: Sendable {
             return .refuse("\(request.method) \(Self.printable(rawPath))")
         }
         guard let rule = rules.first(where: { path.range(of: $0.pattern, options: .regularExpression) != nil }),
-              rule.method == .any || (request.method == "GET" && query == nil) else {
+              rule.method == .any || (request.method == rule.method.rawValue && query == nil) else {
             return .refuse("\(request.method) \(Self.printable(path))")
         }
         // Review H-1: an upgrade only where the plan expects one, as a GET with no body. Anywhere
         // else `Upgrade` is dropped and the request closes like any other.
         let upgrade = !(request.header("upgrade") ?? "").isEmpty && request.method == "GET" && request.body == .length(0)
             && upgradePatterns.contains { path.range(of: $0, options: .regularExpression) != nil }
-        let dropped: Set<String> = ["host", "authorization", "proxy-authorization", "x-api-key", "connection", "keep-alive",
+        var dropped: Set<String> = ["host", "authorization", "proxy-authorization", "x-api-key", "connection", "keep-alive",
                                     "proxy-connection", "te", "upgrade"]
-        var lines = ["\(request.method) \(Self.encode(path))\(query.map { "?" + $0 } ?? "") HTTP/1.1", "Host: \(upstream)"]
+        // Stream I, decision 4: the local endpoint gets no credential, not even a cookie.
+        if local != nil { dropped.formUnion(["cookie", "cookie2", "api-key"]) }
+        var lines = ["\(request.method) \(Self.encode(path))\(query.map { "?" + $0 } ?? "") HTTP/1.1", "Host: \(local?.hostHeader ?? upstream)"]
         if let token { lines.append("Authorization: Bearer \(token)") }
         lines += request.headers.filter { !dropped.contains($0.name.lowercased()) }.map { "\($0.name): \($0.value)" }
         if upgrade, let value = request.header("upgrade") { lines += ["Upgrade: \(value)", "Connection: upgrade"] } else { lines.append("Connection: close") }

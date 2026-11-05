@@ -121,6 +121,10 @@ public struct AgentLogin: Sendable {
         case .opencode:
             let model = Self.model(arguments) ?? ""
             guard model.hasPrefix("opencode/") else {
+                // Stream I: a model of another provider is the user's local model, or refused.
+                if let local = try AgentLocalModel.provider(model: Self.model(arguments), environment: environment, userHome: userHome) {
+                    return try Self.localPlan(local, environment: environment)
+                }
                 throw .loginUnavailable(agent, "only OpenCode's own models can go through Flight Deck's login proxy (\(model))")
             }
             var token: String?
@@ -147,6 +151,30 @@ public struct AgentLogin: Sendable {
         case .gemini:
             throw .loginUnavailable(agent, "agy can't go through Flight Deck's login proxy")
         }
+    }
+
+    /// Stream I: an opencode turn on the user's local model. The proxy's upstream is the base URL
+    /// the user's config gives (loopback only), its allow-list the chat and models paths, and no
+    /// token. The agent's config holds the provider's SDK, name and models, its base URL pointed at
+    /// the proxy, and no key or header of the user's. A model that is down refuses the turn here,
+    /// naming its URL: never a fallback.
+    static func localPlan(_ local: AgentLocalModel.Provider, environment: [String: String]) throws(AgentContainerError) -> AgentProxyPlan {
+        guard local.upstream.answers() else {
+            throw .localModelUnavailable("the local model at \(local.upstream.url) (opencode's \"\(local.name)\" provider) is not answering: start it, then try again")
+        }
+        var config = environment["OPENCODE_CONFIG_CONTENT"].flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any] ?? [:]
+        var providers = config["provider"] as? [String: Any] ?? [:]
+        var block = local.block
+        block["options"] = ["baseURL": "http://fd-proxy:8080" + local.upstream.basePath]
+        providers[local.name] = block
+        config["provider"] = providers
+        if local.fromConfigDefault { config["model"] = local.model }
+        let json = (try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
+        return AgentProxyPlan(upstream: local.upstream.host, token: nil,
+                              environment: ["OPENCODE_CONFIG_CONTENT": String(decoding: json, as: UTF8.self),
+                                            "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_DEFAULT_PLUGINS": "1",
+                                            "OPENCODE_DISABLE_LSP_DOWNLOAD": "1", "OPENCODE_DISABLE_SHARE": "1"],
+                              allowedPaths: local.upstream.allowedPaths, local: local.upstream)
     }
 
     static func object(_ agent: AgentID, _ data: Data) throws(AgentContainerError) -> [String: Any] {

@@ -219,4 +219,81 @@ final class AgentProxyRulesTests: XCTestCase {
         var bad = AgentProxyRules.ChunkReader()
         XCTAssertEqual(Data("zz\r\n".utf8).map { bad.feed($0) }.last, .invalid)
     }
+    // MARK: - Stream I: the local model's chat paths
+
+    private func localRules(_ url: String = "http://localhost:8787/v1") throws -> AgentProxyRules {
+        let local = try AgentLocalUpstream.parse(url)
+        return try AgentProxyRules(AgentProxyPlan(upstream: local.host, token: nil, allowedPaths: local.allowedPaths, local: local))
+    }
+
+    /// Decision 3: exactly `POST <base>/chat/completions` and `GET <base>/models`, checked after
+    /// normalisation and forwarded as the checked path (F's H-1). Everything else is refused.
+    func testALocalPlanPassesTheChatAndModelsPathsAlone() throws {
+        let r = try localRules()
+        for raw in ["/v1/chat/completions", "//v1/chat/completions", "/v1/./chat/completions", "/x/../v1/chat/completions",
+                    "/v1/x/%2e%2e/chat/completions", "/v1/chat%2fcompletions"] {
+            let sent = try XCTUnwrap(forwarded(r.decide(try XCTUnwrap(head("POST \(raw) HTTP/1.1\nContent-Length: 0\n\n")))), raw)
+            XCTAssertTrue(sent.hasPrefix("POST /v1/chat/completions HTTP/1.1\r\n"), "\(raw) went upstream as \(sent.prefix(60))")
+        }
+        XCTAssertNotNil(forwarded(r.decide(try XCTUnwrap(head("GET /v1/models HTTP/1.1\n\n")))))
+        let refused: [(String, String)] = [
+            ("GET", "/api/tags"), ("POST", "/api/pull"), ("DELETE", "/api/delete"), ("POST", "/api/create"), ("POST", "/api/chat"),
+            ("POST", "/api/generate"), ("POST", "/v1/embeddings"), ("POST", "/v1/completions"), ("GET", "/v1/chat/completions"),
+            ("POST", "/v1/models"), ("PUT", "/v1/chat/completions"), ("POST", "/v1/chat/completions/"), ("POST", "/v1/chat/completions?x=1"),
+            ("GET", "/v1/models?x=1"), ("POST", "/v1/../api/pull"), ("POST", "/v1/%2e%2e/api/pull"), ("POST", "/v1/chat/../../api/pull"),
+            ("POST", "/chat/completions"), ("POST", "/v2/chat/completions"), ("POST", "/v1x/chat/completions"), ("GET", "/"),
+            ("POST", "/v1/chat/completions%00"), ("POST", "/../v1/chat/completions"),
+        ]
+        for (method, path) in refused {
+            let request = try XCTUnwrap(head("\(method) \(path) HTTP/1.1\nContent-Length: 0\n\n"), path)
+            guard case .refuse(let line) = r.decide(request) else { return XCTFail("\(method) \(path) must be refused") }
+            XCTAssertTrue(line.hasPrefix(method + " "), line)
+            XCTAssertFalse(line.contains("?"), "refusals log the method and path only: \(line)")
+        }
+    }
+
+    /// Decision 4: the local endpoint gets no credential: `Authorization`, every cookie and every
+    /// key header the agent sends are dropped, and the proxy sets none. Host names the loopback port.
+    func testALocalPlanStripsEveryCredentialAndNamesTheLoopbackHost() throws {
+        let r = try localRules()
+        let sent = try XCTUnwrap(forwarded(r.decide(try XCTUnwrap(head("""
+            POST /v1/chat/completions HTTP/1.1
+            Host: fd-proxy:8080
+            Authorization: Bearer DECOY-AUTH
+            Cookie: session=DECOY-COOKIE
+            cookie: second=DECOY-COOKIE2
+            Cookie2: DECOY-COOKIE3
+            X-Api-Key: DECOY-KEY
+            Api-Key: DECOY-KEY2
+            Proxy-Authorization: Basic DECOY-PROXY
+            Content-Type: application/json
+            Accept: text/event-stream
+            Content-Length: 2
+
+
+            """)))))
+        XCTAssertFalse(sent.contains("DECOY"), sent)
+        XCTAssertFalse(sent.lowercased().contains("authorization") || sent.lowercased().contains("cookie"), sent)
+        let lines = sent.components(separatedBy: "\r\n")
+        XCTAssertEqual(lines.filter { $0.lowercased().hasPrefix("host:") }, ["Host: 127.0.0.1:8787"])
+        XCTAssertTrue(lines.contains("Content-Type: application/json") && lines.contains("Accept: text/event-stream") && lines.contains("Content-Length: 2"))
+        XCTAssertTrue(lines.contains("Connection: close"))
+        XCTAssertEqual(try localRules("https://[::1]:9443/api").decide(try XCTUnwrap(head("GET /api/models HTTP/1.1\n\n"))).forwardedHost, "[::1]:9443")
+    }
+
+    func testALocalPlanCarriesNoTokenAndItsUpstreamIsItsLoopbackAddress() throws {
+        let local = try AgentLocalUpstream.parse("http://localhost:8787/v1")
+        XCTAssertThrowsError(try AgentProxyRules(AgentProxyPlan(upstream: local.host, token: "DECOY", allowedPaths: local.allowedPaths, local: local)))
+        XCTAssertThrowsError(try AgentProxyRules(AgentProxyPlan(upstream: "evil.example", token: nil, allowedPaths: local.allowedPaths, local: local)))
+        XCTAssertThrowsError(try AgentProxyRules(AgentProxyPlan(upstream: "::1", token: nil, allowedPaths: ["ANY ^/a$"])), "::1 only as a local upstream")
+        let six = try AgentLocalUpstream.parse("http://[::1]:1/v1")
+        XCTAssertNoThrow(try AgentProxyRules(AgentProxyPlan(upstream: "::1", token: nil, allowedPaths: six.allowedPaths, local: six)))
+    }
+}
+
+private extension AgentProxyRules.Decision {
+    var forwardedHost: String? {
+        guard case .forward(let data, _) = self else { return nil }
+        return String(decoding: data, as: UTF8.self).components(separatedBy: "\r\n").first { $0.hasPrefix("Host: ") }.map { String($0.dropFirst(6)) }
+    }
 }
