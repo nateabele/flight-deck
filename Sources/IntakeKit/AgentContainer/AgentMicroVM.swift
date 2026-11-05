@@ -263,7 +263,8 @@ public struct AgentMicroVM: Sendable {
         let folders = AgentContainer.TurnFolders(scratch: scratch)
         let store = agent.map { homesRoot.appendingPathComponent(AgentContainer.homeKey(agent: $0, environment: environment, project: real(cwd)), isDirectory: true) }
         let roots = agent.map { AgentSessions.roots($0, cwd: real(cwd)) } ?? []
-        @Sendable func undo() { for folder in [folders.login, folders.seed, folders.out] { SafeFiles.removeTree(folder) } }
+        // The owner marker last (final review W-1): a turn's folders are never left unowned.
+        @Sendable func undo() { for folder in [folders.login, folders.seed, folders.out, folders.owner] { SafeFiles.removeTree(folder) } }
 
         var env = AgentContainer.environment(environment)
         AgentContainer.isolateGit(&env)
@@ -271,13 +272,19 @@ public struct AgentMicroVM: Sendable {
         env.merge(plan?.environment ?? [:]) { _, new in new }
         let spec: AgentVMTurnSpec
         do {
+            // Final review W-1: the runner's `pid:start`, before any folder, so the sweep
+            // (`AgentContainer.removeStaleTurnFolders`) removes them only once this runner is gone.
+            guard SafeFiles.write(Data("\(getpid()):\(AgentContainer.processStart(getpid()) ?? 0)".utf8), to: folders.owner.path) else {
+                throw AgentContainerError.unavailable("could not mark the turn's folders as this runner's: errno \(errno)")
+            }
             for folder in [folders.login, folders.seed, folders.out] where mkdir(folder.path, 0o700) != 0 {
                 throw AgentContainerError.unavailable("could not make the turn's folders: errno \(errno)")
             }
             for (relative, data) in plan?.placeholders ?? [:] where !SafeFiles.write(data, under: folders.seed, at: relative) {
                 throw AgentContainerError.unavailable("could not write the placeholder login")
             }
-            if let store { AgentSessions.copy(roots, from: store, to: folders.seed) }
+            // Final review W-2: the one session the turn resumes, and the files every session shares.
+            if let store { AgentSessions.seed(roots, session: policy.resumeSessionID, from: store, to: folders.seed) }
             var proxy: AgentVMTurnSpec.Proxy?
             if let plan {
                 var tokenFile: String?
@@ -313,11 +320,10 @@ public struct AgentMicroVM: Sendable {
                                  environment: ["PATH": "/usr/bin:/bin", "HOME": AgentSandbox.accountHome.path], scratch: scratch)
         launch.confinement = .vm
         launch.teardown = {
-            // The helper has stopped its VM and removed its disk; the sessions it copied out go
-            // to the store, file by file, following no link (F-3).
-            if let store, (try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)) != nil {
-                AgentSessions.copy(roots, from: folders.out, to: store)
-            }
+            // The helper has stopped its VM and removed its disk. The session files the turn
+            // changed or made go to the store under its lock (final review W-2), following no
+            // link (F-3).
+            if let store { AgentSessions.merge(roots, from: folders.out, seed: folders.seed, to: store) }
             undo()
         }
         return launch

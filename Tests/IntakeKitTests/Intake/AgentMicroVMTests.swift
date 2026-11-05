@@ -276,6 +276,99 @@ final class AgentMicroVMTests: XCTestCase {
         XCTAssertTrue(AgentMicroVM.sessionsOut(spec).contains("! -L \"$HOME/$root\""), "a linked session folder is not copied out")
     }
 
+    // MARK: - The three runtimes alike (final review W-1, W-2, W-3)
+
+    private func grokVMTurn(resume: String?, readable extra: [URL] = [], writable: [URL] = []) async throws -> (AgentLaunch, AgentVMTurnSpec, URL) {
+        let local = try local()
+        try readySupply(local)
+        let grokHome = home.appendingPathComponent(".grok", isDirectory: true)
+        try FileManager.default.createDirectory(at: grokHome, withIntermediateDirectories: true)
+        try Data(#"{"decoy":{"key":"DECOY-KEY-2","expires_at":"2099-01-01T00:00:00.000000Z"}}"#.utf8).write(to: grokHome.appendingPathComponent("auth.json"))
+        let machine = vm(helper: try helperScript(), local: local, login: AgentLogin(keychain: { _ in nil }, userHome: home.path))
+        let temp = root.appendingPathComponent("tmp")
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        let environment = ["PATH": "/usr/bin:/bin", "GROK_HOME": grokHome.path]
+        let store = root.appendingPathComponent("homes").appendingPathComponent(
+            AgentContainer.homeKey(agent: .grok, environment: environment, project: repo.path), isDirectory: true)
+        let launch = try await AgentSandbox(userHome: home, tempRoot: temp, microVM: machine)
+            .confine(("grok", ["-p", "hi"], []), environment: environment, cwd: repo,
+                     policy: AgentSandboxPolicy(readable: [repo] + extra, writable: writable, resumeSessionID: resume))
+        let spec = try JSONDecoder().decode(AgentVMTurnSpec.self, from: Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(launch.arguments.last))))
+        return (launch, spec, store)
+    }
+
+    /// W-1: a VM turn's folders carry the runner's owner marker, written first and removed last,
+    /// so the sweep removes them only once the runner is gone, never by age.
+    func testAVMTurnsFoldersCarryTheRunnersOwnerMarker() async throws {
+        let (launch, spec, _) = try await grokVMTurn(resume: nil)
+        let scratch = try XCTUnwrap(launch.scratch)
+        let owner = scratch.deletingLastPathComponent().appendingPathComponent(scratch.lastPathComponent + "-owner")
+        let marker = try String(contentsOf: owner, encoding: .utf8)
+        XCTAssertTrue(marker.hasPrefix("\(getpid()):"), marker)
+        let seed = try XCTUnwrap(spec.shares.first { $0.target == "/run/fd-seed" }).source
+        // An old turn of this live runner stays through a sweep.
+        let old = Date().addingTimeInterval(-7200)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: seed)
+        AgentMicroVM.sweep(root: supply, tempRoot: root.appendingPathComponent("tmp"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: seed), "a live runner's turn is never swept, however old")
+        launch.cleanup()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: owner.path), "the marker goes with the folders")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: seed))
+
+        // A dead runner's VM turn folders go at the sweep.
+        let temp = root.appendingPathComponent("tmp")
+        let dead = temp.appendingPathComponent("fd-agent-DEAD-seed", isDirectory: true)
+        try FileManager.default.createDirectory(at: dead, withIntermediateDirectories: true)
+        try Data("999991:1".utf8).write(to: temp.appendingPathComponent("fd-agent-DEAD-owner"))
+        AgentMicroVM.sweep(root: supply, tempRoot: temp)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dead.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temp.appendingPathComponent("fd-agent-DEAD-owner").path))
+    }
+
+    /// W-2: the VM's fresh home is seeded with the resumed session only (and files every session
+    /// shares), and only the files the turn changed or made go back to the store.
+    func testAVMTurnSeedsTheResumedSessionAndMergesBackOnlyWhatItChanged() async throws {
+        let environment = ["PATH": "/usr/bin:/bin", "GROK_HOME": home.appendingPathComponent(".grok").path]
+        let store = root.appendingPathComponent("homes").appendingPathComponent(
+            AgentContainer.homeKey(agent: .grok, environment: environment, project: repo.path), isDirectory: true)
+        let fm = FileManager.default
+        for (session, text) in [("A", "a0"), ("B", "b0")] {
+            let folder = store.appendingPathComponent(".grok/sessions/p/\(session)")
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: folder.appendingPathComponent("s.jsonl"))
+        }
+        let (launch, spec, sameStore) = try await grokVMTurn(resume: "A")
+        XCTAssertEqual(sameStore, store)
+        let seed = try XCTUnwrap(spec.shares.first { $0.target == "/run/fd-seed" }).source
+        XCTAssertTrue(fm.fileExists(atPath: seed + "/.grok/sessions/p/A/s.jsonl"), "the resumed session is seeded")
+        XCTAssertFalse(fm.fileExists(atPath: seed + "/.grok/sessions/p/B/s.jsonl"), "another session is not")
+        // The turn: A changed, a new session C, and B's seed-less copy rewritten to its old bytes elsewhere.
+        let out = try XCTUnwrap(spec.shares.first { $0.target == "/run/fd-out" }).source
+        for (session, text) in [("A", "a1"), ("C", "c1")] {
+            let folder = URL(fileURLWithPath: out + "/.grok/sessions/p/\(session)")
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: folder.appendingPathComponent("s.jsonl"))
+        }
+        // Meanwhile another turn wrote B.
+        try Data("b-other".utf8).write(to: store.appendingPathComponent(".grok/sessions/p/B/s.jsonl"))
+        launch.cleanup()
+        func stored(_ s: String) -> String? { try? String(contentsOf: store.appendingPathComponent(".grok/sessions/p/\(s)/s.jsonl"), encoding: .utf8) }
+        XCTAssertEqual(stored("A"), "a1")
+        XCTAssertEqual(stored("C"), "c1")
+        XCTAssertEqual(stored("B"), "b-other", "a session the turn didn't touch is never written back")
+    }
+
+    /// W-3: a thread turn's `<intake>/visuals/` (readable in its policy) is shared read-only.
+    func testTheIntakesVisualsAreSharedReadOnly() async throws {
+        let visuals = root.appendingPathComponent("intake/visuals", isDirectory: true)
+        let draft = root.appendingPathComponent("intake/visuals/v/draft-1", isDirectory: true)
+        try FileManager.default.createDirectory(at: draft, withIntermediateDirectories: true)
+        let (launch, spec, _) = try await grokVMTurn(resume: nil, readable: [visuals], writable: [draft])
+        defer { launch.cleanup() }
+        XCTAssertTrue(spec.shares.contains(.init(source: visuals.path, target: visuals.path, readOnly: true)), "\(spec.shares)")
+        XCTAssertTrue(spec.shares.contains(.init(source: draft.path, target: draft.path, readOnly: false)), "the draft inside stays writable")
+    }
+
     // MARK: - The sweep
 
     func testTheSweepRemovesWhatAStoppedVMLeftAndNothingElse() throws {
