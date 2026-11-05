@@ -118,6 +118,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Re-review F-5: a planning agent's container, proxy, networks and staged login that a
         // crash left behind go now, not only at the next agent launch. Off the main thread.
         AgentContainer.reapAtStartup()
+        // Stream H: the turn disks, container folders and proxy sockets of agent VMs whose
+        // owner died with a crash.
+        AgentMicroVM.sweepAtStartup()
         installToolsMenu()
         installPaneMenus()
         // Same order-independent retry `installToolsMenu` gets, and for the same reason: the

@@ -278,14 +278,19 @@ private struct ThreadHeaderView: View {
                 if header.readsFilesOnly { Text("reads files only").foregroundStyle(.secondary).font(.system(size: 11)) }
                 if let build = header.imageBuild {
                     Text(build).foregroundStyle(.secondary).font(.system(size: 11))
-                        .help("Flight Deck is building the Linux container its planning agents run in. Agents wait for it.")
+                        .help("Flight Deck is preparing the Linux VM or container its planning agents run in, once. Agents wait for it.")
                         .accessibilityIdentifier("thread-image-build")
+                }
+                if header.kernelNotice {
+                    // Stream H's first-run notice: the VM's kernel is GPL-2.0, downloaded, never bundled.
+                    Link("Linux kernel \(AgentVMPins.kernelVersion) (GPL-2.0) source", destination: AgentVMPins.kernelSource)
+                        .font(.system(size: 11))
+                        .help("The agent VM runs a Linux kernel Flight Deck builds from Apple Containerization's configuration and downloads on first use.")
+                        .accessibilityIdentifier("thread-kernel-source")
                 }
                 if let confinement = header.confinement {
                     Text(confinement.label).foregroundStyle(.secondary).font(.system(size: 11))
-                        .help(confinement == .container
-                              ? "The agent ran in a Linux container: it can't see this Mac's other files, apps or keychain."
-                              : "The agent ran in this Mac's sandbox" + (header.confinementNote.map { ": \($0)" } ?? "."))
+                        .help(Self.confinementHelp(confinement, note: header.confinementNote))
                         .accessibilityIdentifier("thread-confinement")
                 }
                 Toggle("Auto-accept diffs", isOn: Binding(get: { model.autoAccept(id) }, set: { model.setAutoAccept(id, $0) }))
@@ -312,6 +317,17 @@ private struct ThreadHeaderView: View {
 }
 
 /// Lays its children left to right and wraps them, for a header row that must survive 300 pt.
+extension ThreadHeaderView {
+    /// The confinement label's help: what the runtime keeps the agent from.
+    static func confinementHelp(_ confinement: AgentConfinement, note: String?) -> String {
+        switch confinement {
+        case .vm: "The agent ran in a Linux virtual machine with no network but Flight Deck's login proxy: it can't see this Mac's other files, apps, keychain or network."
+        case .container: "The agent ran in a Linux container: it can't see this Mac's other files, apps or keychain."
+        case .sandbox: "The agent ran in this Mac's sandbox" + (note.map { ": \($0)" } ?? ".")
+        }
+    }
+}
+
 private struct FlowRow: Layout {
     var spacing: CGFloat
 

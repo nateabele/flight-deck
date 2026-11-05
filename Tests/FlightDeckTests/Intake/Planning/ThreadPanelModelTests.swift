@@ -637,6 +637,24 @@ final class ThreadPanelModelTests: XCTestCase {
         XCTAssertNil(m.header(for: t.id)?.imageBuild)
     }
 
+    /// Stream H: the micro-VM's first download shows in the header like the image build, with
+    /// the kernel's GPL source notice while it runs; a VM turn reads "in a VM".
+    func testTheHeaderShowsTheAgentVMsDownloadAndItsKernelNotice() {
+        let t = store.add("Why?")
+        let m = model()
+        m.imageBuildStatus = { AgentMicroVM.Status(state: .preparing, step: "downloading the Linux kernel", fraction: 0.4).label }
+        m.vmPreparing = { true }
+        m.refresh()
+        XCTAssertEqual(m.header(for: t.id)?.imageBuild, "Preparing the agent VM: downloading the Linux kernel… 40%")
+        XCTAssertEqual(m.header(for: t.id)?.kernelNotice, true)
+        m.imageBuildStatus = { nil }
+        m.vmPreparing = { false }
+        m.refresh()
+        XCTAssertNil(m.header(for: t.id)?.imageBuild)
+        XCTAssertEqual(m.header(for: t.id)?.kernelNotice, false)
+        XCTAssertEqual(AgentConfinement.vm.label, "in a VM")
+    }
+
     // MARK: Keys, polling lifecycle, refusals
 
     func testBracketKeysSwitchThreadsOnlyWithCommand() {
