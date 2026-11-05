@@ -270,6 +270,15 @@ public struct AgentContainer: Sendable {
                image]
     }
 
+    /// Stream I: the local model's relay sidecar, `docker run -i` (its stdio is the relay's only
+    /// way out): `fd-proxy` on the turn's internal network alone, as uid 1001 with no capability,
+    /// the agent image's Perl running `AgentStdioRelay.script`. No mount, no log.
+    static func relayArguments(name: String, image: String, network: String, runnerPID: Int32, runnerStart: Int) -> [String] {
+        ["run", "-i"] + commonArguments(name: name, runnerPID: runnerPID, runnerStart: runnerStart, caps: [])
+            + ["--network", network, "--network-alias", "fd-proxy", "--user", "1001:1001", "--log-driver", "none",
+               "--memory", "256m", "--entrypoint", "/usr/bin/perl", image, "-e", AgentStdioRelay.script]
+    }
+
     /// The command inside: the CLI under a hard ceiling (`ceilingSeconds`), its proxy settings
     /// first, and the nested sandboxes it would start given way, as in the Mac sandbox (codex's
     /// Linux sandbox needs namespaces the container does not grant; the container is the boundary).
@@ -327,7 +336,10 @@ public struct AgentContainer: Sendable {
         let store = agent.map { homesRoot.appendingPathComponent(agentHomeKey(agent: $0, environment: environment, project: real(cwd)), isDirectory: true) }
         let roots = agent.map { AgentSessions.roots($0, cwd: real(cwd)) } ?? []
         var heartbeat: AgentHeartbeat?
+        // Stream I: a local model's turn has the Mac's proxy and a stdio relay for its sidecar.
+        var relay: AgentStdioRelay?, localProxy: AgentLoginProxy?
         func undo() {
+            relay?.stop(); localProxy?.stop()
             for container in [name, proxyName] { Self.remove(container, runtime: runtime, docker: docker) }
             for net in [network, egress] { _ = runtime.exec(["network", "rm", net], docker: docker, timeout: 20) }
             heartbeat?.stop()
@@ -350,7 +362,20 @@ public struct AgentContainer: Sendable {
             let labels = ["--label", "\(Self.label)=1", "--label", "\(Self.runnerLabel)=\(getpid()):\(start)"]
             guard let made = runtime.exec(["network", "create", "--internal"] + labels + [network], docker: docker, timeout: 30),
                   made.status == 0 else { throw AgentContainerError.unavailable("could not make the turn's network") }
-            if let plan {
+            if let plan, plan.local != nil {
+                // Stream I: no egress network and no nginx. The sidecar is `fd-proxy` on the turn's
+                // internal network alone, relaying each connection over its stdio to the Mac's proxy
+                // (`AgentStdioRelay`), which alone speaks to the model on the Mac's loopback.
+                let rules: AgentProxyRules
+                do { rules = try AgentProxyRules(plan) } catch { throw AgentContainerError.localModelUnavailable("its proxy plan is malformed (\(error))") }
+                let proxy = AgentLoginProxy(loopbackRules: rules)
+                localProxy = proxy
+                let started = AgentStdioRelay(proxy: proxy)
+                relay = started
+                try started.start(docker: docker, arguments: Self.relayArguments(name: proxyName, image: image, network: network,
+                                                                                  runnerPID: getpid(), runnerStart: start),
+                                  environment: runtime.clientEnvironment(environment))
+            } else if let plan {
                 // Re-review NEW-1: the proxy's way out is a bridge of its own with traffic between
                 // its containers off, and it accepts connections from the agent's subnet alone.
                 guard let out = runtime.exec(["network", "create", "-o", "com.docker.network.bridge.enable_icc=false"] + labels + [egress],
@@ -401,8 +426,9 @@ public struct AgentContainer: Sendable {
         var launch = AgentLaunch(executable: docker, arguments: arguments, environment: runtime.clientEnvironment(environment),
                                  scratch: scratch)
         launch.confinement = .container
-        let beat = heartbeat
+        let beat = heartbeat, turnRelay = relay, turnProxy = localProxy
         launch.teardown = {
+            turnRelay?.stop(); turnProxy?.stop()
             // `--rm` removes a container whose CLI exited; one whose `docker run` was killed (a
             // stopped turn) is removed here, then the proxy and the network. Never anything but
             // this turn's. Then the session files the turn changed or made go to the store (final review W-2). The

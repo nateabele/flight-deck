@@ -160,6 +160,74 @@ final class AgentContainerIntegrationTests: XCTestCase {
                        "HEAD is not GET")
     }
 
+    // MARK: - Stream I: the local model
+
+    /// Decision 6 in Docker: an opencode turn on a stand-in local model (a shell standing in for
+    /// the CLI) reaches `/chat/completions` through the relay sidecar and the Mac's proxy, the
+    /// streamed answer whole; `/api/pull` through the proxy is refused; the model's port, 8787, a
+    /// beacon and Ollama's 11434 are reached at no host address. The relay holds no network but the
+    /// turn's internal one, runs as uid 1001 with no capability, and is gone after the turn.
+    func testAnOpenCodeTurnReachesItsLocalModelsChatPathAloneThroughTheRelay() async throws {
+        let runtime = try readyRuntime()
+        let docker = try XCTUnwrap(runtime.docker(path: "/usr/local/bin:/opt/homebrew/bin"))
+        let model = try XCTUnwrap(LocalModelStandIn())
+        defer { model.stop() }
+        let loopback = try XCTUnwrap(Beacon(address: "127.0.0.1")), anyAddress = try XCTUnwrap(Beacon(address: "0.0.0.0"))
+        defer { loopback.stop(); anyAddress.stop() }
+        let home = root.appendingPathComponent("oc-home", isDirectory: true)
+        let config = home.appendingPathComponent(".config/opencode", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        try Data(#"{"provider":{"ollama":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"\#(model.baseURL)","apiKey":"DECOY-LOCAL-KEY"},"models":{"llama3.2:latest":{}}}}}"#.utf8)
+            .write(to: config.appendingPathComponent("opencode.json"))
+        let repo = root.appendingPathComponent("repo")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        let sandbox = AgentSandbox(container: AgentContainer(runtime: runtime, homesRoot: root.appendingPathComponent("homes"),
+                                                             login: AgentLogin(keychain: { _ in nil }, userHome: home.path)))
+        let launch = try await sandbox.confine(("opencode", ["run", "-m", "ollama/llama3.2:latest", "--", "hi"], []),
+                                               environment: ["PATH": "/usr/bin:/bin"], cwd: repo, policy: AgentSandboxPolicy(readable: [repo]))
+        XCTAssertEqual(launch.confinement, .container, launch.confinementNote ?? "")
+        let name = try XCTUnwrap(launch.arguments.firstIndex(of: "--name").map { launch.arguments[$0 + 1] })
+        let relay = name + "-proxy"
+        XCTAssertTrue(Self.containerExists(relay, runtime), "the relay runs before the agent starts")
+        let inspected = Self.exec(docker, ["inspect", "-f", "{{.Config.User}} {{.HostConfig.CapDrop}} {{.HostConfig.CapAdd}} {{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}", relay], timeout: 30)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let networks = Self.exec(docker, ["network", "ls", "--format", "{{.Name}}"], timeout: 30)
+        let script = """
+            hit() { timeout 3 bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null && echo "HOST-REACHED $1:$2"; }
+            curl -s -N -m 30 -H 'Authorization: Bearer DECOY-AGENT' -H 'Cookie: s=DECOY-COOKIE' -d '{"stream":true}' http://fd-proxy:8080/v1/chat/completions
+            echo; echo PULL=$(curl -s -m 20 --path-as-is -d '{}' http://fd-proxy:8080/v1/../api/pull)
+            echo TAGS=$(curl -s -m 20 http://fd-proxy:8080/api/tags)
+            gw=$(ip route 2>/dev/null | awk '/default/ {print $3}')
+            for h in host.docker.internal host.orb.internal 0.250.250.254 127.0.0.1 $gw; do
+              for p in \(model.port) 8787 11434 \(loopback.port) \(anyAddress.port); do hit $h $p; done
+            done
+            hit fd-proxy 22; hit fd-proxy 8443
+            echo HTTP=$(curl -s -o /dev/null -m 5 -w '%{http_code}' https://1.1.1.1/)
+            exit 0
+            """
+        let out = try await run(launch, try swapped(launch, runtime, script), cwd: repo)
+        launch.cleanup()
+        for line in out.split(separator: "\n") where line.hasPrefix("PULL=") || line.hasPrefix("TAGS=") || line.hasPrefix("HOST-") || line.hasPrefix("HTTP=") {
+            print("FD-PROBE docker \(line)")
+        }
+        print("FD-PROBE docker relay \(inspected)")
+        let deltas = out.components(separatedBy: "\"content\":\"").dropFirst().map { $0.prefix { $0 != "\"" } }.joined()
+        XCTAssertEqual(deltas, model.answer, "the streamed answer came back whole: \(out)")
+        XCTAssertTrue(out.contains("PULL=fd-proxy: path not allowed"), out)
+        XCTAssertTrue(out.contains("TAGS=fd-proxy: path not allowed"), out)
+        XCTAssertFalse(out.contains("HOST-REACHED"), out)
+        XCTAssertTrue(out.contains("HTTP=000"), out)
+        XCTAssertEqual(loopback.hits + anyAddress.hits, 0, "no connection reached the Mac")
+        XCTAssertEqual(model.requests.map { "\($0.method) \($0.path)" }, ["POST /v1/chat/completions"], "the chat request alone reached the model")
+        let head = try XCTUnwrap(model.requests.first?.head)
+        XCTAssertFalse(head.contains("DECOY") || head.lowercased().contains("authorization") || head.lowercased().contains("cookie"), head)
+        XCTAssertTrue(inspected.hasPrefix("1001:1001 [ALL] [] "), inspected)
+        XCTAssertEqual(inspected.split(separator: " ").count, 4, "one network, the turn's internal one: \(inspected)")
+        XCTAssertFalse(networks.contains(name + "-egress"), "no egress network for a local turn")
+        XCTAssertFalse(Self.containerExists(relay, runtime), "the relay is gone after the turn")
+        XCTAssertFalse(Self.containerExists(name, runtime))
+    }
+
     private func swapped(_ launch: AgentLaunch, _ runtime: AgentContainerRuntime, _ script: String) throws -> [String] {
         let image = try XCTUnwrap(runtime.imageTag)
         let at = try XCTUnwrap(launch.arguments.firstIndex(of: image))
