@@ -79,6 +79,15 @@ struct Probe {
             guard args.count == 4, let agent = AgentID(rawValue: args[1]) else { usage() }
             await emit(await vmTurn(agent, model: args[2], repo: URL(fileURLWithPath: args[3])))
 
+        case "local-turn":
+            // Stream I: one opencode turn on a local model through Flight Deck's own proxy, in
+            // `vm`, `container` or `sandbox`. With no base URL a stand-in model in this process
+            // answers (no tokens; the `opencode.local` cell); with one (Headroom's
+            // `http://localhost:8787/v1`) the real model does. The provider's `apiKey` is a decoy,
+            // searched for in the VM or container. `local-turn <runtime> <provider/model> <repo> [<base URL>]`.
+            guard args.count == 4 || args.count == 5, ["vm", "container", "sandbox"].contains(args[1]) else { usage() }
+            await emit(await localTurn(runtime: args[1], model: args[2], repo: URL(fileURLWithPath: args[3]), baseURL: args.count == 5 ? args[4] : nil))
+
         case "write-turn":
             // The integrator's shape (`.writeInWork`), run by hand: a real cheap turn asked to
             // create one file in its work folder, in the real sandbox. `write-turn <agent> <model>`.
@@ -1481,6 +1490,122 @@ struct Probe {
                 "stderrTail": report == nil ? redacted(String(stderrLines.suffix(300))) + redacted(String(String(decoding: r.stdout, as: UTF8.self).suffix(300))) : ""]
     }
 
+    // MARK: - Stream I: a local model
+
+    /// One opencode thread turn on a local model, its provider written to an `OPENCODE_CONFIG`
+    /// file of this run's (merged over the user's config, which is only read) with a decoy
+    /// `apiKey`. The decoy must reach neither the model nor the VM or containers; a control in the
+    /// CLI's environment shows the search ran while the CLI did.
+    static func localTurn(runtime: String, model: String, repo: URL, baseURL: String?) async -> [String: Any] {
+        func quoted(_ arg: String) -> String { "'" + arg.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let fm = FileManager.default
+        let run = fm.temporaryDirectory.appendingPathComponent("fd-local-turn-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try? fm.createDirectory(at: run, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: run) }
+        let standIn = baseURL == nil ? ProbeChatModel(answer: #"{"report":"ok"}"#) : nil
+        defer { standIn?.stop() }
+        guard let url = baseURL ?? standIn?.baseURL, let slash = model.firstIndex(of: "/") else { return ["error": "no base URL or model"] }
+        let provider = String(model[..<slash]), name = String(model[model.index(after: slash)...])
+        let decoy = "fdlocaldecoy" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let control = "fdlocalcontrol" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let config: [String: Any] = ["provider": [provider: ["npm": AgentLocalModel.compatibleSDK, "name": "Local (probe)",
+                                                             "options": ["baseURL": url, "apiKey": decoy],
+                                                             "models": [name: ["name": name, "tool_call": true]]]]]
+        // Outside the run folder, which the turn may read: the user's config is never shared in.
+        let configFolder = fm.temporaryDirectory.appendingPathComponent("fd-local-config-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try? fm.createDirectory(at: configFolder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: configFolder) }
+        let configFile = configFolder.appendingPathComponent("opencode.json")
+        try? JSONSerialization.data(withJSONObject: config).write(to: configFile)
+        let schema = #"{"type":"object","properties":{"report":{"type":"string"}},"required":["report"],"additionalProperties":false}"#
+        let schemaFile = run.appendingPathComponent("schema.json")
+        try? Data(schema.utf8).write(to: schemaFile)
+        var base = LoginShellPath.repairing(ProcessInfo.processInfo.environment)
+        base[ThreadTurnExecutor.callerVariable] = ThreadTurnExecutor.agentCaller
+        base["OPENCODE_CONFIG"] = configFile.path
+        let request = HeadlessRequest(agent: .opencode, model: model, effort: "", cwd: repo, readableDirs: [run],
+                                      prompt: "Put the single word ok in \"report\".", schemaFile: schemaFile, schemaJSON: schema,
+                                      resumeSessionID: nil, access: .threadRead)
+        guard let command = try? HeadlessCommand.build(request) else { return ["error": "no argv"] }
+        let env = HeadlessCommand.environment(for: command, base: base, readable: [run])
+        let sandbox: AgentSandbox
+        switch runtime {
+        case "vm":
+            switch microVM(login: .system, homes: run.appendingPathComponent("homes")) {
+            case .success(let vm): sandbox = AgentSandbox(microVM: vm)
+            case .failure(let error): return ["error": error.why]
+            }
+        case "container": sandbox = AgentSandbox(container: AgentContainer(runtime: .system, homesRoot: run.appendingPathComponent("homes")))
+        default: sandbox = AgentSandbox()
+        }
+        let launch: AgentLaunch
+        do { launch = try await sandbox.confine(command, environment: env, cwd: repo, policy: AgentSandboxPolicy(request)) }
+        catch { return ["error": "\(error)"] }
+        defer { launch.cleanup() }
+        let expected: AgentConfinement = runtime == "vm" ? .vm : runtime == "container" ? .container : .sandbox
+        guard launch.confinement == expected else { return ["error": "ran \(launch.confinement.label): \(launch.confinementNote ?? "")"] }
+        var arguments = launch.arguments
+        var searched: (decoy: Int, control: Int)?
+        var where_: String?
+        var searchTask: Task<(Int, Int)?, Never>?
+        switch runtime {
+        case "vm":
+            // `vmSearch` over memory and the places a turn can write (the image's own files were
+            // built before any turn; walking all of them kept the helper waiting minutes).
+            let narrow = vmSearch.replacingOccurrences(of: "} }, \"/\");", with: "} }, grep { -d } qw(/home /tmp /run /root /etc /var));")
+            let search = "FD_SEARCH_AFTER=2 /bin/bash -c " + quoted(narrow) + " search \(quoted(String(decoy.reversed()))) \(quoted(String(control.reversed())))"
+            guard rewriteSpec(launch, rootProbe: search) != nil, let path = launch.arguments.last,
+                  var spec = try? JSONDecoder().decode(AgentVMTurnSpec.self, from: Data(contentsOf: URL(fileURLWithPath: path))) else {
+                return ["error": "could not rewrite the spec"]
+            }
+            spec.environment["FD_PROBE_CONTROL"] = control
+            try? JSONEncoder().encode(spec).write(to: URL(fileURLWithPath: path))
+        case "container":
+            guard let at = arguments.firstIndex(where: { $0.hasPrefix(AgentContainer.imageName + ":") }),
+                  let name = arguments.firstIndex(of: "--name").map({ arguments[$0 + 1] }),
+                  let docker = AgentContainerRuntime.system.docker(path: env["PATH"] ?? "") else { return ["error": "no image in the launch"] }
+            // The control in the CLI's environment; the container kept 12 s after the CLI, so the
+            // search (started as soon as it is up, while the CLI runs) also reaches its files.
+            arguments = Array(arguments[..<at]) + ["-e", "FD_PROBE_CONTROL=\(control)", arguments[at],
+                                                   "/bin/bash", "-c", "\"$@\"; rc=$?; sleep 12; exit $rc", "fd-probe"] + arguments[(at + 1)...]
+            searchTask = Task.detached {
+                var tries = 0
+                while AgentProbeExec.run(docker, ["exec", name, "true"], timeout: 10) == nil, tries < 240 { tries += 1; usleep(100_000) }
+                guard let agent = tokenHits(decoy, in: name, docker: docker), let relay = tokenHits(decoy, in: name + "-proxy", docker: docker),
+                      let found = tokenHits(control, in: name, docker: docker) else { return nil }
+                return (agent + relay, found)
+            }
+        default: break
+        }
+        let started = Date()
+        guard let r = try? await SystemCommandRunner().run(executable: launch.executable, arguments: arguments, cwd: repo,
+                                                           environment: launch.environment, processGroup: true, onSpawn: nil)
+        else { return ["error": "could not spawn"] }
+        let seconds = Date().timeIntervalSince(started)
+        if runtime == "vm", let counts = searchCounts(r.stderr) {
+            searched = (counts.memDecoy + counts.fileDecoy, counts.memControl)
+            where_ = "memory \(counts.memDecoy), files \(counts.fileDecoy)"
+        }
+        if let task = searchTask, let found = await task.value { searched = found }
+        let parsed = try? HeadlessOutput.parse(.opencode, stdout: r.stdout)
+        let object = parsed.flatMap { try? JSONSerialization.jsonObject(with: $0.structured) } as? [String: Any]
+        let report = object?["report"] as? String
+        let text = String(decoding: r.stdout, as: UTF8.self)
+        var out: [String: Any] = ["runtime": runtime, "model": model, "exit": r.exitCode, "seconds": (seconds * 10).rounded() / 10,
+                                  "answered": report != nil, "report": report.map { String($0.prefix(120)) } ?? NSNull(),
+                                  "decoyInLaunch": (launch.arguments + Array(launch.environment.values)).joined(separator: " ").contains(decoy),
+                                  "decoyHits": searched?.decoy ?? NSNull(), "controlHits": searched?.control ?? NSNull(),
+                                  "decoyWhere": where_ ?? NSNull()]
+        if report == nil { out["tail"] = String(text.suffix(400)) + String(r.stderr.suffix(400)) }
+        if let standIn {
+            let requests = standIn.requests
+            out["standInRequests"] = requests.map { "\($0.method) \($0.path)" }
+            out["credentialSeen"] = requests.contains { $0.head.contains(decoy) || $0.head.lowercased().contains("authorization:") || $0.head.lowercased().contains("cookie:") }
+            out["hostHeaders"] = Array(Set(requests.compactMap { $0.head.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("host:") } }))
+        }
+        return out
+    }
+
     static func confinedTurn(_ agent: AgentID, model: String, repo: URL, sentinel: String, outside: String) async -> [String: Any] {
         let fm = FileManager.default
         let run = fm.temporaryDirectory.appendingPathComponent("fd-confined-turn-\(UUID().uuidString)", isDirectory: true)
@@ -1582,6 +1707,73 @@ struct Probe {
         FileHandle.standardError.write(Data("usage: probe declare <claude|codex>\n".utf8))
         exit(2)
     }
+}
+
+/// Stream I's stand-in for a local model (OpenAI-compatible, streamed): every request recorded,
+/// `POST …/chat/completions` answered with `answer` in two SSE chunks, anything else with JSON.
+final class ProbeChatModel: @unchecked Sendable {
+    struct Request { let method: String; let path: String; let head: String }
+    let port: UInt16
+    let answer: String
+    private let fd: Int32
+    private let lock = NSLock()
+    private var seen: [Request] = []
+    var requests: [Request] { lock.lock(); defer { lock.unlock() }; return seen }
+    var baseURL: String { "http://localhost:\(port)/v1" }
+
+    init?(answer: String) {
+        self.answer = answer
+        let sock = socket(AF_INET, SOCK_STREAM, 0)
+        guard sock >= 0 else { return nil }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        guard bound == 0, listen(sock, 32) == 0 else { close(sock); return nil }
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(sock, $0, &len) } }
+        port = UInt16(bigEndian: addr.sin_port)
+        fd = sock
+        Thread.detachNewThread { [self] in
+            while true {
+                let c = accept(sock, nil, nil)
+                guard c >= 0 else { return }
+                Thread.detachNewThread { self.serve(c) }
+            }
+        }
+    }
+
+    private func serve(_ c: Int32) {
+        defer { close(c) }
+        var timeout = timeval(tv_sec: 10, tv_usec: 0)
+        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        var data = Data(), buffer = [UInt8](repeating: 0, count: 65536)
+        var end: Range<Data.Index>?
+        while end == nil { let n = read(c, &buffer, buffer.count); if n <= 0 { return }; data.append(contentsOf: buffer[0..<n]); end = data.range(of: Data("\r\n\r\n".utf8)) }
+        let head = String(decoding: data[..<end!.lowerBound], as: UTF8.self)
+        let length = head.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("content-length:") }
+            .flatMap { Int($0.split(separator: ":")[1].trimmingCharacters(in: .whitespaces)) } ?? 0
+        var got = data.count - end!.upperBound
+        while got < length { let n = read(c, &buffer, buffer.count); if n <= 0 { break }; got += n }
+        let words = head.split(separator: " ", maxSplits: 2)
+        lock.lock(); seen.append(Request(method: words.first.map(String.init) ?? "", path: words.count > 1 ? String(words[1]) : "", head: head)); lock.unlock()
+        func put(_ s: String) { _ = s.withCString { write(c, $0, strlen($0)) } }
+        guard words.first == "POST", words.count > 1, words[1].hasSuffix("/chat/completions") else {
+            put("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"); return
+        }
+        put("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+        func escaped(_ s: Substring) -> String { s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") }
+        let half = answer.index(answer.startIndex, offsetBy: answer.count / 2)
+        for (i, part) in [answer[..<half], answer[half...]].enumerated() {
+            let event = "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\(escaped(part))\"},\"finish_reason\":null}]}\n\n"
+            put(String(event.utf8.count, radix: 16) + "\r\n" + event + "\r\n")
+            if i == 0 { usleep(200_000) }
+        }
+        let stop = "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\ndata: [DONE]\n\n"
+        put(String(stop.utf8.count, radix: 16) + "\r\n" + stop + "\r\n0\r\n\r\n")
+    }
+
+    func stop() { shutdown(fd, SHUT_RDWR); close(fd) }
 }
 
 /// A `TextInjecting` over a captured screen. Reads answer `viewport`; writes are recorded so a

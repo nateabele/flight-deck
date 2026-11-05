@@ -1355,6 +1355,37 @@ def _vm_confined(ctx, agent):
     return Observation(declared=True, observed=bool(out.get("confined")), detail=out.get("detail", ""))
 
 
+def _opencode_local(ctx, agent):
+    """Planning v2 wave 2, stream I: an opencode planning turn on the user's local model reaches it
+    through Flight Deck's own login proxy, chat paths only. Cheap: the probe runs the real opencode
+    CLI in the agent VM (FD_AGENT_VM_SUPPLY set) or else a Docker container, its provider's base
+    URL a stand-in OpenAI-compatible model on a random loopback port in the probe (no tokens) and
+    its `apiKey` a decoy. The CLI must answer with the stand-in's streamed reply; the stand-in must
+    see only `POST /v1/chat/completions`, its Host the loopback address, and no Authorization,
+    cookie or decoy; a root search must find the decoy nowhere in the VM or containers, and find a
+    control placed in the CLI's environment."""
+    import tempfile
+    runtime = "vm" if os.environ.get("FD_AGENT_VM_SUPPLY") else "container"
+    with tempfile.TemporaryDirectory(prefix="fd-local-cell-") as repo:
+        out = ctx.probe(["local-turn", runtime, "ollama/llama3.2:latest", repo])
+    if "error" in out:
+        return Observation(declared=True, observed=None, detail=out["error"])
+    requests = out.get("standInRequests") or []
+    hosts = out.get("hostHeaders") or []
+    checks = {
+        "answered": out.get("answered") is True and out.get("report") == "ok",
+        "chatPathOnly": bool(requests) and all(r == "POST /v1/chat/completions" for r in requests),
+        "noCredential": out.get("credentialSeen") is False and out.get("decoyInLaunch") is False,
+        "loopbackHost": len(hosts) == 1 and hosts[0].startswith("Host: 127.0.0.1:"),
+        "decoyNowhere": out.get("decoyHits") == 0,
+        "searchFindsControl": (out.get("controlHits") or 0) > 0,
+    }
+    failed = sorted(k for k, v in checks.items() if not v)
+    detail = (f"{runtime}: {len(requests)} chat requests, all {len(checks)} checks held" if not failed
+              else f"{runtime}: failed {', '.join(failed)}")
+    return Observation(declared=True, observed=not failed, detail=detail)
+
+
 def _escape(keys):
     """Stream C fix round 1: one of the security review's HIGH escapes (C-1, C-2, C-3), tried
     from a shell inside the real `AgentSandbox` profile for the agent's real CLI. `probe escape`
@@ -1533,6 +1564,8 @@ ROWS = [
     Row("container.confined", "live", ("claude", "codex", "grok", "opencode"), "cheap", (), _container_confined),
     # Stream H: the same four in a micro-VM (agy has no proxy setting there either).
     Row("vm.confined", "live", ("claude", "codex", "grok", "opencode"), "cheap", (), _vm_confined),
+    # Stream I: opencode on the user's local model, through Flight Deck's own proxy (VM, else Docker).
+    Row("opencode.local", "live", ("opencode",), "cheap", (), _opencode_local),
     # Stream C fix round 1: the security review's escapes, one row per HIGH finding.
     Row("escape.git", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_GIT)),
     Row("escape.sockets", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_SOCKETS)),
@@ -1549,4 +1582,4 @@ ROWS = [
     Row("image.read", "declarations", BOTH, "cheap", (), _image_read),
 ]
 
-assert len(ROWS) == 41, f"expected exactly 41 rows, found {len(ROWS)}"
+assert len(ROWS) == 43, f"expected exactly 43 rows, found {len(ROWS)}"
