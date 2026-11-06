@@ -173,22 +173,93 @@ final class LostMessageDetectorTests: XCTestCase {
 
     // MARK: neverApplied
 
-    func testDeliveredButNotRetiredAfterNinetySecondsIsReportedAsNeverApplied() {
+    func testDeliveredButNotRetiredAfterNinetySecondsIdleIsReportedAsNeverApplied() {
         let token = UUID()
         outbox.add(id: token, text: "hello", alreadyShowing: [])
         outbox.accept(token)
         observe()
         clock.advance(10)
         outbox.deliver(token)
-        observe()
+        observe(context(activity: "idle"))
         clock.advance(89)
-        XCTAssertTrue(observe().isEmpty)
+        XCTAssertTrue(observe(context(activity: "idle")).isEmpty)
         clock.advance(1)
-        let report = observe().first
+        let report = observe(context(activity: "idle")).first
         XCTAssertEqual(report?.stage, "neverApplied")
         XCTAssertEqual(report?.sentAt, Date(timeIntervalSince1970: 1_000_000))
         XCTAssertEqual(report?.acceptedAt, Date(timeIntervalSince1970: 1_000_000))
         XCTAssertEqual(report?.deliveredAt, Date(timeIntervalSince1970: 1_000_010))
+    }
+
+    /// **The 2026-11-06 report.** Typed into an agent two minutes into one Bash call (a
+    /// vitest run of up to 4 × 200 s). Claude Code queued it (`queue-operation enqueue` in
+    /// the transcript 55 ms after `promptTyped`) and writes a queued prompt to the transcript
+    /// only when the running tool call returns. The phone reported `neverApplied` 90 s
+    /// after delivery while the session was still busy with that same call.
+    func testABusySessionHoldsATypedMessageWithoutItBeingLost() {
+        let token = UUID()
+        outbox.add(id: token, text: "hello", alreadyShowing: [])
+        outbox.accept(token)
+        outbox.deliver(token)
+        observe(context(activity: "busy"))
+        clock.advance(170)
+        XCTAssertTrue(observe(context(activity: "busy")).isEmpty)
+        clock.advance(10 * 60)
+        XCTAssertTrue(observe(context(activity: "busy")).isEmpty)
+    }
+
+    func testAPermissionPromptHoldsATypedMessageToo() {
+        let token = UUID()
+        outbox.add(id: token, text: "hello", alreadyShowing: [])
+        outbox.accept(token)
+        outbox.deliver(token)
+        observe(context(activity: "waiting", waitingFor: "permission"))
+        clock.advance(10 * 60)
+        XCTAssertTrue(observe(context(activity: "waiting", waitingFor: "permission")).isEmpty)
+    }
+
+    /// The tool call returns, the turn ends, and the queued message still has not shown up:
+    /// an idle agent takes a queued prompt at once, so this one is lost.
+    func testIdleAfterTheBusyTurnEndsStartsTheClock() {
+        let token = UUID()
+        outbox.add(id: token, text: "hello", alreadyShowing: [])
+        outbox.accept(token)
+        outbox.deliver(token)
+        observe(context(activity: "busy"))
+        clock.advance(5 * 60)
+        XCTAssertTrue(observe(context(activity: "idle")).isEmpty)
+        clock.advance(89)
+        XCTAssertTrue(observe(context(activity: "idle")).isEmpty)
+        clock.advance(1)
+        XCTAssertEqual(observe(context(activity: "idle")).map(\.stage), ["neverApplied"])
+    }
+
+    func testABusyInterludeRestartsTheNeverAppliedClock() {
+        let token = UUID()
+        outbox.add(id: token, text: "hello", alreadyShowing: [])
+        outbox.accept(token)
+        outbox.deliver(token)
+        observe(context(activity: "idle"))
+        clock.advance(60)
+        observe(context(activity: "busy"))
+        clock.advance(10)
+        observe(context(activity: "idle"))
+        clock.advance(80)
+        XCTAssertTrue(observe(context(activity: "idle")).isEmpty)
+        clock.advance(10)
+        XCTAssertEqual(observe(context(activity: "idle")).map(\.stage), ["neverApplied"])
+    }
+
+    func testThirtyMinutesDeliveredIsReportedWhateverTheActivity() {
+        let token = UUID()
+        outbox.add(id: token, text: "hello", alreadyShowing: [])
+        outbox.accept(token)
+        outbox.deliver(token)
+        observe()
+        clock.advance(30 * 60 - 1)
+        XCTAssertTrue(observe().isEmpty)
+        clock.advance(1)
+        XCTAssertEqual(observe().map(\.stage), ["neverApplied"])
     }
 
     func testAnEntryReconcileRetiresIsNeverReported() {
@@ -213,13 +284,15 @@ final class LostMessageDetectorTests: XCTestCase {
         return LostMessageDetector(clock: { clock.now })
     }
 
-    private func tick(_ detector: inout LostMessageDetector, for seconds: TimeInterval) -> [LostMessageReport] {
+    private func tick(
+        _ detector: inout LostMessageDetector, for seconds: TimeInterval, activity: String = "busy"
+    ) -> [LostMessageReport] {
         var reports: [LostMessageReport] = []
         var elapsed: TimeInterval = 0
         while elapsed < seconds {
             clock.advance(5)
             elapsed += 5
-            reports += detector.observe(outbox.entries, context: context())
+            reports += detector.observe(outbox.entries, context: context(activity: activity))
         }
         return reports
     }
@@ -236,14 +309,15 @@ final class LostMessageDetectorTests: XCTestCase {
         outbox.add(id: token, text: "hello", alreadyShowing: [])
         outbox.accept(token)
         outbox.deliver(token)
-        XCTAssertTrue(detector.observe(outbox.entries, context: context()).isEmpty)
-        XCTAssertTrue(tick(&detector, for: 10).isEmpty)
+        let idle = context(activity: "idle")
+        XCTAssertTrue(detector.observe(outbox.entries, context: idle).isEmpty)
+        XCTAssertTrue(tick(&detector, for: 10, activity: "idle").isEmpty)
 
         clock.advance(17 * 60)
-        XCTAssertTrue(detector.observe(outbox.entries, context: context()).isEmpty,
+        XCTAssertTrue(detector.observe(outbox.entries, context: idle).isEmpty,
                       "the first observation after a suspension must not report")
-        XCTAssertTrue(tick(&detector, for: 85).isEmpty)
-        XCTAssertEqual(tick(&detector, for: 5).map(\.stage), ["neverApplied"],
+        XCTAssertTrue(tick(&detector, for: 85, activity: "idle").isEmpty)
+        XCTAssertEqual(tick(&detector, for: 5, activity: "idle").map(\.stage), ["neverApplied"],
                        "still missing after a full awake allowance: that one is lost")
     }
 
@@ -274,9 +348,9 @@ final class LostMessageDetectorTests: XCTestCase {
         outbox.add(id: token, text: "hello", alreadyShowing: [])
         outbox.accept(token)
         outbox.deliver(token)
-        XCTAssertTrue(detector.observe(outbox.entries, context: context()).isEmpty)
-        XCTAssertTrue(tick(&detector, for: 85).isEmpty)
-        XCTAssertEqual(tick(&detector, for: 5).map(\.stage), ["neverApplied"])
+        XCTAssertTrue(detector.observe(outbox.entries, context: context(activity: "idle")).isEmpty)
+        XCTAssertTrue(tick(&detector, for: 85, activity: "idle").isEmpty)
+        XCTAssertEqual(tick(&detector, for: 5, activity: "idle").map(\.stage), ["neverApplied"])
     }
 
     // MARK: failed
@@ -319,9 +393,9 @@ final class LostMessageDetectorTests: XCTestCase {
 
         outbox.accept(token)
         outbox.deliver(token)
-        observe()
+        observe(context(activity: "idle"))
         clock.advance(90)
-        XCTAssertEqual(observe().map(\.stage), ["neverApplied"])
+        XCTAssertEqual(observe(context(activity: "idle")).map(\.stage), ["neverApplied"])
     }
 
     // MARK: the report's content

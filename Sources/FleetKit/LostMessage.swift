@@ -166,8 +166,15 @@ public struct LostMessageDetector: Sendable {
         public var idleBeforeNeverDelivered: TimeInterval = 60
         /// Accepted this long in any state: a turn that long is not what the Mac is waiting for.
         public var neverDeliveredCeiling: TimeInterval = 15 * 60
-        /// Delivered this long and `reconcile` still has not retired it.
+        /// Delivered, and the session continuously idle this long, and `reconcile` still has
+        /// not retired it. Only idle: a prompt typed into a busy agent is queued by Claude
+        /// Code and reaches the transcript only when the running tool call returns, which can
+        /// be many minutes; one typed under a permission prompt waits for the answer.
         public var neverApplied: TimeInterval = 90
+        /// Delivered this long in any state. Longer than the accepted ceiling, because what
+        /// the queued prompt waits on is a single tool call, and a Bash call alone may run
+        /// ten minutes.
+        public var neverAppliedCeiling: TimeInterval = 30 * 60
         /// A gap this long between two observations means the phone was asleep: iOS suspended
         /// the app, so it could neither tick nor fetch. Six of `SessionTimelineModel`'s 5 s
         /// ticks, so a slow main thread is never mistaken for one.
@@ -210,6 +217,8 @@ public struct LostMessageDetector: Sendable {
         var failedAt: Date?
         /// Since when the session has been idle or waiting, continuously, while accepted.
         var quietSince: Date?
+        /// Since when the session has been idle, continuously, while delivered.
+        var idleSince: Date?
         var reported: Set<LostMessageStage> = []
     }
 
@@ -258,12 +267,18 @@ public struct LostMessageDetector: Sendable {
             }
 
             // Idle seen before a suspension says nothing about the time asleep.
-            if woke { track.quietSince = nil }
+            if woke { track.quietSince = nil; track.idleSince = nil }
             let quiet = ["idle", "waiting"].contains(context.activity ?? "")
-            if case .accepted = entry.state, quiet, context.connectedSince != nil {
+            let live = context.connectedSince != nil
+            if case .accepted = entry.state, quiet, live {
                 track.quietSince = track.quietSince ?? now
             } else {
                 track.quietSince = nil
+            }
+            if case .delivered = entry.state, context.activity == "idle", live {
+                track.idleSince = track.idleSince ?? now
+            } else {
+                track.idleSince = nil
             }
 
             if let stage = stage(of: entry, track, context, now), !track.reported.contains(stage) {
@@ -301,8 +316,11 @@ public struct LostMessageDetector: Sendable {
             return now.timeIntervalSince(since) >= thresholds.neverDeliveredCeiling ? .neverDelivered : nil
         case .delivered:
             guard let live else { return nil }
+            if let idle = track.idleSince, now.timeIntervalSince(idle) >= thresholds.neverApplied {
+                return .neverApplied
+            }
             let since = max(track.deliveredAt ?? now, live, awake)
-            return now.timeIntervalSince(since) >= thresholds.neverApplied ? .neverApplied : nil
+            return now.timeIntervalSince(since) >= thresholds.neverAppliedCeiling ? .neverApplied : nil
         }
     }
 
