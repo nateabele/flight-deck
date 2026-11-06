@@ -27,6 +27,8 @@ struct PlanSection: View {
     /// The pane's tab, when the pane owns it (from review on, where Tasks is the takeover's) —
     /// see `tab(_:)`. Nil keeps the tab here.
     var tab: Binding<ShapingModel.ViewerMode>?
+    /// Fill the room offered rather than sit in a page as tall as its content — see `fills(_:)`.
+    var fills = false
 
     init(intakeID: UUID, tape: Tape, loadFile: @escaping (Int, String) -> Data?, onSend: @escaping (TapeCommand) -> Void,
          selection: Binding<Int?> = .constant(nil), mode: ShapingModel.ViewerMode = .plan, notes: PlanNotesController? = nil) {
@@ -43,7 +45,7 @@ struct PlanSection: View {
         // Keyed on the intake so switching intakes starts a fresh editor, instead of offering
         // the other intake's plan as "a new round landed".
         PlanSectionBody(tape: tape, loadFile: loadFile, onSend: onSend, selection: $selection, mode: initialMode,
-                        hooks: editHooks, notes: notes, churn: churn, focus: focus, readOnly: readOnly, tab: tab)
+                        hooks: editHooks, notes: notes, churn: churn, focus: focus, readOnly: readOnly, tab: tab, fills: fills)
             .id(intakeID)
     }
 
@@ -82,6 +84,14 @@ struct PlanSection: View {
     func readOnly(_ readOnly: Bool) -> PlanSection {
         var view = self
         view.readOnly = readOnly
+        return view
+    }
+
+    /// Task Changes from review on: the task views fill the pane under its header, as Tasks
+    /// does, instead of sitting in a box inside a scrolling page.
+    func fills(_ fills: Bool) -> PlanSection {
+        var view = self
+        view.fills = fills
         return view
     }
 
@@ -195,6 +205,8 @@ struct PlanSectionBody: View {
     let churn: ChurnLaneInput?
     let focus: PlanFocus?
     let readOnly: Bool
+    /// `PlanSection.fills`: the content takes the height offered, edge to edge.
+    let fills: Bool
 
     struct Loaded: Equatable {
         var checkpoint: Int
@@ -205,9 +217,10 @@ struct PlanSectionBody: View {
     init(tape: Tape, loadFile: @escaping (Int, String) -> Data?, onSend: @escaping (TapeCommand) -> Void,
          selection: Binding<Int?>, mode: ShapingModel.ViewerMode, hooks: PlanEditHooks,
          notes: PlanNotesController? = nil, churn: ChurnLaneInput? = nil, focus: PlanFocus? = nil, readOnly: Bool = false,
-         tab: Binding<ShapingModel.ViewerMode>? = nil) {
+         tab: Binding<ShapingModel.ViewerMode>? = nil, fills: Bool = false) {
         self.readOnly = readOnly
         self.tab = tab
+        self.fills = fills
         self.churn = churn
         self.focus = focus
         self.tape = tape
@@ -231,6 +244,8 @@ struct PlanSectionBody: View {
                     if mode == .plan, let chip = EditLayer.chip(hunks) { editChip(chip) }
                     Spacer(minLength: 0)
                 }
+                .padding(.horizontal, fills ? Self.fillInset : 0)
+                .padding(.top, fills ? Self.fillInset : 0)
             }
             if mode == .plan, showKeptNote, !hunks.isEmpty { keptNote }
 
@@ -238,13 +253,24 @@ struct PlanSectionBody: View {
                 pastBar(shown.checkpoint)
             }
             if mode == .diff, message == nil, let diff { diffBar(diff) }
-            if mode == .taskChanges, message == nil, let taskChanges { taskChangesBar(taskChanges) }
-            // As tall as what it shows: the plan, the diff and the task tabs are all part of
-            // the page, which does the scrolling (`PlanEditorContainer`).
-            content
-                .frame(minHeight: PlanEditorContainer.minimumTextHeight, alignment: .topLeading)
-                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+            if mode == .taskChanges, message == nil, let taskChanges {
+                taskChangesBar(taskChanges)
+                    .padding(.horizontal, fills ? Self.fillInset : 0)
+                    .padding(.top, fills ? 8 : 0)
+            }
+            if fills {
+                // The room offered, edge to edge, like the Tasks tab: the views pan and scroll
+                // on their own.
+                content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                // As tall as what it shows: the plan, the diff and the task tabs are all part of
+                // the page, which does the scrolling (`PlanEditorContainer`).
+                content
+                    .frame(minHeight: PlanEditorContainer.minimumTextHeight, alignment: .topLeading)
+                    .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+            }
         }
+        .frame(maxHeight: fills ? .infinity : nil, alignment: .top)
         .accessibilityIdentifier("plan-viewer")
         .onAppear { notes?.showPlan = { [modeBinding] in modeBinding.wrappedValue = .plan } }
         .onChange(of: key, initial: true) { _, key in reload(key) }
@@ -266,6 +292,9 @@ struct PlanSectionBody: View {
             if mode == .diff { reload(ShapingModel.viewerKey(selected: selection, mode: mode, tape: tape, accepted: hooks.acceptedStamp)) } else { mode = .diff }
         }
     }
+
+    /// The inset of the rows over filled content, matching the task views' own toolbar.
+    static let fillInset: CGFloat = 8
 
     /// Whether the task views are on screen (and so hold the tabs in their toolbar).
     static func showsTasks(_ mode: ShapingModel.ViewerMode, message: String?) -> Bool {

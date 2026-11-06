@@ -197,7 +197,9 @@ struct IntakeDetailView: View {
             // of reach and stayed up under the toolbar after the plan was left.
             GeometryReader { proxy in
                 Group {
-                    if sections.contains(.tasksOrPlan) && paneTab == .taskGraph {
+                    // Tasks and Task Changes alike: the task views fill the pane under the
+                    // header; only the Plan and Diff tabs read as a page.
+                    if sections.contains(.tasksOrPlan) && (paneTab == .taskGraph || paneTab == .taskChanges) {
                         taskTakeover(sections, height: proxy.size.height)
                     } else {
                         // Every other tab, and every state before review: one scrolling page,
@@ -308,10 +310,10 @@ struct IntakeDetailView: View {
                     headerBlock(sections)
                     if sections.contains(.liveCard) { liveCard.id(Self.cardAnchor) }
                     if sections.contains(.stageBody) { stageBody }
-                    if sections.contains(.plan) { planSection }
+                    if sections.contains(.plan) { planSection() }
                     // From review on, every tab but Tasks: the final plan, its diff, or its
                     // task changes, under the same tabs.
-                    if sections.contains(.tasksOrPlan) { planSection }
+                    if sections.contains(.tasksOrPlan) { planSection() }
                 }
                 .padding(.horizontal, Metrics.margin)
                 .padding(.vertical, 18)
@@ -401,7 +403,10 @@ struct IntakeDetailView: View {
         VStack(spacing: 0) {
             takeoverHeader(sections, height: height)
             Group {
-                if let reviewTasks, !reviewTasks.nodes.isEmpty {
+                if paneTab == .taskChanges {
+                    // The final round's task changes, in the same room as Tasks.
+                    planSection(fills: true)
+                } else if let reviewTasks, !reviewTasks.nodes.isEmpty {
                     TaskViews(set: reviewTasks, mode: service.taskViewMode(intake.id) ?? TaskViewState.defaultMode(for: intake.state),
                               focus: taskFocus, editing: editActions,
                               onModeChange: { [service, id = intake.id] in service.setTaskViewMode($0, for: id) },
@@ -835,7 +840,7 @@ struct IntakeDetailView: View {
     /// scroller, under the pinned bar and board like everything else. The block's height is
     /// what the editor keeps clear above its caret and a heatmap jump lands below
     /// (`pageObscuredTop`). The final plan (review on) has no pinned block over it.
-    private var planSection: some View {
+    private func planSection(fills: Bool = false) -> some View {
         let final = DetailLayout.planIsFinal(for: intake.state)
         let pinnedHeight = final ? 0
             : DetailLayout.pinnedBlockHeight(bar: barHeight, board: boardHeight, heatmap: heatmapHeight) ?? Metrics.pinnedEstimate
@@ -846,7 +851,7 @@ struct IntakeDetailView: View {
                             noteShown: service.editNoteShown.contains(intake.id), notes: final ? nil : notes,
                             acceptedStamp: final ? nil : service.threadEditStamp(intake.id),
                             taskFocus: taskFocus, defaultTaskView: TaskViewState.defaultMode(for: intake.state),
-                            tab: final ? paneTabs : nil,
+                            tab: final ? paneTabs : nil, fills: fills,
                             onOpenNotes: { showInspector(.notes) })
             .equatable()
             .environment(\.pageObscuredTop, pinnedHeight)
@@ -1693,13 +1698,15 @@ private struct DocumentPlan: View, Equatable {
     let defaultTaskView: TaskViewMode
     /// From review on, the takeover's tabs (Tasks among them); nil keeps the tab in the plan.
     let tab: Binding<ShapingModel.ViewerMode>?
+    /// Task Changes from review on: fill the takeover rather than sit in the page.
+    let fills: Bool
     let onOpenNotes: () -> Void
 
     static func == (a: Self, b: Self) -> Bool {
         a.intakeID == b.intakeID && a.projectPath == b.projectPath && a.title == b.title && a.tape == b.tape && a.final == b.final
             && a.selection == b.selection && a.focus == b.focus && a.churn?.cycle == b.churn?.cycle
             && a.noteShown == b.noteShown && a.notes === b.notes && a.acceptedStamp == b.acceptedStamp
-            && a.taskFocus === b.taskFocus && a.defaultTaskView == b.defaultTaskView
+            && a.taskFocus === b.taskFocus && a.defaultTaskView == b.defaultTaskView && a.fills == b.fills
     }
 
     var body: some View {
@@ -1738,7 +1745,9 @@ private struct DocumentPlan: View, Equatable {
                 .focus(focus)
                 .readOnly(final)
                 .tab(tab)
+                .fills(fills)
         }
+        .frame(maxHeight: fills ? .infinity : nil, alignment: .top)
     }
 }
 

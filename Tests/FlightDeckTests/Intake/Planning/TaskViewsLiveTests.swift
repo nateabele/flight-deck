@@ -129,7 +129,21 @@ final class TaskViewsLiveTests: XCTestCase {
         try await waitUntil("the review read lands", timeout: 20) { self.buttonEnabled("Release", in: window) == true }
         try shot(window, "10-takeover-tasks")
 
-        select(side, "Plan")
+        // Task Changes takes the same room as Tasks: the task views fill the pane under the
+        // header, not a box inside a scrolling page.
+        let tasksViewport = try XCTUnwrap(canvasViewport(in: window), "the Tasks graph's viewport")
+        select(side, "Task Changes")
+        await settle(1.5)
+        XCTAssertEqual(label(try XCTUnwrap(segmented(in: window) { $0 == Self.paneTabs })), "Task Changes")
+        let changesViewport = try XCTUnwrap(canvasViewport(in: window), "the Task Changes graph's viewport")
+        record("10 Tasks viewport \(tasksViewport), Task Changes viewport \(changesViewport)")
+        XCTAssertEqual(changesViewport.width, tasksViewport.width, accuracy: 2, "as wide as Tasks")
+        // Less only the "Task changes in … since …" line over it.
+        XCTAssertGreaterThan(changesViewport.height, tasksViewport.height - 48, "as tall as Tasks, less its one line")
+        XCTAssertEqual(changesViewport.minY, tasksViewport.minY, accuracy: 2, "down to the bar, as Tasks (window points: minY is the bottom)")
+        try shot(window, "10-takeover-task-changes")
+
+        select(try XCTUnwrap(segmented(in: window) { $0 == Self.paneTabs }), "Plan")
         await settle(1)
         XCTAssertEqual(label(try XCTUnwrap(segmented(in: window) { $0 == Self.paneTabs }, "one row of tabs on the plan too")), "Plan")
         XCTAssertNil(segmented(in: window) { $0 == ["Graph", "Board", "Outline"] }, "the Plan tab is the final plan")
