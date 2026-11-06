@@ -92,6 +92,12 @@ final class LaunchSheetModel: ObservableObject {
     var pools: [String] { Set(rows.compactMap { $0.unroutable == nil ? $0.block?.pool.rawValue : nil }).sorted() }
     var canLaunch: Bool { service.dependencies != nil && rows.contains { $0.unroutable == nil } }
 
+    /// A pool's name as Settings shows it, never its id (`pool-5253225e`); the id only when the
+    /// directory no longer lists it.
+    func poolLabel(_ pool: String) -> String {
+        directory?.pools().first { $0.id.rawValue == pool }?.label ?? pool
+    }
+
     func load() async {
         loading = true
         defer { loading = false }
@@ -245,9 +251,12 @@ struct LaunchSheet: View {
                 Stepper("Agents at once: \(model.cap)", value: $model.cap, in: 1...16)
                     .accessibilityIdentifier("launch-cap")
                 ForEach(model.pools, id: \.self) { pool in
-                    Stepper("\(pool): \(model.poolCaps[pool].map(String.init) ?? "—")",
+                    // How many of this pool's agents may run at once, under the overall cap.
+                    Stepper("\(model.poolLabel(pool)): \(model.poolCaps[pool].map(String.init) ?? "—") at once",
                             value: Binding(get: { model.poolCaps[pool] ?? model.cap },
                                            set: { model.poolCaps[pool] = $0 }), in: 1...16)
+                        .help("At most this many agents from the \(model.poolLabel(pool)) pool run at once")
+                        .accessibilityIdentifier("launch-pool-cap-\(pool)")
                 }
             }
             HStack {

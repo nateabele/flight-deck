@@ -103,6 +103,15 @@ final class LaunchSheetModelTests: XCTestCase {
         XCTAssertNil(model.poolCaps["claude-subs"], "an account pool is bounded by the overall cap")
     }
 
+    /// The per-pool cap is labelled by the pool's name, never its id (`pool-5253225e`).
+    func testAPoolIsNamedByItsLabel() async throws {
+        let (_, _, model, _) = try rig()
+        pools.summaries = [PoolSummary(id: PoolID("codex-subs"), agent: .codex, label: "Codex team")]
+        await model.load()
+        XCTAssertEqual(model.poolLabel("codex-subs"), "Codex team")
+        XCTAssertEqual(model.poolLabel("gone"), "gone", "a pool no longer listed keeps its id")
+    }
+
     func testWithoutRoutingTheSheetSaysSoAndCannotLaunch() async throws {
         let (_, service, model, _) = try rig()
         service.dependencies = nil
