@@ -22,29 +22,20 @@ import Foundation
 /// `$SHELL -lc`; this is the same move reduced to the single variable these two spawn sites
 /// need, so neither has to become a shell invocation with the quoting that implies.
 enum LoginShellPath {
-    /// Resolved once per run. The lookup spawns a login shell, which sources the user's whole
-    /// profile — cheap once, wasteful on every version probe and every app-server start.
-    /// `nil` means the lookup failed and callers should leave the inherited PATH alone rather
-    /// than replace it with something worse.
-    private static let cached: String? = lookUp()
+    /// A success is kept for the whole run: the lookup spawns a login shell, which sources the
+    /// user's whole profile, so it is cheap once and wasteful on every version probe and every
+    /// app-server start. A failure is **not** kept. See `LoginShellPathCache`.
+    private static let shared = LoginShellPathCache(lookUp: { lookUp() })
 
-    /// Set once `cached` has been computed, so `resolvedIfReady` can answer without being the
-    /// caller that blocks on the lookup.
-    private static let readyLock = NSLock()
-    nonisolated(unsafe) private static var ready = false
+    /// The login shell's PATH, or `nil` when the lookup failed. On `nil`, callers leave the
+    /// inherited PATH alone rather than replace it with something worse. Can block for up to
+    /// `timeoutSeconds` while it runs a login shell, so never call it on the main actor.
+    static func resolve() -> String? { shared.resolve() }
 
-    static func resolve() -> String? {
-        let path = cached
-        readyLock.withLock { ready = true }
-        return path
-    }
-
-    /// `resolve()`'s answer if the lookup has already finished, without ever running it: the
-    /// outer nil means "not looked up yet", the inner one "looked up, and failed". For the main
-    /// actor, which must not wait on a login shell.
-    static func resolvedIfReady() -> String?? {
-        readyLock.withLock { ready } ? .some(cached) : nil
-    }
+    /// `resolve()`'s answer when it can be given without running a lookup. The outer nil means
+    /// "no answer yet: a lookup is due", the inner one "looked up and failed, and a retry is
+    /// not due yet". For the main actor, which must not wait on a login shell.
+    static func resolvedIfReady() -> String?? { shared.resolvedIfReady() }
 
     /// How long the login shell gets before we give up and keep the inherited PATH. A profile
     /// that hangs must not hang session creation; the same reasoning as `CodexVersionProbe`'s
@@ -122,5 +113,80 @@ enum LoginShellPath {
         var environment = base
         environment["PATH"] = (inherited + additions).joined(separator: ":")
         return environment
+    }
+}
+
+/// Remembers `LoginShellPath.lookUp`'s answer. It keeps a success for the whole run, and keeps a
+/// failure for only `retryInterval` seconds.
+///
+/// **Why a failure is not kept.** The first lookup runs while the app starts. After a crash, the
+/// app restores every tab at the same time. In this state a login shell took longer than the
+/// 5 s timeout, and the lookup failed. The old code cached that failure in a `static let` until
+/// the app quit. Every child the app spawned then got launchd's bare PATH. In a project with
+/// Agent Mail, each new tab ran `/usr/bin/env am macros start-session`, which exited 127
+/// because `am` is in `~/.local/bin`. Each tab launch in that project failed, but launches in
+/// other projects worked. Only an app restart repaired it. The same fish profile answers in
+/// 0.5 s when the machine is not busy, so a later attempt succeeds.
+///
+/// `retryInterval` limits the retries. If a profile hangs, the app tries again after the
+/// interval, not on every spawn.
+final class LoginShellPathCache: @unchecked Sendable {
+    /// How long a failure is kept before the next caller tries again.
+    static let defaultRetryInterval: TimeInterval = 30
+
+    private let lookUp: () -> String?
+    private let now: () -> Date
+    private let retryInterval: TimeInterval
+
+    /// Holds `state` and serializes the lookups themselves: callers that arrive during a lookup
+    /// wait for its answer and do not start a second login shell. This is what `static let`
+    /// initialization did.
+    private let lock = NSLock()
+    private var state: State = .notLookedUp
+
+    private enum State {
+        case notLookedUp
+        case found(String)
+        case failed(at: Date)
+    }
+
+    init(
+        lookUp: @escaping () -> String?,
+        now: @escaping () -> Date = Date.init,
+        retryInterval: TimeInterval = LoginShellPathCache.defaultRetryInterval
+    ) {
+        self.lookUp = lookUp
+        self.now = now
+        self.retryInterval = retryInterval
+    }
+
+    func resolve() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        if case .some(let answer) = answerLocked() { return answer }
+        let path = lookUp()
+        state = path.map(State.found) ?? .failed(at: now())
+        return path
+    }
+
+    func resolvedIfReady() -> String?? {
+        // `try`, not `lock()`: while a lookup holds the lock, the answer is not ready, and the
+        // main actor must not wait for it.
+        guard lock.try() else { return nil }
+        defer { lock.unlock() }
+        return answerLocked()
+    }
+
+    /// The answer when a lookup is not due: `.some(path)`, or `.some(nil)` for a recent failure.
+    /// `nil` when a lookup is due.
+    private func answerLocked() -> String?? {
+        switch state {
+        case .notLookedUp:
+            return nil
+        case .found(let path):
+            return .some(path)
+        case .failed(let at):
+            return now().timeIntervalSince(at) < retryInterval ? .some(nil) : nil
+        }
     }
 }

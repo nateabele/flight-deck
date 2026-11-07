@@ -115,3 +115,74 @@ final class LoginShellPathTests: XCTestCase {
                        "replacing a working PATH with nothing would be worse than the bug")
     }
 }
+
+/// A failed lookup must not be cached until the app quits. That cache let one slow login shell,
+/// during the restore after a crash, break each new tab in an Agent Mail project for the rest
+/// of the run (`am` not found, exit 127).
+final class LoginShellPathCacheTests: XCTestCase {
+    private final class Clock: @unchecked Sendable {
+        var now = Date(timeIntervalSinceReferenceDate: 0)
+    }
+
+    private final class Script: @unchecked Sendable {
+        var answers: [String?]
+        var calls = 0
+        init(_ answers: [String?]) { self.answers = answers }
+        func next() -> String? {
+            calls += 1
+            return answers.isEmpty ? nil : answers.removeFirst()
+        }
+    }
+
+    func testAFailureIsRetriedOnceTheRetryIntervalHasPassed() {
+        let clock = Clock()
+        let script = Script([nil, "/Users/me/.local/bin:/usr/bin"])
+        let cache = LoginShellPathCache(lookUp: script.next, now: { clock.now }, retryInterval: 30)
+
+        XCTAssertNil(cache.resolve())
+        clock.now += 31
+        XCTAssertEqual(cache.resolve(), "/Users/me/.local/bin:/usr/bin")
+        XCTAssertEqual(script.calls, 2)
+    }
+
+    func testAFailureIsNotRetriedBeforeTheRetryInterval() {
+        let clock = Clock()
+        let script = Script([nil, "/usr/bin"])
+        let cache = LoginShellPathCache(lookUp: script.next, now: { clock.now }, retryInterval: 30)
+
+        XCTAssertNil(cache.resolve())
+        clock.now += 10
+        XCTAssertNil(cache.resolve())
+        XCTAssertEqual(script.calls, 1, "a hanging profile must not cost a login shell per spawn")
+    }
+
+    func testASuccessIsKeptForTheWholeRun() {
+        let clock = Clock()
+        let script = Script(["/a:/b", "/other"])
+        let cache = LoginShellPathCache(lookUp: script.next, now: { clock.now }, retryInterval: 30)
+
+        XCTAssertEqual(cache.resolve(), "/a:/b")
+        clock.now += 3600
+        XCTAssertEqual(cache.resolve(), "/a:/b")
+        XCTAssertEqual(script.calls, 1)
+    }
+
+    func testResolvedIfReadyNeverRunsALookupAndAsksForOneWhenARetryIsDue() {
+        let clock = Clock()
+        let script = Script([nil, "/a:/b"])
+        let cache = LoginShellPathCache(lookUp: script.next, now: { clock.now }, retryInterval: 30)
+
+        XCTAssertNil(cache.resolvedIfReady() as String??, "not looked up yet")
+        XCTAssertEqual(script.calls, 0)
+
+        _ = cache.resolve()
+        XCTAssertEqual(cache.resolvedIfReady(), .some(nil), "a recent failure is an answer")
+
+        clock.now += 31
+        XCTAssertNil(cache.resolvedIfReady() as String??, "a due retry is not an answer")
+        XCTAssertEqual(script.calls, 1)
+
+        _ = cache.resolve()
+        XCTAssertEqual(cache.resolvedIfReady(), .some("/a:/b"))
+    }
+}
