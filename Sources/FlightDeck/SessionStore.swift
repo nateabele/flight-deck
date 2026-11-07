@@ -8087,6 +8087,29 @@ final class SessionStore: ObservableObject {
     /// deferred, in the same style as `pendingPrompts`; nothing outside this type writes it.
     private(set) var promptQueue: [UUID: [QueuedPrompt]] = [:]
 
+    /// A prompt `flushPromptQueue` typed, and the claude process it was typed into.
+    struct TypedPrompt: Equatable {
+        let prompt: QueuedPrompt
+        let typedAt: Date
+        /// `anchors[id]` when it was typed. `nil` means no process was known, and then a
+        /// restart cannot be told apart from the same process, so nothing is retyped.
+        let anchor: ConversationPin.Anchor?
+    }
+
+    /// Prompts typed into each tab, kept until their `phonePromptWindow` ends.
+    ///
+    /// **This is what a restarted claude gets back.** Typed into a busy claude, a prompt waits
+    /// in claude's in-memory queue until the running tool call returns. If the process exits
+    /// before then, the prompt is lost, even though `promptTyped` has already told the phone it
+    /// was typed. When `applyRegistry` sees a new process for the same conversation, it puts
+    /// back into `promptQueue` each prompt that went into a different process and that the
+    /// transcript shows still queued (`ClaudeQueueLedger`). See `requeuePromptsLostInRestart`.
+    ///
+    /// **Kept across `closeSession`, unlike `promptQueue`.** The usual restart is a close and a
+    /// reopen with the same tab id, and that is when these prompts need retyping. If the tab
+    /// is never reopened, the entries expire with their window.
+    private(set) var typedPrompts: [UUID: [TypedPrompt]] = [:]
+
     /// What `flushPromptQueue(_:)` last wrote to the typing log for each tab's head prompt:
     /// which token, and the `inject` result once one was logged (nil = only "attempt" so far).
     ///
@@ -8259,7 +8282,51 @@ final class SessionStore: ObservableObject {
     /// often not a status change at all, so gating the retry on one would strand it.
     private func flushPromptQueue() {
         promptTypingLogged = promptTypingLogged.filter { promptQueue[$0.key] != nil }
+        if !typedPrompts.isEmpty {
+            let currentTime = now()
+            typedPrompts = typedPrompts
+                .mapValues { $0.filter { currentTime < $0.prompt.deadline } }
+                .filter { !$0.value.isEmpty }
+        }
         for id in promptQueue.keys { flushPromptQueue(id) }
+    }
+
+    /// A new claude process now backs `tab`'s conversation. Puts back into `promptQueue`, at
+    /// the front and in their original order, the prompts typed into an earlier process that
+    /// its transcript shows were still in claude's queue when it stopped. See `typedPrompts`.
+    ///
+    /// Each prompt keeps its token and its deadline. The phone's outbox is matched on the
+    /// token, so a second `promptTyped` is a no-op there. The deadline is still the one from
+    /// `submitPrompt`, so a prompt older than `phonePromptWindow` expires through the queue's
+    /// own path, and the phone hears `promptExpired` rather than nothing.
+    private func requeuePromptsLostInRestart(_ tab: UUID, to anchor: ConversationPin.Anchor) {
+        guard let typed = typedPrompts[tab], let session = session(for: tab) else { return }
+        // Only prompts typed into some other process. One typed into this same process is
+        // still in its queue. That happens when an anchor drops for a tick and comes back,
+        // which a second account's first scan causes.
+        let earlier = typed.filter { $0.anchor != nil && $0.anchor != anchor }
+        guard let since = earlier.map(\.typedAt).min() else { return }
+        // Every prompt in `earlier` is settled now. The ones the old process took are done,
+        // and the ones it did not take go back in the queue. None of them may be checked a
+        // second time.
+        typedPrompts[tab] = typed.filter { !earlier.contains($0) }
+        if typedPrompts[tab]?.isEmpty == true { typedPrompts.removeValue(forKey: tab) }
+        // Claude stamps the enqueue about when the Return lands, which can be a moment before
+        // `onSent` runs. A second of slack covers that, and a restart takes longer than that.
+        var orphaned = ClaudeQueueLedger.orphanedEnqueues(
+            in: expectedTranscriptURL(for: session, cwd: session.transcriptDirectory),
+            since: since.addingTimeInterval(-1))
+        let queued = Set(promptQueue[tab, default: []].map(\.token))
+        var lost: [QueuedPrompt] = []
+        for entry in earlier.sorted(by: { $0.typedAt < $1.typedAt }) {
+            let text = ClaudeQueueLedger.comparable(entry.prompt.text)
+            guard !queued.contains(entry.prompt.token),
+                  let index = orphaned.firstIndex(of: text) else { continue }
+            orphaned.remove(at: index)
+            lost.append(entry.prompt)
+        }
+        guard !lost.isEmpty else { return }
+        promptQueue[tab] = lost + promptQueue[tab, default: []]
     }
 
     /// One tab's turn at the input box.
@@ -8321,6 +8388,12 @@ final class SessionStore: ObservableObject {
                 if self.promptQueue[id]?.isEmpty == true {
                     self.promptQueue.removeValue(forKey: id)
                 }
+                var typed = self.typedPrompts[id, default: []]
+                typed.append(TypedPrompt(prompt: head, typedAt: self.now(), anchor: self.anchors[id]))
+                if typed.count > Self.maxRememberedPromptTokens {
+                    typed.removeFirst(typed.count - Self.maxRememberedPromptTokens)
+                }
+                self.typedPrompts[id] = typed
                 self.emit([.promptTyped(id: id, token: head.token)])
             }
         )
@@ -10893,6 +10966,12 @@ final class SessionStore: ObservableObject {
             let priorAnchor = anchors[tab]
             anchors[tab] = resolution.anchor
             guard let session = session(for: tab) else { continue }
+            // A new process for the same conversation is a restart. The prompts claude had
+            // queued but not taken died with the old process. See `typedPrompts`.
+            if let anchor = resolution.anchor, anchor != priorAnchor,
+               resolution.conversationID == session.pinnedConversationID {
+                requeuePromptsLostInRestart(tab, to: anchor)
+            }
             // **A tab with no live `claude` behind it stops reading `.live`.** Neither agent
             // reliably announces its own death — `SessionReaper`'s `SIGHUP → SIGTERM →
             // SIGKILL` escalation means the `SessionEnd` hook usually never fires, and codex
