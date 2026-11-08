@@ -468,6 +468,68 @@ final class CLIRunnerTests: XCTestCase {
         XCTAssertEqual(code, 0)
         XCTAssertEqual(out, [opened.uuidString])
     }
+
+    /// An already-open conversation selects its tab wherever it is filed. That tab's id alone
+    /// reads as "opened in /w/b" when it is in /w/a: the DuckDB agent took it that way.
+    func testOpenSaysWhenTheConversationIsAlreadyOpenInAnotherProject() {
+        let t = FakeTransport()
+        _ = runner("open", "conv-1", "--project", "/w/b", transport: t)
+        t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
+        guard case .req(let cid, .openConversation) = t.sent.last else { return XCTFail("\(t.sent)") }
+        t.push(.session(cid: cid, a))
+        XCTAssertEqual(code, 0, "still opened, so still success")
+        XCTAssertEqual(out, [a.uuidString])
+        XCTAssertTrue(err.joined().contains("already open in a (/w/a)"), err.joined())
+        XCTAssertTrue(err.joined().contains("flightdeck move \(a.uuidString) /w/b"), err.joined())
+    }
+
+    func testOpenIntoTheTabsOwnProjectSaysNothing() {
+        let t = FakeTransport()
+        _ = runner("open", "conv-1", "--project", "/w/a", transport: t)
+        t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
+        guard case .req(let cid, _) = t.sent.last else { return XCTFail() }
+        t.push(.session(cid: cid, a))
+        XCTAssertEqual(err, [])
+    }
+
+    func testMoveSendsTheOpenProjectsPath() {
+        let t = FakeTransport()
+        _ = runner("move", "alpha", "b", transport: t)
+        t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
+        guard case .req(let cid, .sessionMove(a, "/w/b")) = t.sent.last else { return XCTFail("\(t.sent)") }
+        let result = WireProjectMoveResult(ok: true, message: "Moving.", to: "/w/b")
+        t.push(.projectMoved(cid: cid, result))
+        XCTAssertEqual(code, 0)
+    }
+
+    func testMoveToADirectoryNoProjectNamesSendsItsPath() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fd-move-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let t = FakeTransport()
+        _ = runner("move", "alpha", dir.path, transport: t)
+        t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
+        guard case .req(_, .sessionMove(a, let path)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        XCTAssertEqual(path, dir.standardizedFileURL.path)
+    }
+
+    func testMoveToNothingIsAUsageError() {
+        let t = FakeTransport()
+        _ = runner("move", "alpha", "/no/such/fd-place", transport: t)
+        t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
+        XCTAssertEqual(code, 2)
+        XCTAssertTrue(err.joined().contains("no project or directory"), err.joined())
+    }
+
+    func testARefusedMoveIsExitOneWithItsMessage() {
+        let t = FakeTransport()
+        _ = runner("move", "alpha", "b", transport: t)
+        t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
+        guard case .req(let cid, _) = t.sent.last else { return XCTFail() }
+        t.push(.projectMoved(cid: cid, WireProjectMoveResult(ok: false, message: "Only claude conversations can move.")))
+        XCTAssertEqual(code, 1)
+        XCTAssertTrue(err.joined().contains("Only claude"), err.joined())
+    }
     // MARK: Final-review fixes
 
     private func activityChanged(_ seq: Int, _ value: String) -> ServerFrame {

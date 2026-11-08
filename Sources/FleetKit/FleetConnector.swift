@@ -994,7 +994,7 @@ public final class FleetConnector: @unchecked Sendable {
             return
         case .delegateStarted, .delegateNotice, .delegateOutput, .delegateExit, .delegateRuns,
              .delegatePatch, .delegateApplied, .recipes, .recipeCheck, .hostDisk,
-             .accountSwitched:
+             .accountSwitched, .projectMoved:
             // Delegated execution's and `account.switch` replies, which answer only requests the
             // phone never sends (`delegate.*`, `recipe.*`, `account.switch`), and go only to the
             // connection that asked. A

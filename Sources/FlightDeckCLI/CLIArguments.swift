@@ -35,6 +35,8 @@ public enum CLICommand: Equatable {
     case new(project: String, agent: String?, account: Int?, model: String? = nil, effort: String? = nil)
     case close(String)
     case reopen(UUID)
+    /// `flightdeck move S P`: P as typed, resolved by the runner against the fleet's projects.
+    case move(session: String, project: String)
     case rename(String, title: String)
     case read(String)
     case unread(String)
@@ -273,6 +275,11 @@ public enum CLIArguments {
 
         case "close":
             return .close(try c.requirePositional("close: missing session"))
+
+        case "move":
+            let session = try c.requirePositional("move: missing session")
+            let project = try c.requirePositional("move: missing project")
+            return .move(session: session, project: project)
 
         case "reopen":
             let token = try c.requirePositional("reopen: missing session")

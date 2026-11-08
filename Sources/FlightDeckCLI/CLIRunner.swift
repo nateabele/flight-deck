@@ -50,6 +50,8 @@ final class CLIRunner {
     private let schedule: (TimeInterval, @escaping () -> Void) -> Void
 
     private var fleet = FleetSnapshot.empty
+    /// `flightdeck open --project`'s path, absolute, for `openedElsewhereNote`.
+    private var openedInto: String?
     private var lastSeq = 0
     /// The socket reached `.ready`, or any frame arrived. Before that, a disconnect is an
     /// unreachable Mac (69) — unless the agent's sandbox refused the `connect()` itself, which
@@ -278,6 +280,9 @@ final class CLIRunner {
             command(on: token) { .abortPrompt(id: $0, token: UUID()) }
         case .interrupt(let token):
             command(on: token) { .interruptSession(id: $0) }
+        case .move(let token, let projectToken):
+            guard let id = sessionID(token), let path = moveDestination(projectToken) else { return }
+            request(.sessionMove(session: id, projectPath: path))
         case .reopen(let id):
             // Not resolved: a closed tab is by definition absent from the fleet.
             send(.reopenClosed(session: id))
@@ -311,6 +316,7 @@ final class CLIRunner {
             guard let id = project(token) else { return }
             request(.newSessionOptions(project: id))
         case .open(let conversation, let path):
+            openedInto = path.map { Self.absolutePath(($0 as NSString).expandingTildeInPath, cwd: context.cwd) }
             request(openRequest(conversation: conversation, projectPath: path))
         case .hostList:
             request(.hostList)
@@ -704,7 +710,9 @@ final class CLIRunner {
             case .conversations(_, let catalogue): self.out(CLIOutput.json(catalogue))
             case .searchHits(_, let hits):
                 self.out(self.wantsJSON ? CLIOutput.json(hits) : CLIOutput.searchHits(hits.hits))
-            case .session(_, let id): self.out(id.uuidString)
+            case .session(_, let id):
+                self.out(id.uuidString)
+                if let note = self.openedElsewhereNote(id) { self.err("flightdeck: \(note)") }
             case .hostList(_, let hosts):
                 self.out(self.wantsJSON ? CLIOutput.json(hosts) : CLIOutput.table(hosts, now: Date()))
             case .hostInfo(_, let info):
@@ -713,6 +721,9 @@ final class CLIRunner {
                 self.out(self.askedForJSON ? CLIOutput.json(choices) : CLIOutput.accountChoices(choices))
             case .accountSwitched(_, let result):
                 // A refusal is the Mac saying no, like any `err`: message on stderr, exit 1.
+                if !result.ok { return self.fail("refused", result.message) }
+                self.out(self.askedForJSON ? CLIOutput.json(result) : result.message)
+            case .projectMoved(_, let result):
                 if !result.ok { return self.fail("refused", result.message) }
                 self.out(self.askedForJSON ? CLIOutput.json(result) : result.message)
             case .ack, .snapshot, .event, .caughtUp, .phoneRequest: self.out(CLIOutput.line(frame))
@@ -744,6 +755,39 @@ final class CLIRunner {
 
     private func session(_ id: UUID) -> WireSession? {
         fleet.projects.lazy.flatMap(\.sessions).first { $0.id == id }
+    }
+
+    /// `flightdeck move`'s P as the Mac must see it: an open project's own path, or else a
+    /// directory to open as one. Ambiguity is still an error; only "no open project matches"
+    /// falls through to the path.
+    private func moveDestination(_ token: String) -> String? {
+        switch CLISessionResolver.project(token, in: fleet, cwd: context.cwd) {
+        case .success(let id):
+            return fleet.projects.first { $0.id == id }?.path
+        case .failure(.notFound):
+            let path = Self.absolutePath((token as NSString).expandingTildeInPath, cwd: context.cwd)
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                usage("no project or directory matches \"\(token)\"")
+                return nil
+            }
+            return path
+        case .failure(let error):
+            resolveFailed(error, "project")
+            return nil
+        }
+    }
+
+    /// For `flightdeck open --project P`: an already-open conversation selects its existing tab
+    /// wherever that tab is filed. Said on stderr when that is not P, so the caller does not
+    /// take the id it printed for a tab in P.
+    private func openedElsewhereNote(_ id: UUID) -> String? {
+        guard let requested = openedInto,
+              let project = fleet.projects.first(where: { $0.sessions.contains { $0.id == id } }),
+              Self.absolutePath(project.path, cwd: "/") != requested
+        else { return nil }
+        return "this conversation is already open in \(project.name) (\(project.path)); "
+            + "flightdeck move \(id.uuidString) \(requested) moves it"
     }
 
     private func project(_ token: String) -> UUID? {
