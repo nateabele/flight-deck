@@ -4018,3 +4018,31 @@ The acceptance report is `.superpowers/sdd/2026-10-24-visual-companion-canvas/ta
 - **The Zen path still forwards every agent header.** Dropping `X-Original-URL`, `X-Rewrite-URL`, `X-HTTP-Method-Override`, `Forwarded` and `X-Forwarded-*` is defence in depth only, and needs an agent image rebuild for the Docker nginx.
 - **An orphaned `flightdeck-agent-vm` helper outlives a killed parent for minutes**, holding its VM (seen on master too). The parent-death watch from stream H does not end it promptly.
 - **`OPENCODE_CONFIG` reaches the VM and containers as a Mac path.** Harmless unless that file sits in a readable folder; strip it from the guest environment.
+
+## Launches after a machine crash: PATH, Agent Mail lock, display wake (2026-11-08)
+
+Fixed on master: the login-shell PATH lookup retries, Agent Mail boots take turns and retry on a
+busy lock, `flightdeck new` reports the real launch result, and launches wake a sleeping display
+without blocking the main actor.
+
+- **The non-blocking wake has not been tested against a display that was really asleep.** The
+  display stayed on for the whole 45-minute wait, and nothing forced it off while it was in use.
+  Unit tests cover the path. To check: with the display asleep, run `flightdeck new <project>`.
+  A tab must open, and `pmset -g log` must show "Flight Deck is opening a terminal", then "Display
+  is turned on". The diagnosis rests on two logged wakes (06:45:04 and 06:45:35): WindowServer
+  reported Did Wake 0.26 s after Will Wake, and the app received `kCGSDisplayDidWake` 1.5 s after it.
+- **Other callers still use the blocking wake on the main thread:** `respawnSurface` (Restart
+  Terminal), `openSignInSession`, `newSession(in:)` from ⌘N, `wakeIfAsleep` and the `restore()`
+  wake. Someone is usually at the Mac for the first three, `wakeIfAsleep` retries on its next tick
+  and `restore()` ignores the answer. Any of them can refuse or wait 1.5 s on a display that did wake.
+- **An outside program that holds the Agent Mail lock past the retries still fails the launch**,
+  after about 7 s and with the lock's own reason. It took a non-stop `am` writer to trigger this.
+- **The collision with the app's own startup `start-session` was not reproduced live.** No `am` was
+  running during the final runs. `AgentMailBootLockTests` and `FlywheelSpawnTests` cover it.
+- **Two tests fail on master, before and after these fixes:**
+  `FleetServiceTests/testANewSessionFromThePhoneForAnAgentWithNoAccountLaunchesThatAgent` and
+  `FlywheelSpawnTests/testCodexSessionInAFlywheelProjectIsStampedWithTheBootedIdentity`.
+- **Leftovers to clear by hand:** unused Agent Mail identities from the live tests, including
+  program `lock-test`; the superseded worktree `flight-deck-worktrees/am-boot-lock` with its
+  uncommitted changes; the merged branches `fix/login-path-retry`,
+  `fix/am-boot-lock-and-launch-report` and `fix/wake-display-on-launch`.

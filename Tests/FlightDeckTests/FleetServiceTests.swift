@@ -611,6 +611,43 @@ final class FleetServiceTests: XCTestCase {
                        "a client's + must not move the desk's selection off elsewhere")
     }
 
+    /// A reopen builds a terminal, so it needs the display, and `apply` is synchronous. The wake
+    /// has to be awaited before it: `SlowWaker` fails the test if the blocking twin is reached.
+    func testAReopenFromThePhoneAwaitsTheWakeAndBringsTheTabBack() async throws {
+        let provider = StubProvider()
+        retainedProviders.append(provider)
+        let store = SessionStore(provider: provider, persistence: nil)
+        store.display = Display(isDrawable: true)
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        _ = store.newSession(in: directory)
+        let closed = store.newSession(in: directory)
+        store.closeSession(closed.id)
+        let display = MutableDisplay(false)
+        store.display = display
+        let waker = SlowWaker(onWake: { display.set(true) })
+        store.displayWaker = waker
+
+        let harness = FleetTestHarness(store: store)
+        self.harness = harness
+        self.service = harness.service
+        let (_, key, port) = (harness.store, harness.key, try await harness.start())
+
+        let acked = expectation(description: "ack")
+        let client = FleetClient(key: key)
+        self.client = client
+        client.onFrame = { frame in
+            if case .snapshot = frame { _ = client.send(.reopenClosed(session: closed.id)) }
+            if case .err(_, "terminal_unavailable", _) = frame {
+                XCTFail("a display that can be woken must not be refused")
+            }
+            if case .ack = frame { acked.fulfill() }
+        }
+        client.connect(to: .hostPort(host: "127.0.0.1", port: port), lastSeq: 0)
+        await fulfillment(of: [acked], timeout: 10)
+        XCTAssertEqual(waker.calls, 1)
+        XCTAssertTrue(store.repos.flatMap(\.sessions).contains { $0.id == closed.id })
+    }
+
     /// The same rule for the reported path itself: a phone reopening a tab must not reactivate
     /// it on the desktop. `store.repos` is checked to confirm the reopen actually happened —
     /// the failure mode this exists to catch is a selection assertion that would pass just as

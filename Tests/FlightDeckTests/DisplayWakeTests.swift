@@ -127,6 +127,34 @@ final class DisplayWakeTests: XCTestCase {
         XCTAssertEqual(error, .terminalUnavailable(displayAsleep: true))
     }
 
+    /// The blocking wake cannot see the display come back on the main actor (`DisplayWaker`),
+    /// so a launch that can await must never reach it.
+    func testCreateSessionAwaitsTheWakeInsteadOfBlocking() async {
+        final class AsyncOnlyWaker: DisplayWaking, @unchecked Sendable {
+            let display: MutableDisplay
+            init(_ display: MutableDisplay) { self.display = display }
+            func wakeAndWaitForDrawable(timeout: TimeInterval) -> Bool {
+                XCTFail("a launch must use the async wake")
+                return false
+            }
+            func wakeAndWaitForDrawable(timeout: TimeInterval) async -> Bool {
+                display.set(true)
+                return true
+            }
+        }
+        let provider = StubProvider()
+        retainedProviders.append(provider)
+        let store = SessionStore(provider: provider, persistence: nil)
+        let display = MutableDisplay(false)
+        store.display = display
+        store.displayWaker = AsyncOnlyWaker(display)
+
+        guard case .success = await store.createSession(agent: .claude, in: tmp.path) else {
+            return XCTFail("a display that wakes must not refuse the launch")
+        }
+        XCTAssertEqual(store.repos.flatMap(\.sessions).count, 1)
+    }
+
     /// Signing in bypasses `createSession` entirely, so it too needs its own wake.
     func testOpenSignInSessionWakesASleepingDisplay() {
         let (store, _, waker) = makeStore(drawable: false, wakeSucceeds: true)

@@ -767,6 +767,15 @@ final class FleetService: ObservableObject {
             Task { @MainActor in reply(await self.createSession(command, cid: cid)) }
             return
         }
+        // A reopen builds a terminal, and `apply` can only wake the display by blocking the main
+        // actor, which does not see the wake (`DisplayWaker`). So the wake is awaited first.
+        if case .reopenClosed = command, !store.canCreateTerminal {
+            Task { @MainActor in
+                _ = await self.store.awaitTerminalCreatable()
+                reply(self.apply(command, from: client, cid: cid))
+            }
+            return
+        }
         // `intake.release` answers once the release has STARTED, which waits on a fresh read of the
         // task graph for the gate; the other commands reply in the turn that received them.
         if case .intakeRelease(let id, let token) = command {
