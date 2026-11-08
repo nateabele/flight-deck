@@ -94,7 +94,7 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
     static func live(store: SessionStore) -> StoreSwarmSpawner {
         StoreSwarmSpawner(
             create: { [weak store] agent, dir, account, overrides in
-                guard let store else { return .failure(.prepareFailed("the app is shutting down")) }
+                guard let store else { return .failure(.agentFailed(agent: agent.displayName, why: "the app is shutting down")) }
                 // `selecting: false`: a swarm spawn must never move the desk's selection.
                 return await store.createSession(agent: agent, in: dir, account: account, selecting: false, overrides: overrides)
             },

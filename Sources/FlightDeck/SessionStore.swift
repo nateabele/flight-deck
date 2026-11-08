@@ -605,11 +605,11 @@ final class SessionStore: ObservableObject {
         let base = options(for: agent, project: project)
         guard let overrides, overrides.model != nil || !overrides.knobs.isEmpty else { return .success(base) }
         guard let capabilities = routingCapabilities.capabilities(for: agent) else {
-            return .failure(.prepareFailed("\(agent.displayName) has no routing capabilities"))
+            return .failure(.agentFailed(agent: agent.displayName, why: "it has no routing capabilities"))
         }
         switch capabilities.applying(overrides, to: base) {
         case .supported(let applied): return .success(applied)
-        case .unsupported(let reason): return .failure(.prepareFailed(reason))
+        case .unsupported(let reason): return .failure(.agentFailed(agent: agent.displayName, why: reason))
         }
     }
 
@@ -4050,7 +4050,7 @@ final class SessionStore: ObservableObject {
             do {
                 identity = try await bootFlywheelIdentityIfNeeded(agent: agent, project: directory)
             } catch {
-                let failure = launchError(from: error)
+                let failure = launchError(from: error, agent: agent)
                 launchFailureReporter.report(failure)
                 return .failure(failure)
             }
@@ -4120,7 +4120,7 @@ final class SessionStore: ObservableObject {
         do {
             binding = try await preparedAdapter(for: instance).prepare(for: draft, options: options)
         } catch {
-            let failure = launchError(from: error)
+            let failure = launchError(from: error, agent: agent)
             launchFailureReporter.report(failure)
             return .failure(failure)
         }
@@ -4133,7 +4133,7 @@ final class SessionStore: ObservableObject {
         do {
             fwIdentity = try await bootFlywheelIdentityIfNeeded(agent: agent, project: directory)
         } catch {
-            let failure = launchError(from: error)
+            let failure = launchError(from: error, agent: agent)
             launchFailureReporter.report(failure)
             return .failure(failure)
         }
@@ -4172,7 +4172,7 @@ final class SessionStore: ObservableObject {
     }
 
     /// How long `bootFlywheelIdentityIfNeeded` waits for `am macros start-session` before
-    /// giving up. A generous budget — `am` shells out to its own store on first run.
+    /// giving up, not counting its wait for a turn in `AgentMailBootQueue`. A generous budget — `am` shells out to its own store on first run.
     ///
     /// This is a real wall-clock bound, including against a truly hung `am`: the race below
     /// cancels the boot child task on timeout, and `SystemFlywheelProcessRunner.run` is
@@ -4226,17 +4226,19 @@ final class SessionStore: ObservableObject {
         let coordinator = flywheelCoordinator
         let program = FlywheelProgram.rawValue(for: agent)
         let seconds = Self.flywheelBootTimeout
-        return try await withThrowingTaskGroup(of: FlywheelIdentity.self) { group in
-            group.addTask {
-                try await coordinator.boot(project: key, program: program, model: model, name: name)
+        return try await AgentMailBootQueue.shared.inTurn {
+            try await withThrowingTaskGroup(of: FlywheelIdentity.self) { group in
+                group.addTask {
+                    try await coordinator.boot(project: key, program: program, model: model, name: name)
+                }
+                group.addTask {
+                    try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                    throw FlywheelBootTimedOut()
+                }
+                defer { group.cancelAll() }
+                guard let first = try await group.next() else { throw FlywheelBootTimedOut() }
+                return first
             }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                throw FlywheelBootTimedOut()
-            }
-            defer { group.cancelAll() }
-            guard let first = try await group.next() else { throw FlywheelBootTimedOut() }
-            return first
         }
     }
 
@@ -4778,7 +4780,10 @@ final class SessionStore: ObservableObject {
     /// `String(describing:)` is `transportClosed` — an alert that shows either has told the
     /// user nothing. The one exception is a remote error, whose message comes from codex and
     /// is the most specific thing anyone knows about the failure ("cwd is not trusted").
-    private func launchError(from error: Error) -> AgentLaunchError {
+    ///
+    /// `agent` is the agent a launch was for. Without one (a project-setup failure) the default
+    /// branch has no agent to name.
+    private func launchError(from error: Error, agent: AgentID? = nil) -> AgentLaunchError {
         switch error {
         case let launch as AgentLaunchError:
             return launch
@@ -4793,9 +4798,8 @@ final class SessionStore: ObservableObject {
         case let openCode as OpenCodeError:
             return .agentFailed(agent: "OpenCode", why: openCode.errorDescription ?? String(describing: openCode))
         default:
-            return .prepareFailed(
-                (error as? LocalizedError)?.errorDescription ?? String(describing: error)
-            )
+            let why = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+            return agent.map { .agentFailed(agent: $0.displayName, why: why) } ?? .prepareFailed(why)
         }
     }
 
@@ -7671,10 +7675,23 @@ final class SessionStore: ObservableObject {
     /// button go through `newSessionBelowActive`/`addProject` instead — so there is no caller
     /// that would ever want `true` here. A client's `+` must not move the desk's selection off
     /// whatever is on screen. See `select(_:selecting:)`.
-    @discardableResult
-    func newSession(inProject id: Repo.ID) -> Session? {
+    ///
+    /// Waits for the launch and returns its real result: the new tab's id, or why it failed.
+    /// `newClaudeTab` cannot be used here. In an Agent Mail project it starts the launch in a
+    /// background task and returns a placeholder at once, so a caller that checks the
+    /// placeholder reports `launch_failed` for every launch there, including the ones that
+    /// open a tab a moment later. A refusal that gives no reason has a nil `error`.
+    func newSession(inProject id: Repo.ID) async -> Result<UUID, NewTabRefusal>? {
         guard let index = repos.firstIndex(where: { $0.id == id }) else { return nil }
-        return newClaudeTab(in: repos[index].url, selecting: false)
+        let url = repos[index].url
+        if preferences?.projectSettings(url.path).flywheelEnabled == true {
+            return await createSession(agent: .claude, in: url.path, selecting: false)
+                .mapError { NewTabRefusal(error: $0) }
+        }
+        // `newSession(in:)` returns an unfiled draft when it refuses a launch. It reports the
+        // reason to the user itself and does not return it.
+        let session = newSession(in: url, selecting: false)
+        return sessionExists(session.id) ? .success(session.id) : .failure(NewTabRefusal(error: nil))
     }
 
     func setCollapsed(_ isCollapsed: Bool, forProjectAt id: Repo.ID) {
@@ -13043,3 +13060,9 @@ enum AnswerAbortLog {
 final class IntakeRetentionTicker {}
 
 extension SessionStore: SessionCommandSink {}
+
+/// Why `SessionStore.newSession(inProject:)` opened no tab. `error` is nil when the launch path
+/// that refused does not return its reason.
+struct NewTabRefusal: Error {
+    let error: AgentLaunchError?
+}

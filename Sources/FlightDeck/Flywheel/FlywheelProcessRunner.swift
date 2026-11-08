@@ -5,6 +5,45 @@ import Foundation
 /// actually spawning `am`.
 protocol FlywheelProcessRunner: Sendable {
     func run(_ executable: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32)
+
+    /// `run`, keeping stderr too. Callers that report a failure want this: `am` prints its reason
+    /// on stderr and nothing on stdout, so a stdout-only caller can say only "(no output)".
+    func runCapturingStderr(
+        _ executable: String, _ args: [String], cwd: String?
+    ) async throws -> (stdout: String, stderr: String, exitCode: Int32)
+}
+
+extension FlywheelProcessRunner {
+    /// A runner with no stderr to offer, which is every test fake that only implements `run`.
+    func runCapturingStderr(
+        _ executable: String, _ args: [String], cwd: String?
+    ) async throws -> (stdout: String, stderr: String, exitCode: Int32) {
+        let (stdout, exitCode) = try await run(executable, args, cwd: cwd)
+        return (stdout, "", exitCode)
+    }
+}
+
+/// Reads a pipe to its end on its own thread, so a child that fills it never blocks while the
+/// caller is busy reading the other one.
+private final class PipeDrain: @unchecked Sendable {
+    private let lock = NSLock()
+    private let finished = DispatchSemaphore(value: 0)
+    private var data = Data()
+
+    init(_ handle: FileHandle) {
+        DispatchQueue.global(qos: .utility).async { [self] in
+            let read = handle.readDataToEndOfFile()
+            lock.withLock { data = read }
+            finished.signal()
+        }
+    }
+
+    /// What arrived, waiting at most `seconds` for the end. Bounded because a daemon the child
+    /// left behind can hold the write end open long after the child itself exited.
+    func collected(within seconds: TimeInterval) -> Data {
+        _ = finished.wait(timeout: .now() + seconds)
+        return lock.withLock { data }
+    }
 }
 
 /// Spawns real processes via `Foundation.Process`, going through `/usr/bin/env` so a
@@ -18,6 +57,13 @@ struct SystemFlywheelProcessRunner: FlywheelProcessRunner {
     var environment: @Sendable () -> [String: String] = { LoginShellPath.repairing() }
 
     func run(_ executable: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
+        let result = try await runCapturingStderr(executable, args, cwd: cwd)
+        return (result.stdout, result.exitCode)
+    }
+
+    func runCapturingStderr(
+        _ executable: String, _ args: [String], cwd: String?
+    ) async throws -> (stdout: String, stderr: String, exitCode: Int32) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = [executable] + args
@@ -28,11 +74,14 @@ struct SystemFlywheelProcessRunner: FlywheelProcessRunner {
 
         let stdoutPipe = Pipe()
         process.standardOutput = stdoutPipe
-        // An undrained stderr pipe is the classic Foundation.Process deadlock shape —
-        // see `LoginShellPath.defaultRun` — even though this call only needs stdout.
-        process.standardError = FileHandle.nullDevice
+        let stderrPipe = Pipe()
+        process.standardError = stderrPipe
 
         try process.run()
+
+        // An undrained stderr pipe is the classic Foundation.Process deadlock shape — see
+        // `LoginShellPath.defaultRun` — so stderr is read from the start, beside stdout.
+        let stderrDrain = PipeDrain(stderrPipe.fileHandleForReading)
 
         // `readDataToEndOfFile()` + `waitUntilExit()` below are synchronous and never poll
         // `Task.isCancelled` — a caller (e.g. `SessionStore.bootFlywheelIdentityIfNeeded`'s
@@ -63,6 +112,7 @@ struct SystemFlywheelProcessRunner: FlywheelProcessRunner {
         }
 
         let stdout = String(data: data, encoding: .utf8) ?? ""
-        return (stdout, terminationStatus)
+        let stderr = String(data: stderrDrain.collected(within: 1), encoding: .utf8) ?? ""
+        return (stdout, stderr, terminationStatus)
     }
 }

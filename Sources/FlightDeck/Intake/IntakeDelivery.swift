@@ -142,8 +142,10 @@ struct IntakeDelivery {
 
         // No `name:` — letting `am` assign one avoids colliding with whatever identity a
         // spawned agent in this same project already registered under a chosen name.
-        let identity = try await FlywheelCoordinator(runner: runner, amPath: amPath)
-            .boot(project: project, program: "flightdeck", model: "n/a", name: nil)
+        let coordinator = FlywheelCoordinator(runner: runner, amPath: amPath)
+        let identity = try await AgentMailBootQueue.shared.inTurn {
+            try await coordinator.boot(project: project, program: "flightdeck", model: "n/a", name: nil)
+        }
         cache[project] = identity.agentName
         try? FileManager.default.createDirectory(at: store.root, withIntermediateDirectories: true)
         try? JSONEncoder().encode(cache).write(to: cacheURL, options: .atomic)
