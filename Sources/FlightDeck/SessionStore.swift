@@ -3188,7 +3188,7 @@ final class SessionStore: ObservableObject {
     }
 
     /// `ensureTerminalCreatable`, for a caller that can afford to await instead of blocking.
-    /// The phone's `.newSession` is the only one. Behaviour is identical in every other
+    /// Every caller that can await should: see `DisplayWaker` for why blocking fails. Behaviour is identical in every other
     /// respect, including the `provider == nil` short-circuit inherited from `canCreateTerminal`.
     func awaitTerminalCreatable(_ policy: DisplayWakePolicy = .wakeIfNeeded) async -> Bool {
         if canCreateTerminal { lastFailedWake = nil; return true }
@@ -3998,8 +3998,8 @@ final class SessionStore: ObservableObject {
         // get that guard for free, and a codex tab created with the display asleep would
         // otherwise be born just as inert as the bug this exists to fix. Reported through
         // `launchFailureReporter` exactly as the neighbouring `launchAccount` failure branch
-        // does, just below.
-        guard ensureTerminalCreatable() else {
+        // does, just below. Awaited, never the blocking twin: see `DisplayWaker`.
+        guard await awaitTerminalCreatable() else {
             let error = AgentLaunchError.terminalUnavailable(displayAsleep: true)
             launchFailureReporter.report(error)
             return .failure(error)
@@ -4054,6 +4054,11 @@ final class SessionStore: ObservableObject {
                 launchFailureReporter.report(failure)
                 return .failure(failure)
             }
+            // The boot above can take seconds, and the display can sleep while it runs. Woken
+            // here, awaited, because `newSession` can only wake it by blocking this actor, and
+            // a blocked actor does not see the wake (`DisplayWaker`). A wake that fails is
+            // `newSession`'s to report.
+            _ = await awaitTerminalCreatable()
             // `newSession` now owns the lease: it files it with the tab, or releases it if the
             // terminal cannot be created after all.
             leaseHandedOff = true
@@ -4061,8 +4066,7 @@ final class SessionStore: ObservableObject {
                 in: url, at: index, account: explicit, selecting: selecting,
                 flywheelIdentity: identity, overrides: overrides, agent: agent, resolved: resolution
             )
-            // The boot above can take seconds, and the display can sleep while it runs. Given a
-            // `resolved`, the terminal is the only thing `newSession` can refuse over, and it has
+            // Given a `resolved`, the terminal is the only thing `newSession` can refuse over, and it has
             // already told the user. Its unfiled draft is not a tab, so this is not a success.
             guard sessionExists(created.id) else { return .failure(.terminalUnavailable(displayAsleep: true)) }
             return .success(created.id)
@@ -4162,6 +4166,8 @@ final class SessionStore: ObservableObject {
         // neighbours even after the tab is closed.
         if agent == .codex { codexThreadsEverPinned.insert(binding.conversationID) }
         let adapter = adapter(for: instance)
+        // `prepare` and the boot above can take seconds, and the display can sleep while they run.
+        _ = await awaitTerminalCreatable()
         addSession(
             session,
             in: url,

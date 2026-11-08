@@ -82,8 +82,7 @@ protocol DisplayWaking: Sendable {
 
     /// Async twin of `wakeAndWaitForDrawable`. Same contract, but **yields** between polls
     /// instead of blocking, so a caller on the main actor releases it while the display comes
-    /// up. Only the phone path uses this; every Mac-local creation path is synchronous and
-    /// documented as needing to stay that way.
+    /// up. A caller on the main actor needs this one: see `DisplayWaker`.
     func wakeAndWaitForDrawable(timeout: TimeInterval) async -> Bool
 }
 
@@ -98,6 +97,12 @@ protocol DisplayWaking: Sendable {
 /// **One declaration is enough and nothing needs releasing.** The display stayed active for
 /// at least 3s after a single call, which is ample to fork a shell. This deliberately does
 /// not hold an assertion open: the screen should go back to sleep on its own schedule.
+///
+/// **The blocking twin does not see a wake when it runs on the main thread.** CoreGraphics tells
+/// this process about the wake on the main thread, so polling there blocks the delivery it is
+/// waiting for. Measured on 2026-11-08 (n=2): WindowServer reported Did Wake 0.26s after Will
+/// Wake, and the app received `kCGSDisplayDidWake` 1.5s after Will Wake, which is `wakeTimeout`.
+/// The screen lit and the launch was refused anyway. Anything that can await must use the async twin.
 struct DisplayWaker: DisplayWaking {
     /// The probe to poll. Injected so the polling and timeout logic is testable without a
     /// display; the IOKit call below is the only part that cannot be.

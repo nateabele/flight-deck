@@ -258,6 +258,49 @@ final class FlywheelSpawnTests: XCTestCase {
         XCTAssertTrue(store.repos.isEmpty || store.repos.allSatisfy { $0.sessions.isEmpty })
     }
 
+    /// The 2026-11-08 refusal: the display slept during the boot, the wake worked, and the launch
+    /// was refused anyway because it blocked the main actor while it waited.
+    func testADisplayThatSleepsDuringTheBootIsWokenWithoutBlockingAndTheTabOpens() async {
+        final class SleepingDisplay: DisplayInspecting, @unchecked Sendable {
+            private let lock = NSLock()
+            private var awake = true
+            var isDrawable: Bool { lock.withLock { awake } }
+            func set(_ value: Bool) { lock.withLock { awake = value } }
+        }
+        final class AsyncOnlyWaker: DisplayWaking, @unchecked Sendable {
+            let display: SleepingDisplay
+            init(_ display: SleepingDisplay) { self.display = display }
+            func wakeAndWaitForDrawable(timeout: TimeInterval) -> Bool {
+                XCTFail("a launch must use the async wake")
+                return false
+            }
+            func wakeAndWaitForDrawable(timeout: TimeInterval) async -> Bool {
+                display.set(true)
+                return true
+            }
+        }
+        final class SleepOnBoot: FlywheelProcessRunner, @unchecked Sendable {
+            let display: SleepingDisplay
+            init(_ display: SleepingDisplay) { self.display = display }
+            func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
+                display.set(false)
+                return (#"{"agent":{"name":"BlueFalcon"},"inbox":[]}"#, 0)
+            }
+        }
+        let url = project()
+        let preferences = PreferencesStore(persistence: nil)
+        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
+        let display = SleepingDisplay()
+        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: SleepOnBoot(display)))
+        store.display = display
+        store.displayWaker = AsyncOnlyWaker(display)
+
+        guard case .success(let id) = await store.createSession(agent: .claude, in: url.path, selecting: false) else {
+            return XCTFail("a display that wakes must not refuse the launch")
+        }
+        XCTAssertTrue(store.sessionExists(id))
+    }
+
     /// The swarm banner and the alert both read this. It named Codex for every agent.
     func testAClaudeBootFailureIsNotLabelledCodex() async {
         let url = project()
