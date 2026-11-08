@@ -195,6 +195,20 @@ public enum CLIHelp {
                     arguments: [sessionArg]
                 ),
                 Page(
+                    name: "move", summary: "move a session's conversation to another project",
+                    usage: ["flightdeck move S P"],
+                    about: """
+                    Moves session S's conversation into project P, in the same tab: the tab is
+                    filed under P, the agent's transcript moves into P's transcript directory, and
+                    the agent resumes running in P. Anything it was running stops first and picks
+                    up again there. P need not be open in the sidebar yet: an existing directory
+                    is opened as a project. Dragging a tab to another project in the sidebar only
+                    refiles it; the agent keeps running where it was. Claude sessions only.
+                    """,
+                    arguments: [sessionArg, ("P", "the project: . or here, its path, its name, 4+ leading characters of its id, or the path of a directory to open as one")],
+                    examples: ["flightdeck move self ~/Projects/other", "flightdeck move DuckDB quarry"]
+                ),
+                Page(
                     name: "reopen", summary: "reopen a closed session",
                     usage: ["flightdeck reopen ID"],
                     about: "Reopens a recently closed session. Find its id with flightdeck closed.",
@@ -248,7 +262,7 @@ public enum CLIHelp {
                 Page(
                     name: "open", summary: "open a past conversation in a new tab",
                     usage: ["flightdeck open CONVO [--project PATH]"],
-                    about: "Resumes past conversation CONVO, as found by flightdeck search, in a new tab of the project at PATH. A cloud session (cse_...) is teleported into a checkout of its repository; --project names the checkout when the Mac cannot find one.",
+                    about: "Resumes past conversation CONVO, as found by flightdeck search, in a new tab of the project at PATH. A cloud session (cse_...) is teleported into a checkout of its repository; --project names the checkout when the Mac cannot find one. A conversation that is already open selects its tab wherever it is filed, and says so when that is not PATH; flightdeck move moves it.",
                     arguments: [("CONVO", "the conversation id from flightdeck search")],
                     options: [("--project PATH", "the project directory to open it in; required for a local conversation, optional for a cloud session")]
                 ),

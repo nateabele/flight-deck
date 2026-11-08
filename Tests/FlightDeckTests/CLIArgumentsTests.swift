@@ -85,6 +85,11 @@ final class CLIArgumentsTests: XCTestCase {
                        .timeline(session: "s", anchor: .before(900), limit: 5))
     }
     func testReopenNeedsAFullUUID() { XCTAssertThrowsError(try parse("reopen", "abcd")) }
+    func testMoveTakesASessionAndAProject() throws {
+        XCTAssertEqual(try parse("move", "self", "quarry").command, .move(session: "self", project: "quarry"))
+        XCTAssertThrowsError(try parse("move", "self"))
+        XCTAssertThrowsError(try parse("move"))
+    }
     func testUnknownVerbIsAUsageError() {
         XCTAssertThrowsError(try parse("frobnicate")) { XCTAssertTrue(($0 as? CLIUsageError)?.message.contains("frobnicate") == true) }
     }

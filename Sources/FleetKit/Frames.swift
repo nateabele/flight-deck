@@ -1148,6 +1148,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     /// The reply to `FleetRequest.accountSwitch`. Unsequenced, like `page`; sent before the
     /// move it announces begins.
     case accountSwitched(cid: Int, WireAccountSwitchResult)
+    /// The reply to `FleetRequest.sessionMove`. Unsequenced, like `page`; sent before the move
+    /// it announces begins.
+    case projectMoved(cid: Int, WireProjectMoveResult)
 
     // The replies to `FleetRequest.infra` (see `InfraControlWire.swift`). Unsequenced and sent
     // only to the local CLI that asked, like the delegation replies; `up` and `down` stream.
@@ -1171,7 +1174,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case conversations, hits, session, closed, detail, plan, hosts, info
         case run, stream, data, status, runs, patch, applied, recipes, problems, offset, usage
         case line, machine, machines, orphans, unreadable, checks, choices, switched, budget
-        case file, thread, review
+        case file, thread, review, moved
     }
 
     /// Undotted, deliberately, and the newer five along with it — see the decoder below.
@@ -1181,7 +1184,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case delegateStarted, delegateNotice, delegateOutput, delegateExit, delegateRuns
         case delegatePatch, delegateApplied, recipes, recipeCheck, hostDisk
         case infraProgress, infraMachine, infraList, infraDoctor, infraDone, infraBudget
-        case accountChoices, accountSwitched
+        case accountChoices, accountSwitched, projectMoved
         case fileChunk
     }
 
@@ -1355,6 +1358,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             try c.encode(Tag.accountSwitched, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(result, forKey: .switched)
+        case .projectMoved(let cid, let result):
+            try c.encode(Tag.projectMoved, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(result, forKey: .moved)
         }
     }
 
@@ -1501,6 +1508,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             case .accountSwitched:
                 self = .accountSwitched(cid: try c.decode(Int.self, forKey: .cid),
                                         try c.decode(WireAccountSwitchResult.self, forKey: .switched))
+            case .projectMoved:
+                self = .projectMoved(cid: try c.decode(Int.self, forKey: .cid),
+                                     try c.decode(WireProjectMoveResult.self, forKey: .moved))
             }
             return
         }
@@ -1527,7 +1537,8 @@ public extension ServerFrame {
              .delegatePatch(let cid, _), .delegateApplied(let cid, _), .recipes(let cid, _),
              .recipeCheck(let cid, _), .hostDisk(let cid, _), .infraProgress(let cid, _),
              .infraMachine(let cid, _), .infraList(let cid, _, _, _), .infraDoctor(let cid, _), .infraDone(let cid),
-             .infraBudget(let cid, _), .accountChoices(let cid, _), .accountSwitched(let cid, _):
+             .infraBudget(let cid, _), .accountChoices(let cid, _), .accountSwitched(let cid, _),
+             .projectMoved(let cid, _):
             return cid
         }
     }

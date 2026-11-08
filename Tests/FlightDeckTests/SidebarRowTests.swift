@@ -12,6 +12,19 @@ final class SidebarRowTests: XCTestCase {
         )
     }
 
+    /// A row drawn as it was before its tab moved still names the old project. The tab must be
+    /// found all the same, or the row draws empty and the tab vanishes from the sidebar.
+    func testARowNamingItsTabsOldProjectStillFindsTheTab() {
+        let from = repo("/from", sessions: 1), to = repo("/to", sessions: 0)
+        let tab = from.sessions[0]
+        let stale = SidebarRow.session(tab.id, project: from.id)
+        let moved = [Repo(url: from.url, sessions: []), Repo(url: to.url, sessions: [tab])]
+
+        guard case .session(let id, _) = stale else { return XCTFail() }
+        XCTAssertEqual(SidebarRow.session(id, in: moved)?.id, tab.id)
+        XCTAssertNil(SidebarRow.session(UUID(), in: moved))
+    }
+
     func testExpandedProjectYieldsHeaderThenItsSessions() {
         let a = repo("/w/a", sessions: 2)
 

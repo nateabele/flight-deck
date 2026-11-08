@@ -265,6 +265,11 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// label or id (`flightdeck account switch`). Answered with `WireAccountSwitchResult`
     /// BEFORE the move starts: the agent that asked is the one the move retires.
     case accountSwitch(session: UUID, target: String)
+    /// Moves tab `session`'s conversation into the project at `projectPath`, an absolute path
+    /// that need not be open yet (`flightdeck move`): its transcript, the agent's working
+    /// directory, and the tab's place in the sidebar. Answered with `WireProjectMoveResult`
+    /// BEFORE the move starts, for `accountSwitch`'s reason.
+    case sessionMove(session: UUID, projectPath: String)
     /// Up to `limit` bytes of a file a link in tab `session`'s transcript names, from
     /// `offset`. `path` is the link as written — absolute, `~/`, or relative, which the Mac
     /// resolves against the tab's working directory, because that is what the agent that
@@ -300,6 +305,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case hostInfo = "host.info"
         case accountList = "account.list"
         case accountSwitch = "account.switch"
+        case sessionMove = "session.move"
         case fileRead = "file.read"
     }
 
@@ -378,6 +384,10 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             try c.encode(Op.accountSwitch, forKey: .op)
             try c.encode(session, forKey: .session)
             try c.encode(target, forKey: .target)
+        case .sessionMove(let session, let projectPath):
+            try c.encode(Op.sessionMove, forKey: .op)
+            try c.encode(session, forKey: .session)
+            try c.encode(projectPath, forKey: .projectPath)
         case .fileRead(let session, let path, let offset, let limit, let maxPixel):
             try c.encode(Op.fileRead, forKey: .op)
             try c.encode(session, forKey: .session)
@@ -477,6 +487,9 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case .accountSwitch:
             self = .accountSwitch(session: try c.decode(UUID.self, forKey: .session),
                                   target: try c.decode(String.self, forKey: .target))
+        case .sessionMove:
+            self = .sessionMove(session: try c.decode(UUID.self, forKey: .session),
+                                projectPath: try c.decode(String.self, forKey: .projectPath))
         case .fileRead:
             self = .fileRead(session: try c.decode(UUID.self, forKey: .session),
                              path: try c.decode(String.self, forKey: .path),

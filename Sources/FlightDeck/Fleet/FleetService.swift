@@ -1091,6 +1091,10 @@ final class FleetService: ObservableObject {
             // Answered synchronously, and the move starts only after this reply (the store
             // schedules it): the claude process that asked is the one the move kills.
             reply(.accountSwitched(cid: cid, store.requestAccountSwitch(session, target: target)))
+        case .sessionMove(let session, let projectPath):
+            guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
+            // Synchronous for `accountSwitch`'s reason: the move starts after this reply.
+            reply(.projectMoved(cid: cid, store.requestProjectMove(session, toProjectAt: projectPath)))
         case .delegate(let delegate):
             // Local callers only: a run belongs to the tab whose token started it, and a phone
             // has no tab and no token, so nothing it started could ever be owned, listed or

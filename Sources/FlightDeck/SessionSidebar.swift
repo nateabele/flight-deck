@@ -461,9 +461,9 @@ struct SessionSidebar: View {
                         .selectionDisabled()
                     }
 
-                case .session(let sessionID, let projectID):
-                    if let repo = store.repos.first(where: { $0.id == projectID }),
-                       let session = repo.sessions.first(where: { $0.id == sessionID }) {
+                case .session(let sessionID, _):
+                    // By id alone: see `SidebarRow.session(_:in:)`.
+                    if let session = SidebarRow.session(sessionID, in: store.repos) {
                         SessionRow(
                             store: store,
                             session: session,

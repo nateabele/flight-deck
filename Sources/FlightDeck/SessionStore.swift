@@ -1923,6 +1923,164 @@ final class SessionStore: ObservableObject {
                        continuing: wound.cutShort)
     }
 
+    // MARK: - flightdeck move
+
+    /// Typed into a moved conversation whose work the move cut short.
+    static let projectMoveContinuePrompt =
+        "Keep going. Flight Deck just moved this conversation to another project, which interrupted your last turn "
+        + "and stopped any background tasks or subagents it had running. Your working directory changed. "
+        + "Restart anything that is still needed."
+
+    /// Moves tab `id`'s conversation into the project at `projectPath` (`flightdeck move`): the
+    /// tab is filed under that project AND its agent runs there.
+    ///
+    /// **Why filing alone is not enough.** A sidebar drag (`moveSession`) only refiles the tab;
+    /// `claude` keeps running in the old directory and writing the transcript there, because
+    /// `claude --resume` finds a conversation only under the project directory its cwd encodes.
+    /// So the conversation still belongs to the old project: a relaunch resumes it there, and
+    /// search lists it there. This moves the transcript into the new project's directory and
+    /// resumes `claude` in the new project, in the same tab, the way `/switch-account` moves one
+    /// between account homes.
+    ///
+    /// Answered before the move starts, like `requestAccountSwitch`: the agent that asked may be
+    /// the one the move retires.
+    func requestProjectMove(_ id: UUID, toProjectAt projectPath: String,
+                            directoryExists: (String) -> Bool = { path in
+                                var isDirectory: ObjCBool = false
+                                return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+                                    && isDirectory.boolValue
+                            }) -> WireProjectMoveResult {
+        guard let session = session(for: id) else {
+            return WireProjectMoveResult(ok: false, message: "No such tab.")
+        }
+        let target = URL(fileURLWithPath: projectPath, isDirectory: true).standardizedFileURL
+        guard directoryExists(target.path) else {
+            return WireProjectMoveResult(ok: false, message: "\(target.path) is not a directory.")
+        }
+        // The project's own recorded path when it is open, as `moveSession` files it.
+        let project = indexOfRepo(for: target).map { repos[$0].url } ?? target
+        if let refusal = projectMoveRefusal(for: session) {
+            return WireProjectMoveResult(ok: false, message: refusal)
+        }
+        let name = project.lastPathComponent
+        if Self.comparablePath(session.workingDirectory) == Self.comparablePath(project.path),
+           Self.comparablePath(session.transcriptDirectory) == Self.comparablePath(project.path) {
+            return WireProjectMoveResult(ok: true, message: "Already in “\(name)”.")
+        }
+        rollingOver.insert(id)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: self?.accountSwitchDelay ?? .zero)
+            await self?.beginProjectMove(id, to: project)
+        }
+        return WireProjectMoveResult(
+            ok: true,
+            message: "Moving this conversation to “\(name)”. Anything still running stops first and picks up again there.",
+            to: project.path)
+    }
+
+    private func projectMoveRefusal(for session: Session) -> String? {
+        let id = session.id
+        // Claude only, for now: its transcript is the one keyed by the agent's cwd. The others
+        // keep conversations by id, but none has been probed resuming from another directory.
+        guard session.agent == .claude else {
+            return "Only claude conversations can move to another project so far."
+        }
+        if session.cloudSessionID != nil {
+            return "This tab is a cloud session's local copy; it stays in its teleport worktree."
+        }
+        if swarmServiceIfBuilt?.agentRecord(id) != nil {
+            return "This tab is a swarm agent; its project is the swarm's."
+        }
+        if sleepController.asleep.contains(id) { return "This tab is asleep. Open it, then try again." }
+        if rollingOver.contains(id) { return "This conversation is already being moved." }
+        if accountIsMissing(for: session) { return "This tab's account is missing, so its transcript cannot be found." }
+        return nil
+    }
+
+    /// The move itself: wind the agent down, stop it, move its transcript, file the tab under
+    /// `project`, and resume it there. A transcript that cannot be moved leaves the agent
+    /// resuming where it was, filed where it was.
+    private func beginProjectMove(_ id: UUID, to project: URL) async {
+        defer { rollingOver.remove(id) }
+        guard session(for: id) != nil else { return }
+        let wound = await windDown(id)
+        guard let old = session(for: id) else { return }
+
+        // `claude` encodes `process.cwd()`, which has symlinks resolved, into the transcript's
+        // directory name. The tab's project keeps the path as the user named it.
+        let cwd = project.resolvingSymlinksInPath().path
+        let root = transcriptsRoot(forAccount: old.accountID)
+        let name = "\(old.pinnedConversationID.uuidString.lowercased()).jsonl"
+        let source = [old.transcriptPath.map { URL(fileURLWithPath: $0) },
+                      expectedTranscriptURL(for: old, cwd: old.transcriptDirectory)]
+            .compactMap { $0 }.first(where: TransferFiles.exists)
+            ?? ClaudeConversationTransfer.find(name, under: root)
+        let destination = ClaudeSession.transcriptURL(
+            sessionID: old.pinnedConversationID, workingDirectory: cwd, projectsRoot: root)
+
+        // Retire the agent first, so nothing writes the source while it moves.
+        tearDownSurface(for: id)
+        daemonControl.terminate(id)
+        stopWatching(id)
+
+        var moved = true
+        if let source, source.standardizedFileURL != destination.standardizedFileURL {
+            do {
+                try TransferFiles.relocate(source, to: destination)
+                let sidecar = ClaudeConversationTransfer.sidecar(of: source, old)
+                if TransferFiles.exists(sidecar) {
+                    try TransferFiles.relocate(sidecar, to: ClaudeConversationTransfer.sidecar(of: destination, old))
+                }
+                let home = root.deletingLastPathComponent()
+                recordTranscriptMove(conversationID: old.pinnedConversationID.uuidString, agent: old.agent,
+                                     from: home, to: home,
+                                     files: [MovedTranscript(from: source.path, to: destination.path)],
+                                     reason: "move-project")
+            } catch {
+                moved = false
+                notifier?.notify(sessionID: id, title: "Could not move to “\(project.lastPathComponent)”", subtitle: old.title,
+                                 body: "Moving this conversation's transcript failed (\(error.localizedDescription)), so it resumed where it was.")
+            }
+        }
+
+        // Re-found: the tab may have closed while it wound down.
+        guard let at = locate(id) else { return }
+        if moved {
+            var updated = repos[at.repo].sessions[at.session]
+            updated.transcriptDirectory = cwd
+            if updated.transcriptPath != nil || source != nil { updated.transcriptPath = destination.path }
+            repos[at.repo].sessions[at.session] = updated
+            moveSession(id, toProjectAt: project)
+        }
+        statuses.removeValue(forKey: id)
+        // The anchor named the retired process; see `rollOver`.
+        anchors.removeValue(forKey: id)
+        guard let current = session(for: id) else { return }
+        resetComposerReadiness(for: id, conversation: current.pinnedConversationID)
+        persist()
+
+        let adapter = adapter(for: instance(for: current))
+        let command = adapter.resumeCommand(adapter.binding(for: current), current,
+                                            options(for: current.agent, project: current.workingDirectory))
+        makeAttachSurface(id: id, typed: command)
+        report(terminalSize, to: id)
+        provider?.tick()
+        startWatching(tabID: id)
+
+        if let draft = wound.draft, !draft.isEmpty {
+            pendingDrafts[id] = DeferredPrompt(text: draft, deadline: now().addingTimeInterval(Self.draftRestoreWindow))
+        }
+        if wound.cutShort {
+            pendingPrompts[id] = DeferredPrompt(text: Self.projectMoveContinuePrompt,
+                                                deadline: now().addingTimeInterval(Self.resumePromptWindow))
+        }
+        if wound.draft == nil {
+            notifier?.notify(sessionID: id, title: "Unsent text not carried to “\(project.lastPathComponent)”", subtitle: current.title,
+                             body: "Flight Deck could not read this tab’s composer before moving it, so any text you had not sent stayed behind.")
+        }
+        objectWillChange.send()
+    }
+
     /// Pastes each carried draft into its resumed agent's composer, once that composer is on
     /// screen. Pasted, never submitted (`sendText` is a bracketed paste; no Return). A box that
     /// already holds text means the user typed before the restore got there: theirs wins, and
@@ -11087,8 +11245,16 @@ final class SessionStore: ObservableObject {
             // a tab under a phantom project every time `EnterWorktree` ran. Moving into a
             // project that is *already* open remains allowed: the resumed-into-another-
             // project case §7 of the pinning design describes.
+            //
+            // And only when `claude` has moved: a directory it was already writing from (the
+            // tab's `transcriptDirectory` before this tick) is no evidence about the project.
+            // A tab filed under another project by hand runs `claude` in its old directory, and
+            // every tick reports that directory. Read as a move, it put the tab back in its old
+            // project one tick after the user moved it (`moveSession`, `openConversation` with
+            // `--project`).
             if let reported = resolution.reportedDirectory,
                Self.comparablePath(reported) != Self.comparablePath(session.workingDirectory),
+               Self.comparablePath(reported) != Self.comparablePath(session.transcriptDirectory),
                let destination = indexOfRepo(
                    for: URL(fileURLWithPath: reported, isDirectory: true)
                ) {
