@@ -1912,6 +1912,15 @@ final class SessionStore: ObservableObject {
         guard session(for: id) != nil else { rollingOver.remove(id); return }
         let wound = await windDown(id)
         guard let session = session(for: id) else { rollingOver.remove(id); return }
+        // Before anything is stopped: the move ends by building a new terminal, and one built
+        // with the display asleep is inert, so the old agent would be gone and nothing would
+        // replace it. See `wakeIfAsleep`, where a thaw's rollover is guarded the same way.
+        guard await awaitTerminalCreatable() else {
+            rollingOver.remove(id)
+            notifier?.notify(sessionID: id, title: "Could not move to “\(account.displayName)”", subtitle: session.title,
+                             body: Self.displayAsleepMoveBody)
+            return
+        }
         if wound.draft == nil {
             notifier?.notify(sessionID: id, title: "Unsent text not carried to “\(account.displayName)”", subtitle: session.title,
                              body: "Flight Deck could not read this tab’s composer before moving it, so any text you had not sent stayed behind.")
@@ -1922,6 +1931,11 @@ final class SessionStore: ObservableObject {
         await rollOver(id, to: account, resolution: resolution, draft: wound.draft ?? "", origin: .requested,
                        continuing: wound.cutShort)
     }
+
+    /// Why a requested move (`flightdeck move`, `/switch-account`) did nothing.
+    static let displayAsleepMoveBody =
+        "This Mac's display is asleep and would not wake, so Flight Deck could not start the moved agent. "
+        + "Nothing was moved and the agent is still running here. Try again."
 
     // MARK: - flightdeck move
 
@@ -2005,6 +2019,14 @@ final class SessionStore: ObservableObject {
         guard session(for: id) != nil else { return }
         let wound = await windDown(id)
         guard let old = session(for: id) else { return }
+        // Before the agent is stopped, for `beginRequestedMove`'s reason. Seen live on
+        // 2026-11-07: a move made a minute after the display slept again retired the agent and
+        // left the tab with an inert terminal and no claude behind it.
+        guard await awaitTerminalCreatable() else {
+            notifier?.notify(sessionID: id, title: "Could not move to “\(project.lastPathComponent)”", subtitle: old.title,
+                             body: Self.displayAsleepMoveBody)
+            return
+        }
 
         // `claude` encodes `process.cwd()`, which has symlinks resolved, into the transcript's
         // directory name. The tab's project keeps the path as the user named it.
