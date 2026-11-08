@@ -1604,10 +1604,18 @@ final class FleetService: ObservableObject {
             return .err(cid: cid, code: "launch_failed", message: "no such agent/account row for this project")
         }
         // A plain `+`, or a menu row that no longer matches: the project's defaults.
-        guard let session = store.newSession(inProject: project) else { return .err(cid: cid, code: "unknown_project") }
-        // `newSession` returns an unfiled draft when it refuses a launch; that is not a tab.
-        guard store.sessionExists(session.id) else { return .err(cid: cid, code: "launch_failed") }
-        return .session(cid: cid, session.id)
+        switch await store.newSession(inProject: project) {
+        case nil:
+            return .err(cid: cid, code: "unknown_project")
+        case .success(let id) where store.sessionExists(id):
+            return .session(cid: cid, id)
+        case .success:
+            return .err(cid: cid, code: "launch_failed")
+        case .failure(let refusal):
+            // The reason goes in `message`: without it, `flightdeck new` prints only
+            // `launch_failed`, and the cause can only be found by repeating the launch with an override.
+            return .err(cid: cid, code: "launch_failed", message: refusal.error?.errorDescription)
+        }
     }
 
     private func apply(

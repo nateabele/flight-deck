@@ -28,6 +28,25 @@ final class FlywheelSpawnTests: XCTestCase {
         }
     }
 
+    /// Refuses a second `am` while one runs, as the real mailbox lock does.
+    private final class OverlapRefusingRunner: FlywheelProcessRunner, @unchecked Sendable {
+        private let lock = NSLock()
+        private var held = false
+        private var refused = 0
+        var overlaps: Int { lock.withLock { refused } }
+        func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
+            let acquired = lock.withLock { () -> Bool in
+                if held { refused += 1; return false }
+                held = true
+                return true
+            }
+            guard acquired else { return ("", 1) }
+            try await Task.sleep(nanoseconds: 20_000_000)
+            lock.withLock { held = false }
+            return (blueFalconJSON, 0)
+        }
+    }
+
     private static let blueFalconJSON = #"{"agent":{"name":"BlueFalcon"},"inbox":[]}"#
 
     /// Answers `thread/start` and accepts everything else, so a codex creation completes
@@ -139,6 +158,120 @@ final class FlywheelSpawnTests: XCTestCase {
         XCTAssertTrue(store.repos.flatMap(\.sessions).isEmpty,
                       "a boot failure must leave no tab behind, exactly like any other launch refusal")
         XCTAssertEqual(reporter.reported.count, 1, "the refusal must reach the user")
+    }
+
+    /// The swarm's real shape: several launches at once in one project, against an `am` that
+    /// refuses to overlap. All of them must get a tab.
+    func testABurstOfClaudeSessionsAllBootBecauseBootsTakeTurns() async {
+        let url = project()
+        let preferences = PreferencesStore(persistence: nil)
+        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
+        let runner = OverlapRefusingRunner()
+        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: runner))
+
+        async let first = store.createSession(agent: .claude, in: url.path, selecting: false)
+        async let second = store.createSession(agent: .claude, in: url.path, selecting: false)
+        async let third = store.createSession(agent: .claude, in: url.path, selecting: false)
+        let results = await [first, second, third]
+
+        for result in results {
+            guard case .success = result else { return XCTFail("every launch should boot: \(result)") }
+        }
+        XCTAssertEqual(runner.overlaps, 0)
+    }
+
+    /// The phone's and the CLI's plain `+` in an Agent Mail project. It used to return
+    /// `newClaudeTab`'s placeholder, which FleetService reported as `launch_failed` while the
+    /// real launch went on and opened a tab anyway.
+    func testAPlainNewTabInAFlywheelProjectWaitsForItsLaunchAndNamesTheTab() async throws {
+        let url = project()
+        let preferences = PreferencesStore(persistence: nil)
+        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
+        let fake = FakeRunner(stdout: Self.blueFalconJSON)
+        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
+        guard case .success = await store.createSession(agent: .claude, in: url.path, selecting: false) else {
+            return XCTFail("the fixture's first tab should launch")
+        }
+        let projectID = try XCTUnwrap(store.repos.first?.id)
+
+        let result = await store.newSession(inProject: projectID)
+
+        guard case .success(let id) = result else { return XCTFail("expected a tab, got \(String(describing: result))") }
+        XCTAssertTrue(store.sessionExists(id), "the id returned must be a real tab, not a placeholder")
+        XCTAssertEqual(store.repos.first?.sessions.count, 2)
+    }
+
+    /// The other half of the same fix: a real failure carries its reason back to the caller.
+    func testAPlainNewTabWhoseBootFailsReturnsTheReason() async throws {
+        let url = project()
+        let preferences = PreferencesStore(persistence: nil)
+        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
+        let fake = FakeRunner(stdout: Self.blueFalconJSON)
+        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
+        guard case .success = await store.createSession(agent: .claude, in: url.path, selecting: false) else {
+            return XCTFail("the fixture's first tab should launch")
+        }
+        let projectID = try XCTUnwrap(store.repos.first?.id)
+        fake.stdout = ""
+        fake.exitCode = 1
+
+        let result = await store.newSession(inProject: projectID)
+
+        guard case .failure(let refusal) = result else { return XCTFail("expected a refusal, got \(String(describing: result))") }
+        let reason = try XCTUnwrap(refusal.error?.errorDescription)
+        XCTAssertTrue(reason.contains("Agent Mail start-session failed"), reason)
+        XCTAssertEqual(store.repos.first?.sessions.count, 1, "a failed launch opens no tab")
+    }
+
+    /// A display that sleeps during the boot opens no tab. That used to come back as `.success`
+    /// with the id of a draft that was never filed, so the caller had no reason to give.
+    func testADisplayThatSleepsDuringTheBootIsAFailureNotASuccess() async {
+        final class SleepingDisplay: DisplayInspecting, @unchecked Sendable {
+            private let lock = NSLock()
+            private var awake = true
+            var isDrawable: Bool { lock.withLock { awake } }
+            func sleep() { lock.withLock { awake = false } }
+        }
+        struct NoWake: DisplayWaking {
+            func wakeAndWaitForDrawable(timeout: TimeInterval) -> Bool { false }
+            func wakeAndWaitForDrawable(timeout: TimeInterval) async -> Bool { false }
+        }
+        final class SleepOnBoot: FlywheelProcessRunner, @unchecked Sendable {
+            let display: SleepingDisplay
+            init(_ display: SleepingDisplay) { self.display = display }
+            func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
+                display.sleep()
+                return (#"{"agent":{"name":"BlueFalcon"},"inbox":[]}"#, 0)
+            }
+        }
+        let url = project()
+        let preferences = PreferencesStore(persistence: nil)
+        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
+        let display = SleepingDisplay()
+        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: SleepOnBoot(display)))
+        store.display = display
+        store.displayWaker = NoWake()
+
+        guard case .failure(.terminalUnavailable) = await store.createSession(agent: .claude, in: url.path, selecting: false) else {
+            return XCTFail("no tab was opened, so this must not be a success")
+        }
+        XCTAssertTrue(store.repos.isEmpty || store.repos.allSatisfy { $0.sessions.isEmpty })
+    }
+
+    /// The swarm banner and the alert both read this. It named Codex for every agent.
+    func testAClaudeBootFailureIsNotLabelledCodex() async {
+        let url = project()
+        let preferences = PreferencesStore(persistence: nil)
+        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
+        let fake = FakeRunner(stdout: "", exitCode: 1)
+        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: fake))
+
+        guard case .failure(let error) = await store.createSession(agent: .claude, in: url.path) else {
+            return XCTFail("expected a failure")
+        }
+        let text = error.errorDescription ?? ""
+        XCTAssertTrue(text.hasPrefix("Could not start the Claude session:"), text)
+        XCTAssertFalse(text.contains("Codex"), text)
     }
 
     // MARK: - `createSession`, codex branch

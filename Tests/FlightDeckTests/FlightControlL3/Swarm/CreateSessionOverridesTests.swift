@@ -44,7 +44,7 @@ final class CreateSessionOverridesTests: XCTestCase {
         let (store, provider) = makeStore()
         let result = await store.createSession(agent: .claude, in: "/tmp/p", selecting: false,
                                                overrides: LaunchOverrides(model: nil, knobs: ["persona": "x"]))
-        guard case .failure(.prepareFailed(let why)) = result else { return XCTFail("expected a refusal") }
+        guard case .failure(.agentFailed(_, let why)) = result else { return XCTFail("expected a refusal") }
         XCTAssertTrue(why.contains("persona"))
         XCTAssertTrue(provider.configs.isEmpty, "a refused override must not open a tab")
     }
@@ -54,7 +54,7 @@ final class CreateSessionOverridesTests: XCTestCase {
         let fake = FakeRoutingCapabilities(); fake.agent = .claude
         fake.overridesResult = .unsupported(reason: "nope")
         store.routingCapabilities = RoutingCapabilityRegistry([fake])
-        guard case .failure(.prepareFailed("nope")) = store.launchOptions(
+        guard case .failure(.agentFailed(_, "nope")) = store.launchOptions(
             for: .claude, project: "/tmp/p", overrides: LaunchOverrides(model: "m", knobs: [:])) else {
             return XCTFail("the registry's answer must decide")
         }
