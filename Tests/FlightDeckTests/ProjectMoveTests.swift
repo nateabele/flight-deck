@@ -50,6 +50,21 @@ final class ProjectMoveTests: XCTestCase {
         }
     }
 
+    /// Asleep, and a waker that cannot wake it: the display a Mac has overnight.
+    private final class SleepingDisplay: DisplayInspecting, @unchecked Sendable { var isDrawable = false }
+    private final class UnwakeableDisplay: DisplayWaking, @unchecked Sendable {
+        private(set) var calls = 0
+        func wakeAndWaitForDrawable(timeout: TimeInterval) -> Bool { calls += 1; return false }
+        func wakeAndWaitForDrawable(timeout: TimeInterval) async -> Bool { calls += 1; return false }
+    }
+
+    private final class Notices: Notifying {
+        var posted: [(title: String, body: String)] = []
+        func requestAuthorization() {}
+        func notify(sessionID: UUID, title: String, subtitle: String, body: String) { posted.append((title, body)) }
+        func withdraw(sessionID: UUID) {}
+    }
+
     private var suite: URL!
     private var retained: [AnyObject] = []
 
@@ -199,6 +214,29 @@ final class ProjectMoveTests: XCTestCase {
         await settle(rig)
 
         XCTAssertEqual(project(of: rig), elsewhere.path)
+    }
+
+    /// Seen live on 2026-11-07: a move made while the display slept retired the agent and built
+    /// an inert terminal, leaving the tab with no claude at all. Nothing may be stopped until a
+    /// terminal can be built.
+    func testAMoveWithTheDisplayAsleepAndUnwakeableStopsNothingAndMovesNothing() async throws {
+        let rig = try rig()
+        let notices = Notices(), waker = UnwakeableDisplay()
+        rig.store.notifier = notices
+        rig.store.display = SleepingDisplay()
+        rig.store.displayWaker = waker
+        let configsBefore = rig.provider.configs.count
+
+        XCTAssertTrue(rig.store.requestProjectMove(rig.tab.id, toProjectAt: rig.to.path).ok)
+        await settle(rig)
+
+        XCTAssertGreaterThan(waker.calls, 0, "the display was asked to wake")
+        XCTAssertEqual(rig.daemons.terminated, [], "the agent was not stopped")
+        XCTAssertEqual(rig.provider.configs.count, configsBefore, "no inert terminal was built")
+        XCTAssertEqual(project(of: rig), rig.from.path, "still filed where it was")
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: transcriptURL(rig.tab, in: rig.tab.transcriptDirectory, root: rig.root).path), "transcript untouched")
+        XCTAssertTrue(notices.posted.last?.body.contains("display is asleep") ?? false, "\(notices.posted)")
     }
 
     func testTheProjectItIsAlreadyInMovesNothing() throws {
