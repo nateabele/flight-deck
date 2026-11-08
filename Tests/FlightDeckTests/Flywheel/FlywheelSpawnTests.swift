@@ -223,6 +223,41 @@ final class FlywheelSpawnTests: XCTestCase {
         XCTAssertEqual(store.repos.first?.sessions.count, 1, "a failed launch opens no tab")
     }
 
+    /// A display that sleeps during the boot opens no tab. That used to come back as `.success`
+    /// with the id of a draft that was never filed, so the caller had no reason to give.
+    func testADisplayThatSleepsDuringTheBootIsAFailureNotASuccess() async {
+        final class SleepingDisplay: DisplayInspecting, @unchecked Sendable {
+            private let lock = NSLock()
+            private var awake = true
+            var isDrawable: Bool { lock.withLock { awake } }
+            func sleep() { lock.withLock { awake = false } }
+        }
+        struct NoWake: DisplayWaking {
+            func wakeAndWaitForDrawable(timeout: TimeInterval) -> Bool { false }
+            func wakeAndWaitForDrawable(timeout: TimeInterval) async -> Bool { false }
+        }
+        final class SleepOnBoot: FlywheelProcessRunner, @unchecked Sendable {
+            let display: SleepingDisplay
+            init(_ display: SleepingDisplay) { self.display = display }
+            func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
+                display.sleep()
+                return (#"{"agent":{"name":"BlueFalcon"},"inbox":[]}"#, 0)
+            }
+        }
+        let url = project()
+        let preferences = PreferencesStore(persistence: nil)
+        preferences.setProjectSettings(url.path, ProjectSettings(flywheelEnabled: true))
+        let display = SleepingDisplay()
+        let store = makeStore(preferences: preferences, coordinator: FlywheelCoordinator(runner: SleepOnBoot(display)))
+        store.display = display
+        store.displayWaker = NoWake()
+
+        guard case .failure(.terminalUnavailable) = await store.createSession(agent: .claude, in: url.path, selecting: false) else {
+            return XCTFail("no tab was opened, so this must not be a success")
+        }
+        XCTAssertTrue(store.repos.isEmpty || store.repos.allSatisfy { $0.sessions.isEmpty })
+    }
+
     /// The swarm banner and the alert both read this. It named Codex for every agent.
     func testAClaudeBootFailureIsNotLabelledCodex() async {
         let url = project()

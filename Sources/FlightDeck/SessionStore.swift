@@ -4057,12 +4057,15 @@ final class SessionStore: ObservableObject {
             // `newSession` now owns the lease: it files it with the tab, or releases it if the
             // terminal cannot be created after all.
             leaseHandedOff = true
-            return .success(
-                newSession(
-                    in: url, at: index, account: explicit, selecting: selecting,
-                    flywheelIdentity: identity, overrides: overrides, agent: agent, resolved: resolution
-                ).id
+            let created = newSession(
+                in: url, at: index, account: explicit, selecting: selecting,
+                flywheelIdentity: identity, overrides: overrides, agent: agent, resolved: resolution
             )
+            // The boot above can take seconds, and the display can sleep while it runs. Given a
+            // `resolved`, the terminal is the only thing `newSession` can refuse over, and it has
+            // already told the user. Its unfiled draft is not a tab, so this is not a success.
+            guard sessionExists(created.id) else { return .failure(.terminalUnavailable(displayAsleep: true)) }
+            return .success(created.id)
         }
 
         // Named before `prepare`, not after: `thread/name/set` is what commits the thread,
