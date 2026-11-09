@@ -6,10 +6,13 @@ import XCTest
 
 @MainActor
 final class CloudSetupModelTests: XCTestCase {
-    func testTailscaleStepsSkipWhenNotRunning() async throws {
+    func testTailscaleNotRunningOffersToOpenIt() async throws {
         let m = try CloudSetupHarness(tailnet: .notRunning).model
         await m.refresh()
-        for id in [CloudSetupModel.StepID.policy, .oauth, .lock] { XCTAssertTrue(m.steps.first { $0.id == id }!.skipped, "\(id)") }
+        let s = m.step(.tailscale)
+        XCTAssertFalse(s.skipped)
+        XCTAssertEqual(s.state, .pending)
+        XCTAssertEqual(s.action, "Open Tailscale")
     }
 
     func testSignedOutAWSOffersSignIn() async throws {
@@ -23,49 +26,6 @@ final class CloudSetupModelTests: XCTestCase {
         let h = try CloudSetupHarness(quota: QuotaCheck(ok: false, have: 0, need: 4, increaseURL: URL(string: "https://example.invalid/quota")!))
         await h.model.perform(.quota)
         XCTAssertEqual(h.opened, [URL(string: "https://example.invalid/quota")!])
-    }
-
-    func testPolicyFallsBackToCopyAndOpenWhenUnpatchable() async throws {
-        let h = try CloudSetupHarness(policy: "[not, an, object]")
-        let patch = await h.model.applyPolicy(token: "tskey-api-EXAMPLE")
-        XCTAssertNil(patch)
-        XCTAssertTrue(h.copied?.contains("tag:flightdeck-cloud") == true)
-        XCTAssertEqual(h.opened.last?.host, "login.tailscale.com")
-    }
-
-    func testClipboardOAuthCaptureNeedsBothParts() async throws {
-        let h = try CloudSetupHarness(clipboard: "client id: kExample\nclient secret: tskey-client-kExample-SECRET")
-        let captured = try await h.model.captureOAuthClientFromClipboard()
-        XCTAssertTrue(captured)
-        XCTAssertEqual(h.savedOAuth?.id, "kExample")
-        let h2 = try CloudSetupHarness(clipboard: "just some text")
-        let none = try await h2.model.captureOAuthClientFromClipboard()
-        XCTAssertFalse(none)
-    }
-
-    // MARK: - Beyond the brief
-
-    /// The client is recorded against the tailnet this Mac is on, or `mode()` would call it a
-    /// mismatch and tailnet mode would never turn on.
-    func testCapturedClientIsForThisMacsTailnet() async throws {
-        let h = try CloudSetupHarness(clipboard: "tskey-client-kExample-SECRET\nkExample")
-        let captured = try await h.model.captureOAuthClientFromClipboard()
-        XCTAssertTrue(captured)
-        XCTAssertEqual(h.savedOAuth, TailscaleOAuthClient(id: "kExample", secret: "tskey-client-kExample-SECRET",
-                                                          tailnet: "example-tailnet.ts.net"))
-    }
-
-    func testPatchablePolicyIsShownThenWrittenWithItsETag() async throws {
-        let h = try CloudSetupHarness(policy: "{\n  // ours\n  \"acls\": []\n}\n")
-        let applied = await h.model.applyPolicy(token: "tskey-api-EXAMPLE")
-        let patch = try XCTUnwrap(applied)
-        XCTAssertTrue(patch.diff.contains("+"), patch.diff)
-        XCTAssertNil(h.copied, "nothing copied when the patch can be applied")
-        try await h.model.confirmPolicy(patch, token: "tskey-api-EXAMPLE")
-        let write = try XCTUnwrap(h.http.requests.last { $0.method == "POST" })
-        XCTAssertEqual(write.headers["If-Match"], "\"e1\"")
-        XCTAssertTrue(String(decoding: write.body ?? Data(), as: UTF8.self).contains("// ours"))
-        XCTAssertEqual(h.model.steps.first { $0.id == .policy }?.state, .ok)
     }
 
     func testSkippingACloudLeavesItOutOfTheQuotaCheck() async throws {
@@ -105,25 +65,6 @@ final class CloudSetupModelTests: XCTestCase {
         XCTAssertEqual(h.model.steps.first { $0.id == .test }?.state, .failed)
         XCTAssertTrue(h.infra.tofu.destroyed.contains(CloudSetupModel.testMachineName))
         XCTAssertNil(h.infra.registry.machine(named: CloudSetupModel.testMachineName))
-    }
-
-    /// The ID is only ever the one the secret carries: any other `k…` word on the clipboard
-    /// (a "key:" label, another client's ID) is never taken for it.
-    func testOAuthIDComesOnlyFromTheSecretsOwnID() {
-        XCTAssertNil(CloudSetupModel.parseOAuthClient("client id: kOther\nsecret: tskey-client-kExample-SECRET"))
-        XCTAssertNil(CloudSetupModel.parseOAuthClient("key tskey-client-kExample-SECRET"))
-        XCTAssertEqual(CloudSetupModel.parseOAuthClient("kOther kExample tskey-client-kExample-SECRET")?.id, "kExample")
-    }
-
-    /// The secret is cleared off the clipboard once it is in the Keychain — asked for by the
-    /// secret itself, so the app clears only a clipboard that still holds it.
-    func testCaptureAsksToClearTheSecretFromTheClipboard() async throws {
-        let h = try CloudSetupHarness(clipboard: "kExample tskey-client-kExample-SECRET")
-        _ = try await h.model.captureOAuthClientFromClipboard()
-        XCTAssertEqual(h.clearedSecrets, ["tskey-client-kExample-SECRET"])
-        let h2 = try CloudSetupHarness(clipboard: "nothing")
-        _ = try await h2.model.captureOAuthClientFromClipboard()
-        XCTAssertEqual(h2.clearedSecrets, [])
     }
 
     func testTestRunThatHangsIsAbandonedAndTheMachineDestroyed() async throws {
@@ -292,6 +233,149 @@ final class CloudSetupModelTests: XCTestCase {
         let round = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(store.preferences))
         XCTAssertEqual(round.cloud?.awsProfile, "dev")
         XCTAssertEqual(round.cloud?.budget.monthlyCapUSD, 75)
+    }
+
+    // MARK: - Tailscale: Connect
+
+    private typealias H = CloudSetupHarness
+
+    /// Waits for the model to settle, failing after `seconds`.
+    private func waitUntil(_ seconds: TimeInterval = 5, _ done: @MainActor () -> Bool,
+                           file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !done() {
+            guard Date() < deadline else { return XCTFail("timed out", file: file, line: line) }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
+    /// The whole flow: Connect opens the token page and watches; the token copied there pays
+    /// for the policy write (over its ETag), a scoped OAuth client in the Keychain, and its own
+    /// revocation — and it is cleared off the clipboard.
+    func testConnectWatchesTheClipboardThenDoesEverything() async throws {
+        let h = try H(policy: "{\n  // ours\n  \"acls\": []\n}\n")
+        await h.model.refresh()
+        XCTAssertEqual(h.model.step(.tailscale).action, CloudSetupModel.connectAction)
+        // The change is previewed before anything is pressed.
+        XCTAssertEqual(h.model.policyDiff, CloudSetupModel.plannedPolicyDiff)
+        XCTAssertTrue(CloudSetupModel.plannedPolicyDiff.contains("+"), CloudSetupModel.plannedPolicyDiff)
+        XCTAssertTrue(CloudSetupModel.plannedPolicyDiff.contains("tag:flightdeck-cloud"))
+        XCTAssertFalse(h.model.policyDiffApplied)
+        await h.model.perform(.tailscale)
+        XCTAssertEqual(h.opened.last, CloudSetupModel.keysPage)
+        XCTAssertEqual(h.model.tailscalePhase, .watching)
+        XCTAssertEqual(h.model.step(.tailscale).state, .running)
+
+        h.spies.clipboard = "copied: \(H.token)"
+        try await waitUntil { h.model.tailscalePhase == .idle }
+
+        let step = h.model.step(.tailscale)
+        XCTAssertEqual(step.state, .ok, step.detail)
+        XCTAssertTrue(step.detail.contains("kNew1"), step.detail)
+        XCTAssertEqual(h.savedOAuth, TailscaleOAuthClient(id: "kNew1", secret: "tskey-client-kNew1-NEWSECRET",
+                                                          tailnet: "example-tailnet.ts.net"))
+        XCTAssertEqual(h.clearedSecrets, [H.token])
+
+        let policyWrite = try XCTUnwrap(h.http.requests.first { $0.method == "POST" && $0.url == H.policyURL })
+        XCTAssertEqual(policyWrite.headers["If-Match"], "\"e1\"")
+        XCTAssertEqual(policyWrite.headers["Authorization"], "Bearer \(H.token)")
+        XCTAssertTrue(String(decoding: policyWrite.body ?? Data(), as: UTF8.self).contains("// ours"))
+        XCTAssertTrue(h.model.policyDiffApplied)
+        XCTAssertTrue(h.model.policyDiff?.contains("// ours") == true, "the exact diff, not the preview")
+
+        let create = try XCTUnwrap(h.http.requests.first { $0.method == "POST" && $0.url == H.keysURL })
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: create.body ?? Data()) as? [String: Any])
+        XCTAssertEqual(body["keyType"] as? String, "client")
+        XCTAssertEqual(body["scopes"] as? [String], ["auth_keys", "devices:core"])
+        XCTAssertEqual(body["tags"] as? [String], ["tag:flightdeck-cloud"])
+        XCTAssertEqual(body["description"] as? String, CloudSetupModel.clientDescription)
+
+        // The policy is written before the client: the tag must exist to be given to it.
+        let order = h.http.requests.filter { $0.method != "GET" }.map { "\($0.method) \($0.url)" }
+        XCTAssertEqual(order, ["POST \(H.policyURL)", "POST \(H.keysURL)", "DELETE \(H.tokenURL)"])
+    }
+
+    /// Anything else on the clipboard is left alone, and Check Again does not cut a watch off.
+    func testWatchIgnoresOtherTextAndSurvivesCheckAgain() async throws {
+        let h = try H(clipboard: "tskey-client-kSomething-SECRET and some words")
+        await h.model.refresh()
+        h.model.startWatching()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        await h.model.refresh()
+        XCTAssertEqual(h.model.tailscalePhase, .watching)
+        XCTAssertFalse(h.http.requests.contains { $0.url.contains("tailnet/-/") })
+        XCTAssertEqual(h.clearedSecrets, [])
+        h.model.stopWatching()
+        XCTAssertEqual(h.model.tailscalePhase, .idle)
+        XCTAssertEqual(h.model.step(.tailscale).action, CloudSetupModel.connectAction)
+    }
+
+    func testWatchGivesUpAfterItsLimit() async throws {
+        let h = try H()
+        await h.model.refresh()
+        h.model.startWatching(limit: 0.1)
+        try await waitUntil { h.model.tailscalePhase == .idle }
+        XCTAssertEqual(h.model.step(.tailscale).state, .failed)
+        XCTAssertEqual(h.model.step(.tailscale).action, CloudSetupModel.connectAction)
+    }
+
+    /// A token that cannot read the policy stops there: no client, nothing revoked, and the
+    /// same token is not taken again off the clipboard.
+    func testBadTokenStopsBeforeAnyWrite() async throws {
+        let h = try H(statuses: [H.policyURL: 401])
+        await h.model.refresh()
+        await h.model.connect(token: H.token)
+        XCTAssertEqual(h.model.step(.tailscale).state, .failed)
+        XCTAssertTrue(h.model.step(.tailscale).detail.contains("HTTP 401"), h.model.step(.tailscale).detail)
+        XCTAssertFalse(h.http.requests.contains { $0.method != "GET" })
+        XCTAssertNil(h.savedOAuth)
+
+        h.spies.clipboard = H.token
+        h.model.startWatching()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(h.model.tailscalePhase, .watching, "a used token is not taken twice")
+        h.model.stopWatching()
+    }
+
+    /// A policy the patcher cannot place rules in safely: the rules go on the clipboard, the
+    /// editor opens, and the step waits on Continue with nothing written.
+    func testUnpatchablePolicyHandsOverTheRulesAndWaitsOnContinue() async throws {
+        let h = try H(policy: "[not, an, object]")
+        await h.model.refresh()
+        await h.model.connect(token: H.token)
+        XCTAssertTrue(h.copied?.contains("tag:flightdeck-cloud") == true)
+        XCTAssertEqual(h.opened.last, CloudSetupModel.policyEditor)
+        XCTAssertEqual(h.model.step(.tailscale).action, "Continue")
+        XCTAssertFalse(h.http.requests.contains { $0.method != "GET" })
+        await h.model.refresh()
+        XCTAssertEqual(h.model.step(.tailscale).action, "Continue", "Check Again keeps the token for Continue")
+    }
+
+    /// Reconnect replaces the saved client, deleting the old one only when Flight Deck made it.
+    func testReconnectDeletesOnlyAClientFlightDeckMade() async throws {
+        let old = TailscaleOAuthClient(id: "kOld1", secret: "tskey-client-kOld1-OLD", tailnet: "example-tailnet.ts.net")
+        let oldURL = H.keysURL + "/kOld1"
+        let ours = try H(tailnet: .available(old),
+                         extraResponses: [oldURL: #"{"id":"kOld1","description":"\#(CloudSetupModel.clientDescription)"}"#])
+        await ours.model.refresh()
+        XCTAssertEqual(ours.model.step(.tailscale).action, "Reconnect")
+        await ours.model.connect(token: H.token)
+        XCTAssertEqual(ours.savedOAuth?.id, "kNew1")
+        XCTAssertTrue(ours.http.requests.contains { $0.method == "DELETE" && $0.url == oldURL })
+
+        let byHand = try H(tailnet: .available(old), extraResponses: [oldURL: #"{"id":"kOld1","description":"ci"}"#])
+        await byHand.model.refresh()
+        await byHand.model.connect(token: H.token)
+        XCTAssertEqual(byHand.savedOAuth?.id, "kNew1")
+        XCTAssertFalse(byHand.http.requests.contains { $0.method == "DELETE" && $0.url == oldURL })
+        XCTAssertTrue(byHand.model.step(.tailscale).detail.contains("made by hand"), byHand.model.step(.tailscale).detail)
+    }
+
+    func testAPITokenParsing() {
+        XCTAssertEqual(CloudSetupModel.parseAPIToken("x tskey-api-kAbc123-SeCrEt y")?.token, "tskey-api-kAbc123-SeCrEt")
+        XCTAssertEqual(CloudSetupModel.parseAPIToken("tskey-api-kAbc123-SeCrEt")?.id, "kAbc123")
+        XCTAssertNil(CloudSetupModel.parseAPIToken("tskey-client-kAbc123-SeCrEt"))
+        XCTAssertNil(CloudSetupModel.parseAPIToken("tskey-auth-kAbc123-SeCrEt"))
     }
 }
 

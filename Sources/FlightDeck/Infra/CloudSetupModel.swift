@@ -16,11 +16,20 @@ enum CloudSetupError: Error, Equatable, CustomStringConvertible {
 /// `infra doctor` makes pass, each with its automation. Every step can be skipped — Tailscale
 /// entirely (public mode), either cloud, or the test.
 ///
+/// Tailscale is one step. Connect opens Tailscale's API access token page and watches the
+/// clipboard; once a `tskey-api-…` token is copied, the rest is automatic: Flight Deck's rules
+/// go into the policy, an OAuth client scoped to cloud machines is created and saved in the
+/// Keychain, and the token is revoked and cleared off the clipboard.
+///
 /// Logic only; `CloudSetupSheet` draws it. Every outside effect — opening a URL, the clipboard,
 /// a delegated run — is a closure the app supplies and a test spies on.
 @MainActor
 final class CloudSetupModel: ObservableObject {
-    enum StepID: String, CaseIterable { case tools, aws, gcp, quota, tailnet, policy, oauth, lock, budget, test }
+    enum StepID: String, CaseIterable { case tools, aws, gcp, quota, tailscale, budget, test }
+
+    /// Where the Tailscale step is between checks: idle, watching the clipboard for a token,
+    /// or doing the work that token pays for (each phase's words shown under the spinner).
+    enum TailscalePhase: Equatable { case idle, watching, working(String) }
 
     struct Step: Equatable {
         let id: StepID
@@ -36,15 +45,20 @@ final class CloudSetupModel: ObservableObject {
     typealias HostRun = @MainActor (_ host: String, _ command: [String], _ cwd: URL) async throws -> String
 
     static let keysPage = URL(string: "https://login.tailscale.com/admin/settings/keys")!
-    static let oauthPage = URL(string: "https://login.tailscale.com/admin/settings/oauth")!
     static let policyEditor = URL(string: "https://login.tailscale.com/admin/acls/file")!
+    static let tailscaleApp = URL(fileURLWithPath: "/Applications/Tailscale.app")
     /// Who may assign `tag:flightdeck-cloud`: the tailnet's admins, whose OAuth client mints the keys.
     static let tagOwner = "autogroup:admin"
+    /// The OAuth client's name on Tailscale's Trust credentials page (50 characters at most).
+    static let clientDescription = "Flight Deck cloud machines"
     static let testMachineName = "fd-setup-test"
     /// The cheapest machine of each preset that the default allowlist admits.
     static let cheapestType = ["aws": "t4g.nano", "gcp": "e2-micro"]
-    /// Task 0 probe P1: the Tailscale API cannot create OAuth clients, so this is the page's checklist.
-    static let oauthChecklist = "On the OAuth clients page, generate a client with Keys → Auth Keys: Write and Tags: tag:flightdeck-cloud, then copy its ID and secret and choose Paste from Clipboard."
+
+    static let connectAction = "Connect Tailscale"
+    static let connectPitch = "Connect opens Tailscale's API access token page. Generate a token and copy it: Flight Deck then adds its tag to the policy, creates an OAuth client for cloud machines, and revokes the token."
+    /// Seconds the clipboard is watched for a token before Connect gives up.
+    static let watchLimit: TimeInterval = 600
 
     static let testPitch = "Creates the cheapest machine for at most 15 minutes, runs uname -a on it, destroys it, and shows the time and cost (about a cent)."
 
@@ -53,8 +67,17 @@ final class CloudSetupModel: ObservableObject {
     @Published private(set) var steps: [Step]
     /// The Tools step's download, 0...1, while one runs; nil otherwise.
     @Published private(set) var toolProgress: Double?
-    /// The policy change `applyPolicy` found, waiting for the user to read it and Apply.
-    @Published private(set) var pendingPatch: HuJSONPatcher.Patch?
+    @Published private(set) var tailscalePhase: TailscalePhase = .idle
+    /// The policy change as the sheet previews it: the rules Flight Deck adds, until a token
+    /// reads the real policy and this becomes its exact diff. Nil when there is nothing to show
+    /// (Tailscale not running, or the policy already had the rules).
+    @Published private(set) var policyDiff: String?
+    /// True once `policyDiff` is the change Connect actually wrote.
+    @Published private(set) var policyDiffApplied = false
+
+    /// Flight Deck's rules diffed into an empty policy: the preview shown before any token.
+    static let plannedPolicyDiff: String = HuJSONPatcher.addFlightDeckRules(
+        to: "{\n}\n", tag: TailnetIntegration.cloudTag, ownerAutogroup: tagOwner)?.diff ?? ""
 
     private let service: InfraService
     private let tailnet: TailnetIntegration
@@ -69,12 +92,18 @@ final class CloudSetupModel: ObservableObject {
     private let run: HostRun
     private let workRoot: URL
     private let testRunTimeout: TimeInterval
+    private let pollInterval: TimeInterval
 
     private var userSkipped: Set<StepID> = []
-    private var autoSkipped: Set<StepID> = []
-    private var policyETag: String?
-    private var policyApplied = false
     private var localTailnet: String?
+    private var watchTask: Task<Void, Never>?
+    /// The token kept after the policy could not be patched, so Continue can finish once the
+    /// user has pasted the rules in by hand. Never stored anywhere else.
+    private var heldToken: String?
+    /// Tokens already tried: one left on the clipboard is not taken a second time.
+    private var usedTokens: Set<String> = []
+    /// Why the last Connect could not revoke its token, shown once the step is green.
+    private var revokeNote: String?
 
     init(service: InfraService, tailnet: TailnetIntegration, accounts: [String: CloudAccount],
          open: @escaping (URL) -> Void, clipboard: @escaping () -> String?,
@@ -84,7 +113,7 @@ final class CloudSetupModel: ObservableObject {
          regions: @escaping () -> [String: String] = { CloudPreferences().regions },
          run: @escaping HostRun = { _, _, _ in throw InfraLiveError.noDelegation },
          workRoot: URL = FileManager.default.temporaryDirectory.appendingPathComponent("flightdeck-setup-test"),
-         testRunTimeout: TimeInterval = 180) {
+         testRunTimeout: TimeInterval = 180, pollInterval: TimeInterval = 0.5) {
         self.service = service
         self.tailnet = tailnet
         self.accounts = accounts
@@ -98,6 +127,7 @@ final class CloudSetupModel: ObservableObject {
         self.run = run
         self.workRoot = workRoot
         self.testRunTimeout = testRunTimeout
+        self.pollInterval = pollInterval
         steps = StepID.allCases.map { Step(id: $0, state: .pending, detail: "", action: nil, skipped: false) }
         // The one step no check fills in: it runs only when asked, because it costs money.
         set(.test, .pending, Self.testPitch, action: "Run Test")
@@ -109,10 +139,7 @@ final class CloudSetupModel: ObservableObject {
         case .aws: "AWS sign-in"
         case .gcp: "GCP sign-in"
         case .quota: "Quota"
-        case .tailnet: "Tailscale: tailnet"
-        case .policy: "Tailscale: policy"
-        case .oauth: "Tailscale: OAuth client"
-        case .lock: "Tailnet Lock"
+        case .tailscale: "Tailscale"
         case .budget: "Budget"
         case .test: "Test machine"
         }
@@ -193,42 +220,50 @@ final class CloudSetupModel: ObservableObject {
         if openWhenLow, let url = low.first { open(url) }
     }
 
+    /// The Tailscale step from what this Mac's `tailscale` and the Keychain say. Left alone
+    /// while Connect is watching or working: Check Again must not cut it off mid-way.
     private func refreshTailnet() async {
+        guard tailscalePhase == .idle else { return }
+        await settleTailnetStep()
+    }
+
+    /// The step's resting state, with no phase check: Connect and Open Tailscale call it before
+    /// they go idle, so the row never shows a spinner-less "running" in between.
+    private func settleTailnetStep() async {
         let local = await tailnet.local()
-        let mode = await tailnet.mode()
         guard local.running, let name = local.tailnet else {
-            autoSkipped = [.tailnet, .policy, .oauth, .lock]
-            set(.tailnet, .pending, "Tailscale isn't running on this Mac, so cloud machines use public mode. Start Tailscale and check again to use tailnet mode.")
-            for id in [StepID.policy, .oauth, .lock] { set(id, .pending, "Needs Tailscale running on this Mac.") }
-            return
+            localTailnet = nil
+            policyDiff = nil
+            return set(.tailscale, .pending,
+                       "Tailscale isn't running on this Mac, so cloud machines use public mode. Open Tailscale to use tailnet mode.",
+                       action: "Open Tailscale")
         }
-        autoSkipped = []
         localTailnet = name
-        switch mode {
+        // A token held after a hand-edited policy finishes the same Connect rather than starting one.
+        let held = heldToken == nil ? nil : "Continue"
+        switch await tailnet.mode() {
         case .available(let client):
-            set(.tailnet, .ok, "This Mac is on \(name).")
-            set(.oauth, .ok, "OAuth client \(client.id) is in the Keychain.")
+            var lines = ["This Mac is on \(name), and OAuth client \(client.id) is in the Keychain.", Self.lockLine(local)]
+            if let revokeNote { lines.append(revokeNote) }
+            // Reconnect replaces the client, e.g. one made by hand with broader scopes than it needs.
+            if !policyDiffApplied { policyDiff = nil }
+            set(.tailscale, .ok, lines.joined(separator: "\n"), action: held ?? "Reconnect")
         case .mismatch(let local, let other):
-            set(.tailnet, .failed, "This Mac is on \(local), but the saved OAuth client is for \(other).")
-            set(.oauth, .failed, "Create a client for \(local). " + Self.oauthChecklist, action: "Open OAuth Clients")
+            if !policyDiffApplied, policyDiff == nil { policyDiff = Self.plannedPolicyDiff }
+            set(.tailscale, .failed, "This Mac is on \(local), but the saved OAuth client is for \(other). Connect makes one for \(local).",
+                action: held ?? Self.connectAction)
         case .notConfigured, .notRunning:
-            set(.tailnet, .ok, "This Mac is on \(name).")
             // Not a failure: nothing is wrong yet, there is only something to do.
-            set(.oauth, .pending, Self.oauthChecklist, action: "Open OAuth Clients")
+            if !policyDiffApplied, policyDiff == nil { policyDiff = Self.plannedPolicyDiff }
+            set(.tailscale, .pending, "This Mac is on \(name). " + Self.connectPitch, action: held ?? Self.connectAction)
         }
-        if policyApplied {
-            set(.policy, .ok, "The policy has Flight Deck's tag owner and grant.")
-        } else {
-            set(.policy, .pending, "Generate a short-lived API access token, paste it here, and Flight Deck shows the exact change before applying it.",
-                action: "Get Token")
-        }
-        if !local.lockEnabled {
-            set(.lock, .ok, "Tailnet Lock is off.")
-        } else if local.lockSigner {
-            set(.lock, .ok, "Tailnet Lock is on, and this Mac signs each new machine.")
-        } else {
-            set(.lock, .failed, "Tailnet Lock is on and this Mac isn't a signer: each new machine must be signed with `tailscale lock sign` on a signing device.")
-        }
+    }
+
+    /// Tailnet Lock is a note, not a step: it changes who signs new machines, not whether setup is done.
+    private static func lockLine(_ local: LocalTailnet) -> String {
+        if !local.lockEnabled { return "Tailnet Lock is off." }
+        if local.lockSigner { return "Tailnet Lock is on, and this Mac signs each new machine." }
+        return "Tailnet Lock is on and this Mac isn't a signer: sign each new machine with `tailscale lock sign` on a signing device."
     }
 
     private func refreshBudget() {
@@ -265,15 +300,13 @@ final class CloudSetupModel: ObservableObject {
             await refreshAccount(cloud)
         case .quota:
             await runQuota(openWhenLow: true)
-        case .tailnet, .lock:
-            await refreshTailnet()
-        case .policy:
-            open(Self.keysPage)
-            set(.policy, .pending, "Generate an API access token on the page that opened, paste it below and choose Check Policy.",
-                action: "Get Token")
-        case .oauth:
-            open(Self.oauthPage)
-            set(.oauth, .pending, Self.oauthChecklist, action: "Open OAuth Clients")
+        case .tailscale:
+            if let heldToken { return await connect(token: heldToken) }
+            if localTailnet == nil {
+                await openTailscale()
+            } else {
+                startWatching()
+            }
         case .budget:
             refreshBudget()
         case .test:
@@ -315,112 +348,185 @@ final class CloudSetupModel: ObservableObject {
     }
 
     func skip(_ id: StepID) {
+        if id == .tailscale { stopWatching() }
         userSkipped.insert(id)
-        // Skipping the tailnet is skipping Tailscale: public mode needs none of its steps.
-        if id == .tailnet { userSkipped.formUnion([.policy, .oauth, .lock]) }
         apply()
     }
 
     func unskip(_ id: StepID) {
         userSkipped.remove(id)
-        if id == .tailnet { userSkipped.subtract([.policy, .oauth, .lock]) }
         apply()
     }
 
-    // MARK: - Tailscale policy
+    // MARK: - Tailscale
 
-    /// Fetches the policy and diffs Flight Deck's two rules into it. Nil when it fell back to
-    /// copy-and-open (the patcher could not place them safely), and when the policy could not
-    /// be read — then the step says why, and nothing is opened on a mistyped token.
-    func applyPolicy(token: String) async -> HuJSONPatcher.Patch? {
-        set(.policy, .running, "Reading the policy…")
-        pendingPatch = nil
-        let fetched: (hujson: String, etag: String)
-        do { fetched = try await tailnet.fetchPolicy(token: token) } catch {
-            set(.policy, .failed, "Couldn't read the policy (\(Self.describe(error))). Check the token and try again.", action: "Get Token")
-            return nil
+    /// Opens the Tailscale app and waits up to a minute for it to come up, so the step moves
+    /// on to Connect without a Check Again.
+    private func openTailscale() async {
+        open(Self.tailscaleApp)
+        tailscalePhase = .working("Waiting for Tailscale to connect…")
+        set(.tailscale, .running, "")
+        let deadline = Date().addingTimeInterval(60)
+        while Date() < deadline, !Task.isCancelled {
+            if await tailnet.local().running { break }
+            try? await Task.sleep(nanoseconds: UInt64(max(pollInterval, 0.01) * 2e9))
         }
-        guard let patch = HuJSONPatcher.addFlightDeckRules(to: fetched.hujson, tag: TailnetIntegration.cloudTag,
-                                                           ownerAutogroup: Self.tagOwner) else {
-            copy(HuJSONPatcher.snippet(tag: TailnetIntegration.cloudTag, ownerAutogroup: Self.tagOwner))
-            open(Self.policyEditor)
-            set(.policy, .failed, "Flight Deck couldn't place its rules in this policy safely, so they are on the clipboard: paste them into the policy editor that opened.")
-            return nil
-        }
-        policyETag = fetched.etag
-        if patch.diff.isEmpty {
-            policyApplied = true
-            set(.policy, .ok, "The policy already has Flight Deck's tag owner and grant.")
-        } else {
-            pendingPatch = patch
-            set(.policy, .pending, "Review the change below, then Apply.")
-        }
-        return patch
+        await settleTailnetStep()
+        tailscalePhase = .idle
     }
 
-    /// Writes the patch only over the policy it was made from; a 412 means someone edited it
-    /// since, and the step asks for a fresh check rather than overwriting their change.
-    func confirmPolicy(_ patch: HuJSONPatcher.Patch, token: String) async throws {
-        guard let etag = policyETag else { throw TailnetError.policyChanged }
-        set(.policy, .running, "Applying…")
-        do {
-            try await tailnet.savePolicy(token: token, hujson: patch.patched, etag: etag)
-        } catch {
-            pendingPatch = nil
-            let why = error as? TailnetError == .policyChanged
-                ? "The policy changed since it was read. Check it again to see a fresh diff."
-                : "Couldn't apply the policy (\(Self.describe(error)))."
-            set(.policy, .failed, why, action: "Get Token")
-            throw error
-        }
-        pendingPatch = nil
-        policyApplied = true
-        set(.policy, .ok, "Policy updated: Flight Deck's tag owner and grant are in.")
-    }
-
-    // MARK: - OAuth client
-
-    /// Reads an OAuth client's ID and secret off the clipboard into the Keychain, then asks
-    /// for the secret to be cleared off the clipboard. False when the clipboard does not hold
-    /// both; throws when there is no tailnet to record it for. The tailnet is read with
-    /// `local()`, which runs off the main actor (its CLI call can take seconds).
-    func captureOAuthClientFromClipboard() async throws -> Bool {
-        guard let text = clipboard(), let parsed = Self.parseOAuthClient(text) else {
-            set(.oauth, .failed, "The clipboard doesn't hold both a client ID (k…) and its secret (tskey-client-k…). "
-                + Self.oauthChecklist, action: "Open OAuth Clients")
-            return false
-        }
-        let name: String
-        if let localTailnet { name = localTailnet } else {
-            let local = await tailnet.local()
-            guard local.running, let current = local.tailnet else {
-                set(.oauth, .failed, CloudSetupError.tailscaleNotRunning.description)
-                throw CloudSetupError.tailscaleNotRunning
+    /// Opens the API access token page and watches the clipboard until a token appears there,
+    /// the watch is stopped, or `watchLimit` passes. Only a `tskey-api-…` value is ever taken.
+    func startWatching(limit: TimeInterval = CloudSetupModel.watchLimit) {
+        watchTask?.cancel()
+        open(Self.keysPage)
+        // A Reconnect previews the rules again rather than showing the last change as made.
+        policyDiffApplied = false
+        policyDiff = Self.plannedPolicyDiff
+        tailscalePhase = .watching
+        set(.tailscale, .running, "")
+        let poll = UInt64(max(pollInterval, 0.01) * 1e9)
+        watchTask = Task { [weak self] in
+            let deadline = Date().addingTimeInterval(limit)
+            while !Task.isCancelled, Date() < deadline {
+                guard let self else { return }
+                if let text = self.clipboard(), let token = Self.parseAPIToken(text)?.token,
+                   !self.usedTokens.contains(token) {
+                    self.watchTask = nil
+                    await self.connect(token: token)
+                    return
+                }
+                try? await Task.sleep(nanoseconds: poll)
             }
-            name = current
+            guard let self, !Task.isCancelled else { return }
+            self.watchTask = nil
+            self.tailscalePhase = .idle
+            self.set(.tailscale, .failed, "Stopped watching the clipboard after \(Int(limit / 60)) minutes without a token.",
+                     action: Self.connectAction)
         }
-        try tailnet.saveClient(TailscaleOAuthClient(id: parsed.id, secret: parsed.secret, tailnet: name))
-        clearClipboard(parsed.secret)
-        set(.oauth, .ok, "OAuth client \(parsed.id) is in the Keychain.")
-        return true
     }
 
-    /// The client ID (`k…`) and secret (`tskey-client-<id>-…`) in `text`. Tailscale's secret
-    /// carries its client's ID, so the ID is that one, and only when it also appears on its
-    /// own: never some other `k…` word ("key:", another client's ID).
-    static func parseOAuthClient(_ text: String) -> (id: String, secret: String)? {
-        guard let secretRange = text.range(of: #"tskey-client-k[A-Za-z0-9]+-[A-Za-z0-9-]+"#, options: .regularExpression)
+    /// Stops a clipboard watch, e.g. when the sheet closes. A Connect already working goes on.
+    func stopWatching() {
+        watchTask?.cancel()
+        watchTask = nil
+        guard tailscalePhase == .watching else { return }
+        tailscalePhase = .idle
+        set(.tailscale, .pending, "Stopped watching the clipboard. " + Self.connectPitch, action: Self.connectAction)
+    }
+
+    /// Everything one API access token pays for: Flight Deck's rules into the policy (only
+    /// over the policy they were diffed against), an OAuth client scoped to cloud machines
+    /// into the Keychain, the client it replaces deleted, and the token itself revoked.
+    func connect(token: String) async {
+        usedTokens.insert(token)
+        clearClipboard(token)
+        revokeNote = nil
+        let tokenID = Self.parseAPIToken(token)?.id
+        let previous = await currentClientID()
+        func fail(_ why: String, action: String = Self.connectAction) {
+            tailscalePhase = .idle
+            set(.tailscale, .failed, why, action: action)
+        }
+        tailscalePhase = .working("Checking this Mac's tailnet…")
+        set(.tailscale, .running, "")
+        let local = await tailnet.local()
+        guard local.running, let name = local.tailnet else {
+            heldToken = nil
+            return fail(CloudSetupError.tailscaleNotRunning.description, action: "Open Tailscale")
+        }
+        localTailnet = name
+
+        // The policy: read, patch, write against its ETag; one fresh try if someone edited it meanwhile.
+        var applied: String?
+        policyDiffApplied = false
+        for attempt in 1...2 {
+            tailscalePhase = .working("Reading the policy…")
+            let fetched: (hujson: String, etag: String)
+            do { fetched = try await tailnet.fetchPolicy(token: token) } catch {
+                heldToken = nil
+                return fail("Couldn't read the policy with that token (\(Self.describe(error))). Connect again and copy a fresh token.")
+            }
+            guard let patch = HuJSONPatcher.addFlightDeckRules(to: fetched.hujson, tag: TailnetIntegration.cloudTag,
+                                                               ownerAutogroup: Self.tagOwner) else {
+                // Held, not dropped: once the rules are in by hand, Continue finishes with it.
+                heldToken = token
+                copy(HuJSONPatcher.snippet(tag: TailnetIntegration.cloudTag, ownerAutogroup: Self.tagOwner))
+                open(Self.policyEditor)
+                return fail("Flight Deck couldn't place its rules in this policy safely, so they are on the clipboard: paste them into the policy editor that opened, save it, then choose Continue.",
+                            action: "Continue")
+            }
+            // The preview becomes the exact change, shown while it is written.
+            policyDiff = patch.diff.isEmpty ? nil : patch.diff
+            if patch.diff.isEmpty { break }
+            tailscalePhase = .working("Adding Flight Deck's tag to the policy…")
+            do {
+                try await tailnet.savePolicy(token: token, hujson: patch.patched, etag: fetched.etag)
+                applied = patch.diff
+                break
+            } catch TailnetError.policyChanged where attempt == 1 {
+                continue
+            } catch {
+                heldToken = nil
+                return fail("Couldn't update the policy (\(Self.describe(error))).")
+            }
+        }
+        heldToken = nil
+        policyDiff = applied
+        policyDiffApplied = applied != nil
+
+        tailscalePhase = .working("Creating the OAuth client…")
+        let client: (id: String, secret: String)
+        do {
+            client = try await tailnet.createOAuthClient(token: token, tag: TailnetIntegration.cloudTag,
+                                                         scopes: TailnetIntegration.cloudClientScopes,
+                                                         description: Self.clientDescription)
+            try tailnet.saveClient(TailscaleOAuthClient(id: client.id, secret: client.secret, tailnet: name))
+        } catch {
+            return fail("Couldn't create the OAuth client (\(Self.describe(error))). Connect again to retry.")
+        }
+
+        tailscalePhase = .working("Revoking the token…")
+        var leftovers: [String] = []
+        // The client replaced is deleted only when Flight Deck made it (its description says
+        // so): one made by hand on the admin page may serve something else too.
+        if let previous, previous != client.id {
+            let ours = (try? await tailnet.keyDescription(token: token, id: previous)) == Self.clientDescription
+            if ours {
+                do { try await tailnet.revokeKey(token: token, id: previous) } catch {
+                    leftovers.append("the old OAuth client \(previous) could not be deleted (\(Self.describe(error)))")
+                }
+            } else {
+                leftovers.append("the old OAuth client \(previous) was made by hand, so it was left in place")
+            }
+        }
+        if let tokenID {
+            do { try await tailnet.revokeKey(token: token, id: tokenID) } catch {
+                leftovers.append("the API access token could not be revoked (\(Self.describe(error)))")
+            }
+        }
+        if !leftovers.isEmpty {
+            revokeNote = "Done, but " + leftovers.joined(separator: ", and ")
+                + ". Tailscale's Keys and Trust credentials pages list what is left."
+        }
+        await settleTailnetStep()
+        tailscalePhase = .idle
+    }
+
+    /// The saved client's ID when it is for the tailnet this Mac is on: Reconnect replaces it.
+    private func currentClientID() async -> String? {
+        if case .available(let c) = await tailnet.mode() { return c.id }
+        return nil
+    }
+
+    /// The API access token in `text` and its key ID: Tailscale's tokens read
+    /// `tskey-api-<id>-<secret>`, and the ID is what revoking one takes.
+    static func parseAPIToken(_ text: String) -> (token: String, id: String)? {
+        guard let range = text.range(of: #"tskey-api-k[A-Za-z0-9]+-[A-Za-z0-9]+"#, options: .regularExpression)
         else { return nil }
-        let secret = String(text[secretRange])
-        guard let embedded = secret.dropFirst("tskey-client-".count).split(separator: "-").first.map(String.init)
-        else { return nil }
-        var rest = text
-        rest.removeSubrange(secretRange)
-        let pattern = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9-])k[A-Za-z0-9]+(?![A-Za-z0-9-])"#)
-        let standalone = pattern.matches(in: rest, range: NSRange(rest.startIndex..., in: rest))
-            .compactMap { Range($0.range, in: rest).map { String(rest[$0]) } }
-        guard standalone.contains(embedded) else { return nil }
-        return (embedded, secret)
+        let token = String(text[range])
+        guard let id = token.dropFirst("tskey-api-".count).split(separator: "-").first.map(String.init) else { return nil }
+        return (token, id)
     }
 
     // MARK: - Test machine
@@ -493,7 +599,7 @@ final class CloudSetupModel: ObservableObject {
 
     // MARK: - Plumbing
 
-    private func isSkipped(_ id: StepID) -> Bool { userSkipped.contains(id) || autoSkipped.contains(id) }
+    private func isSkipped(_ id: StepID) -> Bool { userSkipped.contains(id) }
 
     private func set(_ id: StepID, _ state: Step.State, _ detail: String, action: String? = nil) {
         guard let i = steps.firstIndex(where: { $0.id == id }) else { return }

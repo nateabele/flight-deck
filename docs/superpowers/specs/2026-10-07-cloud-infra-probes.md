@@ -7,7 +7,9 @@ Each finding says how it was verified: **doc** (read on an official page this se
 
 **Question.** Can an OAuth client be created through `POST /api/v2/tailnet/{tailnet}/keys` with `keyType: "client"`, or through any other endpoint?
 
-**Answer. Not confirmed; plan as "no".**
+**Update 2026-11-09: yes.** Tailscale's published OpenAPI schema (`https://api.tailscale.com/api/v2?outputOpenapiSchema=true`) documents `keyType: "client"` on `POST /tailnet/{tailnet}/keys`, with `scopes`, `tags` and `description`; the `oauth_keys` scope (which an admin's API access token has) creates clients. Setup now creates the client itself (`CloudSetupModel.connect`). The original finding follows.
+
+**Answer (2026-10-07). Not confirmed; plan as "no".**
 - The OAuth clients page documents one way to create a client: the admin console, Trust credentials page, "Credential", "OAuth" (doc).
 - Nothing in the OAuth clients page, the API access-token page or the search results describes an API call that creates an OAuth client (doc). The interactive API reference at `tailscale.com/api` is a JavaScript page that the fetch tool could not render, so the `keyType` enum of the keys endpoint was NOT read directly. Absence of evidence, not proof of absence.
 - What the docs do confirm: an OAuth client with the `auth_keys` scope MUST be given one or more tags, and it creates auth keys with `POST /api/v2/tailnet/:tailnet/keys` (doc). The token endpoint is `https://api.tailscale.com/api/v2/oauth/token`; an access token lives one hour (doc).

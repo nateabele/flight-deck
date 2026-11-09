@@ -213,7 +213,7 @@ final class TailnetIntegration: @unchecked Sendable {
 
     // MARK: Policy (setup only)
 
-    // The policy is read and written with the API access token the user pastes during setup
+    // The policy is read and written with the API access token setup takes off the clipboard
     // (spec §9), never the OAuth client: that client is scoped to minting keys and managing
     // devices, and a policy write needs a broader grant than it should ever hold.
 
@@ -240,6 +240,47 @@ final class TailnetIntegration: @unchecked Sendable {
         } catch let error as HTTPStatusError where error.status == 412 {
             throw TailnetError.policyChanged
         }
+    }
+
+    /// What the cloud machines' OAuth client may do, and nothing more: mint tagged auth keys
+    /// (`auth_keys`), and read and delete the nodes they become (`devices:core`) — the address
+    /// lookup and the cleanup after `down` both list devices.
+    static let cloudClientScopes = ["auth_keys", "devices:core"]
+
+    /// Creates the cloud machines' OAuth client with the API access token setup takes off the
+    /// clipboard (`POST /tailnet/-/keys`, `keyType: "client"`). The tag must already be in the
+    /// policy's `tagOwners`, so the caller applies the policy first. The secret is returned
+    /// only here.
+    func createOAuthClient(token: String, tag: String, scopes: [String],
+                           description: String) async throws -> (id: String, secret: String) {
+        let body = try JSONSerialization.data(withJSONObject: [
+            "keyType": "client", "description": description, "scopes": scopes, "tags": [tag]])
+        let (data, _) = try await http.post(Self.api.appendingPathComponent("tailnet/-/keys"),
+                                            headers: ["Authorization": "Bearer \(token)", "Content-Type": "application/json"],
+                                            body: body)
+        struct Key: Decodable { let id: String; let key: String }
+        guard let key = try? JSONDecoder().decode(Key.self, from: data), key.key.hasPrefix("tskey-client-") else {
+            throw TailnetError.unexpectedResponse("keys")
+        }
+        return (key.id, key.key)
+    }
+
+    /// A key's description (`GET /tailnet/-/keys/<id>`), nil when it has none.
+    func keyDescription(token: String, id: String) async throws -> String? {
+        let (data, _) = try await http.get(Self.api.appendingPathComponent("tailnet/-/keys/\(id)"),
+                                           headers: ["Authorization": "Bearer \(token)"])
+        struct Key: Decodable { let description: String? }
+        guard let key = try? JSONDecoder().decode(Key.self, from: data) else {
+            throw TailnetError.unexpectedResponse("keys/\(id)")
+        }
+        return key.description
+    }
+
+    /// Revokes a key by its ID: setup revokes its own API access token once the client exists,
+    /// so nothing that can write the policy outlives setup.
+    func revokeKey(token: String, id: String) async throws {
+        try await http.delete(Self.api.appendingPathComponent("tailnet/-/keys/\(id)"),
+                              headers: ["Authorization": "Bearer \(token)"])
     }
 
     /// A fresh OAuth access token per call: they live an hour and each operation here is a

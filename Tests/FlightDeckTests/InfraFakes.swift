@@ -600,6 +600,8 @@ final class CloudSetupHarness {
         var clearedSecrets: [String] = []
         /// Seconds the fake run takes; it honours cancellation, as the real one must.
         var runDelay: TimeInterval = 0
+        /// What the clipboard holds now: a test changes it while the model watches.
+        var clipboard: String?
     }
     let spies = Spies()
     var opened: [URL] { spies.opened }
@@ -614,7 +616,7 @@ final class CloudSetupHarness {
 
     lazy var model = CloudSetupModel(
         service: infra.service, tailnet: tailnet, accounts: ["aws": infra.account, "gcp": infra.gcpAccount],
-        open: { [spies] in spies.opened.append($0) }, clipboard: { [clipboard] in clipboard },
+        open: { [spies] in spies.opened.append($0) }, clipboard: { [spies] in spies.clipboard },
         copy: { [spies] in spies.copied = $0 },
         clearClipboard: { [spies] in spies.clearedSecrets.append($0) }, resolver: infra.resolver,
         budget: { [infra] in infra.budget },
@@ -624,20 +626,26 @@ final class CloudSetupHarness {
             if let runError = spies.runError { throw runError }
             return spies.runOutput
         },
-        workRoot: infra.repo, testRunTimeout: testRunTimeout)
-
-    private let clipboard: String?
+        workRoot: infra.repo, testRunTimeout: testRunTimeout, pollInterval: 0.01)
 
     static let policyURL = "https://api.tailscale.com/api/v2/tailnet/-/acl"
+    static let keysURL = "https://api.tailscale.com/api/v2/tailnet/-/keys"
+    /// The token the Tailscale tests copy, and the key URL revoking it calls.
+    static let token = "tskey-api-kTok1-TOKENSECRET"
+    static let tokenURL = keysURL + "/kTok1"
+    static let createdClient = #"{"id":"kNew1","key":"tskey-client-kNew1-NEWSECRET","keyType":"client"}"#
 
     init(tailnet mode: TailnetMode = .notConfigured(tailnet: "example-tailnet.ts.net"),
          aws: AccountStatus = .ready(identity: "123456789012"), quota: QuotaCheck? = nil,
-         policy: String = "{\n  \"acls\": []\n}\n", clipboard: String? = nil) throws {
+         policy: String = "{\n  \"acls\": []\n}\n", clipboard: String? = nil,
+         extraResponses: [String: String] = [:], statuses: [String: Int] = [:]) throws {
         infra = try InfraHarness()
         infra.account.accountStatus = aws
         if let quota { infra.account.quotaResult = quota }
-        self.clipboard = clipboard
-        http = FakeHTTP(responses: [Self.policyURL: policy], responseHeaders: [Self.policyURL: ["ETag": "\"e1\""]])
+        spies.clipboard = clipboard
+        let responses = [Self.policyURL: policy, Self.keysURL: Self.createdClient, Self.tokenURL: ""]
+            .merging(extraResponses) { $1 }
+        http = FakeHTTP(responses: responses, responseHeaders: [Self.policyURL: ["ETag": "\"e1\""]], statuses: statuses)
         let client: TailscaleOAuthClient?
         let cli: URL?
         switch mode {

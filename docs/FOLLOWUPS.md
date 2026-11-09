@@ -3314,8 +3314,14 @@ lists the deliberate departures; this is what is unverified or not built.
   cloud-init and enrollment work together on a real machine. Unit suites, `tofu test` on mock
   providers and the Linux container are all this code has seen.
 - **The GUI checklist is the maintainer's:** Settings → Cloud and the Set up… sheet (sign-ins, Tailscale
-  policy diff and OAuth paste, budget, the Test button), and the four manual checks at the end of
+  Connect, budget, the Test button), and the four manual checks at the end of
   [the plan](superpowers/plans/2026-10-07-cloud-infra-hosts.md#manual-checks-nates).
+- **Tailscale Connect has not run against a live tailnet.** It is tested against fakes only:
+  one copied `tskey-api-…` token writes the policy, creates the OAuth client
+  (`keyType: "client"`, scopes `auth_keys` + `devices:core`, `tag:flightdeck-cloud`), and revokes
+  itself. Unconfirmed live: that a token can revoke itself, and that `devices:core` alone covers
+  the devices list (the API reference says it does). The client saved on the maintainer's Mac before this
+  change has the `all` scope; Reconnect replaces it, leaving the hand-made one in place.
 - **GCP SKU descriptions and the price fixture are unverified against a live catalog.**
   `GCPMachineTypes` maps a machine family to the SKU description stem it expects (`N2D AMD
   Instance`, `Nvidia L4`…), and `Fixtures/prices/gcp-skus-compute.json` is constructed, not

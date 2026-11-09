@@ -7,8 +7,14 @@ struct CloudSetupSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var model: CloudSetupModel
 
-    @State private var token = ""
     @State private var checking = false
+    @State private var policyDiffExpanded: Bool
+
+    /// `policyDiffExpanded` opens the policy diff from the start; only the render test sets it.
+    init(model: CloudSetupModel, policyDiffExpanded: Bool = false) {
+        self.model = model
+        _policyDiffExpanded = State(initialValue: policyDiffExpanded)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -47,6 +53,8 @@ struct CloudSetupSheet: View {
         .padding(24)
         .frame(width: 560, height: 640)
         .task { recheck() }
+        // A closed sheet stops reading the clipboard; a Connect already working finishes.
+        .onDisappear { model.stopWatching() }
     }
 
     private func recheck() {
@@ -115,45 +123,28 @@ struct CloudSetupSheet: View {
         }
     }
 
-    /// The policy step's token field and diff, and the OAuth step's clipboard capture.
+    /// The Tailscale step's spinner panel and policy diff, and the Tools step's progress bar.
     @ViewBuilder
     private func extras(_ step: CloudSetupModel.Step) -> some View {
         switch step.id {
-        case .policy where step.state != .ok:
-            HStack {
-                SecureField("API access token", text: $token, prompt: Text("tskey-api-…"))
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("cloud-policy-token")
-                Button("Check Policy") { Task { _ = await model.applyPolicy(token: token) } }
-                    .controlSize(.small)
-                    .disabled(token.isEmpty || step.state == .running)
-                    .accessibilityIdentifier("cloud-policy-check")
-            }
-            if let patch = model.pendingPatch {
-                ScrollView([.vertical, .horizontal]) {
-                    Text(patch.diff)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
+        case .tailscale:
+            switch model.tailscalePhase {
+            case .watching:
+                spinnerPanel(title: "Watching the clipboard for an API access token",
+                             detail: "Generate a token on the Tailscale page that opened, then copy it. Flight Deck reads only a value that starts with tskey-api-, clears it off the clipboard, uses it once and revokes it.") {
+                    Button("Stop Watching") { model.stopWatching() }
+                        .accessibilityIdentifier("cloud-tailscale-stop")
                 }
-                .frame(height: 140)
-                .background(Color(nsColor: .textBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .accessibilityIdentifier("cloud-policy-diff")
-                HStack {
-                    Spacer()
-                    Button("Apply") { Task { try? await model.confirmPolicy(patch, token: token) } }
-                        .controlSize(.small)
-                        .disabled(step.state == .running)
-                        .accessibilityIdentifier("cloud-policy-apply")
-                }
+                .accessibilityIdentifier("cloud-tailscale-watching")
+            case .working(let what):
+                spinnerPanel(title: what, detail: nil) { EmptyView() }
+                    .accessibilityIdentifier("cloud-tailscale-working")
+            case .idle:
+                EmptyView()
             }
-        case .oauth where step.state != .ok:
-            // The step's detail says what was wrong with the clipboard.
-            Button("Paste from Clipboard") { Task { _ = try? await model.captureOAuthClientFromClipboard() } }
-                .controlSize(.small)
-                .accessibilityIdentifier("cloud-oauth-paste")
+            if let diff = model.policyDiff {
+                policyDiffSection(diff)
+            }
         case .tools where step.state == .running:
             if let progress = model.toolProgress {
                 HStack(spacing: 8) {
@@ -167,6 +158,92 @@ struct CloudSetupSheet: View {
             }
         default:
             EmptyView()
+        }
+    }
+
+    /// The policy change, collapsed until asked for: what Connect will add before any token
+    /// (against an empty policy until the real one is read), then exactly what it wrote.
+    private func policyDiffSection(_ diff: String) -> some View {
+        let planned = !model.policyDiffApplied && diff == CloudSetupModel.plannedPolicyDiff
+        let title = model.policyDiffApplied ? "Policy change Flight Deck made" : "Policy change Flight Deck will make"
+        return DisclosureGroup(isExpanded: $policyDiffExpanded) {
+            VStack(alignment: .leading, spacing: 6) {
+                if planned {
+                    Text("Shown against an empty policy: your rules stay as they are, and these are merged in.")
+                        .foregroundStyle(.secondary)
+                }
+                // Its own height (a policy diff is a few hunks), scrolling only sideways for long lines.
+                ScrollView(.horizontal) {
+                    DiffText(diff: diff)
+                        .padding(.vertical, 6)
+                }
+                .background(Color.primary.opacity(0.05))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.1)))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            .padding(.top, 4)
+        } label: {
+            Text(title)
+        }
+        .font(.caption)
+        .accessibilityIdentifier("cloud-tailscale-diff")
+    }
+
+    /// A large spinner over what is happening, centred in a tinted panel so a step that is
+    /// waiting on the user reads as live rather than stuck.
+    private func spinnerPanel<Accessory: View>(title: String, detail: String?,
+                                               @ViewBuilder accessory: () -> Accessory) -> some View {
+        VStack(spacing: 10) {
+            ProgressView()
+                .controlSize(.large)
+            Text(title)
+                .font(.headline)
+                .multilineTextAlignment(.center)
+            if let detail {
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            accessory()
+                .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 18)
+        .padding(.horizontal, 16)
+        .background(Color.accentColor.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// A unified diff, one monospaced line each: additions green, removals red, each on a faint
+/// band of its colour, and context lines secondary — the way a code review shows it.
+struct DiffText: View {
+    let diff: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(diff.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, line in
+                let (color, band) = Self.style(line)
+                Text(line.isEmpty ? " " : String(line))
+                    .foregroundStyle(color)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
+                    .background(band)
+            }
+        }
+        .font(.system(.caption, design: .monospaced))
+        .textSelection(.enabled)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private static func style(_ line: Substring) -> (Color, Color) {
+        switch line.first {
+        case "+": (.green, .green.opacity(0.12))
+        case "-": (.red, .red.opacity(0.12))
+        case "@": (.blue, .clear)
+        default: (.secondary, .clear)
         }
     }
 }
