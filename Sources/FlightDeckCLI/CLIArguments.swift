@@ -563,7 +563,7 @@ public enum CLIArguments {
         "--root", "--model", "--effort",
         // Delegation (DelegateArguments).
         "--on", "--include", "--fetch", "--env", "--port", "--host", "--run", "--down", "--apply",
-        "--pool", "--repo", "--from",
+        "--pool", "--lane", "--repo", "--from",
         // Cloud machines (InfraArguments).
         "--orphan",
         // Canvas (CanvasArguments): a value flag the partition does not know leaves its value behind as an operand, and `require(after:)` refuses it.

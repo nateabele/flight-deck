@@ -23,6 +23,14 @@ final class DelegationCLIArgumentsTests: XCTestCase {
             fetch: ["build/**/*.xcresult"], env: ["A": "1", "B": "x=y"], pty: true, screen: true, detach: true))))
     }
 
+    func testRunLanePinsACheckout() throws {
+        XCTAssertEqual(try parse("run", "--on", "cloud", "--lane", "3", "--", "make", "test"),
+                       .delegate(.run(WireDelegateRun(cwd: "", host: "cloud", command: ["make", "test"], lane: 3))))
+        XCTAssertEqual(try parse("run", "--on", "cloud", "--", "make"),
+                       .delegate(.run(WireDelegateRun(cwd: "", host: "cloud", command: ["make"]))), "no lane unless asked")
+        XCTAssertEqual(usage("run", "--lane", "two", "--", "x"), #"--lane expects a number, got "two""#)
+    }
+
     func testRunARecipeWithExtraArgs() throws {
         XCTAssertEqual(try parse("run", "ui-tests", "--on", "mini", "--", "-only-testing:X"),
                        .delegate(.run(WireDelegateRun(cwd: "", host: "mini", recipe: "ui-tests", command: ["-only-testing:X"]))))

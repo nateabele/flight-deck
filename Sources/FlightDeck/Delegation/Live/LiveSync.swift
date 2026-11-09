@@ -54,6 +54,7 @@ enum LiveGitFailure {
         case .unsafePath: return "check the run's changes on the host; nothing here was touched"
         case .resultExpired: return "rerun to get the changes again"
         case .artifactTracked: return "drop that fetch glob, then rerun"
+        case .invalidLane: return "use a lower --lane, or raise FLIGHTDECK_MAX_CHECKOUTS on the host"
         case .treeMismatch, .bundleLacksSnapshot, .invalidName, .noCheckout, .runActive:
             return "rerun; if it repeats, report it"
         }

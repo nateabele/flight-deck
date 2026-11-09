@@ -33,10 +33,13 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
     public let poolSize: Int
     public let keep: Int
     public let resultTTL: TimeInterval
-    /// `gc` deletes a slot nobody has leased or released for this long (default 3 days). The
-    /// host cannot see the controller's worktrees, so this is also how a slot for a worktree
-    /// that no longer exists goes: it simply stops being used.
+    /// `reapIdle` (and `gc`) delete a slot nobody has leased or released for this long
+    /// (default 30 minutes). The host cannot see the controller's worktrees, so this is also
+    /// how a slot for a worktree that no longer exists goes: it simply stops being used.
     public let checkoutIdleTTL: TimeInterval
+    /// A repo (its object store, snapshots and any checkout) nobody has synced to or run for
+    /// this long is deleted whole (default 24 hours). The next run of it syncs from scratch.
+    public let snapshotTTL: TimeInterval
     let git: GitRunner
     /// Stamps each slot's `.fd-last-used`. Injected so tests can age a slot without waiting.
     let clock: @Sendable () -> Date
@@ -92,8 +95,9 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
     private var usageWalks: [UUID: UsageWalk] = [:]
     private var usageCache: [UUID: [WorkspaceUsage]] = [:]
 
-    public init(root: URL, poolSize: Int = 2, keep: Int = 5, resultTTL: TimeInterval = 24 * 3600,
-                checkoutIdleTTL: TimeInterval = 3 * 24 * 3600,
+    public init(root: URL, poolSize: Int = Limits.standard.maxCheckouts, keep: Int = 5, resultTTL: TimeInterval = 24 * 3600,
+                checkoutIdleTTL: TimeInterval = Limits.standard.checkoutIdleTTL,
+                snapshotTTL: TimeInterval = Limits.standard.snapshotTTL,
                 clock: @escaping @Sendable () -> Date = { Date() },
                 freeSpace: @escaping @Sendable (URL) -> VolumeSpace? = { Workspace.volumeSpace(at: $0) },
                 git: GitRunner = GitRunner(isolated: true)) {
@@ -102,6 +106,7 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
         self.keep = keep
         self.resultTTL = resultTTL
         self.checkoutIdleTTL = checkoutIdleTTL
+        self.snapshotTTL = snapshotTTL
         self.clock = clock
         self.freeSpace = freeSpace
         self.git = git
@@ -123,6 +128,31 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
               let available = v.volumeAvailableCapacity, let total = v.volumeTotalCapacity else { return nil }
         return VolumeSpace(available: Int64(available), total: Int64(total))
         #endif
+    }
+
+    /// The host's retention knobs. hostd reads them from its environment (`from(environment:)`),
+    /// which is how a host (a small cloud box) gets fewer checkouts than the default and a
+    /// 16-vCPU one more; a project raises one worktree's maximum with a recipe's `pool`.
+    public struct Limits: Equatable, Sendable {
+        /// Checkouts of one worktree kept per host: also how many of its runs go at once.
+        public var maxCheckouts: Int
+        public var checkoutIdleTTL: TimeInterval
+        public var snapshotTTL: TimeInterval
+
+        /// 10 checkouts per worktree, reaped after 30 idle minutes, a repo after 24 hours.
+        public static let standard = Limits(maxCheckouts: 10, checkoutIdleTTL: 30 * 60, snapshotTTL: 24 * 3600)
+
+        /// `FLIGHTDECK_MAX_CHECKOUTS`, `FLIGHTDECK_CHECKOUT_IDLE_MINUTES` and
+        /// `FLIGHTDECK_SNAPSHOT_TTL_HOURS`. A value that is not a positive number is ignored:
+        /// a typo must not leave a host with no checkouts at all.
+        public static func from(environment env: [String: String]) -> Limits {
+            func positive(_ key: String) -> Int? { env[key].flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil } }
+            var limits = standard
+            if let n = positive("FLIGHTDECK_MAX_CHECKOUTS") { limits.maxCheckouts = n }
+            if let m = positive("FLIGHTDECK_CHECKOUT_IDLE_MINUTES") { limits.checkoutIdleTTL = TimeInterval(m) * 60 }
+            if let h = positive("FLIGHTDECK_SNAPSHOT_TTL_HOURS") { limits.snapshotTTL = TimeInterval(h) * 3600 }
+            return limits
+        }
     }
 
     public func storeURL(controller: UUID, repoRoot: String) -> URL {
@@ -165,6 +195,7 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
                     try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
                     try git.run(["init", "-q", "--bare", store.path])
                 }
+                stampRepo(store.deletingLastPathComponent())
                 let heads = try git.text(["bundle", "list-heads", bundle.path], in: store).split(separator: "\n")
                 guard let head = heads.first(where: { $0.hasPrefix(ref.commit + " ") }) else {
                     throw SyncError.bundleLacksSnapshot(ref.commit)
@@ -188,7 +219,11 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
     // MARK: - Pool (§4.4, §4.6)
 
     public func checkout(controller: UUID, ref: SnapshotRef, pin: Bool) async throws -> CheckoutLease {
-        try await checkout(controller: controller, ref: ref, pin: pin, pool: nil)
+        try await checkout(controller: controller, ref: ref, pin: pin, pool: nil, lane: nil)
+    }
+
+    public func checkout(controller: UUID, ref: SnapshotRef, pin: Bool, pool: Int?) async throws -> CheckoutLease {
+        try await checkout(controller: controller, ref: ref, pin: pin, pool: pool, lane: nil)
     }
 
     /// `pool` overrides the slot count for this worktree (a recipe's `pool`); nil is `poolSize`.
@@ -199,10 +234,16 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
     /// waits its turn in a FIFO queue until one is released. Cancelling the waiting task (how
     /// the runner cancels a queued run) throws `CancellationError` at once and drops it from the
     /// queue; the waiters behind it keep their order.
-    public func checkout(controller: UUID, ref: SnapshotRef, pin: Bool, pool: Int?) async throws -> CheckoutLease {
+    ///
+    /// `lane` (`flightdeck run --lane N`) names the slot: checkout `<wt-key>-N`, held alone. A
+    /// lane never joins a slot a same-snapshot run holds and nothing joins it, so concurrent
+    /// partitions of one worktree each own a build directory. A busy lane waits for itself
+    /// (not for the queue: it takes no other slot), and a lane past the maximum is refused.
+    public func checkout(controller: UUID, ref: SnapshotRef, pin: Bool, pool: Int?, lane: Int?) async throws -> CheckoutLease {
         let ref = try validated(ref)
         let key = PoolKey(controller: controller, repoRoot: ref.repoRoot, wtKey: ref.wtKey)
         let size = max(1, pool ?? poolSize)
+        if let lane, !(0..<size).contains(lane) { throw SyncError.invalidLane(lane: lane, max: size) }
         let id = UUID()
         var queued = false
         // Leaving the queue by any path (cancelled, failed) must let the next waiter move up.
@@ -216,7 +257,7 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
             try Task.checkCancellation()
             let (claim, seen, dequeued) = lock.withLock { () -> (Claim, Int, Bool) in
                 let wasQueued = queued
-                let claim = claimSlot(key, ref, pin, size, id, queued: &queued)
+                let claim = claimSlot(key, ref, pin, size, id, lane: lane, queued: &queued)
                 return (claim, generation[key, default: 0], wasQueued && !queued)
             }
             // The head took its slot: the next waiter may now be head of a pool with a slot free.
@@ -262,9 +303,23 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
 
     /// Under `lock`. Decides what this request gets right now, and if it gets a slot, holds it.
     private func claimSlot(_ key: PoolKey, _ ref: SnapshotRef, _ pin: Bool, _ size: Int, _ id: UUID,
-                           queued: inout Bool) -> Claim {
+                           lane: Int?, queued: inout Bool) -> Claim {
         var slots = pools[key, default: [:]]
         defer { pools[key] = slots }
+        if let lane {
+            // Alone in its slot (`pinned` keeps sharers out) and never in the FIFO: a busy lane
+            // is waited for by its own runs, and must not hold up the laneless ones behind it.
+            guard slots[lane]?.holders.isEmpty ?? true else { return .wait }
+            let slot = slots[lane] ?? Slot(path: slotPath(key, lane, ref.worktreeName))
+            slot.path = slotPath(key, lane, ref.worktreeName)
+            slot.holders = [id]
+            slot.pinned = true
+            slot.ready = false
+            slot.ref = ref
+            slots[lane] = slot
+            leases[id] = (key, lane)
+            return .apply(slot: lane, path: slot.path)
+        }
         func dequeue() {
             if queued { queues[key]?.removeAll { $0 == id }; queued = false }
         }
@@ -754,7 +809,7 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
         let base = root.appendingPathComponent("workspaces")
         try await GitRunner.offload { [self] in
             let fm = FileManager.default
-            evictCheckouts(base, now: now)
+            reap(base, now: now)
             var failure: Error?
             for controller in (try? fm.contentsOfDirectory(atPath: base.path)) ?? [] {
                 for repoRoot in (try? fm.contentsOfDirectory(atPath: base.appendingPathComponent(controller).path)) ?? [] {
@@ -768,6 +823,61 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
     }
 
     // MARK: - Checkout retention (§4.7)
+
+    /// The cheap half of `gc`, which hostd runs every few minutes: deletes each checkout idle
+    /// past `checkoutIdleTTL`, then each repo with no checkout left that nobody has synced to or
+    /// run for `snapshotTTL`. Never touches a checkout a run holds, nor a repo with one.
+    /// Skips `gc`'s git work (`gc --auto`, result expiry), which is what an hourly cadence is for.
+    public func reapIdle(now: Date? = nil) async {
+        let now = now ?? clock()
+        try? await GitRunner.offload { [self] in reap(root.appendingPathComponent("workspaces"), now: now) }
+    }
+
+    private func reap(_ base: URL, now: Date) {
+        let evicted = evictCheckouts(base, now: now)
+        for controller in evicted { try? pruneUnusedSubmoduleCaches(controller: controller) }
+        pruneStaleRepos(base, now: now)
+    }
+
+    /// Deletes a repo directory (object store, snapshots, results and all) once nothing in it
+    /// has been used for `snapshotTTL` and no checkout of it is left or leased. Under the
+    /// store's lock, the lock `receive` and every apply take, and judged again inside it, so a
+    /// sync that lands meanwhile (it stamps the repo first) keeps the repo.
+    private func pruneStaleRepos(_ base: URL, now: Date) {
+        let fm = FileManager.default
+        for controller in (try? fm.contentsOfDirectory(atPath: base.path)) ?? [] {
+            guard let id = UUID(uuidString: controller) else { continue }
+            for repoRoot in (try? fm.contentsOfDirectory(atPath: base.appendingPathComponent(controller).path)) ?? [] {
+                let repo = base.appendingPathComponent("\(controller)/\(repoRoot)")
+                let store = repo.appendingPathComponent("store.git")
+                guard fm.fileExists(atPath: store.path) else { continue }
+                func stale() -> Bool {
+                    let held = lock.withLock {
+                        pools.contains { $0.key.controller == id && $0.key.repoRoot == repoRoot && $0.value.values.contains { !$0.holders.isEmpty } }
+                    }
+                    let slots = (try? fm.contentsOfDirectory(atPath: repo.appendingPathComponent("checkouts").path)) ?? []
+                    return !held && slots.isEmpty && now.timeIntervalSince(repoLastUsed(repo)) > snapshotTTL
+                }
+                guard stale() else { continue }
+                try? withStore(store) {
+                    guard stale() else { return }
+                    try? fm.removeTree(at: repo)
+                }
+                lock.withLock { pools = pools.filter { !($0.key.controller == id && $0.key.repoRoot == repoRoot) } }
+            }
+        }
+    }
+
+    /// The repo marker's time; without one (a repo older than markers) the store's mtime,
+    /// written into a marker so later passes read that.
+    private func repoLastUsed(_ repo: URL) -> Date {
+        let marker = repo.appendingPathComponent(Self.lastUsedMarker)
+        if let text = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let seconds = TimeInterval(text) { return Date(timeIntervalSince1970: seconds) }
+        let when = ((try? FileManager.default.attributesOfItem(atPath: repo.appendingPathComponent("store.git").path))?[.modificationDate] as? Date) ?? .distantPast
+        try? Data("\(when.timeIntervalSince1970)\n".utf8).write(to: marker)
+        return when
+    }
 
     /// Each slot directory's record of its last use, beside its worktree. Not the directory's
     /// mtime: a build writing into the checkout would keep a slot nobody leases alive forever.
@@ -788,6 +898,13 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
     private func touch(_ lease: CheckoutLease) {
         let marker = lease.path.deletingLastPathComponent().appendingPathComponent(Self.lastUsedMarker)
         try? Data("\(clock().timeIntervalSince1970)\n".utf8).write(to: marker)
+        // `<repo>/checkouts/<wt-key>-<slot>/<worktree>/` -> `<repo>/`
+        stampRepo(lease.path.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent())
+    }
+
+    /// The repo directory's own record of its last sync or lease, for the snapshot TTL.
+    private func stampRepo(_ repo: URL) {
+        try? Data("\(clock().timeIntervalSince1970)\n".utf8).write(to: repo.appendingPathComponent(Self.lastUsedMarker))
     }
 
     /// When the slot was last leased or released: the time its marker holds, or the marker's
@@ -848,7 +965,8 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
     }
 
     /// Idle eviction, then the high-water mark. Never adds scheduling of its own: it is `gc`'s.
-    private func evictCheckouts(_ base: URL, now: Date) {
+    @discardableResult
+    private func evictCheckouts(_ base: URL, now: Date) -> Set<UUID> {
         let all = slotDirs(base)
         let cutoff = now.addingTimeInterval(-checkoutIdleTTL)
         var kept: [SlotDir] = []
@@ -857,6 +975,8 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
             kept.append(slot)
         }
         evictToFloor(kept)
+        let remaining = Set(slotDirs(base).map(\.dir.path))
+        return Set(all.filter { !remaining.contains($0.dir.path) }.map(\.key.controller))
     }
 
     /// Unleased slots, oldest first, until the volume is back above the high-water mark.

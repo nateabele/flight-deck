@@ -477,7 +477,7 @@ final class DelegationService {
             downCommand: recipe?.down, ports: try Preflight.mergePorts(recipe: recipe?.ports ?? [], cli: run.ports),
             ptySize: run.columns.flatMap { columns in run.rows.map { TerminalSize(columns: columns, rows: $0) } },
             // Only a service is kept alive past a lost controller, so only a service's counts.
-            fetch: fetch, pool: recipe?.pool, orphanTimeout: service ? recipe?.orphanTimeout : nil)
+            fetch: fetch, pool: recipe?.pool, lane: run.lane, orphanTimeout: service ? recipe?.orphanTimeout : nil)
         try await ensureCloudHost(host, config: config, worktree: worktree, owner: owner, cid: cid, reply: reply)
         let link = try deps.hosts.link(named: host)
         // Before anything streams, so a detached run (whose stream ends on `delegateStarted`)

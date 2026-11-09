@@ -53,6 +53,8 @@ public enum SyncError: Error, Equatable, CustomStringConvertible {
     case unsafePath(String)
     /// git older than 2.40, which lacks `merge-tree --write-tree --merge-base`.
     case gitTooOld(String)
+    /// `--lane` named a checkout past the worktree's per-host maximum.
+    case invalidLane(lane: Int, max: Int)
 
     public var code: String {
         switch self {
@@ -63,6 +65,7 @@ public enum SyncError: Error, Equatable, CustomStringConvertible {
         case .runActive: return "run_active"
         case .resultExpired: return "result_expired"
         case .gitTooOld: return "git_too_old"
+        case .invalidLane: return "invalid_lane"
         case .unsafePath: return "unsafe_path"
         case .unbornHead, .bundleLacksSnapshot, .invalidName, .artifactTracked: return "unsupported"
         }
@@ -84,6 +87,8 @@ public enum SyncError: Error, Equatable, CustomStringConvertible {
         case .resultExpired: return "the run's result is gone from the host (fetched already, or older than 24h)"
         case .unsafePath(let path): return "the host's result writes an unsafe path \"\(path)\"; nothing was applied"
         case .gitTooOld(let version): return "git \(version) is too old; delegation needs git 2.40 or later"
+        case .invalidLane(let lane, let max):
+            return "lane \(lane) is outside this host's checkouts (0...\(max - 1)); raise FLIGHTDECK_MAX_CHECKOUTS on the host or use a lower lane"
         }
     }
 }
