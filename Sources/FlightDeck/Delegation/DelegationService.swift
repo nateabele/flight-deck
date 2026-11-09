@@ -96,6 +96,14 @@ protocol InfraUpProviding: AnyObject {
     @MainActor func costLine(host: String) -> String?
 }
 
+/// A companion repo (`--include-repo`) as a run resolved it: the repo's top level on this Mac
+/// and where it lands on the host. Stored on the run record, so `sync` ships the same repos
+/// again without the command line that named them.
+struct CompanionSource: Codable, Equatable {
+    var path: String
+    var dest: String
+}
+
 /// Everything §7 checks, resolved: what the preflight is asked to clear.
 struct DelegationPlan {
     let host: String
@@ -469,6 +477,13 @@ final class DelegationService {
         let host = try resolveHost(run.host ?? recipe?.host ?? config.defaultHost)
         let service = mode == .up || recipe?.service == true
         let include = config.include + run.include
+        // Companion repos are resolved here with everything else that is local, before anything
+        // is reserved. `exec` syncs nothing, so it has nowhere to put one.
+        if mode == .exec, !run.includeRepos.isEmpty {
+            throw DelegationError(code: "invalid_include_repo",
+                                  message: "exec runs in the host's existing checkout and syncs nothing, so --include-repo has no effect — use run or up")
+        }
+        let companions = mode == .exec ? [] : try await resolveCompanions(run: run, config: config, recipe: recipe, worktree: worktree)
         let fetch = (recipe?.fetch ?? []) + run.fetch
         var spec = RunSpec(
             command: command, subdir: subdir,
@@ -504,8 +519,9 @@ final class DelegationService {
             // (repo root commit, worktree key): only the snapshotter computes those, and a
             // second derivation here could disagree with it and address another checkout.
             // The host ignores its commit and tree when `apply` is false.
-            snapshot = try await deps.snapshots.snapshot(worktree: worktree, host: host, include: include)
-            if mode != .exec { try await push(snapshot, from: worktree, to: link) }
+            let shipment = try await snapshotAll(worktree: worktree, host: host, include: include, companions: companions)
+            snapshot = shipment.snapshot
+            if mode != .exec { try await push(shipment, from: worktree, to: link) }
             // The tab's display title: the host prints it to *another* tab's agent waiting on
             // the screen, so never a token or an internal id.
             let label = owner.flatMap(deps.sessionTitle) ?? "terminal"
@@ -526,6 +542,7 @@ final class DelegationService {
             startedAt: Date(), worktree: worktree.path, snapshot: mode == .exec ? nil : snapshot,
             applyMode: recipe?.apply ?? .review, request: run, resultCommit: nil, resultBundle: nil)
         record.include = include
+        record.includeRepos = companions
         record.fetch = fetch
         registry.add(record)
         let liveRun = LiveRun(link: link, watchedFromStart: true)
@@ -1032,9 +1049,10 @@ final class DelegationService {
         }
         let link = try link(for: record)
         do {
-            let snapshot = try await deps.snapshots.snapshot(worktree: worktree, host: record.host, include: record.include)
-            try await push(snapshot, from: worktree, to: link)
-            _ = try await hostRequest(.serviceSync(service: record.hostRunID, ref: snapshot), on: link)
+            let shipment = try await snapshotAll(worktree: worktree, host: record.host, include: record.include,
+                                                 companions: record.includeRepos)
+            try await push(shipment, from: worktree, to: link)
+            _ = try await hostRequest(.serviceSync(service: record.hostRunID, ref: shipment.snapshot), on: link)
         } catch {
             throw Self.named(error, host: record.host)
         }
@@ -1079,6 +1097,43 @@ final class DelegationService {
     }
 
     // MARK: Resolution
+
+    /// `include_repos` from delegate.toml, the recipe and the command line, in that order, each
+    /// resolved to its repo's top level and a destination. Paths in the file are the
+    /// worktree's, on the command line the shell's cwd. The same repo and dest twice is one
+    /// companion; one dest for two repos is a conflict.
+    private func resolveCompanions(run: WireDelegateRun, config: DelegateConfig, recipe: Recipe?,
+                                   worktree: URL) async throws -> [CompanionSource] {
+        let entries = (config.includeRepos + (recipe?.includeRepos ?? [])).map { ($0, worktree) }
+            + run.includeRepos.map { ($0, URL(fileURLWithPath: run.cwd, isDirectory: true)) }
+        func invalid(_ message: String) -> DelegationError { DelegationError(code: "invalid_include_repo", message: message) }
+        var resolved: [CompanionSource] = []
+        for (text, base) in entries {
+            let spec: CompanionSpec
+            do { spec = try CompanionSpec.parse(text) } catch { throw invalid("\(error)") }
+            let url = (spec.path.hasPrefix("/") ? URL(fileURLWithPath: spec.path) : base.appendingPathComponent(spec.path))
+                .standardizedFileURL
+            let top: URL
+            do { top = try await deps.worktrees.locate(cwd: url).worktree } catch {
+                throw invalid("include-repo \(spec.path): \(url.path) is not in a git repository — give a directory inside the repo to ship")
+            }
+            if top.path == worktree.path || top.path.hasPrefix(worktree.path + "/") {
+                throw invalid("include-repo \(spec.path) is the worktree being run, or inside it, and ships with it already")
+            }
+            let dest = CompanionDest.canonical(spec.dest ?? CompanionDest.defaultDest(forRepoNamed: top.lastPathComponent))
+            do { _ = try CompanionDest.place(dest, worktreeName: worktree.lastPathComponent) } catch { throw invalid("\(error)") }
+            if let clash = resolved.first(where: { $0.dest.lowercased() == dest.lowercased() }) {
+                if clash.path == top.path { continue }
+                throw DelegationError(code: "include_repo_conflict",
+                                      message: "include-repo \(dest) is asked for by both \(clash.path) and \(top.path) — give one of them another destination with <path>:<dest>")
+            }
+            resolved.append(CompanionSource(path: top.path, dest: dest))
+        }
+        do { try CompanionDest.validateSet(resolved.map(\.dest), worktreeName: worktree.lastPathComponent) } catch {
+            throw invalid("\(error)")
+        }
+        return resolved
+    }
 
     private func locate(_ cwd: String) async throws -> (worktree: URL, subdir: String) {
         do { return try await deps.worktrees.locate(cwd: URL(fileURLWithPath: cwd)) } catch {
@@ -1170,17 +1225,59 @@ final class DelegationService {
 
     // MARK: Transfer
 
-    private func push(_ snapshot: SnapshotRef, from worktree: URL, to link: any HostLinking) async throws {
-        // A host that predates submodule support would drop the pins and run against empty
-        // submodule directories; refused here, before anything is sent. A live link whose
-        // helloAck has not arrived yet (mid-reconnect) has no capabilities to check, and
-        // sending then would be that same gamble, so it is refused as a retry. A link that is
-        // not a `LiveHostLink` (a test fake) has no helloAck at all, and the host decides.
-        if let live = link as? LiveHostLink {
-            if !snapshot.submodules.isEmpty, live.capabilities == nil {
-                throw DelegationError(code: "host_unavailable", message: "reconnecting to \(link.name) — try again")
+    /// A host that predates submodule or companion support would drop the pins and run against
+    /// empty submodule directories, or without the sibling repo; refused before anything is
+    /// sent. A live link whose helloAck has not arrived yet (mid-reconnect) has no capabilities
+    /// to check, and sending then would be that same gamble, so it is refused as a retry. A
+    /// link that is not a `LiveHostLink` (a test fake) has no helloAck at all, and the host
+    /// decides.
+    static func pushRefusal(_ snapshot: SnapshotRef, host: String, live: Bool,
+                            capabilities: Set<HostCapability>?) -> DelegationError? {
+        guard live else { return nil }
+        if capabilities == nil, !snapshot.submodules.isEmpty || !snapshot.companions.isEmpty {
+            return DelegationError(code: "host_unavailable", message: "reconnecting to \(host) — try again")
+        }
+        return snapshot.unsupported(on: host, capabilities: capabilities)
+    }
+
+    /// The main tree's snapshot with its companions' pinned into it, and the repos they came
+    /// from (each one's bundle is made from its own repo).
+    private struct Shipment {
+        let snapshot: SnapshotRef
+        let companions: [(top: URL, ref: SnapshotRef)]
+    }
+
+    /// Snapshots the main tree, then each companion exactly as the main tree is (its own
+    /// `.gitignore`, submodule pins and checks, LFS refused), and pins them into the main ref.
+    /// A refusal of a companion's snapshot names it: the line is otherwise about a repo the
+    /// user did not run in.
+    private func snapshotAll(worktree: URL, host: String, include: [String],
+                             companions: [CompanionSource]) async throws -> Shipment {
+        let main = try await deps.snapshots.snapshot(worktree: worktree, host: host, include: include)
+        var shipped: [(top: URL, ref: SnapshotRef)] = []
+        for source in companions {
+            let top = URL(fileURLWithPath: source.path, isDirectory: true)
+            do {
+                shipped.append((top, try await deps.snapshots.snapshot(worktree: top, host: host, include: [])))
+            } catch let error as DelegationError {
+                throw DelegationError(code: error.code, message: "include-repo \(source.path): \(error.message)")
             }
-            if let refusal = snapshot.unsupported(on: link.name, capabilities: live.capabilities) { throw refusal }
+        }
+        let pins = zip(companions, shipped).map { CompanionPin(dest: $0.dest, ref: $1.ref) }
+        return Shipment(snapshot: main.with(companions: pins), companions: shipped)
+    }
+
+    /// The main tree, then each companion into its own host store. The main push goes first:
+    /// it is the one that checks the host takes companions at all, before any bundle is made.
+    private func push(_ shipment: Shipment, from worktree: URL, to link: any HostLinking) async throws {
+        try await push(shipment.snapshot, from: worktree, to: link)
+        for companion in shipment.companions { try await push(companion.ref, from: companion.top, to: link) }
+    }
+
+    private func push(_ snapshot: SnapshotRef, from worktree: URL, to link: any HostLinking) async throws {
+        let live = link as? LiveHostLink
+        if let refusal = Self.pushRefusal(snapshot, host: link.name, live: live != nil, capabilities: live?.capabilities) {
+            throw refusal
         }
         guard case .syncTips(let tips) = try await hostRequest(.syncTips(repoRoot: snapshot.repoRoot, wtKey: snapshot.wtKey), on: link)
         else { throw Self.unexpected(link.name, "sync.tips") }
@@ -1278,6 +1375,10 @@ final class DelegationService {
     /// The §5 line for each host error code pinned in `DelegationWire.swift`'s header (A5).
     static func hostLine(code: String, message: String, host: String) -> String {
         switch code {
+        // A companion's mismatch carries its own line, naming the repo.
+        case "tree_mismatch" where message.contains("include-repo"): return "\(host): \(message)"
+        case "invalid_include_repo": return "\(host): \(message)"
+        case "include_repo_unsupported": return "\(host)'s Flight Deck predates --include-repo — update Flight Deck on \(host), or run it locally"
         case "tree_mismatch": return "\(host): sync rejected: tree hash mismatch — rerun; if it repeats, flightdeck host prune \(host)"
         case "lfs_unsupported": return "\(host): LFS repos are not supported for delegation yet — run it locally"
         case "submodules_unsupported": return "\(host)'s Flight Deck predates submodule support — update Flight Deck on \(host), or run it locally"

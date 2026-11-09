@@ -428,6 +428,49 @@ does not (`submodules_unsupported`), or whose capabilities it does not know yet,
 (`host_unavailable`), because it would drop the pins and run against empty directories. A
 submodule-free snapshot is byte-identical on the wire to what earlier builds sent.
 
+**Companion repos** (`Companions.swift`, `CompanionPlacement.swift`; `flightdeck run|up
+--include-repo <path>[:<dest>]`, `include_repos` in `delegate.toml`; spec:
+[the include-repo design](superpowers/specs/2026-11-09-include-repo-and-on-online-design.md)). A job
+sometimes needs a second repository next to the one it runs in: quarry's `mix.exs` reads
+`../../jsengine`, a sibling checkout whose local commits the host cannot fetch. Each companion is
+synced **exactly as the main tree is**: `Snapshotter` on the companion's own top level (tracked
+plus untracked-not-ignored, its own `.gitignore`, its own submodule pins and checks, LFS refused),
+then the same `sync.tips`/`sync.push` pair into the host's store for **that repo's own root
+commit**, keyed by that repo's own `wtKey`. A repeat run sends only what the host lacks, and two
+worktrees naming one companion share a store. The pins travel inside the main ref
+(`SnapshotRef.companions`, `{dest, ref}` each), so `run.start`, `service.sync` and `reapply` carry
+them with no op of their own; the field is omitted when empty and read with `decodeIfPresent`, so
+a companion-free snapshot is byte-identical on the wire. `dest` is relative to the host checkout,
+default `../<repo name>` (the checkout's sibling, as the local layout has it); the paths in
+`delegate.toml` are relative to the worktree, on the command line to the cwd, merged top level,
+recipe, command line (one dest for two repos is `include_repo_conflict`). On the host, after the
+main tree is applied and verified and its submodules placed, each companion becomes a **per-slot**
+`git worktree` of its own store at `<slot dir>/<dest>`: `checkout --force --detach`, `clean -fd`
+with the companion's own excludes and never `-x` (its build output survives), its submodules
+placed, its tree verified (`tree_mismatch` names it), the same recover-by-rebuild under an
+exclusive lease. A shared companion pool would need a second lease per run; per-slot has neither
+that nor submodules' trouble. `dest` is checked on the controller (`invalid_include_repo`) and
+again on the host (`CompanionDest`: relative, no empty or `.` component, one leading `..` at most,
+inside the slot directory, not the worktree, `.git`, a reserved name or another companion).
+Three places where a companion beside the tree can be mistaken for the tree, and are not: a
+**sibling** companion sits in the slot directory beside the main worktree, so
+`Workspace.worktreeNames` (`existingCheckout`, `usage`, retention) takes the one whose `.git`
+points into the slot's own store and carries no `fd-companion` mark in its admin dir (the mark is
+needed because a companion that is another clone of the same repo shares the store); an
+**in-tree** dest is written as `/<dest>/` into the slot's `flightdeck-excludes` before the main
+`clean`, so neither it, nor the result commit's `add -A`, nor the end-of-run status sees it; and
+pool **sharing** also compares every companion's `(dest, commit)`. A reused slot loses companions
+the next apply no longer names (recorded in the slot's `.fd-companions`), or a build would read a
+stale sibling. Nothing inside a companion comes back (as with submodules): the run's output ends
+with one `flightdeck: warning:` line per companion whose tracked files it changed. A host
+advertises `include-repo`; the controller refuses a snapshot with companions to one that does not
+(`include_repo_unsupported`) or whose capabilities it does not know yet (`host_unavailable`).
+`exec` refuses `--include-repo`; `sync <service>` re-ships the companions the service was started
+with, stored on its run record (`CompanionSource`). Companion stores are ordinary repo stores
+under `workspaces/<controller>/<root>/`, listed by `host ls --disk`; a slot's companion bytes
+count under the main worktree's row, and `host prune <repo>` deletes the slots, so their
+companion worktrees, while the companion stores stay until pruned by their own repo.
+
 **Results come back two ways.** Tracked changes are committed on the host as a child of the
 snapshot (`refs/fd/results/<run>`) and fetched as a one-commit bundle. The host keeps it until the
 controller sends `run.ack` after storing that bundle, or for 24 h. The spec had the host drop it
@@ -436,7 +479,7 @@ connection died before the Mac's copy landed, so the controller's ack is what re
 worktree, so edits made during the run conflict instead of being overwritten. `apply = "auto"`
 applies on completion and falls back to review on a conflict. `ResultApplier` trusts nothing the
 host sends: a path into `.git`, through a symlink, or colliding with another after case and NFC
-folding is refused as `unsafe_path` with nothing written. Nothing inside a submodule comes back:
+folding is refused as `unsafe_path` with nothing written. Nothing inside a submodule (or a companion repo, above) comes back:
 the host's result commit leaves every gitlink at its pin (its `add -A` excludes them), the run's
 output ends with a `flightdeck: warning:` line naming each submodule the run changed, and
 `ResultApplier` drops any gitlink change (and anything beneath one) a result carries, so a host

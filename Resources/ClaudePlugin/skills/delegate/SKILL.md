@@ -21,12 +21,13 @@ Never guess host or recipe names. They change; ask every time.
 - `flightdeck run <recipe>` runs a named recipe. Extra arguments go after `--`.
 - `flightdeck run --on <host> -- <cmd…>` runs an ad-hoc command.
 - `--include <path>` sends a git-ignored file (for example `.env`); ignored files are never sent otherwise. The project's `include` list in `.flightdeck/delegate.toml` is sent on every run.
+- `--include-repo <path>[:<dest>]` sends a second repository the command needs, such as a sibling checkout the build reads at `../other` (its unpushed local commits and uncommitted edits travel; the host cannot fetch them). `<path>` is any directory inside that repo, relative to where you run the command. It lands next to the host's checkout at `../<repo name>`, matching your own layout, unless `<dest>` says otherwise (relative to the host checkout, such as `vendor/other`). Repeatable. The project's `include_repos` list in `.flightdeck/delegate.toml` (paths relative to the repo root) and a recipe's own `include_repos` are sent too. `up` takes it as well, and `flightdeck sync <service>` re-sends the same repos. `exec` does not (it sends nothing).
 - `--fetch <glob>` brings build outputs back (for example `build/**/*.xcresult`).
 - `--env K=V` sets a variable on the host. Your local environment is never sent.
 - `--screen` is for UI tests. It waits for the host's screen if another run holds it.
 - `--pty` is for a command that needs a terminal.
 
-Files the command changes on the host come back as a patch. Read it with `flightdeck diff <run>`, then `flightdeck apply <run>`. Apply merges against your current tree and leaves conflict markers rather than overwriting. A recipe with `apply = "auto"` applies its patch by itself; check `git status` afterwards.
+Files the command changes on the host come back as a patch. Changes inside a `--include-repo` repo do not: they stay on the host, and the run's output ends with a `flightdeck: warning:` line naming the repo, so make the change in that repo yourself if you want it. Read it with `flightdeck diff <run>`, then `flightdeck apply <run>`. Apply merges against your current tree and leaves conflict markers rather than overwriting. A recipe with `apply = "auto"` applies its patch by itself; check `git status` afterwards.
 
 ## Long runs
 
