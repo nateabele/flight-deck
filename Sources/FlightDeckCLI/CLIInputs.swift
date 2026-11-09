@@ -50,8 +50,8 @@ enum CLIInputs {
             case (nil, "-"?): text = try readStdin()
             case (nil, let path?): text = try readFile(path)
             }
-            if text.hasSuffix("\r\n") { return String(text.dropLast(2)) }
-            return text.hasSuffix("\n") ? String(text.dropLast()) : text
+            // "\r\n" is a single Character, so one dropLast() strips either line ending whole.
+            return text.last?.isNewline == true ? String(text.dropLast()) : text
         }
     }
 }

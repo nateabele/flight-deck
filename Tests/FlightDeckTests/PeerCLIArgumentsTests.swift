@@ -78,6 +78,12 @@ final class PeerCLIArgumentsTests: XCTestCase {
         XCTAssertEqual(try PeerCLI.parse(["ask", "t", "-"], input: input)?.message, "from stdin\n")
         XCTAssertEqual(try PeerCLI.parse(["send", "t", "--", "-"], input: input)?.message, "-", "after -- it is literal")
     }
+    func testCRLFStripsOnlyTheLineEnding() throws {
+        // "\r\n" is one Character in Swift; dropping two would eat the last letter.
+        let crlf = CLIInputs.MessageSource(readFile: { _ in "abc\r\n" }, readStdin: { "abc\r\n" })
+        XCTAssertEqual(try PeerCLI.parse(["send", "t", "--file", "/m.txt"], input: crlf)?.message, "abc")
+        XCTAssertEqual(try PeerCLI.parse(["send", "t", "-"], input: crlf)?.message, "abc")
+    }
     func testMessageSourceIsExactlyOne() {
         XCTAssertThrowsError(try PeerCLI.parse(["send", "t", "hi", "--file", "/m.txt"], input: input))
         XCTAssertThrowsError(try PeerCLI.parse(["send", "t", "-", "--file", "/m.txt"], input: input))
