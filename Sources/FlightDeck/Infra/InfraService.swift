@@ -90,6 +90,7 @@ final class InfraService: InfraSessionHooks {
     private var sessionCloses: [UUID: Int] = [:]
 
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "infra")
+    private var interruptionWatch: AnyCancellable?
     /// Tailscale auth keys outlive the boot that redeems them by this much at most.
     static let authKeyExpiry = HostKit.Duration(seconds: 900)
 
@@ -101,6 +102,23 @@ final class InfraService: InfraSessionHooks {
         self.budgets = budgets
         self.hosts = hosts
         self.env = env
+        // `@Published` hands the sink the new map before `hosts` holds it, so it is used as given.
+        interruptionWatch = hosts.$interruptions.sink { [weak self] in self?.interruptionsChanged($0) }
+    }
+
+    /// Mirrors each machine's host notice onto its record, so `infra ls` and `infra.json` mark a
+    /// machine the cloud is reclaiming. Only machines with a host (a slot) can have one.
+    private func interruptionsChanged(_ notices: [UUID: HostInterruption]) {
+        for var machine in registry.machines {
+            guard let slot = machine.slot, machine.interruption != notices[slot] else { continue }
+            machine.interruption = notices[slot]
+            if let notice = machine.interruption {
+                Self.logger.notice("\(machine.name, privacy: .public) is being reclaimed by \(machine.cloud, privacy: .public): \(notice.action, privacy: .public) at \(notice.time, privacy: .public)")
+            }
+            do { try registry.upsert(machine) } catch {
+                Self.logger.error("\(machine.name, privacy: .public): could not record its interruption notice: \(String(describing: error), privacy: .public)")
+            }
+        }
     }
 
     // MARK: - Tools
@@ -963,6 +981,7 @@ final class InfraService: InfraSessionHooks {
         if let session = m.session, let b = budgets.budget(for: session) {
             parts.append("session ~\(usd(ledger.spent(session: session, since: b.since, now: now))) of \(usd(b.capUSD))")
         }
+        if let notice = m.interruption { parts.append("reclaiming: \(notice.action) at \(notice.time)") }
         return parts.joined(separator: " · ")
     }
 
@@ -972,7 +991,8 @@ final class InfraService: InfraSessionHooks {
             name: m.name, cloud: m.cloud, instanceType: m.instanceType, region: m.region, state: m.state.rawValue,
             network: m.network.rawValue, hourlyUsd: m.hourlyUSD, spentUsd: ledger.spent(name: m.name, since: m.createdAt, now: now),
             ttlRemaining: max(0, Int(m.deadline.timeIntervalSince(now))), monthUsd: ledger.monthToDate(now: now),
-            monthCapUsd: env.budget().monthlyCapUSD, failure: m.failure, costLine: costLine(for: m, now: now))
+            monthCapUsd: env.budget().monthlyCapUSD, failure: m.failure, costLine: costLine(for: m, now: now),
+            interruption: m.interruption.map(HostProjection.wire))
     }
 
     /// The service's clock, so a caller stamps every machine in one answer with the same `now`.

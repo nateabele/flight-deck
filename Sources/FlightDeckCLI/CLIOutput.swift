@@ -53,7 +53,7 @@ enum CLIOutput {
                 // "now" for an online host: the registry stamps `lastSeenAt` when the link
                 // comes up, not on every pong, so its age would claim an idle-but-live host
                 // went quiet hours ago.
-                host.status == "online" ? "now" : host.lastSeenAt.map { relative($0, now: now) } ?? "never",
+                host.status == "online" || host.status == "reclaiming" ? "now" : host.lastSeenAt.map { relative($0, now: now) } ?? "never",
             ])
         }
         return columns(rows)
@@ -70,6 +70,9 @@ enum CLIOutput {
             ("xcode", info.xcode.isEmpty ? "-" : info.xcode.joined(separator: ", ")),
             ("docker", info.docker ?? "-"),
             ("disk free", disk.string(fromByteCount: info.diskFreeBytes)),
+            // "-" rather than a missing line, so a reader can tell "no notice" from "a CLI too
+            // old to show one".
+            ("reclaim", info.interruption.map { "\($0.action) at \($0.time) (\($0.source))" } ?? "-"),
         ]
         .map { "\($0):".padding(toLength: 11, withPad: " ", startingAt: 0) + $1 }
         .joined(separator: "\n")
@@ -158,7 +161,7 @@ enum CLIOutput {
              .promptExpired(let id, _), .promptTyped(let id, _), .sessionCloudChanged(let id, _):
             return id
         case .projectAdded, .projectRemoved, .projectCollapsed, .projectsReordered,
-             .sessionsReordered, .projectIntakes, .projectSwarm:
+             .sessionsReordered, .projectIntakes, .projectSwarm, .hostChanged:
             return nil
         }
     }

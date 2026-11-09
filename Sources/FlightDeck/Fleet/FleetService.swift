@@ -103,6 +103,8 @@ final class FleetService: ObservableObject {
     /// here answers `hosts_unavailable` rather than an empty list that would claim no host
     /// is paired.
     private let hosts: HostService?
+    /// `host.changed` events for `hosts`; nil without one.
+    private var hostEvents: HostEventRelay?
     /// Answers `delegate.*` and `recipe.*` (spec §5). Set by the app once its host links are
     /// wired (task C8); nil answers `not_implemented`, which is what every fleet test without
     /// one and any build that predates the wiring wants.
@@ -271,6 +273,9 @@ final class FleetService: ObservableObject {
         // events (a project with Flight Control on) reach the sockets and the replay ring.
         store.startIntakeSummaries()
         store.startSwarmSummaries()
+        if let hosts {
+            hostEvents = HostEventRelay(hosts: hosts) { [weak replicator] in replicator?.record($0) }
+        }
         Self.current = self
     }
 
@@ -716,6 +721,7 @@ final class FleetService: ObservableObject {
         if case .projectIntakes = event { return FleetCapability.flightControl }
         if case .projectSwarm = event { return FleetCapability.swarm }
         if case .sessionCloudChanged = event { return FleetCapability.cloud }
+        if case .hostChanged = event { return FleetCapability.hosts }
         return nil
     }
 
@@ -1066,9 +1072,7 @@ final class FleetService: ObservableObject {
             // Synchronous: the registry and the link states are both in memory on this
             // actor. Answered with every host offline too — it never dials anything.
             guard let hosts else { return reply(.err(cid: cid, code: "hosts_unavailable")) }
-            reply(.hostList(cid: cid, hosts.registry.hosts.map {
-                HostProjection.row($0, hosts.statuses[$0.slot])
-            }))
+            reply(.hostList(cid: cid, HostProjection.rows(hosts)))
         case .hostInfo(let name):
             guard let hosts else { return reply(.err(cid: cid, code: "hosts_unavailable")) }
             // A `Task`, like `timeline`: the answer is a round trip to the host, bounded by

@@ -44,12 +44,15 @@ public final class HostServerCore: @unchecked Sendable {
     /// `host.info`'s `idleSince`. Nil (the macOS hostd, tests of the core alone) reports none.
     private let idle: IdleTracker?
     private let lock = NSLock()
-    private var peers: [ObjectIdentifier: (peer: HostPeer, helloed: Bool)] = [:]
+    /// `hostEvents`: the peer's hello advertised `.hostEvent`, so it decodes `hostEvent` frames.
+    private var peers: [ObjectIdentifier: (peer: HostPeer, helloed: Bool, hostEvents: Bool)] = [:]
     /// Slots revoked via `disconnect`. `peers` only knows peers that have said hello, so
     /// without this a revoked controller that was silent (or mid-hello) could hello afterwards.
     /// Re-pairing mints a new slot UUID, so a revoked slot never needs to come back.
     private var revokedSlots: Set<UUID> = []
     private var _onControllerName: (@Sendable (UUID, String) -> Void)?
+    /// The cloud's current notice that it is taking this machine back, from `announce`.
+    private var interruption: HostInterruption?
 
     /// Fired on each accepted hello so the host can refresh a stored controller's display name.
     public var onControllerName: (@Sendable (UUID, String) -> Void)? {
@@ -89,7 +92,7 @@ public final class HostServerCore: @unchecked Sendable {
             return
         }
         switch frame {
-        case .hello(let version, _, let name):
+        case .hello(let version, let caps, let name):
             guard version.major == ProtocolVersion.current.major else {
                 send(.refused(reason: .majorVersionMismatch(host: .current)), to: peer)
                 forget(peer)
@@ -104,14 +107,20 @@ public final class HostServerCore: @unchecked Sendable {
                 peer.close()
                 return
             }
-            peers[key] = (peer, true)
+            let hostEvents = caps.contains(.hostEvent)
+            peers[key] = (peer, true, hostEvents)
             let notify = _onControllerName
+            let notice = interruption
             lock.unlock()
             // The mux exists before the ack leaves: a controller may open a channel the moment
             // it reads the ack, and a frame for a connection with no mux is dropped.
             delegation?.connected(peer)
             send(.helloAck(protocolVersion: .current, capabilities: [.hostInfo] + (delegation?.capabilities ?? []),
                            hostName: hostName(), endpoints: endpoints()), to: peer)
+            // The standing notice, or its absence, on every hello: a controller that reconnects
+            // mid-notice hears it at once rather than at its next `host.info`, and one that held
+            // a notice withdrawn while it was away hears that it is gone.
+            if hostEvents { send(.hostEvent(.interruption(notice)), to: peer) }
             notify?(peer.slot, name)
         case .request(let id, let req):
             guard isHelloed(key) else { return refuseNoHello(id: id, peer: peer) }
@@ -149,6 +158,18 @@ public final class HostServerCore: @unchecked Sendable {
     }
 
     public func peerClosed(_ peer: HostPeer) { forget(peer) }
+
+    /// The cloud's interruption notice changed (`InterruptionPoller`): nil once there is none.
+    /// Pushed now to every helloed controller that advertised `.hostEvent`, sent to each later
+    /// one on its hello, and reported in `host.info` to all. A repeat sends nothing.
+    public func announce(_ notice: HostInterruption?) {
+        lock.lock()
+        guard notice != interruption else { lock.unlock(); return }
+        interruption = notice
+        let live = peers.values.filter { $0.helloed && $0.hostEvents }.map(\.peer)
+        lock.unlock()
+        for peer in live { send(.hostEvent(.interruption(notice)), to: peer) }
+    }
 
     /// One binary WebSocket message (a `ChannelMux` frame). Called by the transport straight
     /// from its delivery thread, in arrival order, and never through the per-connection serial
@@ -205,6 +226,7 @@ public final class HostServerCore: @unchecked Sendable {
         var info = probe.gather()
         info.hostName = hostName()
         info.idleSince = idle?.idleSince
+        lock.lock(); info.interruption = interruption; lock.unlock()
         send(.reply(id: id, .hostInfo(info)), to: peer)
     }
 

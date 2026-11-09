@@ -715,6 +715,28 @@ peer from pinning a host busy forever: TCP keepalive on every accepted socket (6
 probes every 15 s), and a 10-minute per-chunk deadline on transfers, which fail as
 `transfer_stalled`.
 
+**Interruption notices (spot / preemption).** The Linux hostd (0.2.0+) runs an
+`InterruptionPoller` (HostKit `Infra/`): every 5 s it asks the link-local metadata server at
+169.254.169.254, over a plain POSIX-socket HTTP client (`LinkLocalMetadataClient`; not URLSession,
+whose Linux half would drag libcurl into the static hostd), for EC2's IMDSv2
+`/latest/meta-data/spot/instance-action` (token first; 404 is "none") or GCE's
+`/computeMetadata/v1/instance/preempted` (`Metadata-Flavor: Google`). Detection tries both clouds
+three times, 5 s apart, and then stops for the life of the process on a machine that is neither.
+A notice `{action, time, source}` (`HostInterruption`; `source` is "aws"/"gcp", `time` ISO-8601,
+GCE's is "first seen + 30 s") goes to `HostServerCore.announce`, which pushes a
+`{"t":"hostEvent","ev":{"kind":"interruption","interruption":{…}}}` frame to every controller
+whose hello listed the `hostEvent` capability, sends the current state (notice or none) on each
+such hello, and reports it as `host.info`'s `interruption`. The controller keeps it per host
+(`HostService.interruptions`, held across the drop that usually follows), and
+`HostProjection.row` turns it into `host ls` status **"reclaiming"** while the link is up
+(detail `aws spot interruption: terminate at …`), then `offline` with detail `reclaimed (…)`.
+`HostEventRelay` records a `host.changed` fleet event (the whole `WireHost` row, withheld from
+peers without the `hosts` capability) for every row change, so `flightdeck tail` emits
+one flat line per change, `{"host":{"name":…,"status":"reclaiming","detail":…,"interruption":{…}},"seq":N,"t":"host.changed"}`
+(a `--session` tail filters them out); it folds into no snapshot.
+`InfraService` mirrors the notice onto the machine's `infra.json` record (`interruption`), `infra
+ls` shows STATE `reclaiming` and `--json` carries `interruption` beside the raw `state`.
+
 **Reaper**, once a minute per machine, first destroy wins: drift (at most every 10 minutes,
 `tofu plan -refresh-only` with `-lock=false`: it writes nothing, so it must never hold the state
 lock a user's `down` or a re-apply needs; an instance its own timer ended is marked gone); TTL (warning 10 minutes

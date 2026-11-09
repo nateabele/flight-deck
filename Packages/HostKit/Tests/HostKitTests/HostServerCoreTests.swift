@@ -154,3 +154,56 @@ final class HostServerCoreTests: XCTestCase {
         }
     }
 }
+
+/// The interruption notice (`announce`): pushed to every helloed controller, replayed on hello,
+/// and reported in `host.info`.
+final class HostServerCoreInterruptionTests: XCTestCase {
+    let probe = HostInfoProbe(stateRoot: FileManager.default.temporaryDirectory, hostdVersion: "1.0") { _, _ in nil }
+    let notice = HostInterruption(action: "terminate", time: "2026-11-09T08:22:00Z", source: "aws")
+    func hello(_ caps: [HostCapability] = [.hostInfo, .hostEvent]) throws -> String {
+        try HostWire.encode(HostClientFrame.hello(protocolVersion: .current, capabilities: caps, controllerName: "laptop"))
+    }
+
+    /// The state on hello (none yet), then each change; a repeat sends nothing.
+    func testAnnouncePushesToControllersThatAskedOnly() throws {
+        let c = HostServerCore(hostName: { "box" }, probe: probe)
+        let asked = FakePeer(), old = FakePeer(), silent = FakePeer()
+        c.receive(text: try hello(), from: asked)
+        c.receive(text: try hello([.hostInfo]), from: old)
+        c.announce(notice)
+        c.announce(notice)
+        c.announce(nil)
+        XCTAssertEqual(Array(try asked.frames().dropFirst()), [
+            .hostEvent(.interruption(nil)), .hostEvent(.interruption(notice)), .hostEvent(.interruption(nil)),
+        ])
+        XCTAssertEqual(try old.frames().count, 1, "a controller that did not ask gets only its helloAck")
+        XCTAssertEqual(silent.sent, [])
+    }
+
+    /// A controller that connects after the notice hears it straight after the ack.
+    func testHelloAfterNoticeReplaysIt() throws {
+        let c = HostServerCore(hostName: { "box" }, probe: probe)
+        c.announce(notice)
+        let late = FakePeer()
+        c.receive(text: try hello(), from: late)
+        let f = try late.frames()
+        XCTAssertEqual(f.count, 2)
+        guard case .helloAck(_, let caps, _, _) = f[0] else { return XCTFail("\(f)") }
+        XCTAssertFalse(caps.contains(.hostEvent), "a host never advertises the controller-side capability")
+        XCTAssertEqual(f[1], .hostEvent(.interruption(notice)))
+    }
+
+    /// `host.info` reports it to every controller, asked or not.
+    func testHostInfoCarriesTheNotice() throws {
+        let c = HostServerCore(hostName: { "box" }, probe: probe)
+        let p = FakePeer()
+        c.receive(text: try hello([.hostInfo]), from: p)
+        c.receive(text: try HostWire.encode(HostClientFrame.request(id: 1, .hostInfo)), from: p)
+        c.announce(notice)
+        c.receive(text: try HostWire.encode(HostClientFrame.request(id: 2, .hostInfo)), from: p)
+        let infos = try p.frames().compactMap { f -> HostInfo? in
+            if case .reply(_, .hostInfo(let i)) = f { return i } else { return nil }
+        }
+        XCTAssertEqual(infos.map(\.interruption), [nil, notice])
+    }
+}

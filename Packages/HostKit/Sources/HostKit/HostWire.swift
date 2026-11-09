@@ -12,6 +12,13 @@ import Foundation
 //     reply     {"t":"reply","id":int,"rep":{"op":string,"info":{...}}}
 //     err       {"t":"err","id":int,"code":string,"message":string}
 //     event     {"t":"event","runID":string,"ev":{"kind":string,…}}       (1.1)
+//     hostEvent {"t":"hostEvent","ev":{"kind":"interruption","interruption":{action,time,source}?}}
+//
+// `hostEvent` is about the host itself rather than a run, so it goes, unasked, to every
+// helloed controller whose hello listed the `hostEvent` capability (a Linux hostd since 0.2.0
+// sends it; no minor bump, since a controller that does not ask is sent nothing new).
+// `interruption` absent means "no notice". The host sends its current state on each such
+// hello, notice or not, then each change.
 //
 // The delegated-execution ops, replies and events (1.1) are tabled in
 // Delegation/DelegationWire.swift; `HostRequest`/`HostReply` forward every `op` but
@@ -76,6 +83,10 @@ public enum HostCapability: String, Codable, Sendable {
     /// parameters instead of parsing them as shell text. A host without it only reads
     /// `RunSpec.command`, so a controller sends it both.
     case runArgv = "run.argv"
+    /// Controller → host only: this controller decodes `hostEvent` frames. A host sends them
+    /// to no controller without it, so a controller built before them never logs one as an
+    /// unreadable frame. Never in a host's `helloAck`.
+    case hostEvent = "hostEvent"
 }
 
 extension KeyedDecodingContainer {
@@ -169,10 +180,12 @@ public enum HostServerFrame: Codable, Sendable, Equatable {
     /// Something happened to run `runID` (1.1). Unsolicited, so it carries no request `id`;
     /// sent only to a controller attached to that run.
     case event(runID: String, RunEvent)
+    /// Something happened to the host itself. Unsolicited, to every helloed controller.
+    case hostEvent(HostEvent)
 
     enum CodingKeys: String, CodingKey { case t, v, caps, name, endpoints, reason, id, rep, code, message, runID, ev }
 
-    private enum Tag: String, Codable { case helloAck, refused, reply, err, event }
+    private enum Tag: String, Codable { case helloAck, refused, reply, err, event, hostEvent }
 
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -198,6 +211,9 @@ public enum HostServerFrame: Codable, Sendable, Equatable {
         case .event(let runID, let event):
             try c.encode(Tag.event, forKey: .t)
             try c.encode(runID, forKey: .runID)
+            try c.encode(event, forKey: .ev)
+        case .hostEvent(let event):
+            try c.encode(Tag.hostEvent, forKey: .t)
             try c.encode(event, forKey: .ev)
         }
     }
@@ -226,6 +242,36 @@ public enum HostServerFrame: Codable, Sendable, Equatable {
         case .event:
             self = .event(runID: try c.decode(String.self, forKey: .runID),
                           try c.decode(RunEvent.self, forKey: .ev))
+        case .hostEvent:
+            self = .hostEvent(try c.decode(HostEvent.self, forKey: .ev))
+        }
+    }
+}
+
+/// `hostEvent`'s `ev`. Keyed by `kind` so later host news can sit beside it; an unknown kind
+/// throws, which costs the receiver that one frame.
+public enum HostEvent: Codable, Sendable, Equatable {
+    /// The host's interruption notice as it now stands: a notice, or nil once there is none.
+    case interruption(HostInterruption?)
+
+    enum CodingKeys: String, CodingKey { case kind, interruption }
+
+    private enum Kind: String, Codable { case interruption }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .interruption(let notice):
+            try c.encode(Kind.interruption, forKey: .kind)
+            try c.encodeIfPresent(notice, forKey: .interruption)
+        }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        switch try c.decode(Kind.self, forKey: .kind) {
+        case .interruption:
+            self = .interruption(try c.decodeIfPresent(HostInterruption.self, forKey: .interruption))
         }
     }
 }

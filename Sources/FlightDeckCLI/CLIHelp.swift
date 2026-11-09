@@ -74,6 +74,8 @@ public enum CLIHelp {
                     Prints the current snapshot, then one JSON line per event until interrupted.
                     Survives a Flight Deck restart: it reconnects and resumes from the last event
                     it printed. A fresh {"type":"snapshot",…} line means the stream was reset.
+                    A paired host whose host ls row changes (online, reclaiming, offline) prints a
+                    {"t":"host.changed","host":{…}} line carrying the whole row.
                     """,
                     options: [
                         ("--session S", "only events for session S (\(sessionArg.1))"),
@@ -550,7 +552,7 @@ public enum CLIHelp {
                 Page(
                     name: "host ls", summary: "list paired hosts",
                     usage: ["flightdeck host ls [--disk [HOST]]"],
-                    about: "Lists the paired hosts and whether each is online.",
+                    about: "Lists the paired hosts and whether each is online. A cloud machine the cloud has given notice it is taking back (EC2 spot interruption, GCE preemption) shows as reclaiming, with the notice; --json carries it as interruption {action, time, source}.",
                     options: [("--disk [HOST]", "instead, show the disk each project's checkouts use, on HOST or on every host")]
                 ),
                 Page(

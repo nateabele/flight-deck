@@ -123,4 +123,33 @@ final class HostWireTests: XCTestCase {
             from: #"{"t":"helloAck","v":{"major":1,"minor":1},"caps":["host.info","future.cap"],"name":"x"}"#)
         XCTAssertEqual(ack, .helloAck(protocolVersion: .init(major: 1, minor: 1), capabilities: [.hostInfo], hostName: "x"))
     }
+
+    /// `hostEvent` is new wire a Mac controller and a Linux hostd built apart must agree on.
+    func testHostEventShapeIsPinned() throws {
+        let notice = HostInterruption(action: "terminate", time: "2026-11-09T08:22:00Z", source: "aws")
+        XCTAssertEqual(try HostWire.encode(HostServerFrame.hostEvent(.interruption(notice))),
+            #"{"ev":{"interruption":{"action":"terminate","source":"aws","time":"2026-11-09T08:22:00Z"},"kind":"interruption"},"t":"hostEvent"}"#)
+        XCTAssertEqual(try HostWire.encode(HostServerFrame.hostEvent(.interruption(nil))),
+            #"{"ev":{"kind":"interruption"},"t":"hostEvent"}"#)
+        for frame in [HostServerFrame.hostEvent(.interruption(notice)), .hostEvent(.interruption(nil))] {
+            XCTAssertEqual(try HostWire.decode(HostServerFrame.self, from: try HostWire.encode(frame)), frame)
+        }
+    }
+
+    /// A host event of a kind this build has never heard of throws (and so costs one frame).
+    func testUnknownHostEventKindThrows() {
+        XCTAssertThrowsError(try HostWire.decode(HostServerFrame.self, from: #"{"ev":{"kind":"meteor"},"t":"hostEvent"}"#))
+    }
+
+    /// `interruption` is optional both ways: absent from an older hostd's `host.info`, and
+    /// omitted when nil so the pinned shape above does not move.
+    func testHostInfoInterruptionIsOptional() throws {
+        let old = #"{"arch":"arm64","diskFreeBytes":1,"hostName":"h","hostdVersion":"0.1.0","osVersion":"x","platform":"Linux","xcode":[]}"#
+        XCTAssertNil(try JSONDecoder().decode(HostInfo.self, from: Data(old.utf8)).interruption)
+        var info = HostInfo(hostName: "h", platform: "Linux", osVersion: "x", arch: "arm64",
+                            hostdVersion: "0.2.0", xcode: [], docker: nil, diskFreeBytes: 1)
+        info.interruption = HostInterruption(action: "preempt", time: "2026-11-09T08:22:00Z", source: "gcp")
+        XCTAssertTrue(try HostWire.encode(info).contains(#""interruption":{"action":"preempt","source":"gcp","time":"2026-11-09T08:22:00Z"}"#))
+        XCTAssertEqual(try HostWire.decode(HostInfo.self, from: try HostWire.encode(info)), info)
+    }
 }

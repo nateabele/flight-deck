@@ -520,22 +520,45 @@ public struct WireHost: Codable, Equatable, Sendable {
     public let name: String
     /// "macOS" | "Linux", from the host's last `host.info`; nil until one has answered.
     public let platform: String?
-    /// "online" | "offline" | "connecting" | "refused". A `String`, not an enum, for
-    /// `WireSession.agent`'s reason: a client-side enum would throw on a state added after the
-    /// client shipped.
+    /// "online" | "reclaiming" | "offline" | "connecting" | "refused". A `String`, not an
+    /// enum, for `WireSession.agent`'s reason: a client-side enum would throw on a state added
+    /// after the client shipped — "reclaiming" was one: connected, but the cloud has given
+    /// notice that it is taking the machine back (`interruption`), so nothing new should go there.
     public let status: String
-    /// Why a `refused` host turned this Mac away ("Update Flight Deck on mini"); nil otherwise.
+    /// Why a `refused` host turned this Mac away ("Update Flight Deck on mini"), or what a
+    /// reclaiming or reclaimed host was told ("aws spot: terminate at …"); nil otherwise.
     public let detail: String?
     /// A bare `Date`, under the same default-strategy caveat `WireConversationCatalogue`'s
     /// `sessionActivity` documents.
     public let lastSeenAt: Date?
+    /// The cloud's notice that it is taking this machine back, while one stands; kept after the
+    /// host drops (status "offline") so the reason it went is still visible.
+    public let interruption: WireHostInterruption?
 
-    public init(name: String, platform: String?, status: String, detail: String?, lastSeenAt: Date?) {
+    public init(name: String, platform: String?, status: String, detail: String?, lastSeenAt: Date?,
+                interruption: WireHostInterruption? = nil) {
         self.name = name
         self.platform = platform
         self.status = status
         self.detail = detail
         self.lastSeenAt = lastSeenAt
+        self.interruption = interruption
+    }
+}
+
+/// A cloud machine's interruption notice (HostKit's `HostInterruption`, copied for the reason
+/// `WireHostInfo` gives): `{action, time, source}`, all strings. `action` is EC2's verbatim
+/// ("terminate", "stop", "hibernate") or "preempt" for GCE; `time` is ISO-8601 UTC; `source`
+/// is "aws" or "gcp".
+public struct WireHostInterruption: Codable, Equatable, Sendable {
+    public let action: String
+    public let time: String
+    public let source: String
+
+    public init(action: String, time: String, source: String) {
+        self.action = action
+        self.time = time
+        self.source = source
     }
 }
 
@@ -561,10 +584,13 @@ public struct WireHostInfo: Codable, Equatable, Sendable {
     /// hostd or Mac too old to report it (an absent key decodes as nil). A bare `Date`, under
     /// the same default-strategy caveat as `WireHost.lastSeenAt`.
     public let idleSince: Date?
+    /// The cloud's notice that it is taking this machine back; nil when none stands, and from
+    /// a hostd too old to look (before 0.2.0).
+    public let interruption: WireHostInterruption?
 
     public init(name: String, hostName: String, platform: String, osVersion: String, arch: String,
                 hostdVersion: String, xcode: [String], docker: String?, diskFreeBytes: Int64,
-                idleSince: Date? = nil) {
+                idleSince: Date? = nil, interruption: WireHostInterruption? = nil) {
         self.name = name
         self.hostName = hostName
         self.platform = platform
@@ -575,5 +601,6 @@ public struct WireHostInfo: Codable, Equatable, Sendable {
         self.docker = docker
         self.diskFreeBytes = diskFreeBytes
         self.idleSince = idleSince
+        self.interruption = interruption
     }
 }

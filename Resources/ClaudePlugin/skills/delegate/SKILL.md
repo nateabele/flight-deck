@@ -11,7 +11,7 @@ description: Run a command on another machine paired with Flight Deck (a Mac min
 
 Never guess host or recipe names. They change; ask every time.
 
-- `flightdeck host ls` lists the paired hosts and whether each is online.
+- `flightdeck host ls` lists the paired hosts and whether each is online. `reclaiming` means the cloud is about to take that machine back (spot interruption): send it nothing new.
 - `flightdeck host info <host>` shows the platform, Xcode and simulators, Docker, free disk and screen state.
 - `flightdeck recipe ls` lists this project's recipes and routes.
 - `flightdeck run --help` lists every flag.

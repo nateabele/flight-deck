@@ -39,6 +39,10 @@ struct InfraMachine: Codable, Equatable, Identifiable, Sendable {
     /// session's, whoever uses the machine later, and it is destroyed when that session closes.
     /// Nil only for a machine from before ownership was recorded, and the Settings test machine.
     var session: UUID? = nil
+    /// The cloud's notice that it is taking this machine back (EC2 spot interruption, GCE
+    /// preemption), mirrored from its host's (`HostService.interruptions`) so `infra ls` and
+    /// `infra.json` say it is being reclaimed. Nil with none, and in every older record.
+    var interruption: HostInterruption? = nil
     var id: String { name }
 }
 

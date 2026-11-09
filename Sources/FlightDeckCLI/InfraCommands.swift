@@ -222,7 +222,10 @@ enum InfraOutput {
         guard !machines.isEmpty else { return "no cloud machines" }
         var rows = [["NAME", "CLOUD", "TYPE", "STATE", "NET", "$/H", "SPENT", "TTL"]]
         for m in machines {
-            rows.append([m.name, m.cloud, m.instanceType.isEmpty ? "module" : m.instanceType, m.state, m.network,
+            // "reclaiming" in place of a live state while the cloud's notice stands: the one
+            // thing about the machine a reader must act on.
+            let state = m.interruption != nil && ["ready", "idle"].contains(m.state) ? "reclaiming" : m.state
+            rows.append([m.name, m.cloud, m.instanceType.isEmpty ? "module" : m.instanceType, state, m.network,
                          m.hourlyUsd.map(usd) ?? "?", "~" + usd(m.spentUsd), span(m.ttlRemaining)])
         }
         let hourly = machines.compactMap(\.hourlyUsd).reduce(0, +)

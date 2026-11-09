@@ -11,11 +11,25 @@ import HostKit
 enum HostProjection {
     /// One `host ls` row. A host with no state yet — the service was never started, as under a
     /// UITest reset — reads as offline, which is what it is from here.
-    static func row(_ record: HostRecord, _ state: HostLinkState?) -> WireHost {
+    ///
+    /// With a cloud `interruption` notice standing, a connected host is "reclaiming", not
+    /// "online": it still answers, but the cloud takes it back within minutes, and the scripts
+    /// that read this (testq's dead-host check, an autoscaler) treat anything but "online" as
+    /// unusable — which is what lets them stop sending it work at the notice rather than at
+    /// the drop. Once it drops it is plain "offline" again, with the notice as the reason.
+    static func row(_ record: HostRecord, _ state: HostLinkState?,
+                    interruption: HostInterruption? = nil) -> WireHost {
         let status: String
         var detail: String?
+        let notice = interruption.map(Self.wire)
         switch state ?? .offline(lastSeen: record.lastSeenAt) {
+        case .online where interruption != nil:
+            status = "reclaiming"
+            detail = interruption.map(Self.describe)
         case .online: status = "online"
+        case .offline where interruption != nil:
+            status = "offline"
+            detail = interruption.map { "reclaimed (\(Self.describe($0)))" }
         case .offline: status = "offline"
         case .connecting: status = "connecting"
         case .refused(let reason):
@@ -28,14 +42,29 @@ enum HostProjection {
             detail = reason
         }
         return WireHost(name: record.name, platform: record.platform, status: status,
-                        detail: detail, lastSeenAt: record.lastSeenAt)
+                        detail: detail, lastSeenAt: record.lastSeenAt, interruption: notice)
+    }
+
+    /// Every paired host's row, in registry order: `host ls`, and `HostEventRelay`'s baseline.
+    static func rows(_ hosts: HostService) -> [WireHost] {
+        hosts.registry.hosts.map { row($0, hosts.statuses[$0.slot], interruption: hosts.interruptions[$0.slot]) }
+    }
+
+    /// "aws spot interruption: terminate at 2026-11-09T08:22:00Z".
+    static func describe(_ notice: HostInterruption) -> String {
+        let kind = notice.source == "gcp" ? "gcp preemption" : "\(notice.source) spot interruption"
+        return "\(kind): \(notice.action) at \(notice.time)"
+    }
+
+    static func wire(_ notice: HostInterruption) -> WireHostInterruption {
+        WireHostInterruption(action: notice.action, time: notice.time, source: notice.source)
     }
 
     static func info(_ record: HostRecord, _ info: HostInfo) -> WireHostInfo {
         WireHostInfo(name: record.name, hostName: info.hostName, platform: info.platform,
                      osVersion: info.osVersion, arch: info.arch, hostdVersion: info.hostdVersion,
                      xcode: info.xcode, docker: info.docker, diskFreeBytes: info.diskFreeBytes,
-                     idleSince: info.idleSince)
+                     idleSince: info.idleSince, interruption: info.interruption.map(Self.wire))
     }
 
     /// The `err` a failed `host.info` answers with: a stable code for scripts, and a message

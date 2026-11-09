@@ -273,6 +273,7 @@ final class HostCLITests: XCTestCase {
             xcode:     26.0, 16.4
             docker:    -
             disk free: 123.46 GB
+            reclaim:   -
             """)
     }
 

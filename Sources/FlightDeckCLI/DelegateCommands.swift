@@ -426,7 +426,8 @@ final class DelegateCommandRunner {
                     return self.finish(0)
                 }
                 let host = remaining.removeFirst()
-                guard host.status == "online" else {
+                // A reclaiming host is still connected, and its disk still worth reading.
+                guard host.status == "online" || host.status == "reclaiming" else {
                     sections.append("\(host.name): \(host.status)")
                     return next()
                 }

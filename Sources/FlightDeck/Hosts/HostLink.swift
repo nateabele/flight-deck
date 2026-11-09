@@ -169,6 +169,10 @@ final class HostLink {
     /// Every run `event` frame on the live connection (protocol 1.1), for delegation's run
     /// streams. One listener: `LiveHostLink` fans them out to its subscribers.
     var onEvent: ((String, RunEvent) -> Void)?
+    /// The host's cloud interruption notice as it now stands, from each `hostEvent` frame: the
+    /// host sends its state on every hello we make (we advertise `.hostEvent`), then each
+    /// change. `HostService` holds it; the link does not, so a drop does not forget it.
+    var onInterruption: ((HostInterruption?) -> Void)?
 
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "hosts")
 
@@ -276,7 +280,7 @@ final class HostLink {
     private func sendHello(on connection: HostLinkConnection) {
         do {
             connection.send(try HostWire.encode(HostClientFrame.hello(
-                protocolVersion: .current, capabilities: [.hostInfo], controllerName: controllerName)))
+                protocolVersion: .current, capabilities: [.hostInfo, .hostEvent], controllerName: controllerName)))
         } catch {
             Self.logger.error("hello encode failed: \(String(describing: error), privacy: .public)")
         }
@@ -306,6 +310,8 @@ final class HostLink {
             case .helloAck, .refused: break
             case .event(let runID, let event):
                 onEvent?(runID, event)
+            case .hostEvent(.interruption(let notice)):
+                onInterruption?(notice)
             }
         } else if case .helloAck(_, let caps, let hostName, let advertised) = frame {
             capabilities = Set(caps)

@@ -201,10 +201,13 @@ public struct WireInfraMachine: Codable, Equatable, Sendable {
     /// What went wrong, for a `failed` machine, with its fix.
     public let failure: String?
     public let costLine: String
+    /// The cloud's notice that it is taking this machine back, while one stands. `state`
+    /// keeps its raw value ("ready"); this is what says "being reclaimed".
+    public let interruption: WireHostInterruption?
 
     public init(name: String, cloud: String, instanceType: String, region: String, state: String, network: String,
                 hourlyUsd: Double?, spentUsd: Double, ttlRemaining: Int, monthUsd: Double, monthCapUsd: Double?,
-                failure: String?, costLine: String) {
+                failure: String?, costLine: String, interruption: WireHostInterruption? = nil) {
         self.name = name
         self.cloud = cloud
         self.instanceType = instanceType
@@ -218,6 +221,7 @@ public struct WireInfraMachine: Codable, Equatable, Sendable {
         self.monthCapUsd = monthCapUsd
         self.failure = failure
         self.costLine = costLine
+        self.interruption = interruption
     }
 }
 

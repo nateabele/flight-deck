@@ -243,6 +243,7 @@ public enum Preflight {
         case .screen: return "screen runs"
         case .submodules: return "submodules"
         case .runArgv: return "positional run arguments"
+        case .hostEvent: return "host events"
         }
     }
 

@@ -3303,6 +3303,27 @@ it still reports there, each diagnosed from the run's `.xcresult` screen recordi
   does not filter by tag, so machine hostnames must be unique per machine and never collide
   with one of the user's own devices.
 
+## Cloud interruption notices (2026-11-09)
+
+Built: the Linux hostd (0.2.0) polls EC2/GCE metadata for a spot interruption or preemption,
+pushes it as a `hostEvent`, and the controller shows it as `host ls` "reclaiming", `host info`
+`interruption`, a `host.changed` tail event and an `infra.json`/`infra ls` mark (ARCHITECTURE.md,
+"Interruption notices"). Not done, deliberately or not yet:
+
+- **A running cloud machine keeps the hostd it booted with.** Cloud-init installs the hostd from
+  the release this app build pins (`hostd-v<MARKETING_VERSION>`, by digest), once, at first boot.
+  Nothing upgrades a live machine: re-running the installer restarts hostd, which cancels its
+  runs and services. Machines made before 0.3.2 (hostd 0.1.0) never report a notice; they get it
+  only by being replaced.
+- **Nothing acts on the notice inside Flight Deck.** `run --on` still sends work to a reclaiming
+  host, and the Reaper does not destroy it or mark it gone early; the consumers (testq, an
+  autoscaler) read "reclaiming" and act themselves. After the cloud terminates the instance, the
+  drift check marks it gone as before.
+- **The macOS hostd never polls.** A Mac host is not a cloud spot machine.
+- **Never seen against a real notice.** Tested against a fake IMDS on loopback and in the Linux
+  container, not on a spot instance that AWS actually interrupted (`aws ec2 send-spot-instance-interruptions`
+  via FIS would be the live check).
+
 ## Cloud infra hosts: as built (2026-10-08)
 
 The [spec's as-built note](superpowers/specs/2026-10-07-cloud-infra-hosts-design.md#15-as-built-2026-10-08)
