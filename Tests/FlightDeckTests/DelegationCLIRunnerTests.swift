@@ -368,6 +368,26 @@ final class DelegationCLIRunnerTests: XCTestCase {
         XCTAssertTrue(err.last?.contains("flightdeck wait r4") == true, "\(err)")
     }
 
+    /// A release swap keeps the control socket away for longer than 30 s: on 2026-11-08 the
+    /// 06:58 swap quit the app at :36 and relaunched it at :44, and three attached runs
+    /// (r24787-89) gave up at 06:59:14, 31 attempts later, on runs that went on to exit 0 on
+    /// the host. A relaunch alone measured 15 s from launch to `control.sock`. A minute of
+    /// failed reconnects (one a second) must still leave the run attached.
+    func testAReconnectOutlastsAReleaseSwap() {
+        let t = FakeTransport()
+        _ = runner("exec", "--on", "mini", "--", "make", transport: t)
+        t.push(.delegateStarted(cid: lastCID(t), WireDelegateStarted(runID: "r6", host: "mini")))
+        for second in 0..<60 {
+            t.onDisconnect?(nil)
+            guard !scheduled.isEmpty else { return XCTFail("gave up after \(second) s: \(err)") }
+            scheduled.removeFirst().1()
+            scheduled = scheduled.filter { $0.0 != 1 + DelegateCommandRunner.snapshotDeadline }
+        }
+        t.push(.snapshot(seq: 1, fleet: FleetSnapshot(), reason: .initial))
+        t.push(.delegateExit(cid: lastCID(t), status: 0))
+        XCTAssertEqual(code, 0, "\(err)")
+    }
+
     func testJSONDetachIncludesTheNextStep() {
         let t = FakeTransport()
         let invocation = try! CLIArguments.parse(["run", "--detach", "--on", "mini", "--", "make"])
