@@ -45,6 +45,18 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 nohup ./scripts/swap-release.sh <delay-seconds> <current-app-pid> >/dev/null 2>&1 &
 ```
 
+**Before arming a swap, or any restart of the app (on this Mac or a host Mac):**
+- no infra apply may be running: no `tofu`/`terraform` process whose parent is Flight Deck.app
+  (`pgrep -fl 'tofu|terraform'`, then check each one's ppid);
+- the Quarry autoscaler must not be mid-`UP`: `tail -2 /Users/me/Projects/Quarry/.testq/cloudq-autoscale.log`
+  must not show an `UP:` without a later `UP ok` or `UP FAILED`;
+- the Quarry Gate Speed session gets a warning about 3 minutes before
+  (`flightdeck peer send "Gate Speed" …`), and a host Mac's restart waits until it runs no
+  delegated runs.
+
+On 2026-11-09 a swap killed cloudq2's apply 2 minutes after AWS launched its instance, and the
+relaunch cannot finish such a machine (FOLLOWUPS, "An app restart mid-apply strands a live instance").
+
 What the script guarantees, and why each guarantee exists:
 
 | Guarantee | The failure it prevents |
