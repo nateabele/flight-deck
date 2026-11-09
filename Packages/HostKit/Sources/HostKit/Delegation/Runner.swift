@@ -116,9 +116,13 @@ public struct RunLifecycle: Sendable {
         }, notices: { lease, _, spec in
             // A service's tree is the user's long-lived checkout, not one command's output.
             guard !spec.service else { return [] }
-            return await store.submoduleChanges(lease: lease).map {
+            let submodules = await store.submoduleChanges(lease: lease).map {
                 "warning: the run changed submodule \($0); changes inside submodules stay on the host and are not part of the result"
             }
+            let companions = await store.companionChanges(lease: lease).map {
+                "warning: the run changed the include-repo at \($0); changes inside a companion repo stay on the host and are not part of the result"
+            }
+            return submodules + companions
         })
     }
 }
