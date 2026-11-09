@@ -117,7 +117,7 @@ extension Workspace {
             guard let placement = try? CompanionDest.place(dest, worktreeName: top.lastPathComponent) else { continue }
             let dir = Self.companionTarget(placement, top: top)
             guard let admin = Self.adminDir(dir), admin.resolvingSymlinksInPath().path.hasPrefix(stores) else { continue }
-            try? fm.removeItem(at: dir)
+            try? fm.removeTree(at: dir)
         }
     }
 

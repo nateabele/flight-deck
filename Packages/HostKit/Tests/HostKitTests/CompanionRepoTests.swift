@@ -235,6 +235,23 @@ final class CompanionRepoTests: XCTestCase {
         XCTAssertFalse(exists(sibling(second, "jsengine")))
     }
 
+    /// A build in the companion can leave read-only directories (a content-addressed cache made
+    /// 0555), which a plain delete half-removes, `.git` often with it: the slot's next run then
+    /// fails in `worktree add`. The sweep deletes as the checkout's own cleanup does.
+    func testStaleCompanionWithReadOnlyBuildOutputIsFullyRemoved() async throws {
+        let store = Workspace(root: TempRepo.scratch(), poolSize: 1)
+        let (main, _, ref, _) = try await makePair(store)
+        let first = try await store.checkout(controller: controller, ref: ref, pin: false)
+        let cache = sibling(first, "jsengine/build/cache")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        try Data("o".utf8).write(to: cache.appendingPathComponent("obj"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: cache.path)
+        await store.release(first)
+
+        let second = try await store.checkout(controller: controller, ref: try await push(main, to: store), pin: false)
+        XCTAssertFalse(exists(sibling(second, "jsengine")), "removed entirely, not left half deleted")
+    }
+
     func testStaleInTreeCompanionIsRemovedToo() async throws {
         let store = Workspace(root: TempRepo.scratch(), poolSize: 1)
         let (main, _, ref, _) = try await makePair(store, dest: "vendor/js")
