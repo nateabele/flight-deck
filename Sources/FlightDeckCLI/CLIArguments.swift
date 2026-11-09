@@ -572,7 +572,7 @@ public enum CLIArguments {
         "--before", "--after", "--around", "--limit", "--project", "--feedback", "--block",
         "--root", "--model", "--effort",
         // Delegation (DelegateArguments).
-        "--on", "--include", "--fetch", "--env", "--port", "--host", "--run", "--down", "--apply",
+        "--on", "--include", "--include-repo", "--fetch", "--env", "--port", "--host", "--run", "--down", "--apply",
         "--pool", "--repo", "--from",
         // Cloud machines (InfraArguments).
         "--orphan",

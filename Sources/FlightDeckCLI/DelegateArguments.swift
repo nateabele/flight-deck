@@ -81,6 +81,11 @@ enum DelegateArguments {
                 switch flag {
                 case "--on": run.host = try c.require(after: flag)
                 case "--include": run.include.append(try c.require(after: flag))
+                // `exec` syncs nothing, so a companion could never arrive: refused here rather
+                // than accepted and ignored (the app refuses it too, for a raw request).
+                case "--include-repo" where verb == "exec":
+                    throw CLIUsageError("exec: --include-repo has no effect (exec syncs nothing); use run or up")
+                case "--include-repo": run.includeRepos.append(try c.require(after: flag))
                 case "--fetch": run.fetch.append(try c.require(after: flag))
                 case "--port": run.ports.append(try c.require(after: flag))
                 case "--env":

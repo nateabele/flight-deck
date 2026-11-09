@@ -3376,6 +3376,24 @@ lists the deliberate departures; this is what is unverified or not built.
 - **`extend` stops at the creation TTL** (spec deviation 6): to run longer, `down` and `up` again
   with a longer `ttl`.
 
+**`on_online` (2026-11-09): what is unverified or left.**
+- **Never run against a real machine or a real app.** The hook is tested through a fake spawner, the
+  real spawner against a shell script, and `InfraService` with fakes; nobody has watched a hook
+  `flightdeck run --on "$FLIGHTDECK_HOST"` against a live cloud machine from a packaged build. That needs
+  `test-infra-live.sh` and the installed app, which are the maintainer's.
+- **A hook that ignores SIGTERM survives a quit.** `down` and the Reaper SIGKILL the group 10 s after
+  the SIGTERM, but the app's `willTerminate` handler cannot wait that long, so a quit sends only the
+  SIGTERM and the delayed SIGKILL dies with the process. The next launch shows the run as
+  `interrupted` and does not run it again.
+- **The log goes with the machine.** `infra/<name>/on-online.log` is in the work directory `down`
+  deletes, so a failure notification's log path stops existing once the machine is destroyed. The
+  record is gone then too; copy the log out first if it matters.
+- **No `recipe check` of the command itself**, by design (it is the user's), and the key is not
+  honoured for hand-paired hosts, `exec`-style one-offs or the Settings test machine.
+- **Control socket path.** The hook's environment carries `FLIGHT_DECK_CONTROL_SOCKET` for this build
+  (a Debug app's socket is not the default one), so it needs a state directory short enough for a Unix
+  socket, as a tab does.
+
 **Not built** (spec §13): Mac instances, SkyPilot, Packer images, remote OpenTofu state, and
 native cloud budgets (AWS Budgets / GCP Budgets) as a backstop to Flight Deck's own caps.
 
@@ -4091,3 +4109,35 @@ without blocking the main actor.
   program `lock-test`; the superseded worktree `flight-deck-worktrees/am-boot-lock` with its
   uncommitted changes; the merged branches `fix/login-path-retry`,
   `fix/am-boot-lock-and-launch-report` and `fix/wake-display-on-launch`.
+
+## Companion repos, `--include-repo` (2026-11-09)
+
+Landed on `feat/include-repo` (ARCHITECTURE.md, "Companion repos"; spec
+`docs/superpowers/specs/2026-11-09-include-repo-and-on-online-design.md`). What it left:
+
+- **Nothing a run changes inside a companion comes back.** Ruled out of scope, as for submodules:
+  the run's output ends with a `flightdeck: warning:` line per companion whose tracked files it
+  changed, and those edits stay on the host. Scratch files a build writes into a sibling repo are
+  deliberately not reported (the check is `status --untracked-files=no`).
+- **Per-slot copies cost disk.** Each pool slot carries its own companion worktree and the
+  companion's build output; a shared companion pool across worktrees was ruled out (a second lease
+  per run, and runs on different companion commits would serialize). A slot's companion bytes count
+  under the main worktree's row in `host ls --disk`, and the companion's own store is a row of its
+  own, so a large `jsengine` shows up twice by design.
+- **Companion stores are only pruned by their own repo root.** `host prune <main repo>` deletes the
+  slots (and the companion worktrees in them) but not the companion's store; its stale worktree
+  record is pruned by the next placement or hourly `gc`.
+- **`recipe ls` does not show `include_repos`, and `recipe add` over an existing recipe drops it.**
+  `WireRecipe`/`WireRecipeBook` are copies of the recipe shape that predate the key (as for
+  `orphan_timeout`); the file parser, `recipe check` and the writer's round trip handle it.
+- **`path:dest` splits at the last colon**, so a path that itself holds a colon needs an explicit
+  `:dest`.
+- **A CLI newer than its app would drop `--include-repo` silently** (an app that predates the key
+  ignores it). They ship in one bundle, so this needs a stale `flightdeck` on `PATH` in front of the
+  tab's own; the per-tab `FLIGHTDECK_CLI` normally prevents it.
+- **`existingCheckout` (exec after a hostd restart) rediscovers the main worktree only**, so the
+  lease's ref has no companions. Harmless today (exec reports no companion changes), but a feature
+  that reads `lease.ref.companions` on an exec lease would find none.
+- **Unverified live:** a real quarry run against jsengine on jeeves/testq. Sync, placement, results,
+  retention and version skew are covered by tests on both hostds (including a Mac controller
+  against the Linux hostd), but not by that job.

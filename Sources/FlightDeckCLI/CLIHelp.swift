@@ -41,6 +41,7 @@ public enum CLIHelp {
     private static let runFlags: [(String, String)] = [
         ("--on H", "the host to run on; defaults to the recipe's host, then the project's default_host"),
         ("--include P", "also send the git-ignored file P (e.g. .env); repeatable. Ignored files are never sent otherwise"),
+        ("--include-repo P[:DEST]", "also send the git repo containing P (relative to here), as a sibling of the host checkout, or at DEST relative to it (e.g. ../jsengine, or vendor/x). Its uncommitted work travels too; nothing it changes comes back. Repeatable; delegate.toml's include_repos adds more"),
         ("--fetch G", "copy files matching glob G back from the host when the run ends (e.g. build/**/*.xcresult); repeatable"),
         ("--env K=V", "set an environment variable on the host; repeatable. Your local environment is never sent"),
         ("--pty", "run under a terminal sized to yours, for a command that needs one"),
@@ -423,6 +424,7 @@ public enum CLIHelp {
                     examples: [
                         "flightdeck run --on mini -- xcodebuild test -scheme App",
                         "flightdeck run ui-tests --fetch 'build/**/*.xcresult'",
+                        "flightdeck run --on mini --include-repo ../jsengine -- mix test",
                     ]
                 ),
                 Page(
@@ -433,7 +435,7 @@ public enum CLIHelp {
                     anything first. For looking around: ls, git status, xcrun simctl list.
                     """,
                     arguments: [("CMD...", "the command and its arguments, after --")],
-                    options: runFlags.filter { $0.0 != "--include P" && $0.0 != "--fetch G" }
+                    options: runFlags.filter { !["--include P", "--include-repo P[:DEST]", "--fetch G"].contains($0.0) }
                 ),
                 Page(
                     name: "up", summary: "start a background service on a host",
@@ -470,8 +472,9 @@ public enum CLIHelp {
                     name: "sync", summary: "push this tree into a running service's checkout",
                     usage: ["flightdeck sync SERVICE"],
                     about: """
-                    Sends your current tree to a running service's checkout in place, without
-                    restarting it (unless its recipe sets restart_on_sync).
+                    Sends your current tree, and the --include-repo repos the service was started
+                    with, to its checkout in place, without restarting it (unless its recipe sets
+                    restart_on_sync).
                     """,
                     arguments: [serviceArg]
                 ),
@@ -591,7 +594,9 @@ public enum CLIHelp {
                     .flightdeck/delegate.toml and pairs it as a host. Takes minutes. Ctrl-C stops
                     watching, not the create: it carries on in Flight Deck. The machine belongs to
                     the session whose tab you run this in, so run it there; it is destroyed when
-                    that session closes.
+                    that session closes. If [infra.NAME] sets on_online, that command runs on this Mac
+                    once the machine is ready, without holding this command up; the line
+                    "on_online started (log: …)" says where its output goes.
                     """,
                     arguments: [("NAME", "the infra table's name")]
                 ),
@@ -605,7 +610,12 @@ public enum CLIHelp {
                 Page(
                     name: "infra ls", summary: "list cloud machines and their cost",
                     usage: ["flightdeck infra ls [--orphans]"],
-                    about: "Lists the cloud machines with their state, hourly rate, spend so far and time left before ttl.",
+                    about: """
+                    Lists the cloud machines with their state, hourly rate, spend so far and time left before ttl.
+                    A machine whose [infra.NAME] sets on_online also shows that hook's ON_ONLINE state: running,
+                    ok, failed (exit N), failed (signal N), failed (could not start) or interrupted. Its output
+                    is in on-online.log in the machine's directory under infra/ in Flight Deck's state directory.
+                    """,
                     options: [("--orphans", "instead, list resources left behind that no machine owns")]
                 ),
                 Page(

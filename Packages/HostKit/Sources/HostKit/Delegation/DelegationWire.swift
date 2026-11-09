@@ -33,7 +33,11 @@ import Foundation
 //
 // Error codes (`err` frames, `{"t":"err","id":…,"code":…,"message":…}`). The CLI maps each to
 // its §5 line; a code not listed here is a bug on whichever side sent it.
-//   tree_mismatch           the checkout's tree is not the snapshot's after apply (§4.4)
+//   tree_mismatch           the checkout's tree is not the snapshot's after apply (§4.4); for a
+//                           companion repo the message names its `dest`
+//   invalid_include_repo    a companion's `dest` breaks `CompanionDest`'s rules (the host
+//                           checks again; it never trusts the wire), or its snapshot was never
+//                           pushed to this host
 //   lfs_unsupported         the snapshot is of an LFS repo; out of v1
 //   submodule_fetch_failed  a submodule's pinned commit could not be fetched from its URL
 //                           (unreachable, refused, or the commit is not there); the message
@@ -64,6 +68,10 @@ import Foundation
 //   submodule_no_url        a gitlink with no URL: a nested repo that is not a submodule
 //   submodules_unsupported  the snapshot has submodules and the host did not advertise
 //                           `submodules`: it would drop the pins (`SnapshotRef.unsupported`)
+//   include_repo_unsupported  the snapshot has companions and the host did not advertise
+//                           `include-repo`: it would drop them (`SnapshotRef.unsupported`)
+//   include_repo_conflict   two `--include-repo`/`include_repos` entries name one `dest` for
+//                           different repos
 // A host lacking a needed capability, or answering `port.check` for fewer ports than asked,
 // is reported as A5's `unsupported`; a held remote port is A5's `port_held`.
 //
@@ -71,6 +79,10 @@ import Foundation
 // has any: every gitlink, nested ones included, with the URL the controller resolved. It is
 // the one field added since 1.1 shipped, read leniently, and sent only to a host that
 // advertised the `submodules` capability; a host without it would decode and drop it.
+// It likewise carries `companions`, `[{dest, ref}]`, only for `--include-repo` runs: each `ref`
+// is the companion repo's own snapshot, pushed through `sync.tips`/`sync.push` under its own
+// root commit and `wtKey` before the run starts, and only to a host that advertised
+// `include-repo`.
 //
 // `run.start` with `apply: false` is `flightdeck exec`: run in the worktree's existing checkout
 // without applying `ref`, whose commit and tree are then the controller's view only and are

@@ -217,19 +217,24 @@ enum InfraOutput {
     }
 
     /// `NAME CLOUD TYPE STATE NET $/H SPENT TTL`, and a `TOTAL` row once there is more than
-    /// nothing to add up. Every dollar figure is an estimate, so spend reads `~$…`.
+    /// nothing to add up. Every dollar figure is an estimate, so spend reads `~$…`. An `ON_ONLINE`
+    /// column (the machine's hook: running, ok, failed (exit N), interrupted) appears only once
+    /// some machine has one, so the table of a setup without hooks is unchanged.
     static func table(_ machines: [WireInfraMachine]) -> String {
         guard !machines.isEmpty else { return "no cloud machines" }
-        var rows = [["NAME", "CLOUD", "TYPE", "STATE", "NET", "$/H", "SPENT", "TTL"]]
+        let hooks = machines.contains { $0.onOnline != nil }
+        var rows = [["NAME", "CLOUD", "TYPE", "STATE", "NET", "$/H", "SPENT", "TTL"] + (hooks ? ["ON_ONLINE"] : [])]
         for m in machines {
             // "reclaiming" in place of a live state while the cloud's notice stands: the one
             // thing about the machine a reader must act on.
             let state = m.interruption != nil && ["ready", "idle"].contains(m.state) ? "reclaiming" : m.state
             rows.append([m.name, m.cloud, m.instanceType.isEmpty ? "module" : m.instanceType, state, m.network,
-                         m.hourlyUsd.map(usd) ?? "?", "~" + usd(m.spentUsd), span(m.ttlRemaining)])
+                         m.hourlyUsd.map(usd) ?? "?", "~" + usd(m.spentUsd), span(m.ttlRemaining)]
+                        + (hooks ? [m.onOnline ?? "-"] : []))
         }
         let hourly = machines.compactMap(\.hourlyUsd).reduce(0, +)
-        rows.append(["TOTAL", "", "", "", "", usd(hourly), "~" + usd(machines.map(\.spentUsd).reduce(0, +)), ""])
+        rows.append(["TOTAL", "", "", "", "", usd(hourly), "~" + usd(machines.map(\.spentUsd).reduce(0, +)), ""]
+                    + (hooks ? [""] : []))
         return CLIOutput.columns(rows)
     }
 

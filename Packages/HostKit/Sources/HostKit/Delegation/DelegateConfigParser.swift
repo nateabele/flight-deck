@@ -96,6 +96,8 @@ public enum DelegateConfigParser {
                 config.defaultHost = try string(node, "default_host")
             case "include":
                 config.include = try strings(node, "include")
+            case "include_repos":
+                config.includeRepos = try strings(node, "include_repos")
             case "recipe":
                 guard case .table(let recipes) = node else {
                     throw DelegateConfigIssue(.error, line: node.line, "recipe must be a table of [recipe.<name>] tables")
@@ -151,6 +153,7 @@ public enum DelegateConfigParser {
             case "env": recipe.env = try env(node, field)
             case "pool": recipe.pool = try int(node, field)
             case "orphan_timeout": recipe.orphanTimeout = try int(node, field)
+            case "include_repos": recipe.includeRepos = try strings(node, field)
             case "apply":
                 guard let mode = ApplyMode(rawValue: try string(node, field)) else {
                     throw DelegateConfigIssue(.error, line: node.line, "\(field) must be \"review\" or \"auto\"")
@@ -170,10 +173,11 @@ public enum DelegateConfigParser {
         var preset: (String, Int)?, module: (String, Int)?
         var region: String?, instanceType: String?, arch: String?, diskGB: Int?
         var spot = false, autoUp = false, ttl: Duration?, idle = InfraConfig.defaultIdle
-        var vars: [String: String] = [:], maxHourly: Double?
+        var vars: [String: String] = [:], maxHourly: Double?, onOnline: String?
         for (key, node) in table.ordered {
             let field = "\(path).\(key)"
             switch key {
+            case "on_online": onOnline = try string(node, field)
             case "preset": preset = (try string(node, field), node.line)
             case "module": module = (try string(node, field), node.line)
             case "region": region = try string(node, field)
@@ -220,7 +224,7 @@ public enum DelegateConfigParser {
             throw DelegateConfigIssue(.error, line: table.line, "\(path).ttl is required, e.g. ttl = \"4h\"")
         }
         return InfraConfig(source: source, region: region, instanceType: instanceType, arch: arch, diskGB: diskGB,
-                           spot: spot, ttl: ttl, idle: idle, autoUp: autoUp, vars: vars, maxHourly: maxHourly)
+                           spot: spot, ttl: ttl, idle: idle, autoUp: autoUp, vars: vars, maxHourly: maxHourly, onOnline: onOnline)
     }
 
     private static func route(_ table: TOMLTable, warnings: inout [DelegateConfigIssue]) throws -> Route {
@@ -357,13 +361,30 @@ extension DelegateConfig {
     ///   `mini` is a Mac.
     /// - A route to a recipe that does not exist is an **error**; one whose command is a glob or
     ///   a path is a **warning**, since no shim can intercept it.
+    /// An `include_repos` entry's shape: `<path>[:<dest>]` with a destination `CompanionDest`
+    /// accepts. The worktree's own name is not known here, so a dest that names the worktree
+    /// itself is left to the run, which refuses it.
+    private static func includeRepoIssues(_ entries: [String], field: String) -> [DelegateConfigIssue] {
+        entries.compactMap { entry in
+            do {
+                let spec = try CompanionSpec.parse(entry)
+                if let dest = spec.dest { _ = try CompanionDest.place(dest, worktreeName: "") }
+                return nil
+            } catch {
+                return DelegateConfigIssue(.error, "\(field): \"\(entry)\" is not <path> or <path>:<dest> (\(error))")
+            }
+        }
+    }
+
     public func validate(hosts: [String: String]? = nil) -> [DelegateConfigIssue] {
         var issues: [DelegateConfigIssue] = []
         if let hosts, let defaultHost, hosts[defaultHost] == nil {
             issues.append(DelegateConfigIssue(.warning, "default_host \"\(defaultHost)\" is not a paired host"))
         }
+        issues += Self.includeRepoIssues(includeRepos, field: "include_repos")
         for (name, recipe) in recipes.sorted(by: { $0.key < $1.key }) {
             let path = "recipe.\(name)"
+            issues += Self.includeRepoIssues(recipe.includeRepos, field: "\(path).include_repos")
             if recipe.run.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 issues.append(DelegateConfigIssue(.error, "\(path).run is empty"))
             }

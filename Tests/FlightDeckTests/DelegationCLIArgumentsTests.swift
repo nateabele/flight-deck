@@ -23,6 +23,23 @@ final class DelegationCLIArgumentsTests: XCTestCase {
             fetch: ["build/**/*.xcresult"], env: ["A": "1", "B": "x=y"], pty: true, screen: true, detach: true))))
     }
 
+    /// `--include-repo` is repeatable and kept as typed (`path[:dest]`): the app, which knows
+    /// git, resolves it. `exec` syncs nothing, so it refuses the flag by name.
+    func testIncludeRepoIsRepeatableOnRunAndUpAndRefusedByExec() throws {
+        XCTAssertEqual(try parse("run", "--on", "mini", "--include-repo", "../jsengine", "--include-repo", "../x:vendor/x",
+                                 "--", "mix", "test"),
+                       .delegate(.run(WireDelegateRun(cwd: "", host: "mini", command: ["mix", "test"],
+                                                      includeRepos: ["../jsengine", "../x:vendor/x"]))))
+        XCTAssertEqual(try parse("up", "stack", "--include-repo", "/abs/repo"),
+                       .delegate(.up(WireDelegateRun(cwd: "", recipe: "stack", includeRepos: ["/abs/repo"]))))
+        XCTAssertEqual(usage("exec", "--on", "mini", "--include-repo", "../x", "--", "ls"),
+                       "exec: --include-repo has no effect (exec syncs nothing); use run or up")
+        XCTAssertNotNil(usage("run", "--include-repo"), "the flag needs a value")
+        // A path that looks like a flag is a value, not a flag of its own.
+        XCTAssertEqual(try parse("run", "--include-repo", "-odd", "--", "x"),
+                       .delegate(.run(WireDelegateRun(cwd: "", command: ["x"], includeRepos: ["-odd"]))))
+    }
+
     func testRunARecipeWithExtraArgs() throws {
         XCTAssertEqual(try parse("run", "ui-tests", "--on", "mini", "--", "-only-testing:X"),
                        .delegate(.run(WireDelegateRun(cwd: "", host: "mini", recipe: "ui-tests", command: ["-only-testing:X"]))))

@@ -43,6 +43,11 @@ struct InfraMachine: Codable, Equatable, Identifiable, Sendable {
     /// preemption), mirrored from its host's (`HostService.interruptions`) so `infra ls` and
     /// `infra.json` say it is being reclaimed. Nil with none, and in every older record.
     var interruption: HostInterruption? = nil
+    /// The `on_online` command the recipe named when this machine was created, kept here because a
+    /// relaunch that adopts an enrolled machine has no recipe to read it from. Nil: none.
+    var onOnlineCommand: String? = nil
+    /// The last run of that command (`OnOnlineRun`), written before it starts. Nil: never run.
+    var onOnline: OnOnlineRun? = nil
     var id: String { name }
 }
 
