@@ -584,7 +584,9 @@ public enum CLIHelp {
                     .flightdeck/delegate.toml and pairs it as a host. Takes minutes. Ctrl-C stops
                     watching, not the create: it carries on in Flight Deck. The machine belongs to
                     the session whose tab you run this in, so run it there; it is destroyed when
-                    that session closes.
+                    that session closes. If [infra.NAME] sets on_online, that command runs on this Mac
+                    once the machine is ready, without holding this command up; the line
+                    "on_online started (log: …)" says where its output goes.
                     """,
                     arguments: [("NAME", "the infra table's name")]
                 ),
@@ -598,7 +600,12 @@ public enum CLIHelp {
                 Page(
                     name: "infra ls", summary: "list cloud machines and their cost",
                     usage: ["flightdeck infra ls [--orphans]"],
-                    about: "Lists the cloud machines with their state, hourly rate, spend so far and time left before ttl.",
+                    about: """
+                    Lists the cloud machines with their state, hourly rate, spend so far and time left before ttl.
+                    A machine whose [infra.NAME] sets on_online also shows that hook's ON_ONLINE state: running,
+                    ok, failed (exit N), failed (signal N), failed (could not start) or interrupted. Its output
+                    is in on-online.log in the machine's directory under infra/ in Flight Deck's state directory.
+                    """,
                     options: [("--orphans", "instead, list resources left behind that no machine owns")]
                 ),
                 Page(

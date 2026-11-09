@@ -707,6 +707,27 @@ Application Support, because its installer refuses a path with a space. The gclo
 no Python and macOS's 3.9 is too old, so the resolver finds a 3.10+ one and passes it as
 `CLOUDSDK_PYTHON`. Tailscale is never installed (it is a system network extension).
 
+**`on_online`** (`[infra.<name>] on_online = "<command>"`, `InfraOnOnline.swift`). A shell command the
+controller runs the first time a cloud instance reaches `ready`, at both transitions (the end of
+`up`, and `markReady` when a relaunch adopts an enrolled machine), so a prewarm can use
+`flightdeck run --on "$FLIGHTDECK_HOST"` before the first job does. **Once means once per instance,
+at most once:** the run (`OnOnlineRun`: start, instance id, log path, then end and status) is written
+to `infra.json` before the process starts, and a `ready` machine whose recorded run names its
+`instanceID` never starts it again, so a crash mid-hook shows as `interrupted` and is not re-run; a
+name recreated after `down` or a spot reclaim has a new instance and runs it again. The command is
+copied onto the record (`onOnlineCommand`) because a relaunch has no recipe to read it from. It runs
+detached (`up` and `run --on`'s auto-up never wait) as `<login shell from the passwd entry> -lc
+'<command>'` in the repo that named the machine, as its own process group (`PosixOnOnlineSpawner`,
+behind `OnOnlineSpawning` so tests use a fake), with the login environment plus `FLIGHTDECK_HOST`,
+`FLIGHTDECK_INFRA_NAME`, `FLIGHTDECK_INFRA_REPO`, `FLIGHTDECK_INFRA_INSTANCE_ID`, `FLIGHTDECK_CLI`
+(its directory first on `PATH`) and this build's `FLIGHT_DECK_CONTROL_SOCKET`. `FLIGHT_DECK_SESSION_ID`
+and the caller token are removed, so its `flightdeck` is a human shell: unscoped, owning no tab. Output
+goes to `infra/<name>/on-online.log` with a header and an exit trailer. There is no timeout; `down`,
+the Reaper and quit send the group SIGTERM, then SIGKILL after 10 s. A non-zero exit, a signal or a
+spawn failure is an `InfraNotifier` notification and `on_online: failed (…)` in `infra ls`'s
+`ON_ONLINE` column; the machine stays `ready` and nothing retries. The log is removed with the
+machine's work directory on `down`.
+
 **Idle.** hostd's `IdleTracker` reports `idleSince` in `host.info` (nil while anything runs, and
 always nil from the macOS hostd). The Reaper reaps only after it has watched the *same*
 `idleSince` for the whole idle period on this Mac's clock, so a host clock running behind can
