@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: Open, drive, unblock and close other Flight Deck agent tabs with `flightdeck new`, `send --wait`, `prompt`, `answer` and `plan`. Use when work splits into independent streams that should run as visible tabs the user can watch and take over, when the user says "spin up a session", "have another agent do X", or "watch that tab", or when a tab you started is waiting on a dialog or a plan. Not for talking to tabs that already exist (peer-messaging) or for running commands on another machine (delegate).
+description: Open, drive, unblock and close other Flight Deck agent tabs with `flightdeck new`, `send --wait`, `prompt`, `answer` and `plan`. Use when work splits into independent streams that should run as visible tabs the user can watch and take over, when the user says "spin up a session", "have another agent do X", or "watch that tab", or when a tab you started is waiting on a dialog or a plan. Not for asking a tab a question or sending it a note, even one you opened (peer-messaging) or for running commands on another machine (delegate).
 ---
 
 # Orchestrating Flight Deck tabs
@@ -38,7 +38,13 @@ Open only as many tabs as the work needs. Each tab uses its account's usage.
   `wait --for idle` returns at once.
 - Without `--wait`, `send` returns after Flight Deck accepts the text. Use that to start several tabs
   at once, then wait on each one.
+- For a long task, or one with quotes in it, write it to a file and pass `--file PATH` (or pipe
+  it and pass `-` as the text) instead of quoting it inline.
 - For a long result, ask the tab to write it to a file and tell you the path. Then read the file.
+- `send` starts a turn in that tab, as if the user typed it. To ask a tab you opened a quick
+  question, or to tell it something mid-task, use `flightdeck peer ask` / `peer send`
+  (peer-messaging skill) instead.
+- `--timeout` takes seconds or a duration: `1800`, `30m`, `1h`.
 
 ## Watch
 

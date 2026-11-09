@@ -401,17 +401,9 @@ final class PeerMessagingService {
                     throw PeerFailure.invalid("provide a target and message")
                 }
                 let peers = try await listing()
-                let matches = peers.filter {
-                    ($0["tabId"] as? String)?.lowercased() == target.lowercased()
-                    || ($0["sessionId"] as? String)?.lowercased() == target.lowercased()
-                    || $0["name"] as? String == target || $0["address"] as? String == target
-                }
                 let peer: [String: Any]
-                if target.hasPrefix("uds:"), matches.isEmpty { _ = try PeerJSON.path(target); peer = ["address": target] }
-                else {
-                    guard matches.count == 1 else { throw PeerFailure.invalid(matches.isEmpty ? "no reachable peer \(target)" : "ambiguous peer name; use a tab UUID") }
-                    peer = matches[0]
-                }
+                if let match = try Self.resolve(target: target, in: peers) { peer = match }
+                else { _ = try PeerJSON.path(target); peer = ["address": target] }
                 guard peer["tabId"] as? String != sourceID.uuidString.lowercased(), let address = peer["address"] as? String else {
                     throw PeerFailure.invalid("cannot message this same tab")
                 }
@@ -431,6 +423,47 @@ final class PeerMessagingService {
             }
         }
         return String(decoding: try PeerJSON.data(result), as: UTF8.self)
+    }
+
+    // MARK: - target resolution
+
+    /// The shortest id prefix accepted as a prefix search; the same floor `CLISessionResolver` uses.
+    private nonisolated static let minimumPrefixLength = 4
+
+    /// Resolves the TARGET of `peer send/ask` the way the session verbs resolve theirs, in order:
+    /// an exact `uds:` address or full tab/session id; an exact title, then a case-insensitive
+    /// one; then a unique 4+ character prefix of a tab or session id (hyphens allowed).
+    /// Returns nil for an unlisted `uds:` address, which the caller may use directly.
+    nonisolated static func resolve(target: String, in peers: [[String: Any]]) throws -> [String: Any]? {
+        let lowered = target.lowercased()
+        func ids(_ peer: [String: Any]) -> [String] {
+            ["tabId", "sessionId"].compactMap { (peer[$0] as? String)?.lowercased() }
+        }
+        let stages: [([String: Any]) -> Bool] = [
+            { ids($0).contains(lowered) || $0["address"] as? String == target },
+            { $0["name"] as? String == target },
+            { ($0["name"] as? String)?.lowercased() == lowered },
+            { target.count >= minimumPrefixLength && ids($0).contains { $0.hasPrefix(lowered) } },
+        ]
+        for stage in stages {
+            let matches = peers.filter(stage)
+            if matches.count == 1 { return matches[0] }
+            if matches.count > 1 {
+                let list = matches.map(describe).joined(separator: ", ")
+                throw PeerFailure.invalid("ambiguous peer \(target); matches \(list). Use a longer id prefix or the full tab UUID")
+            }
+        }
+        if target.hasPrefix("uds:") { return nil }
+        let names = peers.compactMap { $0["name"] as? String }
+        let shown = names.prefix(10).joined(separator: ", ")
+        let more = names.count > 10 ? ", and \(names.count - 10) more" : ""
+        throw PeerFailure.invalid("no reachable peer \(target)" + (names.isEmpty ? "" : "; reachable tabs: \(shown)\(more)"))
+    }
+
+    /// `name (short id)`, the form candidate lists use.
+    private nonisolated static func describe(_ peer: [String: Any]) -> String {
+        let id = (peer["tabId"] as? String ?? peer["sessionId"] as? String ?? "").prefix(8)
+        return "\(peer["name"] as? String ?? "unnamed") (\(id))"
     }
 
     // MARK: - ask: one call that sends a question and returns its answer

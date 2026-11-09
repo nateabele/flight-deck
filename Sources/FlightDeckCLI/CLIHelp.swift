@@ -104,7 +104,7 @@ public enum CLIHelp {
                     arguments: [sessionArg, runArg],
                     options: [
                         ("--for STATE", "the session state to wait for: idle, busy, waiting or gone"),
-                        ("--timeout D", "give up after D seconds"),
+                        ("--timeout D", "give up after D: seconds or 90s, 2m, 1h, 1m30s"),
                         ("--from N", "runs only: resume the output at byte offset N instead of replaying it all"),
                     ],
                     examples: ["flightdeck wait \"API refactor\" --for idle --timeout 600", "flightdeck wait r7"]
@@ -119,11 +119,14 @@ public enum CLIHelp {
                     and prints the session.
 
                     Text that starts with - goes after --, or it is read as a flag.
+                    Long or quote-heavy text: pass - as TEXT to read stdin, or --file PATH (exactly
+                    one of TEXT, -, --file).
                     """,
-                    arguments: [sessionArg, ("TEXT", "the message; quote it")],
+                    arguments: [sessionArg, ("TEXT", "the message; quote it, or - for stdin")],
                     options: [
                         ("--wait", "block until the turn this message started has ended"),
-                        ("--timeout D", "with --wait: give up after D seconds (exit 1, timed_out)"),
+                        ("--timeout D", "with --wait: give up after D: seconds or 90s, 2m, 1h, 1m30s (exit 1, timed_out)"),
+                        ("--file PATH", "read TEXT from PATH instead (one trailing newline dropped); TEXT - reads stdin"),
                     ],
                     examples: [
                         "flightdeck send self \"run the tests\"",
@@ -133,9 +136,9 @@ public enum CLIHelp {
                 Page(
                     name: "peer", summary: "message another agent tab natively",
                     usage: [
-                        "flightdeck peer ask TARGET TEXT [--timeout SECONDS]",
-                        "flightdeck peer send TARGET TEXT [--notify-when-idle] [--from TAB]",
-                        "flightdeck peer list",
+                        "flightdeck peer ask TARGET TEXT [--timeout D] [--file PATH]",
+                        "flightdeck peer send TARGET TEXT [--notify-when-idle] [--file PATH] [--from TAB]",
+                        "flightdeck peer list|ls",
                         "flightdeck peer receive [--after CURSOR] [--from TAB]",
                         "flightdeck peer mcp",
                     ],
@@ -144,15 +147,17 @@ public enum CLIHelp {
                     blocks until the target answers, then prints the answer: one call, nothing
                     to poll. send delivers TEXT as a peer message and returns at once; a reply
                     wakes this tab by itself. TARGET is the tab's title, so no list is needed
-                    first. list shows the reachable tabs; receive reads this tab's relay inbox;
+                    first. TEXT may be - (read stdin) or replaced by --file PATH for long or
+                    quote-heavy messages. list (or ls) shows the reachable tabs; receive reads this tab's relay inbox;
                     mcp serves the verbs over MCP. A send acknowledges the socket write, not
                     that the model read it. Inside a tab the sender is authenticated
                     automatically.
                     """,
                     arguments: [("TARGET", "the tab's exact title, its id, a native conversation id, or a uds: address"),
-                                ("TEXT", "the message; quote it")],
+                                ("TEXT", "the message; quote it, or - for stdin")],
                     options: [
-                        ("--timeout SECONDS", "ask: how long to wait for the answer (default 110, at most 3600); exit 1 on no answer"),
+                        ("--timeout D", "ask: how long to wait for the answer: seconds or 90s, 2m, 1h, 1m30s (default 110, at most 1h); exit 1 on no answer"),
+                        ("--file PATH", "ask, send: read TEXT from PATH (one trailing newline dropped)"),
                         ("--notify-when-idle", "send: also report back when the target goes idle"),
                         ("--after CURSOR", "receive: only messages after this inbox cursor"),
                         ("--from TAB", "the sending tab, for a human shell outside any tab"),

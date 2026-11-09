@@ -115,6 +115,11 @@ public enum CLIArguments {
 
     /// - Parameter args: argv with argv[0] already stripped.
     public static func parse(_ args: [String]) throws -> CLIInvocation {
+        try parse(args, input: .live)
+    }
+
+    /// `input` is where `send --file` and a `-` text read from; injectable for tests.
+    static func parse(_ args: [String], input: CLIInputs.MessageSource) throws -> CLIInvocation {
         if args.isEmpty { return CLIInvocation(command: .help()) }
 
         // `index` hands every argument to `fdindex`, so it is decided before the globals pass
@@ -167,14 +172,14 @@ public enum CLIArguments {
 
         let verb = rest[0]
         var body = Cursor(Array(rest.dropFirst()), literalFrom: literalFrom.map { max(0, $0 - 1) })
-        let command = try parseVerb(verb, &body)
+        let command = try parseVerb(verb, &body, input: input)
         // One check for every verb: an operand nothing consumed is refused by name. Dropping
         // it is how `open CONVO --project PATH` once sent the literal "--project" as a path.
         try body.end(verb: verb)
         return CLIInvocation(command: command, json: json, socket: socket)
     }
 
-    private static func parseVerb(_ verb: String, _ c: inout Cursor) throws -> CLICommand {
+    private static func parseVerb(_ verb: String, _ c: inout Cursor, input: CLIInputs.MessageSource) throws -> CLICommand {
         switch verb {
         case "canvas": return .canvas(try CanvasArguments.parse(&c))
         case "ls":
@@ -212,7 +217,7 @@ public enum CLIArguments {
             while let flag = c.nextFlag() {
                 switch flag {
                 case "--for": condition = try c.require(after: flag)
-                case "--timeout": timeout = TimeInterval(try c.int(after: flag))
+                case "--timeout": timeout = TimeInterval(try c.seconds(after: flag))
                 case "--from" where DelegateArguments.isRunID(session): from = Int64(try c.int(after: flag))
                 default: throw Cursor.unknownFlag(flag, in: "wait")
                 }
@@ -232,19 +237,24 @@ public enum CLIArguments {
 
         case "send":
             let session = try c.requirePositional("send: missing session")
-            let text = try c.requirePositional("send: missing text")
+            // With `--file` the text operand is absent (or an error, if both are given).
+            let inline = c.hasFlag("--file") ? c.optionalPositional() : try c.requirePositional("send: missing text")
+            let literalText = c.lastOperandWasLiteral
+            var file: String?
             var wait = false
             var timeout: TimeInterval?
             while let flag = c.nextFlag() {
                 switch flag {
                 case "--wait": wait = true
-                case "--timeout": timeout = TimeInterval(try c.int(after: flag))
+                case "--file": file = try c.require(after: flag)
+                case "--timeout": timeout = TimeInterval(try c.seconds(after: flag))
                 default: throw Cursor.unknownFlag(flag, in: "send")
                 }
             }
             // Refused rather than ignored: without `--wait` there is nothing for it to bound,
             // and a script that set it believes it is waiting.
             if timeout != nil, !wait { throw CLIUsageError("send: --timeout needs --wait") }
+            let text = try input.resolve(inline: inline, literal: literalText, file: file, verb: "send")
             return .send(session: session, text: text, wait: wait, timeout: timeout)
 
         case "new":
@@ -558,7 +568,7 @@ public enum CLIArguments {
     /// know that `--before -1`'s `-1` is a value, not a flag of its own; a value flag a verb
     /// does not know still reaches that verb's loop and is refused there by name.
     private static let valueFlags: Set<String> = [
-        "--session", "--since", "--for", "--timeout", "--agent", "--account", "--call",
+        "--session", "--since", "--for", "--timeout", "--file", "--agent", "--account", "--call",
         "--before", "--after", "--around", "--limit", "--project", "--feedback", "--block",
         "--root", "--model", "--effort",
         // Delegation (DelegateArguments).
@@ -659,6 +669,15 @@ public enum CLIArguments {
             return value
         }
 
+        /// A duration in whole seconds: `90`, `90s`, `2m`, `1h`, `1m30s`.
+        mutating func seconds(after flag: String) throws -> Int {
+            let raw = try require(after: flag)
+            guard let value = CLIInputs.seconds(raw) else {
+                throw CLIUsageError("\(flag) expects \(CLIInputs.durationForms), got \"\(raw)\"")
+            }
+            return value
+        }
+
         mutating func int(after flag: String) throws -> Int {
             let raw = try require(after: flag)
             guard let value = Int(raw) else { throw CLIUsageError("\(flag) expects a number, got \"\(raw)\"") }
@@ -675,6 +694,12 @@ public enum CLIArguments {
             }
             return value
         }
+
+        /// Whether a flag of this name is among the verb's flags, read or not.
+        func hasFlag(_ name: String) -> Bool { flags.contains(name) }
+
+        /// Whether the operand last taken came after `--`, where `-` is text and not stdin.
+        var lastOperandWasLiteral: Bool { operandIndex > operandsBeforeLiteral }
 
         mutating func optionalPositional() -> String? {
             guard operandIndex < operands.count else { return nil }
