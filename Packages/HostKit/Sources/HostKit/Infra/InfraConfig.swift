@@ -27,13 +27,17 @@ public struct InfraConfig: Codable, Sendable, Equatable {
     public var vars: [String: String]
     /// Refuse to bring it up if the estimated hourly price is above this.
     public var maxHourly: Double?
+    /// A shell command the controller runs the first time the machine comes online
+    /// (`on_online`). Opaque here: the parser checks only that it is a string; the command is
+    /// the user's.
+    public var onOnline: String?
 
     public static let knownPresets = ["aws-linux", "gcp-linux"]
     public static let defaultIdle = Duration(seconds: 1800)
 
     public init(source: Source, region: String? = nil, instanceType: String? = nil, arch: String? = nil,
                 diskGB: Int? = nil, spot: Bool = false, ttl: Duration, idle: Duration = InfraConfig.defaultIdle,
-                autoUp: Bool = false, vars: [String: String] = [:], maxHourly: Double? = nil) {
+                autoUp: Bool = false, vars: [String: String] = [:], maxHourly: Double? = nil, onOnline: String? = nil) {
         self.source = source
         self.region = region
         self.instanceType = instanceType
@@ -45,5 +49,6 @@ public struct InfraConfig: Codable, Sendable, Equatable {
         self.autoUp = autoUp
         self.vars = vars
         self.maxHourly = maxHourly
+        self.onOnline = onOnline
     }
 }

@@ -204,10 +204,15 @@ public struct WireInfraMachine: Codable, Equatable, Sendable {
     /// The cloud's notice that it is taking this machine back, while one stands. `state`
     /// keeps its raw value ("ready"); this is what says "being reclaimed".
     public let interruption: WireHostInterruption?
+    /// The machine's `on_online` hook: "running", "ok", "failed (exit N)", "failed (signal N)",
+    /// "failed (could not start)" or "interrupted"; nil when it has none or has not run. An older
+    /// Mac never sends it.
+    public let onOnline: String?
 
     public init(name: String, cloud: String, instanceType: String, region: String, state: String, network: String,
                 hourlyUsd: Double?, spentUsd: Double, ttlRemaining: Int, monthUsd: Double, monthCapUsd: Double?,
-                failure: String?, costLine: String, interruption: WireHostInterruption? = nil) {
+                failure: String?, costLine: String, interruption: WireHostInterruption? = nil, onOnline: String? = nil) {
+        self.onOnline = onOnline
         self.name = name
         self.cloud = cloud
         self.instanceType = instanceType

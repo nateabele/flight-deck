@@ -3376,6 +3376,24 @@ lists the deliberate departures; this is what is unverified or not built.
 - **`extend` stops at the creation TTL** (spec deviation 6): to run longer, `down` and `up` again
   with a longer `ttl`.
 
+**`on_online` (2026-11-09): what is unverified or left.**
+- **Never run against a real machine or a real app.** The hook is tested through a fake spawner, the
+  real spawner against a shell script, and `InfraService` with fakes; nobody has watched a hook
+  `flightdeck run --on "$FLIGHTDECK_HOST"` against a live cloud machine from a packaged build. That needs
+  `test-infra-live.sh` and the installed app, which are the maintainer's.
+- **A hook that ignores SIGTERM survives a quit.** `down` and the Reaper SIGKILL the group 10 s after
+  the SIGTERM, but the app's `willTerminate` handler cannot wait that long, so a quit sends only the
+  SIGTERM and the delayed SIGKILL dies with the process. The next launch shows the run as
+  `interrupted` and does not run it again.
+- **The log goes with the machine.** `infra/<name>/on-online.log` is in the work directory `down`
+  deletes, so a failure notification's log path stops existing once the machine is destroyed. The
+  record is gone then too; copy the log out first if it matters.
+- **No `recipe check` of the command itself**, by design (it is the user's), and the key is not
+  honoured for hand-paired hosts, `exec`-style one-offs or the Settings test machine.
+- **Control socket path.** The hook's environment carries `FLIGHT_DECK_CONTROL_SOCKET` for this build
+  (a Debug app's socket is not the default one), so it needs a state directory short enough for a Unix
+  socket, as a tab does.
+
 **Not built** (spec §13): Mac instances, SkyPilot, Packer images, remote OpenTofu state, and
 native cloud budgets (AWS Budgets / GCP Budgets) as a backstop to Flight Deck's own caps.
 

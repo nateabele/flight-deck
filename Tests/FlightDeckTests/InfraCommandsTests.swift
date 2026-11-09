@@ -4,10 +4,11 @@ import XCTest
 extension WireInfraMachine {
     static func fixture(name: String = "gpu", instanceType: String = "t3.small", state: String = "ready",
                         hourlyUsd: Double? = 0.02, spentUsd: Double = 0, ttlRemaining: Int = 3600,
-                        costLine: String = "gpu · t3.small · $0.02/h est. · up 0m · ~$0.00 · TTL 1h · month ~$1.00 of $50") -> WireInfraMachine {
+                        costLine: String = "gpu · t3.small · $0.02/h est. · up 0m · ~$0.00 · TTL 1h · month ~$1.00 of $50",
+                        onOnline: String? = nil) -> WireInfraMachine {
         WireInfraMachine(name: name, cloud: "aws", instanceType: instanceType, region: "us-east-1", state: state,
                          network: "tailnet", hourlyUsd: hourlyUsd, spentUsd: spentUsd, ttlRemaining: ttlRemaining,
-                         monthUsd: 1, monthCapUsd: 50, failure: nil, costLine: costLine)
+                         monthUsd: 1, monthCapUsd: 50, failure: nil, costLine: costLine, onOnline: onOnline)
     }
 }
 
@@ -102,6 +103,19 @@ final class InfraCommandsTests: XCTestCase {
         XCTAssertTrue(total.hasPrefix("TOTAL"), stdout)
         XCTAssertTrue(total.contains("$0.04") && total.contains("~$2.00"), String(total))
         XCTAssertFalse(stdout.contains("orphans"), "no orphan section unless asked")
+    }
+
+    /// The hook's state is a column only once some machine has one, so the table every existing
+    /// setup sees is unchanged.
+    func testLsShowsTheOnOnlineStatusOnlyWhenAMachineHasOne() throws {
+        let t = FakeTransport()
+        _ = runner("infra", "ls", transport: t)
+        let (cid, _) = try XCTUnwrap(sent(t))
+        t.push(.infraList(cid: cid, [.fixture(name: "a", onOnline: "failed (exit 3)"), .fixture(name: "b")], orphans: []))
+        XCTAssertEqual(stdout.split(separator: "\n").first?.split(separator: " ").last, "ON_ONLINE", stdout)
+        let rows = stdout.split(separator: "\n")
+        XCTAssertTrue(rows[1].hasSuffix("failed (exit 3)"), stdout)
+        XCTAssertTrue(rows[1].contains("on_online") == false)
     }
 
     /// Ruling 1: an account that could not be scanned is named with why, and "none" is never
