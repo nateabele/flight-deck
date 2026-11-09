@@ -177,6 +177,45 @@ final class CLIArgumentsTests: XCTestCase {
         XCTAssertEqual(try parse("rename", "s", "--", "--socket").command, .rename("s", title: "--socket"))
     }
 
+    private let input = CLIInputs.MessageSource(
+        readFile: { path in
+            guard path == "/m.txt" else { throw CLIUsageError("--file: cannot read \(path)") }
+            return "a \"quoted\" $(thing)\nsecond\n"
+        },
+        readStdin: { "piped\n" })
+    private func parse(with input: CLIInputs.MessageSource, _ s: String...) throws -> CLIInvocation {
+        try CLIArguments.parse(s, input: input)
+    }
+
+    func testTimeoutAcceptsDurationsOnWaitAndSend() throws {
+        for (raw, secs) in [("90", 90), ("90s", 90), ("2m", 120), ("1h", 3600), ("1m30s", 90)] {
+            XCTAssertEqual(try parse("wait", "abcd", "--for", "idle", "--timeout", raw).command,
+                           .wait(session: "abcd", condition: "idle", timeout: TimeInterval(secs)), raw)
+            XCTAssertEqual(try parse("send", "s", "hi", "--wait", "--timeout", raw).command,
+                           .send(session: "s", text: "hi", wait: true, timeout: TimeInterval(secs)), raw)
+        }
+        XCTAssertEqual(try parse("wait", "r7", "--timeout", "2m").command, .delegate(.wait(run: "r7", timeout: 120, from: nil)))
+        XCTAssertEqual(usageMessage("wait", "abcd", "--for", "idle", "--timeout", "soon")?.contains("1m30s"), true)
+        XCTAssertNotNil(usageMessage("send", "s", "hi", "--wait", "--timeout", "1s1m"))
+        XCTAssertEqual(usageMessage("tail", "--since", "5s")?.contains("expects a number"), true, "other int flags unchanged")
+    }
+    func testSendTextFromFileOrStdin() throws {
+        XCTAssertEqual(try parse(with: input, "send", "S", "--file", "/m.txt").command,
+                       .send(session: "S", text: "a \"quoted\" $(thing)\nsecond"))
+        XCTAssertEqual(try parse(with: input, "send", "S", "--wait", "--file", "/m.txt").command,
+                       .send(session: "S", text: "a \"quoted\" $(thing)\nsecond", wait: true))
+        XCTAssertEqual(try parse(with: input, "send", "S", "-").command, .send(session: "S", text: "piped"))
+        XCTAssertEqual(try parse(with: input, "send", "S", "--", "-").command, .send(session: "S", text: "-"))
+        XCTAssertEqual(try parse(with: input, "send", "S", "--", "- fix it").command, .send(session: "S", text: "- fix it"))
+    }
+    func testSendTextSourceIsExactlyOne() {
+        XCTAssertThrowsError(try parse(with: input, "send", "S", "hi", "--file", "/m.txt"))
+        XCTAssertThrowsError(try parse(with: input, "send", "S", "-", "--file", "/m.txt"))
+        XCTAssertThrowsError(try parse(with: input, "send", "S", "--file", "/missing"))
+        XCTAssertThrowsError(try parse(with: input, "send", "S"))
+        XCTAssertThrowsError(try parse(with: input, "send", "S", "--file"))
+    }
+
     func testSendWaitAndItsTimeout() {
         XCTAssertNil(usageMessage("send", "s", "hi", "--wait", "--timeout", "60"))
         XCTAssertNotNil(usageMessage("send", "s", "hi", "--timeout", "60"), "--timeout needs --wait")

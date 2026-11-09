@@ -44,6 +44,47 @@ final class PeerCLIArgumentsTests: XCTestCase {
         XCTAssertThrowsError(try PeerCLI.parse(["ask", "t", "q", "--timeout", "0"]))
         XCTAssertThrowsError(try PeerCLI.parse(["ask", "t", "q", "--timeout", "3601"]))
     }
+    private let input = CLIInputs.MessageSource(
+        readFile: { path in
+            guard path == "/m.txt" else { throw CLIUsageError("--file: cannot read \(path)") }
+            return "line \"one\" $(x)\nline two\n"
+        },
+        readStdin: { "from stdin\n\n" })
+    func testTimeoutAcceptsDurations() throws {
+        for (raw, secs) in [("90", 90), ("90s", 90), ("2m", 120), ("1h", 3600), ("1m30s", 90)] {
+            XCTAssertEqual(try PeerCLI.parse(["ask", "t", "q", "--timeout", raw])?.timeout, secs, raw)
+        }
+        for bad in ["", "m", "1x", "1s1m", "1m1m", "-5", "1.5s", "90 s", "99999999999999999999h"] {
+            XCTAssertThrowsError(try PeerCLI.parse(["ask", "t", "q", "--timeout", bad]), bad)
+        }
+        XCTAssertThrowsError(try PeerCLI.parse(["ask", "t", "q", "--timeout", "2h"]), "range check kept")
+        XCTAssertThrowsError(try PeerCLI.parse(["ask", "t", "q", "--timeout", "0s"]))
+    }
+    func testTimeoutErrorNamesTheAcceptedForms() {
+        XCTAssertThrowsError(try PeerCLI.parse(["ask", "t", "q", "--timeout", "soon"])) { error in
+            XCTAssertTrue((error as? CLIUsageError)?.message.contains("1m30s") == true)
+        }
+    }
+    func testPeerLsIsListAlias() throws {
+        XCTAssertEqual(try PeerCLI.parse(["ls"])?.operation, "list")
+        XCTAssertEqual(try PeerCLI.parse(["list"])?.operation, "list")
+        XCTAssertThrowsError(try PeerCLI.parse(["ls", "extra"]))
+    }
+    func testMessageFromFileAndStdin() throws {
+        let fromFile = try XCTUnwrap(PeerCLI.parse(["send", "t", "--file", "/m.txt"], input: input))
+        XCTAssertEqual(fromFile.message, "line \"one\" $(x)\nline two")
+        XCTAssertEqual(try PeerCLI.parse(["ask", "t", "--file", "/m.txt", "--timeout", "2m"], input: input)?.message, fromFile.message)
+        XCTAssertEqual(try PeerCLI.parse(["send", "t", "-"], input: input)?.message, "from stdin\n", "only one newline stripped")
+        XCTAssertEqual(try PeerCLI.parse(["ask", "t", "-"], input: input)?.message, "from stdin\n")
+        XCTAssertEqual(try PeerCLI.parse(["send", "t", "--", "-"], input: input)?.message, "-", "after -- it is literal")
+    }
+    func testMessageSourceIsExactlyOne() {
+        XCTAssertThrowsError(try PeerCLI.parse(["send", "t", "hi", "--file", "/m.txt"], input: input))
+        XCTAssertThrowsError(try PeerCLI.parse(["send", "t", "-", "--file", "/m.txt"], input: input))
+        XCTAssertThrowsError(try PeerCLI.parse(["send", "t", "--file", "/missing"], input: input))
+        XCTAssertThrowsError(try PeerCLI.parse(["send", "t"], input: input))
+        XCTAssertThrowsError(try PeerCLI.parse(["receive", "--file", "/m.txt"], input: input))
+    }
     func testEnvelopeBodyIsTheTextInside() {
         let content = "<cross-session-message from=\"uds:/tmp/x.sock\" from-name=\"A\" from-mode=\"prompting\">\nline 1\nline 2\n</cross-session-message>"
         XCTAssertEqual(PeerMessagingService.body(of: content), "line 1\nline 2")
