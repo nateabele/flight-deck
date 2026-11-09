@@ -39,6 +39,11 @@ struct InfraMachine: Codable, Equatable, Identifiable, Sendable {
     /// session's, whoever uses the machine later, and it is destroyed when that session closes.
     /// Nil only for a machine from before ownership was recorded, and the Settings test machine.
     var session: UUID? = nil
+    /// The `on_online` command the recipe named when this machine was created, kept here because a
+    /// relaunch that adopts an enrolled machine has no recipe to read it from. Nil: none.
+    var onOnlineCommand: String? = nil
+    /// The last run of that command (`OnOnlineRun`), written before it starts. Nil: never run.
+    var onOnline: OnOnlineRun? = nil
     var id: String { name }
 }
 

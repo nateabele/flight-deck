@@ -201,10 +201,15 @@ public struct WireInfraMachine: Codable, Equatable, Sendable {
     /// What went wrong, for a `failed` machine, with its fix.
     public let failure: String?
     public let costLine: String
+    /// The machine's `on_online` hook: "running", "ok", "failed (exit N)", "failed (signal N)",
+    /// "failed (could not start)" or "interrupted"; nil when it has none or has not run. An older
+    /// Mac never sends it.
+    public let onOnline: String?
 
     public init(name: String, cloud: String, instanceType: String, region: String, state: String, network: String,
                 hourlyUsd: Double?, spentUsd: Double, ttlRemaining: Int, monthUsd: Double, monthCapUsd: Double?,
-                failure: String?, costLine: String) {
+                failure: String?, costLine: String, onOnline: String? = nil) {
+        self.onOnline = onOnline
         self.name = name
         self.cloud = cloud
         self.instanceType = instanceType

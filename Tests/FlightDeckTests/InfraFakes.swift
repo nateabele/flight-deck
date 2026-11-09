@@ -294,6 +294,33 @@ final class SpyInfraNotifier: InfraNotifying, @unchecked Sendable {
     }
 }
 
+/// Records each `on_online` launch and lets the test end it, so no hook is a real process.
+final class FakeOnOnlineSpawner: OnOnlineSpawning, @unchecked Sendable {
+    final class Process: OnOnlineProcess, @unchecked Sendable {
+        let launch: OnOnlineLaunch
+        fileprivate let onExit: @Sendable (OnOnlineExit) -> Void
+        private let lock = NSLock()
+        private var _terminated = false
+        var terminated: Bool { lock.withLock { _terminated } }
+        init(_ launch: OnOnlineLaunch, onExit: @escaping @Sendable (OnOnlineExit) -> Void) { self.launch = launch; self.onExit = onExit }
+        func terminate() { lock.withLock { _terminated = true } }
+        func finish(_ exit: OnOnlineExit) { onExit(exit) }
+    }
+    private let lock = NSLock()
+    private var _started: [Process] = []
+    var started: [Process] { lock.withLock { _started } }
+    /// Runs inside `spawn`, before it returns: what the registry holds when the process starts.
+    var onSpawn: ((OnOnlineLaunch) -> Void)?
+    var failure: Error?
+    func spawn(_ launch: OnOnlineLaunch, onExit: @escaping @Sendable (OnOnlineExit) -> Void) throws -> OnOnlineProcess {
+        onSpawn?(launch)
+        if let failure { throw failure }
+        let process = Process(launch, onExit: onExit)
+        lock.withLock { _started.append(process) }
+        return process
+    }
+}
+
 struct ConstantPrice: PriceSource {
     let hourly: Double
     func hourly(_ q: PriceQuery) async throws -> Double { hourly }
@@ -429,6 +456,9 @@ final class InfraHarness {
     /// How many of the next `env.publicIP` calls fail, as a lookup on a network that is not up yet.
     var publicIPFailures = 0
     var controllerID = "00000000-0000-4000-8000-000000000001"
+    /// Every `on_online` hook the service starts, and the notifications a failed one sends.
+    let spawner = FakeOnOnlineSpawner()
+    let hookNotifier = SpyInfraNotifier()
     /// What `env.baseEnvironment` answers; a test may make it slow or record where it ran.
     var baseEnvironment: @Sendable () async -> [String: String] = { ["PATH": "/usr/bin:/bin:/login/shell/bin"] }
 
@@ -486,6 +516,10 @@ final class InfraHarness {
             controllerID: controllerID,
             now: { [clock] in clock.now },
             budget: { [unowned self] in self.budget },
+            notifier: hookNotifier,
+            onOnline: spawner,
+            cli: URL(fileURLWithPath: "/Applications/Flight Deck.app/Contents/MacOS/flightdeck"),
+            controlSocket: URL(fileURLWithPath: "/tmp/fd-test/control.sock"),
             baseEnvironment: baseEnvironment,
             enrollTimeout: enrollTimeout,
             instancePoll: instancePoll,
