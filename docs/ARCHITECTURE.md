@@ -379,6 +379,16 @@ written into a new marker. gc evicts before it touches git, and one store's fail
 stops the rest: on a full disk git's own steps fail with ENOSPC, and they used to abort gc before
 anything was freed. Submodule caches are not part of retention (FOLLOWUPS).
 
+Every delete of a checkout tree (an apply's rebuild of a broken slot, gc, `prune`, a submodule
+worktree replaced) goes through `FileManager.removeTree`. A run's output can hold read-only
+directories (a 0555 bundle cache with 0444 files, Go's module cache), and deleting a directory's
+entries needs write permission on that directory. A plain recursive delete removed `.git` and part
+of the tree, then failed; the failure was swallowed, and every later run on that slot failed in
+`git worktree add` with "already exists" (exit 128). That failed 8+ runs in a row on jeeves on
+2026-11-08. `removeTree` retries once after giving the owner `rwx` on every directory in the tree
+(symlinks not followed). The rebuild's delete now throws if the tree still will not go, so the run
+reports the real cause instead of git's "already exists".
+
 `host ls --disk` (`Workspace.usage`) stats every file of every checkout, and the controller waits
 up to an hour for it (`LiveHostLink.bulkReplyTimeout`). On the full jeeves disk that walk ran for
 minutes. It now runs on a global queue, one per controller at a time (asking again joins it), and

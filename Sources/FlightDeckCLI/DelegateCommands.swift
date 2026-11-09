@@ -33,7 +33,14 @@ struct DelegateRunnerHooks {
 final class DelegateCommandRunner {
     /// How many reconnects a run that lost the app gets before the CLI gives up on it (one a
     /// second): long enough to outlast an app relaunch, short of hanging an agent forever.
-    static let reconnectLimit = 30
+    ///
+    /// Two minutes, not the 30 s it was. A release swap is a quit (7 s at the 2026-11-08 06:58
+    /// swap), then the relaunch, then the control socket's bind (15 s after launch, measured
+    /// on a quiet evening, longer with more tabs to restore), then the host link's return,
+    /// which shares this budget. 30 s ran out mid-swap: three attached runs gave up at
+    /// 06:59:14, and r24787 then exited 0 on the host with nobody watching. Giving up costs
+    /// the run's result; waiting longer costs only time when the app is truly gone.
+    static let reconnectLimit = 120
     /// How long a reconnected socket may take to deliver its snapshot before the CLI gives up.
     static let snapshotDeadline: TimeInterval = 10
     /// Refusals a reattach retries rather than reports: the app is back but its link to the

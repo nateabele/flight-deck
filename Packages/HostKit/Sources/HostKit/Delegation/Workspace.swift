@@ -378,8 +378,10 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
             }
         }
         // No usable worktree: a leftover from a prune, a crash mid-add, or an apply that failed
-        // for a reason no lock removal fixed.
-        try? fm.removeItem(at: path)
+        // for a reason no lock removal fixed. The delete must succeed or throw: a leftover the
+        // run made undeletable (`removeTree`) would otherwise fail this `worktree add` with
+        // "already exists", and every run after it the same way.
+        try fm.removeTree(at: path)
         try fm.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
         try git.run(["worktree", "prune"], in: store)
         try git.run(["worktree", "add", "-q", "--detach", "--force", path.path, ref.commit], in: store,
@@ -731,7 +733,7 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
                 let repo = base.appendingPathComponent(repoRoot)
                 let store = repo.appendingPathComponent("store.git")
                 try withStore(store) {
-                    try? fm.removeItem(at: repo.appendingPathComponent("checkouts"))
+                    try? fm.removeTree(at: repo.appendingPathComponent("checkouts"))
                     if fm.fileExists(atPath: store.path) { try git.run(["worktree", "prune"], in: store) }
                 }
             }
@@ -928,7 +930,7 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
             wake(slot.key)
         }
         let fm = FileManager.default
-        try? fm.removeItem(at: slot.dir)
+        try? fm.removeTree(at: slot.dir)
         // Best effort, like the delete: a record left stale is pruned by the next apply's own
         // `worktree prune`, and one failure here must not stop the rest of the pass.
         if fm.fileExists(atPath: slot.store.path) {
