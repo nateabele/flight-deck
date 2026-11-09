@@ -170,10 +170,11 @@ public enum DelegateConfigParser {
         var preset: (String, Int)?, module: (String, Int)?
         var region: String?, instanceType: String?, arch: String?, diskGB: Int?
         var spot = false, autoUp = false, ttl: Duration?, idle = InfraConfig.defaultIdle
-        var vars: [String: String] = [:], maxHourly: Double?
+        var vars: [String: String] = [:], maxHourly: Double?, onOnline: String?
         for (key, node) in table.ordered {
             let field = "\(path).\(key)"
             switch key {
+            case "on_online": onOnline = try string(node, field)
             case "preset": preset = (try string(node, field), node.line)
             case "module": module = (try string(node, field), node.line)
             case "region": region = try string(node, field)
@@ -220,7 +221,7 @@ public enum DelegateConfigParser {
             throw DelegateConfigIssue(.error, line: table.line, "\(path).ttl is required, e.g. ttl = \"4h\"")
         }
         return InfraConfig(source: source, region: region, instanceType: instanceType, arch: arch, diskGB: diskGB,
-                           spot: spot, ttl: ttl, idle: idle, autoUp: autoUp, vars: vars, maxHourly: maxHourly)
+                           spot: spot, ttl: ttl, idle: idle, autoUp: autoUp, vars: vars, maxHourly: maxHourly, onOnline: onOnline)
     }
 
     private static func route(_ table: TOMLTable, warnings: inout [DelegateConfigIssue]) throws -> Route {

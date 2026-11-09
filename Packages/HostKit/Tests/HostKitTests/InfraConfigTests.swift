@@ -31,6 +31,18 @@ final class InfraConfigTests: XCTestCase {
         XCTAssertEqual(c.idle, InfraConfig.defaultIdle); XCTAssertFalse(c.autoUp); XCTAssertFalse(c.spot)
     }
 
+    func testOnOnlineIsAStringAndOptional() throws {
+        let base = "[infra.a]\npreset = \"aws-linux\"\nregion = \"r\"\ninstance_type = \"t\"\nttl = \"1h\"\n"
+        XCTAssertNil(try XCTUnwrap(DelegateConfigParser.parse(base).config.infra["a"]).onOnline)
+        let set = try XCTUnwrap(DelegateConfigParser.parse(base + "on_online = \"./scripts/prewarm.sh $FLIGHTDECK_HOST\"\n").config.infra["a"])
+        XCTAssertEqual(set.onOnline, "./scripts/prewarm.sh $FLIGHTDECK_HOST")
+        // Checked for its type only: the command is the user's, but `on_online = 5` would
+        // otherwise be refused as nothing at all and the prewarm silently never run.
+        XCTAssertThrowsError(try DelegateConfigParser.parse(base + "on_online = 5\n")) {
+            XCTAssertTrue("\($0)".contains("infra.a.on_online"), "\($0)")
+        }
+    }
+
     func testTTLIsRequired() {
         XCTAssertThrowsError(try DelegateConfigParser.parse("[infra.a]\npreset = \"aws-linux\"\nregion = \"r\"\ninstance_type = \"t\"\n")) {
             XCTAssertTrue("\($0)".contains("infra.a.ttl"), "\($0)")
