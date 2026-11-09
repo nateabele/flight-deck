@@ -4091,3 +4091,35 @@ without blocking the main actor.
   program `lock-test`; the superseded worktree `flight-deck-worktrees/am-boot-lock` with its
   uncommitted changes; the merged branches `fix/login-path-retry`,
   `fix/am-boot-lock-and-launch-report` and `fix/wake-display-on-launch`.
+
+## Companion repos, `--include-repo` (2026-11-09)
+
+Landed on `feat/include-repo` (ARCHITECTURE.md, "Companion repos"; spec
+`docs/superpowers/specs/2026-11-09-include-repo-and-on-online-design.md`). What it left:
+
+- **Nothing a run changes inside a companion comes back.** Ruled out of scope, as for submodules:
+  the run's output ends with a `flightdeck: warning:` line per companion whose tracked files it
+  changed, and those edits stay on the host. Scratch files a build writes into a sibling repo are
+  deliberately not reported (the check is `status --untracked-files=no`).
+- **Per-slot copies cost disk.** Each pool slot carries its own companion worktree and the
+  companion's build output; a shared companion pool across worktrees was ruled out (a second lease
+  per run, and runs on different companion commits would serialize). A slot's companion bytes count
+  under the main worktree's row in `host ls --disk`, and the companion's own store is a row of its
+  own, so a large `jsengine` shows up twice by design.
+- **Companion stores are only pruned by their own repo root.** `host prune <main repo>` deletes the
+  slots (and the companion worktrees in them) but not the companion's store; its stale worktree
+  record is pruned by the next placement or hourly `gc`.
+- **`recipe ls` does not show `include_repos`, and `recipe add` over an existing recipe drops it.**
+  `WireRecipe`/`WireRecipeBook` are copies of the recipe shape that predate the key (as for
+  `orphan_timeout`); the file parser, `recipe check` and the writer's round trip handle it.
+- **`path:dest` splits at the last colon**, so a path that itself holds a colon needs an explicit
+  `:dest`.
+- **A CLI newer than its app would drop `--include-repo` silently** (an app that predates the key
+  ignores it). They ship in one bundle, so this needs a stale `flightdeck` on `PATH` in front of the
+  tab's own; the per-tab `FLIGHTDECK_CLI` normally prevents it.
+- **`existingCheckout` (exec after a hostd restart) rediscovers the main worktree only**, so the
+  lease's ref has no companions. Harmless today (exec reports no companion changes), but a feature
+  that reads `lease.ref.companions` on an exec lease would find none.
+- **Unverified live:** a real quarry run against jsengine on jeeves/testq. Sync, placement, results,
+  retention and version skew are covered by tests on both hostds (including a Mac controller
+  against the Linux hostd), but not by that job.
