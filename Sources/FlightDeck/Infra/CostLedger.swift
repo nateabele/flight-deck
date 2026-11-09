@@ -45,6 +45,13 @@ final class CostLedger {
         segments.filter { $0.name == name }.reduce(0) { $0 + Self.cost($1, from: .distantPast, to: now) }
     }
 
+    /// What one instance of `name` has cost since `since` (its creation): a machine destroyed and
+    /// brought up again under the same name starts again from zero, where `spent(name:)` is the
+    /// name's whole history.
+    func spent(name: String, since: Date, now: Date) -> Double {
+        segments.filter { $0.name == name }.reduce(0) { $0 + Self.cost($1, from: since, to: now) }
+    }
+
     /// What `session`'s own machines have cost inside `[since, now]`: only segments recorded as
     /// that session's, so the figure is the same whatever else this Mac runs.
     func spent(session: UUID, since: Date, now: Date) -> Double {

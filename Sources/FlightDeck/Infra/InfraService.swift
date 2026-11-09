@@ -556,7 +556,7 @@ final class InfraService: InfraSessionHooks {
         if let rate = machine.hourlyUSD {
             let remaining = HostKit.Duration(seconds: max(0, Int(proposed.timeIntervalSince(now).rounded(.up))))
             let worst = CostModel.worstCase(hourly: rate, ttl: remaining)
-            let spent = ledger.spent(name: name, now: now), month = ledger.monthToDate(now: now)
+            let spent = ledger.spent(name: name, since: machine.createdAt, now: now), month = ledger.monthToDate(now: now)
             let usd = InfraPreflight.usd
             if let cap = budget.perMachineCapUSD, spent + worst > cap + 1e-9 {
                 throw InfraError.refused("\(usd(spent)) spent plus up to \(usd(worst)) more is over the \(usd(cap)) per-machine cap; raise Per-machine cap in Settings → Cloud → Budget.")
@@ -953,7 +953,7 @@ final class InfraService: InfraSessionHooks {
         var parts = [m.name, m.instanceType.isEmpty ? "module" : m.instanceType]
         parts.append(m.hourlyUSD.map { "\(usd($0))/h est." } ?? "price unknown")
         parts.append("up \(Self.span(now.timeIntervalSince(m.createdAt)))")
-        if m.hourlyUSD != nil { parts.append("~\(usd(ledger.spent(name: m.name, now: now)))") }
+        if m.hourlyUSD != nil { parts.append("~\(usd(ledger.spent(name: m.name, since: m.createdAt, now: now)))") }
         parts.append("TTL \(Self.span(m.deadline.timeIntervalSince(now)))")
         var month = "month ~\(usd(ledger.monthToDate(now: now)))"
         if let cap = env.budget().monthlyCapUSD {
@@ -970,7 +970,7 @@ final class InfraService: InfraSessionHooks {
     func wire(_ m: InfraMachine, now: Date) -> WireInfraMachine {
         WireInfraMachine(
             name: m.name, cloud: m.cloud, instanceType: m.instanceType, region: m.region, state: m.state.rawValue,
-            network: m.network.rawValue, hourlyUsd: m.hourlyUSD, spentUsd: ledger.spent(name: m.name, now: now),
+            network: m.network.rawValue, hourlyUsd: m.hourlyUSD, spentUsd: ledger.spent(name: m.name, since: m.createdAt, now: now),
             ttlRemaining: max(0, Int(m.deadline.timeIntervalSince(now))), monthUsd: ledger.monthToDate(now: now),
             monthCapUsd: env.budget().monthlyCapUSD, failure: m.failure, costLine: costLine(for: m, now: now))
     }
