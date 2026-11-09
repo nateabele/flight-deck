@@ -3376,6 +3376,19 @@ lists the deliberate departures; this is what is unverified or not built.
 - **`extend` stops at the creation TTL** (spec deviation 6): to run longer, `down` and `up` again
   with a longer `ttl`.
 
+**An app restart mid-apply strands a live instance (open, 2026-11-09).** The 0.3.3 swap at 14:28
+quit the app 2 minutes into cloudq2's `tofu apply`, after AWS had launched the spot instance
+(`i-0d519ef39c9903988`, profile radify) but before the apply returned outputs. `infra.json` kept the
+machine as `provisioning`, and `resumeAfterLaunch` handles an unexpired `provisioning` machine
+whose instance still exists by doing nothing (`InfraService`, the `.planned, .provisioning` case):
+it never reads the outputs, sets no endpoint and never moves it to `enrolling`, so the machine
+cannot come online and bills until the Reaper's TTL. Fix: on resume, re-read the outputs from the
+state (`tofu output`, no apply) and continue at `enrolling` when the instance is there. Also
+unknown: whether provenance recorded the instance (it is recorded after an apply, and that apply
+was killed); if not, `infra down` refuses to delete it. Until fixed, a swap must wait for every
+apply (AGENT-OPERATIONS rule from the Quarry queue coordinator: no `tofu`/`terraform` child of the
+app, autoscaler not mid-`UP`).
+
 **`on_online` (2026-11-09): what is unverified or left.**
 - **Never run against a real machine or a real app.** The hook is tested through a fake spawner, the
   real spawner against a shell script, and `InfraService` with fakes; nobody has watched a hook
