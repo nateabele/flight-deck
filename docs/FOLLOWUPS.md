@@ -329,7 +329,7 @@ reader doesn't re-derive them.
   `SessionStore.rename`, which sends the command text (a paste, via `sendText`) then Return (a
   key event, via `sendReturn`) back to back, and speculated that "a program that debounces
   paste input could in principle still be assembling the paste when the keypress lands."
-  claude has never shown that failure and still calls `settle` once. codex does show it:
+  claude showed it too, later — see the next entry. codex showed it first:
   live-isolated against codex-cli 0.153.4 (`scripts/adapterprobe/ptyscreen.py`'s `submit()`),
   a Return arriving in the same burst as the text before it is folded into that paste and
   inserted as a literal newline instead of submitting — reported by a user as "it types the
@@ -341,6 +341,24 @@ reader doesn't re-derive them.
   `onFinished(Bool)` shape `AgentRenameTyping` uses, and for the same reason. Do **not** "fix"
   a future case like this by putting the terminator back inside the text, which is the bug
   that `TextInjecting.sendReturn()` exists to avoid.
+- **claude folds a same-chunk Return into the paste too — FIXED 2026-11-08, by waiting for the
+  paste on screen rather than for a fixed delay.** `flightdeck send` to a tab opened about ten
+  seconds earlier (session `94CCDAC4`, Robot Summer Camp account) typed the message and left a
+  newline after it instead of a turn, and `send --wait` timed out three times. The prompt log
+  (`~/Library/Logs/flight-deck-prompt.log`) shows the one send typed at 18:54:11.285, while the
+  tab's transcript shows claude only ran the `/rename` typed before it at 18:54:11.600: claude was
+  still catching up on its own startup. Replayed byte for byte against claude 2.1.319 in a pty, a
+  paste and its Return in one write were left unsent in 8 of 10 runs, with or without the
+  `/rename` first; with the Return written 150ms after the paste, 5 of 5 submitted. ghostty
+  writes both from one main-thread tick, so whether claude reads them as one chunk depends on
+  how busy claude is, which is why idle long-running tabs almost never showed it.
+  `ClaudeTextChannel.submit` now holds Return until the composer shows the paste
+  (`pressReturnOnceThePasteShows`), one settle hop at a time, up to `pasteWaitHops` (about 2s),
+  then sends it regardless. A fixed extra hop, as codex has, was rejected: it opens a gap on the
+  wire, but a claude still busy when the hop ends reads both writes as one chunk anyway. Pinned
+  by `ClaudeReturnAfterPasteTests`. **Not covered:** the fixed hops in `CodexTextChannel` and
+  `GrokTextChannel` have the same weakness under load and were left as they are, and
+  `GeminiTextChannel.submit` still sends text and Return in one tick.
 - **`CLAUDE_CODE_CHILD_SESSION` in the inherited environment turns transcript saving off**,
   which silently kills inbound rename sync — the watcher tails a file that is never written.
   Claude Code sets this marker for nested sessions; a `claude` inheriting it prints

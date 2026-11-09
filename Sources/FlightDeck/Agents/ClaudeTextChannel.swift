@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// Claude Code's input box, typed into and submitted.
 ///
@@ -26,10 +27,12 @@ import Foundation
 ///   puts the draft back — and when the request is superseded mid-settle the text is not typed
 ///   at all but a killed draft is still yanked back, because leaving someone's half-written
 ///   thought destroyed is the one outcome the whole dance exists to prevent.
+/// - **Return waits until claude has drawn the paste.** See `pressReturnOnceThePasteShows`.
 ///
 /// `sendText` and `sendReturn` are separate because a paste is not typing — see
 /// `TextInjecting.sendReturn()`.
 struct ClaudeTextChannel: AgentTextChannel {
+    private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "claude")
     /// Claude shows this in the input box when messages are queued behind a running turn — the
     /// input itself is empty and typing appends another queued message, so it is a hint, not a
     /// draft. Version-pinned to Claude Code's wording (verified 2.1.268 **by hand — this one is
@@ -41,6 +44,70 @@ struct ClaudeTextChannel: AgentTextChannel {
     /// mislabels that log line; it can never cause a clobber, because injection is gated on
     /// `hasComposerBox` and `submit()` kills-and-compares regardless.
     static let queuedMessagesHint = "Press up to edit queued messages"
+
+    /// How many settle hops Return waits for the paste to show before it goes out anyway:
+    /// 16 × `SessionStore.injectionSettle`'s 120ms, about two seconds. A claude still busy
+    /// that long after the paste is rare, and a screen this build cannot read must not hold
+    /// the text unsent for ever, which is the failure this wait exists to prevent.
+    static let pasteWaitHops = 16
+
+    /// Does the composer on `viewport` show `text`, i.e. has claude read the paste?
+    ///
+    /// Compared with all whitespace removed, so the points where a long message wraps onto
+    /// the box's next row cannot hide it. Only the last 24 characters are compared: a box too
+    /// short for the whole message keeps its cursor end in view, and 24 characters is enough
+    /// that an unrelated draft does not match by chance. claude folds a large paste into a
+    /// `[Pasted text #1 +N lines]` chip instead of drawing it, and the chip proves the read
+    /// just as well.
+    static func showsPaste(_ text: String, inViewport viewport: String) -> Bool {
+        guard let bar = InputBar.read(fromViewport: viewport) else { return false }
+        let box = String(bar.rows.joined().filter { !$0.isWhitespace })
+        if box.contains("[Pastedtext") { return true }
+        let tail = String(text.filter { !$0.isWhitespace }.suffix(24))
+        return !tail.isEmpty && box.contains(tail)
+    }
+
+    /// **Return goes out only after claude has drawn the paste in front of it.**
+    ///
+    /// claude folds a Return into the paste when it reads both in ONE chunk: the text sits in
+    /// the box with a newline after it and no turn starts. ghostty writes the paste and the
+    /// Return from one main-thread tick, so they reach claude as one chunk whenever claude is
+    /// slow to read. A tab a few seconds into its own startup is slow to read, which is how
+    /// `flightdeck send` to a freshly opened tab came to type its message and never submit it
+    /// (session `94CCDAC4`, 2026-11-08). Replayed byte for byte against claude 2.1.319 in a
+    /// pty, the one-chunk write left the text unsent in 8 of 10 runs; the same bytes with the
+    /// Return written after claude had read the paste submitted in 5 of 5.
+    ///
+    /// **A fixed delay is not enough, which is why this is not codex's fix.** A delay opens a
+    /// gap on the wire, but a claude still busy when the delay ends reads both writes in one
+    /// chunk all the same. claude draws the paste only after it has read it, so the paste on
+    /// screen is the proof, and this polls for it one settle hop at a time. After
+    /// `pasteWaitHops` without it, Return goes out regardless: that is what every submit did
+    /// before, and a screen that never shows the paste must still not leave it unsent.
+    ///
+    /// At least one hop always passes before Return, even when the paste shows at once.
+    /// `SessionStore.inject` keeps the tab marked mid-injection until `finish` runs, so no
+    /// second drive can type into the box while this waits.
+    private func pressReturnOnceThePasteShows(
+        _ text: String,
+        into injector: TextInjecting,
+        hopsLeft: Int,
+        settle: @escaping (@escaping () -> Void) -> Void,
+        then finish: @escaping () -> Void
+    ) {
+        settle {
+            let shown = injector.readViewport().map { Self.showsPaste(text, inViewport: $0) } ?? false
+            guard shown || hopsLeft <= 1 else {
+                return pressReturnOnceThePasteShows(text, into: injector, hopsLeft: hopsLeft - 1,
+                                                    settle: settle, then: finish)
+            }
+            if !shown {
+                Self.logger.notice("paste never showed in the composer; Return sent after the bound")
+            }
+            injector.sendReturn()
+            finish()
+        }
+    }
 
     func isComposerEmpty(_ injector: TextInjecting) -> Bool {
         guard let viewport = injector.readViewport(),
@@ -228,12 +295,17 @@ struct ClaudeTextChannel: AgentTextChannel {
             let killedADraft = after != nil && after != before
             if stillWanted() {
                 injector.sendText(text)
-                injector.sendReturn()
-                // Restore a real draft AFTER the pending text was submitted. On an empty box or
-                // a placeholder this yanks whatever is in Claude's kill-ring — usually nothing,
-                // and harmless since nothing was submitted from it.
-                if killedADraft { injector.sendYank() }
-                onFinished(true)
+                // Committed now: the text is in the box, so Return goes out even if the
+                // request is superseded while it waits. Leaving it typed and unsent is the bug.
+                pressReturnOnceThePasteShows(text, into: injector, hopsLeft: Self.pasteWaitHops,
+                                             settle: settle) {
+                    // Restore a real draft AFTER the pending text was submitted, never before
+                    // the Return, or the draft would be submitted with it. On an empty box or a
+                    // placeholder this yanks whatever is in Claude's kill-ring — usually
+                    // nothing, and harmless since nothing was submitted from it.
+                    if killedADraft { injector.sendYank() }
+                    onFinished(true)
+                }
             } else {
                 if killedADraft { injector.sendYank() }
                 // **Reported, not merely returned from.** This method has already committed

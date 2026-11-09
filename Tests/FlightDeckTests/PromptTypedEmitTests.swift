@@ -51,11 +51,12 @@ final class PromptTypedEmitTests: XCTestCase {
     }
 
     /// **The typed moment, held open.** `ClaudeTextChannel.submit` sends the kill line
-    /// synchronously and then everything else — the text, the Return, and only after both of
-    /// those `onSent()` — inside the settle. Substituting `injectionSettle` to just capture the
-    /// closure (rather than run it, as `makeStore` does) is what makes "only after the text was
-    /// submitted" a provable claim instead of an assumption: nothing downstream of the kill can
-    /// have happened until this test calls `settle()` itself.
+    /// synchronously, the text inside the first settle, and the Return inside a later one, once
+    /// claude has drawn the paste (`ClaudeReturnAfterPasteTests`) — and only after the Return
+    /// `onSent()`. Substituting `injectionSettle` to just capture the closure (rather than run
+    /// it, as `makeStore` does) is what makes "only after the text was submitted" a provable
+    /// claim instead of an assumption: nothing downstream of each hop can have happened until
+    /// this test calls `settle()` itself.
     func testAPromptTypedIntoAnIdleEmptyBoxEmitsPromptTypedOnceAfterTheTextLands() {
         let (store, spy, id, _) = makeStore(activity: .idle)
         var settle: (() -> Void)?
@@ -72,6 +73,14 @@ final class PromptTypedEmitTests: XCTestCase {
         settle?()
 
         XCTAssertEqual(spy.sent, ["hi"], "the settle is what actually types it")
+        XCTAssertFalse(spy.events.contains(.ret), "the Return waits for the paste on screen")
+        XCTAssertTrue(replicator.recorded.isEmpty,
+                      "typed but not yet submitted, so not yet reported as typed")
+
+        spy.typeDraft(["hi"])   // claude draws the paste
+        settle?()
+
+        XCTAssertEqual(spy.events.last, .ret)
         XCTAssertEqual(replicator.recorded, [.promptTyped(id: id, token: token)],
                        "exactly one promptTyped, for the prompt that just landed")
     }
