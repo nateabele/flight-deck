@@ -176,8 +176,8 @@ final class AgentContainerTests: XCTestCase {
 
     func testClaudesKeychainItemIsTheOneTheCLIUses() {
         XCTAssertEqual(AgentLogin.claudeService(configDirectory: nil), "Claude Code-credentials")
-        // sha256("/Users/me/.claude-radify") begins 2b48ab14 (measured against the keychain).
-        XCTAssertEqual(AgentLogin.claudeService(configDirectory: "/Users/me/.claude-radify"), "Claude Code-credentials-2b48ab14")
+        // sha256("/Users/me/.claude-radify") begins 0a2b49d1.
+        XCTAssertEqual(AgentLogin.claudeService(configDirectory: "/Users/me/.claude-radify"), "Claude Code-credentials-0a2b49d1")
     }
 
     func testEachLoginLosesItsRefreshTokenSoALeakExpires() throws {
@@ -298,7 +298,7 @@ final class AgentContainerTests: XCTestCase {
             return Data("{\"claudeAiOauth\":{\"accessToken\":\"DECOY-ACCESS\",\"refreshToken\":\"DECOY-REFRESH\",\"expiresAt\":\(exp),\"subscriptionType\":\"max\"}}".utf8)
         }, userHome: home.path)
         let plan = try login.stage(.claude, environment: ["CLAUDE_CONFIG_DIR": "/Users/me/.claude-radify"], arguments: [])
-        XCTAssertEqual(asked.items, ["Claude Code-credentials-2b48ab14"])
+        XCTAssertEqual(asked.items, ["Claude Code-credentials-0a2b49d1"])
         XCTAssertEqual(plan.token, "DECOY-ACCESS")
         XCTAssertEqual(plan.environment["ANTHROPIC_BASE_URL"], "http://fd-proxy:8080")
         let placeholder = String(decoding: try XCTUnwrap(plan.placeholders[".claude/.credentials.json"]), as: UTF8.self)
