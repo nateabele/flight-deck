@@ -37,6 +37,20 @@ final class InfraCommandsTests: XCTestCase {
         return (cid, request)
     }
 
+    /// Not a terminal is not a request for JSON here: `register` must still print its GitHub
+    /// step (and, with no terminal to ask, leave it unrun) rather than the key's JSON.
+    func testSeedKeyOffATerminalPrintsTheStepsNotJSON() throws {
+        let t = FakeTransport()
+        _ = runner("infra", "seed-key", "q", "register", transport: t, isTTY: false)
+        let (cid, request) = try XCTUnwrap(sent(t))
+        XCTAssertEqual(request, .seedKey(name: "q", cwd: "/r", action: .create))
+        t.push(.infraSeedKey(cid: cid, WireSeedKey(repo: "o/r", remote: "origin", ref: "master", publicKey: "ssh-ed25519 AAAA c",
+                                                   fingerprint: "SHA256:x", path: "/k/id_ed25519", title: "flightdeck-seed-q")))
+        XCTAssertEqual(code, 0)
+        XCTAssertTrue(stdout.contains("gh repo deploy-key add /k/id_ed25519.pub --repo o/r --title flightdeck-seed-q"), stdout)
+        XCTAssertFalse(stdout.hasPrefix("{"), stdout)
+    }
+
     func testUpPrintsProgressToStderrAndCostLine() throws {
         let t = FakeTransport()
         _ = runner("infra", "up", "gpu", transport: t)

@@ -343,8 +343,12 @@ final class CLIRunner {
                 out: out, err: err, finish: { self.finish($0) }, schedule: schedule))
             canvasRunner = runner; runner.start()
         case .infra(let command):
+            // `seed-key` prints the steps it is about to take on GitHub and asks before each:
+            // JSON only when asked for, never just because stdout is not a terminal, or an
+            // agent's `register` would print the key's JSON and skip the GitHub step silently.
+            let json: Bool = if case .seedKey = command { context.json || invocation.json } else { wantsJSON }
             let runner = InfraCommandRunner(
-                command: command, cwd: context.cwd, wantsJSON: wantsJSON,
+                command: command, cwd: context.cwd, wantsJSON: json,
                 hooks: InfraRunnerHooks(send: { self.transport.send($0) },
                                         expect: { cid, handler in self.replies[cid] = handler },
                                         out: out, err: err, finish: { self.finish($0) },
