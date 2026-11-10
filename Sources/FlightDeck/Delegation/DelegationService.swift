@@ -221,6 +221,9 @@ final class DelegationService {
         /// Cloud machines; nil where this Flight Deck has no cloud service, and a
         /// `[infra.<name>]` host then has to be brought up some other way.
         var infra: (any InfraUpProviding)? = nil
+        /// Where a push waits while its host's repo store is being seeded from the remote
+        /// (`SeedGate`), so it sends only what the seed lacks. Nil: never waits.
+        var seedGate: SeedGate? = nil
     }
 
     /// `flightdeck wait`'s default bound (§6.1): under the 10-minute tool timeout agents run
@@ -1278,6 +1281,11 @@ final class DelegationService {
         let live = link as? LiveHostLink
         if let refusal = Self.pushRefusal(snapshot, host: link.name, live: live != nil, capabilities: live?.capabilities) {
             throw refusal
+        }
+        // Asked after any seed of this host ends: before it, the host's tips are empty and the
+        // bundle would be the whole history the seed is fetching from the remote anyway.
+        if let gate = deps.seedGate, await gate.wait(host: link.name) {
+            Self.logger.notice("\(link.name, privacy: .public): sync waited for the repo-store seed")
         }
         guard case .syncTips(let tips) = try await hostRequest(.syncTips(repoRoot: snapshot.repoRoot, wtKey: snapshot.wtKey), on: link)
         else { throw Self.unexpected(link.name, "sync.tips") }

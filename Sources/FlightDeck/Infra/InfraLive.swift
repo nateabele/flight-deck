@@ -300,6 +300,8 @@ extension InfraLive {
             controllerID = UUID().uuidString.lowercased()
         }
         let info = Bundle.main.infoDictionary
+        // Flight Deck's own state directory, never the repo: see `SeedKeyStore`.
+        let seedKeys = SeedKeyStore(root: root.appendingPathComponent("seed-keys", isDirectory: true))
         let pluginCache = root.appendingPathComponent("tools", isDirectory: true).appendingPathComponent("tofu-plugins", isDirectory: true)
         let env = InfraEnvironment(
             tofu: { tool, environment in
@@ -320,6 +322,9 @@ extension InfraLive {
             now: { Date() },
             budget: { choices.current.budget },
             notifier: UserNotificationInfraNotifier(),
+            seeder: LiveStoreSeeder(keys: seedKeys, hosts: hosts),
+            seedKeys: seedKeys,
+            seedGate: .shared,
             cli: RouteShims.bundledCLI(),
             controlSocket: ControlEnvironment.socketURL())
         let registry = InfraRegistry(fileURL: root.appendingPathComponent("infra.json"),

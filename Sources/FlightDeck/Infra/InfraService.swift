@@ -39,6 +39,13 @@ struct InfraEnvironment {
     var notifier: InfraNotifying
     /// Starts `on_online` hooks; the real one is a process, a test passes a fake.
     var onOnline: OnOnlineSpawning = PosixOnOnlineSpawner()
+    /// Seeds a `seed` machine's repo store from its git remote (`StoreSeeding`); nil seeds
+    /// nothing, and the first sync sends the full history, as before seeding existed.
+    var seeder: StoreSeeding? = nil
+    /// The deploy keys `infra seed-key` shows and changes; nil where there are none to manage.
+    var seedKeys: SeedKeyStore? = nil
+    /// Where syncs wait while a seed runs; shared with `DelegationService` in the app.
+    var seedGate: SeedGate? = nil
     /// This build's CLI, put in a hook's `FLIGHTDECK_CLI` and `PATH`; nil in a bundle without one.
     var cli: URL? = nil
     /// This build's control socket, for a hook's `flightdeck` to find the app that started it.
@@ -100,6 +107,9 @@ final class InfraService: InfraSessionHooks {
     /// The `on_online` hooks this process is supervising, by lowercased machine name. Memory only:
     /// a hook cut off by a quit or crash is shown as interrupted, and never started again.
     private var onlineHooks: [String: (startedAt: Date, process: OnOnlineProcess)] = [:]
+    /// Machines whose seed this process is running, lowercased: a record with no end that is not
+    /// here was cut off by a quit and shows as interrupted.
+    private var seeding: Set<String> = []
 
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "infra")
     private var interruptionWatch: AnyCancellable?
@@ -212,6 +222,7 @@ final class InfraService: InfraSessionHooks {
             network: client == nil ? .public : .tailnet, createdAt: createdAt, deadline: deadline, idle: config.idle,
             allowCIDR: nil, instanceID: nil, address: nil, hourlyUSD: plan.catalogHourly ?? config.maxHourly,
             machineDeadline: deadline, session: session, onOnlineCommand: config.onOnline)
+        machine.seedConfig = config.seed
         try registry.upsert(machine)
 
         var applyBegan = false
@@ -245,7 +256,9 @@ final class InfraService: InfraSessionHooks {
             await rollBack(name, events: events)
             throw InfraError.refused("the session that asked for \(name) closed while it was being created, so it was destroyed")
         }
-        // After the close check, so a machine about to be rolled back never starts a hook.
+        // After the close check, so a machine about to be rolled back never starts a hook. The
+        // seed first: its gate is up before `on_online`'s first run can ask for tips.
+        startSeed(name, events: events)
         machine = await startOnOnline(name, events: events) ?? machine
         events(.cost(costLine(for: machine, now: env.now())))
         events(.ready(machine))
@@ -675,6 +688,68 @@ final class InfraService: InfraSessionHooks {
         return run.status(supervised: onlineHooks[m.name.lowercased()]?.startedAt == run.startedAt)
     }
 
+    // MARK: - seed
+
+    var seedKeys: SeedKeyStore? { env.seedKeys }
+
+    /// Starts seeding a `seed` machine's repo store from its remote (`StoreSeeding.swift`), at
+    /// most once per instance, and returns at once: `up` and `run --on`'s auto-up never wait
+    /// for it. Syncs to the machine wait at the gate until it ends (bounded by the gate).
+    ///
+    /// Written to `infra.json` before it starts, as `on_online` is. Nothing it can hit is fatal:
+    /// a missing key, an older hostd, a failed fetch are one log line and a status in `infra
+    /// ls`, and the machine syncs its full history as it would have without `seed`.
+    func startSeed(_ name: String, events: ((InfraEvent) -> Void)? = nil) {
+        guard let seeder = env.seeder, var machine = registry.machine(named: name), machine.state == .ready,
+              let config = machine.seedConfig, let slot = machine.slot else { return }
+        if let run = machine.seed, run.instanceID == machine.instanceID { return }
+        let started = env.now()
+        machine.seed = SeedRun(startedAt: started, instanceID: machine.instanceID)
+        do { try registry.upsert(machine) } catch {
+            Self.logger.error("\(name, privacy: .public): seed not started, it could not be recorded: \(String(describing: error), privacy: .public)")
+            return
+        }
+        events?(.progress("seeding \(name)'s repo store from \(config.remote)/\(config.ref); its first sync waits for it"))
+        let gate = env.seedGate
+        gate?.begin(host: name)
+        seeding.insert(name.lowercased())
+        let repo = URL(fileURLWithPath: machine.repoRoot, isDirectory: true)
+        Task { @MainActor [weak self] in
+            let result = await seeder.seed(repo: repo, config: config, host: name, slot: slot)
+            gate?.end(host: name)
+            self?.finishSeed(name, startedAt: started, result)
+        }
+    }
+
+    private func finishSeed(_ name: String, startedAt: Date, _ result: SeedResult) {
+        seeding.remove(name.lowercased())
+        switch result {
+        case .seeded(let commit, let seconds):
+            Self.logger.notice("\(name, privacy: .public): seeded its repo store at \(commit, privacy: .public) in \(Int(seconds))s")
+        case .skipped(let why):
+            Self.logger.notice("\(name, privacy: .public): seed skipped (\(why, privacy: .public)); its first sync sends the full history")
+        case .failed(let why):
+            Self.logger.error("\(name, privacy: .public): seed failed (\(SecretRedaction.redact(why), privacy: .public)); its first sync sends the full history")
+        }
+        // A machine destroyed meanwhile, or recreated with a later seed, is not this run's.
+        guard var machine = registry.machine(named: name), var run = machine.seed, run.startedAt == startedAt else { return }
+        run.finishedAt = env.now()
+        switch result {
+        case .seeded(let commit, let seconds): run.commit = commit; run.seconds = seconds
+        case .skipped(let why): run.skipped = why
+        case .failed(let why): run.failure = SecretRedaction.redact(why)
+        }
+        machine.seed = run
+        do { try registry.upsert(machine) } catch {
+            Self.logger.error("\(name, privacy: .public): could not record its seed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// `running` only while this process is seeding it; see `SeedRun.status`.
+    func seedStatus(_ m: InfraMachine) -> String? {
+        m.seed?.status(supervised: seeding.contains(m.name.lowercased()))
+    }
+
     // MARK: - extend
 
     /// Plan deviation 6: the machine's own timer (AWS's poweroff timer, GCP's
@@ -939,6 +1014,7 @@ final class InfraService: InfraSessionHooks {
         do { try registry.upsert(m) } catch {
             Self.logger.error("\(name, privacy: .public): could not record ready: \(String(describing: error), privacy: .public)")
         }
+        startSeed(name)
         await startOnOnline(name)
     }
 
@@ -1122,7 +1198,7 @@ final class InfraService: InfraSessionHooks {
             network: m.network.rawValue, hourlyUsd: m.hourlyUSD, spentUsd: ledger.spent(name: m.name, since: m.createdAt, now: now),
             ttlRemaining: max(0, Int(m.deadline.timeIntervalSince(now))), monthUsd: ledger.monthToDate(now: now),
             monthCapUsd: env.budget().monthlyCapUSD, failure: m.failure, costLine: costLine(for: m, now: now),
-            interruption: m.interruption.map(HostProjection.wire), onOnline: onOnlineStatus(m))
+            interruption: m.interruption.map(HostProjection.wire), onOnline: onOnlineStatus(m), seed: seedStatus(m))
     }
 
     /// The service's clock, so a caller stamps every machine in one answer with the same `now`.

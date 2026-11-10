@@ -712,7 +712,7 @@ final class FleetService: ObservableObject {
         case .list(let orphans): return !orphans
         case .extend: return true
         case .down(_, let orphanID): return orphanID == nil
-        case .up, .doctor, .budget: return false
+        case .up, .doctor, .budget, .seedKey: return false
         }
     }
 

@@ -1181,12 +1181,14 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     case infraDone(cid: Int)
     /// The reply to `infra.budget`.
     case infraBudget(cid: Int, WireSessionBudget)
+    /// The reply to `infra.seedKey`: the machine's deploy key as it now is.
+    case infraSeedKey(cid: Int, WireSeedKey)
 
     enum CodingKeys: String, CodingKey {
         case t, seq, fleet, reason, epoch, cid, code, message, page, options, endpoints, peerJSON, canvasJSON
         case conversations, hits, session, closed, detail, plan, hosts, info
         case run, stream, data, status, runs, patch, applied, recipes, problems, offset, usage
-        case line, machine, machines, orphans, unreadable, checks, choices, switched, budget
+        case line, machine, machines, orphans, unreadable, checks, choices, switched, budget, seedKey
         case file, thread, review, moved, worktree
     }
 
@@ -1196,7 +1198,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case ask, closed, intakeDetail, intakePlan, intakeThread, intakeReview, hosts, hostInfo
         case delegateStarted, delegateNotice, delegateOutput, delegateExit, delegateRuns
         case delegatePatch, delegateApplied, recipes, recipeCheck, hostDisk
-        case infraProgress, infraMachine, infraList, infraDoctor, infraDone, infraBudget
+        case infraProgress, infraMachine, infraList, infraDoctor, infraDone, infraBudget, infraSeedKey
         case accountChoices, accountSwitched, projectMoved
         case fileChunk
         case sessionWorktree
@@ -1369,6 +1371,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             try c.encode(Tag.infraBudget, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(budget, forKey: .budget)
+        case .infraSeedKey(let cid, let key):
+            try c.encode(Tag.infraSeedKey, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(key, forKey: .seedKey)
         case .accountChoices(let cid, let choices):
             try c.encode(Tag.accountChoices, forKey: .t)
             try c.encode(cid, forKey: .cid)
@@ -1527,6 +1533,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             case .infraBudget:
                 self = .infraBudget(cid: try c.decode(Int.self, forKey: .cid),
                                     try c.decode(WireSessionBudget.self, forKey: .budget))
+            case .infraSeedKey:
+                self = .infraSeedKey(cid: try c.decode(Int.self, forKey: .cid),
+                                     try c.decode(WireSeedKey.self, forKey: .seedKey))
             case .accountChoices:
                 self = .accountChoices(cid: try c.decode(Int.self, forKey: .cid),
                                        try c.decode(WireAccountChoices.self, forKey: .choices))
@@ -1562,7 +1571,7 @@ public extension ServerFrame {
              .delegatePatch(let cid, _), .delegateApplied(let cid, _), .recipes(let cid, _),
              .recipeCheck(let cid, _), .hostDisk(let cid, _), .infraProgress(let cid, _),
              .infraMachine(let cid, _), .infraList(let cid, _, _, _), .infraDoctor(let cid, _), .infraDone(let cid),
-             .infraBudget(let cid, _), .accountChoices(let cid, _), .accountSwitched(let cid, _),
+             .infraBudget(let cid, _), .infraSeedKey(let cid, _), .accountChoices(let cid, _), .accountSwitched(let cid, _),
              .projectMoved(let cid, _):
             return cid
         }

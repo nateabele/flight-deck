@@ -13,6 +13,9 @@ import Foundation
 //     infra.ls        {orphans}           orphans: also scan every account (slow; spends API calls)
 //     infra.doctor    {}
 //     infra.extend    {name, seconds}     the CLI parses `1h` itself
+//     infra.seedKey   {name, cwd, action} the deploy key `[infra.<name>] seed` fetches with: action
+//                                         "show" | "create" | "rotate" | "remove" (the local key
+//                                         only; the CLI does the GitHub half, each step confirmed)
 //     infra.budget    {action, usd?}      the asking tab's session budget (`/budget`): action
 //                                         "show" | "set" (usd) | "renew" (usd optional, keeps
 //                                         the cap) | "clear". The session is the caller
@@ -29,6 +32,7 @@ import Foundation
 //     infraDoctor     {checks:[WireInfraCheck]}  doctor
 //     infraDone       {}                  down finished: the machine (or orphan) is gone
 //     infraBudget     {budget:{WireSessionBudget}}  budget: the session's budget as it now is
+//     infraSeedKey    {seedKey:{WireSeedKey}}  seedKey: the key as it now is, and the one replaced
 //   A failure is `err(code, message)`, the message being what the CLI prints after
 //   `flightdeck: `:
 //     infra_preflight       a check failed before anything was created; one failing check
@@ -74,12 +78,20 @@ public enum InfraRequest: Codable, Equatable, Sendable {
     case extend(name: String, seconds: Int)
     /// Read or change the asking tab's session budget.
     case budget(BudgetAction)
+    /// Show, create, rotate or remove the deploy key `[infra.<name>] seed` uses, for `cwd`'s repo.
+    case seedKey(name: String, cwd: String, action: SeedKeyAction)
+
+    /// What `infra.seedKey` does to this Mac's copy of the key. The GitHub side is the CLI's.
+    public enum SeedKeyAction: String, Codable, Equatable, Sendable {
+        case show, create, rotate, remove
+    }
 
     /// `ls`, `doctor` and `budget show` change nothing; the rest create, destroy or spend.
     public var isReadOnly: Bool {
         switch self {
         case .list, .doctor: return true
         case .budget(let action): return action == .show
+        case .seedKey(_, _, let action): return action == .show
         case .up, .down, .extend: return false
         }
     }
@@ -110,9 +122,12 @@ public enum InfraRequest: Codable, Equatable, Sendable {
         case doctor = "infra.doctor"
         case extend = "infra.extend"
         case budget = "infra.budget"
+        case seedKey = "infra.seedKey"
     }
 
     enum CodingKeys: String, CodingKey { case op, name, cwd, orphanID, orphans, seconds, action, usd }
+
+
 
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -134,6 +149,11 @@ public enum InfraRequest: Codable, Equatable, Sendable {
             try c.encode(Op.extend, forKey: .op)
             try c.encode(name, forKey: .name)
             try c.encode(seconds, forKey: .seconds)
+        case .seedKey(let name, let cwd, let action):
+            try c.encode(Op.seedKey, forKey: .op)
+            try c.encode(name, forKey: .name)
+            try c.encode(cwd, forKey: .cwd)
+            try c.encode(action.rawValue, forKey: .action)
         case .budget(let action):
             try c.encode(Op.budget, forKey: .op)
             try c.encode(action.name, forKey: .action)
@@ -160,6 +180,9 @@ public enum InfraRequest: Codable, Equatable, Sendable {
             self = .doctor
         case .extend:
             self = .extend(name: try c.decode(String.self, forKey: .name), seconds: try c.decode(Int.self, forKey: .seconds))
+        case .seedKey:
+            self = .seedKey(name: try c.decode(String.self, forKey: .name), cwd: try c.decode(String.self, forKey: .cwd),
+                            action: try c.decode(SeedKeyAction.self, forKey: .action))
         case .budget:
             let usd = try c.decodeIfPresent(Double.self, forKey: .usd)
             switch try c.decode(String.self, forKey: .action) {
@@ -208,11 +231,16 @@ public struct WireInfraMachine: Codable, Equatable, Sendable {
     /// "failed (could not start)" or "interrupted"; nil when it has none or has not run. An older
     /// Mac never sends it.
     public let onOnline: String?
+    /// The machine's repo-store seed: "running", "seeded <commit> in 21s", "skipped (…)",
+    /// "failed (…)" or "interrupted"; nil when its recipe has no `seed`. An older Mac never sends it.
+    public let seed: String?
 
     public init(name: String, cloud: String, instanceType: String, region: String, state: String, network: String,
                 hourlyUsd: Double?, spentUsd: Double, ttlRemaining: Int, monthUsd: Double, monthCapUsd: Double?,
-                failure: String?, costLine: String, interruption: WireHostInterruption? = nil, onOnline: String? = nil) {
+                failure: String?, costLine: String, interruption: WireHostInterruption? = nil, onOnline: String? = nil,
+                seed: String? = nil) {
         self.onOnline = onOnline
+        self.seed = seed
         self.name = name
         self.cloud = cloud
         self.instanceType = instanceType
@@ -227,6 +255,38 @@ public struct WireInfraMachine: Codable, Equatable, Sendable {
         self.failure = failure
         self.costLine = costLine
         self.interruption = interruption
+    }
+}
+
+/// The deploy key a `seed` machine's host fetches the repo with, as `infra.seedKey` answers.
+/// Never the private key: only where it is, its public half and its fingerprint.
+public struct WireSeedKey: Codable, Equatable, Sendable {
+    /// `owner/repo` on github.com, as `gh --repo` takes it.
+    public let repo: String
+    /// The remote name and branch the recipe seeds from.
+    public let remote: String
+    public let ref: String
+    /// The `.pub` line; nil when there is no key (show before create, or after remove).
+    public let publicKey: String?
+    /// `SHA256:…`, as GitHub's deploy-key page lists it.
+    public let fingerprint: String?
+    /// The private key's path on this Mac.
+    public let path: String?
+    /// The title to register it under: `flightdeck-seed-<machine>`.
+    public let title: String
+    /// The key `rotate` or `remove` just replaced or deleted, so its GitHub entry can go too.
+    public let previousPublicKey: String?
+
+    public init(repo: String, remote: String, ref: String, publicKey: String?, fingerprint: String?, path: String?,
+                title: String, previousPublicKey: String? = nil) {
+        self.repo = repo
+        self.remote = remote
+        self.ref = ref
+        self.publicKey = publicKey
+        self.fingerprint = fingerprint
+        self.path = path
+        self.title = title
+        self.previousPublicKey = previousPublicKey
     }
 }
 

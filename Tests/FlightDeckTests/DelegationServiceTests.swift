@@ -351,6 +351,22 @@ final class DelegationServiceTests: XCTestCase {
 
     private func hostRunID() -> String { "h\(mini.nextRun)" }
 
+    /// A run that reaches a host mid-seed asks for its tips only once the seed has ended, so
+    /// it sends what the seed lacks rather than the whole history (the 5x first-sync case).
+    func testARunWaitsForItsHostsSeedBeforeAskingForTips() async throws {
+        let gate = SeedGate()
+        var deps = dependencies()
+        deps.seedGate = gate
+        service = DelegationService(registry: RunRegistry(file: nil), dependencies: deps)
+        gate.begin(host: "mini")
+        let frames = send(.run(WireDelegateRun(cwd: "/w/proj", host: "mini", command: ["make"])))
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertFalse(mini.requests.contains { Self.op($0) == "sync.tips" }, "tips held while the seed runs: \(mini.requests)")
+        gate.end(host: "mini")
+        _ = try await started(frames)
+        XCTAssertEqual(mini.requests.map(Self.op).prefix(3), ["sync.tips", "sync.push", "run.start"])
+    }
+
     func testRunStreamsAndExitsWithRemoteCode() async throws {
         let frames = send(.run(WireDelegateRun(cwd: "/w/proj", host: "mini", command: ["make", "test"])))
         let id = try await started(frames)

@@ -1106,7 +1106,7 @@ public extension ServerFrame {
              .conversations, .searchHits, .session, .sessionWorktree, .phoneRequest, .intakeDetail, .intakePlan, .intakeThread, .intakeReview, .fileChunk, .hostList,
              .hostInfo, .delegateExit, .delegateRuns, .delegatePatch, .delegateApplied, .recipes,
              .recipeCheck, .hostDisk, .infraMachine, .infraList, .infraDoctor, .infraDone,
-             .infraBudget, .accountChoices, .accountSwitched, .projectMoved:
+             .infraBudget, .infraSeedKey, .accountChoices, .accountSwitched, .projectMoved:
             return false
         }
     }

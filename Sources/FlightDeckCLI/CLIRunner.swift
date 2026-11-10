@@ -347,7 +347,8 @@ final class CLIRunner {
                 command: command, cwd: context.cwd, wantsJSON: wantsJSON,
                 hooks: InfraRunnerHooks(send: { self.transport.send($0) },
                                         expect: { cid, handler in self.replies[cid] = handler },
-                                        out: out, err: err, finish: { self.finish($0) }))
+                                        out: out, err: err, finish: { self.finish($0) },
+                                        confirm: SeedKeySteps.confirmOnTerminal, exec: SeedKeySteps.execute))
             infraRunner = runner
             runner.start()
         case .providerCheck, .index:
@@ -746,7 +747,7 @@ final class CLIRunner {
             case .ack, .snapshot, .event, .caughtUp, .phoneRequest: self.out(CLIOutput.line(frame))
             case .delegateStarted, .delegateNotice, .delegateOutput, .delegateExit, .delegateRuns,
                  .delegatePatch, .delegateApplied, .recipes, .recipeCheck, .hostDisk,
-                 .infraProgress, .infraMachine, .infraList, .infraDoctor, .infraDone, .infraBudget:
+                 .infraProgress, .infraMachine, .infraList, .infraDoctor, .infraDone, .infraBudget, .infraSeedKey:
                 // Delegation and infra verbs never come through here — their own runners send
                 // and read them, streams included — so no request here draws one; printed raw
                 // like the arm above rather than dropped.

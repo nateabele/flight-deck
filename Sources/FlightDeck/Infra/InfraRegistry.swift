@@ -48,6 +48,10 @@ struct InfraMachine: Codable, Equatable, Identifiable, Sendable {
     var onOnlineCommand: String? = nil
     /// The last run of that command (`OnOnlineRun`), written before it starts. Nil: never run.
     var onOnline: OnOnlineRun? = nil
+    /// The recipe's `seed`, kept for the same reason as `onOnlineCommand`. Nil: never seeded.
+    var seedConfig: InfraConfig.SeedConfig? = nil
+    /// The last seed of this machine's store (`SeedRun`), written before it starts.
+    var seed: SeedRun? = nil
     var id: String { name }
 }
 

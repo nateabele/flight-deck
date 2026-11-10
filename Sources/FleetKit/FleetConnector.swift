@@ -1016,7 +1016,7 @@ public final class FleetConnector: @unchecked Sendable {
         case .infraDone(let cid):
             resolveInfra(cid, with: .success(.done))
             return
-        case .infraDoctor, .infraBudget:
+        case .infraDoctor, .infraBudget, .infraSeedKey:
             // Replies to requests the phone never sends: strays, dropped like the delegation
             // replies above.
             return

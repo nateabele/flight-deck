@@ -173,11 +173,12 @@ public enum DelegateConfigParser {
         var preset: (String, Int)?, module: (String, Int)?
         var region: String?, instanceType: String?, arch: String?, diskGB: Int?
         var spot = false, autoUp = false, ttl: Duration?, idle = InfraConfig.defaultIdle
-        var vars: [String: String] = [:], maxHourly: Double?, onOnline: String?
+        var vars: [String: String] = [:], maxHourly: Double?, onOnline: String?, seed: InfraConfig.SeedConfig?
         for (key, node) in table.ordered {
             let field = "\(path).\(key)"
             switch key {
             case "on_online": onOnline = try string(node, field)
+            case "seed": seed = try seedConfig(node, field)
             case "preset": preset = (try string(node, field), node.line)
             case "module": module = (try string(node, field), node.line)
             case "region": region = try string(node, field)
@@ -224,7 +225,39 @@ public enum DelegateConfigParser {
             throw DelegateConfigIssue(.error, line: table.line, "\(path).ttl is required, e.g. ttl = \"4h\"")
         }
         return InfraConfig(source: source, region: region, instanceType: instanceType, arch: arch, diskGB: diskGB,
-                           spot: spot, ttl: ttl, idle: idle, autoUp: autoUp, vars: vars, maxHourly: maxHourly, onOnline: onOnline)
+                           spot: spot, ttl: ttl, idle: idle, autoUp: autoUp, vars: vars, maxHourly: maxHourly, onOnline: onOnline, seed: seed)
+    }
+
+    /// `seed = { remote = "origin", ref = "master" }`, either key optional. An unknown key is an
+    /// error, as everywhere in `[infra.<name>]`. Both names are checked against a narrow
+    /// character set here, because the host puts the ref into a fetch refspec: a `:` or a
+    /// leading `-` there would be a different command, and a refusal at this line is clearer
+    /// than a failed seed on a machine that is already billing.
+    static func seedConfig(_ node: TOMLNode, _ field: String) throws -> InfraConfig.SeedConfig {
+        guard case .value(.inlineTable(let entries), let line) = node else {
+            throw DelegateConfigIssue(.error, line: node.line, "\(field) must be an inline table, e.g. seed = { remote = \"origin\", ref = \"master\" }")
+        }
+        var seed = InfraConfig.SeedConfig()
+        for (key, value) in entries {
+            guard case .string(let text) = value else {
+                throw DelegateConfigIssue(.error, line: line, "\(field).\(key) must be a string")
+            }
+            switch key {
+            case "remote":
+                guard SeedName.isRemote(text) else {
+                    throw DelegateConfigIssue(.error, line: line, "\(field).remote \"\(text)\" is not a git remote name")
+                }
+                seed.remote = text
+            case "ref":
+                guard SeedName.isBranch(text) else {
+                    throw DelegateConfigIssue(.error, line: line, "\(field).ref \"\(text)\" is not a branch name (e.g. \"master\")")
+                }
+                seed.ref = text
+            default:
+                throw DelegateConfigIssue(.error, line: line, "unknown key \(field).\(key)")
+            }
+        }
+        return seed
     }
 
     private static func route(_ table: TOMLTable, warnings: inout [DelegateConfigIssue]) throws -> Route {

@@ -31,13 +31,28 @@ public struct InfraConfig: Codable, Sendable, Equatable {
     /// (`on_online`). Opaque here: the parser checks only that it is a string; the command is
     /// the user's.
     public var onOnline: String?
+    /// Seed the new host's repo store from the git remote (`seed = { remote, ref }`), so its
+    /// first sync sends only what the remote lacks. Nil (the default) is today's full sync.
+    public var seed: SeedConfig?
+
+    /// `seed = { remote = "origin", ref = "master" }`: which of the repo's remotes the host
+    /// fetches, with Flight Deck's read-only deploy key, and which branch of it.
+    public struct SeedConfig: Codable, Sendable, Equatable {
+        public var remote: String
+        public var ref: String
+        public init(remote: String = "origin", ref: String = "master") {
+            self.remote = remote
+            self.ref = ref
+        }
+    }
 
     public static let knownPresets = ["aws-linux", "gcp-linux"]
     public static let defaultIdle = Duration(seconds: 1800)
 
     public init(source: Source, region: String? = nil, instanceType: String? = nil, arch: String? = nil,
                 diskGB: Int? = nil, spot: Bool = false, ttl: Duration, idle: Duration = InfraConfig.defaultIdle,
-                autoUp: Bool = false, vars: [String: String] = [:], maxHourly: Double? = nil, onOnline: String? = nil) {
+                autoUp: Bool = false, vars: [String: String] = [:], maxHourly: Double? = nil, onOnline: String? = nil,
+                seed: SeedConfig? = nil) {
         self.source = source
         self.region = region
         self.instanceType = instanceType
@@ -50,5 +65,6 @@ public struct InfraConfig: Codable, Sendable, Equatable {
         self.vars = vars
         self.maxHourly = maxHourly
         self.onOnline = onOnline
+        self.seed = seed
     }
 }

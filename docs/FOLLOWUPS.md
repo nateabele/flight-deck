@@ -4259,6 +4259,23 @@ a git bundle of master kept in same-region S3, and add one ref at master under `
 so that `tips` returns it and the controller sends only the commits since the seed. This writes
 into hostd's private ref namespace, which is a hack the follow-up above would retire.
 
+**Built instead of the S3 interim: `[infra.<name>] seed`** (ARCHITECTURE.md, "Seeding a host's repo
+store"). The host fetches the remote's branch itself with a read-only deploy key sent over the
+link (`sync.seed`), and syncs wait for it. The tree-only first sync above is still worth doing: it
+needs no key and helps hosts whose repo is not on GitHub. What `seed` leaves open:
+- **GitHub only.** `SeedRemote` pins github.com's host key; any other remote is skipped. Another
+  host would need its own pinned key, never trust on first use.
+- **A seed needs a hostd that advertises `sync.seed`**, so the first hostd release after 0.3.3.
+  Cloud hosts download hostd from the GitHub release at boot, so nothing seeds until that release
+  is published. An older hostd is skipped with `skipped (… hostd predates seeding)`.
+- **`gh` ties the keys it adds to its own token.** Revoking gh's GitHub authorization deletes
+  them; `infra ls` then shows `failed (… Permission denied (publickey).)` and `seed-key register`
+  adds it again. The by-hand path (Settings → Deploy keys) has no such tie.
+- **Full history, not shallow or partial.** Either would fetch less, but neither is proven to
+  work with hostd's delta sync (the controller's bundle names the seed as a prerequisite, then
+  `receive` fetches it, checks the tree and checks out), and that proof was the condition for
+  using one. Untested, so not built.
+
 ## Infra terraform state is world-readable (2026-11-10, Quarry cloudq2)
 
 `~/Library/Application Support/Flight Deck/infra/cloudq2/module/terraform.tfstate` is mode 0644. Terraform state stores, in plaintext:

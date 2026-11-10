@@ -87,6 +87,9 @@ public enum HostCapability: String, Codable, Sendable {
     /// parameters instead of parsing them as shell text. A host without it only reads
     /// `RunSpec.command`, so a controller sends it both.
     case runArgv = "run.argv"
+    /// `sync.seed`: the host fetches one branch of the repo's remote into its store with a
+    /// deploy key the controller sends (`StoreSeed.swift`). A host without it is synced in full.
+    case seed = "sync.seed"
     /// Controller → host only: this controller decodes `hostEvent` frames. A host sends them
     /// to no controller without it, so a controller built before them never logs one as an
     /// unreadable frame. Never in a host's `helloAck`.

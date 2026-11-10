@@ -58,6 +58,9 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
     private var queues: [PoolKey: [UUID]] = [:]
     private var generation: [PoolKey: Int] = [:]
     private var storeLocks: [String: NSLock] = [:]
+    /// Stores a `seed` is fetching into right now, by path (`StoreSeed.swift`). `tips` waits on
+    /// the store's lock for these, so a sync that asks mid-seed gets the seeded tip.
+    private var seeding: [String: Int] = [:]
     /// Test seam: runs as a checkout starts applying into its slot, off the lock (a slow apply).
     var applyHook: (@Sendable () -> Void)? {
         get { lock.withLock { _applyHook } }
@@ -78,6 +81,13 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
         set { lock.withLock { _evictionHook = newValue } }
     }
     private var _evictionHook: (@Sendable (URL) -> Void)?
+    /// Test seam: the `GIT_SSH_COMMAND` a seed fetches with, given the key and known_hosts
+    /// files, so a test can stand in for GitHub with a local repo. Nil is the real ssh.
+    var seedSSHHook: (@Sendable (_ key: URL, _ knownHosts: URL) -> String)? {
+        get { lock.withLock { _seedSSHHook } }
+        set { lock.withLock { _seedSSHHook = newValue } }
+    }
+    private var _seedSSHHook: (@Sendable (URL, URL) -> String)?
     /// Test seam: runs as `usage`'s walk starts measuring each directory (a slow disk).
     var usageWalkHook: (@Sendable (URL) -> Void)? {
         get { lock.withLock { _usageWalkHook } }
@@ -151,15 +161,32 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
     public func tips(controller: UUID, repoRoot: String, wtKey: String) async throws -> [String] {
         let store = storeURL(controller: controller, repoRoot: try SyncName.objectID(repoRoot))
         let wtKey = try SyncName.validate(wtKey)
-        return try await GitRunner.offload { [git] in
-            guard FileManager.default.fileExists(atPath: store.path) else { return [] }
-            // Every worktree's head, not just this one's: two local clones of one repo share the
-            // store (§4.1), and the more haves the controller can match, the smaller the bundle.
-            let ids = try git.text(["for-each-ref", "--format=%(objectname)", "refs/fd/heads/", "refs/fd/snapshots/\(wtKey)/"], in: store)
-            var seen = Set<String>()
-            return ids.split(separator: "\n").map(String.init).filter { seen.insert($0).inserted }
+        return try await GitRunner.offload { [self] in
+            // A seed in flight holds the store's lock for its fetch: answering before it ends
+            // would be "no tips", and the controller would send the whole history it is fetching.
+            func read() throws -> [String] {
+                guard FileManager.default.fileExists(atPath: store.path) else { return [] }
+                // Every worktree's head, not just this one's: two local clones of one repo share the
+                // store (§4.1), and the more haves the controller can match, the smaller the bundle.
+                // A seeded branch is one of these heads (`SeedName.storeRef`).
+                let ids = try git.text(["for-each-ref", "--format=%(objectname)", "refs/fd/heads/", "refs/fd/snapshots/\(wtKey)/"], in: store)
+                var seen = Set<String>()
+                return ids.split(separator: "\n").map(String.init).filter { seen.insert($0).inserted }
+            }
+            return try isSeeding(store) ? withStore(store, read) : read()
         }
     }
+
+    func beginSeed(_ store: URL) { lock.withLock { seeding[store.path, default: 0] += 1 } }
+
+    func endSeed(_ store: URL) {
+        lock.withLock {
+            seeding[store.path, default: 1] -= 1
+            if seeding[store.path] == 0 { seeding[store.path] = nil }
+        }
+    }
+
+    func isSeeding(_ store: URL) -> Bool { lock.withLock { seeding[store.path] != nil } }
 
     public func receive(controller: UUID, bundle: URL, ref: SnapshotRef) async throws {
         let ref = try validated(ref)

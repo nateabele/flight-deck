@@ -19,6 +19,8 @@ import Foundation
 //     screen.status  {}                                         -> {screen:{…}}
 //     workspace.usage {}                                        -> {usage:[{repoRoot, worktreeName, bytes}]}
 //     workspace.prune {repoRoot?}                               -> {}
+//     sync.seed      {repoRoot, url, branch, key, knownHosts}   -> {commit, seconds} | {skipped}
+//                    (capability `sync.seed`; the key is used for one fetch and deleted)
 //   HostReply     {"op":<the request's op>, …}  in `reply`; an `{}` above is `{"op":…}` alone.
 //   HostServerFrame event  {"t":"event","runID":string,"ev":{"kind":…}}
 //     kind queued {position, on, holder?} | started {runID} | output {stream, offset, data(base64)}
@@ -55,6 +57,8 @@ import Foundation
 //                           (10 min); the request failed and its channel was cancelled
 //   unsupported             an op or frame this host does not know (`HostServerCore`)
 //   not_implemented         an op this host knows of but does not serve yet
+//   seed_failed             `sync.seed` could not fetch (no key on the remote, unreachable,
+//                           no such branch, a URL that is not ssh); the controller syncs in full
 //
 // A5b: codes the controller raises itself in preflight (`Preflight`, `PortForwarder`), never
 // sent by a host. Each is a `DelegationError`, whose description is the finished 125 line.
@@ -130,11 +134,13 @@ private enum DelegationOp: String, Codable {
     case screenStatus = "screen.status"
     case workspaceUsage = "workspace.usage"
     case workspacePrune = "workspace.prune"
+    case syncSeed = "sync.seed"
 }
 
 private enum DelegationKey: String, CodingKey {
     case op, repoRoot, wtKey, ref, channel, spec, owner, apply, runID, offset, signal
     case globs, ports, service, remote, tips, commit, found, screen, usage
+    case url, branch, key, knownHosts, seconds, skipped
 }
 
 /// Controller → host, the delegated-execution half of `HostRequest`.
@@ -160,6 +166,8 @@ public enum DelegationRequest: Codable, Sendable, Equatable {
     case workspaceUsage
     /// Deletes this controller's workspace, or one repo's (`host prune`, §4.7).
     case workspacePrune(repoRoot: String?)
+    /// Seeds the repo's store from its remote with a deploy key (`StoreSeed.swift`).
+    case syncSeed(SeedRequest)
 
     /// The capability a host must have advertised in `helloAck` for this request. Checked
     /// before sending, so a 1.1 controller never sends `run.start` to a 1.0 host and waits on
@@ -170,6 +178,7 @@ public enum DelegationRequest: Codable, Sendable, Equatable {
         case .runStart, .runAttach, .runSignal, .runCancel, .runResult, .runArtifacts, .runAck: return .run
         case .portCheck, .portOpen, .serviceDown, .serviceSync: return .service
         case .screenStatus: return .screen
+        case .syncSeed: return .seed
         }
     }
 
@@ -236,6 +245,13 @@ public enum DelegationRequest: Codable, Sendable, Equatable {
         case .workspacePrune(let repoRoot):
             try c.encode(DelegationOp.workspacePrune, forKey: .op)
             try c.encodeIfPresent(repoRoot, forKey: .repoRoot)
+        case .syncSeed(let seed):
+            try c.encode(DelegationOp.syncSeed, forKey: .op)
+            try c.encode(seed.repoRoot, forKey: .repoRoot)
+            try c.encode(seed.url, forKey: .url)
+            try c.encode(seed.branch, forKey: .branch)
+            try c.encode(seed.key, forKey: .key)
+            try c.encode(seed.knownHosts, forKey: .knownHosts)
         }
     }
 
@@ -288,6 +304,12 @@ public enum DelegationRequest: Codable, Sendable, Equatable {
             self = .workspaceUsage
         case .workspacePrune:
             self = .workspacePrune(repoRoot: try c.decodeIfPresent(String.self, forKey: .repoRoot))
+        case .syncSeed:
+            self = .syncSeed(SeedRequest(repoRoot: try c.decode(String.self, forKey: .repoRoot),
+                                         url: try c.decode(String.self, forKey: .url),
+                                         branch: try c.decode(String.self, forKey: .branch),
+                                         key: try c.decode(String.self, forKey: .key),
+                                         knownHosts: try c.decode(String.self, forKey: .knownHosts)))
         }
     }
 }
@@ -316,6 +338,7 @@ public enum DelegationReply: Codable, Sendable, Equatable {
     case usage([WorkspaceUsage])
     /// `workspace.prune` done.
     case workspacePrune
+    case syncSeed(SeedOutcome)
 
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: DelegationKey.self)
@@ -350,6 +373,15 @@ public enum DelegationReply: Codable, Sendable, Equatable {
             try c.encode(DelegationOp.workspaceUsage, forKey: .op)
             try c.encode(usage, forKey: .usage)
         case .workspacePrune: try c.encode(DelegationOp.workspacePrune, forKey: .op)
+        case .syncSeed(let outcome):
+            try c.encode(DelegationOp.syncSeed, forKey: .op)
+            switch outcome {
+            case .seeded(let commit, let seconds):
+                try c.encode(commit, forKey: .commit)
+                try c.encode(seconds, forKey: .seconds)
+            case .skipped(let reason):
+                try c.encode(reason, forKey: .skipped)
+            }
         }
     }
 
@@ -372,6 +404,12 @@ public enum DelegationReply: Codable, Sendable, Equatable {
         case .screenStatus: self = .screenStatus(try c.decode(ScreenStatus.self, forKey: .screen))
         case .workspaceUsage: self = .usage(try c.decode([WorkspaceUsage].self, forKey: .usage))
         case .workspacePrune: self = .workspacePrune
+        case .syncSeed:
+            if let commit = try c.decodeIfPresent(String.self, forKey: .commit) {
+                self = .syncSeed(.seeded(commit: commit, seconds: try c.decodeIfPresent(Double.self, forKey: .seconds) ?? 0))
+            } else {
+                self = .syncSeed(.skipped(reason: try c.decode(String.self, forKey: .skipped)))
+            }
         }
     }
 }

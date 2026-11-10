@@ -771,6 +771,39 @@ spawn failure is an `InfraNotifier` notification and `on_online: failed (…)` i
 `ON_ONLINE` column; the machine stays `ready` and nothing retries. The log is removed with the
 machine's work directory on `down`.
 
+**Seeding a host's repo store** (`[infra.<name>] seed = { remote = "origin", ref = "master" }`,
+either key optional; `Sources/FlightDeck/Infra/StoreSeeding.swift`, HostKit `Delegation/StoreSeed.swift`).
+A fresh host's store is empty, so `sync.tips` answers nothing and the first bundle is the repo's
+whole history from the Mac's uplink: 214 MB for Quarry, 2–3 minutes on Wi-Fi, five times that when
+five first runs raced. With `seed`, when the machine reaches `ready` (both transitions, as
+`on_online`, and before it), `InfraService.startSeed` sends `sync.seed {repoRoot, url, branch, key,
+knownHosts}` over the host's TLS-PSK link. The host writes the key at 0600 in a 0700 directory under
+its state root, fetches `+refs/heads/<branch>` straight into `store.git` as
+`refs/fd/heads/seed-<branch>` (`GIT_SSH_COMMAND`: `-F /dev/null`, `IdentitiesOnly`, no agent,
+`StrictHostKeyChecking=yes` against GitHub's published ed25519 key only, batch mode, 15 s
+connect and keepalives; 15-minute bound), and deletes the key however the fetch ended. `tips`
+lists that ref like any worktree's head, so the controller's next bundle is only what the remote
+lacks: newer local commits and uncommitted work, as before. A store that already has a head is not
+seeded (`skipped`). The fetch is full history: `StoreSeedTests` proves a seeded store passes
+`receive`'s fetch and tree check and the checkout, and that the first bundle shrinks (a 1.2 MB
+fixture to 81 KB); shallow is a follow-up. **Ordering:** syncs wait. `SeedGate` (shared by
+`InfraService` and `DelegationService.push`, keyed by host) holds every push's `sync.tips` until
+the seed ends, 5 minutes at most; on the host, a `tips` that arrives mid-seed waits on the store
+lock the fetch holds. **The key** is one ed25519 key per GitHub repo, no passphrase,
+`<state>/seed-keys/github.com/<owner>/<repo>/id_ed25519` (0600, directories 0700): never in the
+repo, user-data (readable through IMDS and `DescribeInstanceAttribute` for the instance's life),
+terraform state or a log. `flightdeck infra seed-key NAME [show|register|rotate|remove]` (the app
+answers `infra.seedKey` with the public half only) prints the exact `gh repo deploy-key add … --repo
+owner/repo --title flightdeck-seed-<name>` (never `--allow-write`) and the by-hand path, and runs
+each GitHub step only after a yes on `/dev/tty` or `--yes`; `rotate` and `remove` find the old
+GitHub entry by its key body, never by title. Changing a key is fleet-wide scope, like `infra up`;
+`show` is read-only. **Never fatal:** no remote, a non-GitHub remote, no key, a host without the
+`sync.seed` capability, an offline link, a refused key or a failed fetch is one log line and
+`infra ls`'s `SEED` column (`running`, `seeded <commit> in Ns`, `skipped (…)`, `failed (…)`,
+`interrupted`; recorded on `infra.json` as `seed`, once per instance like `on_online`), and the
+host syncs in full. Without `seed` in the recipe nothing is sent, nothing waits, and no field is
+written.
+
 **Idle.** hostd's `IdleTracker` reports `idleSince` in `host.info` (nil while anything runs, and
 always nil from the macOS hostd). The Reaper reaps only after it has watched the *same*
 `idleSince` for the whole idle period on this Mac's clock, so a host clock running behind can

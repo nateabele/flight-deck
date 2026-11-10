@@ -245,6 +245,7 @@ public enum Preflight {
         case .includeRepo: return "companion repos"
         case .runArgv: return "positional run arguments"
         case .hostEvent: return "host events"
+        case .seed: return "store seeding"
         }
     }
 

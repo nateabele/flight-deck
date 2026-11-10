@@ -627,6 +627,8 @@ public enum CLIHelp {
                     A machine whose [infra.NAME] sets on_online also shows that hook's ON_ONLINE state: running,
                     ok, failed (exit N), failed (signal N), failed (could not start) or interrupted. Its output
                     is in on-online.log in the machine's directory under infra/ in Flight Deck's state directory.
+                    A machine whose [infra.NAME] sets seed also shows SEED: running, seeded COMMIT in Ns,
+                    skipped (why), failed (why) or interrupted.
                     """,
                     options: [("--orphans", "instead, list resources left behind that no machine owns")]
                 ),
@@ -640,6 +642,23 @@ public enum CLIHelp {
                     usage: ["flightdeck infra extend NAME DURATION"],
                     about: "Pushes machine NAME's ttl back by DURATION. It keeps costing money for that long.",
                     arguments: [("NAME", "the machine's name"), ("DURATION", "e.g. 30m, 1h or 1h30m")]
+                ),
+                Page(
+                    name: "infra seed-key", summary: "the read-only deploy key a seed fetches with",
+                    usage: ["flightdeck infra seed-key NAME [show]", "flightdeck infra seed-key NAME register [--yes]",
+                            "flightdeck infra seed-key NAME rotate [--yes]", "flightdeck infra seed-key NAME remove [--yes]"],
+                    about: """
+                    [infra.NAME] seed = { remote = "origin", ref = "master" } makes a new cloud host fetch that
+                    branch from GitHub before its first sync, so the sync sends only what the remote lacks.
+                    The host fetches with a read-only deploy key Flight Deck keeps in its own state directory
+                    (one per GitHub repo, 0600, no passphrase). register makes the key if there is none and
+                    adds it to the repo with gh repo deploy-key add (never --allow-write); rotate replaces it
+                    and deletes the old one on GitHub; remove deletes this Mac's copy and offers to delete the
+                    GitHub one. Each GitHub step is printed first and asked at the terminal. Without a key, or
+                    with seed removed, hosts sync their full history, as before.
+                    """,
+                    arguments: [("NAME", "the infra table's name")],
+                    options: [("--yes", "run the GitHub steps without asking (each is still printed)")]
                 ),
                 Page(
                     name: "infra budget", summary: "this session's cloud budget",

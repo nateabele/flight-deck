@@ -458,6 +458,8 @@ final class InfraHarness {
     var controllerID = "00000000-0000-4000-8000-000000000001"
     /// Every `on_online` hook the service starts, and the notifications a failed one sends.
     let spawner = FakeOnOnlineSpawner()
+    let seeder = FakeStoreSeeder()
+    let seedGate = SeedGate()
     let hookNotifier = SpyInfraNotifier()
     /// What `env.baseEnvironment` answers; a test may make it slow or record where it ran.
     var baseEnvironment: @Sendable () async -> [String: String] = { ["PATH": "/usr/bin:/bin:/login/shell/bin"] }
@@ -518,6 +520,8 @@ final class InfraHarness {
             budget: { [unowned self] in self.budget },
             notifier: hookNotifier,
             onOnline: spawner,
+            seeder: seeder,
+            seedGate: seedGate,
             cli: URL(fileURLWithPath: "/Applications/Flight Deck.app/Contents/MacOS/flightdeck"),
             controlSocket: URL(fileURLWithPath: "/tmp/fd-test/control.sock"),
             baseEnvironment: baseEnvironment,
@@ -710,4 +714,28 @@ extension XCTestCase {
     /// The session the infra tests' machines belong to: `up` takes no machine without an owner.
     static var infraTab: UUID { UUID(uuidString: "00000000-0000-0000-0000-0000000000A1")! }
     static var infraOwner: InfraOwner { .session(infraTab) }
+}
+
+/// `StoreSeeding` that never reaches a host: records each seed and holds it open until the test
+/// says how it ended, so a test can look at the gate and the record while it "fetches".
+@MainActor
+final class FakeStoreSeeder: StoreSeeding {
+    struct Call { let repo: URL; let config: InfraConfig.SeedConfig; let host: String; let slot: UUID }
+    private(set) var calls: [Call] = []
+    private var pending: [CheckedContinuation<SeedResult, Never>] = []
+    /// When set, every seed ends at once with this.
+    var immediate: SeedResult?
+
+    func seed(repo: URL, config: InfraConfig.SeedConfig, host: String, slot: UUID) async -> SeedResult {
+        calls.append(Call(repo: repo, config: config, host: host, slot: slot))
+        if let immediate { return immediate }
+        return await withCheckedContinuation { pending.append($0) }
+    }
+
+    var waiting: Int { pending.count }
+
+    func finish(_ result: SeedResult) {
+        guard !pending.isEmpty else { return }
+        pending.removeFirst().resume(returning: result)
+    }
 }
