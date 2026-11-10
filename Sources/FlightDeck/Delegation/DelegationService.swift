@@ -1291,6 +1291,13 @@ final class DelegationService {
         else { throw Self.unexpected(link.name, "sync.tips") }
         let bundle = try await deps.bundles.bundle(worktree: worktree, snapshot: snapshot, haves: tips)
         defer { try? FileManager.default.removeItem(at: bundle) }
+        // The bytes this sync costs the Mac's uplink: the number a seed exists to shrink, logged
+        // so a first sync's size is measured, not guessed (`log show --predicate 'category == "delegation"'`).
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: bundle.path)[.size] as? Int) ?? 0
+        let pushStarted = Date()
+        defer {
+            Self.logger.notice("\(link.name, privacy: .public): sync of \(worktree.lastPathComponent, privacy: .public) sent \(bytes) bytes against \(tips.count) tips in \(String(format: "%.1f", Date().timeIntervalSince(pushStarted)), privacy: .public)s")
+        }
         let channel = try await link.openChannel()
         async let pushed = hostRequest(.syncPush(ref: snapshot, channel: channel.id), on: link)
         do {
