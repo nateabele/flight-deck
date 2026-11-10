@@ -81,7 +81,8 @@ then refuse with "checksum mismatch". The script writes the xcconfig even after 
 known gap, in FOLLOWUPS), which is why a stale one-architecture xcconfig was deleted from the
 host-foundation worktree. The
 assets must then be uploaded, unchanged, as the GitHub release `hostd-v<MARKETING_VERSION>`;
-**publishing is the maintainer's step**, no script does it ([HANDOFF.md](HANDOFF.md), "Releasing the
+**publishing is the maintainer's step**, no script does it, and it must use `--latest=false` so the
+website's download link keeps pointing at the app release ([HANDOFF.md](HANDOFF.md), "Releasing the
 Linux host").
 
 ### Debug bundles fork the fleet — the daemon-root split
