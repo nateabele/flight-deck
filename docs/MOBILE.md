@@ -840,6 +840,20 @@ page.
     draft intact. Version skew: this phone against a Mac from before this shows no "New Intake…"
     row anywhere and stays connected.
 
+106. **Bare URLs and bare file paths are taps.** Ask an agent for a reply that holds
+    `http://<this Mac>.local:8731/x.html`, a raw `http://192.168.…:8731/x.html`, one with a
+    `?query#frag`, and one followed by a full stop, a comma and `)`; then `docs/MOBILE.md`,
+    `` `Sources/FlightDeckMobile/FilePathLinks.swift:40` ``, `~/…/some.txt`, a `.png` the agent
+    wrote, and `docs/NOPE.md`. Each URL is tinted and opens Safari on exactly the address, with no
+    stray punctuation. Each real file turns tinted within a second of the row appearing, in a
+    paragraph, in a list item and on the detail screen, and opens the viewer (the `:40` one
+    scrolled to line 40). `docs/NOPE.md`, `Node.js`, a version number, a path inside
+    `` `cat docs/MOBILE.md` `` and anything in a fenced block stay plain. `src/lib.rs` is never
+    linked to the web. Wrong: a link to `x.html%60`, a missing file that links, a row that
+    jumps or re-measures when its paths resolve, or the list stuttering while a long conversation
+    first loads (every distinct path is one zero-byte `file.read`, at most four at a time:
+    `FilePathIndex`).
+
 ## A second checklist: the iOS plumbing
 
 The hundred and two items above test the *feature* — that pairing, replication, resume, revocation,

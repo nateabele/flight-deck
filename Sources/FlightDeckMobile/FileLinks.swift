@@ -142,8 +142,16 @@ struct FileLinkRouting: ViewModifier {
     @State private var route: FileRoute?
     @Environment(\.fileReader) private var reader
 
+    private var linking: FilePathLinking? {
+        guard let session, let reader else { return nil }
+        return FilePathLinking(index: .for(session: session, reader: reader), directory: directory)
+    }
+
     func body(content: Content) -> some View {
         content
+            // Bare paths in this screen's prose link once the Mac confirms them
+            // (`FilePathLinks`); the index is per session, so it outlives the screen.
+            .environment(\.filePathLinking, linking)
             .environment(\.openURL, OpenURLAction { url in
                 guard let session, reader != nil, let link = LocalFileLink(url) else { return .systemAction }
                 route = FileRoute(session: session, link: link.resolved(against: directory))

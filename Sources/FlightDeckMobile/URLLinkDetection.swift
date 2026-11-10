@@ -29,12 +29,34 @@ enum URLLinkDetection {
     /// `NSRange(_:in:)`/`Range<AttributedString.Index>(_:in:)` all share — so a caller can hand
     /// one straight to `addAttribute(_:value:range:)` or to an `AttributedString` conversion
     /// with no offset arithmetic of its own.
+    ///
+    /// **A backtick ends the address.** `NSDataDetector` treats one as a URL character, so the
+    /// raw text of a code span — `` `http://m5.local:8731/page.html` ``, which is what the
+    /// plain-text kinds hand this — came back as a link to `page.html%60`, a page that does not
+    /// exist. RFC 3986 never allows an unencoded backtick in a URL, so a match is cut at its
+    /// first one and the detector is asked again about what is left, which keeps its own rules
+    /// for trailing punctuation (`page.html.` before the backtick) and for `www.` with no scheme.
     static func matches(in text: String) -> [(range: NSRange, url: URL)] {
         guard let detector, !text.isEmpty else { return [] }
-        let full = NSRange(location: 0, length: (text as NSString).length)
+        let string = text as NSString
+        let full = NSRange(location: 0, length: string.length)
         return detector.matches(in: text, options: [], range: full).compactMap { match in
-            guard let url = match.url else { return nil }
-            return (match.range, url)
+            // `docs/x.rs` is a Rust file, not the Serbian domain `x.rs`: a scheme-less match
+            // that starts right after a `/` is the last component of a path.
+            if match.range.location > 0, string.character(at: match.range.location - 1) == 0x2F,
+               !string.substring(with: match.range).contains("://") {
+                return nil
+            }
+            let tick = string.range(of: "`", options: [], range: match.range)
+            guard tick.location != NSNotFound else {
+                return match.url.map { (match.range, $0) }
+            }
+            let head = NSRange(location: match.range.location, length: tick.location - match.range.location)
+            guard head.length > 0,
+                  let retry = detector.firstMatch(in: text, options: [], range: head),
+                  let url = retry.url
+            else { return nil }
+            return (retry.range, url)
         }
     }
 }

@@ -548,11 +548,15 @@ private struct ExpandAction: ViewModifier {
 struct TimelineSegmentView: View {
     let segment: TimelineSegment
     var onReply: ((String) -> Void)?
+    /// Turns the bare file paths in prose into links once the Mac confirms them. Never applied
+    /// to `.code`: a path in a fenced block is part of the code, not a reference.
+    @Environment(\.filePathLinking) private var fileLinks
 
     @ViewBuilder
     var body: some View {
         switch segment {
-        case .prose(let text):
+        case .prose(let raw):
+            let text = fileLinks?.linking(raw) ?? raw
             if let onReply {
                 SelectableProseView(markdown: text, actions: [
                     ProseAction(title: "Reply", systemImage: "arrowshape.turn.up.left", perform: onReply),
@@ -569,7 +573,7 @@ struct TimelineSegmentView: View {
                 .markdownTheme(TimelineMarkdown.theme)
                 .modifier(CopyAction(text: text))
         case .richBlock(let text):
-            RichBlockView(text: text)
+            RichBlockView(text: fileLinks?.linking(text) ?? text)
                 .modifier(CopyAction(text: text))
         case .visual(_, let caption):
             // The transcript never opens the visuals gate, so none arrives; if one ever did, its
