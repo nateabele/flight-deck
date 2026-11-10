@@ -3417,6 +3417,16 @@ was killed); if not, `infra down` refuses to delete it. Until fixed, a swap must
 apply (AGENT-OPERATIONS rule from the Quarry queue coordinator: no `tofu`/`terraform` child of the
 app, autoscaler not mid-`UP`).
 
+**`host info` reports a hard-coded hostd version (open, 2026-11-09).** `hostdVersion` is a wire
+constant, not the release version: `"0.2.0"` in `HostDaemonLinux/LinuxHostd.swift` and `"0.1.0"`
+(`darwinHostdVersion`) in `HostDaemon/DarwinHostServer.swift`. No release bumps it, so every host
+misreports: cloudq2 ran the hostd-v0.3.3 release and showed `0.2.0`, and the Quarry queue's watchers,
+which keyed on that string, fired falsely. Support for a feature is only provable with a real run
+(a pre-0.3.3 hostd refuses `--include-repo` with `include_repo_unsupported`). Fix: derive the string
+from the build version (the `hostd-vX.Y.Z` tag or `MARKETING_VERSION`, passed in by
+`build-hostd-linux.sh` and the Xcode build), or have the release script bump both constants; keep a
+separate wire/protocol number if peers need one. Consider also listing capabilities in `host info`.
+
 **`on_online` (2026-11-09): what is unverified or left.**
 - **Never run against a real machine or a real app.** The hook is tested through a fake spawner, the
   real spawner against a shell script, and `InfraService` with fakes; nobody has watched a hook
