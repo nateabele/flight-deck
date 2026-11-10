@@ -4258,3 +4258,20 @@ Either way, the first sync to a fresh host drops from minutes to roughly the tre
 a git bundle of master kept in same-region S3, and add one ref at master under `refs/fd/heads/`,
 so that `tips` returns it and the controller sends only the commits since the seed. This writes
 into hostd's private ref namespace, which is a hack the follow-up above would retire.
+
+## Infra terraform state is world-readable (2026-11-10, Quarry cloudq2)
+
+`~/Library/Application Support/Flight Deck/infra/cloudq2/module/terraform.tfstate` is mode 0644. Terraform state stores, in plaintext:
+- the rendered `user_data`, which can carry provisioning secrets;
+- every data-source result;
+- any `sensitive` variable value.
+
+`sensitive()` hides values from plan output only, not from state. Any local user or process can read it. Flight Deck creates and manages
+these files.
+
+**Follow-up:**
+- write state, and its `.backup`, with mode 0600 in a 0700 directory;
+- fix the mode of existing state files on upgrade;
+- optionally support an encrypted state backend for infra modules.
+
+Found while designing a cloud store seed. That design was dropped in favour of a hostd-side Repo Seed.
