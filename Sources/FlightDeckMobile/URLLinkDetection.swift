@@ -59,4 +59,54 @@ enum URLLinkDetection {
             return (retry.range, url)
         }
     }
+
+    /// `markdown` with every web address inside an inline code span made a link, the span kept
+    /// as code: `` `curl http://x/y` `` becomes `` `curl `[`http://x/y`](<http://x/y>) ``.
+    ///
+    /// **For MarkdownUI, which cannot do it itself.** cmark-gfm never autolinks inside a code
+    /// span, and a SwiftUI `Markdown` view offers no hook between parse and draw, so the only
+    /// way to put a link there is to write one into the text. The attributed renderer links
+    /// code-span URLs on its own (`TimelineProseText.linkifyBareURLs`) and is handed this same
+    /// rewritten text without harm, since a span that is already a link is skipped there.
+    /// Fenced blocks are left alone: a URL in one is part of a program, not a reference.
+    static func linkingCodeSpans(_ markdown: String) -> String {
+        guard markdown.contains("`"), markdown.contains("://") || markdown.contains("www.") else { return markdown }
+        if let memo = spanMemo[markdown] { return memo }
+        let string = markdown as NSString
+        let full = NSRange(location: 0, length: string.length)
+        let excluded = FilePathLinks.fencedRanges(in: markdown)
+            + FilePathLinks.linkPattern.matches(in: markdown, range: full).map(\.range)
+        var output = ""
+        var cursor = 0
+        for span in FilePathLinks.codeSpanPattern.matches(in: markdown, range: full) {
+            guard !excluded.contains(where: { NSIntersectionRange($0, span.range).length > 0 }) else { continue }
+            let fence = string.substring(with: span.range(at: 1))
+            let content = string.substring(with: span.range(at: 2))
+            let urls = matches(in: content).filter { match in
+                let text = (content as NSString).substring(with: match.range)
+                return text.contains("://") || text.lowercased().hasPrefix("www.")
+            }
+            guard !urls.isEmpty else { continue }
+            output += string.substring(with: NSRange(location: cursor, length: span.range.location - cursor))
+            let inner = content as NSString
+            var at = 0
+            for (range, url) in urls {
+                if range.location > at {
+                    output += fence + inner.substring(with: NSRange(location: at, length: range.location - at)) + fence
+                }
+                output += "[\(fence)\(inner.substring(with: range))\(fence)](<\(url.absoluteString)>)"
+                at = NSMaxRange(range)
+            }
+            if at < inner.length { output += fence + inner.substring(from: at) + fence }
+            cursor = NSMaxRange(span.range)
+        }
+        guard cursor > 0 else { return markdown }
+        output += string.substring(from: cursor)
+        if spanMemo.count >= 1_000 { spanMemo.removeAll(keepingCapacity: true) }
+        spanMemo[markdown] = output
+        return output
+    }
+
+    /// Main-thread only, like every caller (a view body).
+    nonisolated(unsafe) private static var spanMemo: [String: String] = [:]
 }

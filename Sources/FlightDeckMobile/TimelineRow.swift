@@ -552,11 +552,17 @@ struct TimelineSegmentView: View {
     /// to `.code`: a path in a fenced block is part of the code, not a reference.
     @Environment(\.filePathLinking) private var fileLinks
 
+    /// Web addresses in code spans, then confirmed file paths, written in as links.
+    private func linked(_ markdown: String) -> String {
+        let urls = URLLinkDetection.linkingCodeSpans(markdown)
+        return fileLinks?.linking(urls) ?? urls
+    }
+
     @ViewBuilder
     var body: some View {
         switch segment {
         case .prose(let raw):
-            let text = fileLinks?.linking(raw) ?? raw
+            let text = linked(raw)
             if let onReply {
                 SelectableProseView(markdown: text, actions: [
                     ProseAction(title: "Reply", systemImage: "arrowshape.turn.up.left", perform: onReply),
@@ -573,7 +579,7 @@ struct TimelineSegmentView: View {
                 .markdownTheme(TimelineMarkdown.theme)
                 .modifier(CopyAction(text: text))
         case .richBlock(let text):
-            RichBlockView(text: fileLinks?.linking(text) ?? text)
+            RichBlockView(text: linked(text))
                 .modifier(CopyAction(text: text))
         case .visual(_, let caption):
             // The transcript never opens the visuals gate, so none arrives; if one ever did, its

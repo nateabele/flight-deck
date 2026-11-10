@@ -68,9 +68,30 @@ final class BareURLLinkingTests: XCTestCase {
         XCTAssertEqual(links(in: attributed).map(\.url), [local, lanIP])
     }
 
-    func testAURLInAnInlineCodeSpanStaysCode() {
-        let attributed = TimelineProseText.attributed("Run `curl \(local)` to check.")
-        XCTAssertTrue(links(in: attributed).isEmpty)
+    /// **A URL in backticks is still a link** — it is how agents write an address they mean
+    /// literally (`` `http://m5.local:8731/autocode-comps.html` `` was the reported case). It
+    /// keeps its code face; only the address inside the span becomes the tap.
+    func testAURLInAnInlineCodeSpanIsLinkedAndStaysCode() {
+        let attributed = TimelineProseText.attributed("reachable at `\(local)` and `curl \(lanIP)`.")
+        XCTAssertEqual(links(in: attributed).map(\.url), [local, lanIP])
+        XCTAssertEqual(links(in: attributed).map(\.text), [local, lanIP])
+        let at = (attributed.string as NSString).range(of: lanIP).location
+        XCTAssertNotNil(attributed.attribute(.backgroundColor, at: at, effectiveRange: nil), "still drawn as code")
+        XCTAssertEqual(attributed.string, "reachable at \(local) and curl \(lanIP).", "no backticks or brackets leak")
+    }
+
+    /// The same span through the rewrite MarkdownUI-drawn rows (lists, quotes, no-composer
+    /// prose) get, since cmark never autolinks inside a code span on its own.
+    func testACodeSpanURLIsLinkedForMarkdownUIToo() {
+        let rewritten = URLLinkDetection.linkingCodeSpans("- open `\(local)` or `curl \(lanIP)`")
+        let html = MarkdownContent(rewritten).renderHTML()
+        XCTAssertTrue(html.contains(#"<a href="\#(local)"><code>\#(local)</code></a>"#), html)
+        XCTAssertTrue(html.contains(#"<code>curl </code><a href="\#(lanIP)"><code>\#(lanIP)</code></a>"#), html)
+    }
+
+    func testACodeSpanRewriteLeavesFencesLinksAndPlainCodeAlone() {
+        let text = "```\ncurl `\(local)`\n```\n[`\(local)`](\(local)) and `make test`"
+        XCTAssertEqual(URLLinkDetection.linkingCodeSpans(text), text)
     }
 
     func testAMarkdownLinkToALocalURLIsLinkedOnceOnItsText() {

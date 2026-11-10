@@ -36,9 +36,9 @@ enum FilePathLinks {
         (?<![\w/.~:@%=+-])(?:~/|\.{1,2}/|/)?(?:[\w@+-][\w.@+-]*/)*[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,10}(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?(?![\w/@+-]|\.[\w])
         """#)
     /// A single-line code span; `$2` is its content.
-    private static let codeSpanPattern = try! NSRegularExpression(pattern: #"(`+)([^`\n]+?)\1(?!`)"#)
+    static let codeSpanPattern = try! NSRegularExpression(pattern: #"(`+)([^`\n]+?)\1(?!`)"#)
     /// Text that is already a link, or a link's target: `[x](y)`, `![x](y)`, `<y>`.
-    private static let linkPattern = try! NSRegularExpression(pattern: #"!?\[[^\]\n]*\]\([^)\n]*\)|<[^>\s]+>"#)
+    static let linkPattern = try! NSRegularExpression(pattern: #"!?\[[^\]\n]*\]\([^)\n]*\)|<[^>\s]+>"#)
 
     /// Every path-shaped token in `markdown` that is not inside a fenced block, a markdown link,
     /// a web address, or a code span holding more than the path (`cat docs/x.md` is a command,
@@ -120,7 +120,7 @@ enum FilePathLinks {
 
     /// Lines inside ``` or ~~~ fences, fences included. `TimelineSegmenter` already splits
     /// fenced blocks out of prose; this is for the rich blocks (lists, quotes) that can hold one.
-    private static func fencedRanges(in markdown: String) -> [NSRange] {
+    static func fencedRanges(in markdown: String) -> [NSRange] {
         guard markdown.contains("```") || markdown.contains("~~~") else { return [] }
         let string = markdown as NSString
         var ranges: [NSRange] = []

@@ -235,7 +235,7 @@ struct TimelineBodyBlock: View {
         } else if TimelineStyle.rendersMarkdown(item) {
             // Same rule, same function, as the row: a message cannot be an essay on one screen
             // and a wall of asterisks on the other.
-            Markdown(fileLinks?.linking(item.body.text) ?? item.body.text)
+            Markdown(fileLinks?.linking(URLLinkDetection.linkingCodeSpans(item.body.text)) ?? URLLinkDetection.linkingCodeSpans(item.body.text))
                 .markdownTheme(TimelineMarkdown.theme)
                 .font(.body)
                 .textSelection(.enabled)
