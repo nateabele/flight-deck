@@ -24,6 +24,12 @@ final class PeerMessagingService {
     private var presentingApproval = false
     private var installedSkills = Set<String>()
     private var managedRelays = Set<UUID>()
+    /// How long `list` waits for helpers that are not running yet before it answers without them.
+    var listStartTimeout: Duration = .seconds(3)
+    /// Test seam: runs before a tab's helper process is launched, so a test can make one tab's
+    /// start-up arbitrarily slow without a real slow machine.
+    var beforeHelperStart: ((Session) async throws -> Void)?
+    private let sends = PeerSendDeduper()
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "peer")
 
     static func bundledHelper(bundle: Bundle = .main) -> URL? {
@@ -152,6 +158,7 @@ final class PeerMessagingService {
             }
             let helper = PeerHelperProcess(executable: self.executable, arguments: args, directory: tab.transcriptDirectory)
             helper.onEvent = { [weak self] event in self?.event(event, tab: tab.id) }
+            try await self.beforeHelperStart?(tab)
             try await helper.start()
             guard !Task.isCancelled, self.tabs.contains(where: { $0.id == tab.id }) else {
                 helper.stop(); throw PeerFailure.invalid("tab closed while its peer endpoint was starting")
@@ -283,7 +290,7 @@ final class PeerMessagingService {
     /// echo the tab's own words to it.
     private func relayToNativeClaude(tab: UUID, event: [String: Any], text: String) async -> RelayOutcome {
         guard let helper = helpers[tab], let session = tabs.first(where: { $0.id == tab }),
-              let peers = try? await listing(),
+              case let peers = await candidates(),
               let native = peers.first(where: { ($0["tabId"] as? String) == tab.uuidString.lowercased() }),
               let address = native["address"] as? String, address != helper.address
         else { return .noNativeInbox }
@@ -386,7 +393,7 @@ final class PeerMessagingService {
         let result: Any
         // `id` is the same handle `flightdeck ls --json` prints, so a lookup written for one works on the other.
         if request.operation == "list" {
-            result = try await listing().map { peer in
+            result = await listing().map { peer in
                 var peer = peer; peer["id"] = peer["tabId"] ?? peer["sessionId"]; return peer
             }
         } else {
@@ -400,11 +407,12 @@ final class PeerMessagingService {
                       !message.isEmpty || (request.operation == "send" && request.notifyWhenIdle) else {
                     throw PeerFailure.invalid("provide a target and message")
                 }
-                let peers = try await listing()
+                // Candidates, not `listing()`: resolving a target must not start any other tab's helper.
+                let peers = await candidates()
                 let peer: [String: Any]
                 if let match = try Self.resolve(target: target, in: peers) { peer = match }
                 else { _ = try PeerJSON.path(target); peer = ["address": target] }
-                guard peer["tabId"] as? String != sourceID.uuidString.lowercased(), let address = peer["address"] as? String else {
+                guard peer["tabId"] as? String != sourceID.uuidString.lowercased(), let address = try await address(of: peer) else {
                     throw PeerFailure.invalid("cannot message this same tab")
                 }
                 if request.operation == "send", let answered = answer(from: tab, to: peer, text: message) {
@@ -417,7 +425,9 @@ final class PeerMessagingService {
                                                timeout: max(1, min(request.timeout ?? 110, 3600)))
                     } else {
                         params["message"] = message
-                        result = try await source.call("send", params)
+                        let sendParams = params
+                        result = try await sends.send(.init(source: tab.id, target: peer["tabId"] as? String ?? address, message: message,
+                                                            notifyWhenIdle: request.notifyWhenIdle)) { try await source.call("send", sendParams) }
                     }
                 }
             }
@@ -543,7 +553,26 @@ final class PeerMessagingService {
               open.upperBound <= close.lowerBound else { return content }
         return String(content[open.upperBound..<close.lowerBound])
     }
-    private func listing() async throws -> [[String: Any]] {
+
+    // MARK: - listing
+
+    /// What `peer list` shows. Helpers that are not running yet are started concurrently and
+    /// waited for at most `listStartTimeout`; a slow one keeps starting in the background and is
+    /// complete on the next call. A tab still starting is listed with no `address` and status
+    /// "starting", so `list` never blocks on the slowest helper and never hides a tab.
+    private func listing() async -> [[String: Any]] {
+        let missing = tabs.filter { $0.agent != .claude && helpers[$0.id]?.address == nil }
+        await startHelpers(for: missing, within: listStartTimeout)
+        return await candidates().map { peer in
+            guard peer["address"] == nil else { return peer }
+            var peer = peer; peer["status"] = "starting"; return peer
+        }
+    }
+
+    /// Every tab and native Claude endpoint a message could go to, without starting anything.
+    /// A non-Claude tab whose helper is not running is still a candidate, by name and tab id,
+    /// but has no `address` until `address(of:)` starts its helper.
+    private func candidates() async -> [[String: Any]] {
         // Registry reads include UTC PID fingerprints and potentially many ps calls. Never
         // put that work on the UI actor, especially while the app has dozens of tabs open.
         let configs = configDirectories()
@@ -559,15 +588,48 @@ final class PeerMessagingService {
                 peer["name"] = tab.title; peer["tabId"] = tab.id.uuidString.lowercased()
                 result.append(peer); used.insert(peer["address"] as? String ?? "")
             } else {
-                let helper = try await self.helper(for: tab)
-                guard let address = helper.address else { continue }
-                result.append(["name": tab.title, "tabId": tab.id.uuidString.lowercased(),
-                    "sessionId": tab.id.uuidString.lowercased(), "address": address,
-                    "agent": tab.agent.rawValue, "status": store?.status(for: tab.id)?.activity.rawValue ?? "unknown"])
-                used.insert(address)
+                var peer: [String: Any] = ["name": tab.title, "tabId": tab.id.uuidString.lowercased(),
+                    "sessionId": tab.id.uuidString.lowercased(), "agent": tab.agent.rawValue,
+                    "status": store?.status(for: tab.id)?.activity.rawValue ?? "unknown"]
+                if let address = helpers[tab.id]?.address { peer["address"] = address; used.insert(address) }
+                result.append(peer)
             }
         }
         for peer in native where !used.contains(peer["address"] as? String ?? "") { result.append(peer) }
         return result
+    }
+
+    /// The address to send `peer` to. Starts (or joins the start of) only that tab's own helper.
+    private func address(of peer: [String: Any]) async throws -> String? {
+        if let address = peer["address"] as? String { return address }
+        guard let id = (peer["tabId"] as? String).flatMap(UUID.init(uuidString:)),
+              let tab = tabs.first(where: { $0.id == id }) else { return nil }
+        return try await helper(for: tab).address
+    }
+
+    /// Starts `tabs`' helpers concurrently and returns when all are ready, or after `timeout`.
+    /// The starts are not cancelled on timeout: `helper(for:)` shares one start task per tab.
+    private func startHelpers(for tabs: [Session], within timeout: Duration) async {
+        guard !tabs.isEmpty else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            var remaining = tabs.count, finished = false
+            var timer: Task<Void, Never>?
+            func finish() {
+                guard !finished else { return }
+                finished = true; timer?.cancel(); continuation.resume()
+            }
+            timer = Task { @MainActor in
+                try? await Task.sleep(for: timeout)
+                finish()
+            }
+            for tab in tabs {
+                Task { @MainActor [weak self] in
+                    do { _ = try await self?.helper(for: tab) }
+                    catch { Self.logger.error("peer start failed for \(tab.id): \(String(describing: error), privacy: .public)") }
+                    remaining -= 1
+                    if remaining == 0 { finish() }
+                }
+            }
+        }
     }
 }

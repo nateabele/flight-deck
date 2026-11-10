@@ -45,6 +45,10 @@ that the other model read it. If the other tab replies, the reply wakes this tab
 Do not write a loop with `peer receive` and `sleep` to wait for it. End your turn or
 continue your work.
 
+Exit 3 from `send` or `ask` means "outcome unknown": Flight Deck did not answer in time and
+may still deliver the message. Do not resend it. An identical resend within 2 minutes is
+suppressed anyway and comes back with `"duplicate":true`.
+
 ## Answer a message you received
 
 Send **one** message back with `flightdeck peer send`, to the address that the message gives.

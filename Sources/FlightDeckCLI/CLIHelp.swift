@@ -152,7 +152,9 @@ public enum CLIHelp {
                     quote-heavy messages. list (or ls) shows the reachable tabs; receive reads this tab's relay inbox;
                     mcp serves the verbs over MCP. A send acknowledges the socket write, not
                     that the model read it. Inside a tab the sender is authenticated
-                    automatically.
+                    automatically. Exit 0 ok, 1 failed, 2 usage, 3 outcome unknown: Flight Deck
+                    did not answer a send or ask in time and may still deliver it; do not
+                    resend, check flightdeck timeline TARGET.
                     """,
                     arguments: [("TARGET", "the tab's exact title, its id, a native conversation id, or a uds: address"),
                                 ("TEXT", "the message; quote it, or - for stdin")],

@@ -33,6 +33,10 @@ enum PeerCLI {
     completed, not that the other model read it. A reply to a send wakes this tab
     on its own: do not poll receive for it.
 
+    Exit codes: 0 ok, 1 failed (an ask with no reply included), 2 usage error,
+    3 outcome unknown: Flight Deck did not answer in time for a send or ask, which
+    may still be delivered. Do not resend; check `flightdeck timeline TARGET`.
+
     To answer a peer, send ONE message back to it. If it asked with ask, your
     send is returned to its waiting call.
 
