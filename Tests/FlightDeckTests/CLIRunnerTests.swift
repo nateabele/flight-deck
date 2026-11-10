@@ -159,7 +159,7 @@ final class CLIRunnerTests: XCTestCase {
         let t = FakeTransport()
         _ = runner("new", "/w/a", transport: t)
         t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
-        guard case .cmd(let cid, .newSession(project, nil, nil, nil, nil)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        guard case .cmd(let cid, .newSession(project, nil, nil, nil, nil, nil, nil)) = t.sent.last else { return XCTFail("\(t.sent)") }
         t.push(.ack(cid: cid))
         let elsewhere = WireSession(id: UUID(), title: "x", agent: "claude")
         t.push(.event(seq: 2, .sessionAdded(elsewhere, project: other, at: 0)))
@@ -553,8 +553,54 @@ final class CLIRunnerTests: XCTestCase {
         t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
         guard case .req(let cid, .newSessionOptions(project)) = t.sent.last else { return XCTFail("\(t.sent)") }
         t.push(options(cid))
-        guard case .cmd(_, .newSession(project, "codex", 0, nil, nil)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        guard case .cmd(_, .newSession(project, "codex", 0, nil, nil, nil, nil)) = t.sent.last else { return XCTFail("\(t.sent)") }
         XCTAssertNil(code)
+    }
+
+    /// Runs `new /w/a --worktree job` (with `--base origin/main` when asked) and returns the cid
+    /// of the `session.new` it sent, having checked what the command carried.
+    private func sentWorktreeNew(base: Bool = false, t: FakeTransport) -> Int? {
+        _ = base ? runner("new", "/w/a", "--worktree", "job", "--base", "origin/main", transport: t)
+                 : runner("new", "/w/a", "--worktree", "job", transport: t)
+        t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
+        guard case .cmd(let cid, .newSession(project, nil, nil, nil, nil, "job", let sentBase)) = t.sent.last else {
+            XCTFail("\(t.sent)"); return nil
+        }
+        XCTAssertEqual(sentBase, base ? "origin/main" : nil)
+        return cid
+    }
+
+    func testNewWithAWorktreeSendsItAndPrintsThePathNextToTheID() throws {
+        let t = FakeTransport()
+        let cid = try XCTUnwrap(sentWorktreeNew(base: true, t: t))
+        let ours = WireSession(id: UUID(), title: "new", agent: "claude")
+        t.push(.event(seq: 2, .sessionAdded(ours, project: project, at: 1)))
+        t.push(.sessionWorktree(cid: cid, ours.id, path: "/w/a/.claude/worktrees/job"))
+        XCTAssertEqual(code, 0)
+        let row = try JSONSerialization.jsonObject(with: Data(out.joined().utf8)) as? [String: Any]
+        XCTAssertEqual(row?["id"] as? String, ours.id.uuidString)
+        XCTAssertEqual(row?["worktree"] as? String, "/w/a/.claude/worktrees/job")
+    }
+
+    /// An older Mac ignores the key and opens the tab in the project; exiting 0 would say it worked.
+    func testNewWithAWorktreeAgainstAnOlderMacFails() throws {
+        let t = FakeTransport()
+        let cid = try XCTUnwrap(sentWorktreeNew(t: t))
+        t.push(.session(cid: cid, UUID()))
+        XCTAssertEqual(code, 1)
+        XCTAssertTrue(err.joined().contains("predates --worktree"), err.joined())
+    }
+
+    func testAWorktreeRefusalTheCallerCanFixIsTwoButAGitFailureIsOne() throws {
+        for (refusal, expected) in [("worktree_branch_exists", Int32(2)), ("worktree_not_repo", 2),
+                                    ("worktree_unknown_base", 2), ("worktree_failed", 1)] {
+            code = nil; err = []
+            let t = FakeTransport()
+            let cid = try XCTUnwrap(sentWorktreeNew(t: t))
+            t.push(.err(cid: cid, code: refusal, message: "why"))
+            XCTAssertEqual(code, expected, refusal)
+            XCTAssertTrue(err.joined().contains("why"), refusal)
+        }
     }
 
     func testNewWithNoMatchingAgentAccountIsTwoAndNeverAsks() {

@@ -1560,7 +1560,8 @@ final class FleetService: ObservableObject {
     /// Mac waking its display), then the display, then the menu row re-resolved against today's
     /// menu, falling back to the project's defaults rather than an account nobody chose.
     private func createSession(_ command: FleetCommand, cid: Int) async -> ServerFrame {
-        guard case .newSession(let project, let agent, let accountIndex, let model, let effort) = command else {
+        guard case .newSession(let project, let agent, let accountIndex, let model, let effort, let worktree, let base) = command
+        else {
             return .err(cid: cid, code: "unhandled")
         }
         guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
@@ -1593,6 +1594,24 @@ final class FleetService: ObservableObject {
         }
         guard store.ensureTerminalCreatable() else { return .err(cid: cid, code: "terminal_unavailable") }
 
+        // Last of the checks, since it is the first thing here that changes anything on disk. The
+        // tab stays filed under the project and runs in the worktree, as a teleport tab does.
+        var worktreePath: String?
+        if let worktree {
+            do {
+                worktreePath = try await Task.detached {
+                    try TabWorktree.create(checkout: path, name: worktree, base: base)
+                }.value
+            } catch let refusal as TabWorktreeError {
+                return .err(cid: cid, code: refusal.code, message: refusal.message)
+            } catch {
+                return .err(cid: cid, code: TabWorktreeError.gitFailed("").code, message: String(describing: error))
+            }
+        }
+        let opened = { (id: UUID) -> ServerFrame in
+            worktreePath.map { .sessionWorktree(cid: cid, id, path: $0) } ?? .session(cid: cid, id)
+        }
+
         if let agent, let accountIndex, let picked = AgentID(rawValue: agent),
            let choice = NewSessionOptionsProjection.account(forAgent: agent, index: accountIndex,
                                                             in: menuEntries(forProjectAt: path)) {
@@ -1602,9 +1621,9 @@ final class FleetService: ObservableObject {
             if case .account(let id) = choice { account = id }
             // `selecting: false`: a client's `+` must not move the desk's selection.
             switch await store.createSession(agent: picked, in: path, account: account, selecting: false,
-                                             overrides: overrides) {
+                                             overrides: overrides, transcriptDirectory: worktreePath) {
             case .success(let id) where store.sessionExists(id):
-                return .session(cid: cid, id)
+                return opened(id)
             case .success:
                 return .err(cid: cid, code: "launch_failed")
             case .failure(let error):
@@ -1617,11 +1636,11 @@ final class FleetService: ObservableObject {
             return .err(cid: cid, code: "launch_failed", message: "no such agent/account row for this project")
         }
         // A plain `+`, or a menu row that no longer matches: the project's defaults.
-        switch await store.newSession(inProject: project) {
+        switch await store.newSession(inProject: project, transcriptDirectory: worktreePath) {
         case nil:
             return .err(cid: cid, code: "unknown_project")
         case .success(let id) where store.sessionExists(id):
-            return .session(cid: cid, id)
+            return opened(id)
         case .success:
             return .err(cid: cid, code: "launch_failed")
         case .failure(let refusal):

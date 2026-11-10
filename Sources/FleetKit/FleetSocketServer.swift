@@ -1103,7 +1103,7 @@ public extension ServerFrame {
         case .delegateStarted, .delegateNotice, .delegateOutput, .infraProgress:
             return true
         case .canvas, .peer, .snapshot, .event, .caughtUp, .ack, .err, .page, .newSessionOptions, .macEndpoints, .recentlyClosed,
-             .conversations, .searchHits, .session, .phoneRequest, .intakeDetail, .intakePlan, .intakeThread, .intakeReview, .fileChunk, .hostList,
+             .conversations, .searchHits, .session, .sessionWorktree, .phoneRequest, .intakeDetail, .intakePlan, .intakeThread, .intakeReview, .fileChunk, .hostList,
              .hostInfo, .delegateExit, .delegateRuns, .delegatePatch, .delegateApplied, .recipes,
              .recipeCheck, .hostDisk, .infraMachine, .infraList, .infraDoctor, .infraDone,
              .infraBudget, .accountChoices, .accountSwitched, .projectMoved:

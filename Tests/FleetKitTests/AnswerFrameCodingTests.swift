@@ -65,6 +65,23 @@ final class AnswerFrameCodingTests: XCTestCase {
         XCTAssertNil(bare["effort"])
     }
 
+    /// A worktree and its base ride a new-session frame only when named, and the reply that names
+    /// the worktree's path round-trips.
+    func testANewSessionCarriesAWorktreeOnlyWhenNamed() throws {
+        let project = UUID()
+        let named = ClientFrame.cmd(cid: 2, .newSession(project: project, worktree: "job", base: "origin/main"))
+        XCTAssertEqual(try JSONDecoder().decode(ClientFrame.self, from: JSONEncoder().encode(named)), named)
+        XCTAssertEqual(try object(named)["worktree"] as? String, "job")
+        XCTAssertEqual(try object(named)["base"] as? String, "origin/main")
+        let bare = try object(.cmd(cid: 2, .newSession(project: project)))
+        XCTAssertNil(bare["worktree"])
+        XCTAssertNil(bare["base"])
+
+        let reply = ServerFrame.sessionWorktree(cid: 2, session, path: "/w/a/.claude/worktrees/job")
+        XCTAssertEqual(try JSONDecoder().decode(ServerFrame.self, from: JSONEncoder().encode(reply)), reply)
+        XCTAssertEqual(reply.correlationID, 2)
+    }
+
     /// **Deny carries nothing, and that is the point.** It is delivered as a single Escape on
     /// the Mac with no screen read, so there is nothing for it to name and nothing a client
     /// could get wrong about it.

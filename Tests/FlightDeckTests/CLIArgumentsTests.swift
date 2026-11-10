@@ -157,6 +157,19 @@ final class CLIArgumentsTests: XCTestCase {
         XCTAssertNotNil(usageMessage("new", "p", "--effort", "low"))
     }
 
+    func testNewTakesAWorktreeAndABaseThatNeedsIt() throws {
+        XCTAssertEqual(try parse("new", "p", "--worktree", "job").command,
+                       .new(project: "p", agent: nil, account: nil, worktree: "job"))
+        XCTAssertEqual(try parse("new", "p", "--worktree", "job", "--base", "origin/main").command,
+                       .new(project: "p", agent: nil, account: nil, worktree: "job", base: "origin/main"))
+        // Combines with the agent flags exactly as a plain `new` does.
+        XCTAssertEqual(try parse("new", "p", "--agent", "codex", "--model", "m", "--worktree", "job").command,
+                       .new(project: "p", agent: "codex", account: 0, model: "m", worktree: "job"))
+        // A base with no worktree to branch would be ignored, and the caller would believe it was not.
+        XCTAssertEqual(usageMessage("new", "p", "--base", "main"), "new: --base needs --worktree")
+        XCTAssertNotNil(usageMessage("new", "p", "--worktree"))
+    }
+
     func testInterruptNamesOneSession() throws {
         XCTAssertEqual(try parse("interrupt", "s").command, .interrupt(session: "s"))
         XCTAssertNotNil(usageMessage("interrupt"))

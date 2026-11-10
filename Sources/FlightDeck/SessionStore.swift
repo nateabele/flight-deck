@@ -3903,6 +3903,8 @@ final class SessionStore: ObservableObject {
     ///   to true, preserving every existing desk caller's behaviour; `createSession` threads a
     ///   client's `false` through this same parameter for its claude branch. See
     ///   `select(_:selecting:)`.
+    /// - Parameter transcriptDirectory: where the agent runs when that is not the project, a
+    ///   worktree made for this tab. The tab stays filed under `url`; see `Session.transcriptDirectory`.
     /// - Parameter flywheelIdentity: the Agent-Mail identity this tab was already booted under,
     ///   or nil for every non-flywheel caller (the default, and ~140 existing call sites).
     ///   `createSession`'s claude branch is the only caller that ever passes non-nil — see
@@ -3913,7 +3915,7 @@ final class SessionStore: ObservableObject {
         in url: URL, at index: Int? = nil, account explicit: UUID? = nil,
         waking: DisplayWakePolicy = .wakeIfNeeded, selecting: Bool = true,
         flywheelIdentity: FlywheelIdentity? = nil, overrides: LaunchOverrides? = nil,
-        agent: AgentID = .claude, resolved: AccountResolution? = nil
+        agent: AgentID = .claude, resolved: AccountResolution? = nil, transcriptDirectory: String? = nil
     ) -> Session {
         guard ensureTerminalCreatable(waking) else {
             launchFailureReporter.report(.terminalUnavailable(displayAsleep: true))
@@ -3947,8 +3949,8 @@ final class SessionStore: ObservableObject {
         // second login or reassigns this project's default, which would silently move every
         // existing tab's conversation to a home it was never written in.
         let session = Session(
-            title: nextSessionTitle(), workingDirectory: url.path, agent: agent, accountID: account?.id,
-            flywheelIdentity: flywheelIdentity
+            title: nextSessionTitle(), workingDirectory: url.path, transcriptDirectory: transcriptDirectory,
+            agent: agent, accountID: account?.id, flywheelIdentity: flywheelIdentity
         )
         let adapter = adapter(for: instance(for: session))
         // `createSession` has already refused an override this agent cannot apply, so a failure
@@ -3991,7 +3993,7 @@ final class SessionStore: ObservableObject {
     @discardableResult
     func createSession(
         agent: AgentID, in directory: String, at index: Int? = nil, account explicit: UUID? = nil,
-        selecting: Bool = true, overrides: LaunchOverrides? = nil
+        selecting: Bool = true, overrides: LaunchOverrides? = nil, transcriptDirectory: String? = nil
     ) async -> Result<UUID, AgentLaunchError> {
         // Before anything else, covering both branches below: the codex branch calls
         // `addSession` directly rather than routing through `newSession(in:)`, so it does not
@@ -4064,7 +4066,8 @@ final class SessionStore: ObservableObject {
             leaseHandedOff = true
             let created = newSession(
                 in: url, at: index, account: explicit, selecting: selecting,
-                flywheelIdentity: identity, overrides: overrides, agent: agent, resolved: resolution
+                flywheelIdentity: identity, overrides: overrides, agent: agent, resolved: resolution,
+                transcriptDirectory: transcriptDirectory
             )
             // Given a `resolved`, the terminal is the only thing `newSession` can refuse over, and it has
             // already told the user. Its unfiled draft is not a tab, so this is not a success.
@@ -4081,8 +4084,8 @@ final class SessionStore: ObservableObject {
         // negotiation runs against — see `instance` below and `newSession` for why the stamp
         // cannot be deferred.
         let draft = Session(
-            title: nextSessionTitle(), workingDirectory: directory, agent: agent,
-            accountID: account?.id
+            title: nextSessionTitle(), workingDirectory: directory, transcriptDirectory: transcriptDirectory,
+            agent: agent, accountID: account?.id
         )
         let options = launchOptions
         // Resolved once, from the draft, and used for every registry the creation touches:
@@ -4152,6 +4155,7 @@ final class SessionStore: ObservableObject {
             id: draft.id,
             title: draft.title,
             workingDirectory: directory,
+            transcriptDirectory: transcriptDirectory,
             pinnedConversationID: binding.conversationID,
             agent: agent,
             // Carried over from the draft, like `id`: the tab has to keep the account its
@@ -7690,16 +7694,20 @@ final class SessionStore: ObservableObject {
     /// background task and returns a placeholder at once, so a caller that checks the
     /// placeholder reports `launch_failed` for every launch there, including the ones that
     /// open a tab a moment later. A refusal that gives no reason has a nil `error`.
-    func newSession(inProject id: Repo.ID) async -> Result<UUID, NewTabRefusal>? {
+    ///
+    /// `transcriptDirectory` runs the tab somewhere other than the project (a worktree made for
+    /// it), still filed under the project.
+    func newSession(inProject id: Repo.ID, transcriptDirectory: String? = nil) async -> Result<UUID, NewTabRefusal>? {
         guard let index = repos.firstIndex(where: { $0.id == id }) else { return nil }
         let url = repos[index].url
         if preferences?.projectSettings(url.path).flywheelEnabled == true {
-            return await createSession(agent: .claude, in: url.path, selecting: false)
+            return await createSession(agent: .claude, in: url.path, selecting: false,
+                                       transcriptDirectory: transcriptDirectory)
                 .mapError { NewTabRefusal(error: $0) }
         }
         // `newSession(in:)` returns an unfiled draft when it refuses a launch. It reports the
         // reason to the user itself and does not return it.
-        let session = newSession(in: url, selecting: false)
+        let session = newSession(in: url, selecting: false, transcriptDirectory: transcriptDirectory)
         return sessionExists(session.id) ? .success(session.id) : .failure(NewTabRefusal(error: nil))
     }
 
