@@ -5,6 +5,34 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Phone link taps: bare URLs, code-span URLs, file paths (2026-11-09)
+
+Landed in `c0d4d3394` and `b5fd8fe7b` (`FilePathLinks`, `URLLinkDetection.linkingCodeSpans`).
+Installed on the handset with `deploy-phone.sh --release`. Not on TestFlight.
+
+- **TestFlight upload is blocked on an Xcode sign-in.** `scripts/release-ios.sh` archives, then
+  the export fails with `Failed to Use Accounts`. The distribution log says: "Failed to find an
+  account with App Store Connect access for team ZM74LQ6QWG". Two archives failed this way:
+  `dist/ios-0.3.3-202611091936` and `…202611092006`. They predate `b5fd8fe7b`, so do not upload
+  them. Fix: sign in under Xcode → Settings → Accounts with an Apple ID that has App Manager or
+  Admin access, then run the script again. It sets a new build number.
+- **MOBILE.md item 106 has not been run on the device.** Unit tests show the links exist. Only a
+  person can confirm that a tap opens Safari or the viewer, and that a row does not move when its
+  paths resolve.
+- **Paths in tool output are not linked.** Path linking runs only on prose (paragraphs, lists,
+  the detail screen). Output from `ls`, `git status` or a build log would send hundreds of probes.
+  If this is wanted, add a per-row probe cap, or link paths only after a tap on the row.
+- **A bare `lib.rs` (no slash) still links to the web.** `NSDataDetector` reads `.rs`, `.md`
+  and some other ccTLDs as domains. A path that resolves on the Mac wins, because it becomes a
+  markdown link first. A path that does not resolve, or one with no `/` in front of it, still
+  goes to the web. A fix: drop scheme-less matches whose extension `LocalFileLink.kind`
+  recognises.
+- **A missing file is retried only when its row is drawn again**, and only after 60 s. A file
+  that the agent creates after its message has been on screen stays plain until the row redraws.
+- **The probe count is not measured live.** The scan cost was measured: about 1.4 ms per
+  2,000-character message on the simulator. The number of probes a real long conversation sends
+  was not measured against a paired Mac. `FilePathIndex.probeCount` is the counter to log.
+
 ## Visual providers (P3 core), deferred
 
 Found during the P3-core build (2026-11-01). Nothing here blocks the core.
