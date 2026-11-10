@@ -4224,3 +4224,37 @@ to 120 attempts (about 2 minutes), so an attached run outlasts a release swap. W
   a `FleetServiceTests` `session.new`-from-the-phone timeout,
   `SessionStatusIconLayoutTests/testTrailingCountRendersOnlyForBusyWithSubagents` and
   `FlywheelSpawnTests/testCodexSessionInAFlywheelProject…`.
+
+## A fresh host gets the whole repo history on its first sync (2026-11-10, Quarry cloudq2)
+
+**Measured.** A freshly launched cloudq2 (m6i.4xlarge, us-east-1) got its first five delegated runs
+from one Quarry worktree. Times are CST:
+- 05:06:33–48: the client (testq) starts the five runs.
+- 05:06 → 05:18:32: about 12 minutes with no run created anywhere. This Mac's delegation records
+  (`delegation/r28719…r28723.out`) were born at 05:18:32–05:19:25, the same moments hostd's
+  `runs/mwakn6we-r1…r5` were born.
+- 05:18:22: the workspace `workspaces/<controller>/<repo>/` appears. Its `store.git` holds
+  1.3 GB, which is the repo's full history (the local pack is 1.09 GiB, 288k objects).
+
+The host-side work after that took 2–5 min per run, so about 12 of each first run's ~15 minutes
+went to this first sync. The split between `git bundle` packing on the Mac and the upload over the
+Mac's Wi-Fi uplink was not measured; five identical first syncs ran at once.
+
+**Cause.** `Workspace.tips` (Delegation/Workspace.swift:150–163) returns the store's tips: every
+`refs/fd/heads/*` and this worktree's snapshot refs. The controller bundles everything not
+reachable from them. An empty store returns no tips, so the bundle is the whole history of the
+snapshot commit.
+
+**Follow-up.** A run needs the snapshot tree and its includes, not the history. Options:
+- a tree-only or shallow sync for a store with no tips: a bundle of the snapshot commit with
+  `--depth 1`-style history cut, or a synthetic parentless commit of the same tree, with history
+  backfilled lazily if a later snapshot needs a merge base;
+- or let the host seed its store from a source near it (see the interim below) before the first
+  `tips`.
+
+Either way, the first sync to a fresh host drops from minutes to roughly the tree size.
+
+**Interim, outside Flight Deck (Quarry side, proposal only).** Seed `store.git` at host boot from
+a git bundle of master kept in same-region S3, and add one ref at master under `refs/fd/heads/`,
+so that `tips` returns it and the controller sends only the commits since the seed. This writes
+into hostd's private ref namespace, which is a hack the follow-up above would retire.
