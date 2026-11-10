@@ -4154,3 +4154,35 @@ Landed on `feat/include-repo` (ARCHITECTURE.md, "Companion repos"; spec
 - **Unverified live:** a real quarry run against jsengine on jeeves/testq. Sync, placement, results,
   retention and version skew are covered by tests on both hostds (including a Mac controller
   against the Linux hostd), but not by that job.
+
+## Wedged checkouts, lost runs and slow `sync.tips` on the test queue (2026-11-09)
+
+Fixed and released in 0.3.3 (ARCHITECTURE.md, after "Checkout retention"): a checkout that held
+read-only build output (a 0555 directory) was half-deleted, because `removeItem` stops at the first
+entry it cannot unlink and the error was ignored. `git worktree add --force` then failed with
+"already exists" (exit 128) on every later run of that worktree. `FileManager.removeTree` now
+makes the tree's directories owner-writable and retries. The CLI's reconnect budget went from 30
+to 120 attempts (about 2 minutes), so an attached run outlasts a release swap. What is still open:
+
+- **jeeves still runs the old Linux hostd.** Its container uses `flightdeck-hostd:lanes-20261108`,
+  built before the fix. Until that image is rebuilt from a hostd at 0.3.3 or later, read-only build
+  output can wedge a checkout again. A wedged slot has no `.git` and a 0555 directory under
+  `server/_build/…/bundles/`. Clear it with `chmod -R u+rwx <slot> && rm -rf <slot>`, then
+  `git worktree prune` in its store. On 2026-11-09, 27 such slots were cleared by hand on jeeves.
+- **`sync.tips` timeouts on m3 under load are not root-caused.** At load 20 the `for-each-ref`
+  behind it takes about 0.00 s, hostd runs at nice 0, `offload` uses `DispatchQueue.global()`, and
+  `tips` takes no store lock. So the 10 s `HostLink.requestTimeout` is spent somewhere between the
+  request and the reply, not in git. Not reproduced at load 40–83, because that saturates a
+  machine the queue depends on. Next step: time each hop (controller send, hostd receive, reply
+  write) on m3 during a real loaded window. Do not raise the timeout without that measurement.
+- **The r23988 drop at 17:57 is not explained.** No swap ran, the app was up from 12:44 to 21:00,
+  and the 17:02 sample shows an idle main thread. r23988 is not in this Mac's run registry, so it
+  may have come from another controller. Check that controller's logs first.
+- **"Lost Flight Deck before the run started" is not retried.** A run submitted while the app is
+  quitting has no run ID yet, so the CLI cannot tell whether the host started it, and a resubmit
+  could run it twice. A fix needs an idempotency key the CLI sends with the submit.
+- **Five app-hosted tests failed on master before this work** (base `2feb8dbb`):
+  `ClaudeStatusLineTests/testNoRateLimitsWritesNoFile`, `PlanLinksTests/testAccessibilityPressOpensTheLink`,
+  a `FleetServiceTests` `session.new`-from-the-phone timeout,
+  `SessionStatusIconLayoutTests/testTrailingCountRendersOnlyForBusyWithSubagents` and
+  `FlywheelSpawnTests/testCodexSessionInAFlywheelProject…`.
