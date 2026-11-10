@@ -128,7 +128,7 @@ struct TeleportWorktree {
     /// repository-local `info/exclude` rather than a tracked `.gitignore`. Best effort, and
     /// only once the worktree exists: an unwritable `info/` costs some `git status` noise,
     /// never the teleport.
-    private static func excludeWorktreesDirectory(of checkout: String, git: GitRunning) {
+    static func excludeWorktreesDirectory(of checkout: String, git: GitRunning) {
         do {
             let relative = try git.run(["rev-parse", "--git-path", "info/exclude"], in: checkout)
                 .trimmingCharacters(in: .whitespacesAndNewlines)

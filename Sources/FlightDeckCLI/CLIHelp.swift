@@ -170,11 +170,18 @@ public enum CLIHelp {
                 ),
                 Page(
                     name: "new", summary: "open a new session in a project",
-                    usage: ["flightdeck new P [--agent A [--account N] [--model M] [--effort E]]"],
+                    usage: ["flightdeck new P [--agent A [--account N] [--model M] [--effort E]]",
+                            "              [--worktree NAME [--base REF]]"],
                     about: """
                     Opens a new tab in project P with its default agent, or with agent A. See
                     options P for the agents and accounts a project offers. An agent/account that
                     does not exist is refused (exit 2) with the list of ones that do.
+
+                    With --worktree the tab runs in a new git worktree of P's repository, on a new
+                    branch NAME, at P/.claude/worktrees/NAME; the printed row carries its path as
+                    "worktree". It is refused (exit 2) when P is not a git repository, NAME is not
+                    a valid new branch name or is taken, or the path exists. Merge the branch
+                    yourself when the job is done; closing the tab leaves the worktree.
                     """,
                     arguments: [projectArg],
                     options: [
@@ -182,9 +189,12 @@ public enum CLIHelp {
                         ("--account N", "with --agent: that agent's Nth account, from 0 (the default)"),
                         ("--model M", "with --agent: start this tab on model M instead of the project's setting"),
                         ("--effort E", "with --agent: start this tab at reasoning effort E (e.g. low, high)"),
+                        ("--worktree NAME", "run in a new worktree on a new branch NAME"),
+                        ("--base REF", "with --worktree: start the branch at REF (default: P's HEAD)"),
                     ],
                     examples: ["flightdeck new .", "flightdeck new . --agent codex --account 1",
-                               "flightdeck new . --agent grok --model grok-4.7-build-fast --effort low"]
+                               "flightdeck new . --agent grok --model grok-4.7-build-fast --effort low",
+                               "flightdeck new . --worktree fix-login --base origin/main"]
                 ),
                 Page(
                     name: "options", summary: "list the agents and accounts new can open in a project",

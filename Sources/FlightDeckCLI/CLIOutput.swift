@@ -1,6 +1,22 @@
 import FleetKit
 import Foundation
 
+/// What `new --worktree` prints under `--json`: the tab's own row, plus where its worktree is.
+/// Flattened into one object, the way `ClientFrame` flattens a command into a frame, so a consumer
+/// that reads `id` from a plain `new` reads it from this too.
+struct WorktreeSessionRow: Encodable {
+    let session: WireSession
+    let worktree: String
+
+    private enum CodingKeys: String, CodingKey { case worktree }
+
+    func encode(to encoder: any Encoder) throws {
+        try session.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(worktree, forKey: .worktree)
+    }
+}
+
 /// Everything `flightdeck` prints, as strings — no I/O here, so the runner's output is what a
 /// test reads back.
 enum CLIOutput {

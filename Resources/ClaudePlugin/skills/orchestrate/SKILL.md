@@ -28,6 +28,13 @@ If `flightdeck` is not on `PATH`, you are not inside Flight Deck. Do the work yo
 
 Open only as many tabs as the work needs. Each tab uses its account's usage.
 
+**Long jobs in a worktree.** For long implementation work, prefer `flightdeck new . --worktree NAME`
+over a subagent with worktree isolation. It cuts a new branch NAME in a new git worktree and opens
+the tab there; the JSON line has the tab's `id` and the worktree's path as `worktree`. Add
+`--base REF` to start from something other than the current HEAD. Give it the task with
+`send --wait`, and merge its branch when it is done. Unlike a subagent, the tab is visible and the
+user can take it over.
+
 ## Give work
 
 - `flightdeck send <S> --wait --timeout 1800 -- "<the whole task>"` types the task and blocks until

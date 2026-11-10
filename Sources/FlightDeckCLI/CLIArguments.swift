@@ -32,7 +32,9 @@ public enum CLICommand: Equatable {
     /// `wait`: after the ack, block until the turn this text started has ended — see
     /// `CLIRunner.sendAndWait` for why a bare `wait` after `send` cannot do that.
     case send(session: String, text: String, wait: Bool = false, timeout: TimeInterval? = nil)
-    case new(project: String, agent: String?, account: Int?, model: String? = nil, effort: String? = nil)
+    /// `worktree`: open the tab in a new git worktree on a new branch of that name, from `base`.
+    case new(project: String, agent: String?, account: Int?, model: String? = nil, effort: String? = nil,
+             worktree: String? = nil, base: String? = nil)
     case close(String)
     case reopen(UUID)
     /// `flightdeck move S P`: P as typed, resolved by the runner against the fleet's projects.
@@ -263,15 +265,22 @@ public enum CLIArguments {
             var account: Int?
             var model: String?
             var effort: String?
+            var worktree: String?
+            var base: String?
             while let flag = c.nextFlag() {
                 switch flag {
                 case "--agent": agent = try c.require(after: flag)
                 case "--account": account = try c.int(after: flag)
                 case "--model": model = try c.require(after: flag)
                 case "--effort": effort = try c.require(after: flag)
+                case "--worktree": worktree = try c.require(after: flag)
+                case "--base": base = try c.require(after: flag)
                 default: throw Cursor.unknownFlag(flag, in: "new")
                 }
             }
+            // Refused rather than ignored, like `send --timeout` without `--wait`: the caller
+            // would believe the branch started where they said.
+            if base != nil, worktree == nil { throw CLIUsageError("new: --base needs --worktree") }
             // FleetService reads a nil on either side as a plain `+`, so an account with no
             // agent would silently open the project's default agent instead.
             if account != nil, agent == nil { throw CLIUsageError("new: --account needs --agent") }
@@ -281,7 +290,7 @@ public enum CLIArguments {
             }
             // An agent alone means its first account — the row a flat menu entry stands for.
             return .new(project: project, agent: agent, account: agent == nil ? nil : account ?? 0,
-                        model: model, effort: effort)
+                        model: model, effort: effort, worktree: worktree, base: base)
 
         case "close":
             return .close(try c.requirePositional("close: missing session"))
@@ -570,7 +579,7 @@ public enum CLIArguments {
     private static let valueFlags: Set<String> = [
         "--session", "--since", "--for", "--timeout", "--file", "--agent", "--account", "--call",
         "--before", "--after", "--around", "--limit", "--project", "--feedback", "--block",
-        "--root", "--model", "--effort",
+        "--root", "--model", "--effort", "--worktree", "--base",
         // Delegation (DelegateArguments).
         "--on", "--include", "--include-repo", "--fetch", "--env", "--port", "--host", "--run", "--down", "--apply",
         "--pool", "--repo", "--from",

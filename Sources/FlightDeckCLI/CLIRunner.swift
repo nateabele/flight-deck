@@ -289,8 +289,8 @@ final class CLIRunner {
         case .collapse(let token, let collapsed):
             guard let id = project(token) else { return }
             send(.setProjectCollapsed(id: id, isCollapsed: collapsed))
-        case .new(let token, let agent, let account, let model, let effort):
-            new(token, agent: agent, account: account, model: model, effort: effort)
+        case .new(let token, let agent, let account, let model, let effort, let worktree, let base):
+            new(token, agent: agent, account: account, model: model, effort: effort, worktree: worktree, base: base)
         case .prompt(let token):
             derivePrompt(token) { _, prompt in
                 self.out(self.wantsJSON ? CLIOutput.promptJSON(prompt) : CLIOutput.prompt(prompt))
@@ -504,9 +504,12 @@ final class CLIRunner {
     /// With `--agent`, the row is checked against the project's own menu first: FleetService
     /// reads an agent/account it cannot match as a plain `+`, so an unchecked typo would open
     /// the project's default agent and exit 0 as if it had worked.
-    private func new(_ token: String, agent: String?, account: Int?, model: String? = nil, effort: String? = nil) {
+    private func new(_ token: String, agent: String?, account: Int?, model: String? = nil, effort: String? = nil,
+                     worktree: String? = nil, base: String? = nil) {
         guard let projectID = project(token) else { return }
-        guard let agent, let account else { return launch(projectID, agent: nil, account: nil) }
+        guard let agent, let account else {
+            return launch(projectID, agent: nil, account: nil, worktree: worktree, base: base)
+        }
         let cid = transport.send(.newSessionOptions(project: projectID))
         replies[cid] = { frame in
             guard case .newSessionOptions(_, let menu) = frame else {
@@ -518,27 +521,34 @@ final class CLIRunner {
                 return self.usage((["no such agent/account for this project: \(agent) \(account); available:"]
                                    + (rows.isEmpty ? ["  (none)"] : rows)).joined(separator: "\n"))
             }
-            self.launch(projectID, agent: agent, account: account, model: model, effort: effort)
+            self.launch(projectID, agent: agent, account: account, model: model, effort: effort,
+                        worktree: worktree, base: base)
         }
     }
 
-    private func launch(_ projectID: UUID, agent: String?, account: Int?, model: String? = nil, effort: String? = nil) {
+    /// `ServerFrame.sessionWorktree` is how a Mac says it made the worktree. Its absence after
+    /// `worktree` was sent means an older Mac, which ignored the key and opened the tab in the
+    /// project itself.
+    private func launch(_ projectID: UUID, agent: String?, account: Int?, model: String? = nil, effort: String? = nil,
+                        worktree: String? = nil, base: String? = nil) {
         // The Mac names the tab it made (`.session`, spec §5). Its row arrives as `sessionAdded`,
         // possibly before the reply; only `--json` needs the row. An older Mac acks before it
         // creates and names nothing: then the first tab in this project is the best answer left,
         // which is what this command always printed.
         var created: UUID?
+        var createdPath: String?
         var legacyAcked = false
         var firstAdded: WireSession?
         var added: [UUID: WireSession] = [:]
         let settle = {
             guard let id = created ?? (legacyAcked ? firstAdded?.id : nil) else { return }
             if !self.wantsJSON {
-                self.out(id.uuidString)
+                self.out(createdPath.map { "\(id.uuidString)  \($0)" } ?? id.uuidString)
                 return self.finish(0)
             }
             guard let session = added[id] ?? self.session(id) else { return }
-            self.out(CLIOutput.json(session))
+            self.out(createdPath.map { CLIOutput.json(WorktreeSessionRow(session: session, worktree: $0)) }
+                     ?? CLIOutput.json(session))
             self.finish(0)
         }
         onEvent = { event in
@@ -548,10 +558,16 @@ final class CLIRunner {
             settle()
         }
         let cid = transport.send(.newSession(project: projectID, agent: agent, accountIndex: account,
-                                             model: model, effort: effort))
+                                             model: model, effort: effort, worktree: worktree, base: base))
         replies[cid] = { frame in
             switch frame {
+            // A refusal the caller can fix is a usage error (exit 2); git failing is not.
+            case .err(_, let code, let message) where code.hasPrefix("worktree_") && code != "worktree_failed":
+                self.usage(message ?? code)
             case .err(_, let code, let message): self.fail(code, message)
+            case .sessionWorktree(_, let id, let path): created = id; createdPath = path; settle()
+            case .session where worktree != nil, .ack where worktree != nil:
+                self.fail("worktree_unsupported", "this Flight Deck predates --worktree: it opened the tab in the project, not a worktree")
             case .session(_, let id): created = id; settle()
             default: legacyAcked = true; settle()
             }
@@ -713,6 +729,7 @@ final class CLIRunner {
             case .session(_, let id):
                 self.out(id.uuidString)
                 if let note = self.openedElsewhereNote(id) { self.err("flightdeck: \(note)") }
+            case .sessionWorktree(_, let id, let path): self.out("\(id.uuidString)  \(path)")
             case .hostList(_, let hosts):
                 self.out(self.wantsJSON ? CLIOutput.json(hosts) : CLIOutput.table(hosts, now: Date()))
             case .hostInfo(_, let info):

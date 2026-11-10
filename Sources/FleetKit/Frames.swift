@@ -212,8 +212,14 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// settings (`LaunchOverrides`), for agents that take them; an agent that cannot is refused
     /// `launch_failed` rather than opened on its defaults. They need `agent`. An older Mac
     /// ignores both keys.
+    ///
+    /// `worktree` opens the tab in a new git worktree of the project's repository, on a new
+    /// branch of that name cut from `base` (the checkout's `HEAD` when nil). The Mac makes it
+    /// and answers `ServerFrame.sessionWorktree` with where. **An older Mac ignores both keys,
+    /// opens the tab in the project and answers a plain `session`**, so a client that sent
+    /// `worktree` must read that answer as a refusal.
     case newSession(project: UUID, agent: String? = nil, accountIndex: Int? = nil,
-                    model: String? = nil, effort: String? = nil)
+                    model: String? = nil, effort: String? = nil, worktree: String? = nil, base: String? = nil)
 
     /// Type `text` into tab `id`'s live agent and submit it.
     ///
@@ -421,7 +427,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case threadID, anchor, diffID, accept, turn
         case intent, report
         case action, chosen
-        case model, effort
+        case model, effort, worktree
     }
 
     private enum Op: String, Codable {
@@ -494,10 +500,12 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(Op.setProjectCollapsed, forKey: .op)
             try c.encode(id, forKey: .id)
             try c.encode(isCollapsed, forKey: .isCollapsed)
-        case .newSession(let project, let agent, let accountIndex, let model, let effort):
+        case .newSession(let project, let agent, let accountIndex, let model, let effort, let worktree, let base):
             try c.encode(Op.newSession, forKey: .op)
             try c.encodeIfPresent(model, forKey: .model)
             try c.encodeIfPresent(effort, forKey: .effort)
+            try c.encodeIfPresent(worktree, forKey: .worktree)
+            try c.encodeIfPresent(base, forKey: .base)
             try c.encode(project, forKey: .project)
             // `encodeIfPresent`, so a plain `+` tap puts exactly the bytes on the wire it put
             // there before this feature existed — and an older Mac decoding it sees the frame
@@ -713,7 +721,9 @@ public enum FleetCommand: Codable, Equatable, Sendable {
                 agent: try c.decodeIfPresent(String.self, forKey: .agent),
                 accountIndex: try c.decodeIfPresent(Int.self, forKey: .accountIndex),
                 model: try c.decodeIfPresent(String.self, forKey: .model),
-                effort: try c.decodeIfPresent(String.self, forKey: .effort)
+                effort: try c.decodeIfPresent(String.self, forKey: .effort),
+                worktree: try c.decodeIfPresent(String.self, forKey: .worktree),
+                base: try c.decodeIfPresent(String.self, forKey: .base)
             )
         case .prompt:
             self = .prompt(
@@ -1082,6 +1092,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     case searchHits(cid: Int, WireSearchHits)
     /// The reply to `FleetRequest.openConversation`: the tab it was opened into.
     case session(cid: Int, UUID)
+    /// The reply to a `FleetCommand.newSession` that asked for a `worktree`: the tab, and the
+    /// absolute path of the worktree it runs in. A case of its own so `session` keeps its shape.
+    case sessionWorktree(cid: Int, UUID, path: String)
     /// The Mac asking the **phone** something — the only frame here that is not an answer.
     ///
     /// Correlated by a `cid` from the Mac's own space and answered with `ClientFrame.logs` or
@@ -1174,7 +1187,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case conversations, hits, session, closed, detail, plan, hosts, info
         case run, stream, data, status, runs, patch, applied, recipes, problems, offset, usage
         case line, machine, machines, orphans, unreadable, checks, choices, switched, budget
-        case file, thread, review, moved
+        case file, thread, review, moved, worktree
     }
 
     /// Undotted, deliberately, and the newer five along with it — see the decoder below.
@@ -1186,6 +1199,7 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case infraProgress, infraMachine, infraList, infraDoctor, infraDone, infraBudget
         case accountChoices, accountSwitched, projectMoved
         case fileChunk
+        case sessionWorktree
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -1248,6 +1262,11 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             try c.encode(Tag.session, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(session, forKey: .session)
+        case .sessionWorktree(let cid, let session, let path):
+            try c.encode(Tag.sessionWorktree, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(session, forKey: .session)
+            try c.encode(path, forKey: .worktree)
         case .phoneRequest(let cid, let request):
             try c.encode(Tag.ask, forKey: .t)
             try c.encode(cid, forKey: .cid)
@@ -1423,6 +1442,12 @@ public enum ServerFrame: Codable, Equatable, Sendable {
                     cid: try c.decode(Int.self, forKey: .cid),
                     try c.decode(UUID.self, forKey: .session)
                 )
+            case .sessionWorktree:
+                self = .sessionWorktree(
+                    cid: try c.decode(Int.self, forKey: .cid),
+                    try c.decode(UUID.self, forKey: .session),
+                    path: try c.decode(String.self, forKey: .worktree)
+                )
             case .ask:
                 self = .phoneRequest(
                     cid: try c.decode(Int.self, forKey: .cid),
@@ -1530,7 +1555,7 @@ public extension ServerFrame {
         case .snapshot, .event, .caughtUp: return nil
         case .ack(let cid), .err(let cid, _, _), .page(let cid, _), .newSessionOptions(let cid, _),
              .macEndpoints(let cid, _), .recentlyClosed(let cid, _), .conversations(let cid, _),
-             .searchHits(let cid, _), .session(let cid, _), .phoneRequest(let cid, _),
+             .searchHits(let cid, _), .session(let cid, _), .sessionWorktree(let cid, _, _), .phoneRequest(let cid, _),
              .intakeDetail(let cid, _), .intakePlan(let cid, _), .intakeThread(let cid, _), .intakeReview(let cid, _), .fileChunk(let cid, _), .hostList(let cid, _),
              .hostInfo(let cid, _), .delegateStarted(let cid, _), .delegateNotice(let cid, _),
              .delegateOutput(let cid, _, _, _), .delegateExit(let cid, _), .delegateRuns(let cid, _),
