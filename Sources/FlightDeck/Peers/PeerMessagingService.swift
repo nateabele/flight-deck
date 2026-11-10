@@ -29,6 +29,7 @@ final class PeerMessagingService {
     /// Test seam: runs before a tab's helper process is launched, so a test can make one tab's
     /// start-up arbitrarily slow without a real slow machine.
     var beforeHelperStart: ((Session) async throws -> Void)?
+    private let sends = PeerSendDeduper()
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "peer")
 
     static func bundledHelper(bundle: Bundle = .main) -> URL? {
@@ -424,7 +425,9 @@ final class PeerMessagingService {
                                                timeout: max(1, min(request.timeout ?? 110, 3600)))
                     } else {
                         params["message"] = message
-                        result = try await source.call("send", params)
+                        let sendParams = params
+                        result = try await sends.send(.init(source: tab.id, target: peer["tabId"] as? String ?? address, message: message,
+                                                            notifyWhenIdle: request.notifyWhenIdle)) { try await source.call("send", sendParams) }
                     }
                 }
             }
