@@ -135,7 +135,10 @@ final class VoiceTurnMarkerLoopbackTests: XCTestCase {
         XCTAssertNil(try marker(session.id))
     }
 
-    func testRetypedVoicePromptWritesOneMarker() throws {
+    /// A restart retypes the prompt, which is still a spoken turn, so the marker is written
+    /// again. This proves the result of that: exactly one marker file, carrying the original
+    /// prompt's token. An overwrite satisfies it; it does not count writes.
+    func testRetypedVoicePromptRewritesOneMarkerWithSameToken() throws {
         let (store, spy, session) = makeStore()
         let token = UUID()
         store.submitPrompt("Just read the transcript.", token: token, to: session.id, voice: true)
@@ -166,7 +169,9 @@ final class VoiceTurnMarkerLoopbackTests: XCTestCase {
             atPath: markerURL(session.id).deletingLastPathComponent().path)
         XCTAssertEqual(files, [markerURL(session.id).lastPathComponent], "one marker file")
         let second = try XCTUnwrap(try marker(session.id))
-        XCTAssertEqual(second["token"] as? String, first["token"] as? String, "same token, same marker")
+        XCTAssertEqual(first["token"] as? String, token.uuidString)
+        XCTAssertEqual(second["token"] as? String, token.uuidString,
+                       "after the retype the marker still carries the original prompt token")
         XCTAssertEqual(second["event"] as? String, "UserPromptSubmit")
     }
 
