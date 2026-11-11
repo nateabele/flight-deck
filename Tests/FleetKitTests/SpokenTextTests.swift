@@ -142,13 +142,39 @@ final class SpokenTextTests: XCTestCase {
         TimelineItem(id: "\(n)#0", kind: kind, status: .complete, body: .init(text: text))
     }
 
-    func testLastReplyTakesTextAfterLastUserTurn() {
+    /// Spec §6.2: the last assistant text item of the turn. The narration before it ("I'll
+    /// check the tests.") is not the reply.
+    func testLastReplyTakesOnlyTheLastAssistantTextAfterLastUserTurn() {
         let items = [
             item(1, .userTurn, "old"), item(2, .assistantText, "old answer"),
-            item(3, .userTurn, "new"), item(4, .assistantText, "First."),
-            item(5, .toolCall, "{}"), item(6, .assistantText, "Second."),
+            item(3, .userTurn, "new"), item(4, .assistantText, "I'll check the tests."),
+            item(5, .toolCall, "{}"), item(6, .assistantText, "They pass."),
+            item(7, .assistantText, "  \n"),
         ]
-        XCTAssertEqual(SpokenText.lastReply(in: items), "First.\n\nSecond.")
+        XCTAssertEqual(SpokenText.lastReply(in: items), "They pass.")
+    }
+
+    func testLastReplyIgnoresTextBeforeTheLastUserTurn() {
+        let items = [item(1, .assistantText, "old answer"), item(2, .userTurn, "new"), item(3, .toolCall, "{}")]
+        XCTAssertNil(SpokenText.lastReply(in: items))
+    }
+
+    func testBriefAndRestContinuesWhereTheBriefStopped() {
+        let r = SpokenText.briefAndRest("One. Two. Three. Four.")
+        XCTAssertEqual(r.brief, "One. Two.")
+        XCTAssertEqual(r.rest, ["Three. Four."])
+        let short = SpokenText.briefAndRest("Only one.")
+        XCTAssertEqual(short.brief, "Only one.")
+        XCTAssertEqual(short.rest, [])
+        XCTAssertEqual(SpokenText.wordCount("a b  c"), 3)
+    }
+
+    /// Numbered-list markers would otherwise read as one-word sentences ("1.") and eat brief slots.
+    func testStripsNumberedListMarkers() {
+        let md = "Steps:\n1. Build it.\n2) Ship it.\n  10. Tell them.\nVersion 2. is fine."
+        XCTAssertEqual(SpokenText.clean(md), "Steps: Build it. Ship it. Tell them. Version 2. is fine.")
+        XCTAssertEqual(SpokenText.brief(SpokenText.clean("1. Build it.\n2. Ship it.\n3. Tell them.")).text,
+                       "Build it. Ship it.")
     }
 
     func testLastReplyNilWhenOnlyToolCalls() {

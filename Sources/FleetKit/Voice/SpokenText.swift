@@ -33,6 +33,9 @@ public enum SpokenText {
         //    "* item" marker is not mistaken for an opening italic star.
         s = sub(s, "^[ \\t]*#{1,6}[ \\t]+", "", [.anchorsMatchLines])
         s = sub(s, "^[ \\t]*[-*+][ \\t]+", "", [.anchorsMatchLines])
+        //    Numbered-list markers ("1. ", "2) ") too: left in, each "1." splits off as a
+        //    one-word sentence and takes one of `brief`'s two sentence slots.
+        s = sub(s, "^[ \\t]*\\d+[.)][ \\t]+", "", [.anchorsMatchLines])
 
         // 5. Emphasis.
         s = sub(s, "(\\*\\*|__)(.+?)\\1", "$2")
@@ -126,15 +129,34 @@ public enum SpokenText {
         return words.prefix(4).joined(separator: " ")
     }
 
-    /// The text of the agent's last answer: every `.assistantText` after the last `.userTurn`
-    /// (items are oldest first). Nil when the agent has said nothing since, e.g. only tool calls.
+    /// The text of the agent's last answer: the last non-empty `.assistantText` after the last
+    /// `.userTurn` (items are oldest first), per spec §6.2. Only the last one: in a tool-using
+    /// turn the earlier text items are narration ("I'll check the tests." … "Running them
+    /// now."), and reading them aloud is the chatter voice mode exists to avoid. Nil when the
+    /// agent has said nothing since, e.g. only tool calls.
     public static func lastReply(in items: [TimelineItem]) -> String? {
         let start = items.lastIndex(where: { $0.kind == .userTurn }).map { $0 + 1 } ?? 0
-        let texts = items[start...]
+        return items[start...]
             .filter { $0.kind == .assistantText }
             .map { $0.body.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        return texts.isEmpty ? nil : texts.joined(separator: "\n\n")
+            .last { !$0.isEmpty }
+    }
+
+    /// Already-cleaned text cut for a first read: its `brief`, and the rest in `chunks` for
+    /// "read more". When the brief is all of it, `rest` is empty. Shared by the announced voice
+    /// reply and "read it", so "read more" continues from where either one stopped.
+    public static func briefAndRest(_ cleaned: String) -> (brief: String, rest: [String]) {
+        let brief = brief(cleaned)
+        guard brief.truncated else { return (brief.text, []) }
+        let rest = cleaned.hasPrefix(brief.text)
+            ? String(cleaned.dropFirst(brief.text.count)).trimmingCharacters(in: .whitespaces)
+            : cleaned
+        return (brief.text, chunks(rest))
+    }
+
+    /// Words in already-cleaned text, as `brief` and `chunks` count them.
+    public static func wordCount(_ cleaned: String) -> Int {
+        cleaned.split(separator: " ").count
     }
 
     /// The text of a plan's first markdown heading, spoken ("Seed has a plan ready: ..."), else "a plan".
