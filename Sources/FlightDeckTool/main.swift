@@ -25,6 +25,38 @@ if CommandLine.arguments.dropFirst().first == "hook-record" {
     exit(0)
 }
 
+// `scripts/voice-turn.sh` pipes the hook payload here. Hidden from help: no person runs it.
+// It asks `VoiceTurnMarkers.consume` whether a voice marker waits for this event on this tab
+// and, only if so, prints the voice text. The tab is `FLIGHT_DECK_SESSION_ID`, never the
+// payload's `session_id`, which is claude's own id. Prints nothing and exits 0 on every other
+// path (a hook that fails blocks the agent), and reads stdin to its end.
+if CommandLine.arguments.dropFirst().first == "voice-turn" {
+    let payload = FileHandle.standardInput.readDataToEndOfFile()
+    let args = Array(CommandLine.arguments.dropFirst(2))
+    if let flag = args.firstIndex(of: "--text-file"), args.indices.contains(flag + 1),
+       let dir = env["FLIGHT_DECK_EVENT_DIR"], !dir.isEmpty,
+       let tab = env["FLIGHT_DECK_SESSION_ID"], !tab.isEmpty,
+       let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+       let event = object["hook_event_name"] as? String,
+       VoiceTurnMarkers.consume(
+           hookEvent: event, toolUseID: object["tool_use_id"] as? String, tab: tab,
+           eventDirectory: URL(fileURLWithPath: dir, isDirectory: true)),
+       let text = try? String(contentsOfFile: args[flag + 1], encoding: .utf8) {
+        if event == "PostToolUse" {
+            let output: [String: Any] = ["hookSpecificOutput": [
+                "hookEventName": "PostToolUse", "additionalContext": text,
+            ]]
+            if let data = try? JSONSerialization.data(withJSONObject: output) {
+                FileHandle.standardOutput.write(data)
+                FileHandle.standardOutput.write(Data("\n".utf8))
+            }
+        } else {
+            FileHandle.standardOutput.write(Data(text.utf8))
+        }
+    }
+    exit(0)
+}
+
 if CommandLine.arguments.dropFirst().first == "peer" {
     PeerToolEntry.run(Array(CommandLine.arguments.dropFirst(2)), environment: env)
 }
