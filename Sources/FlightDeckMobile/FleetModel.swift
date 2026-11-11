@@ -774,6 +774,10 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
                               maxPixel: maxPixel, then: completion)
     }
 
+    func projectPath(of session: UUID) -> String? {
+        fleet.projects.first { $0.sessions.contains { $0.id == session } }?.path
+    }
+
     /// Forwarded exactly as `readFile` is; `.disconnected` synchronously with no connector. Only
     /// the visual loader calls this, and only for a plan whose detail says `visuals == true`.
     @discardableResult

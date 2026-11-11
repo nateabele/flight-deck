@@ -819,7 +819,12 @@ page.
     source file in monospace, scrolled to and washing the linked line. A big log draws its first
     screen at once and buffers on as you scroll, stopping at 16 MB with "Showing the first …". A
     large photo or screenshot arrives quickly and the caption reads "6000 × 4000, shown at …";
-    pinch and double-tap zoom. A web link, a directory link (`docs/superpowers/specs`) and a `.zip`
+    pinch and double-tap zoom. An `.html` file renders as a live page, titled with its `<title>`:
+    its stylesheets, scripts, images, fonts and frames load from the Mac, including ones up a
+    level (`../assets/site.css`) and root-absolute ones (`/css/site.css`, read against the
+    project); CDN scripts and fonts load from the web. A link to a sibling page navigates in
+    place (swipe back to return), a link to a `.md` or source file opens the native viewer, and
+    a web link opens Safari. A page outside the session's project reads only its own folder. A web link, a directory link (`docs/superpowers/specs`) and a `.zip`
     keep their old behaviour. Against a Mac from before this the viewer says "Update Flight Deck
     on your Mac to open files from the phone." Wrong: a spinner that never ends, a split character (`�`) mid-file, or the whole file fetched
     before anything draws.

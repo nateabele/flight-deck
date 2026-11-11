@@ -43,6 +43,12 @@ final class FileViewerModel {
     private(set) var image: UIImage?
     private(set) var downsampledFrom: (width: Int, height: Int)?
 
+    /// HTML: what serves the page and its linked files to the web view, once the first read
+    /// has named the file's absolute path. The page itself is not paged in here: the web view
+    /// asks for it, and for everything it links, through this.
+    private(set) var htmlHandler: HTMLFileSchemeHandler?
+    var htmlURL: URL? { resolvedPath.flatMap { htmlHandler?.url(for: $0) } }
+
     nonisolated static let linesPerGroup = 40
     /// The most text the phone keeps. Generous for anything a person reads on a phone, and a
     /// bound on what one screen can cost.
@@ -119,6 +125,16 @@ final class FileViewerModel {
             self.image = image
             if chunk.downsampled, let w = chunk.pixelWidth, let h = chunk.pixelHeight { downsampledFrom = (w, h) }
             phase = .loaded
+        case .html:
+            // Only the first chunk is read here, for the absolute path a relative link resolves
+            // to; a small page is kept so the web view's first request needs no second trip.
+            let handler = HTMLFileSchemeHandler(
+                session: route.session,
+                scope: HTMLFileScope(entry: chunk.path, project: reader.projectPath(of: route.session)),
+                reader: reader)
+            if chunk.offset == 0, chunk.isLast { handler.seed(path: chunk.path, data: chunk.data) }
+            htmlHandler = handler
+            phase = .loaded
         case .markdown, .text:
             // A NUL in the first chunk is a binary file with a text-looking name; drawing it
             // as replacement characters helps nobody.
@@ -173,7 +189,7 @@ final class FileViewerModel {
             partialLine = final ? "" : (lines.popLast() ?? "")
             if final, lines.last == "" { lines.removeLast() }
             appendLines(lines)
-        case .image:
+        case .image, .html:
             break
         }
     }
