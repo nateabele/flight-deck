@@ -4283,6 +4283,16 @@ needs no key and helps hosts whose repo is not on GitHub. What `seed` leaves ope
 - **`gh` ties the keys it adds to its own token.** Revoking gh's GitHub authorization deletes
   them; `infra ls` then shows `failed (… Permission denied (publickey).)` and `seed-key register`
   adds it again. The by-hand path (Settings → Deploy keys) has no such tie.
+- **Measured live on Quarry cloudq2, 2026-11-10** (m6i.4xlarge spot, us-east-1, local master 704
+  commits ahead of origin/master). Without a seed (20:24 UP): the first sync of quarry-warm sent
+  227,129,418 bytes against 0 tips in 147.3 s, done 156 s after ready. With the seed (23:52 UP):
+  the host fetched origin/master in 14.1 s, the first sync waited for it, then sent 23,167,742
+  bytes against 1 tip in 21.5 s, done 39 s after ready. The `jsengine` companion repo (357 KB)
+  is not seeded.
+- **One unexplained skip.** The 20:24 UP's seed was skipped as "origin is not a github.com remote"
+  for `git@github.com:QuarryApp/quarry.git`, which parses in a shell, in the app's seed-key
+  handler and in an app-hosted test of `LiveStoreSeeder`. It did not recur on the next UP. The
+  skip line now quotes the URL git returned; if it comes back, that line says what git saw.
 - **Full history, not shallow or partial.** Either would fetch less, but neither is proven to
   work with hostd's delta sync (the controller's bundle names the seed as a prerequisite, then
   `receive` fetches it, checks the tree and checks out), and that proof was the condition for
