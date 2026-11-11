@@ -15,7 +15,7 @@ final class FleetModelVoiceSeamTests: XCTestCase {
         try await super.tearDown()
     }
 
-    private final class Box<T: Sendable>: @unchecked Sendable {
+    private final class Box<T>: @unchecked Sendable {
         private let lock = NSLock()
         private var value: T
         init(_ value: T) { self.value = value }
@@ -24,6 +24,7 @@ final class FleetModelVoiceSeamTests: XCTestCase {
     }
 
     private let sessionID = UUID()
+    private let hello = Box<[ServerFrame]>([])
 
     private func connectedModel(commands: Box<[FleetCommand]>? = nil) async throws -> FleetModel {
         let key = FleetDeviceKey.mint()
@@ -35,7 +36,8 @@ final class FleetModelVoiceSeamTests: XCTestCase {
                 sessions: [WireSession(id: sessionID, title: "Home", agent: "claude")]
             )
         ])
-        server.onHello = { _, _ in [.snapshot(seq: 0, fleet: fleet, reason: .initial)] }
+        hello.mutate { $0 = [.snapshot(seq: 0, fleet: fleet, reason: .initial)] }
+        server.onHello = { [hello] _, _ in hello.current }
         server.onCommand = { _, cid, command, reply in
             commands?.mutate { $0.append(command) }
             reply(.ack(cid: cid))
@@ -92,6 +94,50 @@ final class FleetModelVoiceSeamTests: XCTestCase {
         server.broadcast(.event(seq: 1, .sessionRemoved(id: sessionID)))
         try await waitUntil { calls.count >= 2 }
         XCTAssertEqual(calls.last?.previous?.count, 1, "a later update carries the list it replaced")
+    }
+
+    /// A resume that is already current is answered `.caughtUp` alone and never calls
+    /// `onFleet`. The window must still close, or the first real change after it would read as
+    /// a baseline (`previous == nil`) and be swallowed.
+    func testResumeCaughtUpWithoutUpdateDoesNotSwallowNextChange() async throws {
+        let model = try await connectedModel()
+        var calls: [(previous: [WireSession]?, next: [WireSession])] = []
+        model.onSessionsChanged = { calls.append(($0, $1)) }
+
+        hello.mutate { $0 = [.caughtUp] }
+        model.reconnect()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertTrue(calls.isEmpty, "a caught-up resume changes nothing")
+
+        server.broadcast(.event(seq: 1, .sessionRemoved(id: sessionID)))
+        try await waitUntil { !calls.isEmpty }
+        XCTAssertEqual(calls.first?.previous?.count, 1, "the first real change must carry its previous list")
+        XCTAssertEqual(calls.first?.next.count, 0)
+    }
+
+    /// Every event of a replay happened while the phone was away: all baseline, not just the
+    /// first. The change after `.caughtUp` is the first real one.
+    func testReplayedEventsDuringResyncAreAllBaseline() async throws {
+        let model = try await connectedModel()
+        var calls: [(previous: [WireSession]?, next: [WireSession])] = []
+        model.onSessionsChanged = { calls.append(($0, $1)) }
+
+        hello.mutate {
+            $0 = [
+                .event(seq: 1, .unreadChanged(id: sessionID, isUnread: true)),
+                .event(seq: 2, .unreadChanged(id: sessionID, isUnread: false)),
+                .caughtUp,
+            ]
+        }
+        model.reconnect()
+        try await waitUntil { calls.count >= 2 }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(calls.count, 2)
+        XCTAssertTrue(calls.allSatisfy { $0.previous == nil }, "every replayed event is baseline")
+
+        server.broadcast(.event(seq: 3, .unreadChanged(id: sessionID, isUnread: true)))
+        try await waitUntil { calls.count >= 3 }
+        XCTAssertNotNil(calls.last?.previous, "the first change after caughtUp is real")
     }
 
     func testInterruptSendsInterruptSession() async throws {

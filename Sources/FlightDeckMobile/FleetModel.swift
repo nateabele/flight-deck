@@ -63,14 +63,41 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
     /// model. `timelineModels[id]?.promptTyped` only reaches a tab someone has opened, and a
     /// prompt spoken from the lock screen is exactly one nobody opened.
     @ObservationIgnored var onPromptTyped: ((_ session: UUID, _ token: UUID) -> Void)?
-    /// Voice mode's hook on the session list. `previous` is `nil` for the first update after a
-    /// (re)connect, so the listener can treat it as a baseline instead of announcing every
-    /// session that changed while the phone was away as if it just happened.
+    /// Voice mode's hook on the session list. `previous` is `nil` for every update during a
+    /// resync (from `.connected` until the connector is caught up), so the listener treats them
+    /// as a baseline instead of announcing what changed while the phone was away as if it just
+    /// happened. The first update after that window carries the real previous list.
     @ObservationIgnored var onSessionsChanged: ((_ previous: [WireSession]?, _ next: [WireSession]) -> Void)?
-    /// True from a dial until the first fleet update that follows it. Set in `connect()` and
-    /// again on `.connected`: `.connected` is reported before its frame is applied, so the
-    /// frame that follows is the one that must read as a baseline.
-    @ObservationIgnored private var awaitingBaseline = true
+    /// True from a dial until the connector is caught up: a snapshot applied (`onSnapshot`) or
+    /// the end of a replay (`onCaughtUp`). A whole window rather than "the first update",
+    /// because a resume replays any number of events, all of which happened while away, and
+    /// ends in `caughtUp` without any `onFleet` when nothing changed — so a flag cleared by the
+    /// first update would swallow the first real change after such a reconnect.
+    @ObservationIgnored private var resyncing = true
+    /// Bumped on every resync start so a stale fallback timer cannot end a newer window.
+    @ObservationIgnored private var resyncGeneration = 0
+    /// A snapshot has been applied and its `onFleet` is next: that update is the last baseline.
+    @ObservationIgnored private var snapshotEndsResync = false
+
+    /// Opens the resync window and arms its fallback. A Mac too old to send `caughtUp` answers a
+    /// current resume with nothing at all (see `FleetConnector.apply`), so without a bound the
+    /// window would never close and every change after it would read as baseline.
+    private func beginResync() {
+        resyncing = true
+        snapshotEndsResync = false
+        resyncGeneration += 1
+        let generation = resyncGeneration
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            if self?.resyncGeneration == generation { self?.resyncing = false }
+        }
+    }
+
+    private func endResync() {
+        resyncing = false
+        snapshotEndsResync = false
+        resyncGeneration += 1
+    }
     /// The plan reader's visual fetcher over the shared cache. Lazy because it holds `self`
     /// (weakly) as its fetcher, and not observed: it is a service, not state a view reads.
     @ObservationIgnored private(set) lazy var visualLoader = VisualLoader(fetcher: self)
@@ -1018,7 +1045,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         // on every event and silently overwriting the pairing this call just wrote.
         connector?.stop()
         let connector = FleetConnector(mac: mac, store: store, deviceName: Self.deviceName)
-        awaitingBaseline = true
+        resyncing = true
         // Every dial resumes from what this model holds, not only the first: see `resume`.
         if let resume { connector.restore(fleet: fleet, seq: resume.seq, epoch: resume.epoch) }
         // `MainActor.assumeIsolated`, not `Task { @MainActor in }`. FlightDeckMobile builds in
@@ -1033,10 +1060,10 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         // queue, these must become hops and this comment must go.
         connector.onFleet = { [weak self, weak connector] fleet in
             MainActor.assumeIsolated {
-                let previous = self?.awaitingBaseline == true ? nil : self?.fleet.projects.flatMap(\.sessions)
-                self?.awaitingBaseline = false
+                let previous = self?.resyncing == true ? nil : self?.fleet.projects.flatMap(\.sessions)
                 self?.fleet = fleet
                 self?.onSessionsChanged?(previous, fleet.projects.flatMap(\.sessions))
+                if self?.snapshotEndsResync == true { self?.endResync() }
                 // Read in the same breath as `fleet`, which is what makes the pair a valid
                 // resume point: the connector's queue is this one, so nothing can land between.
                 if let point = connector?.resumePoint {
@@ -1100,7 +1127,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
             MainActor.assumeIsolated {
                 self?.state = state
                 if case .connected = state {
-                    self?.awaitingBaseline = true
+                    self?.beginResync()
                     self?.lastLive = Date()
                     self?.isShowingCache = false
                     // Every model is told, not only the one on screen: `timelineModels` is
@@ -1165,8 +1192,15 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         // every folded event alike, so it cannot say which of the two just happened — and
         // "I threw away my history and took a whole new snapshot" is exactly the fact a
         // stale-card report needs from this end.
+        connector.onCaughtUp = { [weak self] in
+            MainActor.assumeIsolated { self?.endResync() }
+        }
         connector.onSnapshot = { [weak self] seq, reason in
             MainActor.assumeIsolated {
+                // Not `endResync()` yet: the connector fires `onSnapshot` *before* the
+                // `onFleet` for the same snapshot, and that update is still baseline. `onFleet`
+                // ends the window once it has delivered it.
+                self?.snapshotEndsResync = true
                 // A snapshot is the whole fleet, so it is the moment a feed cached for a session
                 // the Mac no longer has can go.
                 if let self {
