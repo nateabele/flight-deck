@@ -59,6 +59,18 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
     /// The pending debounced fleet save, if one is scheduled. See `scheduleFleetSave()`.
     @ObservationIgnored private var fleetSave: Task<Void, Never>?
     @ObservationIgnored private var connector: FleetConnector?
+    /// Voice mode's hook on every `.promptTyped`, whether or not the tab has a live timeline
+    /// model. `timelineModels[id]?.promptTyped` only reaches a tab someone has opened, and a
+    /// prompt spoken from the lock screen is exactly one nobody opened.
+    @ObservationIgnored var onPromptTyped: ((_ session: UUID, _ token: UUID) -> Void)?
+    /// Voice mode's hook on the session list. `previous` is `nil` for the first update after a
+    /// (re)connect, so the listener can treat it as a baseline instead of announcing every
+    /// session that changed while the phone was away as if it just happened.
+    @ObservationIgnored var onSessionsChanged: ((_ previous: [WireSession]?, _ next: [WireSession]) -> Void)?
+    /// True from a dial until the first fleet update that follows it. Set in `connect()` and
+    /// again on `.connected`: `.connected` is reported before its frame is applied, so the
+    /// frame that follows is the one that must read as a baseline.
+    @ObservationIgnored private var awaitingBaseline = true
     /// The plan reader's visual fetcher over the shared cache. Lazy because it holds `self`
     /// (weakly) as its fetcher, and not observed: it is a service, not state a view reads.
     @ObservationIgnored private(set) lazy var visualLoader = VisualLoader(fetcher: self)
@@ -70,7 +82,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
     /// into this from inside a `navigationDestination` closure — that is, during a view
     /// update — and an observed mutation there would invalidate the very view that is being
     /// built. Nothing renders this dictionary; the screens observe the models in it.
-    @ObservationIgnored private var timelineModels: [UUID: SessionTimelineModel] = [:]
+    @ObservationIgnored private(set) var timelineModels: [UUID: SessionTimelineModel] = [:]
     /// The tab ids of the open session models in view order, most-recently-viewed last. Bounds
     /// `timelineModels`: everything past the cap that is neither on screen nor holding outstanding
     /// work is dropped and rebuilt on reopen.
@@ -813,6 +825,13 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         connector.send(command, then: completion)
     }
 
+    /// Stop the turn a session's agent is running. Forwarded exactly as `sendPrompt` is, minus
+    /// the sent-command memory: an interrupt carries no prompt text to look up later.
+    func interrupt(_ id: UUID, then completion: @escaping (Result<Void, FleetRequestError>) -> Void) {
+        guard let connector else { return completion(.failure(.disconnected)) }
+        connector.send(.interruptSession(id: id), then: completion)
+    }
+
     /// Flight Control's commands: forwarded exactly as `sendPrompt` is, and completing
     /// `.disconnected` synchronously with no connector.
     func sendIntake(
@@ -999,6 +1018,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         // on every event and silently overwriting the pairing this call just wrote.
         connector?.stop()
         let connector = FleetConnector(mac: mac, store: store, deviceName: Self.deviceName)
+        awaitingBaseline = true
         // Every dial resumes from what this model holds, not only the first: see `resume`.
         if let resume { connector.restore(fleet: fleet, seq: resume.seq, epoch: resume.epoch) }
         // `MainActor.assumeIsolated`, not `Task { @MainActor in }`. FlightDeckMobile builds in
@@ -1013,7 +1033,10 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         // queue, these must become hops and this comment must go.
         connector.onFleet = { [weak self, weak connector] fleet in
             MainActor.assumeIsolated {
+                let previous = self?.awaitingBaseline == true ? nil : self?.fleet.projects.flatMap(\.sessions)
+                self?.awaitingBaseline = false
                 self?.fleet = fleet
+                self?.onSessionsChanged?(previous, fleet.projects.flatMap(\.sessions))
                 // Read in the same breath as `fleet`, which is what makes the pair a valid
                 // resume point: the connector's queue is this one, so nothing can land between.
                 if let point = connector?.resumePoint {
@@ -1045,6 +1068,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
                 switch event {
                 case .promptTyped(let id, let token):
                     self?.timelineModels[id]?.promptTyped(token)
+                    self?.onPromptTyped?(id, token)
                 case .promptExpired(let id, let token):
                     self?.timelineModels[id]?.promptExpired(token)
                 case .sessionAdded, .sessionRemoved:
@@ -1076,6 +1100,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
             MainActor.assumeIsolated {
                 self?.state = state
                 if case .connected = state {
+                    self?.awaitingBaseline = true
                     self?.lastLive = Date()
                     self?.isShowingCache = false
                     // Every model is told, not only the one on screen: `timelineModels` is
@@ -1243,7 +1268,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         if timelines { timelineModels.values.forEach { $0.persist() } }
     }
 
-    private var isConnected: Bool {
+    var isConnected: Bool {
         if case .connected = state { return true }
         return false
     }
