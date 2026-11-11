@@ -160,6 +160,24 @@ final class PromptService {
     /// to *see* the open dialog reads it through the same gauntlet this answers against — see
     /// that method for why it is not a second copy.
     func answer(
+        session: UUID, agent: String?, call: String, answer: PromptAnswer, token: UUID,
+        voice: Bool = false
+    ) -> Result<Void, TimelineErrorCode> {
+        let result = dispatchAnswer(session: session, agent: agent, call: call, answer: answer, token: token)
+        // Wrapped rather than written at each `.success` below: the screen-derived path and the
+        // transcript path both end an accepted answer, and both need the marker. A deny never
+        // continues the agent's turn with the person's words, so it has nothing to condition.
+        // `call` is the verified id: every success above compared it to the open prompt's.
+        if voice, case .success = result, answer != .deny {
+            voiceTurns.answered(tab: session, call: call, token: token)
+        }
+        return result
+    }
+
+    /// Writes the voice-turn marker for a spoken answer. Replaced in tests.
+    var voiceTurns = VoiceTurnWriter()
+
+    private func dispatchAnswer(
         session: UUID, agent: String?, call: String, answer: PromptAnswer, token: UUID
     ) -> Result<Void, TimelineErrorCode> {
         // **A dialog the Mac read off the screen has no transcript to be derived from**, so the

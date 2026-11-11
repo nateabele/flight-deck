@@ -291,6 +291,25 @@ final class PlanGateService {
 
     /// Approve or request changes, once.
     func resolve(
+        session: UUID, call: String, approve: Bool, feedback: String?, token: UUID,
+        voice: Bool = false
+    ) async -> Result<Void, TimelineErrorCode> {
+        let result = await dispatchResolve(
+            session: session, call: call, approve: approve, feedback: feedback, token: token)
+        // Only an approval: sending a plan back is the person asking for changes in words the
+        // phone already carried as feedback, and it ends no tool call with a spoken reply.
+        // A retried token returns `.success` without sending anything; it rewrites the same
+        // marker, which is idempotent per token.
+        if voice, approve, case .success = result {
+            voiceTurns.answered(tab: session, call: call, token: token)
+        }
+        return result
+    }
+
+    /// Writes the voice-turn marker for a spoken approval. Replaced in tests.
+    var voiceTurns = VoiceTurnWriter()
+
+    private func dispatchResolve(
         session: UUID, call: String, approve: Bool, feedback: String?, token: UUID
     ) async -> Result<Void, TimelineErrorCode> {
         // Before anything is sent, exactly as `answerPrompt`'s token test precedes any

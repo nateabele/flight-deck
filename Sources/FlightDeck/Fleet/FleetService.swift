@@ -809,10 +809,11 @@ final class FleetService: ObservableObject {
             }
             return
         }
-        if case .resolvePlan(let id, let token, let call, let approve, let feedback, _) = command {
+        if case .resolvePlan(let id, let token, let call, let approve, let feedback, let voice) = command {
             Task { @MainActor in
                 let result = await self.planGates.resolve(
-                    session: id, call: call, approve: approve, feedback: feedback, token: token)
+                    session: id, call: call, approve: approve, feedback: feedback, token: token,
+                    voice: voice)
                 self.store.deliverPlanGateNotifications()
                 reply(self.planReply(result, cid: cid, verb: "resolve"))
             }
@@ -1463,6 +1464,18 @@ final class FleetService: ObservableObject {
         try await reloadKeys()
     }
 
+    /// Test seam: points the store, the prompt service and the plan gates at one voice-turn
+    /// writer, so a loopback test can read the marker from a temp directory instead of the
+    /// developer's real event directory. No production caller.
+    var voiceTurnsForTesting: VoiceTurnWriter {
+        get { prompts.voiceTurns }
+        set {
+            store.voiceTurns = newValue
+            prompts.voiceTurns = newValue
+            planGates.voiceTurns = newValue
+        }
+    }
+
     /// Test seam, forwarding to `PromptService.tail` — the same seam `PromptServiceTests`
     /// substitutes, reached through here because `prompts` is private and a loopback test has
     /// no other way to put a transcript in front of it. No production caller.
@@ -1708,7 +1721,7 @@ final class FleetService: ObservableObject {
             // Routed to `createSession(_:cid:)` by `handleCommand` before `apply` is ever reached.
             assertionFailure("session.new is answered by createSession(_:cid:)")
             return .err(cid: cid, code: "unhandled")
-        case .prompt(let id, let token, let text, _):
+        case .prompt(let id, let token, let text, let voice):
             // Every refusal, "no such tab" included, is the store's to make: it is the only
             // thing that knows the tab's agent, its status and whether it has a surface, and
             // splitting the checks across two files is how they drift. `sessionExists` above
@@ -1717,7 +1730,7 @@ final class FleetService: ObservableObject {
             // No validation is repeated here and none should be added. §5's rule is that a
             // command with no existing store method gets one added to the store rather than a
             // special case in the replicator; this is that method.
-            if let code = store.submitPrompt(text, token: token, to: id).errorCode {
+            if let code = store.submitPrompt(text, token: token, to: id, voice: voice).errorCode {
                 return .err(cid: cid, code: code)
             }
         case .intakeTape(let id, let token, let command, let stage):
@@ -1823,7 +1836,7 @@ final class FleetService: ObservableObject {
             // open, a rate limit) is no business of its own and never a reason to resend.
             // The service dedupes on `token`, so a resend after a lost ack costs nothing.
             lostMessages.handle(token: token, report: report)
-        case .answerPrompt(let id, let token, let call, let answer, let agent, _):
+        case .answerPrompt(let id, let token, let call, let answer, let agent, let voice):
             // Every refusal is the service's and the store's to make, for the reason `.prompt`
             // states: they are the only things that know the tab's agent, its status, its
             // transcript and its screen, and splitting the checks across two files is how they
@@ -1835,7 +1848,7 @@ final class FleetService: ObservableObject {
             // always answers inline on the way out of `apply`, and `PromptService.answer`'s
             // read is a tail sized for exactly that.
             if case .failure(let code) = prompts.answer(
-                session: id, agent: agent, call: call, answer: answer, token: token
+                session: id, agent: agent, call: call, answer: answer, token: token, voice: voice
             ) {
                 return .err(cid: cid, code: code.code)
             }

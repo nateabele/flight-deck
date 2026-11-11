@@ -8295,7 +8295,15 @@ final class SessionStore: ObservableObject {
         let token: UUID
         /// When it stops being worth typing. See `phonePromptWindow`.
         let deadline: Date
+        /// Spoken on the phone. Typing it writes a voice-turn marker; see `VoiceTurnWriter`.
+        let voice: Bool
+        /// When `submitPrompt` accepted it. Kept by a restart requeue, which re-queues the same
+        /// entry, so a retyped prompt does not earn a fresh freshness window.
+        let enqueuedAt: Date
     }
+
+    /// Writes the voice-turn marker when a spoken prompt is typed. Replaced in tests.
+    var voiceTurns = VoiceTurnWriter()
 
     /// FIFO per tab. Internal rather than private so tests can watch a deferral stay
     /// deferred, in the same style as `pendingPrompts`; nothing outside this type writes it.
@@ -8398,7 +8406,7 @@ final class SessionStore: ObservableObject {
     /// `onSent` — the point where the text actually lands in the pty, which for a queued
     /// prompt can be well after this call returns.
     @discardableResult
-    func submitPrompt(_ raw: String, token: UUID, to id: UUID) -> PromptDispatch {
+    func submitPrompt(_ raw: String, token: UUID, to id: UUID, voice: Bool = false) -> PromptDispatch {
         guard let at = locate(id) else { return .unknownSession }
         guard repos[at.repo].sessions[at.session].agent.textChannel != nil else {
             return .unsupportedAgent
@@ -8427,7 +8435,8 @@ final class SessionStore: ObservableObject {
         promptQueue[id, default: []].append(
             QueuedPrompt(
                 text: text.value, token: token,
-                deadline: now().addingTimeInterval(Self.phonePromptWindow)
+                deadline: now().addingTimeInterval(Self.phonePromptWindow),
+                voice: voice, enqueuedAt: now()
             )
         )
         // Tried at once rather than left for the next registry tick, so an idle tab feels
@@ -8608,6 +8617,12 @@ final class SessionStore: ObservableObject {
                     typed.removeFirst(typed.count - Self.maxRememberedPromptTokens)
                 }
                 self.typedPrompts[id] = typed
+                // At the moment of typing, not acceptance: a queued prompt must not leave a
+                // marker behind for whatever is typed at the desk before it flushes. A restart
+                // requeue lands here again with the same token, which overwrites the same file.
+                if head.voice {
+                    self.voiceTurns.promptTyped(tab: id, token: head.token, enqueuedAt: head.enqueuedAt)
+                }
                 self.emit([.promptTyped(id: id, token: head.token)])
             }
         )

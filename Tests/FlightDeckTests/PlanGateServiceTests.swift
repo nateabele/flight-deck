@@ -45,6 +45,48 @@ final class PlanGateServiceTests: XCTestCase {
         XCTAssertEqual(resolveCallCount, 1, "the gate must be resolved exactly once")
     }
 
+    /// A spoken approval leaves a `PostToolUse` voice-turn marker on the plan's call.
+    @MainActor
+    func testVoicePlanApproveWritesMarker() async throws {
+        let (service, _) = makeService(plan: "# A\n\nB.", callID: "toolu_PLAN")
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VoicePlan-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        service.voiceTurns = VoiceTurnWriter(eventDirectory: dir)
+        await service.refresh()
+        let session = service.knownSession
+        let token = UUID()
+
+        let result = await service.resolve(session: session, call: "toolu_PLAN", approve: true,
+                                           feedback: nil, token: token, voice: true)
+
+        XCTAssertNil(result.failureCode)
+        let data = try Data(contentsOf: VoiceTurnMarkers.url(tab: session, eventDirectory: dir))
+        let marker = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        XCTAssertEqual(marker?["event"] as? String, "PostToolUse")
+        XCTAssertEqual(marker?["toolUseID"] as? String, "toolu_PLAN")
+        XCTAssertEqual(marker?["token"] as? String, token.uuidString)
+    }
+
+    /// Sending a plan back asks for changes; it never continues the turn with a spoken reply.
+    @MainActor
+    func testVoicePlanSendBackWritesNoMarker() async throws {
+        let (service, _) = makeService(plan: "# A\n\nB.", callID: "toolu_PLAN")
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VoicePlan-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        service.voiceTurns = VoiceTurnWriter(eventDirectory: dir)
+        await service.refresh()
+        let session = service.knownSession
+
+        let result = await service.resolve(session: session, call: "toolu_PLAN", approve: false,
+                                           feedback: "split it", token: UUID(), voice: true)
+
+        XCTAssertNil(result.failureCode, "the premise: the send-back went through")
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: VoiceTurnMarkers.url(tab: session, eventDirectory: dir).path))
+    }
+
     /// **The same ruling, for the other verb.** Spec §6 gives `token` to `plan.annotate` as
     /// well as to `plan.resolve` — *"the same idempotency `answeredPromptTokens` gives
     /// `prompt.answer`"* — and this is what makes the parameter real. Nothing retries a command
