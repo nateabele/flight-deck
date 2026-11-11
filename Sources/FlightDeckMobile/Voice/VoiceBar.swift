@@ -25,7 +25,8 @@ struct VoiceBarState: Equatable {
     }
 
     /// Up while voice mode is on, and also while a refused start's reason is unread: the
-    /// toggle stays off then, and the bar is where the reason is said.
+    /// toggle stays off then, and the bar is where the reason is said. Never while the software
+    /// keyboard is up (see `VoiceBar`).
     let isVisible: Bool
     let isOn: Bool
     let targetID: UUID?
@@ -42,11 +43,16 @@ struct VoiceBarState: Equatable {
 
     var targetLabel: String { targetTitle.map { "Talking to \($0)" } ?? "No session" }
 
+    /// The visibility rule alone, so `VoiceBar` can decide without reading the fleet.
+    static func isVisible(isOn: Bool, error: String?, keyboardVisible: Bool) -> Bool {
+        (isOn || error != nil) && !keyboardVisible
+    }
+
     @MainActor
-    init(session: VoiceSession, commander: VoiceCommander?, sessions: [WireSession]) {
+    init(session: VoiceSession, commander: VoiceCommander?, sessions: [WireSession], keyboardVisible: Bool = false) {
         isOn = session.isOn
         error = session.lastError
-        isVisible = session.isOn || session.lastError != nil
+        isVisible = Self.isVisible(isOn: session.isOn, error: session.lastError, keyboardVisible: keyboardVisible)
         let target = session.target.flatMap { id in sessions.first { $0.id == id } }
         targetID = target?.id
         targetTitle = target.map { SpokenText.shortTitle($0.title) }
@@ -65,7 +71,8 @@ struct VoiceBarState: Equatable {
         switch commander?.pending {
         case .readback(let action, _)?:
             showsUndo = false
-            confirmHint = Self.confirmWord
+            // Heard words or the prompt, never both: run together they read "confirm Say confirm".
+            confirmHint = heard == nil ? Self.confirmWord : nil
             tone = .needsYou
             let restated = targetTitle.map { "\(action) for \($0)." } ?? "\(action)."
             transcript = heard ?? restated
@@ -90,24 +97,48 @@ struct VoiceBarState: Equatable {
 /// **It reads the fleet itself** rather than being handed the session list, so only this view
 /// re-renders on a fleet change; the app's root body, which builds it, stays independent of
 /// the fleet. And it reads nothing while it is hidden.
+///
+/// **Gone while the software keyboard is up.** The timeline turns SwiftUI's keyboard avoidance
+/// off and lifts its composer by hand, frame by frame through a drag-dismiss
+/// (`KeyboardOverlapReader`). A bar riding SwiftUI's avoidance under it would sit still while
+/// the composer tracked the finger, then snap. Typing and talking are not done at once, so the
+/// bar steps aside instead of following. It goes on `keyboardWillShow`, before the keyboard
+/// moves, and comes back on `keyboardDidHide`, after it has finished moving (not on
+/// `WillHide`, when the keyboard safe area is still animating down). So the bar is never on
+/// screen while the keyboard moves. Two notifications per show and hide, never per frame. The
+/// bar also ignores the keyboard safe area, as a second guard against riding it.
 struct VoiceBar: View {
     let voice: VoiceSession
     let commander: VoiceCommander?
     let fleet: any VoiceFleetPort
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var keyboardUp = false
 
     var body: some View {
-        if voice.isOn || voice.lastError != nil {
-            VoiceBarContent(
-                state: VoiceBarState(session: voice, commander: commander, sessions: fleet.voiceSessions),
-                onOpenTarget: { voice.requestedOpen = voice.target },
-                onUndo: { commander?.undo() },
-                onDismissError: { voice.dismissError() },
-                onTap: { voice.tap() },
-                onPressBegan: { voice.pressBegan() },
-                onPressEnded: { voice.pressEnded() }
-            )
-            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+        // A VStack, not a Group: an empty Group has no view to hang the observers on, and the
+        // bar is empty exactly when they must keep listening.
+        VStack(spacing: 0) {
+            if VoiceBarState.isVisible(isOn: voice.isOn, error: voice.lastError, keyboardVisible: keyboardUp) {
+                VoiceBarContent(
+                    state: VoiceBarState(session: voice, commander: commander, sessions: fleet.voiceSessions,
+                                         keyboardVisible: keyboardUp),
+                    onOpenTarget: { voice.requestedOpen = voice.target },
+                    onUndo: { commander?.undo() },
+                    onDismissError: { voice.dismissError() },
+                    onTap: { voice.tap() },
+                    onPressBegan: { voice.pressBegan() },
+                    onPressEnded: { voice.pressEnded() }
+                )
+                .ignoresSafeArea(.keyboard, edges: .bottom)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : .default, value: keyboardUp)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardUp = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            keyboardUp = false
         }
     }
 }
@@ -129,8 +160,10 @@ struct VoiceBarContent: View {
                 if state.isOn { targetChip }
                 Spacer(minLength: 0)
                 if state.showsUndo {
+                    // Untinted: accent means live, and an Undo window is not (mobile spec §3).
                     Button("Undo", action: onUndo)
                         .buttonStyle(.bordered)
+                        .tint(.primary)
                         .controlSize(.small)
                         .accessibilityIdentifier("voice-undo")
                 }
@@ -231,7 +264,15 @@ struct MicButton: View {
     let onPressBegan: () -> Void
     let onPressEnded: () -> Void
 
-    @State private var isPressed = false
+    /// Down while a finger is on the control. A `@GestureState` because it is the one piece of
+    /// gesture state SwiftUI resets on CANCELLATION as well as on release; `onEnded` is skipped
+    /// when the system takes the touch (a swipe up from the home indicator, right under this
+    /// control) or the view goes away mid-press. Its fall to false is what closes a hold that
+    /// never saw a release, so a push-to-talk mic can never stay open with no finger on it.
+    @GestureState private var isPressed = false
+    /// A press is in progress: set by the first `onChanged`, cleared by whichever of `onEnded`
+    /// or the `isPressed` reset comes first.
+    @State private var pressStarted = false
     @State private var isHolding = false
     @State private var holdTimer: Task<Void, Never>?
 
@@ -248,9 +289,16 @@ struct MicButton: View {
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($isPressed) { _, pressed, _ in pressed = true }
                     .onChanged { _ in pressDown() }
-                    .onEnded { _ in pressUp() }
+                    .onEnded { _ in finishPress(released: true) }
             )
+            .onChange(of: isPressed) { _, pressed in
+                if !pressed { finishPress(released: false) }
+            }
+            // Removed mid-press (voice turned off, the app left the foreground): no release
+            // will ever come, so the hold is ended here.
+            .onDisappear { finishPress(released: false) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(isListening ? "Send" : "Talk")
             .accessibilityHint("Tap to talk, or hold and release")
@@ -260,24 +308,34 @@ struct MicButton: View {
     }
 
     private func pressDown() {
-        guard !isPressed else { return }
-        isPressed = true
+        guard !pressStarted else { return }
+        pressStarted = true
         holdTimer = Task { @MainActor in
             try? await Task.sleep(for: Self.holdThreshold)
-            guard !Task.isCancelled, isPressed else { return }
+            guard !Task.isCancelled, pressStarted else { return }
             isHolding = true
             onPressBegan()
         }
     }
 
-    private func pressUp() {
-        isPressed = false
+    /// The press is over, by release or by cancellation, whichever arrives first; the second
+    /// finds nothing to do. A hold is ended either way: on cancellation, ending it sends what
+    /// was heard, the same as lifting the finger would have. A tap acts only on a real release,
+    /// so a swipe that the system took does not open the mic.
+    ///
+    /// This relies on `onEnded` running before the `isPressed` reset reaches `onChange` on a
+    /// normal release: the gesture's callbacks run as the touch is processed, and `onChange`
+    /// only on the view update after it. Were it the other way round, a tap would be lost, but
+    /// a hold would still close, which is the half that must never fail.
+    private func finishPress(released: Bool) {
         holdTimer?.cancel()
         holdTimer = nil
+        guard pressStarted else { return }
+        pressStarted = false
         if isHolding {
             isHolding = false
             onPressEnded()
-        } else {
+        } else if released {
             onTap()
         }
     }

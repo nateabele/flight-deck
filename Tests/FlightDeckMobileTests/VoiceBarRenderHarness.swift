@@ -8,24 +8,21 @@ import XCTest
 /// light and dark, so it can be looked at.
 ///
 /// **Not a test, and it asserts nothing**, as `CloudRenderHarness`: how a bar sits is a picture.
-/// Skipped unless `FD_RENDER_VOICE_BAR` is set (pass it to `xcodebuild` as
-/// `TEST_RUNNER_FD_RENDER_VOICE_BAR=1`). A path in it is the output directory; any other value
-/// writes to `defaultDirectory`. Each state comes from a real `VoiceSession` and
-/// `VoiceCommander` over the voice fakes, so the picture is of the state the tests check.
+/// Skipped unless `FD_RENDER_VOICE_BAR` is an absolute output directory (pass it to
+/// `xcodebuild` as `TEST_RUNNER_FD_RENDER_VOICE_BAR=/abs/dir`; the simulator writes to the
+/// host's filesystem). Each state comes from a real `VoiceSession` and `VoiceCommander` over
+/// the voice fakes, so the picture is of the state the tests check.
 @MainActor
 final class VoiceBarRenderHarness: XCTestCase {
-    private static let defaultDirectory =
-        "/tmp/voice-bar"
-
     private var directory: URL? {
-        guard let value = ProcessInfo.processInfo.environment["FD_RENDER_VOICE_BAR"], !value.isEmpty else { return nil }
-        return URL(fileURLWithPath: value.hasPrefix("/") ? value : Self.defaultDirectory, isDirectory: true)
+        ProcessInfo.processInfo.environment["FD_RENDER_VOICE_BAR"]
+            .flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
     }
 
     private let seed = UUID()
 
     func testDrawVoiceBar() async throws {
-        try XCTSkipUnless(directory != nil, "set FD_RENDER_VOICE_BAR to draw the voice bar")
+        try XCTSkipUnless(directory != nil, "set FD_RENDER_VOICE_BAR to an absolute directory to draw the voice bar")
         let directory = self.directory!
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 

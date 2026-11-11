@@ -76,6 +76,27 @@ final class VoiceBarStateTests: XCTestCase {
         XCTAssertEqual(state.transcript, "Interrupt the agent for flight-deck seed the cache.")
     }
 
+    /// Heard words replace the prompt rather than running into it ("confirm Say confirm").
+    func testListeningDuringReadbackShowsOnlyThePartial() {
+        voice.focusedSession = seed
+        commander.handle("interrupt")
+        voice.tap()
+        listeners.last?.say("confirm")
+        XCTAssertEqual(state.transcript, "confirm")
+        XCTAssertNil(state.confirmHint)
+        XCTAssertEqual(state.tone, .needsYou, "the readback still waits")
+    }
+
+    /// The bar steps aside while the software keyboard is up: typing and talking are not done
+    /// at once, and the timeline lifts its composer by hand, which the bar must not ride under.
+    func testHiddenWhileKeyboardIsUp() {
+        voice.focusedSession = seed
+        XCTAssertTrue(state.isVisible)
+        let typing = VoiceBarState(session: voice, commander: commander, sessions: fleet.voiceSessions,
+                                   keyboardVisible: true)
+        XCTAssertFalse(typing.isVisible)
+    }
+
     func testShowsLivePartial() {
         voice.focusedSession = seed
         XCTAssertEqual(state.tone, .neutral)
