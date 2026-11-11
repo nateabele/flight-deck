@@ -240,7 +240,11 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// `token` is the client's own idempotency key, minted once per composed message. It is
     /// the entire answer to "what if the phone retries" — see `SessionStore.submitPrompt`,
     /// which dedupes on it and acks a repeat without queueing anything.
-    case prompt(id: UUID, token: UUID, text: String)
+    ///
+    /// `voice` says the text was dictated and the sender will speak the reply aloud. It is
+    /// encoded **only when true**, so every existing frame is byte-identical and an older Mac
+    /// decoding a voice frame simply ignores the unknown key.
+    case prompt(id: UUID, token: UUID, text: String, voice: Bool = false)
 
     /// Answer the dialog that tab `id` is blocked on.
     ///
@@ -270,8 +274,11 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     ///
     /// `agent` names the subagent whose transcript holds `call`, when the dialog is a
     /// subagent's. Absent for the conversation's own dialog, which is every older client.
+    ///
+    /// `voice` is the same flag `.prompt` carries: the answer was spoken. Encoded only when
+    /// true; it shares the flattened object with `PromptAnswer`, whose keys it does not use.
     case answerPrompt(id: UUID, token: UUID, call: String, answer: PromptAnswer,
-                      agent: String? = nil)
+                      agent: String? = nil, voice: Bool = false)
 
     /// One comment on an open plan gate. `block` is an **index into the Mac's own
     /// `PlanBlocks.split` of the plan**, never the text: the Mac resolves it against its own
@@ -284,7 +291,10 @@ public enum FleetCommand: Codable, Equatable, Sendable {
 
     /// Approve or request changes. **Both carry feedback**, because approving with notes is a
     /// real outcome — `POST /api/approve` takes a `feedback` field for exactly that.
-    case resolvePlan(id: UUID, token: UUID, call: String, approve: Bool, feedback: String?)
+    ///
+    /// `voice` is the same flag `.prompt` carries, encoded only when true.
+    case resolvePlan(id: UUID, token: UUID, call: String, approve: Bool, feedback: String?,
+                     voice: Bool = false)
 
     /// Escape at a dialog this Mac cannot name.
     ///
@@ -428,6 +438,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case intent, report
         case action, chosen
         case model, effort, worktree
+        case voice
     }
 
     private enum Op: String, Codable {
@@ -512,17 +523,19 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             // it has always seen.
             try c.encodeIfPresent(agent, forKey: .agent)
             try c.encodeIfPresent(accountIndex, forKey: .accountIndex)
-        case .prompt(let id, let token, let text):
+        case .prompt(let id, let token, let text, let voice):
             try c.encode(Op.prompt, forKey: .op)
             try c.encode(id, forKey: .id)
             try c.encode(token, forKey: .token)
             try c.encode(text, forKey: .text)
-        case .answerPrompt(let id, let token, let call, let answer, let agent):
+            if voice { try c.encode(true, forKey: .voice) }
+        case .answerPrompt(let id, let token, let call, let answer, let agent, let voice):
             try c.encode(Op.answerPrompt, forKey: .op)
             try c.encode(id, forKey: .id)
             try c.encode(token, forKey: .token)
             try c.encode(call, forKey: .call)
             try c.encodeIfPresent(agent, forKey: .agent)
+            if voice { try c.encode(true, forKey: .voice) }
             // Flattened into the same object rather than nested, exactly as `ClientFrame`
             // flattens a command into a frame: two keyed containers over one encoder merge
             // into a single JSON object, and one command reading as one line is what makes a
@@ -535,13 +548,14 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(call, forKey: .call)
             try c.encode(text, forKey: .text)
             try c.encodeIfPresent(block, forKey: .block)
-        case .resolvePlan(let id, let token, let call, let approve, let feedback):
+        case .resolvePlan(let id, let token, let call, let approve, let feedback, let voice):
             try c.encode(Op.resolvePlan, forKey: .op)
             try c.encode(id, forKey: .id)
             try c.encode(token, forKey: .token)
             try c.encode(call, forKey: .call)
             try c.encode(approve, forKey: .approve)
             try c.encodeIfPresent(feedback, forKey: .feedback)
+            if voice { try c.encode(true, forKey: .voice) }
         case .intakeTape(let id, let token, let command, let stage):
             try c.encode(Op.intakeTape, forKey: .op)
             try c.encode(id, forKey: .id)
@@ -729,7 +743,8 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             self = .prompt(
                 id: try c.decode(UUID.self, forKey: .id),
                 token: try c.decode(UUID.self, forKey: .token),
-                text: try c.decode(String.self, forKey: .text)
+                text: try c.decode(String.self, forKey: .text),
+                voice: try c.decodeIfPresent(Bool.self, forKey: .voice) ?? false
             )
         case .answerPrompt:
             self = .answerPrompt(
@@ -737,7 +752,8 @@ public enum FleetCommand: Codable, Equatable, Sendable {
                 token: try c.decode(UUID.self, forKey: .token),
                 call: try c.decode(String.self, forKey: .call),
                 answer: try PromptAnswer(from: decoder),
-                agent: try c.decodeIfPresent(String.self, forKey: .agent)
+                agent: try c.decodeIfPresent(String.self, forKey: .agent),
+                voice: try c.decodeIfPresent(Bool.self, forKey: .voice) ?? false
             )
         case .annotatePlan:
             self = .annotatePlan(
@@ -753,7 +769,8 @@ public enum FleetCommand: Codable, Equatable, Sendable {
                 token: try c.decode(UUID.self, forKey: .token),
                 call: try c.decode(String.self, forKey: .call),
                 approve: try c.decode(Bool.self, forKey: .approve),
-                feedback: try c.decodeIfPresent(String.self, forKey: .feedback)
+                feedback: try c.decodeIfPresent(String.self, forKey: .feedback),
+                voice: try c.decodeIfPresent(Bool.self, forKey: .voice) ?? false
             )
         case .abortPrompt:
             self = .abortPrompt(

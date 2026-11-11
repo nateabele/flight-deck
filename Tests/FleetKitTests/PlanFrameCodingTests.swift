@@ -94,6 +94,35 @@ final class PlanFrameCodingTests: XCTestCase {
         }
     }
 
+    func testVoiceResolveRoundTrips() throws {
+        let command = FleetCommand.resolvePlan(
+            id: UUID(), token: UUID(), call: "c", approve: true, feedback: "ok", voice: true
+        )
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(command)) as? [String: Any]
+        XCTAssertEqual(json?["voice"] as? Bool, true)
+        let back = try roundTrip(command)
+        XCTAssertEqual(back, command)
+        guard case .resolvePlan(_, _, _, _, _, let voice) = back else { return XCTFail("\(back)") }
+        XCTAssertTrue(voice)
+    }
+
+    func testResolveWithoutVoiceKeyDecodesFalse() throws {
+        let id = UUID(), token = UUID()
+        let line = #"{"op":"plan.resolve","id":"\#(id.uuidString)","token":"\#(token.uuidString)","call":"c","approve":true}"#
+        let back = try JSONDecoder().decode(FleetCommand.self, from: Data(line.utf8))
+        guard case .resolvePlan(_, _, _, _, _, let voice) = back else { return XCTFail("\(back)") }
+        XCTAssertFalse(voice)
+    }
+
+    func testNonVoiceResolveEncodesNoVoiceKey() throws {
+        let command = FleetCommand.resolvePlan(
+            id: UUID(), token: UUID(), call: "c", approve: false, feedback: nil, voice: false
+        )
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(command)) as? [String: Any]
+        XCTAssertNotNil(json)
+        XCTAssertNil(json?["voice"])
+    }
+
     func testCommandOpsAreTheNamesOnTheWire() throws {
         let annotate = try JSONSerialization.jsonObject(
             with: JSONEncoder().encode(

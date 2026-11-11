@@ -57,7 +57,7 @@ final class CLIRunnerTests: XCTestCase {
         let t = FakeTransport()
         _ = runner("send", "self", "hi", transport: t, selfID: a)
         t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
-        guard case .cmd(let cid, .prompt(a, _, "hi")) = t.sent.last else { return XCTFail("\(t.sent)") }
+        guard case .cmd(let cid, .prompt(a, _, "hi", _)) = t.sent.last else { return XCTFail("\(t.sent)") }
         XCTAssertNil(code)
         t.push(.ack(cid: cid))
         XCTAssertEqual(code, 0)
@@ -202,7 +202,7 @@ final class CLIRunnerTests: XCTestCase {
         t.push(.snapshot(seq: 1, fleet: fleet(activity: "waiting"), reason: .initial))
         guard case .req(let cid, .timeline(a, .latest, 200, nil)) = t.sent.last else { return XCTFail("\(t.sent)") }
         t.push(.page(cid: cid, questionPage()))
-        guard case .cmd(_, .answerPrompt(a, _, "toolu_q", let answer, _)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        guard case .cmd(_, .answerPrompt(a, _, "toolu_q", let answer, _, _)) = t.sent.last else { return XCTFail("\(t.sent)") }
         XCTAssertEqual(answer, .answers([[AnswerSelection(index: 1, label: "Blue")]]))
     }
 
@@ -258,7 +258,7 @@ final class CLIRunnerTests: XCTestCase {
         let t = FakeTransport()
         _ = runner("answer", "alpha", "[[0]]", transport: t)
         t.push(.snapshot(seq: 1, fleet: trustFleet(), reason: .initial))
-        guard case .cmd(_, .answerPrompt(a, _, _, let answer, _)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        guard case .cmd(_, .answerPrompt(a, _, _, let answer, _, _)) = t.sent.last else { return XCTFail("\(t.sent)") }
         XCTAssertEqual(answer, .answers([[AnswerSelection(index: 0, label: "Yes, proceed")]]))
     }
 
@@ -307,7 +307,7 @@ final class CLIRunnerTests: XCTestCase {
         t.push(.snapshot(seq: 1, fleet: subagentFleet(), reason: .initial))
         guard case .req(let cid, _) = t.sent.last else { return XCTFail("\(t.sent)") }
         t.push(.page(cid: cid, subagentBashPage()))
-        guard case .cmd(_, .answerPrompt(a, _, "toolu_SUB", .allow, .some("a4007ba5dd16f59f1"))) = t.sent.last
+        guard case .cmd(_, .answerPrompt(a, _, "toolu_SUB", .allow, .some("a4007ba5dd16f59f1"), _)) = t.sent.last
         else { return XCTFail("\(t.sent) \(err)") }
     }
 
@@ -631,7 +631,7 @@ final class CLIRunnerTests: XCTestCase {
                           finish: { self.code = $0 }, schedule: { self.scheduled.append(($0, $1)) })
         r.run()
         t.push(.snapshot(seq: 1, fleet: fleet(activity: "idle"), reason: .initial))
-        guard case .cmd(let cid, .prompt(a, let token, "hi")) = t.sent.last else {
+        guard case .cmd(let cid, .prompt(a, let token, "hi", _)) = t.sent.last else {
             XCTFail("\(t.sent)"); return nil
         }
         t.push(.ack(cid: cid))

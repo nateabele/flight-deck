@@ -44,6 +44,36 @@ final class AnswerFrameCodingTests: XCTestCase {
         XCTAssertNil(try object(bare)["agent"])
     }
 
+    /// `voice` shares the flattened object with `PromptAnswer`; both answer shapes are covered
+    /// so a key collision with `.option`'s or `.answers`'s keys would show here.
+    func testVoiceAnswerRoundTrips() throws {
+        let answers: [PromptAnswer] = [.allow, .answers([[AnswerSelection(index: 0, label: "Red")]])]
+        for answer in answers {
+            let sent = ClientFrame.cmd(cid: 3, .answerPrompt(
+                id: session, token: token, call: "toolu_A", answer: answer, voice: true))
+            XCTAssertEqual(try object(sent)["voice"] as? Bool, true)
+            let back = try JSONDecoder().decode(ClientFrame.self, from: JSONEncoder().encode(sent))
+            XCTAssertEqual(back, sent)
+            guard case .cmd(3, .answerPrompt(_, _, _, _, _, let voice)) = back else { return XCTFail("\(back)") }
+            XCTAssertTrue(voice)
+        }
+    }
+
+    func testAnswerWithoutVoiceKeyDecodesFalse() throws {
+        let line = #"{"t":"cmd","cid":3,"op":"prompt.answer","id":"\#(session.uuidString)","token":"\#(token.uuidString)","call":"toolu_A","answer":"allow"}"#
+        let frame = try JSONDecoder().decode(ClientFrame.self, from: Data(line.utf8))
+        guard case .cmd(3, .answerPrompt(_, _, _, .allow, _, let voice)) = frame else { return XCTFail("\(frame)") }
+        XCTAssertFalse(voice)
+    }
+
+    func testNonVoiceAnswerEncodesNoVoiceKey() throws {
+        for answer: PromptAnswer in [.allow, .answers([[AnswerSelection(index: 0, label: "Red")]])] {
+            let json = try object(.cmd(cid: 3, .answerPrompt(
+                id: session, token: token, call: "toolu_A", answer: answer, voice: false)))
+            XCTAssertNil(json["voice"])
+        }
+    }
+
     func testAnInterruptIsOneFlatCommandThatRoundTrips() throws {
         let frame = ClientFrame.cmd(cid: 9, .interruptSession(id: session))
         let json = try object(frame)

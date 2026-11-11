@@ -809,7 +809,7 @@ final class FleetService: ObservableObject {
             }
             return
         }
-        if case .resolvePlan(let id, let token, let call, let approve, let feedback) = command {
+        if case .resolvePlan(let id, let token, let call, let approve, let feedback, _) = command {
             Task { @MainActor in
                 let result = await self.planGates.resolve(
                     session: id, call: call, approve: approve, feedback: feedback, token: token)
@@ -1708,7 +1708,7 @@ final class FleetService: ObservableObject {
             // Routed to `createSession(_:cid:)` by `handleCommand` before `apply` is ever reached.
             assertionFailure("session.new is answered by createSession(_:cid:)")
             return .err(cid: cid, code: "unhandled")
-        case .prompt(let id, let token, let text):
+        case .prompt(let id, let token, let text, _):
             // Every refusal, "no such tab" included, is the store's to make: it is the only
             // thing that knows the tab's agent, its status and whether it has a surface, and
             // splitting the checks across two files is how they drift. `sessionExists` above
@@ -1823,7 +1823,7 @@ final class FleetService: ObservableObject {
             // open, a rate limit) is no business of its own and never a reason to resend.
             // The service dedupes on `token`, so a resend after a lost ack costs nothing.
             lostMessages.handle(token: token, report: report)
-        case .answerPrompt(let id, let token, let call, let answer, let agent):
+        case .answerPrompt(let id, let token, let call, let answer, let agent, _):
             // Every refusal is the service's and the store's to make, for the reason `.prompt`
             // states: they are the only things that know the tab's agent, its status, its
             // transcript and its screen, and splitting the checks across two files is how they

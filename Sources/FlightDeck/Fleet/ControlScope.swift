@@ -100,13 +100,13 @@ enum ControlScope {
             return id == me
         case .renameSession(let id, _):
             return id == me
-        case .prompt(let id, _, _):
+        case .prompt(let id, _, _, _):
             return id == me
-        case .answerPrompt(let id, _, _, _, _):
+        case .answerPrompt(let id, _, _, _, _, _):
             return id == me
         case .annotatePlan(let id, _, _, _, _):
             return id == me
-        case .resolvePlan(let id, _, _, _, _):
+        case .resolvePlan(let id, _, _, _, _, _):
             return id == me
         case .abortPrompt(let id, _):
             return id == me

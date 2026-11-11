@@ -45,7 +45,7 @@ final class CLIEndToEndTests: XCTestCase {
         transport.disconnect()
 
         XCTAssertEqual(code, 0, "\(errors)")
-        guard case .prompt(session, _, "hi") = received else {
+        guard case .prompt(session, _, "hi", _) = received else {
             return XCTFail("the Mac never saw the prompt: \(String(describing: received))")
         }
     }
