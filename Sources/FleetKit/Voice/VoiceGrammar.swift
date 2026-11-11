@@ -160,7 +160,12 @@ public enum VoiceGrammar {
                 in: utterance, range: NSRange(utterance.startIndex..., in: utterance)),
               let r = Range(m.range(at: 1), in: utterance)
         else { return nil }
-        return String(utterance[r]).trimmed
+        // A spoken "please" at the end is politeness, not part of the feedback or answer.
+        var words = String(utterance[r]).trimmed.split(separator: " ").map(String.init)
+        if let last = words.last, last.lowercased().trimmingCharacters(in: .punctuationCharacters) == "please" {
+            words.removeLast()
+        }
+        return words.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: ",;: "))
     }
 
     /// Zero-based indices when every word is a number ("two", "2", "second", "option two",
@@ -187,13 +192,22 @@ public enum VoiceGrammar {
     /// The one option whose normalized label equals the utterance, or is within
     /// `max(1, label.count / 5)` edits of it. An exact match beats near ones; two near
     /// matches are ambiguous and give nil.
+    ///
+    /// **Short labels (under 4 characters) match exactly only**: one edit turns "no" or "so"
+    /// into "Go", and a wrong pick is worse than a retry. **A trailing parenthetical is
+    /// dropped from the label first**, since "Go (Recommended)" is read aloud as "Go".
     private static func uniqueLabel(_ norm: String, in options: [PromptQuestion.Option]) -> Int? {
-        let labels = options.map { normalize($0.label).joined(separator: " ") }
+        let labels = options.map { option -> String in
+            let bare = option.label.replacingOccurrences(
+                of: "\\s*[(\\[][^()\\[\\]]*[)\\]]\\s*$", with: "", options: .regularExpression)
+            let words = normalize(bare.isEmpty ? option.label : bare)
+            return words.joined(separator: " ")
+        }
         let exact = labels.indices.filter { labels[$0] == norm }
         if exact.count == 1 { return exact[0] }
         if exact.count > 1 { return nil }
         let near = labels.indices.filter {
-            !labels[$0].isEmpty && editDistance(labels[$0], norm) <= max(1, labels[$0].count / 5)
+            !labels[$0].isEmpty && editDistance(labels[$0], norm) <= (labels[$0].count < 4 ? 0 : max(1, labels[$0].count / 5))
         }
         return near.count == 1 ? near[0] : nil
     }

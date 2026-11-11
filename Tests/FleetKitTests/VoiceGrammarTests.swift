@@ -101,6 +101,23 @@ final class VoiceGrammarTests: XCTestCase {
         XCTAssertEqual(parse("use sqlit", c), .select([1]))
     }
 
+    func testShortLabelNeedsExactMatch() {
+        let c = ctx([q(["Skip", "Go"])])
+        XCTAssertEqual(parse("no", c), .noMatch)
+        XCTAssertEqual(parse("go", c), .select([1]))
+    }
+
+    func testLabelMatchIgnoresTrailingParenthetical() {
+        XCTAssertEqual(parse("go", ctx([q(["Go (Recommended)", "Skip"])])), .select([0]))
+        XCTAssertEqual(parse("go", ctx([q(["Go (Recommended)", "Go fast"])])), .select([0]))
+        XCTAssertEqual(parse("go", ctx([q(["Go (Recommended)", "Go (safe)"])])), .noMatch)
+    }
+
+    func testPayloadDropsTrailingPlease() {
+        XCTAssertEqual(parse("send back add tests please", gate), .sendBack("add tests"))
+        XCTAssertEqual(parse("something else use SQLite, please", ctx([q(["A", "B"])])), .other("use SQLite"))
+    }
+
     func testListOnMultiSelect() {
         let c = ctx([q(["A", "B", "C"], multi: true)])
         XCTAssertEqual(parse("one and three", c), .select([0, 2]))
