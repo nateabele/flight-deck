@@ -1282,8 +1282,10 @@ final class SessionTimelineModel {
 
     /// The veto, factored out of `blocked` so that method reads as "derive, record, return".
     /// Unchanged in behaviour: `.unreported` defers to this end, `.noPrompt` overrides it, and
-    /// a named call must match the one derived here.
-    private static func shown(derived: OpenPrompt?, call: OpenPromptIdentity) -> OpenPrompt? {
+    /// a named call must match the one derived here. Internal rather than private because voice
+    /// mode reads a dialog aloud from sources this model never saw (`FleetModel.fetchOpenPrompt`),
+    /// and a spoken "Allow?" needs the same veto a drawn one does.
+    static func shown(derived: OpenPrompt?, call: OpenPromptIdentity) -> OpenPrompt? {
         guard let derived else { return nil }
         switch call {
         case .unreported: return derived

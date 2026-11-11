@@ -27,7 +27,8 @@ final class FleetModelVoiceSeamTests: XCTestCase {
     private let hello = Box<[ServerFrame]>([])
 
     private func connectedModel(
-        commands: Box<[FleetCommand]>? = nil, openPrompt: WireOpenPrompt? = nil
+        commands: Box<[FleetCommand]>? = nil, openPrompt: WireOpenPrompt? = nil,
+        call: OpenPromptIdentity? = nil
     ) async throws -> FleetModel {
         let key = FleetDeviceKey.mint()
         let server = FleetSocketServer()
@@ -38,7 +39,7 @@ final class FleetModelVoiceSeamTests: XCTestCase {
                 sessions: [WireSession(
                     id: sessionID, title: "Home", agent: "claude",
                     activity: openPrompt == nil ? nil : "waiting",
-                    openPromptCall: openPrompt.map { .call($0.callID) } ?? .unreported,
+                    openPromptCall: call ?? openPrompt.map { .call($0.callID) } ?? .unreported,
                     openPrompt: openPrompt
                 )]
             )
@@ -158,6 +159,21 @@ final class FleetModelVoiceSeamTests: XCTestCase {
         model.fetchOpenPrompt(for: sessionID) { found = .some($0) }
         try await waitUntil { found != nil }
         XCTAssertEqual(found, .some(.permission(callID: "toolu_1", tool: "Bash", summary: "ls")))
+    }
+
+    /// The read-out must not speak a dialog the Mac has left: the same veto the timeline card
+    /// applies (`SessionTimelineModel.shown`). A named call that is not this one, or `.noPrompt`,
+    /// hides it; voice would otherwise offer "Allow?" for a command nobody is being asked about.
+    func testFetchOpenPromptAppliesTheMacsVeto() async throws {
+        let wire = WireOpenPrompt(callID: "toolu_1", kind: "permission", tool: "Bash", summary: "ls")
+        for call: OpenPromptIdentity in [.call("toolu_2"), .noPrompt] {
+            let model = try await connectedModel(openPrompt: wire, call: call)
+            var found: OpenPrompt??
+            model.fetchOpenPrompt(for: sessionID) { found = .some($0) }
+            try await waitUntil { found != nil }
+            XCTAssertEqual(found, .some(nil), "a dialog the Mac does not name (\(call)) is not read out")
+            server.stop()
+        }
     }
 
     func testInterruptSendsInterruptSession() async throws {

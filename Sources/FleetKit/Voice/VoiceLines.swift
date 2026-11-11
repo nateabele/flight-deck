@@ -16,6 +16,22 @@ public enum VoiceLines {
     public static let noSession = "No session in focus."
     public static let useScreen = "Use the screen"
     public static let waitingNotWorking = "It's waiting on you, not working."
+    /// The acks for an allow, and for a confirmed readback (§4.7 "two or three words").
+    public static let allowed = "Allowed."
+    public static let approved = "Approved."
+    public static let interrupted = "Interrupted."
+    /// After a reply cut to its brief (§6.3).
+    public static let readMoreOffer = "Say read more for the rest."
+    /// "Read it" on a session whose agent has said nothing since the last prompt.
+    public static let nothingToRead = "Nothing to read."
+    /// "Read more" after the last chunk.
+    public static let endOfReply = "That's the end."
+
+    /// "Answered: Go." The labels of every pick, in question order, as the agent will see them.
+    public static func answered(_ labels: [String]) -> String {
+        let spoken = labels.map { stripEnd(SpokenText.clean($0)) }.filter { !$0.isEmpty }
+        return spoken.isEmpty ? "Answered." : "Answered: \(spoken.joined(separator: ", "))."
+    }
 
     // MARK: Announcements (§4.2)
 

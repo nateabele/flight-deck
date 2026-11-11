@@ -102,9 +102,38 @@ final class FakeFleetPort: VoiceFleetPort {
     var items: [UUID: [TimelineItem]] = [:]
     var prompts: [UUID: OpenPrompt] = [:]
 
-    func sendPrompt(_ command: FleetCommand, then completion: @escaping (Result<Void, FleetRequestError>) -> Void) {}
-    func answerPrompt(_ command: FleetCommand, then completion: @escaping (Result<Void, FleetRequestError>) -> Void) {}
-    func interrupt(_ id: UUID, then completion: @escaping (Result<Void, FleetRequestError>) -> Void) {}
+    /// Every `sendPrompt` and `answerPrompt` command, in order.
+    private(set) var sentCommands: [FleetCommand] = []
+    private(set) var interrupts: [UUID] = []
+    /// What every send answers, at once. Nil holds each completion in `held` until `release`.
+    var reply: Result<Void, FleetRequestError>? = .success(())
+    private var held: [(Result<Void, FleetRequestError>) -> Void] = []
+
+    func sendPrompt(_ command: FleetCommand, then completion: @escaping (Result<Void, FleetRequestError>) -> Void) {
+        sentCommands.append(command)
+        answer(completion)
+    }
+
+    func answerPrompt(_ command: FleetCommand, then completion: @escaping (Result<Void, FleetRequestError>) -> Void) {
+        sentCommands.append(command)
+        answer(completion)
+    }
+
+    func interrupt(_ id: UUID, then completion: @escaping (Result<Void, FleetRequestError>) -> Void) {
+        interrupts.append(id)
+        answer(completion)
+    }
+
+    private func answer(_ completion: @escaping (Result<Void, FleetRequestError>) -> Void) {
+        if let reply { completion(reply) } else { held.append(completion) }
+    }
+
+    /// Answers every held send with `result`.
+    func release(_ result: Result<Void, FleetRequestError>) {
+        let waiting = held
+        held = []
+        waiting.forEach { $0(result) }
+    }
 
     func latestItems(for session: UUID, then completion: @escaping (Result<[TimelineItem], FleetRequestError>) -> Void) {
         completion(.success(items[session] ?? []))

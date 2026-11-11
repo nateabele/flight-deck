@@ -414,12 +414,18 @@ final class VoiceSession {
         }
     }
 
+    /// Sessions whose "finished" line the flood cap swallowed since the last call, for the
+    /// status digest's "And four more finished." Taking them resets the count, so a second
+    /// "status" does not repeat it.
+    func takeDroppedFinished() -> Int { announcer.takeDropped() }
+
     /// Speaks the prompt itself, in the fixed shapes of §4.4, and opens the follow-up window. A
     /// plan gate wins over a dialog: while a gate is open the dialog *is* the gate, and the
     /// snapshot carries it. A dialog may need a page fetched (a session nobody opened), so it is
     /// spoken when the fetch answers, if voice mode is still on and the session still waiting.
-    /// Nothing is spoken for a sign-in, or when no dialog can be found.
-    private func readOut(_ session: WireSession) {
+    /// Nothing is spoken for a sign-in, or when no dialog can be found. Internal so the
+    /// commander reads a prompt in the same shapes ("next", and after "That question moved on").
+    func readOut(_ session: WireSession) {
         if let gate = session.planGate {
             let line = VoiceLines.planReady(session.title, planTitle: SpokenText.planTitle(gate.plan))
             queue.enqueue(line, tier: 1, earcon: nil, opensFollowUp: true)

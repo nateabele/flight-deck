@@ -36,21 +36,35 @@ extension FleetModel: VoiceFleetPort {
     }
 
     func openPrompt(for session: UUID) -> OpenPrompt? {
-        timelineModels[session]?.blockedPrompt
+        vetoed(timelineModels[session]?.blockedPrompt, for: session)
     }
 
     /// Cheapest source first: a live timeline model already ran the open-call rule; else the
     /// Mac's own words when the session carries them (`WireOpenPrompt`, for agents whose
     /// transcript cannot); else one latest page and the same rule (`OpenPrompt.find`) the
     /// timeline model would run, with the session's agent and activity.
+    ///
+    /// **Every source goes through the Mac's veto**, the one the timeline card applies
+    /// (`SessionTimelineModel.shown`): a page fetched a beat ago, or a timeline model whose
+    /// status inputs lag the snapshot, can still name a dialog the Mac has left, and voice would
+    /// then ask "Allow?" about a command nobody is being asked about. The veto reads the
+    /// session's `openPromptCall` when the answer is ready, not when it was asked for.
     func fetchOpenPrompt(for session: UUID, then completion: @escaping (OpenPrompt?) -> Void) {
-        if let model = timelineModels[session] { return completion(model.blockedPrompt) }
+        if let model = timelineModels[session] { return completion(vetoed(model.blockedPrompt, for: session)) }
         guard let wire = voiceSessions.first(where: { $0.id == session }) else { return completion(nil) }
-        if let open = wire.openPrompt?.prompt { return completion(open) }
-        latestItems(for: session) { result in
-            completion((try? result.get()).flatMap {
+        if let open = wire.openPrompt?.prompt { return completion(vetoed(open, for: session)) }
+        latestItems(for: session) { [weak self] result in
+            let derived = (try? result.get()).flatMap {
                 OpenPrompt.find(in: $0, agent: wire.agent, activity: wire.activity)
-            })
+            }
+            completion(self?.vetoed(derived, for: session))
         }
+    }
+
+    /// `derived`, unless the session's `openPromptCall` says the Mac has moved past it. A
+    /// session no longer in the fleet has nothing open.
+    private func vetoed(_ derived: OpenPrompt?, for session: UUID) -> OpenPrompt? {
+        guard let wire = voiceSessions.first(where: { $0.id == session }) else { return nil }
+        return SessionTimelineModel.shown(derived: derived, call: wire.openPromptCall)
     }
 }

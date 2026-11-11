@@ -83,4 +83,10 @@ final class VoiceLinesTests: XCTestCase {
         XCTAssertEqual(VoiceLines.retry(optionCount: 2), "Say a number, one or two.")
         XCTAssertEqual(VoiceLines.retry(optionCount: 1), "Say one.")
     }
+
+    func testAnswered() {
+        XCTAssertEqual(VoiceLines.answered(["Go"]), "Answered: Go.")
+        XCTAssertEqual(VoiceLines.answered(["Rust", "`SQLite`."]), "Answered: Rust, SQLite.")
+        XCTAssertEqual(VoiceLines.answered([]), "Answered.")
+    }
 }

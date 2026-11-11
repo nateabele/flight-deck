@@ -1,0 +1,453 @@
+import FleetKit
+import XCTest
+@testable import FlightDeckMobile
+
+/// What an utterance does to the target (spec §4.3, §4.4, §4.6, §4.7, §6.2): the commander over
+/// a real `VoiceSession`, with a fake fleet, speaker and clock.
+@MainActor
+final class VoiceCommanderTests: XCTestCase {
+    private var fleet: FakeFleetPort!
+    private var speaker: FakeSpeaker!
+    private var clock: ManualClock!
+    private var settings: VoiceSettings!
+    private var voice: VoiceSession!
+    private var commander: VoiceCommander!
+
+    private let seed = UUID()
+    private let auth = UUID()
+
+    private let rustOrGo = PromptQuestion(
+        question: "Which language?", options: [.init(label: "Rust"), .init(label: "Go (Recommended)"), .init(label: "Zig")]
+    )
+
+    override func setUp() async throws {
+        try await super.setUp()
+        fleet = FakeFleetPort()
+        speaker = FakeSpeaker()
+        clock = ManualClock()
+        settings = isolatedVoiceSettings()
+        // No follow-up window: it opens the mic and holds the queue, which is VoiceSession's to test.
+        settings.followUpSeconds = 0
+        voice = VoiceSession(
+            fleet: fleet, settings: settings, makeListener: { FakeListener() },
+            speaker: speaker, audio: FakeVoiceAudio(), permissions: FakePermissions(),
+            scheduler: clock.scheduler
+        )
+        fleet.voiceSessions = [session(seed, "Seed", "idle"), session(auth, "Auth", "idle")]
+        let on = await voice.turnOn()
+        XCTAssertTrue(on)
+        fleet.publish(fleet.voiceSessions)
+        commander = VoiceCommander(fleet: fleet, session: voice, scheduler: clock.scheduler)
+        voice.focusedSession = seed
+    }
+
+    private func session(
+        _ id: UUID, _ title: String, _ activity: String?, planGate: WirePlanGate? = nil,
+        call: OpenPromptIdentity = .unreported
+    ) -> WireSession {
+        WireSession(id: id, title: title, agent: "claude", activity: activity, planGate: planGate, openPromptCall: call)
+    }
+
+    /// Replaces one session in the fleet without telling the announcer, so only the commander
+    /// sees the change.
+    private func set(_ id: UUID, _ change: (inout WireSession) -> Void) {
+        guard let i = fleet.voiceSessions.firstIndex(where: { $0.id == id }) else { return }
+        change(&fleet.voiceSessions[i])
+    }
+
+    private func waiting(on prompt: OpenPrompt, _ id: UUID? = nil) {
+        let id = id ?? seed
+        set(id) {
+            $0.activity = "waiting"
+            $0.openPromptCall = .call(prompt.callID)
+        }
+        fleet.prompts[id] = prompt
+    }
+
+    private func gate(_ call: String = "toolu_plan") -> WirePlanGate {
+        WirePlanGate(callID: call, tier: "verdict", plan: "# Seed the cache\n\nSteps.", startedAt: "", annotationCount: 0)
+    }
+
+    /// Every line spoken so far, letting each finish so the queue moves on.
+    private var spoken: [String] {
+        for _ in 0..<40 { speaker.finishCurrent() }
+        return speaker.spoken
+    }
+
+    private func say(_ text: String) { commander.handle(text) }
+
+    // MARK: Prompts (§4.6, §4.7 implicit)
+
+    func testSentPromptCarriesVoiceTrue() {
+        say("fix the build")
+        XCTAssertTrue(fleet.sentCommands.isEmpty, "a prompt waits out the undo")
+        guard case .undo(let text, let deadline)? = commander.pending else { return XCTFail("no undo pending") }
+        XCTAssertEqual(text, "fix the build")
+        XCTAssertEqual(deadline, clock.now.addingTimeInterval(2))
+
+        clock.advance(2)
+        guard case .prompt(let id, let token, let text2, let isVoice)? = fleet.sentCommands.first else {
+            return XCTFail("sent \(fleet.sentCommands)")
+        }
+        XCTAssertEqual(id, seed)
+        XCTAssertEqual(text2, "fix the build")
+        XCTAssertTrue(isVoice)
+        XCTAssertNil(commander.pending)
+        XCTAssertEqual(spoken.last, "Sent.")
+
+        // The ack is not the turn; the Mac typing the prompt is (§6.2).
+        XCTAssertTrue(voice.turns.active.isEmpty)
+        fleet.onPromptTyped?(seed, token)
+        XCTAssertEqual(voice.turns.active, [seed])
+    }
+
+    func testEachSendHasAFreshToken() {
+        say("one thing")
+        clock.advance(2)
+        say("another thing")
+        clock.advance(2)
+        let tokens = fleet.sentCommands.compactMap { command -> UUID? in
+            if case .prompt(_, let token, _, _) = command { return token }
+            return nil
+        }
+        XCTAssertEqual(tokens.count, 2)
+        XCTAssertNotEqual(tokens[0], tokens[1])
+    }
+
+    func testUndoCancelsBeforeSend() {
+        say("fix the build")
+        clock.advance(1)
+        commander.undo()
+        XCTAssertNil(commander.pending)
+        clock.advance(5)
+        XCTAssertTrue(fleet.sentCommands.isEmpty)
+        XCTAssertFalse(spoken.contains("Sent."))
+
+        // "stop" cancels it too.
+        say("fix the build")
+        say("stop")
+        clock.advance(5)
+        XCTAssertTrue(fleet.sentCommands.isEmpty)
+        XCTAssertNil(commander.pending)
+    }
+
+    func testVoiceOffDropsPendingCommand() {
+        say("fix the build")
+        voice.turnOff()
+        clock.advance(5)
+        XCTAssertTrue(fleet.sentCommands.isEmpty)
+        XCTAssertTrue(spoken.isEmpty)
+    }
+
+    func testDisconnectedRefusesAndQueuesNothing() {
+        fleet.isConnected = false
+        say("fix the build")
+        XCTAssertEqual(spoken.last, VoiceLines.notConnected)
+        XCTAssertNil(commander.pending)
+        clock.advance(5)
+        XCTAssertTrue(fleet.sentCommands.isEmpty)
+    }
+
+    func testDisconnectedFailureSpeaksNotConnected() {
+        fleet.reply = .failure(.disconnected)
+        say("fix the build")
+        clock.advance(2)
+        XCTAssertEqual(fleet.sentCommands.count, 1)
+        XCTAssertEqual(spoken.last, VoiceLines.notConnected)
+        XCTAssertFalse(spoken.contains("Sent."))
+    }
+
+    // MARK: Permission (§4.6)
+
+    func testAllowSendsAtOnceAndBeginsTurn() {
+        waiting(on: .permission(callID: "toolu_1", tool: "Bash", summary: "ls"))
+        say("yes")
+        guard case .answerPrompt(let id, _, let call, let answer, _, let isVoice)? = fleet.sentCommands.first else {
+            return XCTFail("sent \(fleet.sentCommands)")
+        }
+        XCTAssertEqual(id, seed)
+        XCTAssertEqual(call, "toolu_1")
+        XCTAssertEqual(answer, .allow)
+        XCTAssertTrue(isVoice)
+        XCTAssertNil(commander.pending, "allow does not wait out an undo")
+        XCTAssertEqual(spoken.last, VoiceLines.allowed)
+        XCTAssertEqual(voice.turns.active, [seed], "an acked allow begins the voice turn")
+    }
+
+    func testDenyIsNotAVoiceTurn() {
+        waiting(on: .permission(callID: "toolu_1", tool: "Bash", summary: "ls"))
+        say("deny")
+        guard case .answerPrompt(_, _, _, let answer, _, _)? = fleet.sentCommands.first else {
+            return XCTFail("sent \(fleet.sentCommands)")
+        }
+        XCTAssertEqual(answer, .deny)
+        XCTAssertEqual(spoken.last, VoiceLines.denied)
+        XCTAssertTrue(voice.turns.active.isEmpty)
+    }
+
+    func testPromptChangedFailureSpeaksMovedOnAndRereads() {
+        waiting(on: .permission(callID: "toolu_1", tool: "Bash", summary: "ls"))
+        fleet.reply = nil
+        say("allow")
+        // The Mac had already moved to the next dialog.
+        waiting(on: .permission(callID: "toolu_2", tool: "Edit", summary: "main.swift"))
+        fleet.release(.failure(.server(code: "prompt_changed")))
+        XCTAssertEqual(Array(spoken.suffix(2)), [
+            VoiceLines.movedOn,
+            VoiceLines.permission("Seed", tool: "Edit", summary: "main.swift"),
+        ])
+        XCTAssertTrue(voice.turns.active.isEmpty)
+    }
+
+    // MARK: Questions (§4.6, §4.7)
+
+    func testAnswerWaitsOutUndoThenAcks() {
+        waiting(on: .question(callID: "toolu_q", [rustOrGo]))
+        say("go")
+        XCTAssertTrue(fleet.sentCommands.isEmpty)
+        clock.advance(2)
+        guard case .answerPrompt(_, _, let call, let answer, _, let isVoice)? = fleet.sentCommands.first else {
+            return XCTFail("sent \(fleet.sentCommands)")
+        }
+        XCTAssertEqual(call, "toolu_q")
+        XCTAssertEqual(answer, .answers([[AnswerSelection(index: 1, label: "Go (Recommended)")]]))
+        XCTAssertTrue(isVoice)
+        XCTAssertEqual(spoken.last, "Answered: Go (Recommended).")
+        XCTAssertEqual(voice.turns.active, [seed])
+    }
+
+    func testMultiQuestionFormWalksThenSendsOnce() {
+        let db = PromptQuestion(header: "Storage", question: "Which database?", options: [.init(label: "Postgres"), .init(label: "SQLite")])
+        waiting(on: .question(callID: "toolu_q", [rustOrGo, db]))
+        say("one")
+        XCTAssertNil(commander.pending, "the form is not done")
+        XCTAssertEqual(spoken.last, VoiceLines.question(db, offerOther: false))
+        say("two")
+        clock.advance(2)
+        XCTAssertEqual(fleet.sentCommands.count, 1, "one send for the whole form")
+        guard case .answerPrompt(_, _, _, let answer, _, _)? = fleet.sentCommands.first else {
+            return XCTFail("sent \(fleet.sentCommands)")
+        }
+        XCTAssertEqual(answer, .answers([
+            [AnswerSelection(index: 0, label: "Rust")],
+            [AnswerSelection(index: 1, label: "SQLite")],
+        ]))
+        XCTAssertEqual(spoken.last, "Answered: Rust, SQLite.")
+    }
+
+    func testSomethingElseSendsTypedAnswer() {
+        set(seed) { $0.acceptsTypedAnswers = true }
+        waiting(on: .question(callID: "toolu_q", [rustOrGo]))
+        say("something else: use C")
+        clock.advance(2)
+        guard case .answerPrompt(_, _, _, let answer, _, _)? = fleet.sentCommands.first else {
+            return XCTFail("sent \(fleet.sentCommands)")
+        }
+        XCTAssertEqual(answer, .answers([[AnswerSelection.typed("use C", optionCount: 3)]]))
+        XCTAssertEqual(spoken.last, "Answered: use C.")
+    }
+
+    func testNoMatchRetriesThenUseScreen() {
+        waiting(on: .question(callID: "toolu_q", [rustOrGo]))
+        say("banana")
+        say("banana")
+        say("banana")
+        XCTAssertEqual(spoken, [
+            VoiceLines.retry(optionCount: 3),
+            VoiceLines.question(rustOrGo, offerOther: false),
+            VoiceLines.useScreen,
+        ])
+        XCTAssertTrue(fleet.sentCommands.isEmpty)
+    }
+
+    /// Review Focus: the prompt moves on while undo is pending. Dropped, never sent against
+    /// the new prompt, and the new one is read.
+    func testPendingAnswerDroppedWhenPromptChanges() {
+        waiting(on: .question(callID: "toolu_q", [rustOrGo]))
+        say("two")
+        clock.advance(1)
+        let next = PromptQuestion(question: "Ship it?", options: [.init(label: "Yes"), .init(label: "No")])
+        waiting(on: .question(callID: "toolu_next", [next]))
+        clock.advance(1)
+        XCTAssertTrue(fleet.sentCommands.isEmpty, "never sent against the new prompt")
+        XCTAssertNil(commander.pending)
+        XCTAssertEqual(Array(spoken.suffix(2)), [VoiceLines.movedOn, VoiceLines.question(next, offerOther: false)])
+    }
+
+    // MARK: Plan gate (§4.6, §4.7 readback)
+
+    func testApproveReadsBackAndWaitsForConfirm() {
+        set(seed) { $0.activity = "waiting"; $0.planGate = gate() }
+        say("approve")
+        XCTAssertTrue(fleet.sentCommands.isEmpty)
+        XCTAssertEqual(spoken.last, "Approve the plan for Seed. Say confirm.")
+        guard case .readback(_, let deadline)? = commander.pending else { return XCTFail("no readback") }
+        XCTAssertEqual(deadline, clock.now.addingTimeInterval(8))
+
+        say("confirm")
+        guard case .resolvePlan(let id, _, let call, let approve, let feedback, let isVoice)? = fleet.sentCommands.first else {
+            return XCTFail("sent \(fleet.sentCommands)")
+        }
+        XCTAssertEqual(id, seed)
+        XCTAssertEqual(call, "toolu_plan")
+        XCTAssertTrue(approve)
+        XCTAssertNil(feedback)
+        XCTAssertTrue(isVoice)
+        XCTAssertEqual(spoken.last, VoiceLines.approved)
+        XCTAssertNil(commander.pending)
+    }
+
+    func testReadbackRefusesYes() {
+        set(seed) { $0.activity = "waiting"; $0.planGate = gate() }
+        say("approve")
+        say("yes")
+        XCTAssertNil(commander.pending, "anything but confirm cancels the readback")
+        say("confirm")
+        clock.advance(10)
+        XCTAssertFalse(fleet.sentCommands.contains { if case .resolvePlan = $0 { return true }; return false })
+    }
+
+    func testReadbackTimesOutAfterEightSeconds() {
+        set(seed) { $0.activity = "waiting"; $0.planGate = gate() }
+        say("approve")
+        clock.advance(7.9)
+        XCTAssertNotNil(commander.pending)
+        clock.advance(0.1)
+        XCTAssertNil(commander.pending)
+        say("confirm")
+        clock.advance(10)
+        XCTAssertFalse(fleet.sentCommands.contains { if case .resolvePlan = $0 { return true }; return false })
+    }
+
+    func testPendingApproveDroppedWhenGateChanges() {
+        set(seed) { $0.activity = "waiting"; $0.planGate = gate() }
+        say("approve")
+        set(seed) { $0.planGate = self.gate("toolu_plan2") }
+        say("confirm")
+        XCTAssertTrue(fleet.sentCommands.isEmpty)
+        XCTAssertEqual(Array(spoken.suffix(2)), [
+            VoiceLines.movedOn, VoiceLines.planReady("Seed", planTitle: "Seed the cache"),
+        ])
+    }
+
+    func testSendBackWaitsOutUndo() {
+        set(seed) { $0.activity = "waiting"; $0.planGate = gate() }
+        say("send back, add tests first")
+        XCTAssertTrue(fleet.sentCommands.isEmpty)
+        clock.advance(2)
+        guard case .resolvePlan(_, _, _, let approve, let feedback, let isVoice)? = fleet.sentCommands.first else {
+            return XCTFail("sent \(fleet.sentCommands)")
+        }
+        XCTAssertFalse(approve)
+        XCTAssertEqual(feedback, "add tests first")
+        XCTAssertTrue(isVoice)
+        XCTAssertEqual(spoken.last, VoiceLines.sentBack)
+        XCTAssertTrue(voice.turns.active.isEmpty, "a send-back is not a voice turn")
+    }
+
+    /// A gate wins over the dialog under it: "approve" on an ExitPlanMode permission is the
+    /// plan's approve, read back, never an allow sent at once.
+    func testGateWinsOverPermissionUnderIt() {
+        waiting(on: .permission(callID: "toolu_plan", tool: "ExitPlanMode", summary: nil))
+        set(seed) { $0.planGate = gate() }
+        say("approve")
+        XCTAssertTrue(fleet.sentCommands.isEmpty)
+        guard case .readback? = commander.pending else { return XCTFail("no readback") }
+    }
+
+    // MARK: Interrupt (§4.6, §6.1)
+
+    func testInterruptReadsBackOnBusyTarget() {
+        set(seed) { $0.activity = "busy" }
+        say("cancel that")
+        XCTAssertTrue(fleet.interrupts.isEmpty)
+        XCTAssertEqual(spoken.last, "Interrupt the agent for Seed. Say confirm.")
+        say("confirm")
+        XCTAssertEqual(fleet.interrupts, [seed])
+        XCTAssertEqual(spoken.last, VoiceLines.interrupted)
+    }
+
+    func testInterruptOnWaitingTargetSaysWaitingNotWorking() {
+        waiting(on: .permission(callID: "toolu_1", tool: "Bash", summary: "ls"))
+        say("interrupt")
+        XCTAssertNil(commander.pending)
+        XCTAssertEqual(spoken.last, VoiceLines.waitingNotWorking)
+        XCTAssertTrue(fleet.interrupts.isEmpty)
+    }
+
+    // MARK: Target (§4.3)
+
+    /// Review Focus: commands that need a target say so; fleet commands still work.
+    func testTargetlessCommandSaysNoSession() {
+        voice.focusedSession = nil
+        XCTAssertNil(voice.target)
+        say("fix the build")
+        say("read it")
+        clock.advance(5)
+        XCTAssertTrue(fleet.sentCommands.isEmpty)
+        XCTAssertEqual(spoken, [VoiceLines.noSession, VoiceLines.noSession])
+        say("status")
+        XCTAssertEqual(spoken.last, "Nothing needs you.")
+    }
+
+    func testPendingCommandForClosedTabSaysNoSession() {
+        say("fix the build")
+        fleet.voiceSessions.removeAll { $0.id == seed }
+        clock.advance(2)
+        XCTAssertTrue(fleet.sentCommands.isEmpty)
+        XCTAssertEqual(spoken.last, VoiceLines.noSession)
+    }
+
+    func testNextMovesTargetToNextWaitingSession() {
+        voice.focusedSession = nil
+        voice.setTarget(seed)
+        waiting(on: .permission(callID: "toolu_a", tool: "Bash", summary: "make"), auth)
+        say("next")
+        XCTAssertEqual(voice.target, auth)
+        XCTAssertEqual(spoken.last, VoiceLines.permission("Auth", tool: "Bash", summary: "make"))
+    }
+
+    func testOpenItRequestsOpen() {
+        say("open it")
+        XCTAssertEqual(voice.requestedOpen, seed)
+    }
+
+    // MARK: Status and read-outs
+
+    func testStatusDigest() {
+        var stopped = session(UUID(), "Builder", "idle")
+        stopped.apiError = SessionAPIError(status: 529, kind: "overloaded_error", isTransient: true)
+        fleet.voiceSessions = [
+            session(seed, "Seed", "waiting"), session(auth, "Auth work here today", "waiting"),
+            stopped, session(UUID(), "A", "busy"), session(UUID(), "B", "busy"),
+        ]
+        say("who's waiting")
+        XCTAssertEqual(spoken.last, "Two need you: Seed, Auth work here today. One stopped. Two working.")
+    }
+
+    func testReadItReadsBriefThenMore() {
+        let long = (1...12).map { "Sentence number \($0) has a few words in it." }.joined(separator: " ")
+        fleet.items[seed] = [
+            TimelineItem(id: "1#0", kind: .userTurn, status: .complete, body: .init(text: "go")),
+            TimelineItem(id: "2#0", kind: .assistantText, status: .complete, body: .init(text: long)),
+        ]
+        say("read it")
+        XCTAssertEqual(
+            spoken.last,
+            "Sentence number 1 has a few words in it. Sentence number 2 has a few words in it. "
+                + VoiceLines.readMoreOffer
+        )
+        say("read more")
+        XCTAssertEqual(spoken.last, (3...6).map { "Sentence number \($0) has a few words in it." }.joined(separator: " "))
+    }
+
+    func testReadItSpeaksAShortReplyWhole() {
+        fleet.items[seed] = [
+            TimelineItem(id: "2#0", kind: .assistantText, status: .complete, body: .init(text: "Done. Tests pass. Pushed.")),
+        ]
+        say("read it")
+        XCTAssertEqual(spoken.last, "Done. Tests pass. Pushed.")
+        say("more")
+        XCTAssertEqual(spoken.last, VoiceLines.endOfReply)
+    }
+}
