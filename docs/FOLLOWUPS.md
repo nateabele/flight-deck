@@ -3372,12 +3372,17 @@ lists the deliberate departures; this is what is unverified or not built.
 - **The GUI checklist is the maintainer's:** Settings → Cloud and the Set up… sheet (sign-ins, Tailscale
   Connect, budget, the Test button), and the four manual checks at the end of
   [the plan](superpowers/plans/2026-10-07-cloud-infra-hosts.md#manual-checks-nates).
-- **Tailscale Connect has not run against a live tailnet.** It is tested against fakes only:
-  one copied `tskey-api-…` token writes the policy, creates the OAuth client
-  (`keyType: "client"`, scopes `auth_keys` + `devices:core`, `tag:flightdeck-cloud`), and revokes
-  itself. Unconfirmed live: that a token can revoke itself, and that `devices:core` alone covers
-  the devices list (the API reference says it does). The client saved on the maintainer's Mac before this
-  change has the `all` scope; Reconnect replaces it, leaving the hand-made one in place.
+- **Tailscale Connect ran live on 2026-11-10 (tailnet `nateabele.github`).** The token revoked
+  itself: Tailscale lists it under Invalidated within seconds. The saved client
+  (`kgV5nAsuwd11CNTRL`) exchanges for scopes `devices:core auth_keys`, and both `GET /devices`
+  and `GET /keys` return 200 with it. Open items:
+  - The earlier hand-made client with the `all` scope is still on Tailscale's Trust
+    credentials page. Connect leaves clients it didn't make in place, so delete it by hand.
+  - The checklist that Connect now shows until Close (commit d39498827) has render tests and
+    unit tests only. Its running state, and a live failure part-way through, haven't been
+    seen in the app.
+  - Minting an auth key and enrolling a real cloud machine with the new client is still the
+    end-to-end check that remains (see the live-cloud items above).
 - **GCP SKU descriptions and the price fixture are unverified against a live catalog.**
   `GCPMachineTypes` maps a machine family to the SKU description stem it expects (`N2D AMD
   Instance`, `Nvidia L4`…), and `Fixtures/prices/gcp-skus-compute.json` is constructed, not
