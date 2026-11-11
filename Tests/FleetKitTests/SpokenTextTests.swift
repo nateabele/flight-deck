@@ -10,6 +10,12 @@ final class SpokenTextTests: XCTestCase {
         XCTAssertEqual(SpokenText.clean("Only.\n```\nunterminated"), "Only.")
     }
 
+    /// The phone says "<title> replied with code. It's on screen." when this is empty.
+    func testCodeOnlyReplyCleansToEmpty() {
+        XCTAssertEqual(SpokenText.clean("```swift\nlet x = 1\n```"), "")
+        XCTAssertEqual(SpokenText.clean("\n  ```\nls\n```\n \n"), "")
+    }
+
     func testInlineCodeBecomesItsWords() {
         XCTAssertEqual(SpokenText.clean("Run `git push` now"), "Run git push now")
     }
@@ -127,6 +133,9 @@ final class SpokenTextTests: XCTestCase {
         XCTAssertEqual(SpokenText.shortTitle("  two   words "), "two words")
         XCTAssertEqual(SpokenText.shortTitle(""), "A session")
         XCTAssertEqual(SpokenText.shortTitle("  \n "), "A session")
+        XCTAssertEqual(SpokenText.shortTitle("🚀"), "A session")
+        XCTAssertEqual(SpokenText.shortTitle("🚀 ✨"), "A session")
+        XCTAssertEqual(SpokenText.shortTitle("🚀 Seed repo work today now"), "Seed repo work today")
     }
 
     private func item(_ n: Int, _ kind: TimelineItem.Kind, _ text: String) -> TimelineItem {

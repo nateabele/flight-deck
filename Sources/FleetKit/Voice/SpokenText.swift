@@ -118,7 +118,10 @@ public enum SpokenText {
 
     /// A tab title cut to its first four words, so an announcement names a session briefly.
     public static func shortTitle(_ title: String) -> String {
+        // Words with no letter or digit (emoji, lone punctuation) are dropped: TTS reads them as
+        // noise or their long Unicode names. An emoji-only title therefore falls back too.
         let words = title.split(whereSeparator: { $0.isWhitespace })
+            .filter { $0.contains(where: { $0.isLetter || $0.isNumber }) }
         guard !words.isEmpty else { return "A session" }
         return words.prefix(4).joined(separator: " ")
     }
