@@ -44,6 +44,11 @@ struct FleetListScreen: View {
     /// `FleetRequestError`, so the alert below has nothing left to switch on.
     @State private var searchOpenFailure: String?
 
+    /// The app's voice mode, for the settings sheet. Nil in a screen built without the app (a
+    /// test), which then offers no voice settings.
+    @Environment(VoiceSession.self) private var voice: VoiceSession?
+    @State private var showsVoiceSettings = false
+
 
     var body: some View {
         NavigationStack(path: Bindable(model).path) {
@@ -214,13 +219,22 @@ struct FleetListScreen: View {
                 // Behind a menu rather than sitting in the toolbar as a bare destructive
                 // button. Unpairing is rare and irreversible without the Mac in hand; it does
                 // not earn the one always-visible action slot on the screen.
+                // Voice mode on and off (voice spec §4.1). Its own slot rather than a menu row:
+                // it is used every time voice is, and its fill says whether voice is on.
+                ToolbarItem { VoiceToggle() }
                 ToolbarItem {
                     Menu {
+                        if voice != nil {
+                            Button("Voice settings…") { showsVoiceSettings = true }
+                        }
                         Button("Unpair…", role: .destructive) { confirmingUnpair = true }
                     } label: {
                         Label("More", systemImage: "ellipsis.circle")
                     }
                 }
+            }
+            .sheet(isPresented: $showsVoiceSettings) {
+                if let voice { VoiceSettingsSheet(settings: voice.settings) }
             }
             .confirmationDialog(
                 "Unpair from \(model.macName)? This phone will stop receiving your sessions.",

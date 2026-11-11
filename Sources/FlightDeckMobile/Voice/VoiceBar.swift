@@ -1,0 +1,309 @@
+import FleetKit
+import SwiftUI
+
+/// What the voice bar shows, worked out from the session, the commander and the fleet so the
+/// rules are tested without rendering (spec §4.1, §4.3, §4.7).
+///
+/// **One line of text, chosen in a fixed order.** The bar has room for one sentence, and four
+/// things want it: the words being heard, a readback waiting for "confirm", a command waiting
+/// out its Undo, and the line being spoken. They are taken in that order. What is being heard
+/// wins over everything, because it is the maintainer's own voice and the only proof the mic is
+/// open. A readback wins over the spoken line, because the spoken line *is* the readback
+/// ("… Say confirm."), and the bar restates the act without the instruction it shows as its own
+/// hint.
+///
+/// **Colour for exceptions only** (mobile spec §3): accent while the mic is open, amber while a
+/// readback waits on the maintainer, nothing otherwise. An Undo window is not coloured: it goes
+/// on its own unless touched, and nothing about it needs him.
+struct VoiceBarState: Equatable {
+    enum Tone: Equatable {
+        case neutral
+        /// The mic is open.
+        case live
+        /// A readback waits for "confirm".
+        case needsYou
+    }
+
+    /// Up while voice mode is on, and also while a refused start's reason is unread: the
+    /// toggle stays off then, and the bar is where the reason is said.
+    let isVisible: Bool
+    let isOn: Bool
+    let targetID: UUID?
+    /// The target's short title, for the chip.
+    let targetTitle: String?
+    let transcript: String?
+    let showsUndo: Bool
+    let confirmHint: String?
+    let isListening: Bool
+    let tone: Tone
+    let error: String?
+
+    static let confirmWord = "Say confirm"
+
+    var targetLabel: String { targetTitle.map { "Talking to \($0)" } ?? "No session" }
+
+    @MainActor
+    init(session: VoiceSession, commander: VoiceCommander?, sessions: [WireSession]) {
+        isOn = session.isOn
+        error = session.lastError
+        isVisible = session.isOn || session.lastError != nil
+        let target = session.target.flatMap { id in sessions.first { $0.id == id } }
+        targetID = target?.id
+        targetTitle = target.map { SpokenText.shortTitle($0.title) }
+
+        var heard: String?
+        if case .listening(let partial) = session.phase {
+            isListening = true
+            let words = partial.trimmingCharacters(in: .whitespacesAndNewlines)
+            heard = words.isEmpty ? nil : words
+        } else {
+            isListening = false
+        }
+        var spoken: String?
+        if case .speaking(let line) = session.phase { spoken = line }
+
+        switch commander?.pending {
+        case .readback(let action, _)?:
+            showsUndo = false
+            confirmHint = Self.confirmWord
+            tone = .needsYou
+            let restated = targetTitle.map { "\(action) for \($0)." } ?? "\(action)."
+            transcript = heard ?? restated
+        case .undo(let text, _)?:
+            showsUndo = true
+            confirmHint = nil
+            tone = isListening ? .live : .neutral
+            transcript = heard ?? text
+        case nil:
+            showsUndo = false
+            confirmHint = nil
+            tone = isListening ? .live : .neutral
+            transcript = heard ?? spoken
+        }
+    }
+}
+
+/// The voice bar: pinned at the bottom of every screen while voice mode is on (spec §4.1). The
+/// target chip on top (a tap opens that session, §4.3), then the one line of text, then the mic
+/// at the thumb.
+///
+/// **It reads the fleet itself** rather than being handed the session list, so only this view
+/// re-renders on a fleet change; the app's root body, which builds it, stays independent of
+/// the fleet. And it reads nothing while it is hidden.
+struct VoiceBar: View {
+    let voice: VoiceSession
+    let commander: VoiceCommander?
+    let fleet: any VoiceFleetPort
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if voice.isOn || voice.lastError != nil {
+            VoiceBarContent(
+                state: VoiceBarState(session: voice, commander: commander, sessions: fleet.voiceSessions),
+                onOpenTarget: { voice.requestedOpen = voice.target },
+                onUndo: { commander?.undo() },
+                onDismissError: { voice.dismissError() },
+                onTap: { voice.tap() },
+                onPressBegan: { voice.pressBegan() },
+                onPressEnded: { voice.pressEnded() }
+            )
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+/// The bar drawn from a `VoiceBarState` alone, so a render needs no live session.
+struct VoiceBarContent: View {
+    let state: VoiceBarState
+    var onOpenTarget: () -> Void = {}
+    var onUndo: () -> Void = {}
+    var onDismissError: () -> Void = {}
+    var onTap: () -> Void = {}
+    var onPressBegan: () -> Void = {}
+    var onPressEnded: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                // Off (a refused start), there is nothing to talk to: only the reason shows.
+                if state.isOn { targetChip }
+                Spacer(minLength: 0)
+                if state.showsUndo {
+                    Button("Undo", action: onUndo)
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("voice-undo")
+                }
+                if !state.isOn {
+                    Button(action: onDismissError) {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Dismiss")
+                }
+            }
+            if let error = state.error {
+                Text(error)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if state.transcript != nil || state.confirmHint != nil {
+                line
+            }
+            if state.isOn {
+                MicButton(isListening: state.isListening, onTap: onTap,
+                          onPressBegan: onPressBegan, onPressEnded: onPressEnded)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.bar)
+        // The edge carries the tone: amber for a readback; a hairline otherwise, as the
+        // system's own bars have.
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(state.tone == .needsYou ? AnyShapeStyle(Instrument.amber) : AnyShapeStyle(.separator))
+                .frame(height: state.tone == .needsYou ? 2 : 0.5)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("voice-bar")
+    }
+
+    @ViewBuilder private var targetChip: some View {
+        if let title = state.targetTitle {
+            Button(action: onOpenTarget) {
+                HStack(spacing: 4) {
+                    Text("Talking to ").foregroundStyle(.secondary) + Text(title).italic()
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .font(.subheadline)
+                .lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(state.targetLabel)
+            .accessibilityHint("Opens the session")
+            .accessibilityIdentifier("voice-target")
+        } else {
+            Text(state.targetLabel)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// One run of text, the confirm hint flowing on after the restated act as the spoken
+    /// readback does, rather than a column beside it that the act wraps around.
+    private var line: some View {
+        let words = Text(state.transcript ?? "")
+            .foregroundColor(state.isListening ? .primary : .secondary)
+        let hint = state.confirmHint.map {
+            Text((state.transcript == nil ? "" : " ") + $0)
+                .fontWeight(.semibold)
+                .foregroundColor(Instrument.amber)
+        }
+        return (hint.map { words + $0 } ?? words)
+            .font(.body)
+            .lineLimit(3)
+            .truncationMode(.head)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The mic: one full-width control for both tap and hold (spec §4.5, §8 left to the builder).
+///
+/// **A press held past `holdThreshold` is push-to-talk; anything shorter is a tap.** One control
+/// rather than two, because the thumb finds one place without looking, and the difference
+/// between the two is something the hand already does. The hold starts at the threshold, not at
+/// touch-down: starting at touch-down would open a hold-mode mic on every tap and then have to
+/// turn it into a tap-mode one on release, and the two end on different rules (release against
+/// 0.8 s of silence). A tap acts on release, as any button does.
+///
+/// A gesture rather than a `Button`, which cannot tell a hold from a tap; VoiceOver gets it as
+/// a button whose action is the tap.
+struct MicButton: View {
+    static let holdThreshold: Duration = .milliseconds(300)
+
+    let isListening: Bool
+    let onTap: () -> Void
+    let onPressBegan: () -> Void
+    let onPressEnded: () -> Void
+
+    @State private var isPressed = false
+    @State private var isHolding = false
+    @State private var holdTimer: Task<Void, Never>?
+
+    var body: some View {
+        Label(isListening ? "Send" : "Talk", systemImage: isListening ? "waveform" : "mic.fill")
+            .font(.headline)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .foregroundStyle(isListening ? Color.white : Color.primary)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isListening ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.fill.tertiary))
+            )
+            .opacity(isPressed && !isListening ? 0.7 : 1)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in pressDown() }
+                    .onEnded { _ in pressUp() }
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(isListening ? "Send" : "Talk")
+            .accessibilityHint("Tap to talk, or hold and release")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onTap() }
+            .accessibilityIdentifier("voice-mic")
+    }
+
+    private func pressDown() {
+        guard !isPressed else { return }
+        isPressed = true
+        holdTimer = Task { @MainActor in
+            try? await Task.sleep(for: Self.holdThreshold)
+            guard !Task.isCancelled, isPressed else { return }
+            isHolding = true
+            onPressBegan()
+        }
+    }
+
+    private func pressUp() {
+        isPressed = false
+        holdTimer?.cancel()
+        holdTimer = nil
+        if isHolding {
+            isHolding = false
+            onPressEnded()
+        } else {
+            onTap()
+        }
+    }
+}
+
+/// The mic toggle for a toolbar (spec §4.1): voice mode on and off. Reads the app's
+/// `VoiceSession` from the environment and draws nothing without one, so a screen built alone
+/// (a test, a render) needs no voice mode.
+struct VoiceToggle: View {
+    @Environment(VoiceSession.self) private var voice: VoiceSession?
+
+    var body: some View {
+        if let voice {
+            Button {
+                if voice.isOn {
+                    voice.turnOff()
+                } else {
+                    // A refusal leaves the mode off and its reason on the bar (`lastError`).
+                    Task { _ = await voice.turnOn() }
+                }
+            } label: {
+                Image(systemName: voice.isOn ? "mic.fill" : "mic")
+            }
+            .accessibilityLabel("Voice mode")
+            .accessibilityValue(voice.isOn ? "On" : "Off")
+            .accessibilityIdentifier("voice-toggle")
+        }
+    }
+}

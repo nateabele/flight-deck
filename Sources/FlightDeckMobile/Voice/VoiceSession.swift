@@ -172,8 +172,12 @@ final class VoiceSession {
         return true
     }
 
+    /// Ending voice mode also drops any reason a mic failed to open while it was on: the voice
+    /// bar stays up while `lastError` is set (it is how a refused `turnOn` is shown with the
+    /// mode still off), and a reason about a session that is over would hold it there.
     func turnOff() {
         guard isOn else { return }
+        lastError = nil
         isOn = false
         stopListening()
         queue.cut()
@@ -184,6 +188,9 @@ final class VoiceSession {
         if settings.earcons { speaker.play(.listenEnd) }
         audio.end()
     }
+
+    /// The voice bar's dismiss on a refused start: the reason has been read.
+    func dismissError() { lastError = nil }
 
     /// Voice mode ends whenever the app leaves the foreground, and does not come back on its own
     /// (V1, §4.1).
