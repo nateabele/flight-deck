@@ -1,0 +1,138 @@
+import Foundation
+
+/// Every sentence the phone speaks of its own accord, as exact copy (spec §4.2, §4.4, §4.6,
+/// §4.7). Kept in one place so the wording is reviewable and testable without audio. Titles are
+/// cut to their short form here, so a caller may pass a full tab title.
+public enum VoiceLines {
+    // MARK: Fixed lines
+
+    public static let sent = "Sent."
+    public static let denied = "Denied."
+    public static let sentBack = "Sent back."
+    /// No full stop, matching the spec's quoted copy; the new prompt's read-out follows it.
+    public static let movedOn = "That question moved on"
+    public static let lostMac = "Lost the Mac."
+    public static let notConnected = "Not connected."
+    public static let noSession = "No session in focus."
+    public static let useScreen = "Use the screen"
+    public static let waitingNotWorking = "It's waiting on you, not working."
+
+    // MARK: Announcements (§4.2)
+
+    public static func needsYou(_ titles: [String]) -> String {
+        titles.count == 1 ? "\(name(titles[0])) needs you." : "\(capitalized(count(titles.count))) sessions need you."
+    }
+
+    public static func finished(_ titles: [String]) -> String {
+        titles.count == 1 ? "\(name(titles[0])) finished." : "\(capitalized(count(titles.count))) sessions finished."
+    }
+
+    /// `label` is `SessionAPIError.label`, e.g. "Stopped — API error 529 (overloaded) · retrying,
+    /// attempt 2". Only the part before the first " · " is spoken (the retry state is noise
+    /// by the time a person hears it), without its "Stopped — " lead (the sentence says it).
+    public static func stopped(_ title: String, label: String) -> String {
+        var reason = label.components(separatedBy: " · ").first ?? label
+        if let r = reason.range(of: "Stopped — ", options: [.caseInsensitive, .anchored]) {
+            reason.removeSubrange(r)
+        }
+        reason = SpokenText.clean(reason)
+        return sentence("\(name(title)) stopped: \(reason)")
+    }
+
+    // MARK: Prompt read-outs (§4.4)
+
+    public static func permission(_ title: String, tool: String?, summary: String?) -> String {
+        let tool = tool.map(SpokenText.clean).flatMap { $0.isEmpty ? nil : $0 }
+        let summary = summary.map(SpokenText.clean).flatMap { $0.isEmpty ? nil : $0 }
+        switch (tool, summary) {
+        case let (tool?, summary?): return "\(name(title)) wants to run \(tool): \(stripEnd(summary)). Allow?"
+        case let (tool?, nil): return "\(name(title)) wants to run \(tool). Allow?"
+        case let (nil, summary?): return "\(name(title)) asks permission: \(stripEnd(summary)). Allow?"
+        case (nil, nil): return "\(name(title)) asks permission. Allow?"
+        }
+    }
+
+    /// The header and question, then the options numbered. `offerOther` adds a last "something
+    /// else" option; the caller passes it only when the Mac drives the text row.
+    public static func question(_ q: PromptQuestion, offerOther: Bool) -> String {
+        var parts: [String] = []
+        let header = q.header.map(SpokenText.clean) ?? ""
+        if !header.isEmpty { parts.append(sentence(header)) }
+        parts.append(sentence(SpokenText.clean(q.question)))
+        var labels = q.options.map { SpokenText.clean($0.label) }
+        if offerOther && !q.freeTextOnly { labels.append("something else") }
+        for (i, label) in labels.enumerated() where !q.freeTextOnly {
+            parts.append("\(capitalized(count(i + 1))), \(label).")
+        }
+        if q.multiSelect { parts.append("Say any that apply.") }
+        return parts.joined(separator: " ")
+    }
+
+    /// `planTitle` is `SpokenText.planTitle`; its "a plan" fallback reads as "has a plan ready."
+    public static func planReady(_ title: String, planTitle: String) -> String {
+        let lead = planTitle == "a plan"
+            ? "\(name(title)) has a plan ready."
+            : "\(name(title)) has a plan ready: \(stripEnd(planTitle))."
+        return "\(lead) Approve, send back, or read it?"
+    }
+
+    // MARK: Status (§4.6)
+
+    /// "Two need you: Seed, Auth. One stopped. Five working." Plus "And four more finished." when
+    /// the flood cap swallowed some.
+    public static func status(waiting: [String], stopped: Int, working: Int, droppedFinished: Int) -> String {
+        var parts: [String] = []
+        switch waiting.count {
+        case 0: parts.append("Nothing needs you.")
+        case 1: parts.append("One needs you: \(name(waiting[0])).")
+        default:
+            parts.append("\(capitalized(count(waiting.count))) need you: \(waiting.map(name).joined(separator: ", ")).")
+        }
+        if stopped > 0 { parts.append("\(capitalized(count(stopped))) stopped.") }
+        if working > 0 { parts.append("\(capitalized(count(working))) working.") }
+        if droppedFinished > 0 { parts.append("And \(count(droppedFinished)) more finished.") }
+        return parts.joined(separator: " ")
+    }
+
+    // MARK: Confirmation (§4.7)
+
+    /// "Approve the plan" + "Seed" -> "Approve the plan for Seed. Say confirm." The caller
+    /// words the action so it reads after "for": "Interrupt the agent", not "Interrupt".
+    public static func readback(_ action: String, title: String) -> String {
+        "\(action) for \(name(title)). Say confirm."
+    }
+
+    /// "Say a number, one to three." One option reads "Say one."
+    public static func retry(optionCount: Int) -> String {
+        switch optionCount {
+        case ..<2: return "Say one."
+        case 2: return "Say a number, one or two."
+        default: return "Say a number, one to \(count(optionCount))."
+        }
+    }
+
+    // MARK: Helpers
+
+    private static let words = ["zero", "one", "two", "three", "four", "five", "six", "seven",
+                                "eight", "nine", "ten", "eleven", "twelve"]
+
+    private static func count(_ n: Int) -> String {
+        n >= 0 && n < words.count ? words[n] : String(n)
+    }
+
+    private static func capitalized(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
+
+    private static func name(_ title: String) -> String { SpokenText.shortTitle(title) }
+
+    private static func stripEnd(_ s: String) -> String {
+        var s = s
+        while let last = s.last, ".!?:;,".contains(last) { s.removeLast() }
+        return s
+    }
+
+    /// Ends `s` with a full stop unless it already ends a sentence.
+    private static func sentence(_ s: String) -> String {
+        guard let last = s.last else { return s }
+        return ".!?".contains(last) ? s : s + "."
+    }
+}
