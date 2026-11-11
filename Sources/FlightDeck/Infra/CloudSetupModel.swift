@@ -28,8 +28,27 @@ final class CloudSetupModel: ObservableObject {
     enum StepID: String, CaseIterable { case tools, aws, gcp, quota, tailscale, budget, test }
 
     /// Where the Tailscale step is between checks: idle, watching the clipboard for a token,
-    /// or doing the work that token pays for (each phase's words shown under the spinner).
-    enum TailscalePhase: Equatable { case idle, watching, working(String) }
+    /// spending one (`connectRun` says how far it got), or waiting on something else (the
+    /// words shown under the spinner).
+    enum TailscalePhase: Equatable { case idle, watching, connecting, working(String) }
+
+    /// One Connect, from the token being taken until the user closes it: each thing the token
+    /// pays for, ticked off as it happens, so its revocation reads as the last step done and
+    /// not as something gone wrong.
+    struct ConnectRun: Equatable {
+        enum Outcome: Equatable { case running, succeeded, stopped }
+        var items: [ConnectItem]
+        var outcome: Outcome = .running
+    }
+
+    struct ConnectItem: Equatable, Identifiable {
+        enum ID: String { case token, tailnet, policy, client, oldClient, revoke }
+        enum State: Equatable { case pending, running, done, skipped, failed }
+        let id: ID
+        let title: String
+        var state: State = .pending
+        var note: String?
+    }
 
     struct Step: Equatable {
         let id: StepID
@@ -68,6 +87,8 @@ final class CloudSetupModel: ObservableObject {
     /// The Tools step's download, 0...1, while one runs; nil otherwise.
     @Published private(set) var toolProgress: Double?
     @Published private(set) var tailscalePhase: TailscalePhase = .idle
+    /// The last Connect's checklist, kept after it finishes until `closeConnectRun()`.
+    @Published private(set) var connectRun: ConnectRun?
     /// The policy change as the sheet previews it: the rules Flight Deck adds, until a token
     /// reads the real policy and this becomes its exact diff. Nil when there is nothing to show
     /// (Tailscale not running, or the policy already had the rules).
@@ -379,6 +400,7 @@ final class CloudSetupModel: ObservableObject {
     /// the watch is stopped, or `watchLimit` passes. Only a `tskey-api-…` value is ever taken.
     func startWatching(limit: TimeInterval = CloudSetupModel.watchLimit) {
         watchTask?.cancel()
+        connectRun = nil
         open(Self.keysPage)
         // A Reconnect previews the rules again rather than showing the last change as made.
         policyDiffApplied = false
@@ -415,6 +437,19 @@ final class CloudSetupModel: ObservableObject {
         set(.tailscale, .pending, "Stopped watching the clipboard. " + Self.connectPitch, action: Self.connectAction)
     }
 
+    /// The checklist's Close button: a finished Connect's list goes away only when asked.
+    func closeConnectRun() {
+        guard connectRun?.outcome != .running else { return }
+        connectRun = nil
+    }
+
+    /// Marks one checklist item; the run's other items are untouched.
+    private func tick(_ id: ConnectItem.ID, _ state: ConnectItem.State, _ note: String? = nil) {
+        guard let i = connectRun?.items.firstIndex(where: { $0.id == id }) else { return }
+        connectRun?.items[i].state = state
+        connectRun?.items[i].note = note
+    }
+
     /// Everything one API access token pays for: Flight Deck's rules into the policy (only
     /// over the policy they were diffed against), an OAuth client scoped to cloud machines
     /// into the Keychain, the client it replaces deleted, and the token itself revoked.
@@ -424,28 +459,45 @@ final class CloudSetupModel: ObservableObject {
         revokeNote = nil
         let tokenID = Self.parseAPIToken(token)?.id
         let previous = await currentClientID()
-        func fail(_ why: String, action: String = Self.connectAction) {
+        var items = [
+            ConnectItem(id: .token, title: "Take the token off the clipboard", state: .done,
+                        note: "Cleared from the clipboard, so it isn't pasted anywhere by mistake."),
+            ConnectItem(id: .tailnet, title: "Check this Mac's tailnet"),
+            ConnectItem(id: .policy, title: "Add Flight Deck's tag to the policy"),
+            ConnectItem(id: .client, title: "Create an OAuth client for cloud machines"),
+        ]
+        if previous != nil { items.append(ConnectItem(id: .oldClient, title: "Remove the OAuth client this one replaces")) }
+        items.append(ConnectItem(id: .revoke, title: "Revoke the token"))
+        connectRun = ConnectRun(items: items)
+        tailscalePhase = .connecting
+        set(.tailscale, .running, "")
+
+        // The item that was running fails with the reason; the ones after it stay undone.
+        func fail(_ item: ConnectItem.ID, _ why: String, action: String = Self.connectAction) {
+            tick(item, .failed, why)
+            connectRun?.outcome = .stopped
             tailscalePhase = .idle
             set(.tailscale, .failed, why, action: action)
         }
-        tailscalePhase = .working("Checking this Mac's tailnet…")
-        set(.tailscale, .running, "")
+
+        tick(.tailnet, .running)
         let local = await tailnet.local()
         guard local.running, let name = local.tailnet else {
             heldToken = nil
-            return fail(CloudSetupError.tailscaleNotRunning.description, action: "Open Tailscale")
+            return fail(.tailnet, CloudSetupError.tailscaleNotRunning.description, action: "Open Tailscale")
         }
         localTailnet = name
+        tick(.tailnet, .done, "This Mac is on \(name).")
 
         // The policy: read, patch, write against its ETag; one fresh try if someone edited it meanwhile.
+        tick(.policy, .running)
         var applied: String?
         policyDiffApplied = false
         for attempt in 1...2 {
-            tailscalePhase = .working("Reading the policy…")
             let fetched: (hujson: String, etag: String)
             do { fetched = try await tailnet.fetchPolicy(token: token) } catch {
                 heldToken = nil
-                return fail("Couldn't read the policy with that token (\(Self.describe(error))). Connect again and copy a fresh token.")
+                return fail(.policy, "Couldn't read the policy with that token (\(Self.describe(error))). Connect again and copy a fresh token.")
             }
             guard let patch = HuJSONPatcher.addFlightDeckRules(to: fetched.hujson, tag: TailnetIntegration.cloudTag,
                                                                ownerAutogroup: Self.tagOwner) else {
@@ -453,13 +505,12 @@ final class CloudSetupModel: ObservableObject {
                 heldToken = token
                 copy(HuJSONPatcher.snippet(tag: TailnetIntegration.cloudTag, ownerAutogroup: Self.tagOwner))
                 open(Self.policyEditor)
-                return fail("Flight Deck couldn't place its rules in this policy safely, so they are on the clipboard: paste them into the policy editor that opened, save it, then choose Continue.",
+                return fail(.policy, "Flight Deck couldn't place its rules in this policy safely, so they are on the clipboard: paste them into the policy editor that opened, save it, then choose Continue.",
                             action: "Continue")
             }
             // The preview becomes the exact change, shown while it is written.
             policyDiff = patch.diff.isEmpty ? nil : patch.diff
             if patch.diff.isEmpty { break }
-            tailscalePhase = .working("Adding Flight Deck's tag to the policy…")
             do {
                 try await tailnet.savePolicy(token: token, hujson: patch.patched, etag: fetched.etag)
                 applied = patch.diff
@@ -468,14 +519,16 @@ final class CloudSetupModel: ObservableObject {
                 continue
             } catch {
                 heldToken = nil
-                return fail("Couldn't update the policy (\(Self.describe(error))).")
+                return fail(.policy, "Couldn't update the policy (\(Self.describe(error))).")
             }
         }
         heldToken = nil
         policyDiff = applied
         policyDiffApplied = applied != nil
+        tick(.policy, .done, applied == nil ? "It already had Flight Deck's rules, so nothing changed."
+                                            : "Added. The change is under \"Policy change Flight Deck made\".")
 
-        tailscalePhase = .working("Creating the OAuth client…")
+        tick(.client, .running)
         let client: (id: String, secret: String)
         do {
             client = try await tailnet.createOAuthClient(token: token, tag: TailnetIntegration.cloudTag,
@@ -483,32 +536,49 @@ final class CloudSetupModel: ObservableObject {
                                                          description: Self.clientDescription)
             try tailnet.saveClient(TailscaleOAuthClient(id: client.id, secret: client.secret, tailnet: name))
         } catch {
-            return fail("Couldn't create the OAuth client (\(Self.describe(error))). Connect again to retry.")
+            return fail(.client, "Couldn't create the OAuth client (\(Self.describe(error))). Connect again to retry.")
         }
+        tick(.client, .done, "\(client.id), saved in the Keychain. Cloud machines join the tailnet with it.")
 
-        tailscalePhase = .working("Revoking the token…")
         var leftovers: [String] = []
         // The client replaced is deleted only when Flight Deck made it (its description says
         // so): one made by hand on the admin page may serve something else too.
-        if let previous, previous != client.id {
-            let ours = (try? await tailnet.keyDescription(token: token, id: previous)) == Self.clientDescription
-            if ours {
-                do { try await tailnet.revokeKey(token: token, id: previous) } catch {
+        if let previous {
+            tick(.oldClient, .running)
+            if previous == client.id {
+                tick(.oldClient, .skipped, "Tailscale returned the same client, so there is nothing to remove.")
+            } else if (try? await tailnet.keyDescription(token: token, id: previous)) == Self.clientDescription {
+                do {
+                    try await tailnet.revokeKey(token: token, id: previous)
+                    tick(.oldClient, .done, "Deleted \(previous).")
+                } catch {
+                    tick(.oldClient, .failed, "Couldn't delete \(previous) (\(Self.describe(error))). Delete it on Tailscale's Trust credentials page.")
                     leftovers.append("the old OAuth client \(previous) could not be deleted (\(Self.describe(error)))")
                 }
             } else {
+                tick(.oldClient, .skipped, "\(previous) was made by hand, so it was left in place. Delete it on Tailscale's Trust credentials page if nothing else uses it.")
                 leftovers.append("the old OAuth client \(previous) was made by hand, so it was left in place")
             }
         }
+
+        tick(.revoke, .running)
         if let tokenID {
-            do { try await tailnet.revokeKey(token: token, id: tokenID) } catch {
+            do {
+                try await tailnet.revokeKey(token: token, id: tokenID)
+                tick(.revoke, .done, "Tailscale now lists it under Invalidated. That is expected: it was good for this one Connect only.")
+            } catch {
+                tick(.revoke, .failed, "Couldn't revoke it (\(Self.describe(error))). Revoke it on Tailscale's Keys page.")
                 leftovers.append("the API access token could not be revoked (\(Self.describe(error)))")
             }
+        } else {
+            tick(.revoke, .failed, "Its ID couldn't be read from it. Revoke it on Tailscale's Keys page.")
+            leftovers.append("the API access token could not be revoked (its ID couldn't be read)")
         }
         if !leftovers.isEmpty {
             revokeNote = "Done, but " + leftovers.joined(separator: ", and ")
                 + ". Tailscale's Keys and Trust credentials pages list what is left."
         }
+        connectRun?.outcome = .succeeded
         await settleTailnetStep()
         tailscalePhase = .idle
     }

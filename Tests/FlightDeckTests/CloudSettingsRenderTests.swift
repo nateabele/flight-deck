@@ -51,10 +51,20 @@ final class CloudSettingsRenderTests: XCTestCase {
             Self.scrollToBottom(view)
         }
         h.model.stopWatching()
-        // Connected: the token paid for the policy, the client and its own revocation.
+        // Connected: the token paid for the policy, the client and its own revocation, each
+        // ticked off on the checklist that stays up until Close.
         await h.model.connect(token: CloudSetupHarness.token)
-        try PlanningRender.write(CloudSetupSheet(model: h.model, policyDiffExpanded: true), size: NSSize(width: 560, height: 640),
+        try PlanningRender.write(CloudSetupSheet(model: h.model), size: NSSize(width: 560, height: 640),
                                  to: dir.appendingPathComponent("cloud-setup-sheet-connected.png")) { view in
+            Self.scrollToBottom(view)
+        }
+        try PlanningRender.write(CloudSetupSheet(model: h.model), size: NSSize(width: 560, height: 640),
+                                 to: dir.appendingPathComponent("cloud-setup-sheet-connected-light.png"), appearance: .aqua) { view in
+            Self.scrollToBottom(view)
+        }
+        h.model.closeConnectRun()
+        try PlanningRender.write(CloudSetupSheet(model: h.model, policyDiffExpanded: true), size: NSSize(width: 560, height: 640),
+                                 to: dir.appendingPathComponent("cloud-setup-sheet-closed.png")) { view in
             Self.scrollToBottom(view)
         }
 

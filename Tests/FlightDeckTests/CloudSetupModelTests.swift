@@ -293,6 +293,17 @@ final class CloudSetupModelTests: XCTestCase {
         // The policy is written before the client: the tag must exist to be given to it.
         let order = h.http.requests.filter { $0.method != "GET" }.map { "\($0.method) \($0.url)" }
         XCTAssertEqual(order, ["POST \(H.policyURL)", "POST \(H.keysURL)", "DELETE \(H.tokenURL)"])
+
+        // The checklist stays up, every item ticked, the revocation said to be expected, until Close.
+        let run = try XCTUnwrap(h.model.connectRun)
+        XCTAssertEqual(run.outcome, .succeeded)
+        XCTAssertEqual(run.items.map(\.id), [.token, .tailnet, .policy, .client, .revoke], "no old client, no item for one")
+        XCTAssertEqual(run.items.map(\.state), Array(repeating: .done, count: 5))
+        XCTAssertTrue(run.items.last?.note?.contains("Invalidated") == true, run.items.last?.note ?? "")
+        await h.model.refresh()
+        XCTAssertNotNil(h.model.connectRun, "Check Again leaves a finished checklist up")
+        h.model.closeConnectRun()
+        XCTAssertNil(h.model.connectRun)
     }
 
     /// Anything else on the clipboard is left alone, and Check Again does not cut a watch off.
@@ -329,9 +340,14 @@ final class CloudSetupModelTests: XCTestCase {
         XCTAssertTrue(h.model.step(.tailscale).detail.contains("HTTP 401"), h.model.step(.tailscale).detail)
         XCTAssertFalse(h.http.requests.contains { $0.method != "GET" })
         XCTAssertNil(h.savedOAuth)
+        let run = try XCTUnwrap(h.model.connectRun)
+        XCTAssertEqual(run.outcome, .stopped)
+        XCTAssertEqual(run.items.map(\.state), [.done, .done, .failed, .pending, .pending],
+                       "the policy fails; what comes after it is left undone")
 
         h.spies.clipboard = H.token
         h.model.startWatching()
+        XCTAssertNil(h.model.connectRun, "a new watch clears the last checklist")
         try await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertEqual(h.model.tailscalePhase, .watching, "a used token is not taken twice")
         h.model.stopWatching()
@@ -362,6 +378,7 @@ final class CloudSetupModelTests: XCTestCase {
         await ours.model.connect(token: H.token)
         XCTAssertEqual(ours.savedOAuth?.id, "kNew1")
         XCTAssertTrue(ours.http.requests.contains { $0.method == "DELETE" && $0.url == oldURL })
+        XCTAssertEqual(ours.model.connectRun?.items.first { $0.id == .oldClient }?.state, .done)
 
         let byHand = try H(tailnet: .available(old), extraResponses: [oldURL: #"{"id":"kOld1","description":"ci"}"#])
         await byHand.model.refresh()
@@ -369,6 +386,9 @@ final class CloudSetupModelTests: XCTestCase {
         XCTAssertEqual(byHand.savedOAuth?.id, "kNew1")
         XCTAssertFalse(byHand.http.requests.contains { $0.method == "DELETE" && $0.url == oldURL })
         XCTAssertTrue(byHand.model.step(.tailscale).detail.contains("made by hand"), byHand.model.step(.tailscale).detail)
+        let left = byHand.model.connectRun?.items.first { $0.id == .oldClient }
+        XCTAssertEqual(left?.state, .skipped)
+        XCTAssertEqual(byHand.model.connectRun?.outcome, .succeeded)
     }
 
     func testAPITokenParsing() {

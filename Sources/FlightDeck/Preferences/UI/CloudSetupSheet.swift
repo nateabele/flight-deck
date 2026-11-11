@@ -54,7 +54,10 @@ struct CloudSetupSheet: View {
         .frame(width: 560, height: 640)
         .task { recheck() }
         // A closed sheet stops reading the clipboard; a Connect already working finishes.
-        .onDisappear { model.stopWatching() }
+        .onDisappear {
+            model.stopWatching()
+            model.closeConnectRun()
+        }
     }
 
     private func recheck() {
@@ -128,19 +131,10 @@ struct CloudSetupSheet: View {
     private func extras(_ step: CloudSetupModel.Step) -> some View {
         switch step.id {
         case .tailscale:
-            switch model.tailscalePhase {
-            case .watching:
-                spinnerPanel(title: "Watching the clipboard for an API access token",
-                             detail: "Generate a token on the Tailscale page that opened, then copy it. Flight Deck reads only a value that starts with tskey-api-, clears it off the clipboard, uses it once and revokes it.") {
-                    Button("Stop Watching") { model.stopWatching() }
-                        .accessibilityIdentifier("cloud-tailscale-stop")
-                }
-                .accessibilityIdentifier("cloud-tailscale-watching")
-            case .working(let what):
-                spinnerPanel(title: what, detail: nil) { EmptyView() }
-                    .accessibilityIdentifier("cloud-tailscale-working")
-            case .idle:
-                EmptyView()
+            if let run = model.connectRun {
+                connectPanel(run)
+            } else {
+                phasePanel
             }
             if let diff = model.policyDiff {
                 policyDiffSection(diff)
@@ -158,6 +152,94 @@ struct CloudSetupSheet: View {
             }
         default:
             EmptyView()
+        }
+    }
+
+    /// The clipboard watch, or another wait, before any token is taken.
+    @ViewBuilder
+    private var phasePanel: some View {
+        switch model.tailscalePhase {
+        case .watching:
+            spinnerPanel(title: "Watching the clipboard for an API access token",
+                         detail: "Generate a token on the Tailscale page that opened, then copy it. Flight Deck reads only a value that starts with tskey-api-, clears it off the clipboard, uses it once and revokes it.") {
+                Button("Stop Watching") { model.stopWatching() }
+                    .accessibilityIdentifier("cloud-tailscale-stop")
+            }
+            .accessibilityIdentifier("cloud-tailscale-watching")
+        case .working(let what):
+            spinnerPanel(title: what, detail: nil) { EmptyView() }
+                .accessibilityIdentifier("cloud-tailscale-working")
+        case .idle, .connecting:
+            EmptyView()
+        }
+    }
+
+    /// Connect's checklist: everything the token pays for, ticked off as it happens and left
+    /// up when it is done (revoking the token is the last item, not a fault) until Close.
+    private func connectPanel(_ run: CloudSetupModel.ConnectRun) -> some View {
+        let (title, tint): (String, Color) = switch run.outcome {
+        case .running: ("Connecting with the token you copied", .accentColor)
+        case .succeeded: ("Connected", .green)
+        case .stopped: ("Connect stopped", .red)
+        }
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                switch run.outcome {
+                case .running: ProgressView().controlSize(.regular)
+                case .succeeded: Image(systemName: "checkmark.circle.fill").font(.title).foregroundStyle(.green)
+                case .stopped: Image(systemName: "xmark.octagon.fill").font(.title).foregroundStyle(.red)
+                }
+                Text(title).font(.headline)
+                Spacer()
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(run.items) { item in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        checkIcon(item.state)
+                            .frame(width: 16)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                                .font(.callout)
+                                .foregroundStyle(item.state == .pending ? .secondary : .primary)
+                            if let note = item.note {
+                                Text(note)
+                                    .font(.caption)
+                                    .foregroundStyle(item.state == .failed ? .red : .secondary)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("cloud-connect-item-\(item.id.rawValue)")
+                }
+            }
+            if run.outcome != .running {
+                HStack {
+                    Spacer()
+                    Button("Close") { model.closeConnectRun() }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("cloud-connect-close")
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(tint.opacity(0.08))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(tint.opacity(0.25)))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("cloud-connect-checklist")
+    }
+
+    @ViewBuilder
+    private func checkIcon(_ state: CloudSetupModel.ConnectItem.State) -> some View {
+        switch state {
+        case .pending: Image(systemName: "circle").foregroundStyle(.tertiary)
+        case .running: ProgressView().controlSize(.mini)
+        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .skipped: Image(systemName: "minus.circle.fill").foregroundStyle(.orange)
+        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
         }
     }
 
