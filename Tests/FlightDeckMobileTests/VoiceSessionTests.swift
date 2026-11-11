@@ -42,8 +42,24 @@ final class VoiceSessionTests: XCTestCase {
         fleet.voiceSessions = [session(seed, "flight-deck seed work now", "idle"), session(auth, "Auth", "idle")]
     }
 
-    private func session(_ id: UUID, _ title: String, _ activity: String?, planGate: WirePlanGate? = nil) -> WireSession {
-        WireSession(id: id, title: title, agent: "claude", activity: activity, planGate: planGate)
+    private func session(
+        _ id: UUID, _ title: String, _ activity: String?, planGate: WirePlanGate? = nil, agent: String = "claude"
+    ) -> WireSession {
+        WireSession(id: id, title: title, agent: agent, activity: activity, planGate: planGate)
+    }
+
+    /// A spoken prompt to `seed` is typed, the tab works, and goes idle with `reply` as its
+    /// last assistant text.
+    private func voiceTurn(replying reply: String, agent: String = "claude") {
+        let token = UUID()
+        voice.turns.sent(token: token, session: seed, at: clock.now)
+        fleet.onPromptTyped?(seed, token)
+        fleet.publish([session(seed, "Seed", "busy", agent: agent), session(auth, "Auth", "idle")])
+        fleet.items[seed] = [
+            TimelineItem(id: "1#0", kind: .userTurn, status: .complete, body: .init(text: "go")),
+            TimelineItem(id: "2#0", kind: .assistantText, status: .complete, body: .init(text: reply)),
+        ]
+        fleet.publish([session(seed, "Seed", "idle", agent: agent), session(auth, "Auth", "idle")])
     }
 
     private func turnedOn() async throws {
@@ -307,6 +323,78 @@ final class VoiceSessionTests: XCTestCase {
         XCTAssertEqual(listener?.started, true, "a reply opens the follow-up window")
     }
 
+    /// I-2: a Claude reply over 80 words was not shaped by the voice context, so it gets the
+    /// brief and the offer, and the rest is handed on for "read more".
+    func testLongClaudeVoiceReplySpeaksBriefAndOffersTheRest() async throws {
+        try await turnedOn()
+        var handed: (UUID, [String])?
+        voice.onReplyRead = { handed = ($0, $1) }
+        let long = (1...12).map { "Sentence number \($0) has a few words in it." }.joined(separator: " ")
+        voiceTurn(replying: long)
+
+        XCTAssertEqual(speaker.spoken, [
+            "Sentence number 1 has a few words in it. Sentence number 2 has a few words in it. "
+                + VoiceLines.readMoreOffer,
+        ])
+        XCTAssertEqual(handed?.0, seed)
+        XCTAssertEqual(handed?.1.first, (3...6).map { "Sentence number \($0) has a few words in it." }.joined(separator: " "))
+    }
+
+    /// I-2: only Claude replies are conditioned, so a short Codex reply is still cut to its brief.
+    func testNonClaudeVoiceReplySpeaksBrief() async throws {
+        try await turnedOn()
+        var handed: [String]?
+        voice.onReplyRead = { handed = $1 }
+        voiceTurn(replying: "One done. Two done. Three done.", agent: "codex")
+        XCTAssertEqual(speaker.spoken, ["One done. Two done. " + VoiceLines.readMoreOffer])
+        XCTAssertEqual(handed, ["Three done."])
+    }
+
+    /// I-2: a Claude reply of 80 words or fewer is spoken whole, and "read more" has nothing left.
+    func testShortClaudeVoiceReplyIsWholeAndLeavesNothingUnread() async throws {
+        try await turnedOn()
+        var handed: [String]?
+        voice.onReplyRead = { handed = $1 }
+        voiceTurn(replying: "One done. Two done. Three done.")
+        XCTAssertEqual(speaker.spoken, ["One done. Two done. Three done."])
+        XCTAssertEqual(handed, [])
+    }
+
+    /// I-4: the turn finished while the phone was away. The reconnect baseline ends it, so a
+    /// later desk turn on that tab is announced as finished, never read as a voice reply.
+    func testBaselineEndsAVoiceTurnWhoseTabIsNowIdle() async throws {
+        try await turnedOn()
+        voice.turns.answered(session: seed)
+        voice.turns.answered(session: auth)
+        fleet.publish([session(seed, "Seed", "busy"), session(auth, "Auth", "busy")])
+
+        fleet.isConnected = false
+        clock.advance(0.6)
+        speaker.finishCurrent()
+        fleet.isConnected = true
+        clock.advance(0.6)
+        // Seed finished while away; Auth's tab is gone.
+        fleet.publish([session(seed, "Seed", "idle")], baseline: true)
+        XCTAssertTrue(voice.turns.active.isEmpty, "idle and gone tabs end their turns")
+
+        fleet.items[seed] = [
+            TimelineItem(id: "1#0", kind: .userTurn, status: .complete, body: .init(text: "typed at the desk")),
+            TimelineItem(id: "2#0", kind: .assistantText, status: .complete, body: .init(text: "Desk answer.")),
+        ]
+        fleet.publish([session(seed, "Seed", "busy")])
+        fleet.publish([session(seed, "Seed", "idle")])
+        clock.advance(2.5)
+        XCTAssertEqual(speaker.spoken, ["Lost the Mac.", "Seed finished."])
+    }
+
+    /// I-4: a baseline does not end a turn that is still working.
+    func testBaselineKeepsAVoiceTurnWhoseTabIsBusy() async throws {
+        try await turnedOn()
+        voice.turns.answered(session: seed)
+        fleet.publish([session(seed, "Seed", "busy"), session(auth, "Auth", "idle")], baseline: true)
+        XCTAssertEqual(voice.turns.active, [seed])
+    }
+
     func testVoiceReplyWithOnlyCodeSaysItIsOnScreen() async throws {
         try await turnedOn()
         voice.turns.answered(session: seed)
@@ -457,6 +545,80 @@ final class VoiceSessionTests: XCTestCase {
         clock.advance(2.5)
         speaker.finishCurrent()
         XCTAssertEqual(speaker.spoken, ["Seed needs you.", "Seed wants to run Bash: ls. Allow?"])
+    }
+
+    /// A prompt fetch that answers after the Mac was lost reads nothing: "Lost the Mac." is the
+    /// last word about a fleet the phone can no longer see (§7).
+    func testPromptFetchedAfterLosingTheMacIsNotRead() async throws {
+        try await turnedOn()
+        fleet.holdsPromptFetches = true
+        fleet.unopenedPrompts[seed] = .permission(callID: "c1", tool: "Bash", summary: "ls")
+        fleet.publish([session(seed, "Seed", "waiting"), session(auth, "Auth", "idle")])
+        clock.advance(2.5)
+        speaker.finishCurrent()
+
+        fleet.isConnected = false
+        clock.advance(0.6)
+        speaker.finishCurrent()
+        fleet.releasePromptFetches()
+        speaker.finishCurrent()
+
+        XCTAssertEqual(speaker.spoken, ["Seed needs you.", "Lost the Mac."])
+    }
+
+    // MARK: Focus across pushed screens (§4.3, I-5)
+
+    /// A plan reader or item detail pushed from a timeline keeps that session focused, in
+    /// either order SwiftUI delivers the appear and the disappear.
+    func testChildScreenKeepsTheSessionFocused() async throws {
+        try await turnedOn()
+        voice.setTarget(auth)
+        voice.screenAppeared(for: seed)
+        XCTAssertEqual(voice.target, seed)
+
+        // Push: the child appears, then the timeline disappears.
+        voice.screenAppeared(for: seed)
+        voice.screenDisappeared(for: seed)
+        XCTAssertEqual(voice.focusedSession, seed)
+
+        // An announcement while the plan reader is up does not move the target.
+        fleet.publish([session(seed, "Seed", "busy"), session(auth, "Auth", "busy")])
+        fleet.publish([session(seed, "Seed", "busy"), session(auth, "Auth", "idle")])
+        clock.advance(2.5)
+        XCTAssertEqual(voice.target, seed)
+
+        // Pop back to the timeline: it appears, the child disappears.
+        voice.screenAppeared(for: seed)
+        voice.screenDisappeared(for: seed)
+        XCTAssertEqual(voice.focusedSession, seed)
+
+        // Pop the timeline itself.
+        voice.screenDisappeared(for: seed)
+        XCTAssertNil(voice.focusedSession)
+    }
+
+    func testChildScreenKeepsFocusWhenTheTimelineDisappearsFirst() async throws {
+        try await turnedOn()
+        voice.screenAppeared(for: seed)
+        voice.screenDisappeared(for: seed)
+        voice.screenAppeared(for: seed)
+        XCTAssertEqual(voice.focusedSession, seed)
+        voice.screenDisappeared(for: seed)
+        XCTAssertNil(voice.focusedSession, "popped to the list")
+    }
+
+    /// A timeline replaced by another session's timeline hands focus over, whichever event
+    /// comes first.
+    func testReplacingTheTimelineMovesFocus() async throws {
+        try await turnedOn()
+        voice.screenAppeared(for: seed)
+        voice.screenAppeared(for: auth)
+        voice.screenDisappeared(for: seed)
+        XCTAssertEqual(voice.focusedSession, auth)
+
+        voice.screenDisappeared(for: auth)
+        voice.screenAppeared(for: seed)
+        XCTAssertEqual(voice.focusedSession, seed)
     }
 
     // MARK: Target (§4.3)

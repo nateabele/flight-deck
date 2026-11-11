@@ -54,9 +54,20 @@ final class SystemVoiceAudio: VoiceAudioControl {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = [MPMediaItemPropertyTitle: "Flight Deck voice"]
     }
 
+    /// Runs just before the deferred deactivation: the app stops the earcon engine here. A
+    /// running `AVAudioEngine` keeps output I/O open, and `setActive(false)` then fails
+    /// (silently, behind `try?`), so other apps' audio never resumes and the `.voiceChat`
+    /// session outlives voice mode. After the delay, so the off earcon still finishes.
+    var beforeDeactivate: (() -> Void)?
+
     func end() {
         UIApplication.shared.isIdleTimerDisabled = false
-        for (command, target) in targets { command.removeTarget(target) }
+        // Disabled as well as untargeted: an enabled command with no target still tells the
+        // system this app takes the headset button, and the session cannot be let go cleanly.
+        for (command, target) in targets {
+            command.removeTarget(target)
+            command.isEnabled = false
+        }
         targets = []
         onHeadsetButton = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -65,6 +76,7 @@ final class SystemVoiceAudio: VoiceAudioControl {
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.deactivateDelay)
             guard let self, self.generation == mine else { return }
+            self.beforeDeactivate?()
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
@@ -157,6 +169,12 @@ final class SystemSpeaker: NSObject, Speaker {
     func play(_ e: Earcon) {
         earconUntil = Date().addingTimeInterval(earcons.play(e))
     }
+
+    /// Stops the earcon engine before the audio session is deactivated. See
+    /// `SystemVoiceAudio.beforeDeactivate`. The next earcon starts it again.
+    func releaseOutput() {
+        earcons.shutDown()
+    }
 }
 
 /// The synthesizer's delegate. Its callbacks arrive on a synthesizer queue, so they carry only
@@ -212,6 +230,12 @@ final class EarconPlayer {
     }
 
     func stop() { player.stop() }
+
+    /// Stops the player and the engine, which closes output I/O. `play` restarts the engine.
+    func shutDown() {
+        player.stop()
+        engine.stop()
+    }
 
     /// (frequency in Hz, or 0 for a rest; seconds; gain)
     private static func notes(_ e: Earcon) -> [(Double, Double, Float)] {

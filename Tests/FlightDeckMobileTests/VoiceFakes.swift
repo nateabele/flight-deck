@@ -150,8 +150,20 @@ final class FakeFleetPort: VoiceFleetPort {
 
     func openPrompt(for session: UUID) -> OpenPrompt? { prompts[session] }
 
+    /// True holds every `fetchOpenPrompt` answer until `releasePromptFetches`, as a page fetch
+    /// over the network would.
+    var holdsPromptFetches = false
+    private var heldPromptFetches: [() -> Void] = []
+
     func fetchOpenPrompt(for session: UUID, then completion: @escaping (OpenPrompt?) -> Void) {
-        completion(prompts[session] ?? unopenedPrompts[session])
+        guard holdsPromptFetches else { return completion(prompts[session] ?? unopenedPrompts[session]) }
+        heldPromptFetches.append { [unowned self] in completion(prompts[session] ?? unopenedPrompts[session]) }
+    }
+
+    func releasePromptFetches() {
+        let waiting = heldPromptFetches
+        heldPromptFetches = []
+        waiting.forEach { $0() }
     }
 
     /// Publishes `next` the way `FleetModel` does: the hook sees the old list, then the new one.

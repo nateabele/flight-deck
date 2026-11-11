@@ -37,6 +37,8 @@ final class SpeechQueue {
         let earcon: Earcon?
         let opensFollowUp: Bool
         let record: Bool
+        /// Runs once when the line is over: spoken to the end, cut, or dropped unplayed.
+        var onEnd: (() -> Void)? = nil
     }
 
     private let speaker: Speaker
@@ -66,22 +68,34 @@ final class SpeechQueue {
         self.settings = settings
     }
 
-    func enqueue(_ line: String, tier: Int, earcon: Earcon?, opensFollowUp: Bool = false) {
-        insert(Line(text: line, tier: tier, earcon: earcon, opensFollowUp: opensFollowUp, record: true))
+    /// `onEnd` runs once the line is over however it ends: spoken through, cut by a press, or
+    /// dropped before it played. A readback starts its window there (see `VoiceCommander`).
+    func enqueue(
+        _ line: String, tier: Int, earcon: Earcon?, opensFollowUp: Bool = false,
+        onEnd: (() -> Void)? = nil
+    ) {
+        insert(Line(text: line, tier: tier, earcon: earcon, opensFollowUp: opensFollowUp, record: true,
+                    onEnd: onEnd))
     }
 
     /// A press or "stop": silence now, and nothing waiting survives it.
     func cut() {
+        let ended = ([current] + waiting).compactMap { $0?.onEnd }
         waiting = []
         generation += 1
         let wasSpeaking = current != nil
         current = nil
         speaker.stopNow()
         if wasSpeaking { onSpeakingChanged?(nil) }
+        ended.forEach { $0() }
     }
 
     /// Forgets every line still waiting; the one playing finishes.
-    func dropWaiting() { waiting = [] }
+    func dropWaiting() {
+        let ended = waiting.compactMap(\.onEnd)
+        waiting = []
+        ended.forEach { $0() }
+    }
 
     /// Replays the last line, ahead of anything waiting, without its earcon.
     func sayAgain() {
@@ -115,6 +129,7 @@ final class SpeechQueue {
     private func finished(_ generation: Int) {
         guard generation == self.generation, let line = current else { return }
         current = nil
+        line.onEnd?()
         if waiting.isEmpty || isHeld {
             onSpeakingChanged?(nil)
         }

@@ -165,6 +165,8 @@ struct FleetListScreen: View {
                 // `session.cloud` events and says so when the last machine goes.
                 let session = model.fleet.projects.flatMap(\.sessions).first { $0.id == route.session }
                 SessionCloudScreen(title: session?.title, cloud: session?.cloud, commander: model)
+                    // One session's screen, from its timeline or its row: voice is focused there.
+                    .holdsVoiceFocus(route.session)
             }
             .navigationDestination(for: IntakeRoute.self) { route in
                 switch route {

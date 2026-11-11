@@ -75,7 +75,8 @@ final class VoiceSession {
     /// Why the last `turnOn`, or the last attempt to open the mic, failed, for the voice bar.
     /// Cleared by the next one that succeeds.
     private(set) var lastError: String?
-    /// The session whose timeline is on screen. Set by `SessionTimelineScreen`.
+    /// The session whose timeline, or a screen pushed from it, is on screen. Set through
+    /// `screenAppeared`/`screenDisappeared` by `holdsVoiceFocus`.
     var focusedSession: UUID? { didSet { updateTarget() } }
     /// `focusedSession`, else the session last announced or read, whichever is still in the
     /// fleet (§4.3).
@@ -85,6 +86,14 @@ final class VoiceSession {
 
     /// The commander's hook: one finished utterance, trimmed and non-empty.
     @ObservationIgnored var onUtterance: ((String) -> Void)?
+    /// The commander's hook: voice mode just ended, so nothing it holds may fire later.
+    @ObservationIgnored var onTurnOff: (() -> Void)?
+    /// The commander's hook: a voice reply was read for `session`, and `rest` is what "read
+    /// more" continues with (empty when it was read whole).
+    @ObservationIgnored var onReplyRead: ((_ session: UUID, _ rest: [String]) -> Void)?
+    /// A Claude reply at most this long is spoken whole; anything else gets its brief. See
+    /// `speakReply`.
+    static let wholeReplyWords = 80
     @ObservationIgnored let queue: SpeechQueue
     /// Which sessions are in a spoken turn. The commander records sent prompts and answers here.
     @ObservationIgnored var turns = VoiceTurnTracker()
@@ -187,6 +196,10 @@ final class VoiceSession {
         phase = .idle
         if settings.earcons { speaker.play(.listenEnd) }
         audio.end()
+        // After the cut, which ends a readback line and so may arm its window: the commander
+        // drops that and any undo here. A "confirm" said after voice comes back on within the
+        // 8 s must not fire an approve or interrupt from the session that ended.
+        onTurnOff?()
     }
 
     /// The voice bar's dismiss on a refused start: the reason has been read.
@@ -225,6 +238,32 @@ final class VoiceSession {
     }
 
     // MARK: Target (§4.3)
+
+    /// How many screens on top belong to each session: its timeline, and the screens pushed
+    /// from it (plan reader, item detail, cloud). See `screenAppeared`.
+    @ObservationIgnored private var focusHolds: [UUID: Int] = [:]
+
+    /// A screen that belongs to `id` came on top. Focus follows it (§4.3).
+    ///
+    /// **Counted, because a push fires the covered timeline's `onDisappear`.** Pushing the plan
+    /// reader from a timeline is a disappear for the timeline and an appear for the reader,
+    /// in either order. With a plain clear on disappear, the target fell back to an older
+    /// announced session on the very screen where "approve" is most likely said. Each of a
+    /// session's screens holds focus while it is on top; focus clears only when the last one
+    /// goes, which is the timeline itself being popped or replaced. A transient clear is
+    /// possible when the disappear comes first; the next appear restores it in the same
+    /// update.
+    func screenAppeared(for id: UUID) {
+        focusHolds[id, default: 0] += 1
+        focusedSession = id
+    }
+
+    /// A screen that belongs to `id` left the top. See `screenAppeared`.
+    func screenDisappeared(for id: UUID) {
+        guard let holds = focusHolds[id] else { return }
+        focusHolds[id] = holds > 1 ? holds - 1 : nil
+        if focusHolds[id] == nil, focusedSession == id { focusedSession = nil }
+    }
 
     /// Makes `id` the session last announced or read.
     func setTarget(_ id: UUID?) {
@@ -367,6 +406,18 @@ final class VoiceSession {
             for session in next where session.activity == "idle" {
                 if let old = before[session.id], old != "idle" { turns.sessionWentIdle(session.id) }
             }
+        } else {
+            // **A baseline has no transitions, so it ends turns by state.** A resync (or the
+            // first snapshot after a reconnect) carries no `previous`, so a turn that finished
+            // while the phone was away never went busy→idle here. Left open, the next desk
+            // turn on that tab would be read out as this voice reply. Any tab not working any
+            // more ends its turn: idle, gone, or with no agent process. A dialog (`waiting`) is
+            // still the same turn.
+            let now = Dictionary(next.map { ($0.id, $0.activity) }, uniquingKeysWith: { _, last in last })
+            for id in turns.active {
+                let activity = now[id] ?? nil
+                if activity != "busy", activity != "waiting" { turns.sessionWentIdle(id) }
+            }
         }
     }
 
@@ -429,10 +480,30 @@ final class VoiceSession {
             fleet.latestItems(for: id) { [weak self] result in
                 guard let self, isOn else { return }
                 let reply = (try? result.get()).flatMap(SpokenText.lastReply(in:)).map(SpokenText.clean) ?? ""
-                let line = reply.isEmpty ? Self.repliedOnScreen(session.title) : reply
-                queue.enqueue(line, tier: 3, earcon: nil, opensFollowUp: true)
+                guard !reply.isEmpty else {
+                    return queue.enqueue(Self.repliedOnScreen(session.title), tier: 3, earcon: nil, opensFollowUp: true)
+                }
+                queue.enqueue(speakReply(reply, agent: session.agent, for: id), tier: 3, earcon: nil, opensFollowUp: true)
             }
         }
+    }
+
+    /// What a voice reply says aloud (§6.3), and what it leaves for "read more".
+    ///
+    /// **Whole only when it was shaped for the ear.** Only Claude reads the voice context, and
+    /// a conditioned reply is one to three short sentences (§5.4), so a Claude reply of at most
+    /// `wholeReplyWords` is spoken whole. Everything else was not conditioned, or ignored it:
+    /// another agent, a prompt that waited past the freshness window, a marker that could not
+    /// be written. Those get the brief and the offer, and the rest is handed to the commander
+    /// so "read more" continues from where the brief stopped.
+    private func speakReply(_ cleaned: String, agent: String, for id: UUID) -> String {
+        if agent == "claude", SpokenText.wordCount(cleaned) <= Self.wholeReplyWords {
+            onReplyRead?(id, [])
+            return cleaned
+        }
+        let cut = SpokenText.briefAndRest(cleaned)
+        onReplyRead?(id, cut.rest)
+        return cut.rest.isEmpty ? cut.brief : cut.brief + " " + VoiceLines.readMoreOffer
     }
 
     /// Sessions whose "finished" line the flood cap swallowed since the last call, for the
@@ -453,7 +524,9 @@ final class VoiceSession {
             return
         }
         fleet.fetchOpenPrompt(for: session.id) { [weak self] prompt in
-            guard let self, isOn,
+            // Connected as well: a fetch that answers after "Lost the Mac." describes a fleet
+            // the phone can no longer see, and must not be the line after that one (§7).
+            guard let self, isOn, fleet.isConnected,
                   fleet.voiceSessions.first(where: { $0.id == session.id })?.activity == "waiting"
             else { return }
             let line: String? = switch prompt {
@@ -471,5 +544,36 @@ final class VoiceSession {
     /// A voice reply with nothing to say aloud: all code, or the fetch failed.
     private static func repliedOnScreen(_ title: String) -> String {
         "\(SpokenText.shortTitle(title)) replied with code. It's on screen."
+    }
+}
+
+/// Makes a screen hold voice focus on `session` while it is on top: a session's timeline and
+/// every screen pushed from it. See `VoiceSession.screenAppeared`.
+///
+/// Each screen counts once, however often SwiftUI repeats `onAppear`: an unbalanced appear
+/// would leave focus stuck on a session nobody is looking at.
+private struct HoldsVoiceFocus: ViewModifier {
+    let session: UUID
+    @Environment(VoiceSession.self) private var voice: VoiceSession?
+    @State private var holding = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard !holding else { return }
+                holding = true
+                voice?.screenAppeared(for: session)
+            }
+            .onDisappear {
+                guard holding else { return }
+                holding = false
+                voice?.screenDisappeared(for: session)
+            }
+    }
+}
+
+extension View {
+    func holdsVoiceFocus(_ session: UUID) -> some View {
+        modifier(HoldsVoiceFocus(session: session))
     }
 }

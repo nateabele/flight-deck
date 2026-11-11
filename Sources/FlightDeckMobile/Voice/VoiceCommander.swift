@@ -82,6 +82,11 @@ final class VoiceCommander {
         self.session = session
         self.scheduler = scheduler
         session.onUtterance = { [weak self] in self?.handle($0) }
+        // Voice off drops whatever was waiting, at once: an undo, and a readback whose
+        // "confirm" would otherwise still be honoured if voice came back on inside the 8 s.
+        session.onTurnOff = { [weak self] in self?.cancelPending() }
+        // An announced voice reply cut to its brief: "read more" continues it.
+        session.onReplyRead = { [weak self] id, rest in self?.unread = (id, rest) }
     }
 
     // MARK: Utterances
@@ -313,18 +318,35 @@ final class VoiceCommander {
             after: Self.undoWindow) { [weak self] in self?.fire() }
     }
 
+    /// **The 8 s start when the readback has been said, not when it is queued.** "Approve the
+    /// plan for X. Say confirm." takes about 2.5 s to speak; a clock started at the queue left
+    /// barely 5 s, and a "confirm" late in the follow-up window landed after expiry as "Nothing
+    /// to confirm." So the readback is armed with no timer, and the line's end (spoken through,
+    /// cut by a press, or dropped) starts the window and resets the deadline. `armed` ties that
+    /// end to this readback, so a line from one that was replaced cannot start a timer.
     private func readback(_ action: String, on wire: WireSession, aim: Aim?, send: @escaping (WireSession) -> Void) {
-        say(VoiceLines.readback(action, title: wire.title), opensFollowUp: true)
         arm(Work(session: wire.id, aim: aim, send: send),
             as: .readback(action: action, deadline: scheduler.now().addingTimeInterval(Self.readbackWindow)),
-            after: Self.readbackWindow) { [weak self] in self?.cancelPending() }
+            after: nil) { [weak self] in self?.cancelPending() }
+        let mine = armed
+        say(VoiceLines.readback(action, title: wire.title), opensFollowUp: true) { [weak self] in
+            guard let self, armed == mine, case .readback? = pending else { return }
+            pending = .readback(action: action, deadline: scheduler.now().addingTimeInterval(Self.readbackWindow))
+            timer = scheduler.after(Self.readbackWindow) { [weak self] in self?.cancelPending() }
+        }
     }
 
-    private func arm(_ work: Work, as pending: Pending, after seconds: TimeInterval, then: @escaping @MainActor () -> Void) {
+    /// Bumped by every `arm`, so a readback line ending late can tell whether its readback is
+    /// still the pending one.
+    @ObservationIgnored private var armed = 0
+
+    /// `after: nil` arms with no timer; the caller starts one later (a readback, at its line's end).
+    private func arm(_ work: Work, as pending: Pending, after seconds: TimeInterval?, then: @escaping @MainActor () -> Void) {
         cancelPending()
+        armed += 1
         self.work = work
         self.pending = pending
-        timer = scheduler.after(seconds, then)
+        if let seconds { timer = scheduler.after(seconds, then) }
     }
 
     /// The pending command goes now, if what it was aimed at is still there.
@@ -440,12 +462,9 @@ final class VoiceCommander {
                 unread = (target, [])
                 return say(text, opensFollowUp: true)
             }
-            let brief = SpokenText.brief(text)
-            let rest = text.hasPrefix(brief.text)
-                ? String(text.dropFirst(brief.text.count)).trimmingCharacters(in: .whitespaces)
-                : text
-            unread = (target, SpokenText.chunks(rest))
-            say(brief.text + " " + VoiceLines.readMoreOffer, opensFollowUp: true)
+            let cut = SpokenText.briefAndRest(text)
+            unread = (target, cut.rest)
+            say(cut.rest.isEmpty ? cut.brief : cut.brief + " " + VoiceLines.readMoreOffer, opensFollowUp: true)
         }
     }
 
@@ -461,8 +480,10 @@ final class VoiceCommander {
 
     /// Silent once voice mode is off: an ack or a fetched read-out landing after that must
     /// not speak from a phone the maintainer has stopped listening to.
-    private func say(_ line: String, earcon: Earcon? = nil, opensFollowUp: Bool = false) {
+    private func say(
+        _ line: String, earcon: Earcon? = nil, opensFollowUp: Bool = false, onEnd: (() -> Void)? = nil
+    ) {
         guard session.isOn else { return }
-        session.queue.enqueue(line, tier: 1, earcon: earcon, opensFollowUp: opensFollowUp)
+        session.queue.enqueue(line, tier: 1, earcon: earcon, opensFollowUp: opensFollowUp, onEnd: onEnd)
     }
 }

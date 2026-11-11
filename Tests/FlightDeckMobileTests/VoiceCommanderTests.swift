@@ -139,6 +139,29 @@ final class VoiceCommanderTests: XCTestCase {
         XCTAssertTrue(spoken.isEmpty)
     }
 
+    /// N-3: turning voice off cancels a pending readback, so a "confirm" after turning it back
+    /// on inside the 8 s fires nothing from the earlier session.
+    func testVoiceOffCancelsPendingReadback() async {
+        set(seed) { $0.activity = "busy" }
+        say("interrupt")
+        XCTAssertNotNil(commander.pending)
+        voice.turnOff()
+        XCTAssertNil(commander.pending)
+        let on = await voice.turnOn()
+        XCTAssertTrue(on)
+        clock.advance(1)
+        say("confirm")
+        XCTAssertTrue(fleet.interrupts.isEmpty)
+        XCTAssertEqual(spoken.last, VoiceLines.nothingToConfirm)
+    }
+
+    /// N-3: the undo is cancelled too, at once rather than at fire time.
+    func testVoiceOffCancelsPendingUndo() {
+        say("fix the build")
+        voice.turnOff()
+        XCTAssertNil(commander.pending)
+    }
+
     func testDisconnectedRefusesAndQueuesNothing() {
         fleet.isConnected = false
         say("fix the build")
@@ -214,6 +237,7 @@ final class VoiceCommanderTests: XCTestCase {
     func testLateConfirmIsSwallowed() {
         set(seed) { $0.activity = "busy" }
         say("interrupt")
+        speaker.finishCurrent()
         clock.advance(8)
         XCTAssertNil(commander.pending)
         say("confirm")
@@ -354,9 +378,17 @@ final class VoiceCommanderTests: XCTestCase {
         XCTAssertFalse(fleet.sentCommands.contains { if case .resolvePlan = $0 { return true }; return false })
     }
 
-    func testReadbackTimesOutAfterEightSeconds() {
+    /// N-1: the 8 s start when the readback line has been spoken, not when it was queued, so a
+    /// "confirm" late in the window still lands.
+    func testReadbackTimesOutEightSecondsAfterTheLineEnds() {
         set(seed) { $0.activity = "waiting"; $0.planGate = gate() }
         say("approve")
+        XCTAssertEqual(speaker.spoken.last, "Approve the plan for Seed. Say confirm.")
+        clock.advance(3)                       // the line takes a while to say
+        XCTAssertNotNil(commander.pending)
+        speaker.finishCurrent()
+        guard case .readback(_, let deadline)? = commander.pending else { return XCTFail("no readback") }
+        XCTAssertEqual(deadline, clock.now.addingTimeInterval(8), "the deadline is reset to the line's end")
         clock.advance(7.9)
         XCTAssertNotNil(commander.pending)
         clock.advance(0.1)
@@ -499,6 +531,24 @@ final class VoiceCommanderTests: XCTestCase {
             "Sentence number 1 has a few words in it. Sentence number 2 has a few words in it. "
                 + VoiceLines.readMoreOffer
         )
+        say("read more")
+        XCTAssertEqual(spoken.last, (3...6).map { "Sentence number \($0) has a few words in it." }.joined(separator: " "))
+    }
+
+    /// I-2: an announced voice reply cut to its brief continues with "read more" from there.
+    func testReadMoreContinuesAnAnnouncedVoiceReply() {
+        let long = (1...12).map { "Sentence number \($0) has a few words in it." }.joined(separator: " ")
+        let token = UUID()
+        voice.turns.sent(token: token, session: seed, at: clock.now)
+        fleet.onPromptTyped?(seed, token)
+        fleet.publish([session(seed, "Seed", "busy"), session(auth, "Auth", "idle")])
+        fleet.items[seed] = [
+            TimelineItem(id: "1#0", kind: .userTurn, status: .complete, body: .init(text: "go")),
+            TimelineItem(id: "2#0", kind: .assistantText, status: .complete, body: .init(text: long)),
+        ]
+        fleet.publish([session(seed, "Seed", "idle"), session(auth, "Auth", "idle")])
+        XCTAssertTrue(spoken.last?.hasSuffix(VoiceLines.readMoreOffer) == true)
+
         say("read more")
         XCTAssertEqual(spoken.last, (3...6).map { "Sentence number \($0) has a few words in it." }.joined(separator: " "))
     }

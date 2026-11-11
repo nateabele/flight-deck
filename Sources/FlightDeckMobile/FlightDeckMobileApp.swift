@@ -32,10 +32,14 @@ struct FlightDeckMobileApp: App {
         // `SFSpeechListener` otherwise. Shared with the permissions so `turnOn`'s on-device
         // check is about the listener the factory will make.
         let listeners = ListenerChoice()
+        let speaker = SystemSpeaker(settings: settings)
+        let audio = SystemVoiceAudio()
+        audio.beforeDeactivate = { [weak speaker] in speaker?.releaseOutput() }
         let voice = VoiceSession(
             fleet: model, settings: settings,
             makeListener: { listeners.makeListener() },
-            speaker: SystemSpeaker(settings: settings),
+            speaker: speaker,
+            audio: audio,
             permissions: SystemVoicePermissions(listeners: listeners)
         )
         _model = State(initialValue: model)

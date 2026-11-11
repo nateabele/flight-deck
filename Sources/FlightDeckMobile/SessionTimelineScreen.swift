@@ -129,6 +129,7 @@ struct SessionTimelineScreen: View {
                 agent: session?.agent
             )
             .opensFileLinks(session: model.sessionID)
+            .holdsVoiceFocus(model.sessionID)
         }
         // A second `.navigationDestination`, keyed on presence rather than on a value: this
         // is a `PlanReviewModel` and the `for:` form above needs a `Hashable` value to match a
@@ -141,6 +142,7 @@ struct SessionTimelineScreen: View {
         )) {
             if let reviewModel {
                 PlanReviewScreen(model: reviewModel)
+                    .holdsVoiceFocus(model.sessionID)
             }
         }
         // Keyed on the session, not on nothing: a `.task` re-firing over the SAME model is
@@ -165,18 +167,12 @@ struct SessionTimelineScreen: View {
         // outlives the screen (see `FleetModel.timelineModel(for:)`), so tying presence to its
         // lifetime would leave a badge glowing for a conversation nobody is looking at.
         //
-        // Voice focus follows the same rule (voice spec §4.3): this session is voice's target
-        // while its timeline is on screen. The clear is guarded on still being the focus,
-        // because a push from one timeline to another can deliver the new screen's appear
-        // before the old one's disappear, and an unguarded clear would unfocus the new one.
-        .onAppear {
-            model.viewing(true)
-            voice?.focusedSession = model.sessionID
-        }
-        .onDisappear {
-            model.viewing(false)
-            if voice?.focusedSession == model.sessionID { voice?.focusedSession = nil }
-        }
+        // Voice focus follows a wider rule (voice spec §4.3): this session is voice's target
+        // while its timeline OR a screen pushed from it is on screen, so the plan reader, an
+        // item's detail and the cloud pane hold focus too. See `holdsVoiceFocus`.
+        .onAppear { model.viewing(true) }
+        .onDisappear { model.viewing(false) }
+        .holdsVoiceFocus(model.sessionID)
         // `safeAreaInset`, not a row in the `List` and not an overlay: the inset is what
         // reserves height so the last line of the conversation is not covered, and it is what
         // rides above the keyboard when the field takes focus. A row would scroll away from
