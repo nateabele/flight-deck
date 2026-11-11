@@ -17,9 +17,18 @@ public struct VoiceTurnTracker: Sendable {
     /// Sessions currently in a voice turn.
     public var active: Set<UUID> { turns }
 
+    /// Sent prompts not yet typed or pruned. Exposed so a test can see the pruning.
+    var pendingCount: Int { sentPrompts.count }
+
     /// A spoken prompt left the phone. It is *not* a turn yet: an ack means only "queued".
     public mutating func sent(token: UUID, session: UUID, at: Date) {
+        prune(now: at)
         sentPrompts[token] = (session, at)
+    }
+
+    /// An entry older than the window can no longer begin a turn, so it is only garbage.
+    private mutating func prune(now: Date) {
+        sentPrompts = sentPrompts.filter { now.timeIntervalSince($0.value.at) <= Self.typedWindow }
     }
 
     /// `FleetEvent.promptTyped` for `token`. Begins the turn when the prompt waited at most 60 s
@@ -27,8 +36,9 @@ public struct VoiceTurnTracker: Sendable {
     /// is consumed either way, so a replayed event cannot begin a turn twice.
     @discardableResult
     public mutating func typed(token: UUID, at: Date) -> UUID? {
-        guard let entry = sentPrompts.removeValue(forKey: token) else { return nil }
-        guard at.timeIntervalSince(entry.at) <= Self.typedWindow else { return nil }
+        let entry = sentPrompts.removeValue(forKey: token)
+        prune(now: at)
+        guard let entry, at.timeIntervalSince(entry.at) <= Self.typedWindow else { return nil }
         turns.insert(entry.session)
         return entry.session
     }

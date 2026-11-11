@@ -22,6 +22,16 @@ final class VoiceTurnTrackerTests: XCTestCase {
         XCTAssertNil(t.typed(token: UUID(), at: t0))
     }
 
+    func testStaleSentPromptsArePruned() {
+        var t = VoiceTurnTracker()
+        let stale = UUID(), fresh = UUID(), session = UUID()
+        t.sent(token: stale, session: session, at: t0)
+        t.sent(token: fresh, session: session, at: t0.addingTimeInterval(61))
+        XCTAssertEqual(t.pendingCount, 1)
+        XCTAssertEqual(t.typed(token: fresh, at: t0.addingTimeInterval(62)), session)
+        XCTAssertEqual(t.pendingCount, 0)
+    }
+
     func testAnsweredBeginsTurn() {
         var t = VoiceTurnTracker()
         let s = UUID()

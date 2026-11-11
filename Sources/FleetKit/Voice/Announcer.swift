@@ -80,6 +80,15 @@ public struct Announcer: Sendable {
         var immediate: [Announcement] = []
 
         for session in next {
+            // Withdraw a queued line the session has moved past inside its 2 s window: a prompt
+            // answered within a second must not still be announced as "needs you". A changed
+            // dialog is withdrawn too; if the new one is announceable it re-queues just below.
+            if let old = before[session.id],
+               session.activity != "waiting" || session.answerless || old.openPromptCall != session.openPromptCall {
+                withdrawNeedsYou(session.id)
+            }
+            if session.activity == "busy" { withdrawFinished(session.id) }
+
             guard session.activity != nil, let old = before[session.id] else { continue }
 
             if session.activity == "waiting", !session.answerless, Self.isNewPrompt(old: old, new: session) {
@@ -87,11 +96,14 @@ public struct Announcer: Sendable {
                 if needsYouSince == nil { needsYouSince = now }
             }
 
-            if old.apiError == nil, let error = session.apiError {
+            // A turn that died on an API error also goes busy -> idle. Tier 2 already says so;
+            // "finished" (or reading a reply that is not there) would contradict it.
+            let failed = old.apiError == nil && session.apiError != nil
+            if failed, let error = session.apiError {
                 immediate.append(.stopped(session.id, label: error.label))
             }
 
-            if old.activity == "busy", session.activity == "idle" {
+            if !failed, old.activity == "busy", session.activity == "idle" {
                 if voiceTurns.contains(session.id) {
                     immediate.append(.voiceReply(session.id))
                 } else if announceFinished {
@@ -125,6 +137,16 @@ public struct Announcer: Sendable {
             finishedSince = nil
         }
         return out
+    }
+
+    private mutating func withdrawNeedsYou(_ id: UUID) {
+        needsYouBatch.removeAll { $0 == id }
+        if needsYouBatch.isEmpty { needsYouSince = nil }
+    }
+
+    private mutating func withdrawFinished(_ id: UUID) {
+        finishedBatch.removeAll { $0 == id }
+        if finishedBatch.isEmpty { finishedSince = nil }
     }
 
     public mutating func takeDropped() -> Int {
