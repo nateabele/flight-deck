@@ -118,7 +118,7 @@ final class VoiceSession {
         makeListener: @escaping () -> SpeechListener,
         speaker: Speaker,
         audio: VoiceAudioControl = SystemVoiceAudio(),
-        permissions: VoicePermissions = SystemVoicePermissions(),
+        permissions: VoicePermissions,
         scheduler: VoiceScheduler = .live
     ) {
         self.fleet = fleet
@@ -153,7 +153,7 @@ final class VoiceSession {
             lastError = "Speech recognition is off. Turn it on in Settings."
             return false
         }
-        guard permissions.onDeviceRecognitionAvailable() else {
+        guard await permissions.onDeviceRecognitionAvailable() else {
             lastError = Self.recognitionUnavailable
             return false
         }

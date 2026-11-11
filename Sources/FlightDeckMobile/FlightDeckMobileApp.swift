@@ -28,10 +28,15 @@ struct FlightDeckMobileApp: App {
         let model = FleetModel(cache: PhoneCache(), drafts: DraftStore(), answerDrafts: AnswerDraftStore(),
                                intakeDrafts: DraftStore(directory: DraftStore.defaultIntakeDirectory()))
         let settings = VoiceSettings()
+        // `SpeechAnalyzer` on iOS 26 when its model for the language is on the phone,
+        // `SFSpeechListener` otherwise. Shared with the permissions so `turnOn`'s on-device
+        // check is about the listener the factory will make.
+        let listeners = ListenerChoice()
         let voice = VoiceSession(
             fleet: model, settings: settings,
-            makeListener: { SFSpeechListener() },
-            speaker: SystemSpeaker(settings: settings)
+            makeListener: { listeners.makeListener() },
+            speaker: SystemSpeaker(settings: settings),
+            permissions: SystemVoicePermissions(listeners: listeners)
         )
         _model = State(initialValue: model)
         _voice = State(initialValue: voice)
