@@ -245,13 +245,18 @@ final class VoiceSession {
         if listener != nil { stopListening() }
         let listener = makeListener()
         do {
-            try listener.start { [weak self] partial in self?.heard(partial) }
+            try listener.start(
+                onPartial: { [weak self] partial in self?.heard(partial) },
+                // Only the open listen's failure counts: one from a listener this session has
+                // already finished or replaced is about a mic that is no longer open.
+                onFailure: { [weak self, weak listener] _ in
+                    guard let self, let listener, self.listener === listener else { return }
+                    self.stopListening()
+                    self.listenerFailed()
+                }
+            )
         } catch {
-            // Speech was already cut by the press. Silence now would read as "it did not hear
-            // the tap", so the failure is both heard and shown.
-            phase = .idle
-            lastError = Self.recognitionUnavailable
-            if settings.earcons { speaker.play(.failed) }
+            listenerFailed()
             return
         }
         lastError = nil
@@ -266,6 +271,15 @@ final class VoiceSession {
             giveUpTimer = scheduler.after(TimeInterval(settings.followUpSeconds)) { [weak self] in self?.giveUp() }
         case .hold: break
         }
+    }
+
+    /// A mic that would not open, or stopped working once open. Speech was already cut by the
+    /// press. Silence now would read as "it did not hear the tap", so the failure is both heard
+    /// and shown.
+    private func listenerFailed() {
+        phase = .idle
+        lastError = Self.recognitionUnavailable
+        if settings.earcons { speaker.play(.failed) }
     }
 
     private func heard(_ partial: String) {

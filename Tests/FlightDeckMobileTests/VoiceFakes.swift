@@ -47,11 +47,17 @@ final class FakeListener: SpeechListener {
     /// Set to make `start` throw, as `SFSpeechListener` does with no on-device model or no input.
     var failsToStart = false
 
-    func start(onPartial: @escaping (String) -> Void) throws {
+    private var onFailure: ((any Error) -> Void)?
+
+    func start(onPartial: @escaping (String) -> Void, onFailure: @escaping (any Error) -> Void) throws {
         if failsToStart { throw NoMic() }
         started = true
         self.onPartial = onPartial
+        self.onFailure = onFailure
     }
+
+    /// A failure after `start` returned, as `AnalyzerListener` reports one from its analyzer.
+    func fail() { onFailure?(NoMic()) }
 
     func say(_ partial: String) {
         text = partial

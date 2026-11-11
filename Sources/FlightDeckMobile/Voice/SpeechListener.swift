@@ -9,7 +9,11 @@ import Foundation
 /// is `VoiceSession`'s decision, so every implementation behaves the same.
 @MainActor protocol SpeechListener: AnyObject {
     /// Opens the mic. `onPartial` gets the whole transcript so far, each time it changes.
-    func start(onPartial: @escaping (String) -> Void) throws
+    ///
+    /// A failure found while opening is thrown. One found after `start` has returned (the
+    /// analyzer starts asynchronously) goes to `onFailure`, on the main actor, at most once; the
+    /// listener hears nothing more after it, and the caller treats it as a `start` that threw.
+    func start(onPartial: @escaping (String) -> Void, onFailure: @escaping (any Error) -> Void) throws
     /// Stops and returns the final text: the last transcript heard.
     func finish() -> String
     /// Stops and discards.
@@ -47,7 +51,10 @@ final class SFSpeechListener: SpeechListener {
     private var latest = ""
     private var onPartial: ((String) -> Void)?
 
-    func start(onPartial: @escaping (String) -> Void) throws {
+    /// `onFailure` is not called: everything that can fail here fails before `start` returns,
+    /// and the recognition task's own errors include the one its cancellation produces, which
+    /// is not a failure.
+    func start(onPartial: @escaping (String) -> Void, onFailure: @escaping (any Error) -> Void) throws {
         guard let recognizer = SFSpeechRecognizer(locale: .current), recognizer.isAvailable,
               recognizer.supportsOnDeviceRecognition
         else { throw SpeechListenerError.recognizerUnavailable }
@@ -135,24 +142,32 @@ final class SFSpeechListener: SpeechListener {
 /// minutes on a slow network, and `turnOn` holds the voice bar on "starting" until it returns.
 /// So this session uses `SFSpeechListener` (when that recognizer works on device), and a later
 /// `turnOn` picks the analyzer up once the install has finished.
+///
+/// **An analyzer that fails is not chosen again this app run.** The failure is reported after
+/// `start` (see `SpeechListener.start`); the listen that hit it fails visibly, and every later
+/// listen, and every later `turnOn` check, is about `SFSpeechListener`. Retrying on the next
+/// `turnOn` would make the first listen of each session fail the same way.
 @MainActor
 final class ListenerChoice {
     /// The locale `AnalyzerListener` runs, as `SpeechTranscriber` names it; nil means
-    /// `SFSpeechListener`. Set only when the model for it is installed.
+    /// `SFSpeechListener`. Set only when the model for it is installed and reserved.
     private var analyzerLocale: Locale?
     private var installing = false
+    private var analyzerFailed = false
 
     /// Settles which listener this session uses. False when neither can recognise the current
     /// language on device.
     func refresh() async -> Bool {
         analyzerLocale = nil
-        if #available(iOS 26, *), SpeechTranscriber.isAvailable,
+        if #available(iOS 26, *), !analyzerFailed, SpeechTranscriber.isAvailable,
            let locale = await SpeechTranscriber.supportedLocale(equivalentTo: .current) {
             let module = AnalyzerListener.transcriber(locale: locale)
             switch await AssetInventory.status(forModules: [module]) {
             case .installed:
-                analyzerLocale = locale
-                return true
+                if await Self.reserve(locale) {
+                    analyzerLocale = locale
+                    return true
+                }
             case .supported, .downloading:
                 install(module)
             case .unsupported:
@@ -165,8 +180,29 @@ final class ListenerChoice {
     }
 
     func makeListener() -> SpeechListener {
-        if #available(iOS 26, *), let locale = analyzerLocale { return AnalyzerListener(locale: locale) }
+        if #available(iOS 26, *), let locale = analyzerLocale {
+            return AnalyzerListener(locale: locale, onFailed: { [weak self] in self?.analyzerDidFail() })
+        }
         return SFSpeechListener()
+    }
+
+    private func analyzerDidFail() {
+        analyzerFailed = true
+        analyzerLocale = nil
+    }
+
+    /// Assets are reserved per app (`AssetInventory`, up to `maximumReservedLocales`): a locale
+    /// the system or another app installed reports `.installed` here, yet the analyzer refuses
+    /// it (`assetLocaleNotAllocated`) until this app reserves it. True when the locale is this
+    /// app's, already or now.
+    ///
+    /// An already-reserved locale is checked first because the SDK does not say what `reserve`
+    /// returns for one, and a `false` there must not read as a refusal.
+    @available(iOS 26, *)
+    private static func reserve(_ locale: Locale) async -> Bool {
+        let id = locale.identifier(.bcp47)
+        if await AssetInventory.reservedLocales.contains(where: { $0.identifier(.bcp47) == id }) { return true }
+        return (try? await AssetInventory.reserve(locale: locale)) ?? false
     }
 
     /// Asks for the model once per app run; a failed or refused install leaves the fallback in
@@ -224,8 +260,11 @@ struct AnalyzerTranscript {
 /// it does not wait for the analyzer to finalize the trailing volatile text: that would make
 /// `finish` async, and for a short command the volatile guess is the same words.
 ///
-/// An analyzer that fails after `start` delivers nothing more; `VoiceSession`'s silence timeout
-/// then ends the listen, as it does for a recognizer that hears nothing.
+/// **The analyzer itself starts after `start` has returned**, in the feed task, so its
+/// failures (`assetLocaleNotAllocated`, `noModel`, `incompatibleAudioFormats` and the like) and
+/// a results stream that ends in an error go to `onFailure`, once, and to `onFailed`, which
+/// tells `ListenerChoice` not to pick this listener again. Errors after `finish` or `cancel`
+/// (the cancellation's own) are dropped.
 @available(iOS 26, *)
 @MainActor
 final class AnalyzerListener: SpeechListener {
@@ -244,10 +283,15 @@ final class AnalyzerListener: SpeechListener {
     private var reading: Task<Void, Never>?
     private var transcript = AnalyzerTranscript()
     private var onPartial: ((String) -> Void)?
+    private var onFailure: ((any Error) -> Void)?
+    private let onFailed: () -> Void
 
-    init(locale: Locale) { self.locale = locale }
+    init(locale: Locale, onFailed: @escaping () -> Void) {
+        self.locale = locale
+        self.onFailed = onFailed
+    }
 
-    func start(onPartial: @escaping (String) -> Void) throws {
+    func start(onPartial: @escaping (String) -> Void, onFailure: @escaping (any Error) -> Void) throws {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         // With no input route the format is 0 Hz, and `installTap` then raises an Objective-C
@@ -275,15 +319,22 @@ final class AnalyzerListener: SpeechListener {
         self.analyzer = analyzer
         self.mic = mic
         self.onPartial = onPartial
-        feeding = Task.detached {
-            await Self.feed(buffers, from: format, to: analyzer, using: transcriber)
+        self.onFailure = onFailure
+        feeding = Task.detached { [weak self] in
+            do {
+                try await Self.feed(buffers, from: format, to: analyzer, using: transcriber)
+            } catch {
+                await self?.failed(error)
+            }
         }
         reading = Task { [weak self] in
             do {
                 for try await result in transcriber.results {
                     self?.heard(String(result.text.characters), isFinal: result.isFinal)
                 }
-            } catch {}
+            } catch {
+                self?.failed(error)
+            }
         }
     }
 
@@ -296,26 +347,25 @@ final class AnalyzerListener: SpeechListener {
     }
 
     /// Starts the analyzer on a stream of converted buffers and fills it from `buffers` until
-    /// the mic stream ends or the task is cancelled.
+    /// the mic stream ends or the task is cancelled. Throws what `analyzer.start` throws.
     private nonisolated static func feed(
         _ buffers: AsyncStream<MicBuffer>, from micFormat: AVAudioFormat,
         to analyzer: SpeechAnalyzer, using transcriber: SpeechTranscriber
-    ) async {
+    ) async throws {
         let target = await SpeechAnalyzer.bestAvailableAudioFormat(
             compatibleWith: [transcriber], considering: micFormat
         ) ?? micFormat
         let converter = target == micFormat ? nil : AVAudioConverter(from: micFormat, to: target)
+        // Stopped while the format was being found: `stop` has already finished the analyzer,
+        // and starting it now would only start one that is done.
+        if Task.isCancelled { return }
         let (inputs, analyzerInput) = AsyncStream.makeStream(of: AnalyzerInput.self)
-        do {
-            try await analyzer.start(inputSequence: inputs)
-        } catch {
-            return
-        }
+        defer { analyzerInput.finish() }
+        try await analyzer.start(inputSequence: inputs)
         for await chunk in buffers {
             guard let buffer = convert(chunk.buffer, with: converter, to: target) else { continue }
             analyzerInput.yield(AnalyzerInput(buffer: buffer))
         }
-        analyzerInput.finish()
     }
 
     /// The mic's buffer in the analyzer's format: the same buffer when no converter is needed,
@@ -350,6 +400,16 @@ final class AnalyzerListener: SpeechListener {
         onPartial?(transcript.text)
     }
 
+    /// Tears down first, so the second of two errors (feed and results both end) and any error
+    /// after `finish` or `cancel` find `analyzer` nil and are dropped.
+    private func failed(_ error: any Error) {
+        guard analyzer != nil else { return }
+        let report = onFailure
+        stop()
+        onFailed()
+        report?(error)
+    }
+
     func finish() -> String {
         let text = transcript.text
         stop()
@@ -368,6 +428,7 @@ final class AnalyzerListener: SpeechListener {
         reading?.cancel()
         reading = nil
         onPartial = nil
+        onFailure = nil
         if let analyzer {
             Task { await analyzer.cancelAndFinishNow() }
         }

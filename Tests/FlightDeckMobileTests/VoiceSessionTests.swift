@@ -409,6 +409,45 @@ final class VoiceSessionTests: XCTestCase {
         XCTAssertNil(voice.lastError, "a mic that opens clears the reason")
     }
 
+    /// `AnalyzerListener` starts its analyzer after `start` has returned; a failure there must
+    /// reach the same branch as a `start` that throws, not leave the mic open and silent.
+    func testListenerThatFailsAfterStartIsHeardAndShown() async throws {
+        try await turnedOn()
+        voice.tap()
+        let failing = try XCTUnwrap(listener)
+        XCTAssertEqual(voice.phase, .listening(partial: ""))
+
+        failing.fail()
+
+        XCTAssertTrue(failing.cancelled, "the failed listener is torn down")
+        XCTAssertEqual(speaker.earcons.last, .failed)
+        XCTAssertEqual(voice.lastError, "Speech recognition isn't available on this iPhone for your language.")
+        XCTAssertEqual(voice.phase, .idle)
+        XCTAssertFalse(voice.queue.isHeld, "the queue is released, as on any end of listening")
+
+        clock.advance(10)
+        XCTAssertEqual(speaker.earcons.filter { $0 == .listenEnd }.count, 0, "no give-up tone after the failure")
+
+        voice.tap()
+        XCTAssertEqual(voice.phase, .listening(partial: ""), "the next listen opens a new listener")
+        XCTAssertNil(voice.lastError)
+    }
+
+    func testLateFailureFromAnEndedListenerIsIgnored() async throws {
+        try await turnedOn()
+        voice.tap()
+        let first = try XCTUnwrap(listener)
+        first.say("status")
+        clock.advance(1)                       // endpoint: the utterance is finished
+        XCTAssertTrue(first.finished)
+        voice.tap()                            // a new listen is open
+
+        first.fail()
+
+        XCTAssertEqual(voice.phase, .listening(partial: ""), "an old listener's failure is not news")
+        XCTAssertNil(voice.lastError)
+    }
+
     // MARK: Off-screen prompts (§4.4)
 
     func testUnopenedSessionsNeedsYouReadsItsPrompt() async throws {
