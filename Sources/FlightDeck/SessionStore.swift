@@ -8592,6 +8592,18 @@ final class SessionStore: ObservableObject {
         // resume queue holds text that stops making sense in two minutes. This queue has
         // fifteen.
         guard pendingRenames[id] == nil, pendingPrompts[id] == nil else { return }
+        // **A spoken prompt waits for the turn to end; a typed one does not.** Typed mid-turn,
+        // claude holds the text in its own queue, and the RUNNING turn's `Stop` fires
+        // `voice-turn.sh`, which deletes the marker before the spoken prompt's turn starts (or
+        // claude folds it into the running turn, and no `UserPromptSubmit` ever matches it).
+        // Either way the reply is unconditioned, and the phone, whose voice turn starts on
+        // `promptTyped`, reads the previous turn's reply as the answer. Held until idle, the
+        // marker, the hook and the phone's tracker all line up on one turn. Not `.waiting`
+        // either: a dialog is still the old turn. The 60 s freshness rule in
+        // `VoiceTurnWriter` still runs at typing time, so a prompt that waited out a long
+        // turn is typed as an ordinary one. Entries behind a voice head wait with it: the
+        // queue is FIFO, and two messages typed in order arrive in order.
+        if head.voice, statuses[id]?.activity != .idle { return }
         // Same token, same refusal as last time writes nothing and reads no viewport: see
         // `promptTypingLogged`. A new head token starts over, so each prompt is still traced.
         if promptTypingLogged[id]?.token != head.token {

@@ -47,4 +47,17 @@ final class VoiceTurnWriter {
             VoiceTurnMarker(event: .postToolUse, toolUseID: call, token: token, writtenAt: now()),
             tab: tab, eventDirectory: eventDirectory)
     }
+
+    /// Takes back the marker `token` wrote, after the answer it was written for failed. A
+    /// marker carrying another token belongs to a different turn and is left alone, and so is
+    /// a file that cannot be read: the hook's `Stop` rule still clears it.
+    func withdraw(tab: UUID, token: UUID) {
+        let file = VoiceTurnMarkers.url(tab: tab, eventDirectory: eventDirectory)
+        guard let data = try? Data(contentsOf: file) else { return }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let marker = try? decoder.decode(VoiceTurnMarker.self, from: data),
+              marker.token == token else { return }
+        try? FileManager.default.removeItem(at: file)
+    }
 }

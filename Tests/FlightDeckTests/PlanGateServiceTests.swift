@@ -68,6 +68,47 @@ final class PlanGateServiceTests: XCTestCase {
         XCTAssertEqual(marker?["token"] as? String, token.uuidString)
     }
 
+    /// The marker is on disk before the approval goes out: Plannotator can release
+    /// `ExitPlanMode`, and claude can fire `PostToolUse`, before the POST's reply comes back.
+    @MainActor
+    func testVoicePlanApproveMarkerIsWrittenBeforeTheApprovalIsSent() async throws {
+        let (service, transport) = makeService(plan: "# A\n\nB.", callID: "toolu_PLAN")
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VoicePlan-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        service.voiceTurns = VoiceTurnWriter(eventDirectory: dir)
+        await service.refresh()
+        let session = service.knownSession
+        await transport.probe(VoiceTurnMarkers.url(tab: session, eventDirectory: dir))
+
+        let result = await service.resolve(session: session, call: "toolu_PLAN", approve: true,
+                                           feedback: nil, token: UUID(), voice: true)
+
+        XCTAssertNil(result.failureCode)
+        let existed = await transport.fileExistedAtResolve
+        XCTAssertEqual(existed, true, "the hook may run before the POST returns")
+    }
+
+    /// An approval the gate did not take leaves no marker behind for a later tool call.
+    @MainActor
+    func testFailedVoicePlanApproveRemovesItsMarker() async throws {
+        let (service, transport) = makeService(plan: "# A\n\nB.", callID: "toolu_PLAN")
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VoicePlan-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        service.voiceTurns = VoiceTurnWriter(eventDirectory: dir)
+        await service.refresh()
+        let session = service.knownSession
+        await transport.failNextResolve()
+
+        let result = await service.resolve(session: session, call: "toolu_PLAN", approve: true,
+                                           feedback: nil, token: UUID(), voice: true)
+
+        XCTAssertNotNil(result.failureCode, "the premise: the gate refused it")
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: VoiceTurnMarkers.url(tab: session, eventDirectory: dir).path))
+    }
+
     /// Sending a plan back asks for changes; it never continues the turn with a spoken reply.
     @MainActor
     func testVoicePlanSendBackWritesNoMarker() async throws {
@@ -469,6 +510,10 @@ private actor RecordingTransport {
     private(set) var lastResolveFeedback: String?
     private(set) var lastResolvePath: String?
     private var shouldFailNextAnnotationsFetch = false
+    private var shouldFailNextResolve = false
+    private var probedFile: URL?
+    /// Whether `probedFile` existed when the last approve/deny POST arrived.
+    private(set) var fileExistedAtResolve: Bool?
 
     private var shouldPauseNextPlanFetch = false
     private var shouldFailNextPlanFetch = false
@@ -496,6 +541,16 @@ private actor RecordingTransport {
     /// `PlanGateClient.annotate` reports as `false`, i.e. the gate did not take it.
     func failNextAnnotation() {
         shouldFailNextAnnotation = true
+    }
+
+    /// Arranges for the *next* approve/deny POST to come back non-2xx.
+    func failNextResolve() {
+        shouldFailNextResolve = true
+    }
+
+    /// Records whether `file` exists at the moment an approve/deny POST arrives.
+    func probe(_ file: URL) {
+        probedFile = file
     }
 
     /// Arranges for the *next* `GET /api/external-annotations` to fail at the transport.
@@ -564,6 +619,13 @@ private actor RecordingTransport {
             }
             return (Data(#"{"ids":["stub"]}"#.utf8), 201)
         case "/api/approve", "/api/deny":
+            if let probedFile {
+                fileExistedAtResolve = FileManager.default.fileExists(atPath: probedFile.path)
+            }
+            if shouldFailNextResolve {
+                shouldFailNextResolve = false
+                return (Data(), 500)
+            }
             resolveCallCount += 1
             lastResolvePath = request.url?.path
             lastResolveFeedback = request.httpBody

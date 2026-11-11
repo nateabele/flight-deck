@@ -70,7 +70,7 @@ final class VoiceTurnMarkerLoopbackTests: XCTestCase {
               startedAt: Double(pid), cwd: tmp.path, procStart: start)
     }
 
-    private func makeStore() -> (SessionStore, SpyInjector, Session) {
+    private func makeStore(activity: SessionActivity = .idle) -> (SessionStore, SpyInjector, Session) {
         let store = SessionStore(provider: StubProvider(), persistence: nil)
         store.transcriptsRootOverride = projectsRoot
         store.codexIndexURLOverride = projectsRoot.appendingPathComponent("session_index.jsonl")
@@ -81,7 +81,7 @@ final class VoiceTurnMarkerLoopbackTests: XCTestCase {
         store.injectorOverride = spy
         store.injectionSettle = { $0() }
         let session = store.newSession(in: tmp)
-        store.applyRegistry([1: entry(session.pinnedConversationID, .busy)])
+        store.applyRegistry([1: entry(session.pinnedConversationID, activity)])
         spy.events.removeAll()
         return (store, spy, session)
     }
@@ -126,6 +126,50 @@ final class VoiceTurnMarkerLoopbackTests: XCTestCase {
 
         XCTAssertEqual(spy.sent, ["ship it"], "still typed: the window is for the marker, not the text")
         XCTAssertNil(try marker(session.id), "a minute-old spoken prompt is not a live conversation")
+    }
+
+    /// A spoken prompt to a working tab waits for the turn to end. Typed mid-turn, claude
+    /// would queue it, and the running turn's `Stop` would delete its marker.
+    func testVoicePromptToBusyTabIsNotTypedUntilIdle() throws {
+        let (store, spy, session) = makeStore(activity: .busy)
+        let token = UUID()
+        XCTAssertEqual(store.submitPrompt("ship it", token: token, to: session.id, voice: true), .queued)
+        XCTAssertEqual(spy.sent, [], "never typed into a running turn")
+        XCTAssertNil(try marker(session.id))
+
+        store.applyRegistry([1: entry(session.pinnedConversationID, .waiting)])
+        store.flushPromptQueueForTesting()
+        XCTAssertEqual(spy.sent, [], "a dialog is not idle either")
+        XCTAssertNil(try marker(session.id))
+
+        clock.date = clock.date.addingTimeInterval(20)
+        store.applyRegistry([1: entry(session.pinnedConversationID, .idle)])
+        store.flushPromptQueueForTesting()
+        XCTAssertEqual(spy.sent, ["ship it"], "typed once the turn ended")
+        let written = try XCTUnwrap(try marker(session.id))
+        XCTAssertEqual(written["event"] as? String, "UserPromptSubmit")
+        XCTAssertEqual(written["token"] as? String, token.uuidString)
+    }
+
+    /// The freshness rule still applies, at typing time: a spoken prompt that waited out a
+    /// long turn is typed as an ordinary prompt.
+    func testVoicePromptHeldOverSixtySecondsIsTypedWithoutMarker() throws {
+        let (store, spy, session) = makeStore(activity: .busy)
+        XCTAssertEqual(store.submitPrompt("ship it", token: UUID(), to: session.id, voice: true), .queued)
+
+        clock.date = clock.date.addingTimeInterval(61)
+        store.applyRegistry([1: entry(session.pinnedConversationID, .idle)])
+        store.flushPromptQueueForTesting()
+        XCTAssertEqual(spy.sent, ["ship it"])
+        XCTAssertNil(try marker(session.id))
+    }
+
+    /// Typed prompts keep today's behaviour: typed mid-turn, for claude to queue.
+    func testNonVoicePromptToBusyTabIsTypedAtOnce() throws {
+        let (store, spy, session) = makeStore(activity: .busy)
+        XCTAssertEqual(store.submitPrompt("ship it", token: UUID(), to: session.id), .sent)
+        XCTAssertEqual(spy.sent, ["ship it"])
+        XCTAssertNil(try marker(session.id))
     }
 
     func testNonVoicePromptWritesNoMarker() throws {

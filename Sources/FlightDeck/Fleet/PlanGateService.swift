@@ -294,14 +294,23 @@ final class PlanGateService {
         session: UUID, call: String, approve: Bool, feedback: String?, token: UUID,
         voice: Bool = false
     ) async -> Result<Void, TimelineErrorCode> {
-        let result = await dispatchResolve(
-            session: session, call: call, approve: approve, feedback: feedback, token: token)
         // Only an approval: sending a plan back is the person asking for changes in words the
         // phone already carried as feedback, and it ends no tool call with a spoken reply.
-        // A retried token returns `.success` without sending anything; it rewrites the same
-        // marker, which is idempotent per token.
-        if voice, approve, case .success = result {
-            voiceTurns.answered(tab: session, call: call, token: token)
+        //
+        // **Written before the approval is sent, and taken back if it fails.** Plannotator's
+        // hook can release `ExitPlanMode`, and claude can fire `PostToolUse`, while this
+        // continuation still waits for the main actor after the POST. A marker written after
+        // `dispatchResolve` returns could lose that race and leave the reply unconditioned.
+        // A refusal before anything is sent (`not_waiting`, `prompt_changed`) also withdraws
+        // it: the marker names this call, which is not the one on screen, so it cannot have
+        // matched anything in between. A retried token returns `.success` without sending
+        // anything; it rewrites the same marker, which is idempotent per token.
+        let speaks = voice && approve
+        if speaks { voiceTurns.answered(tab: session, call: call, token: token) }
+        let result = await dispatchResolve(
+            session: session, call: call, approve: approve, feedback: feedback, token: token)
+        if speaks, case .failure = result {
+            voiceTurns.withdraw(tab: session, token: token)
         }
         return result
     }
