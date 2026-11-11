@@ -16,6 +16,10 @@ public enum VoiceLines {
     public static let noSession = "No session in focus."
     public static let useScreen = "Use the screen"
     public static let waitingNotWorking = "It's waiting on you, not working."
+    /// "Interrupt" on a tab that is neither busy nor waiting: there is no turn to stop.
+    public static let notWorking = "It's not working on anything."
+    /// "Confirm" with no readback waiting for it.
+    public static let nothingToConfirm = "Nothing to confirm."
     /// The acks for an allow, and for a confirmed readback (§4.7 "two or three words").
     public static let allowed = "Allowed."
     public static let approved = "Approved."

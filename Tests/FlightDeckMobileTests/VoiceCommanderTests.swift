@@ -199,7 +199,54 @@ final class VoiceCommanderTests: XCTestCase {
         XCTAssertTrue(voice.turns.active.isEmpty)
     }
 
+    /// Waiting, but no dialog or gate could be found: words aimed at the dialog are never
+    /// typed to the agent as a prompt.
+    func testWaitingTargetWithoutPromptRefusesFreeText() {
+        set(seed) { $0.activity = "waiting"; $0.openPromptCall = .call("toolu_unseen") }
+        say("yes")
+        say("two")
+        clock.advance(5)
+        XCTAssertTrue(fleet.sentCommands.isEmpty)
+        XCTAssertNil(commander.pending)
+        XCTAssertEqual(spoken, [VoiceLines.useScreen, VoiceLines.useScreen])
+    }
+
+    func testLateConfirmIsSwallowed() {
+        set(seed) { $0.activity = "busy" }
+        say("interrupt")
+        clock.advance(8)
+        XCTAssertNil(commander.pending)
+        say("confirm")
+        clock.advance(5)
+        XCTAssertTrue(fleet.sentCommands.isEmpty, "a bare confirm never reaches the agent")
+        XCTAssertTrue(fleet.interrupts.isEmpty)
+        XCTAssertEqual(spoken.last, VoiceLines.nothingToConfirm)
+    }
+
+    func testDisconnectDuringUndoSendsNothing() {
+        say("fix the build")
+        fleet.isConnected = false
+        clock.advance(2)
+        XCTAssertTrue(fleet.sentCommands.isEmpty)
+        XCTAssertTrue(spoken.contains(VoiceLines.notConnected))
+        XCTAssertFalse(spoken.contains(VoiceLines.sent))
+    }
+
     // MARK: Questions (§4.6, §4.7)
+
+    func testPromptChangedOnHeldAnswerSpeaksMovedOnAndRereads() {
+        waiting(on: .question(callID: "toolu_q", [rustOrGo]))
+        fleet.reply = nil
+        say("go")
+        clock.advance(2)
+        XCTAssertEqual(fleet.sentCommands.count, 1)
+        let next = PromptQuestion(question: "Ship it?", options: [.init(label: "Yes"), .init(label: "No")])
+        waiting(on: .question(callID: "toolu_next", [next]))
+        fleet.release(.failure(.server(code: "prompt_changed")))
+        XCTAssertEqual(Array(spoken.suffix(2)), [VoiceLines.movedOn, VoiceLines.question(next, offerOther: false)])
+        XCTAssertFalse(spoken.contains { $0.hasPrefix("Answered") })
+        XCTAssertTrue(voice.turns.active.isEmpty)
+    }
 
     func testAnswerWaitsOutUndoThenAcks() {
         waiting(on: .question(callID: "toolu_q", [rustOrGo]))
@@ -365,6 +412,21 @@ final class VoiceCommanderTests: XCTestCase {
         say("confirm")
         XCTAssertEqual(fleet.interrupts, [seed])
         XCTAssertEqual(spoken.last, VoiceLines.interrupted)
+    }
+
+    func testInterruptConfirmedAfterSessionWentIdleIsNotSent() {
+        set(seed) { $0.activity = "busy" }
+        say("interrupt")
+        set(seed) { $0.activity = "idle" }
+        say("confirm")
+        XCTAssertTrue(fleet.interrupts.isEmpty, "a tab that finished inside the readback is not interrupted")
+        XCTAssertEqual(spoken.last, VoiceLines.notWorking)
+    }
+
+    func testInterruptOnIdleTargetSaysNotWorking() {
+        say("interrupt")
+        XCTAssertNil(commander.pending)
+        XCTAssertEqual(spoken.last, VoiceLines.notWorking)
     }
 
     func testInterruptOnWaitingTargetSaysWaitingNotWorking() {

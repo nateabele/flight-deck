@@ -99,6 +99,13 @@ final class VoiceCommander {
         let bare = VoiceGrammar.parse(utterance, in: VoiceContext(hasTarget: false))
         if Self.isGlobal(bare) { return run(bare) }
 
+        // A "confirm" with no readback live (it timed out, or was never asked for) is
+        // swallowed. Sent on, it would reach the agent as a bare "confirm" user turn, which an
+        // agent may read as consent to whatever it last proposed in prose.
+        if VoiceGrammar.parse(utterance, in: VoiceContext(awaitingReadback: true)) == .confirm {
+            return say(VoiceLines.nothingToConfirm)
+        }
+
         if case .undo = pending { fire() }
         guard let target = session.target, liveSession(target) != nil else { return say(VoiceLines.noSession) }
         guard fleet.isConnected else { return say(VoiceLines.notConnected) }
@@ -162,17 +169,25 @@ final class VoiceCommander {
             }
 
         case .interrupt:
-            // The Mac refuses an interrupt while the tab waits on a dialog (§6.1).
-            guard wire.activity == "busy" else { return say(VoiceLines.waitingNotWorking) }
+            // Only a busy tab has a turn to stop, when the words are heard and again when
+            // "confirm" fires it: a tab that finished inside the 8 s gets no interrupt it no
+            // longer needs. The Mac refuses one while the tab waits on a dialog (§6.1).
+            guard wire.activity == "busy" else { return say(Self.notBusyLine(wire)) }
             readback(Self.interruptAction, on: wire, aim: nil) { [weak self] wire in
                 guard let self else { return }
-                guard wire.activity != "waiting" else { return say(VoiceLines.waitingNotWorking) }
+                guard wire.activity == "busy" else { return say(Self.notBusyLine(wire)) }
                 fleet.interrupt(wire.id) { [weak self] in
                     self?.finished($0, session: wire.id) { self?.say(VoiceLines.interrupted) }
                 }
             }
 
         case .prompt(let text):
+            // Waiting, yet no dialog or gate was found: the page fetch failed, the veto hid a
+            // stale page, or the timeline lags. Whatever was said ("yes", "two") was aimed at a
+            // dialog this phone cannot see, so it is never typed to the agent as a prompt.
+            if wire.activity == "waiting", prompt == nil, wire.planGate == nil {
+                return say(VoiceLines.useScreen)
+            }
             hold(utterance, on: wire, aim: nil) { [weak self] wire in self?.sendPrompt(text, to: wire) }
 
         case .noMatch:
@@ -435,6 +450,10 @@ final class VoiceCommander {
     }
 
     // MARK: Helpers
+
+    private static func notBusyLine(_ wire: WireSession) -> String {
+        wire.activity == "waiting" ? VoiceLines.waitingNotWorking : VoiceLines.notWorking
+    }
 
     private static func needsInput(_ s: WireSession) -> Bool { s.activity == "waiting" && !s.answerless }
 
