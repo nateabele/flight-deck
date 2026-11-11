@@ -5,6 +5,34 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Phone HTML file preview (2026-11-11)
+
+Landed in `071c692b0` (`HTMLFileView.swift`: `HTMLFileScope`, `HTMLFileSchemeHandler`,
+`HTMLFileNavigation`). The Release build succeeded but is **not installed on the handset**:
+`deploy-phone.sh --release` stopped because Mobile3 was `unavailable` (Mobile3.local did not
+resolve).
+
+- **Install it.** Wake the phone on this Wi-Fi or plug in a cable, then run
+  `./scripts/deploy-phone.sh --release --no-build`. If other commits have landed since, drop
+  `--no-build`.
+- **MOBILE.md item 104's HTML part has not been run on the device.** The unit tests load a real
+  page in a simulator web view. Only a person can confirm swipe-back, the Safari hand-off and the
+  title change on the phone.
+- **Each file is read whole before WebKit gets a response.** There is no Range support and no
+  progress, and a single file over `HTMLFileSchemeHandler.maxFileBytes` (48 MB) answers 500. A
+  large video therefore will not play or seek. The fix is a Range-aware response that streams
+  `file.read` chunks as they arrive.
+- **The scope compares paths as text.** The Mac resolves symlinks in the entry's path, but the
+  project path in the snapshot is not resolved. A project under a symlinked folder
+  (`/tmp` → `/private/tmp`) therefore falls back to the page's own folder, and `../` links out of
+  that folder 404. A fix: have the Mac send the resolved project root.
+- **Page script can read the whole project while the network is on.** This was a deliberate
+  choice, because CDN scripts and fonts must load. A hostile `.html` inside a project could send
+  project files to the web. If that matters, add an "offline" mode that uses the visual viewer's
+  content rule list (block everything except `fdfile:`).
+- **Storage does not persist.** The web view uses `.nonPersistent()`, so `localStorage` resets
+  each time the viewer opens.
+
 ## Phone link taps: bare URLs, code-span URLs, file paths (2026-11-09)
 
 Landed in `c0d4d3394` and `b5fd8fe7b` (`FilePathLinks`, `URLLinkDetection.linkingCodeSpans`).
