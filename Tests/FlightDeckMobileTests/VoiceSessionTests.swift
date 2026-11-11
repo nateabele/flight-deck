@@ -14,6 +14,7 @@ final class VoiceSessionTests: XCTestCase {
     private var clock: ManualClock!
     private var settings: VoiceSettings!
     private var listeners: [FakeListener] = []
+    private var listenersFail = false
     private var voice: VoiceSession!
 
     private let seed = UUID()
@@ -32,6 +33,7 @@ final class VoiceSessionTests: XCTestCase {
             fleet: fleet, settings: settings,
             makeListener: { [unowned self] in
                 let l = FakeListener()
+                l.failsToStart = listenersFail
                 listeners.append(l)
                 return l
             },
@@ -351,6 +353,71 @@ final class VoiceSessionTests: XCTestCase {
         fleet.publish([session(seed, "Seed", "waiting"), session(auth, "Auth", "idle")])
         clock.advance(2.5)
         XCTAssertEqual(speaker.spoken.last, "Seed needs you.", "after a reconnect baseline, changes speak again")
+    }
+
+    func testLosingTheMacDropsQueuedAnnouncements() async throws {
+        try await turnedOn()
+        voice.queue.enqueue("Playing now.", tier: 4, earcon: nil)
+        fleet.publish([session(seed, "Seed", "busy"), session(auth, "Auth", "busy")])
+        // Stopped is immediate, so it waits behind the playing line; needs-you is still held
+        // in the announcer's 2 s window.
+        var failed = session(seed, "Seed", "idle")
+        failed.apiError = SessionAPIError(status: 529, kind: "overloaded_error", isTransient: true)
+        fleet.publish([failed, session(auth, "Auth", "waiting")])
+
+        fleet.isConnected = false
+        clock.advance(0.5)
+        XCTAssertEqual(speaker.stops, 0, "the line playing is not cut")
+        speaker.finishCurrent()
+        XCTAssertEqual(speaker.spoken, ["Playing now.", "Lost the Mac."], "only the loss is said")
+        speaker.finishCurrent()
+
+        fleet.isConnected = true
+        clock.advance(0.5)
+        fleet.publish([failed, session(auth, "Auth", "waiting")])
+        clock.advance(3)
+        XCTAssertEqual(speaker.spoken, ["Playing now.", "Lost the Mac."],
+                       "a batch held before the drop is not spoken after the reconnect")
+    }
+
+    // MARK: Listener failures
+
+    func testTurnOnFailsWhenOnDeviceRecognitionIsMissing() async {
+        permissions.onDevice = false
+        let on = await voice.turnOn()
+        XCTAssertFalse(on)
+        XCTAssertFalse(voice.isOn)
+        XCTAssertEqual(voice.lastError, "Speech recognition isn't available on this iPhone for your language.")
+        XCTAssertEqual(audio.begins, 0)
+    }
+
+    func testListenerThatCannotStartIsHeardAndShown() async throws {
+        try await turnedOn()
+        listenersFail = true
+        voice.queue.enqueue("Seed finished.", tier: 4, earcon: nil)
+
+        voice.tap()
+
+        XCTAssertEqual(speaker.stops, 1, "the press still cuts speech")
+        XCTAssertEqual(speaker.earcons.last, .failed)
+        XCTAssertEqual(voice.lastError, "Speech recognition isn't available on this iPhone for your language.")
+        XCTAssertEqual(voice.phase, .idle)
+
+        listenersFail = false
+        voice.tap()
+        XCTAssertEqual(voice.phase, .listening(partial: ""))
+        XCTAssertNil(voice.lastError, "a mic that opens clears the reason")
+    }
+
+    // MARK: Off-screen prompts (§4.4)
+
+    func testUnopenedSessionsNeedsYouReadsItsPrompt() async throws {
+        try await turnedOn()
+        fleet.unopenedPrompts[seed] = .permission(callID: "c1", tool: "Bash", summary: "ls")
+        fleet.publish([session(seed, "Seed", "waiting"), session(auth, "Auth", "idle")])
+        clock.advance(2.5)
+        speaker.finishCurrent()
+        XCTAssertEqual(speaker.spoken, ["Seed needs you.", "Seed wants to run Bash: ls. Allow?"])
     }
 
     // MARK: Target (§4.3)

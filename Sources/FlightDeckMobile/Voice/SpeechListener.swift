@@ -18,6 +18,7 @@ import Foundation
 
 enum SpeechListenerError: Error {
     case recognizerUnavailable
+    case noInput
 }
 
 /// `SFSpeechRecognizer`, on-device only (spec §4.5: audio never leaves the phone), fed from an
@@ -44,13 +45,17 @@ final class SFSpeechListener: SpeechListener {
               recognizer.supportsOnDeviceRecognition
         else { throw SpeechListenerError.recognizerUnavailable }
 
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        // With no input route the format is 0 Hz, and `installTap` then raises an Objective-C
+        // exception no Swift `catch` can stop. Refuse first, as an ordinary error.
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw SpeechListenerError.noInput }
+
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = true
         self.request = request
 
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.feed(request))
         engine.prepare()
         do {

@@ -84,6 +84,9 @@ final class SystemVoiceAudio: VoiceAudioControl {
 @MainActor protocol VoicePermissions: AnyObject {
     func requestMicrophone() async -> Bool
     func requestSpeechRecognition() async -> Bool
+    /// Whether this iPhone can recognise speech on device for the current language. Voice mode
+    /// recognises on device only (§4.5), and many languages have no on-device model.
+    func onDeviceRecognitionAvailable() -> Bool
 }
 
 @MainActor
@@ -94,6 +97,11 @@ final class SystemVoicePermissions: VoicePermissions {
 
     func requestSpeechRecognition() async -> Bool {
         await Self.speechAuthorized()
+    }
+
+    func onDeviceRecognitionAvailable() -> Bool {
+        guard let recognizer = SFSpeechRecognizer(locale: .current) else { return false }
+        return recognizer.isAvailable && recognizer.supportsOnDeviceRecognition
     }
 
     private nonisolated static func speechAuthorized() async -> Bool {

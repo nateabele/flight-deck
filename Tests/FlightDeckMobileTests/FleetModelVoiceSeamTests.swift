@@ -26,14 +26,21 @@ final class FleetModelVoiceSeamTests: XCTestCase {
     private let sessionID = UUID()
     private let hello = Box<[ServerFrame]>([])
 
-    private func connectedModel(commands: Box<[FleetCommand]>? = nil) async throws -> FleetModel {
+    private func connectedModel(
+        commands: Box<[FleetCommand]>? = nil, openPrompt: WireOpenPrompt? = nil
+    ) async throws -> FleetModel {
         let key = FleetDeviceKey.mint()
         let server = FleetSocketServer()
         self.server = server
         let fleet = FleetSnapshot(projects: [
             WireProject(
                 id: UUID(), name: "me", path: "/Users/me",
-                sessions: [WireSession(id: sessionID, title: "Home", agent: "claude")]
+                sessions: [WireSession(
+                    id: sessionID, title: "Home", agent: "claude",
+                    activity: openPrompt == nil ? nil : "waiting",
+                    openPromptCall: openPrompt.map { .call($0.callID) } ?? .unreported,
+                    openPrompt: openPrompt
+                )]
             )
         ])
         hello.mutate { $0 = [.snapshot(seq: 0, fleet: fleet, reason: .initial)] }
@@ -138,6 +145,19 @@ final class FleetModelVoiceSeamTests: XCTestCase {
         server.broadcast(.event(seq: 3, .unreadChanged(id: sessionID, isUnread: true)))
         try await waitUntil { calls.count >= 3 }
         XCTAssertNotNil(calls.last?.previous, "the first change after caughtUp is real")
+    }
+
+    /// A session nobody opened has no timeline model, so a needs-you read-out must find its
+    /// dialog elsewhere. When the Mac carries it on the session, that is the answer, with no
+    /// page fetched.
+    func testFetchOpenPromptUsesWireCarriedPromptWithoutTimelineModel() async throws {
+        let wire = WireOpenPrompt(callID: "toolu_1", kind: "permission", tool: "Bash", summary: "ls")
+        let model = try await connectedModel(openPrompt: wire)
+        XCTAssertNil(model.openPrompt(for: sessionID), "no timeline model was opened")
+        var found: OpenPrompt??
+        model.fetchOpenPrompt(for: sessionID) { found = .some($0) }
+        try await waitUntil { found != nil }
+        XCTAssertEqual(found, .some(.permission(callID: "toolu_1", tool: "Bash", summary: "ls")))
     }
 
     func testInterruptSendsInterruptSession() async throws {

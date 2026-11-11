@@ -68,10 +68,12 @@ final class VoiceSession {
     /// A tap that hears nothing at all closes the mic after this long.
     static let silenceTimeout: TimeInterval = 6
     static let flushInterval: TimeInterval = 0.5
+    static let recognitionUnavailable = "Speech recognition isn't available on this iPhone for your language."
 
     private(set) var isOn = false
     private(set) var phase: Phase = .idle
-    /// Why the last `turnOn` failed, for the voice bar. Cleared by a successful one.
+    /// Why the last `turnOn`, or the last attempt to open the mic, failed, for the voice bar.
+    /// Cleared by the next one that succeeds.
     private(set) var lastError: String?
     /// The session whose timeline is on screen. Set by `SessionTimelineScreen`.
     var focusedSession: UUID? { didSet { updateTarget() } }
@@ -149,6 +151,10 @@ final class VoiceSession {
         }
         guard await permissions.requestSpeechRecognition() else {
             lastError = "Speech recognition is off. Turn it on in Settings."
+            return false
+        }
+        guard permissions.onDeviceRecognitionAvailable() else {
+            lastError = Self.recognitionUnavailable
             return false
         }
         do {
@@ -234,9 +240,14 @@ final class VoiceSession {
         do {
             try listener.start { [weak self] partial in self?.heard(partial) }
         } catch {
+            // Speech was already cut by the press. Silence now would read as "it did not hear
+            // the tap", so the failure is both heard and shown.
             phase = .idle
+            lastError = Self.recognitionUnavailable
+            if settings.earcons { speaker.play(.failed) }
             return
         }
+        lastError = nil
         self.listener = listener
         listenMode = mode
         heardSpeech = false
@@ -351,6 +362,11 @@ final class VoiceSession {
         let connected = fleet.isConnected
         defer { wasConnected = connected }
         if wasConnected, !connected {
+            // Whatever was waiting to be said describes a fleet the phone can no longer see,
+            // and the reconnect baseline would not withdraw it: drop it all, keep the line
+            // already playing (a press cuts that), and say only that the Mac is gone.
+            announcer = Announcer(announceFinished: settings.announceFinished)
+            queue.dropWaiting()
             queue.enqueue(VoiceLines.lostMac, tier: 1, earcon: .failed)
         } else if !wasConnected, connected {
             needsBaseline = true
@@ -373,9 +389,8 @@ final class VoiceSession {
             guard let first = present.first else { return }
             queue.enqueue(VoiceLines.needsYou(present.map(\.title)), tier: 1, earcon: .needsYou)
             if focusedSession == nil { setTarget(first.id) }
-            if let target, let session = present.first(where: { $0.id == target }),
-               let readOut = readOut(session) {
-                queue.enqueue(readOut, tier: 1, earcon: nil, opensFollowUp: true)
+            if let target, let session = present.first(where: { $0.id == target }) {
+                readOut(session)
             }
         case .stopped(let id, let label):
             guard let session = sessions[id] else { return }
@@ -399,20 +414,30 @@ final class VoiceSession {
         }
     }
 
-    /// The prompt itself, in the fixed shapes of §4.4. A plan gate wins over a dialog: while a
-    /// gate is open the dialog *is* the gate. Nil when the phone holds no prompt for the
-    /// session (its timeline was never opened, or it is a sign-in, which is not spoken).
-    private func readOut(_ session: WireSession) -> String? {
+    /// Speaks the prompt itself, in the fixed shapes of §4.4, and opens the follow-up window. A
+    /// plan gate wins over a dialog: while a gate is open the dialog *is* the gate, and the
+    /// snapshot carries it. A dialog may need a page fetched (a session nobody opened), so it is
+    /// spoken when the fetch answers, if voice mode is still on and the session still waiting.
+    /// Nothing is spoken for a sign-in, or when no dialog can be found.
+    private func readOut(_ session: WireSession) {
         if let gate = session.planGate {
-            return VoiceLines.planReady(session.title, planTitle: SpokenText.planTitle(gate.plan))
+            let line = VoiceLines.planReady(session.title, planTitle: SpokenText.planTitle(gate.plan))
+            queue.enqueue(line, tier: 1, earcon: nil, opensFollowUp: true)
+            return
         }
-        switch fleet.openPrompt(for: session.id) {
-        case .permission(_, let tool, let summary)?:
-            return VoiceLines.permission(session.title, tool: tool, summary: summary)
-        case .question(_, let questions)?:
-            return questions.first.map { VoiceLines.question($0, offerOther: session.acceptsTypedAnswers) }
-        case .signIn?, nil:
-            return nil
+        fleet.fetchOpenPrompt(for: session.id) { [weak self] prompt in
+            guard let self, isOn,
+                  fleet.voiceSessions.first(where: { $0.id == session.id })?.activity == "waiting"
+            else { return }
+            let line: String? = switch prompt {
+            case .permission(_, let tool, let summary)?:
+                VoiceLines.permission(session.title, tool: tool, summary: summary)
+            case .question(_, let questions)?:
+                questions.first.map { VoiceLines.question($0, offerOther: session.acceptsTypedAnswers) }
+            case .signIn?, nil:
+                nil
+            }
+            if let line { queue.enqueue(line, tier: 1, earcon: nil, opensFollowUp: true) }
         }
     }
 

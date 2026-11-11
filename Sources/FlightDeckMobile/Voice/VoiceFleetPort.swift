@@ -15,6 +15,9 @@ import Foundation
     func latestItems(for session: UUID, then completion: @escaping (Result<[TimelineItem], FleetRequestError>) -> Void)
     /// The live timeline model's `blockedPrompt`, else nil.
     func openPrompt(for session: UUID) -> OpenPrompt?
+    /// The session's open dialog wherever the phone can find it, for a read-out of a session
+    /// nobody opened (spec §4.4). See the `FleetModel` conformance for the order.
+    func fetchOpenPrompt(for session: UUID, then completion: @escaping (OpenPrompt?) -> Void)
 }
 
 extension FleetModel: VoiceFleetPort {
@@ -34,5 +37,20 @@ extension FleetModel: VoiceFleetPort {
 
     func openPrompt(for session: UUID) -> OpenPrompt? {
         timelineModels[session]?.blockedPrompt
+    }
+
+    /// Cheapest source first: a live timeline model already ran the open-call rule; else the
+    /// Mac's own words when the session carries them (`WireOpenPrompt`, for agents whose
+    /// transcript cannot); else one latest page and the same rule (`OpenPrompt.find`) the
+    /// timeline model would run, with the session's agent and activity.
+    func fetchOpenPrompt(for session: UUID, then completion: @escaping (OpenPrompt?) -> Void) {
+        if let model = timelineModels[session] { return completion(model.blockedPrompt) }
+        guard let wire = voiceSessions.first(where: { $0.id == session }) else { return completion(nil) }
+        if let open = wire.openPrompt?.prompt { return completion(open) }
+        latestItems(for: session) { result in
+            completion((try? result.get()).flatMap {
+                OpenPrompt.find(in: $0, agent: wire.agent, activity: wire.activity)
+            })
+        }
     }
 }

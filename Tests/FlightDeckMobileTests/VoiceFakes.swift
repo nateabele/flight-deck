@@ -43,7 +43,12 @@ final class FakeListener: SpeechListener {
     private var onPartial: ((String) -> Void)?
     private var text = ""
 
+    struct NoMic: Error {}
+    /// Set to make `start` throw, as `SFSpeechListener` does with no on-device model or no input.
+    var failsToStart = false
+
     func start(onPartial: @escaping (String) -> Void) throws {
+        if failsToStart { throw NoMic() }
         started = true
         self.onPartial = onPartial
     }
@@ -82,8 +87,10 @@ final class FakeVoiceAudio: VoiceAudioControl {
 final class FakePermissions: VoicePermissions {
     var microphone = true
     var speech = true
+    var onDevice = true
     func requestMicrophone() async -> Bool { microphone }
     func requestSpeechRecognition() async -> Bool { speech }
+    func onDeviceRecognitionAvailable() -> Bool { onDevice }
 }
 
 @MainActor
@@ -103,7 +110,14 @@ final class FakeFleetPort: VoiceFleetPort {
         completion(.success(items[session] ?? []))
     }
 
+    /// Dialogs of sessions with no live timeline model: only `fetchOpenPrompt` finds these.
+    var unopenedPrompts: [UUID: OpenPrompt] = [:]
+
     func openPrompt(for session: UUID) -> OpenPrompt? { prompts[session] }
+
+    func fetchOpenPrompt(for session: UUID, then completion: @escaping (OpenPrompt?) -> Void) {
+        completion(prompts[session] ?? unopenedPrompts[session])
+    }
 
     /// Publishes `next` the way `FleetModel` does: the hook sees the old list, then the new one.
     func publish(_ next: [WireSession], baseline: Bool = false) {

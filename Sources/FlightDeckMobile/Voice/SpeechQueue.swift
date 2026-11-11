@@ -80,6 +80,9 @@ final class SpeechQueue {
         if wasSpeaking { onSpeakingChanged?(nil) }
     }
 
+    /// Forgets every line still waiting; the one playing finishes.
+    func dropWaiting() { waiting = [] }
+
     /// Replays the last line, ahead of anything waiting, without its earcon.
     func sayAgain() {
         guard let last = history.last else { return }
