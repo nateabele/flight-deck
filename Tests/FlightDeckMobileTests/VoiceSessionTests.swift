@@ -1,0 +1,391 @@
+import FleetKit
+import SwiftUI
+import XCTest
+@testable import FlightDeckMobile
+
+/// Voice mode's controller (spec §4.1-§4.5, §6.1, §6.2), with a fake fleet, speaker, listener,
+/// audio session, permission check and clock.
+@MainActor
+final class VoiceSessionTests: XCTestCase {
+    private var fleet: FakeFleetPort!
+    private var speaker: FakeSpeaker!
+    private var audio: FakeVoiceAudio!
+    private var permissions: FakePermissions!
+    private var clock: ManualClock!
+    private var settings: VoiceSettings!
+    private var listeners: [FakeListener] = []
+    private var voice: VoiceSession!
+
+    private let seed = UUID()
+    private let auth = UUID()
+
+    override func setUp() async throws {
+        try await super.setUp()
+        fleet = FakeFleetPort()
+        speaker = FakeSpeaker()
+        audio = FakeVoiceAudio()
+        permissions = FakePermissions()
+        clock = ManualClock()
+        settings = isolatedVoiceSettings()
+        listeners = []
+        voice = VoiceSession(
+            fleet: fleet, settings: settings,
+            makeListener: { [unowned self] in
+                let l = FakeListener()
+                listeners.append(l)
+                return l
+            },
+            speaker: speaker, audio: audio, permissions: permissions, scheduler: clock.scheduler
+        )
+        fleet.voiceSessions = [session(seed, "flight-deck seed work now", "idle"), session(auth, "Auth", "idle")]
+    }
+
+    private func session(_ id: UUID, _ title: String, _ activity: String?, planGate: WirePlanGate? = nil) -> WireSession {
+        WireSession(id: id, title: title, agent: "claude", activity: activity, planGate: planGate)
+    }
+
+    private func turnedOn() async throws {
+        let on = await voice.turnOn()
+        XCTAssertTrue(on)
+        // The first snapshot after turning on is a baseline.
+        fleet.publish(fleet.voiceSessions)
+    }
+
+    private var listener: FakeListener? { listeners.last }
+
+    // MARK: On and off (§4.1)
+
+    func testTurnOnFailsVisiblyWhenPermissionDenied() async {
+        permissions.microphone = false
+        let on = await voice.turnOn()
+        XCTAssertFalse(on)
+        XCTAssertFalse(voice.isOn)
+        XCTAssertEqual(voice.lastError, "Microphone access is off. Turn it on in Settings.")
+        XCTAssertEqual(audio.begins, 0, "no audio session without permission")
+
+        permissions.microphone = true
+        permissions.speech = false
+        let again = await voice.turnOn()
+        XCTAssertFalse(again)
+        XCTAssertEqual(voice.lastError, "Speech recognition is off. Turn it on in Settings.")
+
+        permissions.speech = true
+        let finally = await voice.turnOn()
+        XCTAssertTrue(finally)
+        XCTAssertTrue(voice.isOn)
+        XCTAssertNil(voice.lastError, "a successful start clears the old reason")
+        XCTAssertEqual(audio.begins, 1)
+    }
+
+    func testEndsWhenSceneLeavesActive() async throws {
+        try await turnedOn()
+        voice.scenePhaseChanged(to: .active)
+        XCTAssertTrue(voice.isOn)
+
+        voice.scenePhaseChanged(to: .inactive)
+        XCTAssertFalse(voice.isOn)
+        XCTAssertEqual(audio.ends, 1)
+        XCTAssertEqual(speaker.earcons.last, .listenEnd, "the off earcon plays")
+
+        voice.scenePhaseChanged(to: .active)
+        XCTAssertFalse(voice.isOn, "coming back does not turn it on again")
+    }
+
+    func testTurnOffCutsSpeechAndListening() async throws {
+        try await turnedOn()
+        voice.tap()
+        voice.turnOff()
+        XCTAssertEqual(listener?.cancelled, true)
+        XCTAssertEqual(voice.phase, .idle)
+        XCTAssertEqual(audio.ends, 1)
+    }
+
+    func testHeadsetButtonActsAsTap() async throws {
+        try await turnedOn()
+        audio.headsetButton?()
+        XCTAssertEqual(listener?.started, true)
+        XCTAssertEqual(voice.phase, .listening(partial: ""))
+    }
+
+    // MARK: Speaking (§4.5)
+
+    func testTapEndpointsAfterSilence() async throws {
+        try await turnedOn()
+        var heard: [String] = []
+        voice.onUtterance = { heard.append($0) }
+
+        voice.tap()
+        listener?.say("who's")
+        clock.advance(0.5)
+        listener?.say("who's waiting")
+        XCTAssertEqual(voice.phase, .listening(partial: "who's waiting"))
+        clock.advance(0.7)
+        XCTAssertEqual(heard, [], "each partial restarts the 0.8 s endpoint")
+        clock.advance(0.2)
+
+        XCTAssertEqual(heard, ["who's waiting"])
+        XCTAssertEqual(listener?.finished, true)
+        XCTAssertEqual(voice.phase, .idle)
+    }
+
+    func testTapWithNoSpeechGivesUp() async throws {
+        try await turnedOn()
+        var heard: [String] = []
+        voice.onUtterance = { heard.append($0) }
+        voice.tap()
+        clock.advance(VoiceSession.silenceTimeout + 0.1)
+        XCTAssertEqual(listener?.cancelled, true)
+        XCTAssertEqual(voice.phase, .idle)
+        XCTAssertEqual(heard, [])
+    }
+
+    func testHoldFinalizesOnRelease() async throws {
+        try await turnedOn()
+        var heard: [String] = []
+        voice.onUtterance = { heard.append($0) }
+
+        voice.pressBegan()
+        listener?.say("send it")
+        clock.advance(3)
+        XCTAssertEqual(heard, [], "a hold does not endpoint on silence")
+        voice.pressEnded()
+
+        XCTAssertEqual(heard, ["send it"])
+        XCTAssertEqual(voice.phase, .idle)
+    }
+
+    func testPressWhileSpeakingCutsThenListens() async throws {
+        try await turnedOn()
+        voice.queue.enqueue("Seed finished.", tier: 4, earcon: nil)
+        voice.queue.enqueue("Auth finished.", tier: 4, earcon: nil)
+        XCTAssertEqual(voice.phase, .speaking("Seed finished."))
+
+        voice.pressBegan()
+
+        XCTAssertEqual(speaker.stops, 1)
+        XCTAssertFalse(voice.queue.isSpeaking)
+        XCTAssertEqual(listener?.started, true)
+        XCTAssertEqual(voice.phase, .listening(partial: ""))
+        speaker.finishCurrent()
+        XCTAssertEqual(speaker.spoken, ["Seed finished."], "the queue was cleared")
+    }
+
+    func testFollowUpOpensAfterPromptLineAndClosesAfterWindow() async throws {
+        settings.followUpSeconds = 5
+        try await turnedOn()
+        voice.queue.enqueue("Seed wants to run Bash. Allow?", tier: 1, earcon: nil, opensFollowUp: true)
+        XCTAssertTrue(listeners.isEmpty)
+
+        speaker.finishCurrent()
+
+        XCTAssertEqual(listener?.started, true, "the window opens when the prompt line ends")
+        XCTAssertEqual(speaker.earcons.last, .listenStart)
+        XCTAssertEqual(voice.phase, .listening(partial: ""))
+        clock.advance(4.9)
+        XCTAssertEqual(voice.phase, .listening(partial: ""))
+        clock.advance(0.2)
+
+        XCTAssertEqual(listener?.cancelled, true)
+        XCTAssertEqual(speaker.earcons.last, .listenEnd)
+        XCTAssertEqual(voice.phase, .idle)
+    }
+
+    func testFollowUpSpeechEndpointsNormally() async throws {
+        settings.followUpSeconds = 3
+        try await turnedOn()
+        var heard: [String] = []
+        voice.onUtterance = { heard.append($0) }
+        voice.queue.enqueue("Allow?", tier: 1, earcon: nil, opensFollowUp: true)
+        speaker.finishCurrent()
+
+        clock.advance(2.5)
+        listener?.say("allow")
+        clock.advance(0.9)
+
+        XCTAssertEqual(heard, ["allow"], "speech inside the window outlives the window")
+        XCTAssertEqual(listener?.cancelled, false)
+    }
+
+    func testFollowUpOffWhenSettingIsZero() async throws {
+        settings.followUpSeconds = 0
+        try await turnedOn()
+        voice.queue.enqueue("Allow?", tier: 1, earcon: nil, opensFollowUp: true)
+        speaker.finishCurrent()
+        XCTAssertTrue(listeners.isEmpty)
+    }
+
+    // MARK: Announcements (§4.2)
+
+    func testAnnouncesNeedsYouThenReadsTargetsPrompt() async throws {
+        try await turnedOn()
+        fleet.prompts[seed] = .permission(callID: "c1", tool: "Bash", summary: "git push origin master")
+
+        fleet.publish([session(seed, "flight-deck seed work now", "waiting"), session(auth, "Auth", "idle")])
+        XCTAssertEqual(speaker.spoken, [], "tier 1 waits out the 2 s coalescing window")
+        clock.advance(2.5)
+
+        XCTAssertEqual(voice.target, seed, "the announced session becomes the target")
+        XCTAssertEqual(speaker.earcons, [.needsYou])
+        XCTAssertEqual(speaker.spoken, ["flight-deck seed work now needs you."])
+        speaker.finishCurrent()
+        XCTAssertEqual(speaker.spoken.last, "flight-deck seed work now wants to run Bash: git push origin master. Allow?")
+        speaker.finishCurrent()
+        XCTAssertEqual(listener?.started, true, "the read-out opens the follow-up window")
+    }
+
+    func testNeedsYouForANonTargetDoesNotReadItsPrompt() async throws {
+        try await turnedOn()
+        voice.focusedSession = auth
+        fleet.prompts[seed] = .permission(callID: "c1", tool: "Bash", summary: "ls")
+        fleet.publish([session(seed, "Seed", "waiting"), session(auth, "Auth", "idle")])
+        clock.advance(2.5)
+        speaker.finishCurrent()
+        XCTAssertEqual(speaker.spoken, ["Seed needs you."])
+        XCTAssertEqual(voice.target, auth, "focus wins over the announcement")
+        XCTAssertTrue(listeners.isEmpty)
+    }
+
+    func testPlanGateReadOut() async throws {
+        try await turnedOn()
+        let gate = WirePlanGate(callID: "p1", tier: "verdict", plan: "# Ship the thing\n\nbody",
+                                startedAt: "2026-11-11T00:00:00Z", annotationCount: 0)
+        fleet.publish([session(seed, "Seed", "waiting", planGate: gate), session(auth, "Auth", "idle")])
+        clock.advance(2.5)
+        speaker.finishCurrent()
+        XCTAssertEqual(speaker.spoken.last, "Seed has a plan ready: Ship the thing. Approve, send back, or read it?")
+    }
+
+    func testFinishedBatchCoalesces() async throws {
+        try await turnedOn()
+        fleet.publish([session(seed, "Seed", "busy"), session(auth, "Auth", "busy")])
+        fleet.publish([session(seed, "Seed", "idle"), session(auth, "Auth", "idle")])
+        clock.advance(2.5)
+        XCTAssertEqual(speaker.spoken, ["Two sessions finished."])
+        XCTAssertEqual(speaker.earcons, [.done])
+    }
+
+    func testStoppedIsImmediateWithFailedEarcon() async throws {
+        try await turnedOn()
+        fleet.publish([session(seed, "Seed", "busy"), session(auth, "Auth", "idle")])
+        var failed = session(seed, "Seed", "idle")
+        failed.apiError = SessionAPIError(status: 529, kind: "overloaded_error", isTransient: true)
+        fleet.publish([failed, session(auth, "Auth", "idle")])
+        XCTAssertEqual(speaker.spoken.count, 1)
+        XCTAssertTrue(speaker.spoken[0].hasPrefix("Seed stopped:"), speaker.spoken[0])
+        XCTAssertEqual(speaker.earcons, [.failed])
+    }
+
+    func testFinishedSilencedBySetting() async throws {
+        settings.announceFinished = false
+        try await turnedOn()
+        fleet.publish([session(seed, "Seed", "busy"), session(auth, "Auth", "idle")])
+        fleet.publish([session(seed, "Seed", "idle"), session(auth, "Auth", "idle")])
+        clock.advance(2.5)
+        XCTAssertEqual(speaker.spoken, [])
+    }
+
+    func testVoiceTurnSpeaksWholeCleanedReply() async throws {
+        try await turnedOn()
+        let token = UUID()
+        voice.turns.sent(token: token, session: seed, at: clock.now)
+        fleet.onPromptTyped?(seed, token)
+        fleet.publish([session(seed, "Seed", "busy"), session(auth, "Auth", "idle")])
+        fleet.items[seed] = [
+            TimelineItem(id: "1#0", kind: .userTurn, status: .complete, body: .init(text: "how many?")),
+            TimelineItem(id: "2#0", kind: .assistantText, status: .complete, body: .init(text: "There are **three**. First one. Second one. Third one.")),
+        ]
+
+        fleet.publish([session(seed, "Seed", "idle"), session(auth, "Auth", "idle")])
+
+        XCTAssertEqual(speaker.spoken, ["There are three. First one. Second one. Third one."])
+        XCTAssertEqual(speaker.earcons, [], "a voice reply has no earcon")
+        XCTAssertTrue(voice.turns.active.isEmpty, "idle ends the turn")
+        XCTAssertEqual(voice.target, seed)
+        speaker.finishCurrent()
+        XCTAssertEqual(listener?.started, true, "a reply opens the follow-up window")
+    }
+
+    func testVoiceReplyWithOnlyCodeSaysItIsOnScreen() async throws {
+        try await turnedOn()
+        voice.turns.answered(session: seed)
+        fleet.publish([session(seed, "Seed", "busy"), session(auth, "Auth", "idle")])
+        fleet.items[seed] = [TimelineItem(id: "1#0", kind: .userTurn, status: .complete, body: .init(text: "go"))]
+        fleet.publish([session(seed, "Seed", "idle"), session(auth, "Auth", "idle")])
+        XCTAssertEqual(speaker.spoken, ["Seed replied with code. It's on screen."])
+    }
+
+    func testUnknownTypedTokenEndsTheVoiceTurn() async throws {
+        try await turnedOn()
+        voice.turns.answered(session: seed)
+        fleet.onPromptTyped?(seed, UUID())
+        XCTAssertTrue(voice.turns.active.isEmpty, "a prompt typed from the Mac is not a voice one")
+    }
+
+    func testChangesWhileOffStaySilent() async throws {
+        fleet.publish([session(seed, "Seed", "busy"), session(auth, "Auth", "idle")])
+        fleet.publish([session(seed, "Seed", "idle"), session(auth, "Auth", "idle")])
+        let on = await voice.turnOn()
+        XCTAssertTrue(on)
+        // The first update after turning on carries a real `previous` from FleetModel, but
+        // voice mode was not listening when it changed.
+        fleet.publish([session(seed, "Seed", "waiting"), session(auth, "Auth", "idle")])
+        clock.advance(2.5)
+        XCTAssertEqual(speaker.spoken, [])
+    }
+
+    func testLostMacSpokenOnceAndNothingIngestedWhileDisconnected() async throws {
+        try await turnedOn()
+        fleet.isConnected = false
+        clock.advance(0.6)
+        XCTAssertEqual(speaker.spoken, ["Lost the Mac."])
+        XCTAssertEqual(speaker.earcons, [.failed])
+        speaker.finishCurrent()
+
+        fleet.publish([session(seed, "Seed", "waiting"), session(auth, "Auth", "idle")])
+        clock.advance(5)
+        XCTAssertEqual(speaker.spoken, ["Lost the Mac."], "said once, and nothing is announced offline")
+
+        fleet.isConnected = true
+        clock.advance(0.6)
+        fleet.publish([session(seed, "Seed", "idle"), session(auth, "Auth", "idle")])
+        fleet.publish([session(seed, "Seed", "waiting"), session(auth, "Auth", "idle")])
+        clock.advance(2.5)
+        XCTAssertEqual(speaker.spoken.last, "Seed needs you.", "after a reconnect baseline, changes speak again")
+    }
+
+    // MARK: Target (§4.3)
+
+    func testTargetFallsBackToLastAnnounced() async throws {
+        try await turnedOn()
+        XCTAssertNil(voice.target)
+
+        voice.setTarget(auth)
+        XCTAssertEqual(voice.target, auth)
+
+        voice.focusedSession = seed
+        XCTAssertEqual(voice.target, seed, "on a timeline, that session")
+
+        voice.focusedSession = nil
+        XCTAssertEqual(voice.target, auth, "elsewhere, the last announced or read")
+
+        fleet.publish([session(seed, "Seed", "busy"), session(auth, "Auth", "busy")])
+        fleet.publish([session(seed, "Seed", "busy"), session(auth, "Auth", "waiting")])
+        fleet.publish([session(seed, "Seed", "waiting"), session(auth, "Auth", "waiting")])
+        clock.advance(2.5)
+        XCTAssertEqual(voice.target, auth, "a batch makes its first session the target")
+    }
+
+    func testTargetClearedWhenSessionDisappears() async throws {
+        try await turnedOn()
+        voice.setTarget(auth)
+        voice.focusedSession = seed
+
+        fleet.publish([session(auth, "Auth", "idle")])
+        XCTAssertEqual(voice.target, auth, "a focused session that left falls back")
+
+        fleet.publish([])
+        XCTAssertNil(voice.target)
+        fleet.publish([session(auth, "Auth", "idle")])
+        XCTAssertNil(voice.target, "a session that came back is not the target again by itself")
+    }
+}

@@ -810,6 +810,10 @@ targets:
         # gets an app rejected and, worse, what makes a user decline.
         NSCameraUsageDescription: Flight Deck scans the pairing code shown on your Mac.
         NSLocalNetworkUsageDescription: Flight Deck connects to your Mac over the local network to show your sessions.
+        # Voice mode (docs/superpowers/specs/2026-11-11-phone-voice-mode-design.md §4.1). Recognition
+        # is on-device only, and the speech string says so: it is the first thing a user weighs.
+        NSMicrophoneUsageDescription: Flight Deck listens while voice mode is on, so you can talk to your sessions.
+        NSSpeechRecognitionUsageDescription: Flight Deck turns what you say in voice mode into text on this iPhone. Your voice never leaves it.
         # Required to browse at all on iOS 14+. A missing entry here does not error — the
         # browser simply never returns a result, which reads as "my Mac isn't on the network".
         NSBonjourServices:

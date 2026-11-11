@@ -5,8 +5,11 @@ import SwiftUI
 
 @main
 struct FlightDeckMobileApp: App {
-    @State private var model = FleetModel(cache: PhoneCache(), drafts: DraftStore(), answerDrafts: AnswerDraftStore(),
-                                            intakeDrafts: DraftStore(directory: DraftStore.defaultIntakeDirectory()))
+    @State private var model: FleetModel
+    /// Voice mode, one for the app and built on `model`. Nothing shows it yet; it is off until
+    /// the voice UI turns it on, and `scenePhase` below ends it whenever the app leaves the
+    /// foreground (spec §4.1, V1).
+    @State private var voice: VoiceSession
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Remembers whether the app was actually suspended. See `RedialOnReturn` — reading it off
@@ -16,6 +19,18 @@ struct FlightDeckMobileApp: App {
     /// sees `scenePhase`, so a Wi-Fi↔cellular change that happens without the app leaving the
     /// foreground is invisible to it. See `RedialOnPathChange`'s doc comment for the full case.
     @State private var pathWatcher = PathChangeWatcher()
+
+    init() {
+        let model = FleetModel(cache: PhoneCache(), drafts: DraftStore(), answerDrafts: AnswerDraftStore(),
+                               intakeDrafts: DraftStore(directory: DraftStore.defaultIntakeDirectory()))
+        let settings = VoiceSettings()
+        _model = State(initialValue: model)
+        _voice = State(initialValue: VoiceSession(
+            fleet: model, settings: settings,
+            makeListener: { SFSpeechListener() },
+            speaker: SystemSpeaker(settings: settings)
+        ))
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -87,6 +102,7 @@ struct FlightDeckMobileApp: App {
         // `.background` behind it. `RedialOnReturn` carries the whole argument, including the
         // banner case this still deliberately ignores.
         .onChange(of: scenePhase) { _, phase in
+            voice.scenePhaseChanged(to: phase)
             // The last moment this process is sure to run: write what it holds, so the next
             // launch opens on it and resumes rather than re-downloading.
             if phase == .background { model.persistNow() }
