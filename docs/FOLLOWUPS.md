@@ -3351,6 +3351,13 @@ pushes it as a `hostEvent`, and the controller shows it as `host ls` "reclaiming
 - **Never seen against a real notice.** Tested against a fake IMDS on loopback and in the Linux
   container, not on a spot instance that AWS actually interrupted (`aws ec2 send-spot-instance-interruptions`
   via FIS would be the live check).
+- **Two macOS HostKit tests fail under load and stop `test-hostkit.sh` before its Linux half.**
+  `testSlowHostInfoDoesNotBlockSyncPush` and `testSyncThenRunStreamsOutputAndExitCode` time out
+  on a busy Mac. They fail the same way on master without this work, so they are timing, not this
+  feature; but while they fail, the script never reaches the Linux container suite, and the
+  Linux tests (`InterruptionNoticeTests` among them) have to be run by hand.
+- **The orphan risk from the 0.3.3 swap** is under "An app restart mid-apply strands a live
+  instance" below: check `flightdeck infra ls --orphans` for `i-0d519ef39c9903988`.
 
 ## Cloud infra hosts: as built (2026-10-08)
 
