@@ -218,6 +218,39 @@ final class InfraSeedTests: XCTestCase {
         XCTAssertTrue(out.contains("SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"), out)
     }
 
+    // MARK: - the live seeder, up to the link
+
+    /// The real seeder on a real repo whose origin is GitHub, with a key: it gets as far as the
+    /// link (here none), so it read the remote, parsed it and found the key. cloudq2's first
+    /// seeded UP was skipped as "not a github.com remote" for a remote that parses here.
+    func testTheLiveSeederReadsAGitHubRemoteAndFindsItsKey() async throws {
+        let repo = h.root.appendingPathComponent("seeded-repo")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        func git(_ args: String...) throws {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            p.arguments = ["git", "-C", repo.path, "-c", "user.name=t", "-c", "user.email=t@t"] + args
+            try p.run()
+            p.waitUntilExit()
+            XCTAssertEqual(p.terminationStatus, 0, "git \(args)")
+        }
+        try git("init", "-q")
+        try git("commit", "-q", "--allow-empty", "-m", "root")
+        try git("remote", "add", "origin", "git@github.com:QuarryApp/quarry.git")
+        let keys = SeedKeyStore(root: h.root.appendingPathComponent("seed-keys"))
+        let seeder = LiveStoreSeeder(keys: keys, hosts: h.hosts)
+
+        let noKey = await seeder.seed(repo: repo, config: .init(), host: "gpu", slot: UUID())
+        XCTAssertEqual(noKey, .skipped("no deploy key; flightdeck infra seed-key gpu register"))
+        _ = try keys.ensure(try XCTUnwrap(SeedRemote(url: "git@github.com:QuarryApp/quarry.git")))
+        let noLink = await seeder.seed(repo: repo, config: .init(), host: "gpu", slot: UUID())
+        XCTAssertEqual(noLink, .skipped("gpu is not connected"))
+
+        try git("remote", "set-url", "origin", "git@gitlab.com:a/b.git")
+        let gitlab = await seeder.seed(repo: repo, config: .init(), host: "gpu", slot: UUID())
+        XCTAssertEqual(gitlab, .skipped("origin is \"git@gitlab.com:a/b.git\", not a github.com remote"), "the skip names what git said")
+    }
+
     // MARK: - wire
 
     func testSeedKeyRequestAndFrameRoundTrip() throws {

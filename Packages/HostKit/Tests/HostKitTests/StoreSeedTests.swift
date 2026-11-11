@@ -208,6 +208,34 @@ final class StoreSeedTests: XCTestCase {
         XCTAssertEqual(notPrivate, "seed_failed")
     }
 
+    /// The store a seed fills must be the one syncs read: for a repo with several roots (a
+    /// merged-in history, as Quarry has five) that is the oldest, whatever order git lists them in.
+    func testRepoRootIsTheStoreTheSnapshotNames() async throws {
+        let repo = try TempRepo()
+        // Committed at fixed times, so "oldest" is decided by the dates, not by luck.
+        func commit(_ r: TempRepo, _ file: String, at seconds: Int) throws {
+            r.write(file, file + "\n")
+            try r.git("add", "-A")
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            p.arguments = ["GIT_COMMITTER_DATE=@\(seconds) +0000", "GIT_AUTHOR_DATE=@\(seconds) +0000", "GIT_CONFIG_GLOBAL=/dev/null",
+                           "git", "-C", r.url.path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", file]
+            try p.run()
+            p.waitUntilExit()
+            XCTAssertEqual(p.terminationStatus, 0)
+        }
+        try commit(repo, "new.txt", at: 2_000_000_000)
+        let other = try TempRepo()
+        try commit(other, "old.txt", at: 1_000_000_000)
+        try repo.git("fetch", "-q", other.url.path, "HEAD:refs/heads/old")
+        try repo.git("merge", "-q", "--allow-unrelated-histories", "-m", "merge", "old")
+        let roots = try repo.git("rev-list", "--max-parents=0", "HEAD").split(separator: "\n")
+        XCTAssertEqual(roots.count, 2)
+        let ref = try await Snapshotter().snapshot(worktree: repo.url, host: "cloud", include: [])
+        XCTAssertEqual(try Snapshotter().repoRoot(worktree: repo.url), ref.repoRoot)
+        XCTAssertEqual(ref.repoRoot, try other.git("rev-parse", "HEAD"), "the oldest root")
+    }
+
     func testSSHCommandPinsTheKeyAndTheHost() throws {
         let cmd = try Workspace.sshCommand(key: URL(fileURLWithPath: "/s/k/id"), knownHosts: URL(fileURLWithPath: "/s/k/known_hosts"))
         for part in ["-F /dev/null", "-i '/s/k/id'", "IdentitiesOnly=yes", "IdentityAgent=none",

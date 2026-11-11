@@ -241,24 +241,26 @@ struct LiveStoreSeeder: StoreSeeding {
 
     func seed(repo: URL, config: InfraConfig.SeedConfig, host: String, slot: UUID) async -> SeedResult {
         let git = GitRunner()
-        let found: (url: String, root: String)
-        do {
-            found = try await offloaded {
-                (try git.text(["remote", "get-url", config.remote], in: repo),
-                 try git.text(["rev-list", "--max-parents=0", "HEAD"], in: repo).split(separator: "\n").last.map(String.init) ?? "")
-            }
-        } catch {
-            return .skipped("no remote \(config.remote) in \(repo.lastPathComponent)")
+        let url: String
+        do { url = try await offloaded { try git.text(["remote", "get-url", config.remote], in: repo) } } catch {
+            return .skipped("no remote \(config.remote) in \(repo.lastPathComponent): \(error)")
         }
-        guard let remote = SeedRemote(url: found.url) else {
-            return .skipped("\(config.remote) is not a github.com remote")
+        guard let remote = SeedRemote(url: url) else {
+            // The URL as git gave it, so a skip that should not have happened can be diagnosed.
+            return .skipped("\(config.remote) is \"\(url)\", not a github.com remote")
+        }
+        // Exactly the store `Snapshotter` syncs into: the oldest of the repo's roots. A repo
+        // with several (Quarry has five) would otherwise be seeded into a store nobody reads.
+        let root: String
+        do { root = try await offloaded { try Snapshotter().repoRoot(worktree: repo) } } catch {
+            return .failed("could not read \(repo.lastPathComponent)'s root commit: \(error)")
         }
         guard let key = keys.key(remote), let pem = try? String(contentsOf: key.privateKey, encoding: .utf8) else {
             return .skipped("no deploy key; flightdeck infra seed-key \(host) register")
         }
         guard let link = hosts.link(slot: slot), link.isOnline else { return .skipped("\(host) is not connected") }
         guard link.capabilities?.contains(.seed) == true else { return .skipped("\(host)'s hostd predates seeding") }
-        let request = SeedRequest(repoRoot: found.root, url: remote.sshURL, branch: config.ref, key: pem,
+        let request = SeedRequest(repoRoot: root, url: remote.sshURL, branch: config.ref, key: pem,
                                   knownHosts: SeedRemote.knownHosts)
         do {
             switch try await link.send(.syncSeed(request), timeout: Self.replyTimeout, progress: nil) {
