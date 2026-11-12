@@ -601,6 +601,24 @@ final class SessionStore: ObservableObject {
     /// The options a tab launches with: the project's resolved preferences, with a swarm task's
     /// overrides laid on top by the agent's own routing capability. Overrides the agent cannot
     /// apply refuse the launch — a task routed to a model must never quietly run on another.
+    /// A tab's options for a relaunch: its project's settings, with the overrides it was
+    /// started on laid back over them (`Session.launchOverrides`). An override the agent no
+    /// longer takes falls back to the project's settings rather than refusing the relaunch.
+    func options(for session: Session, project: String) -> AgentOptions {
+        let base = options(for: session.agent, project: project)
+        guard let overrides = session.launchOverrides,
+              let capabilities = routingCapabilities.capabilities(for: session.agent),
+              case .supported(let applied) = capabilities.applying(overrides, to: base)
+        else { return base }
+        return applied
+    }
+
+    /// The overrides worth keeping on a tab: nil for none at all.
+    static func kept(_ overrides: LaunchOverrides?) -> LaunchOverrides? {
+        guard let overrides, overrides.model != nil || !overrides.knobs.isEmpty else { return nil }
+        return overrides
+    }
+
     func launchOptions(for agent: AgentID, project: String, overrides: LaunchOverrides?) -> Result<AgentOptions, AgentLaunchError> {
         let base = options(for: agent, project: project)
         guard let overrides, overrides.model != nil || !overrides.knobs.isEmpty else { return .success(base) }
@@ -1626,7 +1644,7 @@ final class SessionStore: ObservableObject {
         stopStatusWatchingIfUnused(account: oldKey)
         persist()
 
-        let options = options(for: updated.agent, project: updated.workingDirectory)
+        let options = options(for: updated, project: updated.workingDirectory)
         let command: String
         if updated.agent.negotiatesIdentity {
             // codex and OpenCode: the new account's server is started and the conversation
@@ -2083,7 +2101,7 @@ final class SessionStore: ObservableObject {
 
         let adapter = adapter(for: instance(for: current))
         let command = adapter.resumeCommand(adapter.binding(for: current), current,
-                                            options(for: current.agent, project: current.workingDirectory))
+                                            options(for: current, project: current.workingDirectory))
         makeAttachSurface(id: id, typed: command)
         report(terminalSize, to: id)
         provider?.tick()
@@ -2164,7 +2182,8 @@ final class SessionStore: ObservableObject {
             // root or a relocated account is picked up rather than frozen here.
             adapter = GrokAdapter(home: { [weak self] in
                 self?.home(ofAccount: instance.account, agent: .grok) ?? AgentID.grok.builtInHome
-            }, orientation: AgentOrientation.text(root: AgentOrientation.root()))
+            }, orientation: AgentOrientation.text(root: AgentOrientation.root()),
+               orientationFile: AgentOrientation.file(root: AgentOrientation.root()))
         case .gemini:
             adapter = GeminiAdapter(paths: geminiPaths)
         case .opencode:
@@ -3243,7 +3262,7 @@ final class SessionStore: ObservableObject {
         // a NON-optional `AgentOptions`, and the adapter comes from the tab's instance, not
         // from `AgentID`.
         let adapter = adapter(for: instance(for: session))
-        let options = options(for: session.agent, project: session.workingDirectory)
+        let options = options(for: session, project: session.workingDirectory)
         let shell = preferences?.resolvedShell() ?? ShellResolver.resolve()
         let live = daemonControl.isLive(session.id)
         // A teleport tab with no transcript yet must teleport again: the launch command would
@@ -3951,10 +3970,11 @@ final class SessionStore: ObservableObject {
         // home" forever — correct only by accident today, and wrong the moment the user adds a
         // second login or reassigns this project's default, which would silently move every
         // existing tab's conversation to a home it was never written in.
-        let session = Session(
+        var session = Session(
             title: nextSessionTitle(), workingDirectory: url.path, transcriptDirectory: transcriptDirectory,
             agent: agent, accountID: account?.id, flywheelIdentity: flywheelIdentity
         )
+        session.launchOverrides = Self.kept(overrides)
         let adapter = adapter(for: instance(for: session))
         // `createSession` has already refused an override this agent cannot apply, so a failure
         // here is unreachable from it; the plain preferences are the right answer for any other
@@ -4154,7 +4174,7 @@ final class SessionStore: ObservableObject {
         // Rebuilt rather than mutated so the tab is pinned to what codex actually named,
         // including the rollout path it reported. `id` is carried over so the title minted
         // above still belongs to this tab.
-        let session = Session(
+        var session = Session(
             id: draft.id,
             title: draft.title,
             workingDirectory: directory,
@@ -4167,6 +4187,7 @@ final class SessionStore: ObservableObject {
             transcriptPath: binding.transcriptURL?.path,
             flywheelIdentity: fwIdentity
         )
+        session.launchOverrides = Self.kept(overrides)
         // One of the three places a codex pin is first established — see
         // `codexThreadsEverPinned`. Recorded here rather than left to `repinCodex`, which this
         // path never calls: a thread this tab was born on must stay untakeable by its
@@ -5257,6 +5278,7 @@ final class SessionStore: ObservableObject {
                 },
                 cloudSessionID: entry.cloudSessionID.map(CloudSessionID.init(rawValue:))
             )
+            session.launchOverrides = entry.launchOverrides
             // Seeded from every restored codex pin, orphaned tabs included — see
             // `codexThreadsEverPinned`. An orphan is exactly the case that matters: it never
             // resumes and never re-pins, so this is the only chance to record the thread it
@@ -5335,7 +5357,7 @@ final class SessionStore: ObservableObject {
                     // up its project's overrides rather than the first repo's — and a
                     // session restored inside a worktree still gets its project's, which
                     // resolving from the transcript directory would silently lose.
-                    options(for: session.agent, project: entry.workingDirectory)
+                    options(for: session, project: entry.workingDirectory)
                 )
             }
             insertSession(session, in: url, initialInput: initialInput, deferSurface: rebuildsWorktree)
@@ -5668,7 +5690,7 @@ final class SessionStore: ObservableObject {
             // The tab's own agent: codex and OpenCode both restore through here (every agent
             // that negotiates identity does), and OpenCode's `rebind` creates a fresh session
             // with these options when the pinned one was deleted.
-            let options = options(for: session.agent, project: session.workingDirectory)
+            let options = options(for: session, project: session.workingDirectory)
 
             var binding = adapter.binding(for: session)
             if prepared != nil,
@@ -5985,7 +6007,8 @@ final class SessionStore: ObservableObject {
                     accountID: $0.accountID,
                     transcriptPath: $0.transcriptPath,
                     flywheelAgentName: $0.flywheelIdentity?.agentName,
-                    cloudSessionID: $0.cloudSessionID?.rawValue
+                    cloudSessionID: $0.cloudSessionID?.rawValue,
+                    launchOverrides: $0.launchOverrides
                 )
             },
             projects: repos.map { .init(path: $0.url.path, isCollapsed: $0.isCollapsed) },
@@ -6861,7 +6884,7 @@ final class SessionStore: ObservableObject {
                 session,
                 // From the tab's *project*, not from wherever it was last writing, so a tab
                 // reopened inside a worktree still gets its project's overrides.
-                options(for: session.agent, project: session.workingDirectory)
+                options(for: session, project: session.workingDirectory)
             )
         }
 
@@ -7116,7 +7139,7 @@ final class SessionStore: ObservableObject {
                     let adapter = self.adapter(for: self.instance(for: rebuilt))
                     resume = adapter.resumeCommand(
                         adapter.binding(for: rebuilt), rebuilt,
-                        self.options(for: rebuilt.agent, project: rebuilt.workingDirectory))
+                        self.options(for: rebuilt, project: rebuilt.workingDirectory))
                 }
                 guard self.makeAttachSurface(id: id, typed: resume) != nil else { return }
                 self.report(self.terminalSize, to: id)
