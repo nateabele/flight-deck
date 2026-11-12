@@ -132,6 +132,8 @@ final class GrokSessionWatcher {
     /// walk can name it (a tab restored with no live surface, a test).
     private var pid: pid_t?
     private var successor: UUID?
+    /// This tab's processes' registry rows, as the registry last read them.
+    private var ownedRows: [GrokSessionFiles.RegistryEntry] = []
     private let roots: () -> [pid_t]
     private let inspector: ProcessInspecting
 
@@ -171,7 +173,8 @@ final class GrokSessionWatcher {
         GrokScan.Input(directory: directory, sessionsRoot: sessionsRoot, conversationID: conversationID,
                        events: events, updates: updates, summaryStamp: summaryStamp,
                        registryStamp: registryStamp, children: children,
-                       finishedChildren: finishedChildren, roots: roots(), inspector: inspector, pid: pid)
+                       finishedChildren: finishedChildren, roots: roots(), inspector: inspector, pid: pid,
+                       ownedRows: ownedRows)
     }
 
     private func apply(_ scan: GrokScan) {
@@ -183,6 +186,7 @@ final class GrokSessionWatcher {
         children = scan.children
         finishedChildren = scan.finishedChildren
         pid = scan.pid
+        ownedRows = scan.ownedRows
 
         // grok's process registry (`active_sessions.json`) lists a session from launch to exit
         // (probed, SIGHUP included), so it is the liveness signal for a session that has not
@@ -297,6 +301,8 @@ struct GrokScan: Sendable {
         var roots: [pid_t] = []
         var inspector: ProcessInspecting = ProcessTree()
         var pid: pid_t? = nil
+        /// The owned rows the previous read found, for a poll whose registry did not change.
+        var ownedRows: [GrokSessionFiles.RegistryEntry] = []
     }
 
     /// One running subagent, as the last poll left it. Its `events.jsonl` is re-read only when
@@ -328,8 +334,9 @@ struct GrokScan: Sendable {
     /// Whether `active_sessions.json` lists this session; nil when the file did not change.
     var registered: Bool?
     var pid: pid_t?
-    /// The session this tab's grok moved to, when the registry says it has.
+    /// The session this tab's grok moved to, when the registry or the session files say it has.
     var successor: UUID?
+    var ownedRows: [GrokSessionFiles.RegistryEntry] = []
     var children: [String: Child] = [:]
     var finishedChildren: Set<String> = []
     var steps: [Step] = []
@@ -337,6 +344,22 @@ struct GrokScan: Sendable {
     /// `updates.jsonl`'s new prompts and replies, by `GrokSearchCorpus`'s rule — so a live row is
     /// the row the backfill would write for the same line.
     var messages: [IndexedMessage] = []
+
+    /// When grok last wrote session `id`'s event or update log, or nil when it has none. Looked
+    /// for beside the tab's own session first, as `GrokSessionWatcher.transcript(of:)` does.
+    static func lastWrite(of id: String, in siblings: URL, root: URL) -> Date? {
+        func stamp(_ directory: URL) -> Date? {
+            [GrokSessionFiles.eventsName, GrokSessionFiles.transcriptName].compactMap {
+                (try? directory.appendingPathComponent($0).resourceValues(forKeys: [.contentModificationDateKey]))?
+                    .contentModificationDate
+            }.max()
+        }
+        if let here = stamp(siblings.appendingPathComponent(id, isDirectory: true)) { return here }
+        guard let uuid = UUID(uuidString: id),
+              let found = GrokSessionFiles.existingSessionDirectory(root: root, conversationID: uuid)
+        else { return nil }
+        return stamp(found)
+    }
 
     static func read(_ input: Input) -> GrokScan {
         var directory = input.directory
@@ -354,6 +377,7 @@ struct GrokScan: Sendable {
                             summaryStamp: input.summaryStamp, registryStamp: input.registryStamp)
         scan.pid = input.pid
         scan.finishedChildren = input.finishedChildren
+        scan.ownedRows = input.ownedRows
 
         let registry = GrokSessionFiles.registryURL(sessionsRoot: input.sessionsRoot)
         let registryStamp = (try? registry.resourceValues(forKeys: [.contentModificationDateKey]))?
@@ -367,7 +391,15 @@ struct GrokScan: Sendable {
             scan.pid = entries.first { $0.sessionID == id }?.pid ?? input.pid
             var owned = Set(input.roots.filter { $0 > 0 }.flatMap { [$0] + input.inspector.descendants(of: $0).map(\.pid) })
             if let pid = scan.pid { owned.insert(pid) }
-            scan.successor = GrokSessionFiles.successor(of: input.conversationID, among: entries, ownedPIDs: owned)
+            scan.ownedRows = entries.filter { owned.contains($0.pid) }
+        }
+        // Every poll while the process holds more than one session, not only when the registry
+        // moves: a `/resume` back to a listed session moves nothing there. See `successor`.
+        if scan.registryStamp != input.registryStamp || scan.ownedRows.count > 1 {
+            let siblings = directory.deletingLastPathComponent()
+            scan.successor = GrokSessionFiles.successor(
+                of: input.conversationID, among: scan.ownedRows, ownedPIDs: Set(scan.ownedRows.map(\.pid)),
+                lastWrite: { id in Self.lastWrite(of: id, in: siblings, root: input.sessionsRoot) })
         }
 
         let eventTail = TailReader.read(url: eventsURL(), offset: input.events.offset,

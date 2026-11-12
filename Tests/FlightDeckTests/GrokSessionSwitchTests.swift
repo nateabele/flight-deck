@@ -25,6 +25,31 @@ final class GrokSessionSwitchTests: XCTestCase {
         XCTAssertNil(GrokSessionFiles.successor(of: b, among: rows, ownedPIDs: [7]), "already on the newest")
     }
 
+    /// `/resume` back to a session the process still lists moves nothing in the registry; that
+    /// session's next turn is the first sign of it (probed 2026-11-12).
+    func testAResumeBackIsFollowedOnceTheListedSessionWritesAgain() {
+        let rows = [entry(a, pid: 7, at: "2026-11-12T15:54:15.000001Z"), entry(b, pid: 7, at: "2026-11-12T15:54:59.123456Z")]
+        let opened = GrokSessionFiles.openedDate("2026-11-12T15:54:59.123456Z")!
+        var writes = [b.uuidString.lowercased(): opened.addingTimeInterval(14)]
+        XCTAssertNil(GrokSessionFiles.successor(of: b, among: rows, ownedPIDs: [7], lastWrite: { writes[$0] }))
+        writes[a.uuidString.lowercased()] = opened.addingTimeInterval(65)
+        XCTAssertEqual(GrokSessionFiles.successor(of: b, among: rows, ownedPIDs: [7], lastWrite: { writes[$0] }), a)
+    }
+
+    /// A row opened after the current session last wrote wins at once, before it writes anything.
+    func testANewRowWinsBeforeItsFirstWrite() {
+        let rows = [entry(a, pid: 7, at: "2026-11-12T15:00:00.1Z"), entry(b, pid: 7, at: "2026-11-12T15:05:00.2Z")]
+        let aWrote = GrokSessionFiles.openedDate("2026-11-12T15:04:00Z")!
+        XCTAssertEqual(GrokSessionFiles.successor(of: a, among: rows, ownedPIDs: [7],
+                                                  lastWrite: { $0 == self.a.uuidString.lowercased() ? aWrote : nil }), b)
+    }
+
+    func testGroksMicrosecondStampsAreRead() {
+        XCTAssertEqual(GrokSessionFiles.openedDate("2026-11-12T15:54:59.123456Z")?.timeIntervalSince1970 ?? 0,
+                       GrokSessionFiles.openedDate("2026-11-12T15:54:59Z")!.timeIntervalSince1970 + 0.123, accuracy: 0.001)
+        XCTAssertNotNil(GrokSessionFiles.openedDate("2026-11-12T15:54:59Z"))
+    }
+
     func testAnotherProcessesRowsAreNotThisTabs() {
         XCTAssertNil(GrokSessionFiles.successor(of: a, among: [entry(b, pid: 8, at: "2026-11-04T15:12:36.2Z")],
                                                 ownedPIDs: [7]))
@@ -66,6 +91,36 @@ final class GrokSessionSwitchTests: XCTestCase {
         runtime.drainForTesting()
         XCTAssertEqual(events.last, .rebound(AgentBinding(
             conversationID: b, transcriptURL: moved.appendingPathComponent("updates.jsonl"))))
+    }
+
+    /// `/resume` to a session on disk adds a row, which the pin follows; `/resume` back to the
+    /// first session moves nothing in the registry, and the pin follows it on its next turn.
+    func testThePinFollowsAResumeBackToASessionTheProcessStillLists() throws {
+        let store = SessionStore(provider: nil, persistence: nil)
+        store.overrideAdapter(GrokAdapter(home: { self.root }), for: .grok, account: nil)
+        let created = store.newSession(in: URL(fileURLWithPath: "/tmp/proj", isDirectory: true), agent: .grok)
+        let runtime = try XCTUnwrap(store.runtime(for: .grok, account: nil) as? GrokRuntime)
+        let original = try XCTUnwrap(store.pinnedConversationID(of: created.id))
+        let sessions = root.appendingPathComponent("sessions/%2Ftmp%2Fproj", isDirectory: true)
+        let first = sessions.appendingPathComponent(original.uuidString.lowercased(), isDirectory: true)
+        let other = sessions.appendingPathComponent(b.uuidString.lowercased(), isDirectory: true)
+        try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try writeRegistry([(original, 7, "2026-11-04T15:00:00.1Z")], bumping: 0)
+        runtime.drainForTesting()
+
+        // `/resume` of `other` from disk: a second row for the same pid.
+        try writeRegistry([(original, 7, "2026-11-04T15:00:00.1Z"), (b, 7, "2026-11-04T15:12:36.2Z")], bumping: 5)
+        runtime.drainForTesting()
+        XCTAssertEqual(store.pinnedConversationID(of: created.id), b)
+
+        // `/resume` back: the registry is untouched. Nothing moves until the first session writes.
+        runtime.drainForTesting()
+        XCTAssertEqual(store.pinnedConversationID(of: created.id), b)
+        try Data((#"{"ts":"2026-11-12T15:56:04Z","type":"turn_started"}"# + "\n").utf8)
+            .write(to: first.appendingPathComponent("events.jsonl"))
+        runtime.drainForTesting()
+        XCTAssertEqual(store.pinnedConversationID(of: created.id), original, "the pin follows the turn back")
     }
 
     /// The user's case (2026-11-04): `/clear`, then `/rename Audio Issues` in grok. The rename is
