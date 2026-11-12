@@ -325,12 +325,40 @@ final class GrokAdapterTests: XCTestCase {
     /// reopened tab never started grok (measured live, 2026-11-04).
     func testAResumeWithTheBundledOrientationFitsOneCanonicalTtyLine() throws {
         let root = try XCTUnwrap(ClaudePluginLocation.directory(bundle: Bundle(for: Self.self)))
-        let adapter = GrokAdapter(home: { self.home }, orientation: AgentOrientation.text(root: root))
+        // Built as `SessionStore.adapter(for:)` builds it.
+        let adapter = GrokAdapter(home: { self.home }, orientation: AgentOrientation.text(root: root),
+                                  orientationFile: AgentOrientation.file(root: root))
         let s = session()
-        let command = adapter.resumeCommand(adapter.binding(for: s), s,
-                                            .grok(GrokOptions(model: "grok-4.7-build-fast", effort: "low")))
-        XCTAssertLessThan(command.utf8.count, 1023, "\(command.utf8.count) bytes")
-        XCTAssertEqual(command.components(separatedBy: adapter.rulesFlag).count, 2, "the rules ride once")
+        for command in [adapter.resumeCommand(adapter.binding(for: s), s,
+                                              .grok(GrokOptions(model: "grok-4.7-build-fast", effort: "xhigh"))),
+                        adapter.launchCommand(adapter.binding(for: s), s,
+                                              .grok(GrokOptions(model: "grok-4.7-build-fast", effort: "xhigh")))] {
+            XCTAssertLessThan(command.utf8.count, 1023, "\(command.utf8.count) bytes")
+            XCTAssertEqual(command.components(separatedBy: adapter.rulesFlag).count, 2, "the rules ride once")
+        }
+    }
+
+    /// The shell reads the orientation file into `--rules`, so grok gets the whole text even
+    /// though the typed line no longer carries it. A path with a space, as Application Support has.
+    func testTheRulesFileIsReadBackWholeByTheShell() throws {
+        let folder = home.appendingPathComponent("Application Support", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("session-start.md")
+        let text = "You are in `FD`.\n- it's \"here\" $HOME\n"
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        let adapter = GrokAdapter(home: { self.home }, orientation: text, orientationFile: file)
+        let argument = String(adapter.rulesFlag.dropFirst(" --rules ".count))
+        for shell in ["/bin/zsh", "/bin/sh"] {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: shell)
+            process.arguments = ["-c", "printf '%s' \(argument)"]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            try process.run()
+            process.waitUntilExit()
+            let read = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            XCTAssertEqual(read, "You are in `FD`.\n- it's \"here\" $HOME", shell)
+        }
     }
 
     func testTheOrientationRidesOnEveryLaunchAsOneQuotedRulesLine() {

@@ -109,6 +109,13 @@ struct GrokAdapter: AgentAdapter {
     /// only on `grok agent … stdio`.
     var orientation: String?
 
+    /// The file `orientation` was read from. When set, the command passes
+    /// `--rules "$(cat '<file>')"` and the shell reads the text, instead of typing it inline.
+    /// The line is typed while the tty is still in canonical mode, which drops a line past
+    /// 1023 bytes, and the orientation alone grew past that on 2026-11-09 (1231 bytes): every
+    /// grok launch and resume carrying it inline was cut off and never started grok.
+    var orientationFile: URL?
+
     /// Never reached from a new tab (grok mints its own id, so `createSession` skips it). Flight
     /// Deck's skills reach `$GROK_HOME/skills/flightdeck-<name>/` through
     /// `AgentOrientation.installForLaunch` instead.
@@ -140,6 +147,9 @@ struct GrokAdapter: AgentAdapter {
     /// the tab's interactive shell, where a quoted newline would draw continuation prompts.
     /// Single-quoted by `ShellQuote`, which zsh, bash and fish all read the same way.
     var rulesFlag: String {
+        if let orientationFile {
+            return #" --rules "$(cat "# + ClaudeSession.shellQuoted(orientationFile.path) + #")""#
+        }
         guard let orientation else { return "" }
         let line = orientation.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }

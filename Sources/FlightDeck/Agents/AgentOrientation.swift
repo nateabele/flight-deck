@@ -36,6 +36,12 @@ enum AgentOrientation {
         return ClaudePluginLocation.directory(bundle: bundle)
     }
 
+    /// The orientation file itself, or nil when no plugin folder carries a non-empty one.
+    static func file(root: URL?) -> URL? {
+        guard let root, text(root: root) != nil else { return nil }
+        return root.appendingPathComponent(contextPath)
+    }
+
     /// The orientation text, or nil when no plugin folder carries it.
     static func text(root: URL?) -> String? {
         guard let root else { return nil }
