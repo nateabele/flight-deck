@@ -92,6 +92,21 @@ final class VisualWireCodingTests: XCTestCase {
         XCTAssertNil(try object(detail)["visuals"])
     }
 
+    /// The architecture view's flag (plan architecture view §4): absent from an older Mac, which
+    /// leaves an `fd-arch` fence a code block on the phone, and written back only when set.
+    func testTheDetailsArchFlagIsAbsentFromAnOlderMacAndRoundTripsWhenSet() throws {
+        let summary = WireIntakeSummary(id: intake, title: "T", state: "shaping", needsAttention: false,
+                                        createdAt: Date(timeIntervalSince1970: 0))
+        var detail = WireIntakeDetail(etag: "e", project: UUID(), summary: summary, intent: "i",
+                                      servedAt: Date(timeIntervalSince1970: 0))
+        XCTAssertNil(detail.arch)
+        XCTAssertNil(try object(detail)["arch"], "absent, never null")
+        detail = WireIntakeDetail(etag: "e", project: UUID(), summary: summary, intent: "i",
+                                  servedAt: Date(timeIntervalSince1970: 0), arch: true)
+        XCTAssertEqual(try object(detail)["arch"] as? Bool, true)
+        XCTAssertEqual(try JSONDecoder().decode(WireIntakeDetail.self, from: JSONEncoder().encode(detail)).arch, true)
+    }
+
     // MARK: - The fetch op
 
     /// A read that answers with bytes on its `cid`, so a request like `file.read`, not a command.
