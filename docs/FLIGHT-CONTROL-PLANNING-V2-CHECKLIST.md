@@ -226,3 +226,28 @@ Needs a real Mac with claude signed in, a shaping intake on a repo, and the phon
 - [ ] Unverified. Make it in review makes the visual (the block goes to "Generating…", then the diagram) without leaving review.
 - [ ] Unverified. A block on screen turns from "Generating…" to the diagram when its job ends, with no click.
 - [ ] Unverified. Make primary after the last round moves the ★ on the Mac and the phone, and release exports that revision.
+
+## Architecture view
+
+Plan architecture view (`docs/superpowers/specs/2026-11-12-plan-architecture-view-design.md`). Render tests drew the viewer, the inspector section and the phone reader; nothing below was driven by hand.
+
+### Mac, inline in the plan
+
+- [ ] Unverified. A plan with an `fd-arch` block shows the viewer in place of the block's source, packages and modules open and symbols closed, closed rows showing `+3 −2 ●1` counts at the right edge.
+- [ ] Unverified. Clicking a triangle opens or closes a row, ⌥-click opens or closes its whole branch, and a double click on a row toggles it. The plan below the block moves down and up with it, with no gap or overlap.
+- [ ] Unverified. Typing in the Filter field narrows the tree to matches and their ancestors, highlights the matched text, and updates the tally; a nonsense word says `Nothing matches "…"` and "Clear the filter" restores the tree.
+- [ ] Unverified. The Added, Removed, Modified and Moved chips each narrow the tree and combine; ⌥⌘→ and ⌥⌘← expand and collapse everything while the viewer has focus.
+- [ ] Unverified. Putting the caret in the block shows its plain source, which can be edited; leaving it draws the viewer again with the edit. Find in the plan finds text inside the block.
+- [ ] Unverified. A task chip (`T-4`) on a row selects that task in the inspector.
+- [ ] Unverified. The green and red look a touch softer than the rest of the app's, in light and in dark mode.
+
+### Mac, task inspector
+
+- [ ] Unverified. With a task selected in a plan that has a block, the inspector shows "Architecture" after the description with "This task | Whole plan", on "This task" showing only the entries the task cites and their ancestors, all rows open and no "Architecture" title.
+- [ ] Unverified. A task that cites nothing says "This task cites no entries." and "Whole plan" still shows the block. A plan with no block shows no section.
+- [ ] Unverified. In "Whole plan" the task chips show and select their task.
+
+### Phone
+
+- [ ] Unverified. A plan reader on a Mac with this build draws the `fd-arch` block as the viewer: filter, chips, rows open and close by tap, task chips shown under the rows and doing nothing.
+- [ ] Unverified. From a Mac without this build, the same fence shows as the plain code block.

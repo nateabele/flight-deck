@@ -3721,14 +3721,29 @@ A plan carries its code changes as one `fd-arch` fenced block: a hierarchical di
 `ArchOutline.parse` (FleetKit, Foundation only, so the Mac and the phone share it) never throws and returns the tree with each
 entry's key, counts, a move's or type change's two sides and a function's signature with its parameter changes folded in.
 `ArchOutline.visibility(Filter)` is the viewer's filter (text, mark chips, task scope) and `ArchOutline.ranges` the highlight.
-`ArchBlock.blocks(in:)` finds the fences by the editor's fence rules (an unclosed one runs to the end). The viewer is slice B.
+`ArchBlock.blocks(in:)` finds the fences by the editor's fence rules (an unclosed one runs to the end). The viewer is `Sources/ArchView/` (below).
 
-**Keys and refs.** A package or module key is its path (a move's new side); a symbol is `<module>#<name>`, and a method in a type
+**Keys and refs.** A package key is its path (a move's new side); a module's is its path from the repo root, `<package>/<module path>`
+under a package; a symbol is `<module>#<name>`, and a method in a type
 `<module>#<Type>.<method>`. A created task's `archRefs` cite them; `ChangeSetValidator` keeps only keys `PlanArchKeys` (IntakeKit's
 small copy of the key and fence rules, which cannot import FleetKit) finds in the plan, and `ArchOutlineCrossCheckTests` pins both
 copies to the same keys. Encode and the change-set rounds list the keys (`RoundPrompts.archCatalogue`); every plan-writing round
 carries `RoundPrompts.archBlockRules`. `TaskSet.Node.archRefs` is what the inspector reads, and `BeadWriter` appends an
 "Architecture references" section (`ArchReferences`) to a written task.
+
+**The viewer (`Sources/ArchView/`).** One SwiftUI folder compiled into both app targets (`project.yml`, as `ProviderKit`).
+`ArchViewState` (FleetKit, tested in the logic lane) holds the filter, the open and closed overrides and the flat `rows`; `ArchViewModel`
+wraps it with the task chips and the height it reports; `ArchOutlineView` draws it and `ArchRowText` styles a row (folded signature,
+moves, type changes, highlights, a zero-width space after `/` and `.` for wrapping). `ArchPalette` resolves the system green and red per
+appearance and applies `ArchTone` (brightness and saturation times 0.9, in HSB); `TaskChangeTone` is untouched. Filtering never re-parses.
+- *Mac, inline.* `MarkdownStyler` gives a closed `fd-arch` fence the kind `.arch` and hides its lines like a visual's (`styleArch`,
+  `.planArch`); `ArchBlockOverlay` lays an `NSHostingView<ArchOutlineView>` over the band (`VisualBlockOverlay.band(for:attribute:)`, refreshed
+  by `visualBlocks.refresh()`). The viewer reports its height; the overlay restyles the plan once on the next run-loop turn so the hidden lines
+  are as tall as the viewer. A block's model is keyed by its body and which twin it is. The caret in the block, or an unclosed fence, shows
+  the source. Chips come from the newest task set (`ArchTaskChips`, `PlanSection.loadArchTasks`) and select through `TaskFocusModel`.
+- *Mac, inspector.* `ArchInspectorSection` after the description, when the head plan has a block (`IntakeDetailView.archBody`).
+- *Phone.* `WireIntakeDetail.arch` gates it (set by `IntakeDetailProjection`); `TimelineSegmenter.clamp(arch:)` makes `.arch(body:)`
+  segments, drawn by `ArchBlockCard`. `WireIntakePlan.archTasks` (entry key to shown task ids) carries the chips, which select nothing.
 
 ## Visual providers (`Packages/HostKit/.../Providers/`, `Sources/ProviderKit/`)
 

@@ -1363,6 +1363,15 @@ Already merged; their worktrees could be removed: `rounds-timeline-editor`, `rou
   - Check that the phone is not on cellular.
   - Redo the proxy when the uuid or `authTag` changes.
 
+### 8.3a The architecture view
+
+An `fd-arch` block in a plan draws as a viewer (spec `docs/superpowers/specs/2026-11-12-plan-architecture-view-design.md`; code map in
+`docs/ARCHITECTURE.md`, "Architecture blocks"). The viewer is `Sources/ArchView/`, in both apps. To look at it:
+`FD_PLANNING_RENDER_DIR=<dir> FD_TEST_FILTER=ArchViewRenderTests ./scripts/test-unit.sh` (`arch-*.png`), and the phone's
+`IntakeRenderHarness/testDrawReaderWithAnArchBlock` (`reader-arch-*.png`, `RENDER_INTAKE` as in `docs/MOBILE-UI.md`). Gotchas: the viewer
+reports its height from inside a layout pass, so the overlay restyles on the next run-loop turn; keys include the package path; the
+phone's gate is `WireIntakeDetail.arch` and its chips come from `WireIntakePlan.archTasks`. The checklist's "Architecture view" lines are unwalked.
+
 ### 8.4 Release ritual
 
 See `docs/AGENT-OPERATIONS.md` §2. **Do not build or swap a release unless the maintainer asks.** In short:

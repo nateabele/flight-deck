@@ -102,7 +102,10 @@ Slice A (the model and tasks citing entries). Where it differs from, or fills in
 
 - **Kind keywords** are the spec's list only. The mockup's parser also took `package` and `module` as keywords; they are not, so a path is a package or module by position.
 - **Anything keyword-less under a function, method or init is a call** (spec §2), where the mockup made one that did not end in `)` a member. A keyword line under a function stays a symbol. Keyword-less under a call is a call.
-- **Keys** follow the spec, not the mockup: a module's key is its whole path (the mockup used the file name), a package has a key (its path), and a call has none. Any keyword kind has a key; one nested in a type is `<module>#<Type>.<name>` (not doubled when the name already starts with `<Type>.`). A symbol with no enclosing module has no key.
+- **A module's key is its full path from the repo root.** A module directly under a package is `<package path>/<module path>` (a doubled slash at the join is collapsed; a moved package or module uses its new side), so `src/index.ts` in `packages/a` and in `packages/b` are two keys, e.g. `packages/server/src/resources/module/cache.mts#executeAction`. A top-level module (no package) keeps its own path. This replaces §2's "its path as written"; the round prompt tells agents to write a module's path relative to its package.
+- **Nesting is capped at 64 levels** (`ArchOutline.maxDepth`, and the same in `PlanArchKeys`). A line indented past it becomes a leaf child of the deepest open entry, so no walk over the tree can overflow a small thread stack.
+- **A changed type** (`name: Old → New`) splits at the first top-level `": "` and the first top-level arrow after it; a function type (`cb: (x: X) -> void`, old type starting with `(`) is a type, not a change. A whitespace-only filter query is no filter.
+- **Keys** follow the spec, not the mockup: a package has a key (its path), and a call has none. Any keyword kind has a key; one nested in a type is `<module>#<Type>.<name>` (not doubled when the name already starts with `<Type>.`). A symbol with no enclosing module has no key.
 - **Arrows.** `->` is accepted for a move and for `returns:`. For a changed member or parameter type it is accepted only on a modified (`*`) line, because `cb: (x) -> void` on any other line is a type, not a change. A move or `returns:` with no arrow has no old side.
 - **A function matches the filter on its return types as well as its text and comment** (they are part of the folded signature); parameter changes and calls are entries and match on their own.
 - **Comments** split at the first ` — ` or ` -- `, whichever comes first.
@@ -110,3 +113,13 @@ Slice A (the model and tasks citing entries). Where it differs from, or fills in
 - **Written tasks.** `br` has no field for refs, so `BeadWriter` appends an "Architecture references" section to the description (`ArchReferences`), which also reads back. The inspector reads `TaskSet.Node.archRefs` from the change set.
 - **`ArchBlock`** reports ranges in UTF-16 units (the styler's `NSRange`s): the whole fence, and its body lines.
 - **Phone capability flag** (spec §4) is slice B's: nothing here adds it to the intake detail.
+
+## Errata: viewer (slice B)
+
+- **Phone flag and chips.** `WireIntakeDetail.arch` gates the viewer (set `true` by this Mac, no fetch, so independent of `visuals`). The phone has no task data, so `WireIntakePlan.archTasks` (entry key to shown task ids, optional) was added for its chips.
+- **Inspector chips.** The inspector's "Whole plan" view shows task chips (the mockup does too); "This task" does not.
+- **Unclosed `fd-arch` fence** on the Mac shows as code until closed (as `fd-visual`), so typing the opening fence never hides the rest of the plan.
+- **Keys include the package**, so chips and refs use `<package>/<module path>[#symbol]` (slice A's ruling).
+- **Empty states.** A task whose cited entries are not in the plan says so ("None of the entries this task cites are in the plan."); the inspector says "This task cites no entries." when it cites none.
+- **Keyboard.** ⌥⌘→ and ⌥⌘← work while the viewer has focus (it takes focus on click).
+- **Phone layout.** Counts and task chips sit under a row's name rather than beside it.
