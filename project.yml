@@ -96,6 +96,9 @@ targets:
       # Compiled into the app and the CLI as a plain folder, not a framework: it is a few files
       # of pure logic, and the CLI's `provider check` must hash and resolve exactly as the app does.
       - Sources/ProviderKit
+      # The plan architecture viewer (SwiftUI), one folder compiled into the Mac app and the phone
+      # app: FleetKit has no SwiftUI, and the model it draws (`ArchViewState`) is FleetKit's.
+      - Sources/ArchView
       # `fd-abduco` (scripts/build-fd-abduco.sh → vendor/fd-abduco-artifacts/fd-abduco) is a
       # plain Mach-O helper binary, not a framework — there is nothing to link. It rides into
       # the bundle via a real Copy Files build phase (destination: resources, not `resources:`
@@ -737,6 +740,8 @@ targets:
     productName: Flight Deck
     sources:
       - Sources/FlightDeckMobile
+      # The plan architecture viewer, shared with the Mac app (see FlightDeck's sources).
+      - Sources/ArchView
       # The Mac terminal's own theme files, so a highlighted code block on the phone resolves
       # its ANSI colours against the palette the desktop draws them in (`TerminalPalette`).
       - path: Sources/FlightDeck/GhosttyThemeDark.conf
