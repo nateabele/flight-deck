@@ -235,7 +235,14 @@ struct IntakeDetailView: View {
             if sections.contains(.releasedBar) {
                 Divider()
                 ReleasedBar(record: intake.release, counts: liveTasks == nil ? [:] : reviewTasks?.statusCounts ?? [:], primaryKey: DetailLayout.primaryKey(for: intake.state),
-                            onRunTasks: nil, onDismiss: { [service, id = intake.id] in service.discard(id) })
+                            onRunTasks: nil, onDismiss: { [service, undoManager, id = intake.id, project = intake.projectPath] in
+                                guard service.dismissReleased(id) else { return }
+                                undoManager?.registerUndo(withTarget: service) { service in
+                                    service.unarchive(id)
+                                    service.select(id, inProject: project)
+                                }
+                                undoManager?.setActionName("Archive Plan")
+                            })
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
