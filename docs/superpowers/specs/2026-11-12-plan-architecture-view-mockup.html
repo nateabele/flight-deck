@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture View Mockups</title>
+<style>
+:root {
+  --bg: #e9e9ec; --win: #ffffff; --chrome: #f4f4f6; --side: #f7f7f9; --line: #dcdce0; --line2: #ececef;
+  --text: #1d1d1f; --text2: #6e6e73; --text3: #a1a1a6;
+  --add: #278d3d; --add-bg: rgba(39,141,61,.13);
+  --rem: #c11324; --rem-bg: rgba(193,19,36,.11);
+  --mod: #c25e00; --mod-bg: rgba(255,149,0,.14);
+  --mov: #8944ab; --mov-bg: rgba(175,82,222,.13);
+  --accent: #0a64d8; --accent-bg: rgba(10,100,216,.10); --hit: rgba(255,214,10,.45);
+  --block: #fafafb; --row-hover: rgba(0,0,0,.035); --sel: rgba(10,100,216,.12);
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #161618; --win: #1e1e20; --chrome: #2a2a2d; --side: #232326; --line: #3a3a3e; --line2: #2f2f33;
+  --text: #f2f2f4; --text2: #a0a0a6; --text3: #6c6c72;
+  --add: #3cc250; --add-bg: rgba(60,194,80,.14); --rem: #e56c65; --rem-bg: rgba(229,108,101,.15);
+  --mod: #ffb340; --mod-bg: rgba(255,159,10,.15); --mov: #da8fff; --mov-bg: rgba(191,90,242,.17);
+  --accent: #4c9bff; --accent-bg: rgba(76,155,255,.16); --hit: rgba(255,214,10,.35);
+  --block: #242427; --row-hover: rgba(255,255,255,.04); --sel: rgba(76,155,255,.18);
+}}
+:root[data-theme="dark"] {
+  --bg: #161618; --win: #1e1e20; --chrome: #2a2a2d; --side: #232326; --line: #3a3a3e; --line2: #2f2f33;
+  --text: #f2f2f4; --text2: #a0a0a6; --text3: #6c6c72;
+  --add: #3cc250; --add-bg: rgba(60,194,80,.14); --rem: #e56c65; --rem-bg: rgba(229,108,101,.15);
+  --mod: #ffb340; --mod-bg: rgba(255,159,10,.15); --mov: #da8fff; --mov-bg: rgba(191,90,242,.17);
+  --accent: #4c9bff; --accent-bg: rgba(76,155,255,.16); --hit: rgba(255,214,10,.35);
+  --block: #242427; --row-hover: rgba(255,255,255,.04); --sel: rgba(76,155,255,.18);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; }
+.page { max-width: 1320px; margin: 0 auto; padding: 28px 16px 60px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+.lede { color: var(--text2); margin: 0 0 22px; max-width: 860px; }
+.label { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text2); margin: 34px 0 10px; }
+.note { color: var(--text2); font-size: 12px; max-width: 860px; margin: 8px 0 0; }
+.themebtn { float: right; font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--win); color: var(--text); cursor: pointer; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+/* window */
+.window { background: var(--win); border-radius: 11px; border: 1px solid var(--line); box-shadow: 0 18px 50px rgba(0,0,0,.16); overflow: hidden; }
+.titlebar { height: 38px; background: var(--chrome); border-bottom: 1px solid var(--line); display: flex; align-items: center; padding: 0 12px; gap: 14px; }
+.lights { display: flex; gap: 8px; } .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; background: #ff5f57; } .lights i:nth-child(2){background:#febc2e} .lights i:nth-child(3){background:#28c840}
+.crumbs { color: var(--text2); font-size: 12px; } .crumbs b { color: var(--text); font-weight: 600; }
+.seg { margin-left: auto; display: flex; background: var(--line2); border-radius: 7px; padding: 2px; }
+.seg span { padding: 2px 10px; border-radius: 5px; font-size: 12px; color: var(--text2); cursor: default; } .seg span.on { background: var(--win); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.body { display: grid; grid-template-columns: 1fr 380px; min-height: 760px; }
+.plan { padding: 26px 46px 40px; border-right: 1px solid var(--line); overflow: auto; max-height: 900px; }
+.plan .prose { font: 16px/1.55 ui-serif, "New York", Georgia, serif; max-width: 720px; }
+.plan h2 { font: 600 19px/1.3 -apple-system, sans-serif; margin: 26px 0 8px; }
+.plan h3 { font: 600 15.5px/1.3 -apple-system, sans-serif; margin: 22px 0 6px; }
+.plan p { margin: 0 0 12px; }
+.plan code { font: 13.5px ui-monospace, "SF Mono", monospace; background: var(--line2); padding: 1px 4px; border-radius: 4px; }
+.side { background: var(--side); overflow: auto; max-height: 900px; }
+.side .tabs { display: flex; gap: 2px; padding: 10px 12px 0; border-bottom: 1px solid var(--line); }
+.side .tabs span { padding: 5px 10px 7px; font-size: 12px; color: var(--text2); border-bottom: 2px solid transparent; }
+.side .tabs span.on { color: var(--text); border-color: var(--accent); }
+.side .inner { padding: 14px 16px 24px; }
+.badges { display: flex; gap: 5px; margin-bottom: 6px; } .badge { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--line2); color: var(--text2); font-weight: 600; }
+.badge.p1 { background: var(--mod-bg); color: var(--mod); }
+.side h4 { font-size: 14px; margin: 0 0 3px; }
+.facts { font-size: 11.5px; color: var(--text2); margin-bottom: 10px; }
+.side .desc { font-size: 12.5px; margin: 0 0 12px; }
+.sec { font-size: 10.5px; font-weight: 600; letter-spacing: .04em; color: var(--text2); margin: 16px 0 6px; text-transform: uppercase; display: flex; align-items: center; gap: 8px; }
+.sec .grow { flex: 1; }
+.minis { display: flex; background: var(--line2); border-radius: 6px; padding: 2px; text-transform: none; letter-spacing: 0; font-weight: 500; }
+.minis button { font: inherit; font-size: 11px; border: 0; background: none; color: var(--text2); padding: 1px 8px; border-radius: 4px; cursor: pointer; }
+.minis button.on { background: var(--win); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.links div { font-size: 12.5px; padding: 1px 0; } .links .k { display: inline-block; width: 84px; color: var(--text2); font-size: 11.5px; font-weight: 600; }
+
+/* architecture block */
+.arch { border: 1px solid var(--line); border-radius: 9px; background: var(--block); margin: 18px 0 8px; font-family: -apple-system, sans-serif; overflow: hidden; }
+.side .arch { margin: 0; border-radius: 8px; background: var(--win); }
+.archhead { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--line2); flex-wrap: wrap; }
+.archhead .title { font-weight: 600; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.archhead .title svg { color: var(--text2); }
+.tally { display: flex; gap: 8px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.tally .a { color: var(--add); } .tally .r { color: var(--rem); } .tally .m { color: var(--mod); } .tally .v { color: var(--mov); }
+.archhead .tools { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.search { display: flex; align-items: center; gap: 5px; background: var(--win); border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px; width: 210px; }
+.side .search { width: 100%; }
+.search input { border: 0; outline: 0; background: transparent; color: var(--text); font: 12px -apple-system, sans-serif; width: 100%; padding: 2px 0; }
+.search svg { color: var(--text3); flex: none; }
+.iconbtn { border: 1px solid var(--line); background: var(--win); color: var(--text2); border-radius: 6px; height: 24px; min-width: 26px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font: 11.5px -apple-system, sans-serif; }
+.iconbtn:hover { color: var(--text); }
+.chips { display: flex; gap: 4px; padding: 7px 12px; border-bottom: 1px solid var(--line2); align-items: center; flex-wrap: wrap; }
+.chip { font: 11px -apple-system, sans-serif; border: 1px solid var(--line); background: var(--win); color: var(--text2); padding: 1px 8px; border-radius: 10px; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
+.chip i { font-style: normal; font-weight: 700; }
+.chip.on.a { background: var(--add-bg); color: var(--add); border-color: transparent; }
+.chip.on.r { background: var(--rem-bg); color: var(--rem); border-color: transparent; }
+.chip.on.m { background: var(--mod-bg); color: var(--mod); border-color: transparent; }
+.chip.on.v { background: var(--mov-bg); color: var(--mov); border-color: transparent; }
+.chips .hint { margin-left: auto; color: var(--text3); font-size: 11px; }
+.tree { padding: 6px 0 8px; font-size: 12.5px; }
+.row { display: grid; grid-template-columns: 14px 15px auto minmax(0, 1fr) auto; align-items: baseline; column-gap: 6px; padding: 2px 12px 2px 0; border-radius: 4px; margin: 0 6px; cursor: default; }
+.row:hover { background: var(--row-hover); }
+.row.sel { background: var(--sel); }
+.tw { width: 14px; flex: none; display: inline-flex; justify-content: center; color: var(--text3); cursor: pointer; transform: translateY(1px); }
+.tw svg { transition: transform .12s; } .open > .row .tw svg { transform: rotate(90deg); }
+.mk { width: 15px; height: 15px; flex: none; border-radius: 4px; font: 700 11px/15px ui-monospace, monospace; text-align: center; transform: translateY(2px); }
+.mk.add { background: var(--add-bg); color: var(--add); } .mk.rem { background: var(--rem-bg); color: var(--rem); }
+.mk.mod { background: var(--mod-bg); color: var(--mod); } .mk.mov { background: var(--mov-bg); color: var(--mov); }
+.mk.ctx { color: var(--text3); }
+.kind { font-size: 10.5px; color: var(--text3); flex: none; min-width: 0; letter-spacing: .01em; }
+.nm { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lvl0 > .row .nm { font-weight: 600; font-size: 12.5px; }
+.lvl1 > .row .nm { font-weight: 600; }
+.ctxrow .nm { color: var(--text2); }
+.rem-t { color: var(--rem); text-decoration: line-through; text-decoration-thickness: 1px; }
+.add-t { color: var(--add); }
+.mod-t { color: var(--mod); }
+.old { color: var(--text3); text-decoration: line-through; }
+.arrow { color: var(--text3); }
+.main { min-width: 0; }
+.cm { color: var(--text2); font-style: italic; font-size: 12px; margin-left: 6px; }
+.side .cm { display: block; margin-left: 0; }
+.trail { display: flex; gap: 6px; align-items: baseline; }
+.cm::before { content: "— "; font-style: normal; color: var(--text3); }
+.cnt { margin-left: auto; padding-left: 10px; display: flex; gap: 6px; font-size: 10.5px; font-variant-numeric: tabular-nums; flex: none; }
+.open > .row .cnt { display: none; }
+.cnt .a { color: var(--add); } .cnt .r { color: var(--rem); } .cnt .m { color: var(--mod); } .cnt .v { color: var(--mov); }
+.tasks { display: flex; gap: 3px; flex: none; margin-left: 6px; }
+.open > .row .tasks { margin-left: auto; padding-left: 10px; }
+.tk { font: 600 10px ui-monospace, monospace; color: var(--accent); background: var(--accent-bg); padding: 0 4px; border-radius: 3px; cursor: pointer; }
+.grp { font-size: 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text3); padding: 3px 0 1px; }
+.kids { display: none; } .open > .kids { display: block; }
+mark { background: var(--hit); color: inherit; border-radius: 2px; padding: 0 1px; }
+.empty { padding: 16px 12px; color: var(--text2); font-size: 12px; }
+.empty a { color: var(--accent); cursor: pointer; }
+.foot { padding: 6px 12px; border-top: 1px solid var(--line2); color: var(--text3); font-size: 11px; display: flex; gap: 10px; }
+.caption { font: italic 13.5px ui-serif, "New York", serif; color: var(--text2); margin: 0 0 18px; }
+
+/* source + grammar */
+.two { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; }
+.card { background: var(--win); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow: auto; }
+pre.src { margin: 0; font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre; color: var(--text); }
+pre.src .fence { color: var(--text3); }
+pre.src .a { color: var(--add); } pre.src .r { color: var(--rem); } pre.src .m { color: var(--mod); } pre.src .v { color: var(--mov); } pre.src .c { color: var(--text2); font-style: italic; }
+pre.src .g { color: var(--accent); }
+table.gram { border-collapse: collapse; width: 100%; font-size: 12px; }
+table.gram td, table.gram th { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line2); vertical-align: top; }
+table.gram th { font-size: 10.5px; color: var(--text2); text-transform: uppercase; letter-spacing: .04em; }
+table.gram code { font: 11.5px ui-monospace, monospace; background: var(--line2); padding: 1px 4px; border-radius: 3px; white-space: nowrap; }
+.states { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.state .arch { margin: 0; }
+.state .note { margin-top: 6px; }
+@media (max-width: 1000px) { .body, .two, .states { grid-template-columns: 1fr; } .plan { border-right: 0; border-bottom: 1px solid var(--line); padding: 20px; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <button class="themebtn" id="theme">Toggle dark</button>
+  <h1>Architecture view in Flight Control plans: mockups</h1>
+  <p class="lede">These mockups are interactive. They parse a real <code class="mono">fd-arch</code> block, the one shown at the bottom of the page. Click a triangle to open or close a level, and ⌥-click to open or close everything under it. Type in a search field to filter the tree, and click a chip to show one kind of change. In the plan, a task chip (T-4) selects that task in the sidebar.</p>
+
+  <div class="label">1 · Plan reader: the block inline, with the selected task's slice in the inspector</div>
+  <div class="window">
+    <div class="titlebar">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="crumbs">orchard · Flight Control · <b>Paginated resource actions</b></div>
+      <div class="seg"><span class="on">Plan</span><span>Tasks</span><span>Rounds</span></div>
+    </div>
+    <div class="body">
+      <div class="plan"><div class="prose">
+        <h2>3. Approach</h2>
+        <p>Pagination becomes a property of an action's config, merged like <code>http</code> defaults. A new <code>Paginator</code> module owns parsing and the page loop. <code>executeAction</code> hands it a <code>run</code> callback that fetches one page, so the tracking and response handling that already exist run once per page without change.</p>
+        <h3>3.1 Architectural impact</h3>
+        <div id="planArch"></div>
+        <p class="caption">What the plan changes, by package and module. Calls are listed only where they leave their module.</p>
+        <p>The legacy <code>paginate</code> helper is deleted in the same task that switches its two callers. Nothing outside <code>packages/server</code> calls it.</p>
+        <h3>3.2 Risks</h3>
+        <p>A cursor API that returns an empty page before the end would stop the loop early…</p>
+      </div></div>
+      <div class="side">
+        <div class="tabs"><span class="on">Task</span><span>Notes</span><span>Threads</span></div>
+        <div class="inner">
+          <div class="badges"><span class="badge p1">P1</span><span class="badge">feature</span></div>
+          <h4 id="taskTitle">Wrap executeAction in the paginator</h4>
+          <div class="facts mono" id="taskFacts">T-4 · ready · blocks T-6</div>
+          <p class="desc" id="taskDesc">Route every resource action through Paginator.execute with a run callback that keeps tracking and response extraction per page.</p>
+          <div class="sec"><span>Architecture</span><span class="grow"></span>
+            <span class="minis" id="scope"><button class="on" data-s="task">This task</button><button data-s="plan">Whole plan</button></span>
+          </div>
+          <div id="sideArch"></div>
+          <div class="sec">Acceptance</div>
+          <p class="desc">An action with <span class="mono">pagination: {type: "cursor"}</span> returns every page; one without it makes exactly one request.</p>
+          <div class="sec">Links</div>
+          <div class="links"><div><span class="k">Depends on</span>T-2 Paginator module</div><div><span class="k">Blocks</span>T-6 Remove legacy paginate</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="note">The inline block opens to the module level. Each closed symbol shows its change counts on the right, and its task chips show which tasks touch it. In the inspector, the same viewer shows only the entries the selected task cites. "Whole plan" shows the full tree. With no task selected, the inspector shows the whole plan.</p>
+
+  <div class="label">2 · States</div>
+  <div class="states">
+    <div class="state"><div id="stSearch"></div><p class="note">Search with "page". Matches stay visible together with their ancestors, and the parents of matches open. Matching text is highlighted. The text searched is the name, the signature, a call or a comment.</p></div>
+    <div class="state"><div id="stFilter"></div><p class="note">Only the "Removed" chip is on. The tree keeps the removed entries and their ancestors. Context rows are greyed.</p></div>
+    <div class="state"><div id="stNone"></div><p class="note">No match. The viewer says so and offers to clear the search, instead of showing an empty frame.</p></div>
+  </div>
+
+  <div class="label">3 · The markup, in the plan's text</div>
+  <div class="two">
+    <div class="card"><pre class="src" id="src"></pre></div>
+    <div class="card">
+      <table class="gram">
+        <tr><th>Write</th><th>Means</th></tr>
+        <tr><td><code>+</code> <code>-</code> <code>*</code></td><td>added, removed, modified</td></tr>
+        <tr><td><code>&gt; a → b</code></td><td>renamed or moved (module, type, function or member)</td></tr>
+        <tr><td>no mark</td><td>unchanged context: a parent of a change, or a call kept for orientation</td></tr>
+        <tr><td>indent</td><td>nesting: package › module › type / function / class › member / method</td></tr>
+        <tr><td><code>class</code> <code>interface</code> <code>type</code> <code>enum</code> <code>func</code> <code>method</code> <code>const</code> …</td><td>the entry's kind, in the language's own word. A path is a package (top level) or a module.</td></tr>
+        <tr><td><code>params:</code></td><td>under a modified function: one line per changed parameter. The row's signature shows them inline.</td></tr>
+        <tr><td><code>a: T → U</code></td><td>a parameter, member or return type that changed type</td></tr>
+        <tr><td><code>returns: T → U</code></td><td>a changed return type</td></tr>
+        <tr><td><code>calls:</code></td><td>calls that leave the module. An added function may list them directly.</td></tr>
+        <tr><td><code>… — text</code></td><td>an optional comment, only where it says something the line cannot</td></tr>
+      </table>
+      <p class="note">A task cites entries by path, for example <span class="mono">server/cache.mts#executeAction</span>, the same way it cites visuals. The plan text carries no task ids, and the round that writes the tasks fills those citations.</p>
+    </div>
+  </div>
+</div>
+
+<script id="markup" type="text/plain">* packages/server
+  + src/resources/module/paginator.mts
+    + const PAGINATION_TYPES: readonly ["offset", "cursor", "page"]
+    + type PaginationType = (typeof PAGINATION_TYPES)[number]
+    + interface PaginationMetadata
+      + total?: number
+      + cursor?: string
+      + nextPage?: number
+    + func parse(raw: Record<string, unknown>) → PaginationConfig | null
+      + z.object().safeParse()
+    + func execute({ config, params, run, page?, paginate? }) → Promise<unknown>
+      + run() — the caller's fetch of one page; tracking runs inside it
+  * src/resources/module/defaults.mts
+    * interface MergedDefaults
+      + pagination?: PaginationConfig
+      * timeout: number → Duration
+  * src/resources/module/cache.mts
+    * func resolveActionConfig(action, scopes)
+      calls:
+        * Defaults.merge(["http"] → ["http", "pagination"])
+    * func executeAction(resourceAction, params, options?)
+      params:
+        + options?: ExecuteOptions
+        * params: Params → Params & PageParams — @page and @paginate are taken out before the Zod parse
+        - legacy: boolean
+      returns: Promise<unknown> → Promise<PageResult>
+      calls:
+        resourceAction.paramsType.parse()
+        + Paginator.parse()
+        + Paginator.execute() — wraps trackAPICall, handler and extractResponseJSON
+        - Legacy.paginate()
+    * class ResourceCache
+      + pageSize: number
+      * method invalidate(key)
+        params:
+          + scope?: CacheScope
+      - method flushAll() — callers use invalidate(key, "all")
+      > method get → read
+  - src/resources/module/legacy-paginate.mts
+    - func paginate(action, params, max)
+  > src/http/retry.mts → src/net/retry.mts
+* packages/sdk
+  * src/client.mts
+    * method Client.list(resource, params)
+      params:
+        + page?: number
+      calls:
+        + Pagination.envelope()
+</script>
+
+<script>
+const TASKS = {
+  "paginator.mts": ["T-2"], "paginator.mts#*": ["T-2"],
+  "defaults.mts#MergedDefaults": ["T-3"], "cache.mts#resolveActionConfig": ["T-3"],
+  "cache.mts#executeAction": ["T-4"], "cache.mts#ResourceCache": ["T-5"],
+  "legacy-paginate.mts": ["T-6"], "cache.mts#executeAction/calls/Legacy.paginate()": ["T-6"],
+  "client.mts#Client.list": ["T-7"], "retry.mts": ["T-8"]
+};
+const TASKINFO = {
+  "T-2": ["Add the Paginator module", "T-2 · done · blocks T-4", "Parse pagination config and run the page loop for offset, cursor and page APIs."],
+  "T-3": ["Merge pagination into action defaults", "T-3 · done · blocks T-4", "Add pagination to MergedDefaults and to resolveActionConfig's merge scopes."],
+  "T-4": ["Wrap executeAction in the paginator", "T-4 · ready · blocks T-6", "Route every resource action through Paginator.execute with a run callback that keeps tracking and response extraction per page."],
+  "T-5": ["Cache invalidation by scope", "T-5 · ready", "ResourceCache gains a page size and scoped invalidation; flushAll goes."],
+  "T-6": ["Remove legacy paginate", "T-6 · blocked by T-4", "Delete legacy-paginate.mts once executeAction no longer calls it."],
+  "T-7": ["SDK: page parameter on Client.list", "T-7 · ready", "Expose page on list calls and read the pagination envelope."],
+  "T-8": ["Move retry under net/", "T-8 · ready", "Pure move; imports update."]
+};
+const KINDS = ["package","module","class","struct","enum","interface","protocol","type","func","function","method","init","const","let","var","field","case","extension","trait","impl"];
+const MARK = { "+": "add", "-": "rem", "*": "mod", ">": "mov" };
+
+function parse(text) {
+  const root = { kids: [], depth: -1 };
+  const stack = [{ node: root, ind: -1 }];
+  for (const raw of text.split("\n")) {
+    if (!raw.trim()) continue;
+    const ind = raw.match(/^ */)[0].length;
+    let s = raw.slice(ind), mark = "ctx";
+    const m = s.match(/^([+\-*>]) (.*)$/);
+    if (m) { mark = MARK[m[1]]; s = m[2]; }
+    let comment = null;
+    const ci = s.indexOf(" — ");
+    if (ci >= 0) { comment = s.slice(ci + 3); s = s.slice(0, ci); }
+    while (stack.length > 1 && stack[stack.length - 1].ind >= ind) stack.pop();
+    const parent = stack[stack.length - 1].node;
+    const node = { mark, text: s, comment, kids: [], parent };
+    const g = s.match(/^(params|calls):\s*()$/) || s.match(/^(returns):\s*(.+)$/);
+    if (g) {
+      node.group = g[1];
+      if (g[1] === "returns") { node.kind = "returns"; node.group = null; node.mark = "mod"; node.text = g[2]; node.isReturn = true; }
+    } else {
+      const w = s.split(" ")[0];
+      if (KINDS.includes(w)) { node.kind = w === "function" ? "func" : w; node.text = s.slice(w.length + 1); }
+      else if (parent === root) node.kind = "package";
+      else if (parent.kind === "package") node.kind = "module";
+      else if (parent.group === "params") node.kind = "param";
+      else if (parent.group === "calls" || /\)$/.test(s) && ["func","method","init"].includes(parent.kind)) node.kind = "call";
+      else node.kind = "member";
+    }
+    parent.kids.push(node);
+    stack.push({ node, ind });
+  }
+  return root;
+}
+
+function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+function hl(s, q) {
+  let e = esc(s);
+  if (q) {
+    const re = new RegExp("(" + q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "ig");
+    e = e.replace(re, "<mark>$1</mark>");
+  }
+  return e.replace(/([\/.])(?![^<]*>)/g, "$1<wbr>");
+}
+function shortMod(t) { return t.split("/").pop(); }
+function keyOf(n) {
+  if (n.kind === "module") return shortMod(n.text.split(" → ").pop());
+  if (n.kind === "package" || !n.parent) return null;
+  const sym = n.text.match(/^[\w.$]+/);
+  let p = n.parent; while (p && p.kind !== "module") p = p.parent;
+  if (!p) return null;
+  if (n.kind === "call") {
+    let f = n.parent; while (f && !["func","method"].includes(f.kind)) f = f.parent;
+    return f ? keyOf(f) + "/calls/" + n.text : null;
+  }
+  if (["member","param"].includes(n.kind) || n.group) return null;
+  return shortMod(p.text) + "#" + (sym ? sym[0] : n.text);
+}
+function tasksFor(n) {
+  const k = keyOf(n); if (!k) return [];
+  return TASKS[k] || [];
+}
+function tasksDeep(n) {
+  const s = new Set(tasksFor(n));
+  if (n.kind === "module") { const t = TASKS[shortMod(n.text) + "#*"]; if (t) t.forEach(x => s.add(x)); }
+  n.kids.forEach(k => tasksDeep(k).forEach(x => s.add(x)));
+  return s;
+}
+
+// Signature with the params diff folded in.
+function sigHTML(n, q) {
+  let t = n.text;
+  const pg = n.kids.find(k => k.group === "params");
+  const ret = n.kids.find(k => k.isReturn);
+  if (n.kind === "mov" || n.mark === "mov") {
+    const [a, b] = t.split(" → ");
+    return `<span class="old">${hl(a, q)}</span> <span class="arrow">→</span> ${hl(b || "", q)}`;
+  }
+  if (/ → /.test(t) && !/\(/.test(t.split(" → ")[0]) && ["member","param","call"].includes(n.kind)) {
+    // a type or value change: name: Old → New
+    const i = t.indexOf(" → ");
+    const left = t.slice(0, i), right = t.slice(i + 3);
+    const colon = left.lastIndexOf(": ");
+    if (colon > 0) return `${hl(left.slice(0, colon + 2), q)}<span class="old">${hl(left.slice(colon + 2), q)}</span> <span class="arrow">→</span> <span class="mod-t">${hl(right, q)}</span>`;
+    const paren = left.indexOf("(");
+    if (paren > 0) return `${hl(left.slice(0, paren + 1), q)}<span class="old">${hl(left.slice(paren + 1), q)}</span> <span class="arrow">→</span> <span class="mod-t">${hl(right, q)}</span>`;
+  }
+  if (!pg && !ret) return hl(t, q);
+  const open = t.indexOf("("), close = t.lastIndexOf(")");
+  let name = open > 0 ? t.slice(0, open) : t, args = open > 0 ? t.slice(open + 1, close) : "";
+  let rest = open > 0 ? t.slice(close + 1) : "";
+  let parts = args ? args.split(/,\s*/) : [];
+  const chg = {};
+  if (pg) for (const p of pg.kids) { const nm = p.text.match(/^[\w@$?]+/)[0].replace("?", ""); chg[nm] = p; }
+  let out = parts.map(a => {
+    const nm = a.replace("?", "").trim(); const c = chg[nm];
+    if (!c) return hl(a, q);
+    delete chg[nm];
+    return `<span class="${c.mark === "add" ? "add-t" : c.mark === "rem" ? "rem-t" : "mod-t"}">${hl(a, q)}</span>`;
+  });
+  for (const nm in chg) { const c = chg[nm]; out.push(`<span class="${c.mark === "add" ? "add-t" : c.mark === "rem" ? "rem-t" : "mod-t"}">${hl(c.text.split(":")[0], q)}</span>`); }
+  let r = hl(rest, q);
+  if (ret) { const [a, b] = ret.text.split(" → "); r = ` → <span class="old">${hl(a, q)}</span> <span class="mod-t">${hl(b, q)}</span>`; }
+  return `${hl(name, q)}(${out.join(", ")})${r}`;
+}
+
+function counts(n) {
+  const c = { add: 0, rem: 0, mod: 0, mov: 0 };
+  (function walk(x) { for (const k of x.kids) { if (!k.group && !k.isReturn && c[k.mark] !== undefined) c[k.mark]++; walk(k); } })(n);
+  return c;
+}
+function cntHTML(c) {
+  return `<span class="cnt">${c.add ? `<span class="a">+${c.add}</span>` : ""}${c.rem ? `<span class="r">−${c.rem}</span>` : ""}${c.mod ? `<span class="m">●${c.mod}</span>` : ""}${c.mov ? `<span class="v">→${c.mov}</span>` : ""}</span>`;
+}
+const KLABEL = { package: "pkg", module: "module", func: "func", method: "method", call: "call", member: "", param: "", interface: "interface", class: "class", type: "type", const: "const", struct: "struct", enum: "enum", protocol: "protocol" };
+const ICON = { tri: '<svg width="8" height="8" viewBox="0 0 8 8"><path d="M2 1l4 3-4 3z" fill="currentColor"/></svg>' };
+
+function textOf(n) { return (n.text + " " + (n.comment || "")).toLowerCase(); }
+
+class Viewer {
+  constructor(el, tree, opts) {
+    this.el = el; this.tree = tree; this.o = Object.assign({ depthOpen: 2, title: "Architecture", search: "", only: null, showTasks: true, scope: null, compact: false }, opts);
+    this.q = this.o.search; this.only = new Set(this.o.only || []); this.openSet = new Set(); this.closedSet = new Set();
+    this.render();
+  }
+  visible(n) {
+    // returns true if n or a descendant matches the filters; scope limits to cited entries
+    const scopeOK = (x) => {
+      if (!this.o.scope) return true;
+      let p = x; while (p) { if (tasksFor(p).includes(this.o.scope) || (p.kind === "module" && (TASKS[shortMod(p.text) + "#*"] || []).includes(this.o.scope) && x !== p)) return true; p = p.parent; }
+      return false;
+    };
+    const self = (x) => {
+      if (x.group || x.isReturn) return false;
+      if (!scopeOK(x)) return false;
+      if (this.q && !textOf(x).includes(this.q.toLowerCase())) return false;
+      if (this.only.size && !this.only.has(x.mark)) return false;
+      return true;
+    };
+    const memo = new Map();
+    const any = (x) => { if (memo.has(x)) return memo.get(x); const v = self(x) || x.kids.some(any); memo.set(x, v); return v; };
+    this.self = self; this.any = any;
+  }
+  filtering() { return !!(this.q || this.only.size || this.o.scope); }
+  render() {
+    this.visible();
+    const f = this.filtering();
+    const all = { add: 0, rem: 0, mod: 0, mov: 0 };
+    (function walk(x, self) { for (const k of x.kids) { if (!k.group && !k.isReturn && all[k.mark] !== undefined && (!f || self(k))) all[k.mark]++; walk(k, self); } })(this.tree, this.self);
+    const head = `
+      <div class="archhead">
+        <div class="title"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="1.5" width="5" height="4" rx="1"/><rect x="9.5" y="6" width="5" height="4" rx="1"/><rect x="1.5" y="10.5" width="5" height="4" rx="1"/><path d="M4 5.5v5M6.5 3.5H8a1.5 1.5 0 0 1 1.5 1.5v1"/></svg>${this.o.compact ? "" : this.o.title}</div>
+        <div class="tally"><span class="a">+${all.add}</span><span class="r">−${all.rem}</span><span class="m">●${all.mod}</span><span class="v">→${all.mov}</span></div>
+        <div class="tools">
+          ${this.o.compact ? "" : `<label class="search"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input placeholder="Filter" value="${esc(this.q)}"></label>`}
+          <button class="iconbtn" data-act="expand" title="Expand all (⌥⌘→)">⊞</button><button class="iconbtn" data-act="collapse" title="Collapse all (⌥⌘←)">⊟</button>
+        </div>
+      </div>
+      ${this.o.compact ? `<div class="chips" style="border-bottom:1px solid var(--line2)"><label class="search"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input placeholder="Filter" value="${esc(this.q)}"></label></div>` : ""}
+      <div class="chips">
+        ${[["add","a","+","Added"],["rem","r","−","Removed"],["mod","m","●","Modified"],["mov","v","→","Moved"]].map(([k,c,g,l]) => `<span class="chip ${c} ${this.only.has(k) ? "on" : ""}" data-only="${k}"><i>${g}</i>${l}</span>`).join("")}
+        <span class="hint">${f ? "" : "⌥-click opens a whole branch"}</span>
+      </div>`;
+    const body = this.tree.kids.filter(this.any).map(k => this.node(k, 0)).join("");
+    const foot = this.o.compact ? "" : `<div class="foot"><span>2 packages · 6 modules</span><span>calls listed only where they leave their module</span></div>`;
+    this.el.innerHTML = `<div class="arch">${head}<div class="tree">${body || `<div class="empty">Nothing matches “${esc(this.q)}”. <a data-act="clear">Clear the filter</a></div>`}</div>${foot}</div>`;
+    this.wire();
+  }
+  isOpen(n, d) {
+    if (this.closedSet.has(n)) return false;
+    if (this.openSet.has(n)) return true;
+    if (this.filtering()) return n.kids.some(k => this.any(k) && (!this.self(n) || this.q || this.only.size ? true : true)) && n.kids.some(this.any);
+    return d < this.o.depthOpen;
+  }
+  node(n, d) {
+    const kids = n.kids.filter(k => k.group ? k.kids.some(this.any) : !k.isReturn && this.any(k));
+    const has = kids.length > 0;
+    const open = has && this.isOpen(n, d);
+    const isCtx = n.mark === "ctx";
+    const dim = this.filtering() && !this.self(n);
+    const label = KLABEL[n.kind] ?? n.kind;
+    const tk = this.o.showTasks && !this.o.scope ? [...(["func","method","class","interface","type","const","module"].includes(n.kind) ? (n.kind === "module" ? new Set(TASKS[shortMod(n.text) + "#*"] || tasksFor(n)) : tasksDeep(n)) : [])] : [];
+    const tasks = tk.length ? `<span class="tasks">${tk.map(t => `<span class="tk" data-task="${t}">${t}</span>`).join("")}</span>` : "";
+    const pad = 6 + d * 16;
+    const row = `<div class="row${isCtx || dim ? " ctxrow" : ""}" style="padding-left:${pad}px">
+      <span class="tw">${has ? ICON.tri : ""}</span>
+      <span class="mk ${n.mark}">${{add:"+",rem:"−",mod:"●",mov:"→",ctx:"·"}[n.mark]}</span>
+      <span class="kind">${label}</span>
+      <span class="main"><span class="nm ${n.mark === "rem" ? "rem-t" : ""}">${sigHTML(n, this.q)}</span>${n.comment ? `<span class="cm">${hl(n.comment, this.q)}</span>` : ""}</span>
+      <span class="trail">${has ? cntHTML(counts(n)) : ""}${tasks}</span>
+    </div>`;
+    let inner = "";
+    if (has) {
+      inner = kids.map(k => {
+        if (k.group) {
+          if (k.group === "params") return ""; // shown inline in the signature, and as rows below
+          return `<div class="grp" style="padding-left:${pad + 38}px">calls out of module</div>` + k.kids.filter(this.any).map(c => this.node(c, d + 1)).join("");
+        }
+        return this.node(k, d + 1);
+      }).join("");
+      const pg = n.kids.find(k => k.group === "params");
+      if (pg && pg.kids.some(this.any)) inner = `<div class="grp" style="padding-left:${pad + 38}px">parameters</div>` + pg.kids.filter(this.any).map(c => this.node(c, d + 1)).join("") + inner;
+    }
+    const idx = Viewer.nodes.push(n) - 1;
+    return `<div class="n lvl${d}${open ? " open" : ""}" data-i="${idx}">${row}<div class="kids">${inner}</div></div>`;
+  }
+  wire() {
+    const inp = this.el.querySelector("input");
+    if (inp) inp.addEventListener("input", e => { this.q = e.target.value; this.openSet.clear(); this.closedSet.clear(); const pos = e.target.selectionStart; this.render(); const ni = this.el.querySelector("input"); ni.focus(); ni.setSelectionRange(pos, pos); });
+    this.el.querySelectorAll("[data-only]").forEach(c => c.onclick = () => { const k = c.dataset.only; this.only.has(k) ? this.only.delete(k) : this.only.add(k); this.render(); });
+    this.el.querySelectorAll("[data-act]").forEach(b => b.onclick = () => {
+      const a = b.dataset.act;
+      if (a === "clear") { this.q = ""; this.only.clear(); this.render(); return; }
+      this.openSet.clear(); this.closedSet.clear();
+      const walk = (x) => { x.kids.forEach(k => { if (k.kids.length) (a === "expand" ? this.openSet : this.closedSet).add(k); walk(k); k.kids.forEach(walk); }); };
+      walk(this.tree); this.render();
+    });
+    this.el.querySelectorAll(".tw").forEach(t => t.onclick = (e) => {
+      const nEl = t.closest(".n"); const n = Viewer.nodes[+nEl.dataset.i];
+      const opening = !nEl.classList.contains("open");
+      const set = (x) => { if (opening) { this.openSet.add(x); this.closedSet.delete(x); } else { this.closedSet.add(x); this.openSet.delete(x); } };
+      set(n);
+      if (e.altKey) { const walk = (x) => x.kids.forEach(k => { if (k.kids.length) set(k); walk(k); }); walk(n); }
+      this.render();
+    });
+    this.el.querySelectorAll(".row").forEach(r => r.ondblclick = () => r.querySelector(".tw")?.click());
+    this.el.querySelectorAll("[data-task]").forEach(t => t.onclick = () => selectTask(t.dataset.task));
+  }
+}
+Viewer.nodes = [];
+
+const SRC = document.getElementById("markup").textContent;
+const tree = parse(SRC);
+new Viewer(document.getElementById("planArch"), tree, { depthOpen: 2, title: "Architecture" });
+let side, task = "T-4", scope = "task";
+function renderSide() { side = new Viewer(document.getElementById("sideArch"), tree, { depthOpen: 9, compact: true, scope: scope === "task" ? task : null, showTasks: scope !== "task" }); }
+function selectTask(t) {
+  task = t; const [title, facts, desc] = TASKINFO[t];
+  document.getElementById("taskTitle").textContent = title; document.getElementById("taskFacts").textContent = facts; document.getElementById("taskDesc").textContent = desc;
+  scope = "task"; document.querySelectorAll("#scope button").forEach(b => b.classList.toggle("on", b.dataset.s === "task")); renderSide();
+}
+document.querySelectorAll("#scope button").forEach(b => b.onclick = () => { scope = b.dataset.s; document.querySelectorAll("#scope button").forEach(x => x.classList.toggle("on", x === b)); renderSide(); });
+renderSide();
+new Viewer(document.getElementById("stSearch"), tree, { search: "page", showTasks: false });
+new Viewer(document.getElementById("stFilter"), tree, { only: ["rem"], showTasks: false });
+new Viewer(document.getElementById("stNone"), tree, { search: "websocket", showTasks: false });
+
+// markup source, coloured
+document.getElementById("src").innerHTML = '<span class="fence">```fd-arch</span>\n' + SRC.trimEnd().split("\n").map(l => {
+  const ind = l.match(/^ */)[0], s = l.slice(ind.length);
+  let [body, cm] = s.split(" — ");
+  const m = body.match(/^([+\-*>]) /);
+  const cls = m ? { "+": "a", "-": "r", "*": "m", ">": "v" }[m[1]] : "";
+  let b = esc(body).replace(/^(params|calls|returns):/, '<span class="g">$1:</span>');
+  return ind + (cls ? `<span class="${cls}">${b}</span>` : b) + (cm ? ` <span class="c">— ${esc(cm)}</span>` : "");
+}).join("\n") + '\n<span class="fence">```</span>';
+
+document.getElementById("theme").onclick = () => {
+  const r = document.documentElement; const dark = r.dataset.theme ? r.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  r.dataset.theme = dark ? "light" : "dark";
+};
+</script>
+</body>
+</html>
