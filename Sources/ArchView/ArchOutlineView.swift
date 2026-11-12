@@ -243,8 +243,10 @@ private struct ArchRowView: View {
                 Text(entry.kind.label).font(ArchMetrics.kind).foregroundStyle(.tertiary).fixedSize()
             }
             main(query: query, dim: dim || context)
-            if !open, expandable { counts }
-            tasks
+            if model.style != .phone {
+                if !open, expandable { counts }
+                tasks
+            }
         }
         .padding(.leading, ArchMetrics.indent(depth, style: model.style))
         .padding(.trailing, 12).padding(.vertical, 2)
@@ -301,6 +303,14 @@ private struct ArchRowView: View {
             VStack(alignment: .leading, spacing: 0) {
                 name
                 if let comment { comment }
+                // The phone is too narrow for the counts and chips beside a name: they go under it.
+                if model.style == .phone, (!open && expandable) || !model.chips(for: entry).isEmpty {
+                    HStack(spacing: 8) {
+                        if !open, expandable { counts }
+                        tasks
+                    }
+                    .padding(.top, 2)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         } else if let comment {

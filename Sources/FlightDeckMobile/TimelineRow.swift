@@ -585,6 +585,11 @@ struct TimelineSegmentView: View {
             // The transcript never opens the visuals gate, so none arrives; if one ever did, its
             // caption is the honest thing to show.
             Text(caption).font(.callout).foregroundStyle(.secondary)
+        case .arch(let body):
+            // Likewise: only the plan reader opens the architecture gate. The honest fallback is the code block.
+            Markdown(TimelineSegment.fenced(language: "fd-arch", body))
+                .markdownTheme(TimelineMarkdown.theme)
+                .modifier(CopyAction(text: body))
         }
     }
 }

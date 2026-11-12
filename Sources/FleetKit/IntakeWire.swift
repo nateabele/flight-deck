@@ -768,18 +768,24 @@ public struct WireIntakePlan: Codable, Equatable, Sendable {
     /// The plan's visual blocks, so the reader lays them out before their bytes arrive. nil from
     /// a Mac without visuals.
     public var visuals: [WireVisualRef]?
+    /// The tasks citing each entry of the plan's `fd-arch` blocks: entry key to the tasks' shown ids
+    /// (`T-4`), for the chips the reader draws (they select nothing on the phone). nil from a Mac
+    /// that predates the architecture view, and when no task cites an entry.
+    public var archTasks: [String: [String]]?
 
     public init(
         checkpoint: Int, roundName: String, editsVersion: String, markdown: String,
         outline: [WireSection] = [], notes: [WireNote] = [], added: [Int]? = nil,
         removed: [WireRemovedBlock]? = nil, threads: [WireThreadSummary]? = nil,
-        pendingDiffs: [WirePendingDiff]? = nil, visuals: [WireVisualRef]? = nil
+        pendingDiffs: [WirePendingDiff]? = nil, visuals: [WireVisualRef]? = nil,
+        archTasks: [String: [String]]? = nil
     ) {
         self.checkpoint = checkpoint; self.roundName = roundName; self.editsVersion = editsVersion
         self.markdown = markdown; self.outline = outline; self.notes = notes
         self.added = added; self.removed = removed
         self.threads = threads; self.pendingDiffs = pendingDiffs
         self.visuals = visuals
+        self.archTasks = archTasks
     }
 }
 

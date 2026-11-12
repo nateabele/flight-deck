@@ -466,6 +466,78 @@ final class IntakeRenderHarness: XCTestCase {
         try write(screenImage(of: reader, style: .light, size: nil, height: 1100), to: "reader-visuals-gate-shut.png")
     }
 
+    /// The reader with an `fd-arch` block (plan architecture view): the viewer inline with its tally,
+    /// filter, chips and rows, open to the module level, light and dark; a version with the filter
+    /// typed is a Mac-side test's, since a text field cannot be driven offscreen. Then the gate
+    /// shut: the same plan from a Mac that does not say `arch` shows the plain code block.
+    func testDrawReaderWithAnArchBlock() throws {
+        try begin()
+        var detail = Fixture.running
+        detail.arch = true
+        let id = detail.summary.id
+        let markdown = """
+        ## Approach
+
+        Pagination becomes a property of an action's config, merged like `http` defaults.
+
+        ```fd-arch
+        * packages/server
+          + src/resources/module/paginator.mts
+            + interface PaginationMetadata
+              + total?: number
+              + cursor?: string
+            + func parse(raw: Record<string, unknown>) → PaginationConfig | null
+              + z.object().safeParse()
+          * src/resources/module/cache.mts
+            * func executeAction(resourceAction, params, options?)
+              params:
+                + options?: ExecuteOptions
+                - legacy: boolean
+              returns: Promise<unknown> → Promise<PageResult>
+              calls:
+                + Paginator.parse()
+                - Legacy.paginate()
+          - src/resources/module/legacy-paginate.mts
+            - func paginate(action, params, max)
+          > src/http/retry.mts → src/net/retry.mts
+        * packages/sdk
+          * src/client.mts
+            * method Client.list(resource, params)
+        ```
+
+        Nothing below this line depends on it.
+        """
+        var plan = Fixture.plan
+        plan.markdown = markdown
+        plan.notes = []
+        plan.added = nil
+        plan.removed = nil
+        plan.archTasks = ["packages/server/src/resources/module/paginator.mts": ["T-2"],
+                          "packages/server/src/resources/module/cache.mts#executeAction": ["T-4", "T-6"],
+                          "packages/server/src/resources/module/legacy-paginate.mts": ["T-6"]]
+        let fetcher = stub(detail)
+        fetcher.plan = plan
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let flightControl = FlightControlModel(fetcher: fetcher)
+            flightControl.detailModel(for: id).refresh()
+            let reader = NavigationStack {
+                PlanReaderScreen(intake: id, checkpoint: nil, startBlock: nil, changes: false, flightControl: flightControl)
+            }
+            try write(screenImage(of: reader, style: style, size: nil, height: 1100),
+                      to: "reader-arch-\(Self.styleName(style)).png")
+        }
+        var ungated = detail
+        ungated.arch = nil
+        let shutFetcher = stub(ungated)
+        shutFetcher.plan = plan
+        let flightControl = FlightControlModel(fetcher: shutFetcher)
+        flightControl.detailModel(for: id).refresh()
+        let reader = NavigationStack {
+            PlanReaderScreen(intake: id, checkpoint: nil, startBlock: nil, changes: false, flightControl: flightControl)
+        }
+        try write(screenImage(of: reader, style: .light, size: nil, height: 1100), to: "reader-arch-gate-shut.png")
+    }
+
     /// The reader at Refine 1 with notes written on earlier versions: in a block of this plan
     /// (the version named on the card) and listed under their version below the plan, each group
     /// a row that opens that version. Never "can't find".

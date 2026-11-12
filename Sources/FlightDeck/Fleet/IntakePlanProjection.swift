@@ -127,6 +127,14 @@ enum IntakePlanProjection {
                               outline: outline(markdown: markdown, blocks: blocks, churn: churn, divergingSection: diverging),
                               notes: notes, added: added, removed: removed)
         IntakeThreadProjection.fill(&wire, intake: id, blocks: blocks, service: service)
+        // The chips on an architecture block: the newest tasks at or before this checkpoint, by the
+        // entries they cite. Only when the plan has a block to put them on.
+        if markdown.contains("fd-arch"),
+           let tasksAt = TaskSet.latestWithChangeSet(upTo: checkpointID, tape: tape, loadFile: load),
+           case .success(let set)? = TaskSet.load(checkpoint: tasksAt, loadFile: load) {
+            let chips = ArchTaskChips.chips(set).mapValues { $0.map(\.label) }
+            wire.archTasks = chips.isEmpty ? nil : chips
+        }
         // Only while the gate is open, as for the detail's flag: a phone told nothing of visuals
         // gets a plan with nothing to fetch.
         if service.visualsAvailable {

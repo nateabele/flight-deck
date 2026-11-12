@@ -73,6 +73,16 @@ final class VisualWireCodingTests: XCTestCase {
         XCTAssertNil(plan.visuals)
         XCTAssertNil(plan.pendingDiffs, "added after pendingDiffs: the thread fields are untouched")
         XCTAssertNil(try object(plan)["visuals"], "absent, never null")
+        XCTAssertNil(plan.archTasks)
+        XCTAssertNil(try object(plan)["archTasks"], "absent, never null")
+    }
+
+    /// The tasks citing each architecture entry ride on the plan, so the phone's chips can show.
+    func testAPlanCarriesTheTasksCitingEachArchitectureEntry() throws {
+        let plan = WireIntakePlan(checkpoint: 2, roundName: "Draft", editsVersion: "e1", markdown: "# P",
+                                  archTasks: ["src/a.mts#f": ["T-4", "T-6"]])
+        XCTAssertEqual(try JSONDecoder().decode(WireIntakePlan.self, from: JSONEncoder().encode(plan)), plan)
+        XCTAssertEqual(try object(plan)["archTasks"] as? [String: [String]], ["src/a.mts#f": ["T-4", "T-6"]])
     }
 
     func testAPlanCarriesItsVisuals() throws {
