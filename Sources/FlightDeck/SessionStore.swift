@@ -6258,6 +6258,7 @@ final class SessionStore: ObservableObject {
         // rather than inheriting one from a session that is over.
         promptQueue.removeValue(forKey: id)
         promptTypingLogged.removeValue(forKey: id)
+        voiceHoldLogged.removeValue(forKey: id)
         attachedToLiveDaemon.removeValue(forKey: id)
         acceptedPromptTokens.removeValue(forKey: id)
         answeredPromptTokens.removeValue(forKey: id)
@@ -8342,6 +8343,11 @@ final class SessionStore: ObservableObject {
     /// queue, and dropped on close, so a retired entry cannot leak or suppress a later one.
     private var promptTypingLogged: [UUID: (token: UUID, started: Bool?)] = [:]
 
+    /// The spoken prompt each tab last logged as held for its agent to go idle, so a wait of
+    /// minutes writes one `voiceHeld` line rather than one per tick. Pruned with
+    /// `promptTypingLogged`.
+    private var voiceHoldLogged: [UUID: UUID] = [:]
+
     /// How long a phone-sent prompt stays worth typing.
     ///
     /// Fifteen minutes against `resumePromptWindow`'s two, and the gap is the whole point.
@@ -8505,6 +8511,7 @@ final class SessionStore: ObservableObject {
     /// often not a status change at all, so gating the retry on one would strand it.
     private func flushPromptQueue() {
         promptTypingLogged = promptTypingLogged.filter { promptQueue[$0.key] != nil }
+        voiceHoldLogged = voiceHoldLogged.filter { promptQueue[$0.key] != nil }
         if !typedPrompts.isEmpty {
             let currentTime = now()
             typedPrompts = typedPrompts
@@ -8603,7 +8610,21 @@ final class SessionStore: ObservableObject {
         // `VoiceTurnWriter` still runs at typing time, so a prompt that waited out a long
         // turn is typed as an ordinary one. Entries behind a voice head wait with it: the
         // queue is FIFO, and two messages typed in order arrive in order.
-        if head.voice, statuses[id]?.activity != .idle { return }
+        //
+        // **The main agent's activity, not the tab's.** `activity` folds background subagents
+        // in (`SessionStatus.tree`), so a coordinator idle at its prompt reads busy for as
+        // long as its subagents run, and a spoken prompt would wait them out, lose its marker
+        // at 60 s and expire at 900. The agent is what takes the prompt as a new turn, so
+        // `agentActivity` is the one asked; it still reports `.waiting` for a dialog.
+        if head.voice, statuses[id]?.agentActivity != .idle {
+            // Once per prompt: the registry tick retries this at 2 Hz. Without a line, a
+            // prompt waiting here looks exactly like one that was never sent.
+            if voiceHoldLogged[id] != head.token {
+                voiceHoldLogged[id] = head.token
+                logPromptTyping("voiceHeld", for: id)
+            }
+            return
+        }
         // Same token, same refusal as last time writes nothing and reads no viewport: see
         // `promptTypingLogged`. A new head token starts over, so each prompt is still traced.
         if promptTypingLogged[id]?.token != head.token {

@@ -164,6 +164,34 @@ final class VoiceTurnMarkerLoopbackTests: XCTestCase {
         XCTAssertNil(try marker(session.id))
     }
 
+    /// R-1: background subagents make the TAB busy while the main agent sits idle at its
+    /// prompt. That prompt is typed at once, into a real new turn, and conditioned.
+    func testVoicePromptToIdleAgentWithBackgroundSubagentsIsTypedAtOnce() throws {
+        let (store, spy, session) = makeStore()
+        store.applyRegistryForTesting([
+            session.id: SessionStatus.tree(agent: .idle, waitingFor: nil, subagentCount: 2),
+        ])
+        XCTAssertEqual(store.status(for: session.id)?.activity, .busy, "the premise: the tab reads busy")
+        let token = UUID()
+        XCTAssertEqual(store.submitPrompt("ship it", token: token, to: session.id, voice: true), .sent)
+        XCTAssertEqual(spy.sent, ["ship it"])
+        let written = try XCTUnwrap(try marker(session.id))
+        XCTAssertEqual(written["token"] as? String, token.uuidString)
+    }
+
+    /// A held spoken prompt is logged once, however many ticks it waits.
+    func testHeldVoicePromptIsLoggedOnce() throws {
+        let (store, _, session) = makeStore(activity: .busy)
+        var stages: [String] = []
+        store.promptLifecycleSink = { record in
+            if case .typing(let stage, _, _, _, _) = record.event { stages.append(stage) }
+        }
+        store.submitPrompt("ship it", token: UUID(), to: session.id, voice: true)
+        store.flushPromptQueueForTesting()
+        store.flushPromptQueueForTesting()
+        XCTAssertEqual(stages.filter { $0.hasPrefix("voiceHeld") }.count, 1, "stages: \(stages)")
+    }
+
     /// Typed prompts keep today's behaviour: typed mid-turn, for claude to queue.
     func testNonVoicePromptToBusyTabIsTypedAtOnce() throws {
         let (store, spy, session) = makeStore(activity: .busy)
