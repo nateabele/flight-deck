@@ -176,6 +176,9 @@ struct PlanSectionBody: View {
     /// previous round that had any.
     @State private var taskGraph: TaskSet?
     @State private var taskChanges: TaskChangesLoaded?
+    /// The newest tasks the plan has, read only while the plan holds an `fd-arch` block: what the
+    /// block's task chips come from (`ArchTaskChips`).
+    @State private var archTasks: TaskSet?
     /// The task views' focus when the pane hands none in (renders, tests).
     @State private var ownTaskFocus = TaskFocusModel()
 
@@ -428,6 +431,7 @@ struct PlanSectionBody: View {
                 // as its checkpoint recorded them.
                 .visuals(hooks.visuals, checkpoint: shown.checkpoint == PlanSection.planHead(tape: tape, loadFile: loadFile)
                          ? nil : shown.checkpoint)
+                .architecture(chips: ArchTaskChips.chips(archTasks), onSelect: { selectArchTask($0) })
                 .churnLane(shown.editable ? churn : nil)
                 .annotating(notes)
                 .onChange(of: shown.checkpoint, initial: true) { _, checkpoint in notes?.checkpoint = checkpoint }
@@ -531,6 +535,21 @@ struct PlanSectionBody: View {
         }
     }
 
+    /// The newest task set at or before `checkpoint`, nil when there is none or it can't be read.
+    private func loadArchTasks(upTo checkpoint: Int) -> TaskSet? {
+        guard let id = TaskSet.latestWithChangeSet(upTo: checkpoint, tape: tape, loadFile: loadFile),
+              case .success(let set)? = TaskSet.load(checkpoint: id, loadFile: loadFile) else { return nil }
+        return set
+    }
+
+    /// A chip on an architecture block selects its task in the inspector, as a click in the task views does.
+    private func selectArchTask(_ id: String) {
+        guard let archTasks else { return }
+        let focus = hooks.tasks ?? ownTaskFocus
+        focus.show(archTasks)
+        focus.focus = id
+    }
+
     /// What the editor loads for `checkpoint`: the newest plan queued for it, whoever queued it —
     /// a hand edit, or a thread's accept that came later and was composed on it (and so supersedes
     /// it) — else the plan on disk. Without the service's queue (renders, tests), the router's own
@@ -583,6 +602,7 @@ struct PlanSectionBody: View {
             return
         }
         message = nil
+        archTasks = plan.contains("fd-arch") ? loadArchTasks(upTo: checkpoint) : nil
         if generated[checkpoint] == nil {
             generated[checkpoint] = ShapingModel.planText(checkpoint: checkpoint, in: tape, loadFile: loadFile)
         }

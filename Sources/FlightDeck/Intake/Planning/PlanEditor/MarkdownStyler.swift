@@ -27,6 +27,9 @@ struct MarkdownBlock: Hashable {
         /// text; only the kind differs, for the overlay that draws it. `pending` is a
         /// placeholder for a visual that has been asked for and not yet made.
         case visual(id: String, pending: Bool)
+        /// A fenced block whose info string is `fd-arch` (plan architecture view): parsed like
+        /// `.code`, drawn by `ArchBlockOverlay` as the architecture viewer over its hidden lines.
+        case arch
     }
     let kind: Kind
     let range: NSRange
@@ -135,6 +138,13 @@ struct PlanTheme {
     /// is the missing-visual placeholder's height.
     var visualHeight: (String, Bool) -> CGFloat = { _, _ in VisualBlockLayout.placeholder }
 
+    // MARK: Architecture blocks
+
+    /// The height of an `fd-arch` block's viewer, by the block's body and which of its twin bodies
+    /// it is (`ArchBlockOverlay.height`): its hidden source is held to it. The viewer's own height
+    /// as rows open and close; a plan with no overlay (a render of the styler alone) gets a stub.
+    var archHeight: (String, Int) -> CGFloat = { _, _ in 120 }
+
     /// White on the dark window, black on the light one, at the given opacities.
     static func wash(dark: CGFloat, light: CGFloat) -> NSColor {
         NSColor(name: nil) { appearance in
@@ -186,7 +196,7 @@ struct PlanTheme {
     func font(for kind: MarkdownBlock.Kind) -> NSFont {
         switch kind {
         case .heading(let level): heading(level)
-        case .code, .visual: mono
+        case .code, .visual, .arch: mono
         case .blank: gap
         case .paragraph, .listItem, .quote, .table: body
         }
@@ -214,7 +224,7 @@ struct PlanTheme {
             para.paragraphSpacing = paragraphSpacing
             para.firstLineHeadIndent = quoteIndent
             para.headIndent = quoteIndent
-        case .code, .visual:
+        case .code, .visual, .arch:
             para.lineSpacing = 3
             para.firstLineHeadIndent = codePadding
             para.headIndent = codePadding
@@ -321,7 +331,8 @@ enum MarkdownStyler {
                 // hairline instead of leaving an empty code line.
                 var syntax = [NSRange(location: s, length: min(e + 1, lines[last].end) - s)]
                 if let close { syntax.append(NSRange(location: lines[close].start, length: lines[close].end - lines[close].start)) }
-                let kind: MarkdownBlock.Kind = VisualFenceInfo.parse(info).map { .visual(id: $0.id, pending: $0.pending) } ?? .code
+                let kind: MarkdownBlock.Kind = VisualFenceInfo.parse(info).map { .visual(id: $0.id, pending: $0.pending) }
+                    ?? (ArchBlock.isArchInfo(info) ? .arch : .code)
                 out.append(MarkdownBlock(kind: kind, range: NSRange(location: s, length: lines[last].end - s), syntaxRanges: syntax))
                 li = last + 1
             case .blank:
@@ -687,6 +698,14 @@ enum MarkdownStyler {
             } else {
                 styleCode(storage, block, whole: whole, para: para, theme)
             }
+        case .arch:
+            // As a visual block: drawn only when closed and the caret is not in it; with the caret
+            // in it, or unclosed, the source shows as code and can be edited.
+            if !revealed, block.syntaxRanges.count > 1 {
+                styleArch(storage, block, whole: whole, edits: edits, theme)
+            } else {
+                styleCode(storage, block, whole: whole, para: para, theme)
+            }
         }
         for span in block.spans {
             switch span.kind {
@@ -785,6 +804,41 @@ enum MarkdownStyler {
             if i == 0 { style.paragraphSpacingBefore = VisualBlockLayout.spaceBefore }
             if i == lines.count - 1 { style.paragraphSpacing = VisualBlockLayout.spaceAfter }
             storage.addAttributes([.font: theme.hidden, .foregroundColor: NSColor.clear, .paragraphStyle: style, .planVisual: ref], range: line)
+            if i == 0, !ref.edit.isEmpty { storage.addAttribute(.planVisualEdit, value: VisualEditBar(edit: ref.edit, height: height), range: line) }
+        }
+    }
+
+    /// An architecture block, the visual block's pattern: every line of its source hidden and held
+    /// to an equal share of the viewer's height, so the lines together are as tall as the view
+    /// `ArchBlockOverlay` lays over them. The body is the lines between the fences; which of
+    /// several blocks with the same body this is comes from the blocks styled before it, which keeps
+    /// each block's view (and its filter and open rows) across edits elsewhere in the plan.
+    private static func styleArch(_ storage: NSTextStorage, _ block: MarkdownBlock, whole: NSRange, edits: [EditMark], _ theme: PlanTheme) {
+        let ns = storage.mutableString
+        var lines: [NSRange] = []
+        var at = whole.location
+        while at < NSMaxRange(whole) {
+            let line = ns.lineRange(for: NSRange(location: at, length: 0))
+            lines.append(NSIntersectionRange(line, whole))
+            at = NSMaxRange(line)
+        }
+        guard lines.count > 2 else { return }
+        let inner = NSRange(location: lines[1].location, length: NSMaxRange(lines[lines.count - 2]) - lines[1].location)
+        let body = ns.substring(with: inner)
+        var twins = 0
+        storage.enumerateAttribute(.planArch, in: NSRange(location: 0, length: whole.location)) { value, _, _ in
+            if let ref = value as? PlanArchRef, ref.body == body { twins += 1 }
+        }
+        let height = theme.archHeight(body, twins)
+        let ref = PlanArchRef(body: body, ordinal: twins, height: height, edit: VisualEdit.of(edits, in: block.range, whole: whole))
+        let share = height / CGFloat(lines.count)
+        for (i, line) in lines.enumerated() {
+            let style = NSMutableParagraphStyle()
+            style.minimumLineHeight = share
+            style.maximumLineHeight = share
+            if i == 0 { style.paragraphSpacingBefore = VisualBlockLayout.spaceBefore }
+            if i == lines.count - 1 { style.paragraphSpacing = VisualBlockLayout.spaceAfter }
+            storage.addAttributes([.font: theme.hidden, .foregroundColor: NSColor.clear, .paragraphStyle: style, .planArch: ref], range: line)
             if i == 0, !ref.edit.isEmpty { storage.addAttribute(.planVisualEdit, value: VisualEditBar(edit: ref.edit, height: height), range: line) }
         }
     }

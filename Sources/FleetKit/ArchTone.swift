@@ -9,6 +9,9 @@ public enum ArchTone {
 
     public struct HSBA: Equatable, Sendable {
         public var hue: Double, saturation: Double, brightness: Double, alpha: Double
+        public init(hue: Double, saturation: Double, brightness: Double, alpha: Double) {
+            self.hue = hue; self.saturation = saturation; self.brightness = brightness; self.alpha = alpha
+        }
     }
 
     public static func softened(hue: Double, saturation: Double, brightness: Double, alpha: Double) -> HSBA {

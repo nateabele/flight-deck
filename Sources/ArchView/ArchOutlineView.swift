@@ -189,12 +189,18 @@ struct ArchOutlineView: View {
 
     private var empty: some View {
         let text = model.state.query
+        // With no text and no chip on, only a task's scope can have emptied the tree: its entries
+        // are not in the plan (a stale citation), and there is no filter to clear.
+        let scopedOut = !model.state.isFiltering
         return HStack(spacing: 4) {
-            Text(text.isEmpty ? "Nothing matches the changes chosen." : "Nothing matches \u{201C}\(text)\u{201D}.")
-                .foregroundStyle(.secondary)
-            Button("Clear the filter") { model.state.clear() }
-                .buttonStyle(.plain).foregroundStyle(ArchPalette.accent)
-                .accessibilityIdentifier("arch-clear")
+            Text(scopedOut ? "None of the entries this task cites are in the plan."
+                 : text.isEmpty ? "Nothing matches the changes chosen." : "Nothing matches \u{201C}\(text)\u{201D}.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !scopedOut {
+                Button("Clear the filter") { model.state.clear() }
+                    .buttonStyle(.plain).foregroundStyle(ArchPalette.accent)
+                    .accessibilityIdentifier("arch-clear")
+            }
         }
         .font(ArchMetrics.field)
         .padding(.horizontal, 12).padding(.vertical, 16)

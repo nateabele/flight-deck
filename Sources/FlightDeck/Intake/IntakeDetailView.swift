@@ -1275,8 +1275,18 @@ struct IntakeDetailView: View {
                           onSelect: { [taskFocus] in taskFocus.focus = $0 },
                           // The review bar's sheet takes it from here; a single task has no rounds to go back to.
                           onSendBack: taskFocus.editable && DetailLayout.showsPlanToggle(preset: intake.chosenPreset)
-                              ? { [taskFocus] id, note in taskFocus.sendBack = SendBackRequest(chosen: [id], note: note) } : nil)
+                              ? { [taskFocus] id, note in taskFocus.sendBack = SendBackRequest(chosen: [id], note: note) } : nil,
+                          archBody: archBody)
         }
+    }
+
+    /// The `fd-arch` blocks of the plan's head, for the inspector's Architecture section; nil when it has none.
+    private var archBody: String? {
+        guard let planHead, let tape = planTape else { return nil }
+        let id = intake.id
+        return ArchInspectorSection.body(of: PlanSection.effectivePlan(checkpoint: planHead, tape: tape) { [service] in
+            service.checkpointFile(id, checkpoint: $0, $1)
+        })
     }
 
     @ViewBuilder

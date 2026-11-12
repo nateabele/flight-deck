@@ -67,7 +67,10 @@ extension VisualEdit {
         guard mark.kind == .deleted, storage.length > 0 else { return false }
         let at = min(mark.range.location, storage.length - 1)
         var whole = NSRange(location: 0, length: 0)
-        guard storage.attribute(.planVisual, at: at, longestEffectiveRange: &whole, in: NSRange(location: 0, length: storage.length)) != nil
+        let all = NSRange(location: 0, length: storage.length)
+        // A hidden architecture block owns its marks the same way (its bar says it).
+        guard storage.attribute(.planVisual, at: at, longestEffectiveRange: &whole, in: all) != nil
+                || storage.attribute(.planArch, at: at, longestEffectiveRange: &whole, in: all) != nil
         else { return false }
         return owns(mark, in: whole)
     }
@@ -231,13 +234,13 @@ final class VisualBlockOverlay {
     /// The band `range`'s laid-out lines occupy: from the first line's top to the last line's
     /// bottom, without the spacing kept above and below the block. Nil when its lines are not
     /// laid out as the block's (a folded section hides them).
-    func band(for range: NSRange) -> CGRect? {
+    func band(for range: NSRange, attribute: NSAttributedString.Key = .planVisual) -> CGRect? {
         guard range.length > 0, let layout = view.textLayoutManager, let content = layout.textContentManager,
               let start = content.location(content.documentRange.location, offsetBy: range.location),
               let end = content.location(content.documentRange.location, offsetBy: NSMaxRange(range) - 1) else { return nil }
         if let whole = NSTextRange(location: start, end: content.location(end, offsetBy: 1) ?? end) { layout.ensureLayout(for: whole) }
         guard let first = layout.textLayoutFragment(for: start), let last = layout.textLayoutFragment(for: end),
-              Self.isVisual(first), Self.isVisual(last) else { return nil }
+              Self.isHidden(first, attribute), Self.isHidden(last, attribute) else { return nil }
         let top = first.layoutFragmentFrame.minY + (first.textLineFragments.first?.typographicBounds.minY ?? 0)
         let bottom = last.layoutFragmentFrame.minY + (last.textLineFragments.last?.typographicBounds.maxY ?? last.layoutFragmentFrame.height)
         let origin = view.textContainerOrigin
@@ -246,9 +249,9 @@ final class VisualBlockOverlay {
         return CGRect(x: origin.x + padding, y: origin.y + top, width: max(0, width), height: max(0, bottom - top))
     }
 
-    private static func isVisual(_ fragment: NSTextLayoutFragment) -> Bool {
+    private static func isHidden(_ fragment: NSTextLayoutFragment, _ attribute: NSAttributedString.Key) -> Bool {
         guard let paragraph = (fragment.textElement as? NSTextParagraph)?.attributedString, paragraph.length > 0 else { return false }
-        return paragraph.attribute(.planVisual, at: 0, effectiveRange: nil) is PlanVisualRef
+        return paragraph.attribute(attribute, at: 0, effectiveRange: nil) != nil
     }
 
     /// On the next turn of the run loop, once, however many scroll ticks and layout passes ask.
@@ -266,6 +269,8 @@ final class VisualBlockOverlay {
     /// Puts every block's view in its band now, removes the views of blocks that are gone or
     /// whose source shows, and settles which blocks are live.
     func refresh() {
+        // Every caller that moves a visual's view moves an architecture viewer's too.
+        view.archBlocks.refresh()
         guard let storage = view.textStorage else { return }
         var seen = Set<String>()
         var counts: [String: Int] = [:]
