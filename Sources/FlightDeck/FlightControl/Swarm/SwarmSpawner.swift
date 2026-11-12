@@ -76,6 +76,9 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
     private let exists: (UUID) -> Bool
     private let discard: (UUID) -> Void
     private let identity: (UUID) -> FlywheelIdentity?
+    /// Names a spawned tab after its Agent Mail identity (`AGENT_NAME`), so the sidebar, the
+    /// swarm's records and the mail all call the agent the same thing.
+    private let rename: (UUID, String) -> Void
     /// Named apart from the `session` locals below, which would otherwise shadow it.
     private let lookupSession: (UUID) -> Session?
     private let registry: RoutingCapabilityRegistry
@@ -85,9 +88,10 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
     var claim: ((TaskRef, String) async -> ClaimOutcome)?
 
     init(create: @escaping Create, exists: @escaping (UUID) -> Bool, discard: @escaping (UUID) -> Void,
-         identity: @escaping (UUID) -> FlywheelIdentity?,
+         identity: @escaping (UUID) -> FlywheelIdentity?, rename: @escaping (UUID, String) -> Void = { _, _ in },
          session: @escaping (UUID) -> Session?, registry: RoutingCapabilityRegistry, delivery: PromptDelivery) {
-        self.create = create; self.exists = exists; self.discard = discard; self.identity = identity; self.lookupSession = session
+        self.create = create; self.exists = exists; self.discard = discard; self.identity = identity; self.rename = rename
+        self.lookupSession = session
         self.registry = registry; self.delivery = delivery
     }
 
@@ -103,6 +107,7 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
             // never got a prompt, so there is nothing in it to reopen.
             discard: { [weak store] in store?.closeSession($0, recordingHistory: false) },
             identity: { [weak store] id in store?.repos.flatMap(\.sessions).first { $0.id == id }?.flywheelIdentity },
+            rename: { [weak store] id, name in store?.rename(id, to: name) },
             session: { [weak store] id in store?.repos.flatMap(\.sessions).first { $0.id == id } },
             registry: store.routingCapabilities,
             delivery: PromptDelivery(
@@ -137,6 +142,7 @@ final class StoreSwarmSpawner: SwarmSpawner, SwarmAgentLauncher {
             guard let name = identity(id)?.agentName else {
                 return (.failure(.launchFailed("no Agent Mail identity — is Flight Control on for this project?")), id)
             }
+            rename(id, name)
             return (.success(SessionRef(id: id, agentName: name)), id)
         }
     }
