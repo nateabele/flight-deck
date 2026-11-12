@@ -13,8 +13,8 @@ final class PlanArchKeysTests: XCTestCase {
     private func block(_ body: String) -> String { "# Plan\n\n```fd-arch\n\(body)\n```\n" }
 
     func testTheMockupSamplesKeys() throws {
-        let paginator = "src/resources/module/paginator.mts", defaults = "src/resources/module/defaults.mts"
-        let cache = "src/resources/module/cache.mts", legacy = "src/resources/module/legacy-paginate.mts"
+        let paginator = "packages/server/src/resources/module/paginator.mts", defaults = "packages/server/src/resources/module/defaults.mts"
+        let cache = "packages/server/src/resources/module/cache.mts", legacy = "packages/server/src/resources/module/legacy-paginate.mts"
         XCTAssertEqual(PlanArchKeys.keys(in: block(try sample())), [
             "packages/server", "packages/sdk",
             paginator, "\(paginator)#PAGINATION_TYPES", "\(paginator)#PaginationType", "\(paginator)#PaginationMetadata",
@@ -23,8 +23,8 @@ final class PlanArchKeysTests: XCTestCase {
             cache, "\(cache)#resolveActionConfig", "\(cache)#executeAction", "\(cache)#ResourceCache",
             "\(cache)#ResourceCache.invalidate", "\(cache)#ResourceCache.flushAll", "\(cache)#ResourceCache.read",
             legacy, "\(legacy)#paginate",
-            "src/net/retry.mts",
-            "src/client.mts", "src/client.mts#Client.list",
+            "packages/server/src/net/retry.mts",
+            "packages/sdk/src/client.mts", "packages/sdk/src/client.mts#Client.list",
         ])
     }
 
@@ -41,7 +41,40 @@ final class PlanArchKeysTests: XCTestCase {
         XCTAssertEqual(PlanArchKeys.keys(in: block("packages/x\n  + func f()")), ["packages/x"])
         XCTAssertEqual(PlanArchKeys.keys(in: block("+ func f()")), [])
         XCTAssertEqual(PlanArchKeys.keys(in: block("packages/x\n  a.mts\n    + func f()\n  b.mts\n    + func f()")),
-                       ["packages/x", "a.mts", "a.mts#f", "b.mts", "b.mts#f"])
+                       ["packages/x", "packages/x/a.mts", "packages/x/a.mts#f", "packages/x/b.mts", "packages/x/b.mts#f"])
+    }
+
+    /// A3: a module under a package is keyed from the repo root.
+    func testAModuleUnderAPackageIsKeyedFromTheRepoRoot() {
+        XCTAssertEqual(PlanArchKeys.keys(in: block("packages/a\n  src/index.ts\n    + func f()\npackages/b\n  src/index.ts\n    + func f()")),
+                       ["packages/a", "packages/a/src/index.ts", "packages/a/src/index.ts#f",
+                        "packages/b", "packages/b/src/index.ts", "packages/b/src/index.ts#f"])
+        XCTAssertEqual(PlanArchKeys.keys(in: block("packages/a/\n  /src/x.ts")), ["packages/a/", "packages/a/src/x.ts"])
+        XCTAssertEqual(PlanArchKeys.keys(in: block("> packages/a → packages/b\n  src/x.ts")), ["packages/b", "packages/b/src/x.ts"])
+        XCTAssertEqual(PlanArchKeys.keys(in: block("src/x.ts\n  + func f()")), ["src/x.ts", "src/x.ts#f"])
+        XCTAssertEqual(PlanArchKeys.keys(in: block("pkg\n  a.mts\n    b.mts")), ["pkg", "pkg/a.mts"])
+    }
+
+    /// A4: a `returns:` line indented under another `returns:` resolves to the same parent as the viewer's.
+    func testNestedReturnsLinesResolveToTheFunctionsParent() {
+        XCTAssertEqual(PlanArchKeys.keys(in: block("pkg\n  returns: A\n    returns: B\n      x.mts\n        + func h()")),
+                       ["pkg", "pkg/x.mts", "pkg/x.mts#h"])
+    }
+
+    /// A1: past the depth cap a line stays a leaf, as in the viewer's tree.
+    func testADeepBlockIsReadWithTheSameCapAsTheViewer() {
+        var body = "a.mts\n"
+        for i in 1...200 { body += String(repeating: " ", count: i) + "+ func f\(i)()\n" }
+        XCTAssertEqual(PlanArchKeys.keys(in: block(body)).count, 201)
+        var nested = "a.mts\n"
+        for i in 1...100 { nested += String(repeating: " ", count: 2 * i) + "+ class C\(i)\n" }
+        // C1...C62 nest (a.mts is depth 1); C63 on are leaves under C62, so they are not qualified by each other.
+        let keys = PlanArchKeys.keys(in: block(nested))
+        let chain = (1...62).map { "C\($0)" }.joined(separator: ".")
+        XCTAssertTrue(keys.contains("a.mts#\(chain)"))
+        XCTAssertTrue(keys.contains("a.mts#\(chain).C63"))
+        XCTAssertTrue(keys.contains("a.mts#\(chain).C64"), "C64 is a sibling of C63, not nested in it")
+        XCTAssertFalse(keys.contains("a.mts#\(chain).C63.C64"))
     }
 
     func testCommentsMarksTabsAndBlankLines() {

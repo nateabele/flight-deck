@@ -99,7 +99,9 @@ public enum ChangeSetValidator {
                 // The same for architecture refs: a key the plan's `fd-arch` block(s) no longer
                 // have is dropped with a warning. A plan with no block (`Set()`) drops every ref.
                 if let known = knownArchKeys, let refs = bead.archRefs {
-                    let kept = refs.filter(known.contains)
+                    // Known keys only, each once, in the order the agent wrote them.
+                    var seen = Set<String>()
+                    let kept = refs.filter { known.contains($0) && seen.insert($0).inserted }
                     for ref in refs where !known.contains(ref) {
                         warnings.append("Task \u{201C}\(bead.title)\u{201D} no longer cites \(ref): the plan's architecture block has no such entry")
                     }

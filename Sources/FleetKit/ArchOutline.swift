@@ -219,6 +219,11 @@ public struct ArchOutline: Equatable, Sendable {
         }
     }
 
+    /// How deep the tree goes. A line indented past it attaches at this depth, as a child of the
+    /// deepest open entry, so no walk over the tree (here, in the filter, or in a view) can
+    /// recurse past it: a pasted or hostile block cannot overflow a small thread stack.
+    public static let maxDepth = 64
+
     /// The top-level entries, in source order.
     public let roots: [Entry]
     /// Every entry key in the block (spec §2).
@@ -286,7 +291,8 @@ public struct ArchOutline: Equatable, Sendable {
             node.parent = parent
             classify(node, parent: parent, root: root)
             parent.children.append(node)
-            stack.append((node, indent))
+            // Past the cap a node stays a leaf: what is indented under it attaches to its parent.
+            if stack.count < maxDepth { stack.append((node, indent)) }
         }
         let roots = root.children.map { entry(from: $0, module: nil, owner: nil) }
         var keys = Set<String>()
@@ -364,13 +370,46 @@ public struct ArchOutline: Equatable, Sendable {
                 node.change = Change(old: old, new: new)
                 node.text = "\(old) \u{2192} \(new)"
             }
-        } else if node.kind == .member || node.kind == .param,
-                  let (left, right) = splitArrow(node.text, ascii: node.mark == .modified),
-                  let colon = left.range(of: ": ", options: .backwards), colon.lowerBound != left.startIndex {
-            node.typeChange = TypeChange(prefix: String(left[..<colon.upperBound]),
-                                         old: String(left[colon.upperBound...]).trimmingCharacters(in: .whitespaces), new: right)
-            node.text = "\(left) \u{2192} \(right)"
+        } else if node.kind == .member || node.kind == .param, let change = typeChange(node.text, ascii: node.mark == .modified) {
+            node.typeChange = change
+            node.text = "\(change.prefix)\(change.old) \u{2192} \(change.new)"
         }
+    }
+
+    /// `name: Old → New`: the name ends at the first top-level `": "`, the arrow is the first
+    /// top-level one after it (so `{ a: number }` and `Map<K, V>` stay whole). A function type
+    /// (`cb: (x: X) -> void`) is a type, not a change.
+    private static func typeChange(_ text: String, ascii: Bool) -> TypeChange? {
+        guard let colon = topLevel(": ", in: text, from: text.startIndex), colon.lowerBound != text.startIndex else { return nil }
+        var arrow = topLevel(" \u{2192} ", in: text, from: colon.upperBound)
+        if arrow == nil, ascii { arrow = topLevel(" -> ", in: text, from: colon.upperBound) }
+        guard let arrow else { return nil }
+        let old = text[colon.upperBound..<arrow.lowerBound].trimmingCharacters(in: .whitespaces)
+        let new = text[arrow.upperBound...].trimmingCharacters(in: .whitespaces)
+        guard !old.isEmpty, !old.hasPrefix("(") else { return nil }
+        return TypeChange(prefix: String(text[..<colon.upperBound]), old: old, new: new)
+    }
+
+    /// The first `pattern` at bracket depth 0, searching from `start`. Depth counts `( [ { <`; the `>`
+    /// of `->` and `=>` closes nothing.
+    private static func topLevel(_ pattern: String, in s: String, from start: String.Index) -> Range<String.Index>? {
+        var depth = 0
+        var previous: Character = " "
+        var i = start
+        if start > s.startIndex { previous = s[s.index(before: start)] }
+        while i < s.endIndex {
+            let c = s[i]
+            if depth == 0, s[i...].hasPrefix(pattern) { return i..<s.index(i, offsetBy: pattern.count) }
+            switch c {
+            case "(", "[", "{", "<": depth += 1
+            case ")", "]", "}": depth = max(0, depth - 1)
+            case ">": if previous != "-" && previous != "=" { depth = max(0, depth - 1) }
+            default: break
+            }
+            previous = c
+            i = s.index(after: i)
+        }
+        return nil
     }
 
     /// The parse tree before it is frozen into `Entry` values.
@@ -394,6 +433,14 @@ public struct ArchOutline: Equatable, Sendable {
 
     // MARK: - Keys
 
+    /// `package` + `/` + `path`, with the slashes at the join collapsed to one.
+    private static func join(_ package: String, _ path: String) -> String {
+        let head = package.reversed().drop { $0 == "/" }.reversed()
+        let tail = path.drop { $0 == "/" }
+        if head.isEmpty { return String(tail) }
+        return tail.isEmpty ? String(head) : String(head) + "/" + tail
+    }
+
     /// The first identifier of `s`: letters, digits, `_`, `$` and `.` (so `Client.list` is one).
     static func firstIdentifier(_ s: String) -> String {
         String(s.prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" || $0 == "." })
@@ -401,17 +448,24 @@ public struct ArchOutline: Equatable, Sendable {
 
     /// `owner` is the nearest enclosing type's qualified name, so a method in a class is
     /// `Class.method`; `module` the nearest enclosing module's path.
-    private static func entry(from node: Node, module: String?, owner: String?) -> Entry {
+    /// `package` is the path of the package this node sits directly under: a module's key is its
+    /// path from the repo root, `<package>/<module path>`, so the same relative path in two
+    /// packages is two keys.
+    private static func entry(from node: Node, module: String?, owner: String?, package: String? = nil) -> Entry {
         // A moved entry is named by its new side (spec §2).
         let named = node.change?.new ?? node.text
         var childModule = module
         var childOwner = owner
+        var childPackage: String?
         var key: String?
         switch node.kind {
         case .package:
-            if !named.isEmpty { key = named }
+            if !named.isEmpty { key = named; childPackage = named }
         case .module:
-            if !named.isEmpty { key = named; childModule = named; childOwner = nil }
+            if !named.isEmpty {
+                key = package.map { join($0, named) } ?? named
+                childModule = key; childOwner = nil
+            }
         case let k where k.isSymbol:
             let ident = firstIdentifier(named)
             if let module, !ident.isEmpty {
@@ -436,7 +490,7 @@ public struct ArchOutline: Equatable, Sendable {
             case .returns?:
                 returnChange = ReturnChange(old: child.change?.old ?? "", new: child.change?.new ?? child.text, comment: child.comment)
             case nil:
-                let e = entry(from: child, module: childModule, owner: childOwner)
+                let e = entry(from: child, module: childModule, owner: childOwner, package: childPackage)
                 if functionLike, child.kind == .call { calls.append(e) } else { children.append(e) }
             }
         }
@@ -468,31 +522,35 @@ public struct ArchOutline: Equatable, Sendable {
             }
         }
         var changed: [(name: String, entry: Entry)] = params.map { (paramName($0.text), $0) }
-        var segments: [Segment] = [.text(name + "(")]
+        // Text is gathered in one buffer and flushed when a parameter arrives, so a very long
+        // argument list folds in linear time.
+        var segments: [Segment] = []
+        var buffer = name + "("
         var first = true
-        func separate() { if !first { segments.append(.text(", ")) }; first = false }
+        func separate() { if !first { buffer += ", " }; first = false }
+        func param(_ text: String, _ mark: Mark) {
+            if !buffer.isEmpty { segments.append(.text(buffer)); buffer = "" }
+            segments.append(.param(text, mark))
+        }
         for arg in splitArguments(args) {
             separate()
             let argName = paramName(arg)
             if !argName.isEmpty, let hit = changed.firstIndex(where: { $0.name == argName }) {
-                segments.append(.param(arg, paramMark(changed[hit].entry.mark)))
+                param(arg, paramMark(changed[hit].entry.mark))
                 changed.remove(at: hit)
             } else {
-                segments.append(.text(arg))
+                buffer += arg
             }
         }
         // A parameter the written signature does not show (a removed one, or a new one the line left out).
         for (_, e) in changed {
             separate()
             let shown = e.text.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? e.text
-            segments.append(.param(shown.trimmingCharacters(in: .whitespaces), paramMark(e.mark)))
+            param(shown.trimmingCharacters(in: .whitespaces), paramMark(e.mark))
         }
-        segments.append(.text(")" + (returnChange == nil ? rest : "")))
-        var merged: [Segment] = []
-        for seg in segments {
-            if case .text(let b) = seg, case .text(let a)? = merged.last { merged[merged.count - 1] = .text(a + b) }
-            else { merged.append(seg) }
-        }
+        buffer += ")" + (returnChange == nil ? rest : "")
+        segments.append(.text(buffer))
+        let merged = segments
         return Signature(segments: merged, returnChange: returnChange)
     }
 

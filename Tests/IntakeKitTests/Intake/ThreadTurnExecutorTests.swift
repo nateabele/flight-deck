@@ -166,6 +166,7 @@ final class ThreadTurnExecutorTests: XCTestCase {
         XCTAssertTrue(prompt.contains(AgentVocabulary.rule))
         XCTAssertFalse(prompt.lowercased().contains("bead"))
         XCTAssertTrue(prompt.contains("run reading commands"), "grok has a shell in the sandbox")
+        XCTAssertTrue(prompt.contains("update the plan's `fd-arch` block"), "a diff that changes the code keeps the block current")
         XCTAssertFalse(ThreadPrompts.retry(["x"]).lowercased().contains("bead"))
     }
 }

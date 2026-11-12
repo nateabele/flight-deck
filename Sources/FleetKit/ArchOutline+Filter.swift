@@ -16,7 +16,10 @@ extension ArchOutline {
         }
 
         /// Whether any of the three narrows the tree. The tally counts everything when it does not.
-        public var isActive: Bool { !query.isEmpty || !marks.isEmpty || scope != nil }
+        public var isActive: Bool { !trimmedQuery.isEmpty || !marks.isEmpty || scope != nil }
+
+        /// The query as matched: without the spaces around it, so a lone space is no filter.
+        public var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
 
     /// Which entries a `Filter` shows (the mockup's `Viewer.visible`).
@@ -57,11 +60,12 @@ extension ArchOutline {
     public func visibility(_ filter: Filter) -> Visibility {
         var shown = Set<Int>(), matches = Set<Int>(), opened = Set<Int>()
         var tally = Counts()
+        let query = filter.trimmedQuery
 
         func visit(_ e: Entry, cited parentCited: Bool) -> Bool {
             let cited = parentCited || (filter.scope.map { scope in e.key.map(scope.contains) ?? false } ?? false)
             let isMatch = (filter.scope == nil || cited)
-                && (filter.query.isEmpty || Self.matches(e, query: filter.query))
+                && (query.isEmpty || Self.matches(e, query: query))
                 && (filter.marks.isEmpty || filter.marks.contains(e.mark))
             var anyChild = false
             for child in e.contents where visit(child, cited: cited) { anyChild = true }
@@ -85,6 +89,7 @@ extension ArchOutline {
 
     /// Where `query` is in `text`, case-insensitive, for highlighting. Empty for an empty query.
     public static func ranges(of query: String, in text: String) -> [Range<String.Index>] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
         var out: [Range<String.Index>] = []
         var from = text.startIndex

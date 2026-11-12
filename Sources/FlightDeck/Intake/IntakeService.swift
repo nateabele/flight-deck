@@ -2869,7 +2869,7 @@ final class IntakeService: ObservableObject {
         if case .recommendation(let preset, let reason, var cs?) = result.triage {
             cs.graphObservedAt = observedAt  // FD owns this timestamp — see `Triage.initialPrompt`.
             // No plan exists at triage, so no visual can be cited: `Set()`, not nil.
-            if case .failure(let errs) = ChangeSetValidator.validate(cs, against: graph, knownVisuals: []) {
+            if case .failure(let errs) = ChangeSetValidator.validate(cs, against: graph, knownVisuals: [], knownArchKeys: []) {
                 // One automatic retry in the same session, errors listed (spec §11).
                 guard !Task.isCancelled else { return }
                 save(i)
@@ -2884,7 +2884,7 @@ final class IntakeService: ObservableObject {
                         return fail(id, "The corrected reply carried no change set.", raw: second.raw)
                     }
                     cs2.graphObservedAt = observedAt
-                    if case .failure(let errs2) = ChangeSetValidator.validate(cs2, against: graph, knownVisuals: []) {
+                    if case .failure(let errs2) = ChangeSetValidator.validate(cs2, against: graph, knownVisuals: [], knownArchKeys: []) {
                         return fail(id, "The change set failed validation twice: "
                                     + errs2.errors.map(\.userMessage).joined(separator: "; "), raw: second.raw)
                     }

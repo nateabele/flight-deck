@@ -51,7 +51,8 @@ public enum ThreadPrompts {
         - actions, each with every field present and the ones its op doesn't use null:
           - proposeDiff: a change to the plan. checkpoint is \(workspace.checkpoint); quote is the plan's exact \
         words, found exactly once (give prefix and suffix context when the words occur more than once); \
-        replacement is the new text. The human accepts or rejects it.
+        replacement is the new text. The human accepts or rejects it. If a diff changes the code the plan \
+        touches, update the plan's `fd-arch` block in the same turn.
           - addNote: a note for the next round, of kind comment, mustChange, delete or replace, anchored on a \
         quote of checkpoint \(workspace.checkpoint) or with a null anchor for the whole plan.
           - askQuestion: a question for the human to answer by choosing; ids must be unique.\(visualOps(workspace))

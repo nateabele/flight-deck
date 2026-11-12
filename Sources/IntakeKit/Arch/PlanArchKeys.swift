@@ -47,12 +47,17 @@ public enum PlanArchKeys {
         /// The nearest enclosing module's path, and the nearest enclosing type's qualified name.
         var module: String?
         var owner: String?
+        /// For a package: its path, which its direct children (the modules) are keyed under.
+        var package: String?
     }
+
+    /// Past this depth a line stays a leaf (`ArchOutline.maxDepth`'s rule, so both copies nest alike).
+    private static let maxDepth = 64
 
     /// The keys of one block's text.
     static func keys(inBlock text: String) -> Set<String> {
         var keys = Set<String>()
-        var stack = [Frame(indent: -1, role: .root, module: nil, owner: nil)]
+        var stack = [Frame(indent: -1, role: .root, module: nil, owner: nil, package: nil)]
         for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             var indent = 0
             var body = Substring(line)
@@ -69,14 +74,20 @@ public enum PlanArchKeys {
                 s = s[..<cut.lowerBound].trimmingCharacters(in: .whitespaces)
             }
             while stack.count > 1, stack[stack.count - 1].indent >= indent { stack.removeLast() }
-            // Nothing sits under a `returns:` line: what is indented under one belongs to its function.
-            let parent = stack[stack.count - 1].role == .returns ? stack[stack.count - 2] : stack[stack.count - 1]
-            var frame = Frame(indent: indent, role: .plain, module: parent.module, owner: parent.owner)
+            let parent = stack[stack.count - 1]
+            var frame = Frame(indent: indent, role: .plain, module: parent.module, owner: parent.owner, package: nil)
 
             if parent.role != .root, parent.role != .params, parent.role != .calls,
                s == "params:" || s == "calls:" || (s.hasPrefix("returns:") && !s.dropFirst(8).trimmingCharacters(in: .whitespaces).isEmpty) {
-                frame.role = s == "params:" ? .params : s == "calls:" ? .calls : .returns
-                stack.append(frame)
+                if s == "returns:" || s.hasPrefix("returns:") {
+                    // Nothing sits under a `returns:` line: what is indented under one belongs to its
+                    // function, so the frame stands in for the parent it was written under.
+                    frame = parent
+                    frame.indent = indent
+                } else {
+                    frame.role = s == "params:" ? .params : .calls
+                }
+                if stack.count < maxDepth { stack.append(frame) }
                 continue
             }
 
@@ -98,9 +109,12 @@ public enum PlanArchKeys {
             frame.role = role
             switch role {
             case .package:
-                if !named.isEmpty { keys.insert(named) }
+                if !named.isEmpty { keys.insert(named); frame.package = named }
             case .module:
-                if !named.isEmpty { keys.insert(named); frame.module = named; frame.owner = nil }
+                if !named.isEmpty {
+                    let key = parent.package.map { join($0, named) } ?? named
+                    keys.insert(key); frame.module = key; frame.owner = nil
+                }
             case .symbol:
                 let ident = String(named.prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" || $0 == "." })
                 if let module = parent.module, !ident.isEmpty {
@@ -110,9 +124,17 @@ public enum PlanArchKeys {
                 }
             default: break
             }
-            stack.append(frame)
+            if stack.count < maxDepth { stack.append(frame) }
         }
         return keys
+    }
+
+    /// `package` + `/` + `path`, with the slashes at the join collapsed to one.
+    private static func join(_ package: String, _ path: String) -> String {
+        let head = package.reversed().drop { $0 == "/" }.reversed()
+        let tail = path.drop { $0 == "/" }
+        if head.isEmpty { return String(tail) }
+        return tail.isEmpty ? String(head) : String(head) + "/" + tail
     }
 
     private static func splitArrow(_ s: String) -> (old: String, new: String)? {

@@ -740,9 +740,10 @@ public enum RoundPrompts {
     approach section: a hierarchical diff listing every package, module and symbol the plan adds, \
     removes, modifies or moves. Keep it current in every round that changes the approach. One entry \
     per line, indentation nests; `+` added, `-` removed, `*` modified, `> old → new` moved, no mark \
-    for unchanged context. A line starts with a kind word (class, struct, enum, interface, protocol, \
-    type, func, method, init, const, let, var, field, case, extension, trait, impl); a bare path is a \
-    package, or under a package a module. Under a function: `params:` with one line per changed \
+    for unchanged context. A line starts with a kind word and a space (class, struct, enum, interface, \
+    protocol, type, func, method, init, const, let, var, field, case, extension, trait, impl); under a \
+    type, `name: Type` (or `name: Old → New` when the type changed) is a member; a bare path is a \
+    package, or under a package a module (its path relative to the package). Under a function: `params:` with one line per changed \
     parameter, `returns: Old → New`, and `calls:` with calls that leave the module only (never calls \
     inside it, never unchanged ones except as context). Add ` — comment` only where it says what the \
     line cannot.
@@ -750,6 +751,9 @@ public enum RoundPrompts {
     ```fd-arch
     * packages/server
       + src/paginator.mts
+        + interface PaginationMetadata
+          + total?: number
+          * timeout: number → Duration
         + func parse(raw: Record<string, unknown>) → PaginationConfig | null
       * src/cache.mts
         * func executeAction(action, params)

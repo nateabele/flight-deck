@@ -57,10 +57,13 @@ final class ArchOutlineTests: XCTestCase {
             + Pagination.envelope()
     """
 
-    private let paginator = "src/resources/module/paginator.mts"
-    private let defaults = "src/resources/module/defaults.mts"
-    private let cache = "src/resources/module/cache.mts"
-    private let legacy = "src/resources/module/legacy-paginate.mts"
+    /// A module's key under a package is `<package>/<module path>` (the sample's modules are all under `packages/server`).
+    private let paginator = "packages/server/src/resources/module/paginator.mts"
+    private let defaults = "packages/server/src/resources/module/defaults.mts"
+    private let cache = "packages/server/src/resources/module/cache.mts"
+    private let legacy = "packages/server/src/resources/module/legacy-paginate.mts"
+    /// The module path as the line writes it.
+    private func written(_ key: String) -> String { String(key.dropFirst("packages/server/".count)) }
 
     private func parse(_ s: String) -> ArchOutline { ArchOutline.parse(s) }
 
@@ -190,7 +193,8 @@ final class ArchOutlineTests: XCTestCase {
     func testAnAsciiArrowIsATypeChangeOnlyOnAModifiedLine() throws {
         let o = parse("a.mts\n  * interface Cfg\n    * cb: (x) -> void\n    + cb2: (x) -> void\n    * n: A -> B")
         let kids = try XCTUnwrap(o.roots.first?.children.first?.children)
-        XCTAssertEqual(kids[0].typeChange?.old, "(x)")
+        XCTAssertNil(kids[0].typeChange, "a function type is a type, not a change")
+        XCTAssertEqual(kids[0].text, "cb: (x) -> void")
         XCTAssertNil(kids[1].typeChange)
         XCTAssertEqual(kids[1].text, "cb2: (x) -> void")
         XCTAssertEqual(kids[2].typeChange, ArchOutline.TypeChange(prefix: "n: ", old: "A", new: "B"))
@@ -285,7 +289,7 @@ final class ArchOutlineTests: XCTestCase {
         let o = parse(Self.sample)
         XCTAssertEqual(o.roots.map(\.text), ["packages/server", "packages/sdk"])
         let server = o.roots[0]
-        XCTAssertEqual(server.children.map(\.text), [paginator, defaults, cache, legacy,
+        XCTAssertEqual(server.children.map(\.text), [paginator, defaults, cache, legacy].map(written) + [
                                                      "src/http/retry.mts → src/net/retry.mts"])
         XCTAssertEqual(server.children.map(\.mark), [.added, .modified, .modified, .removed, .moved])
         let pag = server.children[0]
@@ -466,16 +470,37 @@ final class ArchOutlineTests: XCTestCase {
             cache, "\(cache)#resolveActionConfig", "\(cache)#executeAction", "\(cache)#ResourceCache",
             "\(cache)#ResourceCache.invalidate", "\(cache)#ResourceCache.flushAll", "\(cache)#ResourceCache.read",
             legacy, "\(legacy)#paginate",
-            "src/net/retry.mts",
-            "src/client.mts", "src/client.mts#Client.list",
+            "packages/server/src/net/retry.mts",
+            "packages/sdk/src/client.mts", "packages/sdk/src/client.mts#Client.list",
         ])
     }
 
-    func testAModulesKeyIsItsPathAndAMovedModulesKeyIsItsNewSide() throws {
+    func testAModulesKeyIsItsFullPathAndAMovedModulesKeyIsItsNewSide() throws {
         let o = parse(Self.sample)
         XCTAssertEqual(try entry(o, cache).kind, .module)
         XCTAssertNil(o.keys.first { $0.contains("http/retry") })
-        XCTAssertEqual(try entry(o, "src/net/retry.mts").move?.old, "src/http/retry.mts")
+        XCTAssertEqual(try entry(o, "packages/server/src/net/retry.mts").move?.old, "src/http/retry.mts")
+    }
+
+    /// A3: the same relative module path in two packages is two keys, so a task citing one never scopes to the other.
+    func testTheSameModulePathInTwoPackagesHasTwoKeys() {
+        let o = parse("packages/a\n  src/index.ts\n    + func f()\npackages/b\n  src/index.ts\n    + func f()")
+        XCTAssertEqual(o.keys, ["packages/a", "packages/a/src/index.ts", "packages/a/src/index.ts#f",
+                                "packages/b", "packages/b/src/index.ts", "packages/b/src/index.ts#f"])
+    }
+
+    func testAPackagePathWithASlashDoesNotDoubleIt() {
+        XCTAssertEqual(parse("packages/a/\n  /src/x.ts").keys, ["packages/a/", "packages/a/src/x.ts"])
+        XCTAssertEqual(parse("packages/a\n  src//x.ts").keys, ["packages/a", "packages/a/src//x.ts"], "only the join is normalised")
+    }
+
+    func testAMovedPackageKeysItsModulesUnderTheNewSide() {
+        XCTAssertEqual(parse("> packages/a → packages/b\n  src/x.ts").keys, ["packages/b", "packages/b/src/x.ts"])
+    }
+
+    func testATopLevelModuleKeepsItsOwnPathAndOnlyADirectChildOfAPackageIsJoined() {
+        XCTAssertEqual(parse("src/x.ts\n  + func f()").keys, ["src/x.ts", "src/x.ts#f"])
+        XCTAssertEqual(parse("pkg\n  a.mts\n    b.mts").keys, ["pkg", "pkg/a.mts"], "a member under a module is not a module")
     }
 
     func testASymbolsKeyIsItsModulePathAndFirstIdentifier() throws {
@@ -522,7 +547,7 @@ final class ArchOutlineTests: XCTestCase {
 
     func testASymbolUnderANestedModuleUsesTheNearestModule() {
         let o = parse("packages/x\n  a.mts\n    + func f()\n  b.mts\n    + func f()")
-        XCTAssertEqual(o.keys, ["packages/x", "a.mts", "a.mts#f", "b.mts", "b.mts#f"])
+        XCTAssertEqual(o.keys, ["packages/x", "packages/x/a.mts", "packages/x/a.mts#f", "packages/x/b.mts", "packages/x/b.mts#f"])
     }
 
     func testKeysInPlanGathersEveryBlock() {
@@ -542,7 +567,7 @@ final class ArchOutlineTests: XCTestCase {
         // params: +1 ~1 -1; calls: +2 -1 (the context call is not counted).
         XCTAssertEqual(try entry(o, "\(cache)#executeAction").counts, ArchOutline.Counts(added: 3, removed: 2, modified: 1))
         XCTAssertEqual(try entry(o, "\(cache)#ResourceCache").counts, ArchOutline.Counts(added: 2, removed: 1, modified: 1, moved: 1))
-        XCTAssertEqual(try entry(o, "src/net/retry.mts").counts, ArchOutline.Counts())
+        XCTAssertEqual(try entry(o, "packages/server/src/net/retry.mts").counts, ArchOutline.Counts())
         XCTAssertEqual(o.roots[1].counts, ArchOutline.Counts(added: 2, modified: 2))
     }
 
@@ -595,12 +620,12 @@ final class ArchOutlineTests: XCTestCase {
         let v = o.visibility(.init(query: "paginate"))
         let texts = shownTexts(v, o)
         XCTAssertTrue(texts.contains("packages/server"))
-        XCTAssertTrue(texts.contains(legacy))
+        XCTAssertTrue(texts.contains(written(legacy)))
         XCTAssertTrue(texts.contains("paginate(action, params, max)"))
         XCTAssertTrue(texts.contains("Legacy.paginate()"))
         XCTAssertFalse(texts.contains("Paginator.parse()"), "Paginator is not paginate")
         XCTAssertFalse(texts.contains("packages/sdk"), "nothing under the sdk mentions paginate")
-        XCTAssertFalse(texts.contains(defaults))
+        XCTAssertFalse(texts.contains(written(defaults)))
         let server = try XCTUnwrap(v.roots.first)
         XCTAssertFalse(v.isMatch(server), "an ancestor is shown but is not a match")
         XCTAssertTrue(v.isShown(server))

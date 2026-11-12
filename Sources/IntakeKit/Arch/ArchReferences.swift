@@ -16,13 +16,13 @@ public enum ArchReferences {
         return description + sep + ([heading] + refs.map { "- `\($0)`" }).joined(separator: "\n")
     }
 
-    /// The keys in the section `appending` wrote; empty when there is none.
+    /// The keys in the section `appending` wrote: the last one with exactly this heading (the one
+    /// Flight Deck appended, after anything a user quoted), read through CRLF; empty when there is none.
     public static func refs(in description: String) -> [String] {
+        let lines = description.components(separatedBy: "\n").map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 }
+        guard let at = lines.lastIndex(of: heading) else { return [] }
         var out: [String] = []
-        var inSection = false
-        for line in description.components(separatedBy: "\n") {
-            if line == heading { inSection = true; continue }
-            guard inSection else { continue }
+        for line in lines[(at + 1)...] {
             guard line.hasPrefix("- `"), line.hasSuffix("`"), line.count > 4 else { break }
             out.append(String(line.dropFirst(3).dropLast()))
         }

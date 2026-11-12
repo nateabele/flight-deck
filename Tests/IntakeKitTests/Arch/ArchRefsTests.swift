@@ -74,9 +74,10 @@ final class ArchRefsTests: XCTestCase {
 
     func testTheValidatorChecksAgainstKeysFromThePlanText() throws {
         let plan = "# P\n\n```fd-arch\n* packages/server\n  + src/a.mts\n    + func f()\n```\n"
-        let v = try ChangeSetValidator.validate(create(["src/a.mts#f", "src/a.mts#g", "packages/server"]), against: graph,
-                                                knownArchKeys: PlanArchKeys.keys(in: plan)).get()
-        XCTAssertEqual(try bead(v.changeSet).archRefs, ["src/a.mts#f", "packages/server"])
+        let v = try ChangeSetValidator.validate(create(["packages/server/src/a.mts#f", "src/a.mts#f", "packages/server/src/a.mts#g", "packages/server"]),
+                                                against: graph, knownArchKeys: PlanArchKeys.keys(in: plan)).get()
+        XCTAssertEqual(try bead(v.changeSet).archRefs, ["packages/server/src/a.mts#f", "packages/server"],
+                       "a module's key is from the repo root, so the package-relative form is not a key")
     }
 
     // MARK: - Replace semantics
@@ -205,7 +206,42 @@ final class ArchRefsTests: XCTestCase {
     /// The rules' example is a valid block that the key rule reads.
     func testTheRulesExampleIsAnArchBlockWithKeys() {
         let keys = PlanArchKeys.keys(in: RoundPrompts.archBlockRules)
-        XCTAssertEqual(keys, ["packages/server", "src/paginator.mts", "src/paginator.mts#parse", "src/cache.mts",
-                              "src/cache.mts#executeAction", "src/net/retry.mts"])
+        let p = "packages/server"
+        XCTAssertEqual(keys, [p, "\(p)/src/paginator.mts", "\(p)/src/paginator.mts#PaginationMetadata", "\(p)/src/paginator.mts#parse",
+                              "\(p)/src/cache.mts", "\(p)/src/cache.mts#executeAction", "\(p)/src/net/retry.mts"])
     }
+
+    /// A10: the grammar summary covers members, changed types, and a keyword followed by a space.
+    func testTheRulesMentionMembersAndTheKeywordSpace() {
+        let rules = RoundPrompts.archBlockRules
+        XCTAssertTrue(rules.contains("kind word and a space"), rules)
+        XCTAssertTrue(rules.contains("`name: Type` (or `name: Old → New` when the type changed) is a member"), rules)
+        XCTAssertTrue(rules.contains("relative to the package"), rules)
+        XCTAssertTrue(rules.contains("* timeout: number → Duration"), rules)
+    }
+
+    // MARK: - Review A
+
+    /// A9: a ref written twice is kept once, in the order written.
+    func testDuplicateRefsAreKeptOnce() throws {
+        let v = try ChangeSetValidator.validate(create(["b.mts", "a.mts", "b.mts", "a.mts", "gone"]), against: graph,
+                                                knownArchKeys: ["a.mts", "b.mts"]).get()
+        XCTAssertEqual(try bead(v.changeSet).archRefs, ["b.mts", "a.mts"])
+        XCTAssertEqual(v.warnings.count, 1)
+    }
+
+    /// A7: the section reads through CRLF and is the last one with exactly its heading.
+    func testTheSectionReadsThroughCRLF() {
+        let text = "Build.\r\n\r\n\(ArchReferences.heading)\r\n- `a.mts`\r\n- `b.mts`"
+        XCTAssertEqual(ArchReferences.refs(in: text), ["a.mts", "b.mts"])
+    }
+
+    func testAQuotedHeadingInTheUsersTextDoesNotShadowTheAppendedSection() {
+        let description = "Spec says:\n\(ArchReferences.heading)\n- `fake`\n\nBuild it."
+        let text = ArchReferences.appending(to: description, refs: ["real.mts"])
+        XCTAssertEqual(ArchReferences.refs(in: text), ["real.mts"])
+        XCTAssertEqual(ArchReferences.refs(in: description), ["fake"], "with nothing appended, the only heading is read")
+        XCTAssertEqual(ArchReferences.refs(in: "\(ArchReferences.heading) extra\n- `x`"), [])
+    }
+
 }
