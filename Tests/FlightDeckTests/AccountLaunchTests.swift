@@ -1,4 +1,5 @@
 import XCTest
+import FleetKit
 import IntakeKit
 @testable import FlightDeck
 
@@ -486,6 +487,58 @@ final class AccountLaunchTests: XCTestCase {
         // Repos: a new mismatching tab appears.
         let second = store.newSession(in: projectURL, account: top.id)
         XCTAssertTrue(store.accountMismatchedSessionIDs.contains(second.id))
+    }
+
+    /// The badge's popover names both sides of the same comparison: the tab's login and the
+    /// account its project picks, and the switch button targets the project's account.
+    func testTheMismatchSummaryNamesTheTabsAndTheProjectsAccount() throws {
+        let (preferences, top) = configured(.claude)
+        let other = AgentAccount(agent: .claude, displayName: "Other", home: home("other"))
+        preferences.preferences.accounts = [top, other]
+        let store = makeStore(preferences)
+        let session = store.newSession(in: projectURL, account: other.id)
+
+        let summary = try XCTUnwrap(store.accountMismatchSummary(for: session.id))
+        XCTAssertEqual(summary.tabAccount, .account(id: other.id.uuidString, name: "Other"))
+        XCTAssertEqual(summary.project, .account(id: top.id.uuidString, name: top.displayName))
+        XCTAssertEqual(summary.projectTarget, top.id.uuidString)
+    }
+
+    /// A pool project's side is the pool and its members, and the switch targets the pool, so
+    /// the move leases a member under its limit rather than naming one.
+    func testTheMismatchSummaryOfAPoolProjectNamesThePool() throws {
+        let (store, _, first, second, _) = pooled()
+        let outside = AgentAccount(agent: .claude, displayName: "Outside", home: home("outside"))
+        store.preferences?.preferences.accounts.append(outside)
+        let session = store.newSession(in: projectURL, account: outside.id)
+
+        let summary = try XCTUnwrap(store.accountMismatchSummary(for: session.id))
+        XCTAssertEqual(summary.tabAccount, .account(id: outside.id.uuidString, name: "Outside"))
+        XCTAssertEqual(summary.project, .pool(id: "team", label: "Team",
+                                              members: [first.displayName, second.displayName]))
+        XCTAssertEqual(summary.projectTarget, "team")
+        XCTAssertEqual(summary.projectTargetLabel, "pool Team")
+    }
+
+    /// The "Or move to" list leaves out the tab's own account and the project's target (it has
+    /// its own button), and lists each account once even when a pool and the top level both
+    /// carry it.
+    func testThePopoversOtherTargetsSkipTheCurrentAndTheProjectsChoice() {
+        func choice(_ id: String, current: Bool = false, state: String = "underSoft") -> WireAccountChoice {
+            WireAccountChoice(id: id, displayName: id.uppercased(), email: nil, state: state, isCurrent: current)
+        }
+        let choices = WireAccountChoices(
+            agent: "claude", current: "a", assignedPool: nil,
+            pools: [WireAccountPoolChoice(id: "team", label: "Team", isAssigned: false,
+                                          members: [choice("b"), choice("c", state: "overHard")])],
+            accounts: [choice("a", current: true), choice("b"), choice("d")])
+        let summary = AccountMismatchSummary(agent: .claude, tabAccount: .account(id: "a", name: "A"),
+                                             projectName: "p", project: .account(id: "d", name: "D"))
+
+        let targets = SessionAccountPopoverContent.otherTargets(choices, summary: summary)
+        XCTAssertEqual(targets.map(\.id), ["team", "b", "c"])
+        XCTAssertEqual(targets.map(\.isOver), [false, false, true])
+        XCTAssertEqual(targets.last?.detail, "over limit")
     }
 
     /// Degrades to nothing rather than guessing, the same as `conflictedSessionIDs` does —
