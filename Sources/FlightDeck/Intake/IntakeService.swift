@@ -987,6 +987,15 @@ final class IntakeService: ObservableObject {
         return true
     }
 
+    /// The released bar's Dismiss: a released intake is archived, never discarded. Its tasks
+    /// live on in `br` and a swarm may still be running them, so it has to stay findable (Show
+    /// Archived) and come back with ⌘Z; a discarded intake is in no list at all.
+    @discardableResult
+    func dismissReleased(_ id: UUID) -> Bool {
+        guard let i = intake(id), i.state == .released || i.state == .partiallyReleased else { return false }
+        return archive(id, inProject: i.projectPath)
+    }
+
     /// Brings an archived plan back. A plan stopped by its archive stays stopped: the human plays
     /// it again from the bar.
     func unarchive(_ id: UUID) {
