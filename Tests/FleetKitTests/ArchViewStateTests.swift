@@ -126,7 +126,7 @@ final class ArchViewStateTests: XCTestCase {
     }
 
     func testAScopeShowsTheCitedEntriesAndTheirAncestorsAndAnEmptyScopeShowsNothing() {
-        var s = state(opensAll: true, scope: ["src/resources/module/cache.mts#executeAction"])
+        var s = state(opensAll: true, scope: ["packages/server/src/resources/module/cache.mts#executeAction"])
         let text = names(s.rows)
         XCTAssertEqual(text.first, "packages/server")
         XCTAssertTrue(text.contains("  executeAction(resourceAction, params, options?)"))
