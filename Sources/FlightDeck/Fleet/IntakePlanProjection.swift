@@ -97,6 +97,14 @@ enum IntakePlanProjection {
     /// with no plan. The diff is against the previous checkpoint that HAS a plan
     /// (`ShapingModel.previousPlanCheckpoint`, as the Mac's own diff does) — an encode or polish
     /// checkpoint's parent carries a change set, and diffing against nothing marks every block new.
+    /// The tasks citing each entry of the plan's `fd-arch` blocks, by shown id, for the phone's chips;
+    /// nil when the plan has no block or no task cites an entry.
+    static func archTasks(markdown: String, tasks: TaskSet?) -> [String: [String]]? {
+        guard let tasks, !ArchBlock.blocks(in: markdown).isEmpty else { return nil }
+        let chips = ArchTaskChips.chips(tasks).mapValues { $0.map(\.label) }
+        return chips.isEmpty ? nil : chips
+    }
+
     @MainActor
     static func plan(_ id: UUID, checkpoint requested: Int?, changes: Bool, service: IntakeService) -> WireIntakePlan? {
         guard service.intakes.contains(where: { $0.id == id }) else { return nil }
@@ -132,8 +140,7 @@ enum IntakePlanProjection {
         if markdown.contains("fd-arch"),
            let tasksAt = TaskSet.latestWithChangeSet(upTo: checkpointID, tape: tape, loadFile: load),
            case .success(let set)? = TaskSet.load(checkpoint: tasksAt, loadFile: load) {
-            let chips = ArchTaskChips.chips(set).mapValues { $0.map(\.label) }
-            wire.archTasks = chips.isEmpty ? nil : chips
+            wire.archTasks = archTasks(markdown: markdown, tasks: set)
         }
         // Only while the gate is open, as for the detail's flag: a phone told nothing of visuals
         // gets a plan with nothing to fetch.

@@ -345,8 +345,8 @@ private struct ArchRowView: View {
                         .foregroundStyle(ArchPalette.accent)
                         .padding(.horizontal, 4)
                         .background(ArchPalette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 3))
-                    if let select = model.onSelectTask {
-                        Button { select(chip.taskID) } label: { label }
+                    if model.onSelectTask != nil {
+                        Button { model.select(chip) } label: { label }
                             .buttonStyle(.plain)
                             .help("Show \(chip.label) in the inspector")
                             .accessibilityIdentifier("arch-task-\(chip.label)")

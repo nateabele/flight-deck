@@ -148,6 +148,9 @@ struct PlanTextView: NSViewRepresentable {
     /// blocks, and what a chip does (`ArchBlockOverlay`); none draws no chips.
     var archChips: [String: [ArchTaskChip]] = [:]
     var onSelectArchTask: ((String) -> Void)?
+    /// Told the editor's text as it is typed and when it loads, uncommitted edits included
+    /// (`observingText`); nil tells no one.
+    var onText: ((String) -> Void)?
     /// Writes `text` on every keystroke rather than after `EditPolicy.idle`. For an editor whose
     /// binding is a draft read at once (the intake composer's Triage), where waiting two
     /// seconds would send the text from before the last few keystrokes. A plan keeps the idle
@@ -244,6 +247,13 @@ struct PlanTextView: NSViewRepresentable {
         var view = self
         view.archChips = chips
         view.onSelectArchTask = onSelect
+        return view
+    }
+
+    /// Calls `body` with the editor's whole text on every load and keystroke, before any commit.
+    func observingText(_ body: @escaping (String) -> Void) -> PlanTextView {
+        var view = self
+        view.onText = body
         return view
     }
 
@@ -439,6 +449,7 @@ struct PlanTextView: NSViewRepresentable {
         func load(_ text: String) {
             lastBound = text
             session.load(text)
+            parent.onText?(text)
             guard let textView, let storage = textView.textStorage else { return }
             // The line being read, before the text it is in goes (`resumeReading`).
             let firstLoad = !scrolling.loaded
@@ -1143,6 +1154,7 @@ struct PlanTextView: NSViewRepresentable {
             guard let textView, let storage = textView.textStorage else { return }
             session.editing = true
             session.type(textView.string, at: Date())
+            parent.onText?(textView.string)
             // Marked text (an input method mid-composition) is restyled once it is committed.
             if !textView.hasMarkedText() {
                 let single = editCount == 1 ? pendingEdit : nil

@@ -120,6 +120,8 @@ struct IntakeDetailView: View {
     /// round publishes about once a second): see `refreshDerived`.
     @State private var summary: [ProgressItem] = []
     @State private var planHead: Int?
+    /// The head plan's `fd-arch` blocks, read when the derived state refreshes.
+    @State private var archDiskBody: String?
     /// The section heatmap under the board (spec §8.3): nil while closed.
     @State private var heatmap: HeatmapFocus?
     /// What the plan was last asked to show by a heatmap cell (`PlanSection.focus`): the diff it
@@ -605,6 +607,7 @@ struct IntakeDetailView: View {
         summary = ProgressSummary.line(intake: intake, tape: tape, triage: service.triageActivity(intake.id), loadFile: load)
             .map { ProgressItem(label: $0.label, detail: $0.detail) }
         planHead = PlanSection.planHead(tape: tape, loadFile: load)
+        archDiskBody = planHead.flatMap { ArchInspectorSection.body(of: PlanSection.effectivePlan(checkpoint: $0, tape: tape, loadFile: load)) }
     }
 
     // MARK: - Live card
@@ -1280,14 +1283,11 @@ struct IntakeDetailView: View {
         }
     }
 
-    /// The `fd-arch` blocks of the plan's head, for the inspector's Architecture section; nil when it has none.
-    private var archBody: String? {
-        guard let planHead, let tape = planTape else { return nil }
-        let id = intake.id
-        return ArchInspectorSection.body(of: PlanSection.effectivePlan(checkpoint: planHead, tape: tape) { [service] in
-            service.checkpointFile(id, checkpoint: $0, $1)
-        })
-    }
+    /// The `fd-arch` blocks for the inspector's Architecture section; nil when the plan has none.
+    /// The editor's own text while it shows the plan (unsaved keystrokes included, parsed once per
+    /// change of the blocks: `TaskFocusModel.plan(text:)`); else the head plan as last read from
+    /// disk (`refreshDerived`), never read per render.
+    private var archBody: String? { taskFocus.archBody ?? archDiskBody }
 
     @ViewBuilder
     private var roundsEditor: some View {

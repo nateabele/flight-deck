@@ -18,42 +18,50 @@ import UIKit
 enum ArchPalette {
     enum System { case green, red }
 
-    /// `base` for `system` resolved in light or dark, as HSB, and softened.
-    static func softened(_ system: System, dark: Bool) -> ArchTone.HSBA {
-        var h = 0.0, s = 0.0, b = 0.0, a = 0.0
-        #if canImport(AppKit)
+    /// The system colour for `system` resolved under the whole appearance (light or dark, and
+    /// Increase Contrast's variants), as HSB, softened.
+    #if canImport(AppKit)
+    static func softened(_ system: System, appearance: NSAppearance) -> ArchTone.HSBA {
         let base: NSColor = system == .green ? .systemGreen : .systemRed
-        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) ?? .currentDrawing()
+        var out = ArchTone.HSBA(hue: 0, saturation: 0, brightness: 0, alpha: 1)
         appearance.performAsCurrentDrawingAppearance {
             let c = base.usingColorSpace(.sRGB) ?? base
-            var hh: CGFloat = 0, ss: CGFloat = 0, bb: CGFloat = 0, aa: CGFloat = 0
-            c.getHue(&hh, saturation: &ss, brightness: &bb, alpha: &aa)
-            (h, s, b, a) = (Double(hh), Double(ss), Double(bb), Double(aa))
+            var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            c.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+            out = ArchTone.softened(hue: Double(h), saturation: Double(s), brightness: Double(b), alpha: Double(a))
         }
-        #else
-        let base: UIColor = system == .green ? .systemGreen : .systemRed
-        let resolved = base.resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
-        var hh: CGFloat = 0, ss: CGFloat = 0, bb: CGFloat = 0, aa: CGFloat = 0
-        resolved.getHue(&hh, saturation: &ss, brightness: &bb, alpha: &aa)
-        (h, s, b, a) = (Double(hh), Double(ss), Double(bb), Double(aa))
-        #endif
-        return ArchTone.softened(hue: h, saturation: s, brightness: b, alpha: a)
+        return out
+    }
+
+    static func softened(_ system: System, dark: Bool) -> ArchTone.HSBA {
+        softened(system, appearance: NSAppearance(named: dark ? .darkAqua : .aqua) ?? .currentDrawing())
     }
 
     private static func dynamic(_ system: System) -> Color {
-        #if canImport(AppKit)
         Color(nsColor: NSColor(name: nil) { appearance in
-            let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let t = softened(system, dark: dark)
+            let t = softened(system, appearance: appearance)
             return NSColor(hue: t.hue, saturation: t.saturation, brightness: t.brightness, alpha: t.alpha)
         })
-        #else
+    }
+    #else
+    static func softened(_ system: System, traits: UITraitCollection) -> ArchTone.HSBA {
+        let base: UIColor = system == .green ? .systemGreen : .systemRed
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        base.resolvedColor(with: traits).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        return ArchTone.softened(hue: Double(h), saturation: Double(s), brightness: Double(b), alpha: Double(a))
+    }
+
+    static func softened(_ system: System, dark: Bool) -> ArchTone.HSBA {
+        softened(system, traits: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
+    }
+
+    private static func dynamic(_ system: System) -> Color {
         Color(uiColor: UIColor { traits in
-            let t = softened(system, dark: traits.userInterfaceStyle == .dark)
+            let t = softened(system, traits: traits)
             return UIColor(hue: t.hue, saturation: t.saturation, brightness: t.brightness, alpha: t.alpha)
         })
-        #endif
     }
+    #endif
 
     static let added = dynamic(.green)
     static let removed = dynamic(.red)

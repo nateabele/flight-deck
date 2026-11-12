@@ -27,6 +27,17 @@ struct ArchInspectorSection: View {
         _model = StateObject(wrappedValue: ArchViewModel(body: body, style: .inspector, scope: Set(refs)))
     }
 
+    /// What the section shows: the task's own entries, the whole plan, or (a task that cites nothing) the line saying so.
+    enum Mode: Equatable {
+        case scoped(Set<String>)
+        case wholePlan
+        case citesNothing
+
+        static func of(refs: [String], wholePlan: Bool) -> Mode {
+            wholePlan ? .wholePlan : refs.isEmpty ? .citesNothing : .scoped(Set(refs))
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -39,7 +50,7 @@ struct ArchInspectorSection: View {
                 .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
                 .accessibilityIdentifier("arch-scope")
             }
-            if !wholePlan, refs.isEmpty {
+            if Mode.of(refs: refs, wholePlan: wholePlan) == .citesNothing {
                 Text("This task cites no entries.").font(.callout).foregroundStyle(.secondary)
                     .accessibilityIdentifier("arch-no-refs")
             } else {

@@ -26,6 +26,18 @@ final class TaskFocusModel: ObservableObject {
     /// A send-back waiting on its note, which the review bar's sheet asks for.
     @Published var sendBack: SendBackRequest?
 
+    /// The body of the plan's `fd-arch` blocks as the editor holds it, unsaved keystrokes included
+    /// (`PlanTextView.observingText`); nil while no editor is showing the plan. The inspector's
+    /// Architecture section draws from it. Published only when the blocks themselves change, so
+    /// typing in prose parses nothing twice and redraws nothing.
+    @Published private(set) var archBody: String?
+
+    /// The plan's text changed (or went away: nil).
+    func plan(text: String?) {
+        let body = ArchInspectorSection.body(of: text)
+        if body != archBody { archBody = body }
+    }
+
     var hasTasks: Bool { tasks.map { !$0.nodes.isEmpty } ?? false }
     /// A review field has the keyboard: ⌘↩ commits it, so Release gives the key up.
     var editingField: Bool { !editingFields.isEmpty }

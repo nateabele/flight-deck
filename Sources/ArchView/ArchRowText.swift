@@ -5,7 +5,7 @@ import SwiftUI
 /// grey, a changed type's Old struck and New orange, a function's signature with its parameter
 /// changes folded in (added green, removed red and struck, modified orange), a removed entry red
 /// and struck, and the filter's matches highlighted. A name wraps at `/` and `.` before it wraps
-/// mid-word: a zero-width space follows each of them, so the text a person selects is never
+/// mid-word: a zero-width space follows each of them (and `(` and `, `), so the text a person selects is never
 /// altered where it is drawn but the line breaker has somewhere to break.
 enum ArchRowText {
     /// One styled run of the row, before highlighting.
@@ -50,13 +50,16 @@ enum ArchRowText {
         return parts.isEmpty ? nil : parts.joined(separator: " \u{2014} ")
     }
 
-    /// `text` with a break opportunity after every `/` and `.`.
+    /// `text` with a break opportunity after every `/`, `.` and `(`, and after a `, ` (so a narrow
+    /// line breaks between parameters, never before the comma).
     static func breakable(_ text: String) -> String {
         var out = ""
         out.reserveCapacity(text.count + 8)
+        var previous: Character?
         for ch in text {
             out.append(ch)
-            if ch == "/" || ch == "." { out.append("\u{200B}") }
+            if ch == "/" || ch == "." || ch == "(" || (ch == " " && previous == ",") { out.append("\u{200B}") }
+            previous = ch
         }
         return out
     }

@@ -701,11 +701,9 @@ enum MarkdownStyler {
         case .arch:
             // As a visual block: drawn only when closed and the caret is not in it; with the caret
             // in it, or unclosed, the source shows as code and can be edited.
-            if !revealed, block.syntaxRanges.count > 1 {
-                styleArch(storage, block, whole: whole, edits: edits, theme)
-            } else {
-                styleCode(storage, block, whole: whole, para: para, theme)
-            }
+            let drawn = !revealed && block.syntaxRanges.count > 1
+                && styleArch(storage, block, whole: whole, edits: edits, theme)
+            if !drawn { styleCode(storage, block, whole: whole, para: para, theme) }
         }
         for span in block.spans {
             switch span.kind {
@@ -813,7 +811,9 @@ enum MarkdownStyler {
     /// `ArchBlockOverlay` lays over them. The body is the lines between the fences; which of
     /// several blocks with the same body this is comes from the blocks styled before it, which keeps
     /// each block's view (and its filter and open rows) across edits elsewhere in the plan.
-    private static func styleArch(_ storage: NSTextStorage, _ block: MarkdownBlock, whole: NSRange, edits: [EditMark], _ theme: PlanTheme) {
+    /// False for a fence with nothing in it, which the caller styles as code.
+    private static func styleArch(_ storage: NSTextStorage, _ block: MarkdownBlock, whole: NSRange, edits: [EditMark],
+                                  _ theme: PlanTheme) -> Bool {
         let ns = storage.mutableString
         var lines: [NSRange] = []
         var at = whole.location
@@ -822,13 +822,13 @@ enum MarkdownStyler {
             lines.append(NSIntersectionRange(line, whole))
             at = NSMaxRange(line)
         }
-        guard lines.count > 2 else { return }
+        guard lines.count > 2 else { return false }
         let inner = NSRange(location: lines[1].location, length: NSMaxRange(lines[lines.count - 2]) - lines[1].location)
         let body = ns.substring(with: inner)
-        var twins = 0
-        storage.enumerateAttribute(.planArch, in: NSRange(location: 0, length: whole.location)) { value, _, _ in
-            if let ref = value as? PlanArchRef, ref.body == body { twins += 1 }
-        }
+        // Which twin this is: the blocks of the same body before it in the TEXT, not the ones drawn, so a twin
+        // whose source shows (the caret is in it) does not hand its place, and its state, to the next.
+        let trimmed = body.trimmingCharacters(in: .newlines)
+        let twins = ArchBlock.blocks(in: ns.substring(to: whole.location)).filter { $0.body.trimmingCharacters(in: .newlines) == trimmed }.count
         let height = theme.archHeight(body, twins)
         let ref = PlanArchRef(body: body, ordinal: twins, height: height, edit: VisualEdit.of(edits, in: block.range, whole: whole))
         let share = height / CGFloat(lines.count)
@@ -841,6 +841,7 @@ enum MarkdownStyler {
             storage.addAttributes([.font: theme.hidden, .foregroundColor: NSColor.clear, .paragraphStyle: style, .planArch: ref], range: line)
             if i == 0, !ref.edit.isEmpty { storage.addAttribute(.planVisualEdit, value: VisualEditBar(edit: ref.edit, height: height), range: line) }
         }
+        return true
     }
 
     private static func convert(_ font: NSFont, _ trait: NSFontTraitMask) -> NSFont {

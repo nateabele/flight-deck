@@ -60,6 +60,9 @@ final class ArchViewModel: ObservableObject {
         onHeight?(new)
     }
 
+    /// A task chip was chosen: the Mac selects the task; on the phone nothing is set and nothing happens.
+    func select(_ chip: ArchTaskChip) { onSelectTask?(chip.taskID) }
+
     /// ⌥-click opens or closes the whole branch (Mac).
     func toggle(_ e: ArchOutline.Entry, branch: Bool) { state.toggle(e, branch: branch) }
 

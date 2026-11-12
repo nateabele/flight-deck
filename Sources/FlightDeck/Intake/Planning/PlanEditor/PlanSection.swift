@@ -179,6 +179,8 @@ struct PlanSectionBody: View {
     /// The newest tasks the plan has, read only while the plan holds an `fd-arch` block: what the
     /// block's task chips come from (`ArchTaskChips`).
     @State private var archTasks: TaskSet?
+    /// The tasks a chip click put on the focus (none were showing); taken away when the plan goes.
+    @State private var archInstalled: TaskSet?
     /// The task views' focus when the pane hands none in (renders, tests).
     @State private var ownTaskFocus = TaskFocusModel()
 
@@ -432,9 +434,16 @@ struct PlanSectionBody: View {
                 .visuals(hooks.visuals, checkpoint: shown.checkpoint == PlanSection.planHead(tape: tape, loadFile: loadFile)
                          ? nil : shown.checkpoint)
                 .architecture(chips: ArchTaskChips.chips(archTasks), onSelect: { selectArchTask($0) })
+                .observingText { (hooks.tasks ?? ownTaskFocus).plan(text: $0) }
                 .churnLane(shown.editable ? churn : nil)
                 .annotating(notes)
                 .onChange(of: shown.checkpoint, initial: true) { _, checkpoint in notes?.checkpoint = checkpoint }
+                // The inspector stops reading this editor's text, and a task set a chip put on the focus goes with the plan.
+                .onDisappear {
+                    let focus = hooks.tasks ?? ownTaskFocus
+                    focus.plan(text: nil)
+                    if let installed = archInstalled { focus.clear(ifShowing: installed); archInstalled = nil }
+                }
         } else if mode == .diff, let diff {
             // The plan in its own typography, read-only, with the round's changes drawn by the
             // edit layer over the previous plan: the same marks as the human's edits, only the
@@ -544,10 +553,7 @@ struct PlanSectionBody: View {
 
     /// A chip on an architecture block selects its task in the inspector, as a click in the task views does.
     private func selectArchTask(_ id: String) {
-        guard let archTasks else { return }
-        let focus = hooks.tasks ?? ownTaskFocus
-        focus.show(archTasks)
-        focus.focus = id
+        if let installed = ArchTaskChips.select(id, tasks: archTasks, focus: hooks.tasks ?? ownTaskFocus) { archInstalled = installed }
     }
 
     /// What the editor loads for `checkpoint`: the newest plan queued for it, whoever queued it —

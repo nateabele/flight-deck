@@ -13,4 +13,22 @@ enum ArchTaskChips {
         }
         return out
     }
+
+    /// A chip on the plan's block selects its task, the way a click in the task views does and in
+    /// whatever mode they are in: when the focus already shows a set holding the task (the task
+    /// views, or the review's editable set with its diff), only `focus.focus` moves. With none on
+    /// screen the plan's own tasks are shown, read-only, and returned so the caller can take them
+    /// away again (`TaskFocusModel.clear(ifShowing:)`) when the plan goes. Nil when nothing was installed.
+    @MainActor
+    @discardableResult
+    static func select(_ id: String, tasks: TaskSet?, focus: TaskFocusModel) -> TaskSet? {
+        if focus.tasks?.node(id) != nil {
+            focus.focus = id
+            return nil
+        }
+        guard let tasks, tasks.node(id) != nil else { return nil }
+        focus.show(tasks)
+        focus.focus = id
+        return tasks
+    }
 }
