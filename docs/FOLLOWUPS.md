@@ -4321,6 +4321,14 @@ needs no key and helps hosts whose repo is not on GitHub. What `seed` leaves ope
   for `git@github.com:QuarryApp/quarry.git`, which parses in a shell, in the app's seed-key
   handler and in an app-hosted test of `LiveStoreSeeder`. It did not recur on the next UP. The
   skip line now quotes the URL git returned; if it comes back, that line says what git saw.
+- **Companion repos are not seeded.** `--include-repo` / `include_repos` repos (Quarry's
+  `jsengine`, 357 KB) still sync their full history to a fresh host. Small for Quarry; a large
+  companion would want `seed` per companion.
+- **`infra doctor` does not check that the Tailscale OAuth client still works.** On 2026-11-10
+  cloudq2's cloud-init failed with Tailscale "invalid key: API key … not valid" and the machine
+  powered itself off, while doctor reported "tailnet mode on". Doctor checks only that a client is
+  in the Keychain. A cheap validity probe (an API read with the client's token) would surface it
+  before an `up` bills a machine that cannot enroll.
 - **Full history, not shallow or partial.** Either would fetch less, but neither is proven to
   work with hostd's delta sync (the controller's bundle names the seed as a prerequisite, then
   `receive` fetches it, checks the tree and checks out), and that proof was the condition for
