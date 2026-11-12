@@ -188,15 +188,18 @@ struct ArchOutlineView: View {
     }
 
     private var empty: some View {
-        let text = model.state.query
-        // With no text and no chip on, only a task's scope can have emptied the tree: its entries
-        // are not in the plan (a stale citation), and there is no filter to clear.
-        let scopedOut = !model.state.isFiltering
+        let reason = model.state.emptyReason
+        let text: String
+        var clearable = true
+        switch reason {
+        case .noMatch(let query)?: text = "Nothing matches \u{201C}\(query)\u{201D}."
+        case .noMatchingChange?: text = "Nothing matches the changes chosen."
+        case .scopedOut?: text = "None of the entries this task cites are in the plan."; clearable = false
+        case .noEntries?, nil: text = "This block lists no entries."; clearable = false
+        }
         return HStack(spacing: 4) {
-            Text(scopedOut ? "None of the entries this task cites are in the plan."
-                 : text.isEmpty ? "Nothing matches the changes chosen." : "Nothing matches \u{201C}\(text)\u{201D}.")
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if !scopedOut {
+            Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if clearable {
                 Button("Clear the filter") { model.state.clear() }
                     .buttonStyle(.plain).foregroundStyle(ArchPalette.accent)
                     .accessibilityIdentifier("arch-clear")
@@ -204,6 +207,7 @@ struct ArchOutlineView: View {
         }
         .font(ArchMetrics.field)
         .padding(.horizontal, 12).padding(.vertical, 16)
+        .accessibilityIdentifier("arch-empty")
     }
 
     private var footer: some View {

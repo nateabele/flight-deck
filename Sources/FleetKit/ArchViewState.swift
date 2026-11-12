@@ -43,7 +43,7 @@ public struct ArchViewState: Equatable {
     }
 
     /// Whether the filter text or a chip narrows the tree (a task scope alone does not open rows).
-    public var isFiltering: Bool { !query.isEmpty || !marks.isEmpty }
+    public var isFiltering: Bool { !filter.trimmedQuery.isEmpty || !marks.isEmpty }
 
     public func isOpen(_ e: ArchOutline.Entry) -> Bool {
         guard visibility.hasContent(e) else { return false }
@@ -65,6 +65,26 @@ public struct ArchViewState: Equatable {
 
     /// "Clear the filter": the text and the chips (a task scope is the inspector's switch, not the filter).
     public mutating func clear() { query = ""; marks = [] }
+
+    /// Why the viewer shows no rows: the text for the empty state, nil while there are rows.
+    public enum EmptyReason: Equatable {
+        /// The block lists nothing.
+        case noEntries
+        /// The filter text matches nothing.
+        case noMatch(query: String)
+        /// The chips that are on match nothing.
+        case noMatchingChange
+        /// Only a task's scope emptied the tree: what it cites is not in the plan.
+        case scopedOut
+    }
+
+    public var emptyReason: EmptyReason? {
+        guard visibility.isEmpty else { return nil }
+        if outline.isEmpty { return .noEntries }
+        if !filter.trimmedQuery.isEmpty { return .noMatch(query: query) }
+        if !marks.isEmpty { return .noMatchingChange }
+        return .scopedOut
+    }
 
     // MARK: - Rows
 

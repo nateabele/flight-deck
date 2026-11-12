@@ -163,6 +163,28 @@ final class ArchViewStateTests: XCTestCase {
         XCTAssertEqual(names(s.rows).last, "  Client.get()")
     }
 
+    /// A space typed in the filter field is no filter (`Filter.trimmedQuery`): the block keeps its default opening.
+    func testAWhitespaceOnlyQueryIsNoFilter() {
+        var s = state()
+        let before = names(s.rows)
+        s.query = "  "
+        XCTAssertFalse(s.isFiltering)
+        XCTAssertEqual(names(s.rows), before, "the tree does not collapse")
+    }
+
+    func testTheEmptyStateSaysWhyNothingShows() {
+        var s = state()
+        XCTAssertNil(s.emptyReason)
+        s.query = "websocket"
+        XCTAssertEqual(s.emptyReason, .noMatch(query: "websocket"))
+        s.query = ""; s.marks = [.moved]; s.scope = ["nowhere#x"]
+        XCTAssertEqual(s.emptyReason, .noMatchingChange)
+        s.marks = []
+        XCTAssertEqual(s.emptyReason, .scopedOut, "a stale citation: nothing to clear")
+        let blank = ArchViewState(outline: ArchOutline.parse("\n\n"))
+        XCTAssertEqual(blank.emptyReason, .noEntries, "a block that lists nothing is not a task's scope")
+    }
+
     /// 300 entries, a keystroke at a time: the outline is parsed once and only the filter reruns.
     func testFilteringThreeHundredEntriesIsFast() {
         var text = "* packages/big\n"
