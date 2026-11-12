@@ -491,7 +491,8 @@ final class SwitchAccountSkillTests: XCTestCase {
         try "#!/bin/sh\ncat >/dev/null\necho \"args: $*\" >&2\nexit 2\n".write(to: cli, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
 
-        func run(_ arguments: [String], environment: [String: String]) throws -> (status: Int32, out: String, err: String) {
+        func run(_ arguments: [String], environment: [String: String],
+                 payload: String = #"{"prompt":"/switch-account"}"#) throws -> (status: Int32, out: String, err: String) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/bash")
             process.arguments = [script] + arguments
@@ -499,7 +500,7 @@ final class SwitchAccountSkillTests: XCTestCase {
             let stdin = Pipe(), out = Pipe(), err = Pipe()
             process.standardInput = stdin; process.standardOutput = out; process.standardError = err
             try process.run()
-            stdin.fileHandleForWriting.write(Data(#"{"prompt":"/switch-account"}"#.utf8))
+            stdin.fileHandleForWriting.write(Data(payload.utf8))
             try stdin.fileHandleForWriting.close()
             process.waitUntilExit()
             return (process.terminationStatus,
@@ -519,6 +520,13 @@ final class SwitchAccountSkillTests: XCTestCase {
         result = try run(["codex", "/nonexistent/flightdeck"], environment: [:])
         XCTAssertEqual(result.status, 0); XCTAssertEqual(result.out + result.err, "")
         result = try run(["claude", cli.path], environment: [:])
+        XCTAssertEqual(result.status, 0); XCTAssertEqual(result.out + result.err, "")
+
+        // Any other prompt never reaches the CLI (which would exit 2, a codex block).
+        result = try run(["grok"], environment: ["FLIGHT_DECK_SESSION_ID": UUID().uuidString, "FLIGHTDECK_CLI": cli.path],
+                         payload: #"{"prompt":"fix the build"}"#)
+        XCTAssertEqual(result.status, 0); XCTAssertEqual(result.out + result.err, "")
+        result = try run(["codex", cli.path, "/tmp/a b.sock"], environment: [:], payload: #"{"prompt":"fix the build"}"#)
         XCTAssertEqual(result.status, 0); XCTAssertEqual(result.out + result.err, "")
 
         // grok in a tab: the CLI from FLIGHTDECK_CLI, no socket argument.

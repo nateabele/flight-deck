@@ -42,7 +42,16 @@ if [ ! -x "$cli" ]; then
   cat >/dev/null
   exit 0
 fi
+# Every prompt in every codex and grok tab runs this hook. Only one that names the command
+# reaches the CLI: the rest cost no process, and a CLI that errors can block nothing else.
+payload="$(cat)"
+case "$payload" in
+  *switch-account*) ;;
+  *) exit 0 ;;
+esac
 if [ -n "$socket" ]; then
-  exec "$cli" account prompt-hook --agent "$agent" --socket "$socket"
+  printf '%s' "$payload" | "$cli" account prompt-hook --agent "$agent" --socket "$socket"
+  exit $?
 fi
-exec "$cli" account prompt-hook --agent "$agent"
+printf '%s' "$payload" | "$cli" account prompt-hook --agent "$agent"
+exit $?
