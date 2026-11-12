@@ -107,6 +107,10 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
     public var id: UUID
     public var projectPath: String
     public var intent: String
+    /// A few words naming what the intake is, written by a model from the request
+    /// (`IntakeService.generateTitle`). nil until that lands, and on an intake from before titles:
+    /// the header then falls back to the request's first clause (`displayTitle`).
+    public var title: String?
     public var createdAt: Date
     public var state: IntakeState
     public var recommended: Preset?
@@ -187,7 +191,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, projectPath, intent, createdAt, state, recommended, recommendationReason
+        case id, projectPath, intent, title, createdAt, state, recommended, recommendationReason
         case chosenPreset, roundConfig
         case triage, exchanges, changeSet, failure, rawFailureOutput, release
         case ratingOverrides, reviewPatch, reviewDrops, droppedOps, confirmedDrift
@@ -198,6 +202,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         id = try container.decode(UUID.self, forKey: .id)
         projectPath = try container.decode(String.self, forKey: .projectPath)
         intent = try container.decode(String.self, forKey: .intent)
+        title = try container.decodeIfPresent(String.self, forKey: .title)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         state = try container.decode(IntakeState.self, forKey: .state)
         recommended = try container.decodeIfPresent(Preset.self, forKey: .recommended)
@@ -237,6 +242,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         try container.encode(id, forKey: .id)
         try container.encode(projectPath, forKey: .projectPath)
         try container.encode(intent, forKey: .intent)
+        try container.encodeIfPresent(title, forKey: .title)
         try container.encode(createdAt, forKey: .createdAt)
         try container.encode(state, forKey: .state)
         try container.encodeIfPresent(recommended, forKey: .recommended)

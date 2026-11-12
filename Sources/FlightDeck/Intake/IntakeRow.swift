@@ -14,7 +14,7 @@ struct IntakeRow: View {
     var archived = false
 
     var body: some View {
-        let title = IntakeTitle(intent: intake.intent)
+        let title = IntakeTitle(intake: intake)
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 IntakeStatePill(intake: intake, tape: tape)

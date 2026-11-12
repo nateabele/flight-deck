@@ -22,6 +22,9 @@ struct IntakeDetailView: View {
     let intake: Intake
     /// Opens the launch sheet for the tasks this intake released (L3-S). Nil hides the button.
     var onRunTasks: (([String]) -> Void)? = nil
+    /// The project's swarm, whose state and controls a released intake's header carries. nil
+    /// (Flight Control not built yet, a test) leaves Run Tasks… alone there.
+    var swarm: SwarmService? = nil
     /// Per project, held by `IntakeService` (`inspectorShown(forProject:)`); `ProjectView`'s
     /// toolbar button (⌥⌘I) toggles it, and Edit in Inspector and the notes open it.
     @Binding var showsInspector: Bool
@@ -54,6 +57,9 @@ struct IntakeDetailView: View {
     /// kept per intake the same way `expandedRounds` is: `ProjectView` keys this view on the
     /// intake's id, so another row starts closed and coming back starts closed again.
     @State private var requestExpanded: Bool
+    /// Whether the answered rounds show, once triage is done: the header's Triage link toggles
+    /// them. Before that they always show, since there is no link yet to open them with.
+    @State private var clarificationsShown: Bool
     @State private var confirmingDiscard = false
     /// Stop asks first (`PlanningActions.shaping`): set by the bar's key and ⌘. alike.
     @State private var confirmingStop = false
@@ -151,7 +157,7 @@ struct IntakeDetailView: View {
     /// render's `RunLoop.run(until:)` pumping never redelivers the hop back, so the bar would
     /// otherwise draw its "checking" state. `reviewExpanded` opens the review bar's details.
     init(service: IntakeService, intake: Intake,
-         onRunTasks: (([String]) -> Void)? = nil,
+         onRunTasks: (([String]) -> Void)? = nil, swarm: SwarmService? = nil,
          showsInspector: Binding<Bool> = .constant(false), expandedRounds: Set<Int> = [], requestExpanded: Bool = false,
          selectedSeat: String? = nil,
          heatmap: HeatmapFocus? = nil, opensConvergenceCard: Bool = false,
@@ -162,6 +168,7 @@ struct IntakeDetailView: View {
         self.service = service
         self.intake = intake
         self.onRunTasks = onRunTasks
+        self.swarm = swarm
         _review = State(initialValue: review)
         _liveTasks = State(initialValue: liveTasks)
         _taskFocus = State(initialValue: taskFocus)
@@ -170,6 +177,7 @@ struct IntakeDetailView: View {
         _showsInspector = showsInspector
         _columnPresented = State(initialValue: showsInspector.wrappedValue)
         _expandedRounds = State(initialValue: expandedRounds)
+        _clarificationsShown = State(initialValue: !expandedRounds.isEmpty)
         _requestExpanded = State(initialValue: requestExpanded)
         _selectedSeat = State(initialValue: selectedSeat)
     }
@@ -225,7 +233,7 @@ struct IntakeDetailView: View {
             if sections.contains(.releasedBar) {
                 Divider()
                 ReleasedBar(record: intake.release, counts: liveTasks == nil ? [:] : reviewTasks?.statusCounts ?? [:], primaryKey: DetailLayout.primaryKey(for: intake.state),
-                            onRunTasks: onRunTasks, onDismiss: { [service, id = intake.id] in service.discard(id) })
+                            onRunTasks: nil, onDismiss: { [service, id = intake.id] in service.discard(id) })
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -342,13 +350,24 @@ struct IntakeDetailView: View {
         }
     }
 
-    /// The header and the answered rounds, atop the document and the takeover alike.
+    /// The header and the answered rounds, atop the document and the takeover alike. A
+    /// released intake's header also carries its project's swarm: Run Tasks… before one runs,
+    /// its state, controls and trouble after.
     @ViewBuilder
     private func headerBlock(_ sections: [DetailLayout.Section]) -> some View {
-        DetailHeader(state: intake.state, intent: intake.intent, summary: summary,
-                     expanded: requestExpanded, setExpanded: { requestExpanded = $0 })
-            .equatable()
-        if sections.contains(.clarifications) {
+        let linked = sections.contains(.clarifications) && summary.contains { $0.label == ProgressSummary.triageLabel }
+        HStack(alignment: .top, spacing: 16) {
+            DetailHeader(state: intake.state, title: IntakeTitle(intake: intake), intent: intake.intent, summary: summary,
+                         requestShown: requestExpanded, clarificationsLinked: linked,
+                         clarificationsShown: clarificationsShown,
+                         setRequestShown: { requestExpanded = $0 }, setClarificationsShown: { clarificationsShown = $0 })
+                .equatable()
+            if intake.state == .released || intake.state == .partiallyReleased {
+                IntakeSwarmSlot(swarm: swarm, project: intake.projectPath,
+                                tasks: intake.release?.idMap.values.sorted() ?? [], onRunTasks: onRunTasks)
+            }
+        }
+        if sections.contains(.clarifications) && (!linked || clarificationsShown) {
             ClarificationsSection(exchanges: intake.exchanges, expanded: expandedRounds,
                                   setExpanded: { index, open in
                                       if open { expandedRounds.insert(index) } else { expandedRounds.remove(index) }
@@ -1491,136 +1510,118 @@ private struct SeatReader<Content: View>: View {
     var body: some View { content(feed.files(id)) }
 }
 
-/// The eyebrow ("INTAKE · SHAPING"), the request as its own disclosure, and the phases done so
-/// far. Plain values, so it redraws only when one of them changes; `setExpanded` is not compared.
+/// The intake's title and state, then the phases done so far as one line. Plain values, so it
+/// redraws only when one of them changes; the setters are not compared.
 ///
-/// The request IS the disclosure: collapsed, the chevron sits beside its title (`IntakeTitle`, the
-/// first sentence or clause); open, the same line runs on into the rest of the request. An intent
-/// is often a paragraph, and set whole as a bold title it towered over the page and pushed the
-/// live work below the fold. A separate "Request · Full text" section under the title (the first
-/// cut of this) read as a second heading that only repeated the first.
+/// The title is the model's name for the intake (`Intake.title`), else the request's first
+/// clause. Everything else is a drill-down: **Request** opens the request as typed, and the
+/// Triage item ("1 round of questions") opens the rounds it asked.
 private struct DetailHeader: View, Equatable {
     let state: IntakeState
+    let title: IntakeTitle
     let intent: String
     let summary: [ProgressItem]
-    let expanded: Bool
-    let setExpanded: (Bool) -> Void
+    let requestShown: Bool
+    /// The Triage item opens the rounds of questions (there are answered ones, and triage is done).
+    let clarificationsLinked: Bool
+    let clarificationsShown: Bool
+    let setRequestShown: (Bool) -> Void
+    let setClarificationsShown: (Bool) -> Void
 
     static func == (a: Self, b: Self) -> Bool {
-        a.state == b.state && a.intent == b.intent && a.summary == b.summary && a.expanded == b.expanded
+        a.state == b.state && a.title == b.title && a.intent == b.intent && a.summary == b.summary
+            && a.requestShown == b.requestShown && a.clarificationsLinked == b.clarificationsLinked
+            && a.clarificationsShown == b.clarificationsShown
     }
+
+    /// A model's title names the intake without being the request, so the request is always
+    /// there to open; a cut title opens it only when the cut left something out.
+    private var hasRequest: Bool { !title.isWhole }
 
     var body: some View {
         let _ = RenderProbe.hit("header")
-        VStack(alignment: .leading, spacing: 4) {
-            (Text("Intake · ") + Text(IntakeStatePill.stateName(state))
-                .foregroundColor(state.needsAttention ? .orange : nil))
-                .font(.system(size: 11, weight: .semibold))
-                .tracking(0.8)
-                .textCase(.uppercase)
-                .foregroundStyle(.tertiary)
-                .accessibilityIdentifier("intake-state-eyebrow")
-            RequestDisclosure(intent: intent, expanded: expanded, setExpanded: setExpanded)
-            if !summary.isEmpty {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title.title)
+                    .font(.title3.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("intake-title")
+                Text(IntakeStatePill.stateName(state))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(state.needsAttention ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(Capsule().fill(.quaternary))
+                    .accessibilityLabel("State: \(IntakeStatePill.stateName(state))")
+                    .accessibilityIdentifier("intake-state-eyebrow")
+            }
+            if hasRequest || !summary.isEmpty {
                 WrappingRow(spacing: 18, lineSpacing: 4) {
+                    if hasRequest {
+                        DrillLink(label: "Request", detail: "", open: requestShown) { setRequestShown(!requestShown) }
+                            .accessibilityIdentifier("intake-request")
+                    }
                     ForEach(summary) { item in
-                        HStack(spacing: 5) {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.tertiary)
-                            Text(item.label).fontWeight(.semibold)
-                            if !item.detail.isEmpty { Text(item.detail).foregroundStyle(.secondary) }
+                        if clarificationsLinked && item.label == ProgressSummary.triageLabel {
+                            DrillLink(label: item.label, detail: item.detail, open: clarificationsShown) {
+                                setClarificationsShown(!clarificationsShown)
+                            }
+                            .accessibilityIdentifier("intake-triage-link")
+                        } else {
+                            HStack(spacing: 5) {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.tertiary)
+                                Text(item.label).fontWeight(.semibold)
+                                if !item.detail.isEmpty { Text(item.detail).foregroundStyle(.secondary) }
+                            }
+                            .accessibilityElement(children: .combine)
                         }
-                        .accessibilityElement(children: .combine)
                     }
                 }
                 .font(.callout)
-                .padding(.top, 6)
                 .accessibilityIdentifier("intake-progress-summary")
             }
+            if hasRequest && requestShown {
+                Text(intent.trimmingCharacters(in: .whitespacesAndNewlines))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(.top, 4)
+                    .accessibilityIdentifier("intake-request-text")
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// The request's title with a disclosure chevron; open, the title runs on into the rest of the
-/// request in regular secondary text, the way an intake row reads (`IntakeRow`), so the first
-/// sentence is never shown twice. A request that is one short sentence has nothing more to show,
-/// so it is the title alone, with no chevron promising more.
-///
-/// Collapsed, the chevron and the title are one `Button` — there's nothing to select yet, so the
-/// whole row is just a toggle. Open, only the chevron stays a `Button`: a `Button`'s label
-/// swallows every click and drag before `.textSelection` ever sees them, so the request text used
-/// to sit un-copyable inside it. The text now sits beside the chevron as a plain `Text` with
-/// `.textSelection(.enabled)` — the same mechanism the Q&A answers already use — in the same
-/// `HStack`, so nothing moves; clicking it no longer collapses the disclosure, only the chevron
-/// does.
-// Not `private`: `RequestDisclosureTests` instantiates it directly to inspect the view tree a
-// real click/drag can reach, which a real AX-tree walk cannot do in a headless test host (see
-// that test's header comment).
-struct RequestDisclosure: View {
-    let intent: String
-    let expanded: Bool
-    let setExpanded: (Bool) -> Void
+/// One drill-down in the header's line: a chevron that turns when open, the label in the accent
+/// colour so it reads as something to click, and its detail.
+private struct DrillLink: View {
+    let label: String
+    let detail: String
+    let open: Bool
+    let toggle: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let parts = IntakeTitle(intent: intent)
-        if parts.isWhole {
-            title(Text(parts.title))
-                .textSelection(.enabled)
-        } else if expanded {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Button {
-                    if reduceMotion { setExpanded(false) }
-                    else { withAnimation(.easeInOut(duration: 0.2)) { setExpanded(false) } }
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(90))
-                        .frame(width: 12)
-                }
-                .buttonStyle(.plain)
-                // Enlarges only the hit target, not the layout — the glyph itself stays the same
-                // size and position so the row is pixel-identical to the old all-in-one button.
-                .contentShape(Rectangle().inset(by: -4))
-                .accessibilityLabel(parts.title)
-                .accessibilityValue("expanded")
-                .accessibilityHint("Hides the rest of the request")
-                .accessibilityIdentifier("intake-request")
-                title(Text(parts.lead)
-                      + Text(" " + parts.rest).font(.body).fontWeight(.regular).foregroundColor(.secondary))
-                    .textSelection(.enabled)
-                    .accessibilityIdentifier("intake-request-text")
+        Button {
+            if reduceMotion { toggle() } else { withAnimation(.easeInOut(duration: 0.2)) { toggle() } }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 10)
+                Text(label).fontWeight(.semibold).foregroundStyle(Color.accentColor)
+                if !detail.isEmpty { Text(detail).foregroundStyle(Color.accentColor.opacity(0.85)) }
             }
-        } else {
-            Button {
-                if reduceMotion { setExpanded(true) }
-                else { withAnimation(.easeInOut(duration: 0.2)) { setExpanded(true) } }
-            } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 12)
-                    title(Text(parts.title))
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(parts.title)
-            .accessibilityValue("collapsed")
-            .accessibilityHint("Shows the whole request")
-            .accessibilityIdentifier("intake-request")
+            .contentShape(Rectangle())
         }
-    }
-
-    private func title(_ text: Text) -> some View {
-        text
-            .font(.title3.weight(.semibold))
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .multilineTextAlignment(.leading)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("intake-title")
+        .buttonStyle(.plain)
+        .accessibilityValue(open ? "shown" : "hidden")
+        .help(open ? "Hide" : "Show")
     }
 }
 
@@ -1639,7 +1640,6 @@ private struct ClarificationsSection: View, Equatable {
         let answered = exchanges.indices.filter { exchanges[$0].answers != nil }
         if !answered.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Clarifications").font(.headline)
                 GroupedRows(count: answered.count) { n in
                     let index = answered[n]
                     DisclosureGroup(isExpanded: Binding(get: { expanded.contains(index) }, set: { setExpanded(index, $0) })) {

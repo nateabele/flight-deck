@@ -2821,6 +2821,9 @@ final class SessionStore: ObservableObject {
             let providers = ProviderHost.live()
             service.visualKinds = { providers.kinds(repo: $0) }
         }
+        // Each intake's title is written by a model (`IntakeService.titleHeadless`); only the app
+        // names a state directory, so a store a test builds spawns no agent for it.
+        if intakesRoot != nil { service.titleHeadless = SystemHeadlessRunner() }
         // The model menus' lists, read from each CLI and kept in the state directory. Only the app
         // names a state directory, so a store a test builds spawns no CLI to list models.
         if intakesRoot != nil, let preferences {

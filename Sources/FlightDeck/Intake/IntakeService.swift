@@ -1053,6 +1053,7 @@ final class IntakeService: ObservableObject {
         guard !intent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let intake = Intake(projectPath: Self.projectKey(project), intent: intent, createdAt: now(), id: id)
         save(intake)
+        requestTitle(intake.id)
         // The start of an intake is when the model menus are refreshed (and what they list is
         // re-read from each CLI); off the main actor, so triage never waits on it.
         if modelRefresher != nil { recheckAgents() }
@@ -3044,6 +3045,91 @@ final class IntakeService: ObservableObject {
     private var graphReader: IntakeGraphReader { IntakeGraphReader(runner: processRunner, brPath: brPath) }
 
     func intake(_ id: UUID) -> Intake? { intakes.first { $0.id == id } }
+
+    // MARK: - Title
+
+    /// What writes `Intake.title`: one short headless turn per intake, on the agent triage uses.
+    /// Only the app sets it, so a test's scripted runner is never spent on a title. Setting it
+    /// titles every intake from before titles, once.
+    var titleHeadless: HeadlessRunner? {
+        didSet { if titleHeadless != nil { for i in intakes where i.title == nil && i.state != .discarded { requestTitle(i.id) } } }
+    }
+    private var titling: Set<UUID> = []
+
+    static let titleSchemaJSON = #"{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string"}}}"#
+
+    static func titlePrompt(_ intent: String) -> String {
+        """
+        Write a title for this software request, 3 to 7 words, the way a project list names it: \
+        say what is being built or changed, not that someone wants it. Title case, no trailing \
+        period, no quotes. Do not read files or run commands. Reply with JSON {"title": "..."}.
+
+        Request:
+        \(intent)
+        """
+    }
+
+    /// What the model sent, as the header shows it; nil for nothing usable.
+    static func cleanTitle(_ raw: String) -> String? {
+        let t = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'“”‘’.")))
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !t.isEmpty else { return nil }
+        return t.count > IntakeTitle.limit ? String(t.prefix(IntakeTitle.limit - 1)) + "…" : t
+    }
+
+    /// A cheap model where the agent has one: a title is a few words.
+    static func titleSettings(_ s: TriageSettings) -> TriageSettings {
+        switch s.agent {
+        case .claude: TriageSettings(agent: .claude, model: "haiku", effort: "")
+        case .codex: TriageSettings(agent: .codex, model: s.model, effort: "low")
+        default: s
+        }
+    }
+
+    func requestTitle(_ id: UUID) {
+        guard let headless = titleHeadless, !titling.contains(id), let i = intake(id), i.title == nil else { return }
+        titling.insert(id)
+        Task { [weak self] in
+            let title = await self?.generateTitle(i, headless: headless)
+            guard let self else { return }
+            self.titling.remove(id)
+            // Re-read: the intake moved on while the model wrote, and only the title is ours.
+            guard let title, var current = self.intake(id), current.title == nil else { return }
+            current.title = title
+            self.save(current)
+        }
+    }
+
+    private func generateTitle(_ i: Intake, headless: HeadlessRunner) async -> String? {
+        let detected: TriageSettings
+        if let s = triageSettings { detected = s } else { detected = await Task.detached { TriageSettings.detect() }.value }
+        let settings = Self.titleSettings(detected)
+        let project = URL(fileURLWithPath: i.projectPath, isDirectory: true)
+        // Billed like triage: the project's account for that agent, never a silent fallback.
+        var billing: RunnerAccounts.Entry?
+        if let accountResolver {
+            guard case .success(let resolved) = accountResolver.acquire(settings.agent, project: project.path) else { return nil }
+            billing = resolved.entry
+        }
+        defer { if let lease = billing?.lease { accountResolver?.release(lease.lease) } }
+        let dir = store.directory(for: i.id)
+        let schema = dir.appendingPathComponent("title-schema.json")
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(Self.titleSchemaJSON.utf8).write(to: schema, options: .atomic)
+        } catch { return nil }
+        let request = HeadlessRequest(agent: settings.agent, model: settings.model, effort: settings.effort, cwd: project,
+                                      readableDirs: [], prompt: Self.titlePrompt(i.intent), schemaFile: schema,
+                                      schemaJSON: Self.titleSchemaJSON, resumeSessionID: nil, account: billing?.ref)
+        guard let command = try? HeadlessCommand.build(request),
+              let out = try? await headless.run(command, cwd: project, account: request.account,
+                                                confinement: AgentSandboxPolicy(request), onStdout: nil),
+              out.exitCode == 0,
+              let parsed = try? HeadlessOutput.parse(settings.agent, stdout: out.stdout),
+              let object = try? JSONSerialization.jsonObject(with: parsed.structured) as? [String: Any],
+              let raw = object["title"] as? String else { return nil }
+        return Self.cleanTitle(raw)
+    }
 
     private func start(_ id: UUID, _ body: @escaping (IntakeService) async -> Void) {
         tasks[id]?.task.cancel()

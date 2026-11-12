@@ -22,7 +22,7 @@ enum IntakeSummaryProjection {
     static func summary(_ i: Intake, tape: Tape?, seats: SeatFiles?, needsAttention: Bool,
                         threadsNeedingYou: Int? = nil) -> WireIntakeSummary {
         var s = WireIntakeSummary(
-            id: i.id, title: IntakeTitle(intent: i.intent).lead, state: i.state.rawValue,
+            id: i.id, title: IntakeTitle(intake: i).lead, state: i.state.rawValue,
             needsAttention: needsAttention, preset: (i.chosenPreset ?? i.recommended)?.rawValue,
             createdAt: i.createdAt, threadsNeedingYou: threadsNeedingYou)
         switch i.state {

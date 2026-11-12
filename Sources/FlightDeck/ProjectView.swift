@@ -221,6 +221,7 @@ struct ProjectView: View {
                                                                   filter: .intake(id: intake.id, tasks: tasks),
                                                                   title: repo.displayName)
                                      },
+                                     swarm: store.swarmServiceIfBuilt,
                                      showsInspector: inspectorBinding)
                         .id(intake.id)
                 } else {
@@ -441,7 +442,7 @@ struct ProjectView: View {
         switch confirming {
         case .stopAndArchive: return "Stop and archive?"
         case .trash(let id):
-            let title = intakeService.intakes.first { $0.id == id }.map { IntakeTitle(intent: $0.intent).title } ?? "this plan"
+            let title = intakeService.intakes.first { $0.id == id }.map { IntakeTitle(intake: $0).title } ?? "this plan"
             return "Move “\(title)” to the Trash?"
         case nil: return ""
         }

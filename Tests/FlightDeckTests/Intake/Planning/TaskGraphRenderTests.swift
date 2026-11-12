@@ -107,6 +107,21 @@ final class TaskGraphRenderTests: XCTestCase {
         }
         let service = IntakeService(store: store, triageSettings: TriageSettings(agent: .codex, model: "gpt-6-sol", effort: "high"),
                                     availableModels: .defaults, inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
+        let titled = try intake(.released) {
+            $0.title = "Per-Project Terminal Font Size"
+            $0.exchanges = [TriageExchange(questions: ["Per project or per tab?", "Should a new tab inherit it?"],
+                                           answers: ["Per project.", "Yes."])]
+            $0.release = ReleaseRecord(releasedAt: Date(), appliedSteps: 7, idMap: ["store": "fd-20", "apply": "fd-21", "migrate": "fd-22"],
+                                       warnings: [])
+        }
+        let rig = SwarmRig()
+        var paused = SwarmRecord(id: UUID(), project: titled.projectPath, cap: 3, poolCaps: [:],
+                                 filter: .intake(id: titled.id, tasks: ["fd-20", "fd-21", "fd-22"]), state: .paused,
+                                 agents: [rig.agent("CopperDuck", state: .working, task: "fd-21")], createdAt: Date())
+        paused.banner = "Paused: 3 launches in a row failed for claude|opus||pool-1 — Agent Mail start-session failed (exit 1)"
+        rig.store.save([paused])
+        let swarm = SwarmService(store: rig.store, backend: rig.backend, launcher: rig.launcher, spawner: nil, host: rig.host,
+                                 registry: RoutingCapabilityRegistry([]), clock: nil, now: { Date() })
         service.setPaneTab(.plan, for: planSide.id)
 
         // fd-9 was claimed since triage: its edit (op 6) is drifted and blocks Release.
@@ -135,6 +150,14 @@ final class TaskGraphRenderTests: XCTestCase {
                                      to: out.appendingPathComponent("review-takeover-plan-\(suffix).png"), appearance: appearance)
             try PlanningRender.write(IntakeDetailView(service: service, intake: released, onRunTasks: { _ in }, liveTasks: liveStatus), size: size,
                                      to: out.appendingPathComponent("review-takeover-released-\(suffix).png"), appearance: appearance)
+            // The header: a model's title, the Triage link, and the project's paused swarm with
+            // what went wrong; then the same with the request and the questions opened.
+            try PlanningRender.write(IntakeDetailView(service: service, intake: titled, onRunTasks: { _ in }, swarm: swarm,
+                                                      liveTasks: liveStatus), size: size,
+                                     to: out.appendingPathComponent("released-header-swarm-\(suffix).png"), appearance: appearance)
+            try PlanningRender.write(IntakeDetailView(service: service, intake: titled, onRunTasks: { _ in }, swarm: swarm,
+                                                      expandedRounds: [0], requestExpanded: true, liveTasks: liveStatus), size: size,
+                                     to: out.appendingPathComponent("released-header-open-\(suffix).png"), appearance: appearance)
             // A re-read that failed over an earlier one: the bar keeps the read and says so.
             try PlanningRender.write(ReviewBar(service: service, intake: review, review: read(review), loadFailed: true)
                                         .frame(maxHeight: .infinity, alignment: .bottom),
