@@ -110,7 +110,7 @@ Slice A (the model and tasks citing entries). Where it differs from, or fills in
 - **A function matches the filter on its return types as well as its text and comment** (they are part of the folded signature); parameter changes and calls are entries and match on their own.
 - **Comments** split at the first ` — ` or ` -- `, whichever comes first.
 - **Unclosed fences** count as blocks everywhere (viewer, key set), matching how the editor draws them.
-- **Written tasks.** `br` has no field for refs, so `BeadWriter` appends an "Architecture references" section to the description (`ArchReferences`), which also reads back. The inspector reads `TaskSet.Node.archRefs` from the change set.
+- **Written tasks.** `br` has no field for refs, so `BeadWriter` writes them into the task's `agent_context` JSON at `flight_deck.architecture` = `{"v":1,"refs":[...]}` (`ArchReferences`), merged beside the execution block and kept by its later writes. (The maintainer, 2026-11-12, replacing an earlier "Architecture references" description section: the description is text people read.) The inspector reads `TaskSet.Node.archRefs` from the change set.
 - **`ArchBlock`** reports ranges in UTF-16 units (the styler's `NSRange`s): the whole fence, and its body lines.
 - **Phone capability flag** (spec §4) is slice B's: nothing here adds it to the intake detail.
 

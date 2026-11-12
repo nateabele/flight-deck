@@ -1,31 +1,48 @@
 import Foundation
 
-/// The "Architecture references" section code appends to a written task's description, beside
-/// "Fidelity references" (`FidelityReferences`): the `fd-arch` entry keys the task implements, so
-/// whoever picks the task up from `br` sees them. The same section is how a written task's refs
-/// read back (`refs(in:)`), without a field `br` does not have.
+/// Where a written task keeps the `fd-arch` entry keys it implements (`NewBead.archRefs`): its
+/// `br` `agent_context` JSON, at `flight_deck.architecture` = `{"v": 1, "refs": [...]}`, beside
+/// the execution block (`ExecutionBlockCodec`, `flight_deck.execution`). `br` has no field of its
+/// own for them, and the description is text people read, so they stay out of it. `br show` and a
+/// claim print `agent_context` to the agent working the task, which then sees what it implements.
 ///
-/// The inspector does not use this: it reads `TaskSet.Node.archRefs`, from the change set.
+/// Writing merges: every other key, the execution block's included, is kept, and the codec's own
+/// writes keep this one. The inspector does not read this: it reads `TaskSet.Node.archRefs`, from
+/// the change set.
 public enum ArchReferences {
-    public static let heading = "Architecture references (the plan's architecture entries this task implements):"
+    static let key = "architecture"
+    static let version = 1
 
-    /// `description` unchanged when there is nothing to cite.
-    public static func appending(to description: String, refs: [String]?) -> String {
-        guard let refs, !refs.isEmpty else { return description }
-        let sep = description.isEmpty ? "" : "\n\n"
-        return description + sep + ([heading] + refs.map { "- `\($0)`" }).joined(separator: "\n")
+    /// `agentContext` with `refs` written in; `agentContext` unchanged when there is nothing to
+    /// cite (nil stays nil). Throws `ExecutionBlockError.notJSONObject` (or `.invalidField` for a
+    /// `flight_deck` that is not an object) rather than overwrite a context another tool owns.
+    public static func encode(_ refs: [String]?, into agentContext: String?) throws -> String? {
+        guard let refs, !refs.isEmpty else { return agentContext }
+        var root: [String: Any] = [:]
+        if let text = agentContext, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard let obj = (try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed])) as? [String: Any] else {
+                throw ExecutionBlockError.notJSONObject
+            }
+            root = obj
+        }
+        if let raw = root["flight_deck"], !(raw is NSNull), raw as? [String: Any] == nil {
+            throw ExecutionBlockError.invalidField("flight_deck", "not an object")
+        }
+        var fd = root["flight_deck"] as? [String: Any] ?? [:]
+        fd[key] = ["v": version, "refs": refs] as [String: Any]
+        root["flight_deck"] = fd
+        let data = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
+        return String(decoding: data, as: UTF8.self)
     }
 
-    /// The keys in the section `appending` wrote: the last one with exactly this heading (the one
-    /// Flight Deck appended, after anything a user quoted), read through CRLF; empty when there is none.
-    public static func refs(in description: String) -> [String] {
-        let lines = description.components(separatedBy: "\n").map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 }
-        guard let at = lines.lastIndex(of: heading) else { return [] }
-        var out: [String] = []
-        for line in lines[(at + 1)...] {
-            guard line.hasPrefix("- `"), line.hasSuffix("`"), line.count > 4 else { break }
-            out.append(String(line.dropFirst(3).dropLast()))
-        }
-        return out
+    /// The keys `encode` wrote; empty for no context, one that is not JSON, or one without them.
+    /// Entries that are not strings are skipped.
+    public static func refs(inAgentContext agentContext: String?) -> [String] {
+        guard let text = agentContext,
+              let root = (try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed])) as? [String: Any],
+              let fd = root["flight_deck"] as? [String: Any],
+              let arch = fd[key] as? [String: Any],
+              let refs = arch["refs"] as? [Any] else { return [] }
+        return refs.compactMap { $0 as? String }
     }
 }

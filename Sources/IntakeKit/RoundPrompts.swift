@@ -726,8 +726,8 @@ public enum RoundPrompts {
 
         For each `createTask`, set `archRefs` to the keys, listed exactly as above, of the entries \
         it implements; citing a module or type covers what is under it. Every other op, and a \
-        task that implements no entry, sets `archRefs` to null. FD adds the "Architecture \
-        references" section to the task's description itself, so do not write one.\(patch ? keep : "")
+        task that implements no entry, sets `archRefs` to null. Flight Deck stores `archRefs` \
+        with the task; do not repeat them in its description.\(patch ? keep : "")
         """
     }
 

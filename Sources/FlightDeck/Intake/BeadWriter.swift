@@ -72,17 +72,20 @@ struct BeadWriter {
         switch step {
         case .create(let bead):
             var args = ["create", "--title", bead.title, "-t", bead.type, "-p", String(bead.priority),
-                        "--description", ArchReferences.appending(
-                            to: FidelityReferences.appending(to: bead.description, refs: bead.visualRefs, slug: planSlug),
-                            refs: bead.archRefs)]
+                        "--description", FidelityReferences.appending(to: bead.description, refs: bead.visualRefs, slug: planSlug)]
             // `--acceptance` here, `--acceptance-criteria` on `.update` below — both spellings
             // verified live against `br 0.6.0 --help` (create's is a documented alias); this
             // is not a mismatch to "fix".
             if let acceptance = bead.acceptance { args += ["--acceptance", acceptance] }
             if !bead.labels.isEmpty { args += ["-l", bead.labels.joined(separator: ",")] }
-            // L3-R §4: the routed execution block. A new task has no other `agent_context` to
-            // keep, so this is the whole value (`ExecutionBlockCodec.encode(_, into: nil)`).
-            if let context = agentContexts[bead.tempId] { args += ["--agent-context", context] }
+            // L3-R §4: the routed execution block, plus the plan architecture entries the task
+            // cites (`ArchReferences`, `flight_deck.architecture`). A new task has no other
+            // `agent_context` to keep, so these two are the whole value.
+            let context: String?
+            do { context = try ArchReferences.encode(bead.archRefs, into: agentContexts[bead.tempId]) }
+            catch let error as ExecutionBlockError { return .failed("\(description): \(error.message)") }
+            catch { return .failed("\(description): \(error)") }
+            if let context { args += ["--agent-context", context] }
             args += ["--actor", actor, "--json"]
             switch await exec(args, description: description, project: project) {
             case .failure(let error): return .failed(error.message)

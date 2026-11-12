@@ -3728,8 +3728,9 @@ under a package; a symbol is `<module>#<name>`, and a method in a type
 `<module>#<Type>.<method>`. A created task's `archRefs` cite them; `ChangeSetValidator` keeps only keys `PlanArchKeys` (IntakeKit's
 small copy of the key and fence rules, which cannot import FleetKit) finds in the plan, and `ArchOutlineCrossCheckTests` pins both
 copies to the same keys. Encode and the change-set rounds list the keys (`RoundPrompts.archCatalogue`); every plan-writing round
-carries `RoundPrompts.archBlockRules`. `TaskSet.Node.archRefs` is what the inspector reads, and `BeadWriter` appends an
-"Architecture references" section (`ArchReferences`) to a written task.
+carries `RoundPrompts.archBlockRules`. `TaskSet.Node.archRefs` is what the inspector reads, and `BeadWriter` writes a task's refs into its
+`br` `agent_context` at `flight_deck.architecture` (`ArchReferences`), merged beside `flight_deck.execution`, so `br show` and a
+claim print them to the agent working the task and the description stays the person's text.
 
 **The viewer (`Sources/ArchView/`).** One SwiftUI folder compiled into both app targets (`project.yml`, as `ProviderKit`).
 `ArchViewState` (FleetKit, tested in the logic lane) holds the filter, the open and closed overrides and the flat `rows`; `ArchViewModel`

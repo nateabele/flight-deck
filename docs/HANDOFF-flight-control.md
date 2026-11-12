@@ -303,8 +303,9 @@ The data lives in `~/Library/Application Support/Flight Deck/intakes/<uuid>/`. A
   - **Architecture refs (plan architecture view).** A new task may carry `archRefs` (`[String]`, entry
     keys of the plan's `fd-arch` block). Additive: absent when nil, so old change sets keep their bytes. `ChangeSetValidator`'s
     `knownArchKeys` (`PlanArchKeys.keys(in:)`, `Set()` for a plan with no block) drops unknown keys with a warning; nil skips
-    the check. Same `replace` rule as `visualRefs`. `TaskSet.Node.archRefs` is what the inspector reads; `BeadWriter` writes an
-    "Architecture references" section (`ArchReferences`) into the task's description. The strict op schema lists `archRefs` on every op.
+    the check. Same `replace` rule as `visualRefs`. `TaskSet.Node.archRefs` is what the inspector reads; `BeadWriter` writes them into the task's
+    `br` `agent_context` JSON at `flight_deck.architecture` (`{"v":1,"refs":[...]}`, `ArchReferences`), merged beside the execution
+    block; the description is left alone. The strict op schema lists `archRefs` on every op.
 - **`DriftClassifier`** compares each op's precondition with the live graph. The result is
   `holds`, `drifted` or `impossible`.
 - **Release** (`IntakeService.runRelease`):

@@ -114,31 +114,46 @@ final class ArchRefsTests: XCTestCase {
         XCTAssertEqual(tasks.node("new:t2")?.archRefs, [])
     }
 
-    // MARK: - The written task's description
+    // MARK: - The written task's agent_context
 
-    func testArchReferencesAppendASectionThatReadsBack() {
-        let text = ArchReferences.appending(to: "Build it.", refs: ["a.mts#f", "packages/server"])
-        XCTAssertEqual(text, "Build it.\n\n\(ArchReferences.heading)\n- `a.mts#f`\n- `packages/server`")
-        XCTAssertEqual(ArchReferences.refs(in: text), ["a.mts#f", "packages/server"])
+    private func object(_ json: String?) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(XCTUnwrap(json).utf8)) as? [String: Any])
     }
 
-    func testArchReferencesComeAfterFidelityReferencesAndStillReadBack() {
-        let fidelity = FidelityReferences.appending(to: "Build it.", refs: [VisualRef(visualID: "v")], slug: "plan")
-        let text = ArchReferences.appending(to: fidelity, refs: ["a.mts"])
-        XCTAssertTrue(text.hasPrefix(fidelity))
-        XCTAssertEqual(ArchReferences.refs(in: text), ["a.mts"])
+    func testRefsGoUnderFlightDeckArchitectureAndReadBack() throws {
+        let context = try ArchReferences.encode(["a.mts#f", "packages/server"], into: nil)
+        let fd = try XCTUnwrap(try object(context)["flight_deck"] as? [String: Any])
+        let arch = try XCTUnwrap(fd["architecture"] as? [String: Any])
+        XCTAssertEqual(arch["v"] as? Int, 1)
+        XCTAssertEqual(arch["refs"] as? [String], ["a.mts#f", "packages/server"])
+        XCTAssertEqual(ArchReferences.refs(inAgentContext: context), ["a.mts#f", "packages/server"])
     }
 
-    func testNothingToCiteLeavesTheDescriptionAlone() {
-        XCTAssertEqual(ArchReferences.appending(to: "d", refs: nil), "d")
-        XCTAssertEqual(ArchReferences.appending(to: "d", refs: []), "d")
-        XCTAssertEqual(ArchReferences.refs(in: "d"), [])
-        XCTAssertEqual(ArchReferences.appending(to: "", refs: ["a.mts"]), "\(ArchReferences.heading)\n- `a.mts`")
+    /// The execution block and anything another tool keeps in `agent_context` survive the write,
+    /// and an execution re-route written afterwards keeps the refs.
+    func testWritingKeepsEveryOtherKeyAndSurvivesAnExecutionRewrite() throws {
+        let existing = #"{"constraints":["no network"],"flight_deck":{"execution":{"v":1,"kind":"x"}}}"#
+        let merged = try ArchReferences.encode(["a.mts"], into: existing)
+        let root = try object(merged)
+        XCTAssertEqual(root["constraints"] as? [String], ["no network"])
+        XCTAssertEqual(((root["flight_deck"] as? [String: Any])?["execution"] as? [String: Any])?["kind"] as? String, "x")
+        XCTAssertEqual(ArchReferences.refs(inAgentContext: merged), ["a.mts"])
     }
 
-    func testTheSectionReadsOnlyItsOwnBulletList() {
-        let text = "\(ArchReferences.heading)\n- `a.mts`\n- `b.mts`\n\nOther text\n- `c.mts`"
-        XCTAssertEqual(ArchReferences.refs(in: text), ["a.mts", "b.mts"])
+    func testNothingToCiteLeavesTheContextAlone() throws {
+        XCTAssertNil(try ArchReferences.encode(nil, into: nil))
+        XCTAssertNil(try ArchReferences.encode([], into: nil))
+        XCTAssertEqual(try ArchReferences.encode([], into: #"{"a":1}"#), #"{"a":1}"#)
+        XCTAssertEqual(ArchReferences.refs(inAgentContext: nil), [])
+        XCTAssertEqual(ArchReferences.refs(inAgentContext: #"{"flight_deck":{}}"#), [])
+    }
+
+    /// Another tool owns a context that is not a JSON object: never overwrite it.
+    func testAContextThatIsNotAnObjectIsRefused() {
+        XCTAssertThrowsError(try ArchReferences.encode(["a.mts"], into: "[1,2]"))
+        XCTAssertThrowsError(try ArchReferences.encode(["a.mts"], into: #"{"flight_deck":"x"}"#))
+        XCTAssertEqual(ArchReferences.refs(inAgentContext: "not json"), [])
+        XCTAssertEqual(ArchReferences.refs(inAgentContext: #"{"flight_deck":{"architecture":{"refs":[1,"a"]}}}"#), ["a"])
     }
 
     // MARK: - The prompts and schema
@@ -175,6 +190,14 @@ final class ArchRefsTests: XCTestCase {
             XCTAssertTrue(p.contains("- `a.mts`"), p)
             XCTAssertTrue(p.contains("In a `replace`, null keeps the task's current `archRefs`; send `[]` only to drop them."), p)
         }
+    }
+
+    /// The refs travel in the task's agent context, so the agent is never told to expect, or
+    /// told not to write, a description section for them.
+    func testTheCatalogueSaysFlightDeckStoresTheRefsWithTheTask() {
+        let text = RoundPrompts.archCatalogue(["a.mts"])
+        XCTAssertFalse(text.contains("Architecture references"), text)
+        XCTAssertTrue(text.contains("Flight Deck stores `archRefs` with the task; do not repeat them in its description."), text)
     }
 
     func testAPlanWithNoBlockGetsNoArchitectureListInAnyChangeSetRound() {
@@ -229,19 +252,4 @@ final class ArchRefsTests: XCTestCase {
         XCTAssertEqual(try bead(v.changeSet).archRefs, ["b.mts", "a.mts"])
         XCTAssertEqual(v.warnings.count, 1)
     }
-
-    /// A7: the section reads through CRLF and is the last one with exactly its heading.
-    func testTheSectionReadsThroughCRLF() {
-        let text = "Build.\r\n\r\n\(ArchReferences.heading)\r\n- `a.mts`\r\n- `b.mts`"
-        XCTAssertEqual(ArchReferences.refs(in: text), ["a.mts", "b.mts"])
-    }
-
-    func testAQuotedHeadingInTheUsersTextDoesNotShadowTheAppendedSection() {
-        let description = "Spec says:\n\(ArchReferences.heading)\n- `fake`\n\nBuild it."
-        let text = ArchReferences.appending(to: description, refs: ["real.mts"])
-        XCTAssertEqual(ArchReferences.refs(in: text), ["real.mts"])
-        XCTAssertEqual(ArchReferences.refs(in: description), ["fake"], "with nothing appended, the only heading is read")
-        XCTAssertEqual(ArchReferences.refs(in: "\(ArchReferences.heading) extra\n- `x`"), [])
-    }
-
 }
