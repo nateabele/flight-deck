@@ -19,6 +19,38 @@ final class ClaudeTimelineMapperTests: XCTestCase {
         ClaudeTimelineMapper.items(inLine: line, at: offset)
     }
 
+    // MARK: Slash commands
+
+    /// A plugin's slash command is written as a `system` record (`local_command`), not a
+    /// `user` one — copied from the transcript of the 2026-11-11 lost `/switch-account`. Dropped,
+    /// the phone could never see the command it typed, and reported it `neverApplied`.
+    func testALocalCommandRecordIsMappedAsNotices() {
+        let items = items(#"""
+            {"parentUuid":"9","isSidechain":false,"type":"system","subtype":"local_command","content":"<command-name>/switch-account</command-name>\n            <command-message>switch-account</command-message>\n            <command-args></command-args>","level":"info","timestamp":"2026-11-11T23:03:13.251Z","uuid":"2298","isMeta":false}
+            """#)
+        XCTAssertEqual(items.map(\.kind), [.systemNotice, .systemNotice])
+        XCTAssertEqual(items.map(\.body.tool), ["command-name", "command-message"])
+        XCTAssertEqual(items[0].body.text, "/switch-account")
+        XCTAssertEqual(items[0].at, "2026-11-11T23:03:13.251Z")
+        XCTAssertEqual(items[0].id, TimelineItem.identifier(offset: 100, index: 0))
+    }
+
+    /// Its reply is a second `local_command` record, and it is what the reader wants to see.
+    func testALocalCommandsOutputIsANotice() {
+        let items = items(#"""
+            {"isSidechain":false,"type":"system","subtype":"local_command","content":"<local-command-stdout>flight-deck: Moving this conversation.</local-command-stdout>","timestamp":"2026-11-11T23:03:13.251Z","isMeta":false}
+            """#)
+        XCTAssertEqual(items.map(\.body.tool), ["local-command-stdout"])
+        XCTAssertEqual(items.map(\.body.text), ["flight-deck: Moving this conversation."])
+    }
+
+    /// Every other `system` record stays off the timeline: claude's own bookkeeping.
+    func testOtherSystemRecordsAreNotMapped() {
+        XCTAssertTrue(items(#"""
+            {"isSidechain":false,"type":"system","subtype":"turn_duration","content":"<command-name>/x</command-name>","isMeta":false}
+            """#).isEmpty)
+    }
+
     // MARK: Harness-injected records are not the user talking
 
     /// The bug this exists for: a task notification rendered under a "You" heading, because
