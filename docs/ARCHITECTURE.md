@@ -619,10 +619,23 @@ app updates. How each agent receives them, each probed against the installed CLI
 | Agent | Skills | Orientation |
 |---|---|---|
 | claude | the plugin (`--plugin-dir`) | `hooks.json` SessionStart runs `scripts/session-start.sh`, which prints the file |
-| codex | `CodexBundledSkill.launchSet` copied into the account's codex home | one developer message through `thread/inject_items` after `thread/start` (`CodexAdapter.orient`); `developerInstructions` would replace the user's own, and a `-c` hook is never trusted |
+| codex | `CodexBundledSkill.launchSet` copied into the account's codex home | one developer message through `thread/inject_items` after `thread/start` (`CodexAdapter.orient`); `developerInstructions` would replace the user's own, and a `-c` hook is only run once it is trusted (see `/switch-account` below) |
 | OpenCode | `skills.paths` in `OPENCODE_CONFIG_CONTENT` on the server | `instructions` in the same value; both merge over the user's config (`OpenCodeServer.spawn`) |
 | Gemini (agy) | `AgentOrientation.homeSkills` (the launch set plus `peer-messaging`) copied into `~/.gemini/config/skills/` | a managed plugin, `~/.gemini/config/plugins/flightdeck-orientation/`, whose SessionStart hook prints agy's `injectSteps` JSON, only when `FLIGHT_DECK_SESSION_ID` is set (`AgyOrientation`); agy has no per-session way to load either |
 | grok | `AgentOrientation.homeSkills` copied into `$GROK_HOME/skills/` | `--rules '<the file, on one line>'` on launch and resume (`GrokAdapter.rulesFlag`); grok appends it to the system prompt for that process. A grok SessionStart hook runs, but its output never reaches the model |
+
+`/switch-account` is a hook, not a skill, in every agent; its `switch-account` skill (in the launch
+set, so in codex and grok, not in agy: `AgentOrientation.agySkills`) is only the model's fallback.
+Claude draws a pane from a function hook. Codex's and grok's TUIs draw nothing a third party can
+fill, so each runs a blocking `UserPromptSubmit` hook, `scripts/prompt-hook.sh`, which hands the
+payload to `flightdeck account prompt-hook --agent codex|grok` (below). grok gets
+`$GROK_HOME/commands/switch-account.md` (its `/` menu lists flat `commands/*.md`) and
+`$GROK_HOME/hooks/flightdeck.json` (`GrokHomeFiles`; a user-visible file, shown in `/hooks`, that the
+product owner accepted for this feature, written by `installForLaunch` and never by a Debug build).
+Codex's `/` menu lists no skills and refuses an unknown slash command, so its entry is the `$`
+menu's `[Skill] switch-account`, i.e. `$switch-account` (the hook also takes `$flightdeck-switch-account`, the folder's name), submitted as literal text the hook sees; the hook
+itself is in the `config` of `thread/start` and `thread/resume` on the shared daemon
+(`CodexSwitchAccountHook`), never in the user's `hooks.json`.
 
 grok and gemini tabs mint their own conversation id, so `createSession` never calls their
 `prepare`; it runs `AgentOrientation.installForLaunch` before their tab launches instead. An
@@ -2458,7 +2471,55 @@ pool, each with email (when known), headroom state and `isCurrent`. `switch` ans
 `{ ok, message, to? }` synchronously and schedules the move (see "Smart sleep moves the lease").
 `flightdeck account list [--json] [--session S]` and `flightdeck account switch TARGET… [--session S]`
 default to `self` and print prose to a pipe unless `--json` is given; a refusal is exit 1 with the
-message on stderr. The bundled Claude plugin's mod (`Resources/ClaudePlugin/hooks/switch-account.tsx`,
+message on stderr.
+
+**A third request, `account.pick`** (`FleetRequest.accountPick(session:)`, answered with the same
+`.accountSwitched` frame, local only, scoped exactly like `account.switch`), asks the app to show
+its own account picker over the tab. `SessionStore.requestAccountPick` refuses what
+`requestAccountSwitch` would (in the same words, opening nothing), otherwise selects the tab, sets
+`accountPickRequest` and answers at once with `Choose an account in Flight Deck.`. `RootView` presents
+`AccountPickerSheet` from that state (`.sheet(item:)`, like the swarm launch sheet): pools with
+their members indented, then the unpooled accounts, each with its fullest usage window, the current
+account marked and not a choice, Esc closing it; a row calls `requestAccountSwitch`, so the move is
+the one above. `flightdeck account pick [--session S]` is its verb. This is the menu that
+codex and grok get, since neither can draw one.
+
+**`flightdeck account prompt-hook --agent codex|grok`** (hidden from help; `AccountPromptHook`,
+`AccountPromptHookEntry`) is what those agents' hooks run. It reads the payload's `prompt`, matches
+the trimmed text against `^[/$](flightdeck-)?switch-account([ \t]+(.*))?$` on one line (anything else
+exits 0 and prints nothing: the prompt goes through), finds the tab, runs `account pick` (no
+argument) or `account switch -- <argument>` through the ordinary `CLIRunner`, and BLOCKS the prompt
+with the one-line answer: grok stdout `{"decision":"block","reason":…}`, exit 0 (the transcript
+shows `Prompt blocked by global/flightdeck: …`); codex the message on stderr and exit 2 (never an
+empty stderr, which codex counts as a failed hook; the TUI shows `Blocked by hook`). The model
+never sees the command. It exits 0 silently when the app is not running (exit 69/77), no tab
+resolves, or nothing answers within 10 s, so the same agent run outside Flight Deck is
+unaffected.
+
+*Finding the tab.* grok's hook inherits the tab's environment: `FLIGHT_DECK_SESSION_ID`. Codex's runs
+inside the shared app-server, whose environment is whichever tab started it, so its token may be a
+closed tab's or an earlier run's. The verb drops `FLIGHT_DECK_CALLER`, presents the payload's
+`session_id` (the codex thread id, which is the tab's pinned conversation) as `CODEX_THREAD_ID`,
+and asks `whoami`; the app maps thread to tab as it already does for a command codex ran
+(`ControlCallerHello`, `SessionStore.codexTab`). The script gets the CLI and the control socket as
+arguments (`prompt-hook.sh codex CLI SOCKET`), because a daemon's environment has neither.
+
+*Codex trust.* Codex runs a hook only once `$CODEX_HOME/config.toml` holds
+`[hooks.state."<key>"] trusted_hash` for it, and a session-flag hook is never trusted by itself;
+untrusted, the TUI asks the user to review it. After `thread/start` and `thread/resume`
+`CodexAdapter.trustSwitchAccountHook` reads `hooks/list {threadId}`, takes the entries that are
+`source: sessionFlags`, command hooks running exactly Flight Deck's command and not yet
+`trusted` (`CodexSwitchAccountHook.trustEdits`; no other hook, the user's own included, is ever
+trusted), and writes the key's `currentHash` with `config/batchWrite` and `reloadUserConfig: true`,
+which applies to the already-loaded thread with no restart (probed on codex-cli 0.167.2). The hash
+depends only on the handler, so after the first thread `hooks/list` says `trusted` and nothing is
+written. A thread that was already loaded in the daemon when the app started keeps the config it
+was loaded with (resume overrides apply only on load), so its hook arrives with the next load; the
+skill covers the gap. grok: after a block it may draw a card under the prompt (`1 Edit`, `2 Resend`,
+`3 Discard`); `SessionStore.dismissGrokBlockedPromptCard` watches the tab's screen for about three
+seconds after any `account.pick`/`account.switch` on a grok tab and, only while that card is up,
+sends `3` as a key and, only if the card is still there, Return. It reads and sets no focus, so it
+does not fight the picker sheet. The bundled Claude plugin's mod (`Resources/ClaudePlugin/hooks/switch-account.tsx`,
 named in `hooks.json` `modules`) registers a bare `/switch-account` only in a tab that has
 `FLIGHT_DECK_SESSION_ID` and `FLIGHTDECK_CLI`, calls those two verbs, and draws a pane of
 `Button` rows (pools, their members indented, then unpooled accounts) for the bare form. Its tests

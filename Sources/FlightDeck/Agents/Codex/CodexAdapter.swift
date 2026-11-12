@@ -196,6 +196,29 @@ struct CodexAdapter: AgentAdapter {
     /// sends nothing. See `orient` in `prepare` for how it reaches the model.
     var orientation: String?
 
+    /// The `/switch-account` hook given to every thread on the shared daemon, or nil for none (a
+    /// Debug build, a bundle without the plugin, a codex with no shared daemon). Set by
+    /// `SessionStore.startCodex` with `orientation`. See `CodexSwitchAccountHook`.
+    var switchAccountHook: CodexSwitchAccountHook?
+
+    /// Trusts `switchAccountHook` on `threadID`, so codex runs it and the TUI that attaches next
+    /// does not ask the user to review it. Idempotent and quiet: a hook that is already trusted
+    /// (every thread after the first) costs one `hooks/list` and no write. Best effort, like
+    /// `orient`: a thread whose hook could not be trusted still works, and `$switch-account`
+    /// then reaches the model, whose skill runs the same CLI.
+    private func trustSwitchAccountHook(_ threadID: String) async {
+        guard sharedSocketPath != nil, let hook = switchAccountHook else { return }
+        do {
+            let listing = try await rpc.request("hooks/list", ["threadId": threadID], timeoutSeconds: readTimeout)
+            let edits = hook.trustEdits(fromHooksList: listing)
+            guard !edits.isEmpty else { return }
+            _ = try await rpc.request("config/batchWrite", CodexSwitchAccountHook.batchWriteParams(edits),
+                                      timeoutSeconds: readTimeout)
+        } catch {
+            NSLog("[CodexAdapter] could not trust the /switch-account hook on thread \(threadID): \(error)")
+        }
+    }
+
     /// Start, then name, then archive/unarchive. NOT optional and NOT reorderable.
     ///
     /// `thread/start` does not persist anything: no `threads` row, no rollout file, even
@@ -337,6 +360,7 @@ struct CodexAdapter: AgentAdapter {
         // caller that sees `prepare` fail here knows to retry or fall back, rather than
         // discovering the break only when the terminal reports it.
         await orient(raw)
+        await trustSwitchAccountHook(raw)
 
         if sharedSocketPath == nil {
             _ = try await rpc.request("thread/archive", ["threadId": raw])
@@ -418,7 +442,7 @@ struct CodexAdapter: AgentAdapter {
     /// `thread/start`/`thread/resume` params carrying this tab's settings, permissions
     /// included. On the shared daemon the control-access grant rides in `config` too, since
     /// the `--remote` TUI cannot take it as flags.
-    private func sessionParams(_ options: AgentOptions, cwd: String) -> [String: Any] {
+    func sessionParams(_ options: AgentOptions, cwd: String) -> [String: Any] {
         let thread = threadOptions(options)
         var params = thread.asThreadStartParams(cwd: cwd, historyMode: historyMode)
         if sharedSocketPath != nil, controlAccessSupported {
@@ -426,6 +450,11 @@ struct CodexAdapter: AgentAdapter {
             if !grant.isEmpty {
                 params["config"] = (params["config"] as? [String: Any] ?? [:]).merging(grant) { current, _ in current }
             }
+        }
+        // Daemon only: the hook runs in the app-server, and a `codex resume` TUI with its own
+        // app-server would need it as a flag and a trust of its own.
+        if sharedSocketPath != nil, let switchAccountHook {
+            params["config"] = (params["config"] as? [String: Any] ?? [:]).merging(["hooks": switchAccountHook.config]) { current, _ in current }
         }
         return params
     }
@@ -582,6 +611,7 @@ struct CodexAdapter: AgentAdapter {
             params["threadId"] = threadID
             params["excludeTurns"] = true
             _ = try? await rpc.request("thread/resume", params, timeoutSeconds: readTimeout)
+            await trustSwitchAccountHook(threadID)
         }
         return AgentBinding(
             conversationID: session.pinnedConversationID,

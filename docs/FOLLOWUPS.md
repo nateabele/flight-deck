@@ -300,6 +300,65 @@ has left the fleet.
   locked). Both were built at `f9983fe7b`. No new report has tested the case yet: a message
   whose session closes while the phone is away should now clear its row, not raise a report.
 
+## `/switch-account` in codex and grok tabs (2026-11-12)
+
+Built on a worktree branch and unit-tested; **not run in a real Flight Deck tab**, because that needs
+the app running with this build and the user's own app was not to be restarted. The hook script and
+CLI verb were probed against real grok 1.0.77 and codex-cli 0.167.2 in tmux with throwaway homes
+(see ARCHITECTURE.md, "Agent orientation" and "A third request, `account.pick`"). A manual
+checklist for a Release build on a Mac with two accounts per agent:
+
+1. **grok, bare.** In a grok tab, type `/` and see `/switch-account` in the menu, then submit it bare.
+   The tab shows `Prompt blocked by global/flightdeck: Choose an account in Flight Deck.`, the
+   picker sheet opens over the window with the tab selected, and the model gets no turn (no token
+   spend). Esc closes the sheet and the terminal has the keyboard back.
+2. **grok, card.** Look for a card under the blocked prompt (`┃ /switch-account` over `1 Edit`,
+   `2 Resend`, `3 Discard`). It did **not** appear in the tmux probes of 1.0.77 (the transcript line
+   and a paused-queue toast only), though the task brief saw it. If it appears, it must be gone within
+   about three seconds without anything typed into the composer. If it appears and is not cleared,
+   read `GrokScreen.hookBlockedCardDiscardKey` against the real screen. If a draft was in the
+   composer, it must still be there.
+3. **grok, with an argument.** `/switch-account <email>` moves the tab with no picker, the tab
+   restarts on that account, and the conversation continues. `/switch-account nonsense` blocks with
+   the "no account matches" sentence and moves nothing.
+4. **grok, a pick.** Choose a row in the sheet: the sheet shows the answer, closes, the tab moves.
+5. **codex, trust.** Open a codex tab on a codex home that has never run this build. The TUI must
+   not show "Hooks need review". `$CODEX_HOME/config.toml` gains exactly one
+   `[hooks.state."/<session-flags>/config.toml:user_prompt_submit:0:0"]` table with a `trusted_hash`,
+   and nothing in `hooks.json`. Open a second tab: the file does not change.
+6. **codex, the `$` menu.** Type `$` and see `[Skill] switch-account` (probed: the menu lists the
+   skill by its frontmatter name, so `$flightdeck-switch-account` finds nothing there, though the
+   hook accepts it). Submit it bare: `• Blocked by hook` with
+   `Choose an account in Flight Deck.`, the picker opens on the right tab. Do it with two codex
+   tabs open on the same account, and from the second one: the picker must be for the tab you typed in
+   (the shared daemon's environment names the first tab's token; the hook sends the thread id).
+7. **codex, `/switch-account`.** Typing it is refused by codex itself ("Unrecognized command"), as
+   before; nothing is submitted. Not fixable from here.
+8. **Outside Flight Deck.** Run `grok` and `codex` in an ordinary terminal with the app closed and
+   with it open: `/switch-account`, `$switch-account` and ordinary prompts behave as if no
+   hook were installed (the model, reading the skill, runs `flightdeck account pick`, which fails plainly).
+9. **Restore.** Quit and reopen Flight Deck with a codex tab open. The daemon outlives the app and
+   keeps the thread it loaded, whose config predates this build or carries the old hook path: its
+   hook may be missing until the thread reloads (close and reopen the tab). `$switch-account`
+   still works through the model, which runs `flightdeck account pick`.
+10. **Debug and Release together.** Neither a Debug build nor the tests write the hook files, the
+    skill or the trust. If you run a Debug build next to the release app on one codex home, only the
+    release app's tabs have the hook.
+
+Known limits, not fixed here:
+
+- **No removal.** Nothing deletes `$GROK_HOME/hooks/flightdeck.json`, `commands/switch-account.md` or
+  the codex trust entry when the app is uninstalled. The hook script ignores a prompt outside a
+  Flight Deck tab, so a leftover is inert; a user who wants it gone deletes the two grok files and
+  the `hooks.state` table.
+- **A codex without the shared daemon** (older than 0.163.0) gets no hook, only the skill: its TUI
+  runs its own app-server, where the hook would need a `-c` flag and a trust of its own.
+- **A CLI too old for the verb** exits 2 on the usage error, which both agents read as a block. The
+  script and the CLI ship in one bundle and the hook names the running build's CLI, so this needs a
+  plugin copy newer than the CLI it is pointed at.
+- **Gemini/agy is left out on purpose** (one keyring account, no conversation transfer), and the
+  skill is not copied into its home.
+
 ## Phone HTML file preview (2026-11-11)
 
 Landed in `071c692b0` (`HTMLFileView.swift`: `HTMLFileScope`, `HTMLFileSchemeHandler`,

@@ -265,6 +265,11 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// label or id (`flightdeck account switch`). Answered with `WireAccountSwitchResult`
     /// BEFORE the move starts: the agent that asked is the one the move retires.
     case accountSwitch(session: UUID, target: String)
+    /// Asks the app to show its account picker over tab `session` (`flightdeck account pick`,
+    /// the codex and grok prompt hooks, which cannot draw a pane of their own). Answered at once
+    /// with the same `WireAccountSwitchResult` as `accountSwitch`: `ok` means the picker is up,
+    /// and the move, if the user chooses one, is a later `requestAccountSwitch` in the app.
+    case accountPick(session: UUID)
     /// Moves tab `session`'s conversation into the project at `projectPath`, an absolute path
     /// that need not be open yet (`flightdeck move`): its transcript, the agent's working
     /// directory, and the tab's place in the sidebar. Answered with `WireProjectMoveResult`
@@ -305,6 +310,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case hostInfo = "host.info"
         case accountList = "account.list"
         case accountSwitch = "account.switch"
+        case accountPick = "account.pick"
         case sessionMove = "session.move"
         case fileRead = "file.read"
     }
@@ -384,6 +390,9 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             try c.encode(Op.accountSwitch, forKey: .op)
             try c.encode(session, forKey: .session)
             try c.encode(target, forKey: .target)
+        case .accountPick(let session):
+            try c.encode(Op.accountPick, forKey: .op)
+            try c.encode(session, forKey: .session)
         case .sessionMove(let session, let projectPath):
             try c.encode(Op.sessionMove, forKey: .op)
             try c.encode(session, forKey: .session)
@@ -487,6 +496,8 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case .accountSwitch:
             self = .accountSwitch(session: try c.decode(UUID.self, forKey: .session),
                                   target: try c.decode(String.self, forKey: .target))
+        case .accountPick:
+            self = .accountPick(session: try c.decode(UUID.self, forKey: .session))
         case .sessionMove:
             self = .sessionMove(session: try c.decode(UUID.self, forKey: .session),
                                 projectPath: try c.decode(String.self, forKey: .projectPath))

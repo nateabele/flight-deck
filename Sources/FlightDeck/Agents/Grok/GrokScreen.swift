@@ -130,6 +130,31 @@ enum GrokScreen {
         !cardRows(inViewport: viewport).isEmpty || viewport.contains(cardBarToken)
     }
 
+    /// The key that discards the card grok draws under a prompt its hook blocked, or nil when no
+    /// such card is up:
+    /// ```text
+    ///   ┃ /switch-account work@example.com
+    ///   ┃ 1 Edit
+    ///   ┃ 2 Resend
+    ///   ┃ 3 Discard
+    /// ```
+    /// All three rows must be there. `Edit` or `Discard` alone is some other card, or a transcript
+    /// line quoting one, and a key sent into it would answer a question nobody asked.
+    static func hookBlockedCardDiscardKey(inViewport viewport: String) -> Character? {
+        var keys: [String: Character] = [:]
+        for line in viewport.components(separatedBy: "\n") {
+            let lead = trimmedLeading(line)
+            guard lead.first == cardRule else { continue }
+            let words = trimmedLeading(String(lead.dropFirst())).split(separator: " ", omittingEmptySubsequences: true)
+            guard words.count >= 2, words[0].count == 1, let key = words[0].first, key.isNumber else { continue }
+            // grok may draw a radio marker between the key and the label.
+            let label = (words[1] == "(●)" || words[1] == "(○)") && words.count >= 3 ? words[2] : words[1]
+            let name = stripScrollbar(String(label))
+            if ["Edit", "Resend", "Discard"].contains(name) { keys[name] = key }
+        }
+        return keys.count == 3 ? keys["Discard"] : nil
+    }
+
     /// Does `row` read `label`? A question row is `<label>  <description>`, so the label must
     /// be a prefix that ends at the end of the row or at whitespace — `Red` reads `Red   Choose
     /// red.`, and does not read `Reddish`.

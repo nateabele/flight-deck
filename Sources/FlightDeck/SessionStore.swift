@@ -419,6 +419,11 @@ final class SessionStore: ObservableObject {
         swarmLaunchRequest = SwarmLaunchRequest(project: project, filter: filter, title: title)
     }
 
+    /// The account picker `RootView` presents over a tab: set by `requestAccountPick` (`account.pick`,
+    /// what `/switch-account` does in a codex or grok tab), cleared by the sheet itself. Transient
+    /// like `swarmLaunchRequest`: a picker left open across a relaunch has no tab to move.
+    @Published var accountPickRequest: AccountPickRequest?
+
     /// Weak: `GhosttyApp.shared` is a process-wide static that owns itself for the life of
     /// the process (see `GhosttyApp.shared`'s doc comment); the store must not co-own it.
     private weak var provider: SurfaceProvider?
@@ -1811,6 +1816,7 @@ final class SessionStore: ObservableObject {
         guard let session = session(for: id), let resolver = accountResolver else {
             return WireAccountSwitchResult(ok: false, message: "No such tab.")
         }
+        dismissGrokBlockedPromptCard(id)
         if let refusal = accountSwitchRefusal(for: session) { return WireAccountSwitchResult(ok: false, message: refusal) }
         let current = account(for: session)
         switch resolver.switchDecision(agent: session.agent, project: session.workingDirectory,
@@ -1829,6 +1835,62 @@ final class SessionStore: ObservableObject {
             let message = "Moving this conversation to “\(account.displayName)”. Anything still running stops first and picks up again there."
             return WireAccountSwitchResult(ok: true, message: note.map { "\($0) \(message)" } ?? message,
                                            to: account.displayName)
+        }
+    }
+
+    /// Why tab `id` cannot move right now, in the words `account.switch` answers with, or nil when
+    /// it can. What the picker shows in place of its rows if the tab changed after it opened.
+    func accountMoveRefusal(for id: UUID) -> String? {
+        guard let session = session(for: id) else { return "This tab is gone." }
+        return accountSwitchRefusal(for: session)
+    }
+
+    /// Handles `account.pick`: selects the tab and presents the account picker over it, and answers
+    /// at once. A tab that cannot move is refused here, in the words the picker would show, so the
+    /// hook that asked can say it in the agent's own screen and no empty picker opens.
+    func requestAccountPick(_ id: UUID) -> WireAccountSwitchResult {
+        guard let session = session(for: id), accountResolver != nil else {
+            return WireAccountSwitchResult(ok: false, message: "No such tab.")
+        }
+        dismissGrokBlockedPromptCard(id)
+        if let refusal = accountSwitchRefusal(for: session) { return WireAccountSwitchResult(ok: false, message: refusal) }
+        selectSession(id)
+        accountPickRequest = AccountPickRequest(session: id)
+        return WireAccountSwitchResult(ok: true, message: "Choose an account in Flight Deck.")
+    }
+
+    /// How often, and how many times, to look for the card grok draws under a prompt a hook
+    /// blocked. About three seconds: it appears the moment the hook returns, which is before the
+    /// reply that started this look has been read.
+    var grokBlockedCardPoll: Duration = .milliseconds(150)
+    static let grokBlockedCardAttempts = 20
+
+    /// Clears the card grok draws under a prompt its `UserPromptSubmit` hook blocked: the prompt
+    /// as typed over `1 Edit`, `2 Resend`, `3 Discard`. Left up, it sits over the composer (and,
+    /// answered wrongly, resends `/switch-account` to the hook); `3` discards it. Only ever a
+    /// no-op on any other screen: the digit goes out only while the card is on screen, and the
+    /// Return only if the card is STILL there after it, because a digit that already discarded
+    /// the card would otherwise send that Return into the composer, submitting a draft.
+    ///
+    /// Keys go straight to the surface and read no focus, so the picker sheet that is up over
+    /// the window at the same time is not disturbed. A tab that is not grok does nothing.
+    func dismissGrokBlockedPromptCard(_ id: UUID) {
+        guard session(for: id)?.agent == .grok else { return }
+        Task { @MainActor [weak self] in
+            for _ in 0..<Self.grokBlockedCardAttempts {
+                guard let self else { return }
+                let injector = self.injectorOverride ?? self.surfaces[id]
+                if let injector, let key = injector.readViewport().flatMap(GrokScreen.hookBlockedCardDiscardKey) {
+                    injector.sendCharacterKey(key)
+                    try? await Task.sleep(for: self.grokBlockedCardPoll)
+                    if let injector = self.injectorOverride ?? self.surfaces[id],
+                       injector.readViewport().flatMap(GrokScreen.hookBlockedCardDiscardKey) != nil {
+                        injector.sendReturn()
+                    }
+                    return
+                }
+                try? await Task.sleep(for: self.grokBlockedCardPoll)
+            }
         }
     }
 
@@ -4711,6 +4773,13 @@ final class SessionStore: ObservableObject {
             // builder); the flags need both, and neither write depends on the other's order.
             stack.adapter.controlAccessSupported = CodexVersionProbe.supportsControlAccess(version)
             stack.adapter.orientation = AgentOrientation.text(root: AgentOrientation.root())
+            // Not from a Debug build: the trust it writes names this build's plugin copy and CLI in
+            // the user's real codex config, and the release app's own trust for its hook would then
+            // read as modified (the same sharing that keeps Debug from installing skills).
+            if !SessionDaemon.isDebugBuild {
+                stack.adapter.switchAccountHook = CodexSwitchAccountHook.resolve(
+                    script: AgentOrientation.promptHookScript(), cli: RouteShims.bundledCLI(), socket: controlSocket)
+            }
             // Here rather than at app launch, so a user who never opens a codex tab never gets
             // a file written into their codex home. It also runs before any of this account's
             // tabs spawns its TUI, so even the first tab starts with the skill on disk. It is
