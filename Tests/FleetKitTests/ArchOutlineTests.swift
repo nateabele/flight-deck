@@ -273,6 +273,14 @@ final class ArchOutlineTests: XCTestCase {
 
     // MARK: - The mockup's sample
 
+    /// IntakeKit's tests and the cross-check read the sample from a fixture; it must be this one.
+    func testTheSharedFixtureIsTheMockupsSample() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(
+            forResource: "mockup-sample", withExtension: "fd-arch.txt", subdirectory: "Fixtures/Arch"))
+        let text = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertEqual(text.trimmingCharacters(in: .newlines), Self.sample)
+    }
+
     func testTheSampleParsesToTheMockupsTree() throws {
         let o = parse(Self.sample)
         XCTAssertEqual(o.roots.map(\.text), ["packages/server", "packages/sdk"])

@@ -281,10 +281,14 @@ public struct RoundContext: Sendable {
     public var threadDecisions: [ThreadDecision]
     /// The plan's visuals a task may cite (spec §12), for encode. Empty for a plan with none.
     public var visuals: [VisualCatalogueEntry]
+    /// The entry keys of the plan's `fd-arch` block(s), a task may cite in `archRefs`, for encode
+    /// and the change-set rounds. Empty for a plan with no block.
+    public var archKeys: [String]
     public init(intent: String, qa: [TriageExchange], graphFile: String, agentsFile: String?,
                 readmeFile: String?, notes: [PlanNote] = [], noteVersions: [UUID: String] = [:], humanEdits: String? = nil,
                 observedAt: Date, kinds: [TaskKind] = [], threadDecisions: [ThreadDecision] = [],
-                visuals: [VisualCatalogueEntry] = []) {
+                visuals: [VisualCatalogueEntry] = [], archKeys: [String] = []) {
+        self.archKeys = archKeys
         self.intent = intent
         self.qa = qa
         self.graphFile = graphFile
@@ -518,6 +522,7 @@ public enum RoundPrompts {
         """
         s += lens(for: persona)
         s += steering(c)
+        s += archBlockRules
         s += """
 
 
@@ -540,7 +545,7 @@ public enum RoundPrompts {
         Read-only files:
         - The draft at \(ownDraft) (yours to revise)
         \(others)
-        \(inputFiles(c))\(steering(c))
+        \(inputFiles(c))\(steering(c))\(archBlockRules)
 
         Read that draft alongside the competing drafts, and return the edits you would make \
         to it (\(ownDraft)) — not a rewrite of the competing drafts — as `changes[]`. Each \
@@ -565,6 +570,7 @@ public enum RoundPrompts {
         \(inputFiles(c))
         """
         s += steering(c)
+        s += archBlockRules
         s += """
 
 
@@ -608,7 +614,7 @@ public enum RoundPrompts {
         disagreed-with change is NOT applied). Report your verdict on every change in \
         `verdicts`, one entry per change, where `index` is the change's 0-based position in \
         \(changesFile). Also report the counts, which must match those verdicts, and a \
-        one-line `notes` on what you did and why anything was left out.\(clusterBlock)\(visuals)
+        one-line `notes` on what you did and why anything was left out.\(clusterBlock)\(visuals)\(archBlockRules)
 
         Return only JSON matching the provided schema: \(example).
         """)
@@ -670,7 +676,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals))\(steering(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals))\(archCatalogue(c.archKeys))\(steering(c))
 
         Return only JSON matching the provided schema: `{"changeSet": {...}, "summary": "..."}`.
         """)
@@ -706,6 +712,56 @@ public enum RoundPrompts {
         """
     }
 
+    /// The architecture entries encode and the change-set rounds may cite (plan architecture view
+    /// §5), and the rule for `archRefs`. Empty for a plan with no `fd-arch` block, so such a
+    /// plan's prompt is what it always was.
+    public static func archCatalogue(_ keys: [String], patch: Bool = false) -> String {
+        guard !keys.isEmpty else { return "" }
+        let keep = " In a `replace`, null keeps the task's current `archRefs`; send `[]` only to drop them."
+        return """
+
+
+        Architecture entries in this plan (the `fd-arch` block's keys, which tasks may cite):
+        \(keys.map { "- `\($0)`" }.joined(separator: "\n"))
+
+        For each `createTask`, set `archRefs` to the keys, listed exactly as above, of the entries \
+        it implements; citing a module or type covers what is under it. Every other op, and a \
+        task that implements no entry, sets `archRefs` to null. FD adds the "Architecture \
+        references" section to the task's description itself, so do not write one.\(patch ? keep : "")
+        """
+    }
+
+    /// How a plan shows the code it changes (plan architecture view §5): the grammar by a compact
+    /// example. Every round that writes or revises plan text carries it.
+    public static let archBlockRules = """
+
+
+    Architecture block. When the plan changes code, the plan carries ONE ```fd-arch``` block in its \
+    approach section: a hierarchical diff listing every package, module and symbol the plan adds, \
+    removes, modifies or moves. Keep it current in every round that changes the approach. One entry \
+    per line, indentation nests; `+` added, `-` removed, `*` modified, `> old → new` moved, no mark \
+    for unchanged context. A line starts with a kind word (class, struct, enum, interface, protocol, \
+    type, func, method, init, const, let, var, field, case, extension, trait, impl); a bare path is a \
+    package, or under a package a module. Under a function: `params:` with one line per changed \
+    parameter, `returns: Old → New`, and `calls:` with calls that leave the module only (never calls \
+    inside it, never unchanged ones except as context). Add ` — comment` only where it says what the \
+    line cannot.
+
+    ```fd-arch
+    * packages/server
+      + src/paginator.mts
+        + func parse(raw: Record<string, unknown>) → PaginationConfig | null
+      * src/cache.mts
+        * func executeAction(action, params)
+          params:
+            + options?: ExecuteOptions
+          returns: Promise<unknown> → Promise<PageResult>
+          calls:
+            + Paginator.execute()
+      > src/http/retry.mts → src/net/retry.mts
+    ```
+    """
+
     public static func polish(_ c: RoundContext, planFile: String, changeSetFile: String, round: Int,
                                analytics: ShadowAnalytics? = nil) -> String {
         AgentVocabulary.closing("""
@@ -719,7 +775,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(steering(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))
 
         \(patchReturn)
         """)
@@ -739,7 +795,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(steering(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))
 
         \(patchReturn)
         """)
@@ -755,7 +811,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(steering(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))
 
         \(patchReturn)
         """)
@@ -804,7 +860,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(steering(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))
 
         \(patchReturn)
         """)

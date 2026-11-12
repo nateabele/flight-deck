@@ -2501,7 +2501,7 @@ final class IntakeService: ObservableObject {
         guard let i = intake(id), let am = amendments(id),
               let triaged = triageGraph(id) else { return nil }
         let cs = am.amended, stable = am.stableIndices
-        guard case .success(let v) = validate(cs, against: triaged, visuals: await knownVisuals(id)),
+        guard case .success(let v) = validate(cs, against: triaged, visuals: await knownVisuals(id), archKeys: await knownArchKeys(id)),
               let current = try? await graphReader.read(project: i.projectPath)
         else { return nil }
         let drift = DriftClassifier.classify(v, current: current)
@@ -2571,11 +2571,12 @@ final class IntakeService: ObservableObject {
         do { current = try await graphReader.read(project: i.projectPath) }
         catch { return fail(id, backTo: .review, "Could not read the task graph before release: \(error)") }
         let known = await knownVisuals(id)
+        let knownArch = await knownArchKeys(id)
         guard let triaged = triageGraph(id) else {
             return fail(id, backTo: .review, "The triage-time graph for this change set is missing or no longer validates; retry triage.")
         }
         let v: ValidatedChangeSet
-        switch validate(cs, against: triaged, visuals: known) {
+        switch validate(cs, against: triaged, visuals: known, archKeys: knownArch) {
         case .success(let good): v = good
         case .failure(let errs):
             return fail(id, backTo: .review, "The change set no longer validates: "
@@ -2605,7 +2606,7 @@ final class IntakeService: ObservableObject {
         var validated: ValidatedChangeSet?, kept: [Int] = []
         for _ in 0...ops.count {
             let (sub, map) = Self.releasable(ops, skipping: skip)
-            switch validate(ChangeSet(graphObservedAt: cs.graphObservedAt, ops: sub), against: current, visuals: known) {
+            switch validate(ChangeSet(graphObservedAt: cs.graphObservedAt, ops: sub), against: current, visuals: known, archKeys: knownArch) {
             case .success(let good):
                 validated = good; kept = map
             case .failure(let errs):

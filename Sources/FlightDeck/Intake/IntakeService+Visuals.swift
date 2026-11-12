@@ -114,10 +114,21 @@ extension IntakeService {
         }.value
     }
 
+    /// The entry keys of `id`'s plan's `fd-arch` blocks, which a task's `archRefs` may cite: empty,
+    /// never nil, for a plan with none or no plan.
+    func knownArchKeys(_ id: UUID) async -> Set<String> {
+        let (tapes, cached, _) = releaseSources(id)
+        return await Task.detached {
+            ReleasePlan.read(tapes, cached: cached).map { PlanArchKeys.keys(in: $0.markdown) } ?? []
+        }.value
+    }
+
     /// `cs` validated against `graph` with `id`'s visuals: refs to a removed visual or state are
-    /// dropped with a warning (final review A-I2, A-M5).
-    func validate(_ cs: ChangeSet, against graph: GraphSnapshot, visuals: [String: Set<String>]) -> Result<ValidatedChangeSet, ValidationErrors> {
-        ChangeSetValidator.validate(cs, against: graph, knownVisuals: Set(visuals.keys), visualStates: visuals)
+    /// dropped with a warning (final review A-I2, A-M5). `archKeys` does the same for `archRefs`
+    /// (nil skips that check).
+    func validate(_ cs: ChangeSet, against graph: GraphSnapshot, visuals: [String: Set<String>],
+                  archKeys: Set<String>? = nil) -> Result<ValidatedChangeSet, ValidationErrors> {
+        ChangeSetValidator.validate(cs, against: graph, knownVisuals: Set(visuals.keys), visualStates: visuals, knownArchKeys: archKeys)
     }
 
     /// What release writes to `docs/plans/<slug>/` (D14, §12: every plan), or nil for an intake

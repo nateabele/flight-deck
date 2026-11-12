@@ -51,10 +51,12 @@ public enum ChangeSetValidator {
     /// `knownVisuals`: the ids of the visuals the plan has. nil skips the visual check, which is
     /// right for every caller that predates visuals. `Set()` is different: it means the plan
     /// has no visuals, so every `visualRefs` entry is dropped. `visualStates` names each known
-    /// visual's states; a ref's state outside them is dropped. Drops are `warnings`, not errors.
+    /// visual's states; a ref's state outside them is dropped. `knownArchKeys` is the same for
+    /// `archRefs` (`PlanArchKeys.keys(in:)`). Drops are `warnings`, not errors.
     public static func validate(_ cs: ChangeSet, against graph: GraphSnapshot,
                                 knownVisuals: Set<String>? = nil,
-                                visualStates: [String: Set<String>] = [:]) -> Result<ValidatedChangeSet, ValidationErrors> {
+                                visualStates: [String: Set<String>] = [:],
+                                knownArchKeys: Set<String>? = nil) -> Result<ValidatedChangeSet, ValidationErrors> {
         var errors: [ValidationError] = []
         var temps = Set<String>()
         for op in cs.ops {
@@ -93,6 +95,15 @@ public enum ChangeSetValidator {
                         kept.append(ref)
                     }
                     if kept != refs { bead.visualRefs = kept; ops[i] = .createBead(bead) }
+                }
+                // The same for architecture refs: a key the plan's `fd-arch` block(s) no longer
+                // have is dropped with a warning. A plan with no block (`Set()`) drops every ref.
+                if let known = knownArchKeys, let refs = bead.archRefs {
+                    let kept = refs.filter(known.contains)
+                    for ref in refs where !known.contains(ref) {
+                        warnings.append("Task \u{201C}\(bead.title)\u{201D} no longer cites \(ref): the plan's architecture block has no such entry")
+                    }
+                    if kept != refs { bead.archRefs = kept; ops[i] = .createBead(bead) }
                 }
             case .addEdge(let from, let to, let kind):
                 check(from); check(to)

@@ -72,7 +72,9 @@ struct BeadWriter {
         switch step {
         case .create(let bead):
             var args = ["create", "--title", bead.title, "-t", bead.type, "-p", String(bead.priority),
-                        "--description", FidelityReferences.appending(to: bead.description, refs: bead.visualRefs, slug: planSlug)]
+                        "--description", ArchReferences.appending(
+                            to: FidelityReferences.appending(to: bead.description, refs: bead.visualRefs, slug: planSlug),
+                            refs: bead.archRefs)]
             // `--acceptance` here, `--acceptance-criteria` on `.update` below — both spellings
             // verified live against `br 0.6.0 --help` (create's is a documented alias); this
             // is not a mismatch to "fix".

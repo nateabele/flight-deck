@@ -95,3 +95,18 @@ The viewer is one view, used inline in the plan, in the inspector and on the pho
 - Generating the block from code analysis (the agent writes it).
 - Editing the block through the viewer (it is edited as plan text).
 - Task chips selecting a task on the phone.
+
+## Errata: implementation
+
+Slice A (the model and tasks citing entries). Where it differs from, or fills in, the text above:
+
+- **Kind keywords** are the spec's list only. The mockup's parser also took `package` and `module` as keywords; they are not, so a path is a package or module by position.
+- **Anything keyword-less under a function, method or init is a call** (spec §2), where the mockup made one that did not end in `)` a member. A keyword line under a function stays a symbol. Keyword-less under a call is a call.
+- **Keys** follow the spec, not the mockup: a module's key is its whole path (the mockup used the file name), a package has a key (its path), and a call has none. Any keyword kind has a key; one nested in a type is `<module>#<Type>.<name>` (not doubled when the name already starts with `<Type>.`). A symbol with no enclosing module has no key.
+- **Arrows.** `->` is accepted for a move and for `returns:`. For a changed member or parameter type it is accepted only on a modified (`*`) line, because `cb: (x) -> void` on any other line is a type, not a change. A move or `returns:` with no arrow has no old side.
+- **A function matches the filter on its return types as well as its text and comment** (they are part of the folded signature); parameter changes and calls are entries and match on their own.
+- **Comments** split at the first ` — ` or ` -- `, whichever comes first.
+- **Unclosed fences** count as blocks everywhere (viewer, key set), matching how the editor draws them.
+- **Written tasks.** `br` has no field for refs, so `BeadWriter` appends an "Architecture references" section to the description (`ArchReferences`), which also reads back. The inspector reads `TaskSet.Node.archRefs` from the change set.
+- **`ArchBlock`** reports ranges in UTF-16 units (the styler's `NSRange`s): the whole fence, and its body lines.
+- **Phone capability flag** (spec §4) is slice B's: nothing here adds it to the intake detail.

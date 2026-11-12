@@ -25,6 +25,26 @@ final class BeadWriterFidelityTests: XCTestCase {
         """)
     }
 
+    /// Architecture refs need no slug: the written task carries the section, and it reads back.
+    func testCitedArchEntriesAddAnArchitectureSectionThatReadsBack() async {
+        let r = RecordingRunner(replies: ["br create": (#"{"id":"b9"}"#, 0), "br sync": ("", 0)])
+        let bead = NewBead(tempId: "n1", title: "T", description: "Build it.", archRefs: ["src/a.mts#f", "packages/server"])
+        let out = await BeadWriter(runner: r, actor: "a", planSlug: nil).apply([.create(bead)], project: "/p")
+        XCTAssertNil(out.error)
+        let written = descriptionArg(r) ?? ""
+        XCTAssertEqual(written, "Build it.\n\n\(ArchReferences.heading)\n- `src/a.mts#f`\n- `packages/server`")
+        XCTAssertEqual(ArchReferences.refs(in: written), ["src/a.mts#f", "packages/server"])
+    }
+
+    func testVisualAndArchSectionsBothLand() async {
+        let r = RecordingRunner(replies: ["br create": (#"{"id":"b9"}"#, 0), "br sync": ("", 0)])
+        let bead = NewBead(tempId: "n1", title: "T", description: "Build it.", visualRefs: [VisualRef(visualID: "pairing")], archRefs: ["a.mts"])
+        _ = await BeadWriter(runner: r, actor: "a", planSlug: "my-plan").apply([.create(bead)], project: "/p")
+        let written = descriptionArg(r) ?? ""
+        XCTAssertTrue(written.contains("Fidelity references"), written)
+        XCTAssertEqual(ArchReferences.refs(in: written), ["a.mts"])
+    }
+
     func testNoRefsOrNoSlugLeavesTheDescriptionAlone() async {
         for (slug, refs) in [(String?.none, [VisualRef(visualID: "a")]), ("s", nil), ("s", [])] as [(String?, [VisualRef]?)] {
             let r = RecordingRunner(replies: ["br create": (#"{"id":"b9"}"#, 0), "br sync": ("", 0)])

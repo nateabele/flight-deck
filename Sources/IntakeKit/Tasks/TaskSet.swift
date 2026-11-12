@@ -58,6 +58,9 @@ public struct TaskSet: Equatable, Sendable {
         /// The stable index of a review-dropped edit or reopen on this task while kept ops or
         /// edges still draw it; the inspector offers Restore through it.
         public var droppedOp: Int? = nil
+        /// The `fd-arch` entry keys the task cites (`NewBead.archRefs`); empty for a task that
+        /// cites nothing, and for any task but a created one. What the inspector scopes by.
+        public var archRefs: [String] = []
     }
 
     public struct Edge: Hashable, Sendable {
@@ -153,6 +156,7 @@ public struct TaskSet: Equatable, Sendable {
                     n.type = b.type; n.priority = b.priority; n.labels = b.labels
                     n.taskKind = b.kindProposal?.name ?? b.taskKind?.rawValue
                     n.description = b.description; n.acceptance = b.acceptance
+                    n.archRefs = b.archRefs ?? []
                     return n
                 }, claim)
             case .followUp(let tempId, let of, let title, let description, _):

@@ -300,6 +300,11 @@ The data lives in `~/Library/Application Support/Flight Deck/intakes/<uuid>/`. A
     `RoundPrompts.visualsCatalogue`): each visual's id, kind, section, states, and its source and
     default-snapshot paths. The seat may read `visuals/`. A polish-family `replace` of a create that
     leaves `visualRefs` null keeps the refs its tempId had (`ChangeSetPatch.apply`); `[]` drops them. A plan with no visuals gets exactly the old prompt.
+  - **Architecture refs (plan architecture view).** A new task may carry `archRefs` (`[String]`, entry
+    keys of the plan's `fd-arch` block). Additive: absent when nil, so old change sets keep their bytes. `ChangeSetValidator`'s
+    `knownArchKeys` (`PlanArchKeys.keys(in:)`, `Set()` for a plan with no block) drops unknown keys with a warning; nil skips
+    the check. Same `replace` rule as `visualRefs`. `TaskSet.Node.archRefs` is what the inspector reads; `BeadWriter` writes an
+    "Architecture references" section (`ArchReferences`) into the task's description. The strict op schema lists `archRefs` on every op.
 - **`DriftClassifier`** compares each op's precondition with the live graph. The result is
   `holds`, `drifted` or `impossible`.
 - **Release** (`IntakeService.runRelease`):

@@ -453,6 +453,7 @@ public struct RoundExecutor: Sendable {
         var ctx = context(inputs, graphFile: graphFile, observedAt: observedAt)
         // The visuals catalogue (spec §12): the plan's visuals a task may cite, with their files.
         ctx.visuals = visualCatalogue(inputs, plan: plan)
+        ctx.archKeys = archKeys(plan: plan)
         var readable = [plan.deletingLastPathComponent(), inputs.store.workDirectory()]
         if !ctx.visuals.isEmpty { readable.append(inputs.store.visualsRoot) }
         let (cs, run) = try await changeSetSeat(planned, "encoder", inputs.config.encoder,
@@ -504,6 +505,7 @@ public struct RoundExecutor: Sendable {
         var ctx = context(inputs, graphFile: graphFile, observedAt: observedAt)
         // The same catalogue encode reads, so a polisher keeps (or adds) fidelity references.
         ctx.visuals = visualCatalogue(inputs, plan: plan)
+        ctx.archKeys = archKeys(plan: plan)
 
         // A shadow copy of `old` — the change set THIS round starts from, never whatever the
         // polisher goes on to propose — so FD can run `bv`'s robot reports against the graph as
@@ -589,6 +591,7 @@ public struct RoundExecutor: Sendable {
         try graphData.write(to: graphFile, options: .atomic)
         var ctx = context(inputs, graphFile: graphFile, observedAt: observedAt)
         ctx.visuals = visualCatalogue(inputs, plan: plan)
+        ctx.archKeys = archKeys(plan: plan)
         let prompt = RoundPrompts.revise(ctx, planFile: plan.path, changeSetFile: changeSetFile.path, revision: revision,
                                          base: old, graph: graph)
         let (cs, run) = try await patchSeat(planned, role, seat, prompt: prompt,
@@ -666,8 +669,9 @@ public struct RoundExecutor: Sendable {
         first.changeSet.graphObservedAt = observedAt
         record.note = first.summary
         let (known, states) = knownVisuals(inputs)
+        let arch = knownArchKeys(inputs)
         let errors: ValidationErrors
-        switch ChangeSetValidator.validate(first.changeSet, against: graph, knownVisuals: known, visualStates: states) {
+        switch ChangeSetValidator.validate(first.changeSet, against: graph, knownVisuals: known, visualStates: states, knownArchKeys: arch) {
         case .success(let v):
             note(v.warnings, &record)
             return (v.changeSet, run: runName(planned, role))
@@ -686,7 +690,7 @@ public struct RoundExecutor: Sendable {
             record.slots[slot].sessionID = session
             second.changeSet.graphObservedAt = observedAt
             record.note = second.summary
-            switch ChangeSetValidator.validate(second.changeSet, against: graph, knownVisuals: known, visualStates: states) {
+            switch ChangeSetValidator.validate(second.changeSet, against: graph, knownVisuals: known, visualStates: states, knownArchKeys: arch) {
             case .failure(let again):
                 let diagnosis = Diagnosis(
                     category: .invalidOutput,
@@ -713,6 +717,7 @@ public struct RoundExecutor: Sendable {
         /// What the agent (`messages`) and the human (`userMessages`) are told is wrong.
         struct Rejected: Error { var messages: [String]; var userMessages: [String] }
         let (known, states) = knownVisuals(inputs)
+        let arch = knownArchKeys(inputs)
         /// The change set the patch makes, or why it can't be taken.
         func resolve(_ output: ChangeSetPatchOutput) -> Result<ValidatedChangeSet, Rejected> {
             // A Revise round's scope problems and the patch's own come back together, so the one
@@ -729,7 +734,7 @@ public struct RoundExecutor: Sendable {
                     return .failure(Rejected(messages: refused.map(\.message), userMessages: refused.map(\.userMessage)))
                 }
                 cs.graphObservedAt = observedAt
-                switch ChangeSetValidator.validate(cs, against: graph, knownVisuals: known, visualStates: states) {
+                switch ChangeSetValidator.validate(cs, against: graph, knownVisuals: known, visualStates: states, knownArchKeys: arch) {
                 case .failure(let errors):
                     return .failure(Rejected(messages: errors.errors.map(\.message), userMessages: errors.errors.map(\.userMessage)))
                 case .success(let v): return .success(v)
@@ -1128,6 +1133,18 @@ public struct RoundExecutor: Sendable {
         let text = (try? currentPlan(inputs)).flatMap { try? Data(contentsOf: $0) }.map { String(decoding: $0, as: UTF8.self) }
         let states = PlanVisualFence.knownVisualStates(plan: text, store: DiskVisualStore(tape: inputs.store))
         return (Set(states.keys), states)
+    }
+
+    /// The entry keys of the head plan's `fd-arch` blocks, sorted: what a task may cite in `archRefs`.
+    /// `Set()`, never nil, for a plan with no block.
+    private func knownArchKeys(_ inputs: RoundInputs) -> Set<String> {
+        guard let plan = try? currentPlan(inputs) else { return [] }
+        return Set(archKeys(plan: plan))
+    }
+
+    private func archKeys(plan: URL) -> [String] {
+        let text = (try? Data(contentsOf: plan)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        return PlanArchKeys.keys(in: text).sorted()
     }
 
     /// Validation's warnings (visual refs it dropped) on the round's note, after the agent's summary.

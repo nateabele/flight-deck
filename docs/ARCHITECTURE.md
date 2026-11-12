@@ -3714,6 +3714,22 @@ an `about:srcdoc` subframe still in the page (`VisualWebConfig.decide`), and `fr
 so page script cannot tamper with it, removes every other frame shape before its load commits; the page-world lockdown closes
 the script routes to a shadow root the refusal could not see. `frame-src` stays `'none'`, under which WebKit still draws srcdoc.
 
+### Architecture blocks (plan architecture view, `Sources/FleetKit/Arch*.swift`, `Sources/IntakeKit/Arch/`)
+
+A plan carries its code changes as one `fd-arch` fenced block: a hierarchical diff (packages, modules, symbols; marks
+`+ - * >`; `params:`, `returns:`, `calls:`). Spec: `docs/superpowers/specs/2026-11-12-plan-architecture-view-design.md`.
+`ArchOutline.parse` (FleetKit, Foundation only, so the Mac and the phone share it) never throws and returns the tree with each
+entry's key, counts, a move's or type change's two sides and a function's signature with its parameter changes folded in.
+`ArchOutline.visibility(Filter)` is the viewer's filter (text, mark chips, task scope) and `ArchOutline.ranges` the highlight.
+`ArchBlock.blocks(in:)` finds the fences by the editor's fence rules (an unclosed one runs to the end). The viewer is slice B.
+
+**Keys and refs.** A package or module key is its path (a move's new side); a symbol is `<module>#<name>`, and a method in a type
+`<module>#<Type>.<method>`. A created task's `archRefs` cite them; `ChangeSetValidator` keeps only keys `PlanArchKeys` (IntakeKit's
+small copy of the key and fence rules, which cannot import FleetKit) finds in the plan, and `ArchOutlineCrossCheckTests` pins both
+copies to the same keys. Encode and the change-set rounds list the keys (`RoundPrompts.archCatalogue`); every plan-writing round
+carries `RoundPrompts.archBlockRules`. `TaskSet.Node.archRefs` is what the inspector reads, and `BeadWriter` appends an
+"Architecture references" section (`ArchReferences`) to a written task.
+
 ## Visual providers (`Packages/HostKit/.../Providers/`, `Sources/ProviderKit/`)
 
 A provider is a folder with `provider.toml`. P3 core is the loader, trust, sandbox, checker and
