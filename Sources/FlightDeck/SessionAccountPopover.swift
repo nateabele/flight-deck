@@ -69,6 +69,12 @@ extension SessionStore {
             projectName: repo.displayName,
             project: project)
     }
+
+    /// Why this tab cannot be moved right now (a swarm agent, asleep, mid-move, no account on
+    /// file), or nil when it can. The popover shows it in place of the switch controls.
+    func accountSwitchRefusal(for id: UUID) -> String? {
+        repos.lazy.flatMap(\.sessions).first { $0.id == id }.flatMap { accountSwitchRefusal(for: $0) }
+    }
 }
 
 // MARK: - Badge
@@ -105,19 +111,30 @@ struct SessionAccountBadge: View {
 // MARK: - Popover
 
 /// Loads its data when it opens; closed, nothing here exists, so nothing is resolved.
+///
+/// Loaded in `init`, not `onAppear`, so the popover opens at its final size instead of opening
+/// on the header alone and then growing.
 struct SessionAccountPopover: View {
-    @ObservedObject var store: SessionStore
+    let store: SessionStore
     let sessionID: UUID
     var onPin: () -> Void = {}
     var onDone: () -> Void = {}
 
     @State private var summary: AccountMismatchSummary?
     @State private var choices: WireAccountChoices?
+    @State private var refusal: String?
     @State private var result: WireAccountSwitchResult?
+
+    init(store: SessionStore, sessionID: UUID, onPin: @escaping () -> Void = {}, onDone: @escaping () -> Void = {}) {
+        self.store = store; self.sessionID = sessionID; self.onPin = onPin; self.onDone = onDone
+        _summary = State(initialValue: store.accountMismatchSummary(for: sessionID))
+        _choices = State(initialValue: store.accountChoices(for: sessionID))
+        _refusal = State(initialValue: store.accountSwitchRefusal(for: sessionID))
+    }
 
     var body: some View {
         SessionAccountPopoverContent(
-            summary: summary, choices: choices, result: result,
+            summary: summary, choices: choices, refusal: refusal, result: result,
             onSwitch: { target in
                 onPin()
                 let answer = store.requestAccountSwitch(sessionID, target: target)
@@ -130,10 +147,6 @@ struct SessionAccountPopover: View {
                     }
                 }
             })
-            .onAppear {
-                summary = store.accountMismatchSummary(for: sessionID)
-                choices = store.accountChoices(for: sessionID)
-            }
     }
 }
 
@@ -141,40 +154,55 @@ struct SessionAccountPopover: View {
 struct SessionAccountPopoverContent: View {
     let summary: AccountMismatchSummary?
     let choices: WireAccountChoices?
+    /// Why the tab cannot move at all; replaces the switch controls.
+    var refusal: String? = nil
     let result: WireAccountSwitchResult?
     let onSwitch: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Different account").font(.headline)
-            if let summary {
-                sides(summary)
-                if let target = summary.projectTarget, let label = summary.projectTargetLabel {
-                    Button("Move to \(label)") { onSwitch(target) }
-                        .controlSize(.small)
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(result?.ok == true)
-                        .accessibilityIdentifier("session-account-move-to-project")
-                }
-            }
-            if let choices, !Self.otherTargets(choices, summary: summary).isEmpty {
-                Divider()
-                Text("Or move to").font(.caption).foregroundStyle(.secondary)
-                ForEach(Self.otherTargets(choices, summary: summary), id: \.id) { target in
-                    choiceRow(target)
-                }
-            }
+            if let summary { sides(summary) }
+            // A refusal known up front (a swarm agent, an asleep tab) replaces the controls
+            // rather than waiting for a click to fail, and the answer to a click replaces them
+            // too, so nothing stays clickable once a move is under way.
             if let result {
-                Text(result.message)
-                    .font(.caption)
-                    .foregroundStyle(result.ok ? Color.secondary : Color.red)
-                    .fixedSize(horizontal: false, vertical: true)
+                note(result.message, isError: !result.ok)
                     .accessibilityIdentifier("session-account-result")
+            } else if let refusal {
+                note(refusal, isError: false)
+                    .accessibilityIdentifier("session-account-refusal")
+            } else {
+                controls
             }
         }
         .padding(12)
         .frame(width: 280, alignment: .leading)
         .accessibilityIdentifier("session-account-popover")
+    }
+
+    @ViewBuilder
+    private var controls: some View {
+        if let summary, let target = summary.projectTarget, let label = summary.projectTargetLabel {
+            Button("Move to \(label)") { onSwitch(target) }
+                .controlSize(.small)
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("session-account-move-to-project")
+        }
+        if let choices, !Self.otherTargets(choices, summary: summary).isEmpty {
+            Divider()
+            Text("Or move to").font(.caption).foregroundStyle(.secondary)
+            ForEach(Self.otherTargets(choices, summary: summary), id: \.id) { target in
+                choiceRow(target)
+            }
+        }
+    }
+
+    private func note(_ text: String, isError: Bool) -> some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(isError ? Color.red : Color.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func sides(_ summary: AccountMismatchSummary) -> some View {
@@ -221,7 +249,6 @@ struct SessionAccountPopoverContent: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(result?.ok == true)
         .accessibilityIdentifier("session-account-choice")
     }
 

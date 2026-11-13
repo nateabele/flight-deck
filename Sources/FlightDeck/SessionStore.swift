@@ -1778,15 +1778,16 @@ final class SessionStore: ObservableObject {
         }
     }
 
-    /// The refusals shared by every tab that cannot move right now, or nil when it can.
-    private func accountSwitchRefusal(for session: Session) -> String? {
+    /// The refusals shared by every tab that cannot move right now, or nil when it can. The
+    /// sidebar's account popover asks it before offering a switch (`accountSwitchRefusal(for id:)`).
+    func accountSwitchRefusal(for session: Session) -> String? {
         let id = session.id
         if session.agent.conversationTransfer == nil {
             return "\(session.agent.displayName) cannot carry a conversation to another account."
         }
         // A swarm agent's account is the hand-off driver's to move (L3-U), as at a thaw.
         if swarmServiceIfBuilt?.agentRecord(id) != nil {
-            return "This tab is a swarm agent; Flight Deck moves its account itself."
+            return "This tab is a swarm agent. Its swarm leases its account and hands the task to a fresh agent when that account runs low, so it cannot be moved by hand."
         }
         if sleepController.asleep.contains(id) {
             return "This tab is asleep. Open it, then try again."
