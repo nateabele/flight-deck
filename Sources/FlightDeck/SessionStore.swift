@@ -6279,15 +6279,18 @@ final class SessionStore: ObservableObject {
         subagentCounts.removeValue(forKey: id)
         subagentTrees.removeValue(forKey: id)
         resetComposerReadiness(for: id, conversation: closedConversation)
-        // A queued prompt for a tab that no longer exists is the most literal case of "text
-        // that will never be typed", and its tokens go with it: `acceptedPromptTokens` is
-        // keyed by tab, so a reopened tab reusing this id starts with a clean dedupe window
-        // rather than inheriting one from a session that is over.
-        promptQueue.removeValue(forKey: id)
+        // **`promptQueue` and `acceptedPromptTokens` are kept, as `typedPrompts` is.** The
+        // usual restart is a close and a reopen on this same id, and a phone prompt queued
+        // behind a busy box must still reach the reopened agent. Dropping the queue here lost
+        // it silently: the phone was told `.queued` and then nothing, neither `promptTyped`
+        // nor `promptExpired` (the lost "Everything done here?" of 2026-11-13). While the tab
+        // is gone, `flushPromptQueue(_:)` only runs expiry, so a tab that never comes back
+        // ends each prompt with `promptExpired`. The tokens stay with the prompts they guard,
+        // so a phone that resends one after the reopen gets `.duplicate` and not a second copy.
+        // `flushPromptQueue()` prunes both once the tab is gone and its queue is empty.
         promptTypingLogged.removeValue(forKey: id)
         voiceHoldLogged.removeValue(forKey: id)
         attachedToLiveDaemon.removeValue(forKey: id)
-        acceptedPromptTokens.removeValue(forKey: id)
         answeredPromptTokens.removeValue(forKey: id)
         anchors.removeValue(forKey: id)
         lastActiveAtByID[id] = nil
@@ -8355,7 +8358,7 @@ final class SessionStore: ObservableObject {
     /// back into `promptQueue` each prompt that went into a different process and that the
     /// transcript shows still queued (`ClaudeQueueLedger`). See `requeuePromptsLostInRestart`.
     ///
-    /// **Kept across `closeSession`, unlike `promptQueue`.** The usual restart is a close and a
+    /// **Kept across `closeSession`, as `promptQueue` is.** The usual restart is a close and a
     /// reopen with the same tab id, and that is when these prompts need retyping. If the tab
     /// is never reopened, the entries expire with their window.
     private(set) var typedPrompts: [UUID: [TypedPrompt]] = [:]
@@ -8398,8 +8401,8 @@ final class SessionStore: ObservableObject {
     ///
     /// Bounded, and per-tab, because the window in which a retry happens is one screen's
     /// session rather than a day, and an unbounded list keyed on a tab left open for a week
-    /// is a leak with a client on the other end of it. Cleared with the tab in
-    /// `closeSession`.
+    /// is a leak with a client on the other end of it. Kept across `closeSession` with the
+    /// queue, and pruned by `flushPromptQueue()` once the tab is gone and its queue is empty.
     private var acceptedPromptTokens: [UUID: [UUID]] = [:]
     static let maxRememberedPromptTokens = 16
 
@@ -8546,6 +8549,11 @@ final class SessionStore: ObservableObject {
                 .filter { !$0.value.isEmpty }
         }
         for id in promptQueue.keys { flushPromptQueue(id) }
+        // After the flush, whose expiry can empty a closed tab's queue. A closed tab keeps its
+        // tokens only while it still holds a prompt they guard (see `closeSession`).
+        acceptedPromptTokens = acceptedPromptTokens.filter {
+            promptQueue[$0.key] != nil || locate($0.key) != nil
+        }
     }
 
     /// A new claude process now backs `tab`'s conversation. Puts back into `promptQueue`, at
@@ -8621,6 +8629,10 @@ final class SessionStore: ObservableObject {
             emit(expired.map { .promptExpired(id: id, token: $0.token) })
         }
         guard let head = promptQueue[id]?.first else { return }
+        // A closed tab's queue waits for a reopen on the same id (see `closeSession`). Until
+        // then only the expiry above runs: there is no surface to type into, and asking for
+        // one would wake whatever the sleep controller still remembers for this id.
+        guard locate(id) != nil else { return }
         // Both other users of this input box go first, and neither costs anything to wait
         // for: a rename is a direct user action that clears within a tick or two, and the
         // resume queue holds text that stops making sense in two minutes. This queue has
@@ -8664,9 +8676,15 @@ final class SessionStore: ObservableObject {
             // Re-checked after the settle: the tab can be closed, or the entry can expire,
             // while claude repaints. Matched on the TOKEN and not on the text, because two
             // identical messages are two messages and retiring the wrong one loses the other.
-            stillWanted: { [weak self] in self?.promptQueue[id]?.first?.token == head.token },
+            // The tab is asked for too: a close keeps the queue for a reopen, so the head can
+            // still be this token while the surface that was being typed into is gone.
+            stillWanted: { [weak self] in
+                guard let self else { return false }
+                return self.locate(id) != nil && self.promptQueue[id]?.first?.token == head.token
+            },
             onSent: { [weak self] in
-                guard let self, self.promptQueue[id]?.first?.token == head.token else { return }
+                guard let self, self.locate(id) != nil,
+                      self.promptQueue[id]?.first?.token == head.token else { return }
                 self.promptQueue[id]?.removeFirst()
                 if self.promptQueue[id]?.isEmpty == true {
                     self.promptQueue.removeValue(forKey: id)
