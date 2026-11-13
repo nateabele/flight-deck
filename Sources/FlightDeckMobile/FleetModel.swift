@@ -677,7 +677,9 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
     }
 
     /// What the detector needs to know about a session and the link: the fleet's last word on
-    /// the session's activity, and whether the link is up and since when.
+    /// the session's activity, whether it is still in the fleet, and whether the link is up
+    /// and since when. `sessionOpen` read off a stale fleet while offline is harmless: every
+    /// clock it gates is already off without `connectedSince`.
     private func lostMessageContext(for session: UUID) -> LostMessageDetector.Context {
         let wire = fleet.projects.lazy.flatMap(\.sessions).first { $0.id == session }
         var connectedSince: Date?
@@ -685,7 +687,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         return LostMessageDetector.Context(
             session: session, activity: wire?.activity, waitingFor: wire?.waitingFor,
             connection: Self.connectionWord(state), connectedSince: connectedSince,
-            appBuild: Self.appBuild)
+            appBuild: Self.appBuild, sessionOpen: wire != nil)
     }
 
     /// `CFBundleShortVersionString (CFBundleVersion)`, which is what tells the investigating

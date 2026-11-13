@@ -27,13 +27,14 @@ final class LostMessageDetectorTests: XCTestCase {
     }
 
     private func context(
-        activity: String? = "busy", waitingFor: String? = nil, connected: Bool = true
+        activity: String? = "busy", waitingFor: String? = nil, connected: Bool = true,
+        sessionOpen: Bool = true
     ) -> LostMessageDetector.Context {
         .init(
             session: session, activity: activity, waitingFor: waitingFor,
             connection: connected ? "connected" : "lost",
             connectedSince: connected ? Date(timeIntervalSince1970: 900_000) : nil,
-            appBuild: "1.2 (34)"
+            appBuild: "1.2 (34)", sessionOpen: sessionOpen
         )
     }
 
@@ -260,6 +261,38 @@ final class LostMessageDetectorTests: XCTestCase {
         XCTAssertTrue(observe().isEmpty)
         clock.advance(1)
         XCTAssertEqual(observe().map(\.stage), ["neverApplied"])
+    }
+
+    /// **The 2026-11-13 report, second half.** Once the replay keeps `promptTyped` for a session
+    /// closed in the gap (`FleetReplayFoldTests.testASessionRemovedInTheGapKeepsItsPromptOutcomes`),
+    /// the row reaches `.delivered` — and then nothing can retire it: `reconcile` runs on a
+    /// transcript fetch, and a fetch for a closed session is `unknown_session`. Left alone the
+    /// ceiling would file `neverApplied` thirty minutes on, about a message the Mac typed and
+    /// the agent acted on (the message was "…and then close this session"). Whether a typed
+    /// message landed is a question for a transcript the phone can no longer read, so a closed
+    /// session ends the accusation.
+    func testATypedMessageWhoseSessionHasClosedIsNeverReported() {
+        let token = UUID()
+        outbox.add(id: token, text: "close this session", alreadyShowing: [])
+        outbox.accept(token)
+        outbox.deliver(token)
+        let closed = context(activity: nil, sessionOpen: false)
+        observe(closed)
+        clock.advance(31 * 60)
+        XCTAssertTrue(observe(closed).isEmpty)
+    }
+
+    /// The other side of that line, kept on purpose. Closing a tab drops its prompt queue
+    /// (`SessionStore`'s close path) without a `promptExpired`, so a message still `.accepted`
+    /// when its session closes really was never typed, and saying so is the detector's job.
+    func testAQueuedMessageWhoseSessionHasClosedIsStillReported() {
+        let token = UUID()
+        outbox.add(id: token, text: "hello", alreadyShowing: [])
+        outbox.accept(token)
+        let closed = context(activity: nil, sessionOpen: false)
+        observe(closed)
+        clock.advance(15 * 60)
+        XCTAssertEqual(observe(closed).map(\.stage), ["neverDelivered"])
     }
 
     func testAnEntryReconcileRetiresIsNeverReported() {

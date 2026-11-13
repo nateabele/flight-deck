@@ -5,6 +5,24 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Lost-message report for a session that closed itself (2026-11-13)
+
+The phone reported "…and then close this session" as `neverDelivered`. It was typed at 19:10:10
+local (`flight-deck-prompt.log`, `inject=true`) and the agent ran `flightdeck close self`. The
+phone was away from 19:08 to 19:17, and the resume fold dropped `promptTyped` because the same
+gap held `sessionRemoved`. Fixed on `fix/replay-keeps-prompt-typed-for-closed-session`: the fold
+keeps `promptTyped`/`promptExpired`, and the detector stops at `.delivered` once the session
+has left the fleet.
+
+- **Closing a tab drops its prompt queue without `promptExpired`.** The close path in
+  `SessionStore` does `promptQueue.removeValue(forKey: id)` with no event. So a phone row
+  stays `.accepted` until the detector's 15-minute ceiling reports `neverDelivered`. That
+  report is true, but "Waiting for your Mac to type this" is wrong for those 15 minutes.
+  Emitting `promptExpired` for each queued token there would end the row at once. The
+  replay now carries it.
+- **Not yet on the phone or in /Applications.** The fix is in FleetKit (Mac replay) and
+  FlightDeckMobile (detector context). Both ends need a new build.
+
 ## Phone HTML file preview (2026-11-11)
 
 Landed in `071c692b0` (`HTMLFileView.swift`: `HTMLFileScope`, `HTMLFileSchemeHandler`,
