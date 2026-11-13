@@ -5,6 +5,31 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Phone prompts refused by a stale soft-wrap flag (2026-11-13)
+
+"Your Mac stayed busy" losses on 6FC6FEAD, 7D1D9908 and 1386A4CB (2026-11-12). After the
+18:31 relaunch, each surface replayed an fd-abduco log of frames drawn at older widths. Rows
+kept soft-wrap flags, the unwrapped screen read glued the composer to its bottom rule, and
+`hasComposerBox` refused every tick. Fixed in `SurfaceView.cachedVisibleContents`: a read that
+holds a line wider than the grid is re-read one physical row at a time
+(`StaleSoftWrapViewportTests`).
+
+- **The replay still leaves stale flags.** fd-abduco replays history drawn at any width into
+  the new grid. The read is now immune, but `cachedScreenContents` (accessibility, scrollback)
+  still unwraps them. A replay that resets row flags, or drops history from before the last
+  resize, would fix the source.
+- **`busy` was false.** Subagents killed by TaskStop or an interrupt read `running` forever and
+  fold into `activity = busy`. Fixed separately on `fix/stopped-subagent-not-running`
+  (`609536725`, `SubagentTree.swift`), not yet merged.
+- **The typing log does not say which gate refused.** `typing stage=inject=false` is the same
+  line for a refused gate, a refused `submit` and a held `injecting` mark. Naming the refusal
+  would have made this an hour's work.
+- **Tests failing on master before this change:**
+  `ClaudeStatusLineTests.testNoRateLimitsWritesNoFile` and
+  `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents`.
+  `AgentLoginProxyTests.testThousandsOfIdleConnectionsAreTurnedAwayOrClosedAtTheHeadDeadline`
+  is flaky under load (1 pass in 3 local runs).
+
 ## Lost-message report for a session that closed itself (2026-11-13)
 
 The phone reported "…and then close this session" as `neverDelivered`. It was typed at 19:10:10
