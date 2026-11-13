@@ -22,11 +22,13 @@ final class StoreSwarmSpawnerTests: XCTestCase {
     private func spawner(created: Result<UUID, AgentLaunchError>, exists: Bool = true, name: String? = "BlueLake",
                          calls: @escaping (Call) -> Void = { _ in },
                          deliverSucceeds: Bool = true,
-                         discarded: @escaping (UUID) -> Void = { _ in }) -> StoreSwarmSpawner {
+                         discarded: @escaping (UUID) -> Void = { _ in },
+                         renamed: @escaping (UUID, String) -> Void = { _, _ in }) -> StoreSwarmSpawner {
         StoreSwarmSpawner(
             create: { agent, dir, account, overrides in calls(Call(agent: agent, dir: dir, account: account, overrides: overrides)); return created },
             exists: { _ in exists }, discard: discarded,
             identity: { id in name.map { FlywheelIdentity(agentName: $0, project: "/p") } },
+            rename: renamed,
             session: { id in Session(id: id, title: "t", workingDirectory: "/p") },
             registry: RoutingCapabilityRegistry([FakeRoutingCapabilities()]),
             delivery: PromptDelivery(submit: { _, _, _ in deliverSucceeds ? .sent : .notRunning },
@@ -52,6 +54,22 @@ final class StoreSwarmSpawnerTests: XCTestCase {
             await spawner(created: .success(UUID())).createAgent(task: task, block: block(.gemini), lease: nil)
         }
         XCTAssertEqual(r, .failure(.unsupportedAgent(.gemini)))
+    }
+
+    /// A swarm tab is named after its Agent Mail identity, the `AGENT_NAME` it runs `am` under.
+    func testASpawnedTabIsNamedAfterItsAgentMailIdentity() async throws {
+        let id = UUID(); var renames: [(UUID, String)] = []
+        _ = try await spawner(created: .success(id), name: "CopperDuck", renamed: { renames.append(($0, $1)) })
+            .createAgent(task: task, block: block(), lease: nil).get()
+        XCTAssertEqual(renames.map(\.0), [id])
+        XCTAssertEqual(renames.map(\.1), ["CopperDuck"])
+    }
+
+    func testATabWithNoIdentityIsNotRenamed() async {
+        var renames = 0
+        _ = await spawner(created: .success(UUID()), name: nil, renamed: { _, _ in renames += 1 })
+            .createAgent(task: task, block: block(), lease: nil)
+        XCTAssertEqual(renames, 0)
     }
 
     func testAnUnfiledTabIsALaunchFailure() async {

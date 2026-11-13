@@ -24,7 +24,7 @@ enum AgentTitle {
     /// wearing a disguise.** A newline in a title breaks the sidebar row and, for claude,
     /// would submit the injected `/rename` halfway through; neither has anything to do with
     /// metacharacters. Only `forbidden` is the per-agent part.
-    static func sanitized(_ raw: String, removing forbidden: CharacterSet) -> String? {
+    static func sanitized(_ raw: String, removing forbidden: CharacterSet, maxLength: Int = AgentTitle.maxLength) -> String? {
         let stripped = raw.unicodeScalars
             .filter { !CharacterSet.controlCharacters.contains($0) && !forbidden.contains($0) }
             .reduce(into: "") { $0.unicodeScalars.append($1) }

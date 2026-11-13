@@ -20,6 +20,11 @@ cd "$(dirname "$0")/.."
 #     macOS shrinks it further and parks it on a light backing plate. So the
 #     transparent corners in the master are load-bearing — do not flatten them
 #     onto an opaque background.
+#   * Transparent corners are not enough at the two smallest sizes. Lanczos output
+#     at 16px and 32px gets the same backing plate: every system rendering of 32
+#     pixels or fewer came out as shrunken art on light gray. A Box filter on the
+#     same master, with nothing else changed, renders without the plate. So those
+#     two sizes stay on Box. Check with NSWorkspace.icon(forFile:) after any change.
 #
 # Requires ImageMagick (`brew install imagemagick`).
 
@@ -32,7 +37,11 @@ command -v magick >/dev/null || { echo "error: ImageMagick not found (brew insta
 # 16/32/64/128/256/512/1024 cover all ten @1x/@2x slots in Contents.json
 # (several sizes are referenced by two slots, e.g. 32 is 16x16@2x and 32x32@1x).
 for s in 16 32 64 128 256 512 1024; do
-  magick "$SRC" -filter Lanczos -resize "${s}x${s}" -strip "$OUT/icon_${s}.png"
+  case "$s" in
+    16|32) filter=Box ;;
+    *) filter=Lanczos ;;
+  esac
+  magick "$SRC" -filter "$filter" -resize "${s}x${s}" -strip "$OUT/icon_${s}.png"
   echo "  wrote $OUT/icon_${s}.png"
 done
 

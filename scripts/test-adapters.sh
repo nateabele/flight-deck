@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 # The venv lives OUTSIDE the repo, matching scripts/livefuzz/README.md's rule.
 VENV=/tmp/adapterprobe-venv
 if [ ! -x "$VENV/bin/python" ]; then
-  echo "[adapterprobe] creating $VENV…"
+  echo "[adapterprobe] creating ${VENV}…"
   python3 -m venv "$VENV"
   "$VENV/bin/pip" install --quiet pyte
 fi

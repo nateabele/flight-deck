@@ -31,7 +31,7 @@ final class HarnessCommandGrokTests: XCTestCase {
                                      "--permission-mode", "dontAsk", "--tools", "read_file,grep,list_dir",
                                      "--deny", "Edit", "--deny", "Write", "--deny", "Bash", "--deny", "WebFetch",
                                      "--deny", "WebSearch", "--deny", "MCPTool",
-                                     "--deny", "Read(**/.git/**)", "--deny", "Read(**/.beads/**)", "--session-id", minted])
+                                     "--deny", "Read(**/.git/**)", "--deny", "Read(**/.beads/**)", "--deny", "Read(**/.grok/**)", "--deny", "Read(/nonexistent-fd-home/.grok/**)", "--session-id", minted])
     }
 
     /// No grok seat, read-only or integrator, may read `.git` or `.beads` metadata. The first
@@ -48,6 +48,22 @@ final class HarnessCommandGrokTests: XCTestCase {
             for (i, a) in args.enumerated() where a == "--deny" { denied.append(args[i + 1]) }
             XCTAssertTrue(denied.contains("Read(**/.git/**)"), "\(access): \(denied)")
             XCTAssertTrue(denied.contains("Read(**/.beads/**)"), "\(access): \(denied)")
+        }
+    }
+
+    /// Re-review C-2, open item 2: grok's own `read_file` read a decoy planted in `GROK_HOME`,
+    /// where its login lives (measured 2026-11-04). The sandbox cannot tell that read from
+    /// grok's startup read, so every grok launch denies its file tools `~` — which is
+    /// `GROK_HOME`, since `GrokProfile.environment` points `HOME` there.
+    func testNoGrokLaunchReadsItsOwnHome() throws {
+        let work = URL(fileURLWithPath: "/intake/work")
+        for access in [HeadlessAccess.readOnly, .writeInWork(work), .threadRead] {
+            let args = try HeadlessCommand.build(req(access: access, cwd: access == .readOnly || access == .threadRead ? "/proj" : "/intake/work"),
+                                                home: Self.noHome).arguments
+            var denied: [String] = []
+            for (i, a) in args.enumerated() where a == "--deny" { denied.append(args[i + 1]) }
+            XCTAssertTrue(denied.contains("Read(/nonexistent-fd-home/.grok/**)"), "\(access): \(denied)")
+            XCTAssertTrue(denied.contains("Read(**/.grok/**)"), "\(access): \(denied)")
         }
     }
 
@@ -88,7 +104,7 @@ final class HarnessCommandGrokTests: XCTestCase {
             var denied: [String] = []
             for (i, a) in args.enumerated() where a == "--deny" { denied.append(args[i + 1]) }
             XCTAssertEqual(Set(denied), ["Edit", "Write", "Bash", "WebFetch", "WebSearch", "MCPTool",
-                                         "Read(**/.git/**)", "Read(**/.beads/**)"])
+                                         "Read(**/.git/**)", "Read(**/.beads/**)", "Read(**/.grok/**)", "Read(/nonexistent-fd-home/.grok/**)"])
             XCTAssertTrue(args.contains("--disable-web-search"))
             XCTAssertEqual(value(after: "--disallowed-tools", in: args), "Agent")
         }
@@ -114,7 +130,7 @@ final class HarnessCommandGrokTests: XCTestCase {
             if a == "--deny" { denied.append(args[i + 1]) }
         }
         XCTAssertEqual(allowed, ["Edit(/intake/work/**)"])
-        XCTAssertEqual(Set(denied), ["Bash", "WebFetch", "WebSearch", "MCPTool", "Read(**/.git/**)", "Read(**/.beads/**)"])
+        XCTAssertEqual(Set(denied), ["Bash", "WebFetch", "WebSearch", "MCPTool", "Read(**/.git/**)", "Read(**/.beads/**)", "Read(**/.grok/**)", "Read(/nonexistent-fd-home/.grok/**)"])
         XCTAssertNotNil(value(after: "--session-id", in: args))
     }
 

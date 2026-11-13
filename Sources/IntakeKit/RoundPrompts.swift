@@ -15,10 +15,14 @@ public struct ProposedChange: Codable, Equatable, Sendable {
     public var section: String
     public var rationale: String
     public var edit: String
-    public init(section: String, rationale: String, edit: String) {
+    /// A reviewer's issue aimed at a visual (spec §11, wave 2): which visual, and the node or
+    /// element on it. nil for an ordinary change, and on every change stored before visuals.
+    public var visual: VisualIssueTarget?
+    public init(section: String, rationale: String, edit: String, visual: VisualIssueTarget? = nil) {
         self.section = section
         self.rationale = rationale
         self.edit = edit
+        self.visual = visual
     }
 }
 
@@ -51,14 +55,22 @@ public struct IntegrateOutput: Codable, Sendable {
     /// integrator (or stored output) that predates cross-check. Read through
     /// `clusters(forChanges:)`, never directly — this is the raw, uncleaned reply.
     public var clusters: [[Int]]?
+    /// Visuals the integrator asks for (spec §11, wave 2): each with the `pending` placeholder it
+    /// wrote into the plan. nil from an integrator that was offered no visuals.
+    public var visualRequests: [RoundVisualRequest]?
+    /// Alternates it proposes for visuals that already exist; never a new primary (D16).
+    public var alternates: [RoundAlternateProposal]?
     public init(agree: Int, somewhat: Int, disagree: Int, notes: String, verdicts: [ChangeVerdict]? = nil,
-                clusters: [[Int]]? = nil) {
+                clusters: [[Int]]? = nil, visualRequests: [RoundVisualRequest]? = nil,
+                alternates: [RoundAlternateProposal]? = nil) {
         self.agree = agree
         self.somewhat = somewhat
         self.disagree = disagree
         self.notes = notes
         self.verdicts = verdicts
         self.clusters = clusters
+        self.visualRequests = visualRequests
+        self.alternates = alternates
     }
 
     /// The verdict list cleaned against a round of `count` changes: indices outside it are
@@ -156,6 +168,56 @@ public enum RoundSchemas {
                    "clusters":{"type":"array","items":{"type":"array","items":{"type":"integer"}}}}}
     """
 
+    // MARK: Visual rounds (spec §11, wave 2)
+    //
+    // Separate schemas, used only when a round is offered visuals, so a round on a plan with
+    // none sends exactly the schema it always did.
+
+    private static let visualTarget = """
+    {"type":["object","null"],"additionalProperties":false,"required":["visualID","target"],
+     "properties":{"visualID":{"type":"string"},"target":{"type":["string","null"]}}}
+    """
+
+    private static let proposedChangeOnVisual = """
+    {"type":"object","additionalProperties":false,"required":["section","rationale","edit","visual"],
+     "properties":{"section":{"type":"string"},"rationale":{"type":"string"},"edit":{"type":"string"},
+                   "visual":\(visualTarget)}}
+    """
+
+    /// `review` with each change's optional `visual`: an issue aimed at a visual and a pin target.
+    public static let reviewVisual = """
+    {"type":"object","additionalProperties":false,"required":["changes","summary"],
+     "properties":{"changes":{"type":"array","items":\(proposedChangeOnVisual)},"summary":{"type":"string"}}}
+    """
+
+    private static let visualRequest = """
+    {"type":"object","additionalProperties":false,"required":["id","kind","brief","reason"],
+     "properties":{"id":{"type":"string"},"kind":{"type":"string"},"brief":{"type":"string"},"reason":{"type":"string"}}}
+    """
+
+    private static let alternateProposal = """
+    {"type":"object","additionalProperties":false,"required":["visualID","kind","brief","reason"],
+     "properties":{"visualID":{"type":"string"},"kind":{"type":"string"},"brief":{"type":"string"},"reason":{"type":"string"}}}
+    """
+
+    /// The integrate schema, plain or clustered, with `visualRequests` and `alternates` when the
+    /// round is offered visuals.
+    public static func integrateSchema(clustered: Bool, visuals: Bool) -> String {
+        let base = clustered ? integrateClustered : integrate
+        guard visuals else { return base }
+        // The top-level object's `required` and `properties` come first in the text; the nested
+        // verdict object's must not gain the two fields.
+        let marker = #""properties":{"#
+        let required = #""required":["#
+        var out = base
+        guard let r = out.range(of: required) else { return base }
+        out.replaceSubrange(r, with: required + #""visualRequests","alternates","#)
+        guard let range = out.range(of: marker) else { return base }
+        out.replaceSubrange(range, with: marker + #""visualRequests":{"type":"array","items":"# + visualRequest + "},"
+                            + #""alternates":{"type":"array","items":"# + alternateProposal + "},")
+        return out
+    }
+
     /// Embeds `Triage.changeSetSchemaFragment` exactly, rather than a hand-copied twin that
     /// could drift from it — encode hands back the same `{graphObservedAt, ops}` shape triage
     /// does at Single-task fidelity.
@@ -219,10 +281,14 @@ public struct RoundContext: Sendable {
     public var threadDecisions: [ThreadDecision]
     /// The plan's visuals a task may cite (spec §12), for encode. Empty for a plan with none.
     public var visuals: [VisualCatalogueEntry]
+    /// The entry keys of the plan's `fd-arch` block(s), a task may cite in `archRefs`, for encode
+    /// and the change-set rounds. Empty for a plan with no block.
+    public var archKeys: [String]
     public init(intent: String, qa: [TriageExchange], graphFile: String, agentsFile: String?,
                 readmeFile: String?, notes: [PlanNote] = [], noteVersions: [UUID: String] = [:], humanEdits: String? = nil,
                 observedAt: Date, kinds: [TaskKind] = [], threadDecisions: [ThreadDecision] = [],
-                visuals: [VisualCatalogueEntry] = []) {
+                visuals: [VisualCatalogueEntry] = [], archKeys: [String] = []) {
+        self.archKeys = archKeys
         self.intent = intent
         self.qa = qa
         self.graphFile = graphFile
@@ -456,6 +522,7 @@ public enum RoundPrompts {
         """
         s += lens(for: persona)
         s += steering(c)
+        s += archBlockRules
         s += """
 
 
@@ -478,7 +545,7 @@ public enum RoundPrompts {
         Read-only files:
         - The draft at \(ownDraft) (yours to revise)
         \(others)
-        \(inputFiles(c))\(steering(c))
+        \(inputFiles(c))\(steering(c))\(archBlockRules)
 
         Read that draft alongside the competing drafts, and return the edits you would make \
         to it (\(ownDraft)) — not a rewrite of the competing drafts — as `changes[]`. Each \
@@ -503,6 +570,7 @@ public enum RoundPrompts {
         \(inputFiles(c))
         """
         s += steering(c)
+        s += archBlockRules
         s += """
 
 
@@ -524,7 +592,7 @@ public enum RoundPrompts {
     /// `clustered` existed, since a normal round's integrator sees no sign a cross-check is
     /// even possible.
     public static func integrate(planFile: String, changesFile: String, humanEdits: String? = nil,
-                                  clustered: Bool = false) -> String {
+                                  clustered: Bool = false, visuals: String = "") -> String {
         let clusterBlock = clustered ? """
 
 
@@ -546,10 +614,57 @@ public enum RoundPrompts {
         disagreed-with change is NOT applied). Report your verdict on every change in \
         `verdicts`, one entry per change, where `index` is the change's 0-based position in \
         \(changesFile). Also report the counts, which must match those verdicts, and a \
-        one-line `notes` on what you did and why anything was left out.\(clusterBlock)
+        one-line `notes` on what you did and why anything was left out.\(clusterBlock)\(visuals)\(archBlockRules)
 
         Return only JSON matching the provided schema: \(example).
         """)
+    }
+
+    /// What a reviewer or synthesizer reads about the plan's visuals (spec §11): each block's id,
+    /// kind, section, the primary's source and, for an agent that can open images headless, its
+    /// default snapshot; and how to aim an issue at one. Empty with no visuals.
+    public static func visualsForReview(_ visuals: [VisualCatalogueEntry], readsImages: Bool) -> String {
+        guard !visuals.isEmpty else { return "" }
+        let list = visuals.map { v in
+            var line = "- `\(v.id)` (\(v.kind)) \(v.title)"
+            if let section = v.section { line += " under “\(section)”" }
+            line += "\n  Source: \(v.sourcePath)"
+            if readsImages, let snap = v.snapshotPath { line += "\n  Snapshot (open it to see the picture): \(snap)" }
+            return line
+        }.joined(separator: "\n")
+        return """
+
+
+        The plan's visuals (diagrams inline as ```fd-visual id=…``` blocks):
+        \(list)
+
+        To raise an issue with a visual, give the change a `visual`: {"visualID": "<id>", "target": "<node or \
+        element id, or null>"}, and say in `rationale` and `edit` what should change in it. A round never edits a \
+        visual itself; leave `visual` null for every other change.\(readsImages ? "" : " You are given each visual's source, not its picture.")
+        """
+    }
+
+    /// What the integrator may do with visuals (spec §11, D16): ask for one with a placeholder,
+    /// propose an alternate, and never replace a primary, delete a block or edit a revision.
+    public static func integrateVisuals(kinds: String, visuals: [VisualCatalogueEntry], requested: [String] = []) -> String {
+        var existing = visuals.isEmpty ? "The plan has no visuals yet." :
+            "Visuals the plan has: " + visuals.map { "`\($0.id)` (\($0.kind))" }.joined(separator: ", ") + "."
+        if !requested.isEmpty {
+            existing += " Already asked for: " + requested.map { "`\($0)`" }.joined(separator: ", ")
+                + " (leave their placeholders as they are, and don't ask again)."
+        }
+        return """
+
+
+        Visuals. \(existing)
+        \(kinds)
+        Where a diagram would make the plan clearer, you may ask for one: write a placeholder block \
+        ```fd-visual id=<new-id> pending``` with a one-line caption where it belongs, and add \
+        {"id": "<new-id>", "kind": "<a kind above>", "brief": "<what it shows>", "reason": "<why>"} to `visualRequests`. \
+        Ids are lowercase letters, digits, `-`, `.` and `_`. You may propose another way to show an existing visual in \
+        `alternates` ({"visualID", "kind", "brief", "reason"}). Never remove or rename an existing ```fd-visual``` block: \
+        a round can't delete a visual, replace one, or change which is primary. Send empty lists when you ask for nothing.
+        """
     }
 
     public static func encode(_ c: RoundContext, planFile: String) -> String {
@@ -561,7 +676,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals))\(steering(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals))\(archCatalogue(c.archKeys))\(steering(c))
 
         Return only JSON matching the provided schema: `{"changeSet": {...}, "summary": "..."}`.
         """)
@@ -597,6 +712,60 @@ public enum RoundPrompts {
         """
     }
 
+    /// The architecture entries encode and the change-set rounds may cite (plan architecture view
+    /// §5), and the rule for `archRefs`. Empty for a plan with no `fd-arch` block, so such a
+    /// plan's prompt is what it always was.
+    public static func archCatalogue(_ keys: [String], patch: Bool = false) -> String {
+        guard !keys.isEmpty else { return "" }
+        let keep = " In a `replace`, null keeps the task's current `archRefs`; send `[]` only to drop them."
+        return """
+
+
+        Architecture entries in this plan (the `fd-arch` block's keys, which tasks may cite):
+        \(keys.map { "- `\($0)`" }.joined(separator: "\n"))
+
+        For each `createTask`, set `archRefs` to the keys, listed exactly as above, of the entries \
+        it implements; citing a module or type covers what is under it. Every other op, and a \
+        task that implements no entry, sets `archRefs` to null. Flight Deck stores `archRefs` \
+        with the task; do not repeat them in its description.\(patch ? keep : "")
+        """
+    }
+
+    /// How a plan shows the code it changes (plan architecture view §5): the grammar by a compact
+    /// example. Every round that writes or revises plan text carries it.
+    public static let archBlockRules = """
+
+
+    Architecture block. When the plan changes code, the plan carries ONE ```fd-arch``` block in its \
+    approach section: a hierarchical diff listing every package, module and symbol the plan adds, \
+    removes, modifies or moves. Keep it current in every round that changes the approach. One entry \
+    per line, indentation nests; `+` added, `-` removed, `*` modified, `> old → new` moved, no mark \
+    for unchanged context. A line starts with a kind word and a space (class, struct, enum, interface, \
+    protocol, type, func, method, init, const, let, var, field, case, extension, trait, impl); under a \
+    type, `name: Type` (or `name: Old → New` when the type changed) is a member; a bare path is a \
+    package, or under a package a module (its path relative to the package). Under a function: `params:` with one line per changed \
+    parameter, `returns: Old → New`, and `calls:` with calls that leave the module only (never calls \
+    inside it, never unchanged ones except as context). Add ` — comment` only where it says what the \
+    line cannot.
+
+    ```fd-arch
+    * packages/server
+      + src/paginator.mts
+        + interface PaginationMetadata
+          + total?: number
+          * timeout: number → Duration
+        + func parse(raw: Record<string, unknown>) → PaginationConfig | null
+      * src/cache.mts
+        * func executeAction(action, params)
+          params:
+            + options?: ExecuteOptions
+          returns: Promise<unknown> → Promise<PageResult>
+          calls:
+            + Paginator.execute()
+      > src/http/retry.mts → src/net/retry.mts
+    ```
+    """
+
     public static func polish(_ c: RoundContext, planFile: String, changeSetFile: String, round: Int,
                                analytics: ShadowAnalytics? = nil) -> String {
         AgentVocabulary.closing("""
@@ -610,7 +779,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(steering(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))
 
         \(patchReturn)
         """)
@@ -630,7 +799,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(steering(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))
 
         \(patchReturn)
         """)
@@ -646,7 +815,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(steering(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))
 
         \(patchReturn)
         """)
@@ -695,7 +864,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(steering(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))
 
         \(patchReturn)
         """)

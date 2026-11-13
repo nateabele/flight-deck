@@ -106,6 +106,11 @@ public struct ThreadTurn: Codable, Equatable, Sendable {
     public var checkpoint: Int
     public var startedAt: Date
     public var endedAt: Date?
+    /// Where the agent ran this turn (stream F): the thread header says "in a container" or
+    /// "sandboxed". Nil on turns written before containers and on turns no agent ran.
+    public var confinement: AgentConfinement?
+    /// Why it ran sandboxed when a container was wanted (no runtime, the image building).
+    public var confinementNote: String?
 
     public init(seq: Int, messageID: String, you: String? = nil, answers: [StructuredAnswer]? = nil,
                 reply: String? = nil, decision: String? = nil, actions: [ThreadAction] = [], errors: [String] = [],
@@ -125,6 +130,7 @@ public struct ThreadTurn: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case seq, messageID, you, answers, reply, decision, actions, errors, checkpoint, startedAt, endedAt
+        case confinement, confinementNote
     }
 
     /// Synthesized but for `actions`, decoded one by one: a turn a later build wrote may hold an
@@ -143,6 +149,8 @@ public struct ThreadTurn: Codable, Equatable, Sendable {
         checkpoint = try c.decode(Int.self, forKey: .checkpoint)
         startedAt = try c.decode(Date.self, forKey: .startedAt)
         endedAt = try c.decodeIfPresent(Date.self, forKey: .endedAt)
+        confinement = try? c.decodeIfPresent(AgentConfinement.self, forKey: .confinement)
+        confinementNote = try c.decodeIfPresent(String.self, forKey: .confinementNote)
     }
 }
 

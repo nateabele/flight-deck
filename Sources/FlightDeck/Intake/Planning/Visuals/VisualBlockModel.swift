@@ -28,10 +28,42 @@ struct VisualBlockModel: Equatable {
         case ready([Representation])
     }
 
+    /// A visual job the block shows beside what is made (wave 2, spec §9 and §11): the visual
+    /// being generated, a job that gave up with its reason, or a round's suggestion with its cost
+    /// and "Make it". For the visual itself it fills the placeholder; for an alternate it is a
+    /// filmstrip tile.
+    struct Job: Equatable {
+        enum Phase: Equatable {
+            case generating
+            case failed(String)
+            case suggested(StructuredQuestion.Cost?)
+        }
+        let id: String
+        let label: String
+        let phase: Phase
+        let alternate: Bool
+        let reason: String?
+        let brief: String
+        /// A round asked for it: an alternate tile is outlined in amber, like a made one.
+        let byRound: Bool
+        /// A human's saved comp edit that failed (R2-6): the revision it was made from, which Try again
+        /// sends it against once more. Its id is the staging checkpoint, which the canvas keeps.
+        var editParent: Int? = nil
+    }
+
     let id: String
     let content: Content
     /// Width over height of the primary's stored default snapshot, when it has one.
     var aspect: Double? = nil
+    /// Jobs not yet made, oldest first: at most one for the visual itself, then its alternates.
+    var jobs: [Job] = []
+
+    /// The job that stands in for a visual not made yet.
+    var placeholderJob: Job? { jobs.last { !$0.alternate } }
+    /// Alternates still to come, as filmstrip tiles.
+    var alternateJobs: [Job] { representations.isEmpty ? [] : jobs.filter(\.alternate) }
+    /// The filmstrip shows when there is more than one thing to choose or wait for.
+    var showsFilmstrip: Bool { representations.count > 1 || !alternateJobs.isEmpty || hasStoryboard }
 
     var representations: [Representation] {
         if case .ready(let reps) = content { return reps }
@@ -52,6 +84,42 @@ struct VisualBlockModel: Equatable {
     /// its visuals as that checkpoint recorded them (spec §7), and falls back to the current block
     /// state when it recorded none.
     static func load(id: String, pending: Bool, store: (any VisualStoreReading)?, checkpoint: Int? = nil) -> VisualBlockModel {
+        var model = loadMade(id: id, pending: pending, store: store, checkpoint: checkpoint)
+        guard let disk = store as? DiskVisualStore, let vid = VisualID(rawValue: id) else { return model }
+        model.jobs = VisualJobStore(intakeDirectory: disk.intakeDirectory).jobs(vid).compactMap(Self.job)
+        // The head plan also shows the human's edits that did not land, to try again (R2-6).
+        if checkpoint == nil, !model.representations.isEmpty {
+            model.jobs += ThreadStore(intakeDirectory: disk.intakeDirectory).failedCompEdits(visualID: id).map {
+                Job(id: $0.staged, label: "Your edit", phase: .failed($0.reason), alternate: true, reason: nil, brief: "", byRound: false,
+                    editParent: $0.parent)
+            }
+        }
+        // A job for a visual not made yet makes the block a request, whatever its fence says.
+        if model.content == .missing, model.placeholderJob != nil { model = VisualBlockModel(id: id, content: .pending, jobs: model.jobs) }
+        return model
+    }
+
+    /// A job as the block shows it; nil once it is made (its revision is the block).
+    static func job(_ job: VisualJob) -> Job? {
+        let phase: Job.Phase
+        switch job.state {
+        case .done: return nil
+        case .queued, .running: phase = .generating
+        case .failed: phase = .failed(job.failure ?? "it gave up")
+        case .suggested: phase = .suggested(job.cost)
+        }
+        return Job(id: job.id, label: VisualKindLabel.label(job.kind), phase: phase, alternate: job.alternate,
+                   reason: job.reason, brief: job.brief, byRound: job.by.kind == "round")
+    }
+
+    /// "about 20 s · 6k tokens", for a suggested chip.
+    static func costText(_ cost: StructuredQuestion.Cost?) -> String? {
+        guard let cost else { return nil }
+        let tokens = cost.tokens >= 1000 ? "\(Int((Double(cost.tokens) / 1000).rounded()))k" : "\(cost.tokens)"
+        return "about \(cost.seconds) s · \(tokens) tokens"
+    }
+
+    private static func loadMade(id: String, pending: Bool, store: (any VisualStoreReading)?, checkpoint: Int?) -> VisualBlockModel {
         guard let store, let vid = VisualID(rawValue: id) else { return VisualBlockModel(id: id, content: pending ? .pending : .missing) }
         let recorded = checkpoint.flatMap { store.blockState(vid, checkpoint: $0) }
         var refs: [Int]
@@ -69,8 +137,12 @@ struct VisualBlockModel: Equatable {
         guard !revisions.isEmpty else { return VisualBlockModel(id: id, content: pending ? .pending : .missing) }
         let star = primary.flatMap { p in revisions.firstIndex { $0.r == p } }
             ?? revisions.firstIndex { $0.manifest.primary } ?? revisions.count - 1
-        // What the primary's manifest says about each alternate: the round that proposed it, and why.
-        let alternates = Dictionary(revisions[star].manifest.alternates.map { ($0.revision, $0) }, uniquingKeysWith: { a, _ in a })
+        // What the block (wave 2), else the primary's manifest, says about each alternate: who
+        // proposed it, and why. A revision never changes, so the block is where a later
+        // alternate's reason lives.
+        let blockAlternates = (recorded ?? store.blockState(vid))?.alternates ?? []
+        let alternates = Dictionary((blockAlternates + revisions[star].manifest.alternates).map { ($0.revision, $0) },
+                                    uniquingKeysWith: { a, _ in a })
         let reps = revisions.enumerated().map { i, revision in
             let alternate = alternates[revision.r]
             let byRound = (alternate?.by ?? revision.manifest.madeBy).kind == "round"
@@ -98,7 +170,13 @@ enum VisualKindLabel {
         case "er": "Entity relations"
         case "mermaid", "diagram": "Diagram"
         case "": "Visual"
-        default: kind.prefix(1).uppercased() + kind.dropFirst()
+        default:
+            // A provider kind id (`diagram.sequence`, `comp.screen`) reads as its last word.
+            if let dot = kind.lastIndex(of: "."), kind.index(after: dot) < kind.endIndex {
+                label(String(kind[kind.index(after: dot)...]))
+            } else {
+                kind.prefix(1).uppercased() + kind.dropFirst()
+            }
         }
     }
 }
@@ -124,18 +202,18 @@ enum VisualBlockLayout {
     /// The block's height at body width `width`: the body follows the stored snapshot's shape, or
     /// with none the live drawing's (`renderedAspect`), clamped to 160–640 pt; with neither, `body`.
     static func height(for model: VisualBlockModel, width: CGFloat, renderedAspect: Double? = nil) -> CGFloat {
-        guard case .ready(let reps) = model.content else { return placeholder }
+        guard case .ready = model.content else { return placeholder }
         var bodyHeight = body
         if let aspect = model.aspect ?? renderedAspect, aspect > 0, aspect.isFinite, width > 0 {
             bodyHeight = min(max((width / aspect).rounded(), minBody), maxBody)
         }
-        return header + bodyHeight + (reps.count > 1 || model.hasStoryboard ? filmstrip : 0)
+        return header + bodyHeight + (model.showsFilmstrip ? filmstrip : 0)
     }
 
     static func height(for model: VisualBlockModel) -> CGFloat {
         switch model.content {
         case .missing, .pending: placeholder
-        case .ready(let reps): header + body + (reps.count > 1 || model.hasStoryboard ? filmstrip : 0)
+        case .ready: header + body + (model.showsFilmstrip ? filmstrip : 0)
         }
     }
 }

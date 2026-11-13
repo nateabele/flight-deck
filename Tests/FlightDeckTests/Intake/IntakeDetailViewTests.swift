@@ -102,10 +102,12 @@ final class IntakeDetailViewTests: XCTestCase {
         for preset in [Preset.sketch, .featurePlan, .fullPlan] {
             XCTAssertTrue(DetailLayout.showsPlanToggle(preset: preset), "\(preset)")
         }
-        XCTAssertEqual(DetailLayout.tasksOrPlan(stored: .plan, preset: .bead), .tasks)
-        XCTAssertEqual(DetailLayout.tasksOrPlan(stored: nil, preset: .fullPlan), .tasks)
-        XCTAssertEqual(DetailLayout.tasksOrPlan(stored: .plan, preset: .fullPlan), .plan)
-        XCTAssertEqual(DetailLayout.TasksOrPlan.allCases.map(\.title), ["Tasks", "Plan"])
+        XCTAssertEqual(DetailLayout.paneTab(stored: .plan, preset: .bead), .taskGraph)
+        XCTAssertEqual(DetailLayout.paneTab(stored: nil, preset: .fullPlan), .taskGraph)
+        XCTAssertEqual(DetailLayout.paneTab(stored: .plan, preset: .fullPlan), .plan)
+        XCTAssertEqual(DetailLayout.paneTab(stored: .taskChanges, preset: .fullPlan), .taskChanges)
+        // One set of tabs in every state, in one order; Graph, Board and Outline are Tasks' styles.
+        XCTAssertEqual(ShapingModel.ViewerMode.allCases.map(\.title), ["Plan", "Diff vs Previous", "Tasks", "Task Changes"])
     }
 
     func testRoundLabelNumbersByExchangePosition() {

@@ -5,8 +5,16 @@ description: Communicate with other open Flight Deck agent tabs when coordinatin
 
 # Flight Deck peer messaging
 
-The target is the other tab's **exact title**, as `flightdeck ls` or the user names it. You do
-not need to look anything up first. Use the tab's id only when two tabs have the same title.
+The target is the other tab's title, as `flightdeck ls` or the user names it, its id, or 4 or
+more leading characters of its id: the same names `flightdeck send` and `timeline` take. You do
+not need to look anything up first. If a name matches no tab or more than one, the error lists
+the tabs you can reach; pick one from it.
+
+A tab you opened with `flightdeck new` is a peer too. Give it work with `flightdeck send --wait`
+(orchestrate skill); ask it a question or tell it something with `peer ask` / `peer send`.
+
+For a long message, or one with quotes in it, write it to a file and pass `--file PATH` (or
+pipe it and pass `-` as the message) instead of quoting it inline.
 
 ## Ask a question and get the answer: one call
 
@@ -20,7 +28,7 @@ you need something back: a fact, a decision, a review, a status. Do not run `pee
 before it. Do not poll afterwards.
 
 - It waits 110 s by default, which fits a Bash tool's default 2-minute limit. If the other
-  tab is busy or the work is long, pass `--timeout 540` and give the Bash call
+  tab is busy or the work is long, pass `--timeout 9m` and give the Bash call
   `timeout: 600000`. Or run it in the background and continue with other work; its output is
   the answer.
 - `{"status":"no_reply"}` (exit 1) means that the time ran out. Do not ask again. The late
@@ -36,6 +44,10 @@ flightdeck peer send "The Plan" 'U14 is done. The report is in reports/u14.md.'
 that the other model read it. If the other tab replies, the reply wakes this tab by itself.
 Do not write a loop with `peer receive` and `sleep` to wait for it. End your turn or
 continue your work.
+
+Exit 3 from `send` or `ask` means "outcome unknown": Flight Deck did not answer in time and
+may still deliver the message. Do not resend it. An identical resend within 2 minutes is
+suppressed anyway and comes back with `"duplicate":true`.
 
 ## Answer a message you received
 

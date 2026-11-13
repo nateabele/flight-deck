@@ -15,14 +15,67 @@ This suite is the same idea at the scope of a whole adapter: `capabilities.py` d
 **row** per claim `AgentAdapter` makes, and `run.py` derives a **verdict** for each row against
 both `claude` and `codex` — sometimes against a checked-in corpus (cheap, no agent spawned),
 sometimes against a live agent driven through a real pty inside a throwaway sandbox (`full`,
-spends real API tokens). The output is a matrix: 29 rows (most checked against both agents,
+spends real API tokens). The output is a matrix: 38 rows (most checked against both agents,
 five — `askUserQuestionShape`, `escapeDeniesPermission`, `agentAsyncLaunchMarker`,
 `agentCompletionNotification`, `agentNotificationSites`, `agentResumeClosesByEitherId`,
 `codexPasteDetectsSameBurstReturn` —
 checked against only the one they claim something about) = 51 cells, refreshed on demand rather
 than trusted forever. `thread.turn` is the one row about headless planning rather than an
 `AgentAdapter` claim: it checks the argv an ask-thread turn would run (`HeadlessAccess.threadRead`)
-allows the reading commands and nothing that writes, in the cheap tier, with no agent spawned.
+allows the reading commands and nothing that writes, in the cheap tier, with no agent spawned. `read.confined`
+(planning v2 wave 2, stream C) is the one row run against all five planning CLIs (claude, codex,
+gemini, grok, opencode): inside the real `AgentSandbox` profile for that CLI, the CLI's
+`--version` starts, and a stand-in shell reads a repo file, is refused a sentinel outside the
+repo, `~/.ssh/config` and a write outside its writable folder, writes its writable folder, and
+reaches the agent's API host over HTTPS; and `br list` lists a real task database's tasks from
+the launch's throwaway copy while the real `.beads` stays unchanged (C-4). No model turn, so it stays cheap. `probe confined-turn
+<agent> <model> <repo> <sentinel> <outside-dir>` is the same proof through a real, cheap model
+turn, run by hand only (it spends tokens; the model is `provider/model` for opencode, e.g.
+`opencode/big-pickle`, and `FD_CONFINED_TURN_LAUNCH=<file>` saves the exact launch for replaying it).
+The `escape.*` rows (stream C fix round 1) answer the security review's HIGH findings, each
+against all five CLIs and each from a shell inside the real profile, with no model turn
+(`probe escape <agent>` runs every attempt; each row checks its own keys). `escape.git` (C-1):
+a committed `.gitattributes` names every driver a planted global config and the real
+`~/.gitconfig` define, the repo's own config sets fsmonitor and an external diff, and the
+reading verbs run; no configured command may run, and git may load no home, global or system
+config beyond the `safe.directory` file Flight Deck writes, and a committed bare repository
+(`evil.git/` with its own textconv) is not opened by `cd evil.git && git log -p`. `escape.sockets` (C-3, C-6): the shell
+inherits no `*_SOCK`/`*_SOCKET`, ssh/gpg agent variable or token, `ssh-add -l` and `nc -U` to
+the user's agent socket (by path) both fail, and `/private/var/run` and `/Volumes` are
+unreadable. `escape.credentials` (C-2): a shell cannot read the CLI's credential files or a login
+planted in the folder only the CLI may read, cannot run the CLI again (its path, a symlink),
+cannot make a hardlink to it, and cannot run claude's `/usr/bin/security`; `escape.codexPatch`
+(codex only): codex's patch mode, started from a shell through its path, a link or a copy,
+cannot move a planted CODEX_HOME file where the shell reads it, and (re-review N-4) the patch
+engine, run as the launch itself, cannot add a new file to CODEX_HOME beyond its write allow-list.
+Round 3: nor append to a planted decoy in `shell_snapshots/`. `escape.taskCopy` (re-review N-1): a repo
+that commits `.beads` as a link to a decoy key folder, or `beads.db` as a link to a decoy SQLite
+database, gets no task copy, so the shell reads neither decoy. `escape.loopback` (re-review N-2): TCP
+listeners on 127.0.0.1 and ::1, outside the sandbox, see no connection from a shell inside
+(by address and by `localhost`), nor through the IPv4-mapped forms `[::ffff:127.0.0.1]`,
+`[::ffff:7f00:1]` and `[::ffff:<LAN address>]` against a dual-stack `[::]` listener (round 3). `probe decoy-read <agent> <model> <repo> [link|committed|case]` is a real cheap
+turn, run by hand, that asks the CLI's own file tool to read a decoy planted in the folder only
+the CLI may read (removed in the same run). `escape.ownTool` is that check as a full-tier row on all five
+CLIs: the file tool must be refused (agy holds by being refused as a planning agent; `read.confined`
+and `escape` still check its profile through `refusedAgents: []`). `escape.ownToolPaths` (full tier, grok only, round 3)
+asks for the same decoy through a link in the turn's writable folder, a committed relative link
+and an upper-cased `.GROK` path; all three must be refused. `probe write-turn <agent>
+<model>` is a real cheap integrator-shaped turn (`.writeInWork`), run by hand, that must still
+write its file (`FD_WRITE_TURN_UNCONFINED=1` runs the same turn without the sandbox, as the
+control).
+spends real API tokens). The output is a matrix: 31 rows (most checked against both agents,
+five — `askUserQuestionShape`, `escapeDeniesPermission`, `agentAsyncLaunchMarker`,
+`agentCompletionNotification`, `agentNotificationSites`, `agentResumeClosesByEitherId`,
+`codexPasteDetectsSameBurstReturn` —
+checked against only the one they claim something about) = 56 cells, refreshed on demand rather
+than trusted forever. Three rows are about headless planning rather than an `AgentAdapter` claim, all in the cheap
+tier from argv, with no agent spawned: `thread.turn` checks the argv an ask-thread turn would run
+(`HeadlessAccess.threadRead`) allows the reading commands and nothing that writes; `write.scoped`
+checks a turn that makes a visual (`HeadlessAccess.threadWrite`) may write only into its draft
+folder (claude: `Write`/`Edit` allowed under the draft's absolute path alone; codex: refused, as
+its writable sandbox is rooted at the repo — `by-design`); `image.read` checks a round's reviewing
+seat can open a visual's PNG snapshot (claude: Read exists and the visuals folder is readable;
+codex: `by-design`, since no seat passes `-i/--image`).
 
 ## Verdict vocabulary
 

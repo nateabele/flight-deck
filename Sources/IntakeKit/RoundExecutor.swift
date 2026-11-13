@@ -41,9 +41,37 @@ public struct RunRecord: Codable, Equatable, Sendable {
     public var started: Date
     public var finished: Date?
     public var exitCode: Int32?
-    public init(pid: Int32? = nil, sessionID: String? = nil, started: Date, finished: Date? = nil, exitCode: Int32? = nil) {
+    /// Where the seat ran (stream F); nil on records written before containers.
+    public var confinement: AgentConfinement?
+    /// Why it ran sandboxed when a container was wanted.
+    public var confinementNote: String?
+    public init(pid: Int32? = nil, sessionID: String? = nil, started: Date, finished: Date? = nil, exitCode: Int32? = nil,
+                confinement: AgentConfinement? = nil, confinementNote: String? = nil) {
         self.pid = pid; self.sessionID = sessionID; self.started = started
         self.finished = finished; self.exitCode = exitCode
+        self.confinement = confinement; self.confinementNote = confinementNote
+    }
+
+    enum CodingKeys: String, CodingKey { case pid, sessionID, started, finished, exitCode, confinement, confinementNote }
+
+    /// A confinement this build doesn't know (a later one's) reads as nil, never a failed record.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pid = try c.decodeIfPresent(Int32.self, forKey: .pid)
+        sessionID = try c.decodeIfPresent(String.self, forKey: .sessionID)
+        started = try c.decode(Date.self, forKey: .started)
+        finished = try c.decodeIfPresent(Date.self, forKey: .finished)
+        exitCode = try c.decodeIfPresent(Int32.self, forKey: .exitCode)
+        confinement = try? c.decodeIfPresent(AgentConfinement.self, forKey: .confinement)
+        confinementNote = try c.decodeIfPresent(String.self, forKey: .confinementNote)
+    }
+
+    /// This record with where `launch` runs.
+    func confined(_ launch: AgentLaunch) -> RunRecord {
+        var record = self
+        record.confinement = launch.confinement
+        record.confinementNote = launch.confinementNote
+        return record
     }
 }
 
@@ -57,6 +85,10 @@ public struct RoundExecutor: Sendable {
     private let graphReader: GraphReader
     private let userHome: URL
     private let bvPath: String
+    private let sandbox: AgentSandbox
+    /// The visual kinds the providers offer for a project (spec §11, wave 2): `ProviderHost.kinds`
+    /// in the `flightdeck` process, which links ProviderKit; none by default.
+    private let visualKinds: @Sendable (URL) -> [VisualKindOffer]
 
     /// `userHome` is where `ClaudeUserEnv` looks for `.claude/settings.json` and
     /// `CodexUserConfig` for `.codex/config.toml` — injectable so a test never depends on (or
@@ -64,12 +96,18 @@ public struct RoundExecutor: Sendable {
     /// `brPath`: FD runs `bv` itself against a polish round's shadow (never the agent — see
     /// `ShadowAnalytics`'s doc comment), so the same injectability that already covers `br` and
     /// the harnesses covers it too.
+    /// `sandbox` confines every seat's CLI to the repo, the intake files it reads and (for the
+    /// integrator) its work dir (stream C); only a test with a scripted runner passes `.disabled`.
     public init(runner: CommandRunner, graphReader: GraphReader,
-                userHome: URL = FileManager.default.homeDirectoryForCurrentUser, bvPath: String = "bv") {
+                userHome: URL = FileManager.default.homeDirectoryForCurrentUser, bvPath: String = "bv",
+                sandbox: AgentSandbox = .system,
+                visualKinds: @escaping @Sendable (URL) -> [VisualKindOffer] = { _ in [] }) {
         self.runner = runner
         self.graphReader = graphReader
         self.userHome = userHome
         self.bvPath = bvPath
+        self.sandbox = sandbox
+        self.visualKinds = visualKinds
     }
 
     /// Throws only `CancellationError` (⏹); every other failure — a harness that died, prose
@@ -171,12 +209,16 @@ public struct RoundExecutor: Sendable {
         let base = try currentPlan(inputs)
         let work = inputs.store.workDirectory()
         let ctx = context(inputs, graphFile: work.appendingPathComponent("graph.json"), observedAt: inputs.now())
+        let visuals = roundVisuals(inputs, plan: base, planned: planned)
         let prompt = RoundPrompts.synthesis(ctx, ownDraft: base.path, otherDrafts: drafts.dropFirst().map(\.path))
+            + (visuals?.review(synthesizer.choice.agent) ?? "")
         let review = try await seat(ReviewOutput.self, planned, "synthesizer", persona: synthesizer.persona,
-                                    synthesizer.choice, prompt: prompt, schema: RoundSchemas.review, cwd: inputs.project,
-                                    readable: [base.deletingLastPathComponent(), work], inputs: inputs, &record)
+                                    synthesizer.choice, prompt: prompt, schema: visuals?.reviewSchema ?? RoundSchemas.review,
+                                    cwd: inputs.project,
+                                    readable: [base.deletingLastPathComponent(), work] + (visuals?.readable(inputs) ?? []),
+                                    inputs: inputs, &record)
         publishReview(review, run: runName(planned, "synthesizer"), inputs)
-        return try await integrate(review, base: base, ctx: ctx, planned, inputs, &record).files
+        return try await integrate(review, base: base, ctx: ctx, planned, inputs, &record, visuals: visuals).files
     }
 
     /// A fresh reviewer every round — never a resume — so round N isn't anchored on what the
@@ -189,12 +231,15 @@ public struct RoundExecutor: Sendable {
         let plan = try currentPlan(inputs)
         let work = inputs.store.workDirectory()
         let ctx = context(inputs, graphFile: work.appendingPathComponent("graph.json"), observedAt: inputs.now())
+        let visuals = roundVisuals(inputs, plan: plan, planned: planned)
         let review = try await seat(ReviewOutput.self, planned, "reviewer", reviewer.choice,
-                                    prompt: RoundPrompts.review(ctx, planFile: plan.path, round: planned.round),
-                                    schema: RoundSchemas.review, cwd: inputs.project,
-                                    readable: [plan.deletingLastPathComponent(), work], inputs: inputs, &record)
+                                    prompt: RoundPrompts.review(ctx, planFile: plan.path, round: planned.round)
+                                        + (visuals?.review(reviewer.choice.agent) ?? ""),
+                                    schema: visuals?.reviewSchema ?? RoundSchemas.review, cwd: inputs.project,
+                                    readable: [plan.deletingLastPathComponent(), work] + (visuals?.readable(inputs) ?? []),
+                                    inputs: inputs, &record)
         publishReview(review, run: runName(planned, "reviewer"), inputs)
-        return try await integrate(review, base: plan, ctx: ctx, planned, inputs, &record).files
+        return try await integrate(review, base: plan, ctx: ctx, planned, inputs, &record, visuals: visuals).files
     }
 
     /// Coverage spec §4: two families review the same plan at once, each in its own fresh
@@ -207,10 +252,12 @@ public struct RoundExecutor: Sendable {
         let plan = try currentPlan(inputs)
         let work = inputs.store.workDirectory()
         let ctx = context(inputs, graphFile: work.appendingPathComponent("graph.json"), observedAt: inputs.now())
+        let visuals = roundVisuals(inputs, plan: plan, planned: planned)
         let prompt = RoundPrompts.review(ctx, planFile: plan.path, round: planned.round)
-        let readable = [plan.deletingLastPathComponent(), work]
+        let readable = [plan.deletingLastPathComponent(), work] + (visuals?.readable(inputs) ?? [])
         @Sendable func review(_ choice: ModelChoice, _ name: String) async throws -> Attempt<ReviewOutput> {
-            try await attempt(ReviewOutput.self, name, choice, prompt: prompt, schema: RoundSchemas.review,
+            try await attempt(ReviewOutput.self, name, choice, prompt: prompt + (visuals?.review(choice.agent) ?? ""),
+                              schema: visuals?.reviewSchema ?? RoundSchemas.review,
                               cwd: inputs.project, readable: readable, inputs: inputs)
         }
         let crossName = runName(planned, "crossReviewer")
@@ -249,7 +296,7 @@ public struct RoundExecutor: Sendable {
         case .failed(let diagnosis, let session):
             record.slots.append(SlotOutcome(role: "crossReviewer", used: cross.choice, requested: cross.choice,
                                             status: .failed, diagnosis: diagnosis, sessionID: session))
-            return try await integrate(primary.review, base: plan, ctx: ctx, planned, inputs, &record).files
+            return try await integrate(primary.review, base: plan, ctx: ctx, planned, inputs, &record, visuals: visuals).files
         case .ok(let out, let session):
             record.slots.append(SlotOutcome(role: "crossReviewer", used: cross.choice, requested: cross.choice,
                                             status: .ok, sessionID: session))
@@ -260,7 +307,7 @@ public struct RoundExecutor: Sendable {
             let (merged, proposers) = BlindOrder.interleave(primary.review.changes, out.changes, seed: seed)
             let summary = [primary.review.summary, out.summary].filter { !$0.isEmpty }.joined(separator: "\n\n")
             let result = try await integrate(ReviewOutput(changes: merged, summary: summary), base: plan, ctx: ctx,
-                                             planned, inputs, &record, clustered: true)
+                                             planned, inputs, &record, clustered: true, visuals: visuals)
             // Families from what actually ran: a primary that fell back to the cross-reviewer's
             // family makes this a same-family round, and coverage must not count it as two.
             let crossRecord = CrossCheckRecord(
@@ -287,7 +334,7 @@ public struct RoundExecutor: Sendable {
     /// which no checkpoint file carries; it is nil when nothing was proposed and no integrator ran.
     private func integrate(_ review: ReviewOutput, base: URL, ctx: RoundContext, _ planned: PlannedRound,
                            _ inputs: RoundInputs, _ record: inout RoundRecord,
-                           clustered: Bool = false) async throws -> (files: [String: Data], integrated: IntegrateOutput?) {
+                           clustered: Bool = false, visuals: RoundVisuals? = nil) async throws -> (files: [String: Data], integrated: IntegrateOutput?) {
         let work = inputs.store.workDirectory()
         let planFile = work.appendingPathComponent("plan.md"), changesFile = work.appendingPathComponent("changes.json")
         let before = try unwrappedPlan(base)
@@ -310,8 +357,10 @@ public struct RoundExecutor: Sendable {
         // cwd, so a project cwd would let the integrator edit the user's repo.
         let integrated = try await seat(IntegrateOutput.self, planned, "integrator", inputs.config.integrator(rotation: planned.rotation),
                                    prompt: RoundPrompts.integrate(planFile: planFile.path, changesFile: changesFile.path,
-                                                                  humanEdits: ctx.humanEdits, clustered: clustered),
-                                   schema: clustered ? RoundSchemas.integrateClustered : RoundSchemas.integrate, cwd: work, readable: [], access: .writeInWork(work),
+                                                                  humanEdits: ctx.humanEdits, clustered: clustered,
+                                                                  visuals: visuals?.integrate ?? ""),
+                                   schema: RoundSchemas.integrateSchema(clustered: clustered, visuals: visuals != nil), cwd: work,
+                                   readable: [], access: .writeInWork(work),
                                    inputs: inputs, &record)
         let after = try unwrappedPlan(planFile)
         record.changeCount = review.changes.count
@@ -354,6 +403,42 @@ public struct RoundExecutor: Sendable {
                            disagree: tally.disagree, linesAdded: delta.added, linesRemoved: delta.removed),
                 run: runName(planned, "integrator"), inputs)
         var files = ["plan.md": after, "changes.json": changes]
+        // D16: a round may ask for visuals and propose alternates, never delete a block, replace
+        // a visual or change a primary. A deleted block refuses the plan; a request that breaks
+        // the rule is dropped with its reason, on the record and the round's note.
+        if let visuals {
+            let outcome = RoundVisualRules.check(before: String(decoding: before, as: UTF8.self),
+                                                 after: String(decoding: after, as: UTF8.self),
+                                                 requests: integrated.visualRequests ?? [], alternates: integrated.alternates ?? [],
+                                                 made: visuals.made, requested: visuals.requested)
+            if !outcome.deleted.isEmpty {
+                record.slots[record.slots.count - 1].status = .failed
+                let diagnosis = Diagnosis(category: .invalidOutput,
+                                          detail: "the integrator removed the visual block \(outcome.deleted.joined(separator: ", ")); a round may not delete a visual",
+                                          action: "Retry the round, or switch the integrator's model.")
+                record.slots[record.slots.count - 1].diagnosis = diagnosis
+                throw Pause(diagnosis: diagnosis)
+            }
+            var visualRecord = outcome.record
+            visualRecord.maker = visualRecord.requests.isEmpty && visualRecord.alternates.isEmpty ? nil : visuals.maker
+            // A placeholder this round added with no request kept would wait forever and block
+            // release (A2-4): it comes out of the plan, and the note says so.
+            if !outcome.orphans.isEmpty {
+                files["plan.md"] = Data(PlanVisualFence.removingBlocks(outcome.orphans, from: String(decoding: after, as: UTF8.self)).utf8)
+                record.note = ([record.note].compactMap { $0 }.filter { !$0.isEmpty }
+                               + outcome.orphans.map { "Took out the placeholder \($0): nothing was asked for it." })
+                    .joined(separator: "\n\n")
+            }
+            if !visuals.entries.isEmpty {
+                let sourceOnly = record.slots.filter { ["reviewer", "crossReviewer", "synthesizer"].contains($0.role) }
+                    .filter { !HeadlessCommand.readsImages($0.used.agent) }.map { "\($0.used.agent.displayName) \($0.role)" }
+                visualRecord.sourceOnly = sourceOnly.isEmpty ? nil : sourceOnly
+            }
+            if !visualRecord.isEmpty { files[RoundVisualRecord.fileName] = try IntakeJSON.encoder.encode(visualRecord) }
+            let said = visualRecord.refused.map { "Visual refused: \($0)" }
+                + (visualRecord.sourceOnly.map { ["Read the visuals as source only (no image reading): \($0.joined(separator: ", "))."] } ?? [])
+            if !said.isEmpty { record.note = ([record.note].compactMap { $0 }.filter { !$0.isEmpty } + said).joined(separator: "\n\n") }
+        }
         // Only a real list is kept: an integrator that answered in the counts-only shape has no
         // verdict per change, and an empty file would read as "judged nothing".
         if let list = integrated.verdicts(forChanges: review.changes.count) {
@@ -368,6 +453,7 @@ public struct RoundExecutor: Sendable {
         var ctx = context(inputs, graphFile: graphFile, observedAt: observedAt)
         // The visuals catalogue (spec §12): the plan's visuals a task may cite, with their files.
         ctx.visuals = visualCatalogue(inputs, plan: plan)
+        ctx.archKeys = archKeys(plan: plan)
         var readable = [plan.deletingLastPathComponent(), inputs.store.workDirectory()]
         if !ctx.visuals.isEmpty { readable.append(inputs.store.visualsRoot) }
         let (cs, run) = try await changeSetSeat(planned, "encoder", inputs.config.encoder,
@@ -419,6 +505,7 @@ public struct RoundExecutor: Sendable {
         var ctx = context(inputs, graphFile: graphFile, observedAt: observedAt)
         // The same catalogue encode reads, so a polisher keeps (or adds) fidelity references.
         ctx.visuals = visualCatalogue(inputs, plan: plan)
+        ctx.archKeys = archKeys(plan: plan)
 
         // A shadow copy of `old` — the change set THIS round starts from, never whatever the
         // polisher goes on to propose — so FD can run `bv`'s robot reports against the graph as
@@ -504,6 +591,7 @@ public struct RoundExecutor: Sendable {
         try graphData.write(to: graphFile, options: .atomic)
         var ctx = context(inputs, graphFile: graphFile, observedAt: observedAt)
         ctx.visuals = visualCatalogue(inputs, plan: plan)
+        ctx.archKeys = archKeys(plan: plan)
         let prompt = RoundPrompts.revise(ctx, planFile: plan.path, changeSetFile: changeSetFile.path, revision: revision,
                                          base: old, graph: graph)
         let (cs, run) = try await patchSeat(planned, role, seat, prompt: prompt,
@@ -581,8 +669,9 @@ public struct RoundExecutor: Sendable {
         first.changeSet.graphObservedAt = observedAt
         record.note = first.summary
         let (known, states) = knownVisuals(inputs)
+        let arch = knownArchKeys(inputs)
         let errors: ValidationErrors
-        switch ChangeSetValidator.validate(first.changeSet, against: graph, knownVisuals: known, visualStates: states) {
+        switch ChangeSetValidator.validate(first.changeSet, against: graph, knownVisuals: known, visualStates: states, knownArchKeys: arch) {
         case .success(let v):
             note(v.warnings, &record)
             return (v.changeSet, run: runName(planned, role))
@@ -601,7 +690,7 @@ public struct RoundExecutor: Sendable {
             record.slots[slot].sessionID = session
             second.changeSet.graphObservedAt = observedAt
             record.note = second.summary
-            switch ChangeSetValidator.validate(second.changeSet, against: graph, knownVisuals: known, visualStates: states) {
+            switch ChangeSetValidator.validate(second.changeSet, against: graph, knownVisuals: known, visualStates: states, knownArchKeys: arch) {
             case .failure(let again):
                 let diagnosis = Diagnosis(
                     category: .invalidOutput,
@@ -628,6 +717,7 @@ public struct RoundExecutor: Sendable {
         /// What the agent (`messages`) and the human (`userMessages`) are told is wrong.
         struct Rejected: Error { var messages: [String]; var userMessages: [String] }
         let (known, states) = knownVisuals(inputs)
+        let arch = knownArchKeys(inputs)
         /// The change set the patch makes, or why it can't be taken.
         func resolve(_ output: ChangeSetPatchOutput) -> Result<ValidatedChangeSet, Rejected> {
             // A Revise round's scope problems and the patch's own come back together, so the one
@@ -644,7 +734,7 @@ public struct RoundExecutor: Sendable {
                     return .failure(Rejected(messages: refused.map(\.message), userMessages: refused.map(\.userMessage)))
                 }
                 cs.graphObservedAt = observedAt
-                switch ChangeSetValidator.validate(cs, against: graph, knownVisuals: known, visualStates: states) {
+                switch ChangeSetValidator.validate(cs, against: graph, knownVisuals: known, visualStates: states, knownArchKeys: arch) {
                 case .failure(let errors):
                     return .failure(Rejected(messages: errors.errors.map(\.message), userMessages: errors.errors.map(\.userMessage)))
                 case .success(let v): return .success(v)
@@ -805,6 +895,14 @@ public struct RoundExecutor: Sendable {
         if profile.headlessSignInPreflight, let signedOut = await signedOutDiagnosis(profile, cwd: cwd, environment: environment) {
             return .failed(signedOut, sessionID: nil)
         }
+        let launch: AgentLaunch
+        do { launch = try await sandbox.confine(command, environment: environment, cwd: cwd, policy: AgentSandboxPolicy(request)) }
+        catch {
+            return .failed(Diagnosis(category: .harnessError, detail: "\(choice.agent.displayName) can't run: \(error)",
+                                     action: error.action(for: command.executable)),
+                           sessionID: nil)
+        }
+        defer { launch.cleanup() }
 
         // stdout is appended live, chunk by chunk as the child writes it, so the stream on disk
         // is never more than a pipe read behind the child — the runner's reader thread is the
@@ -823,25 +921,25 @@ public struct RoundExecutor: Sendable {
         let runFile = dir.appendingPathComponent("run.json")
         let started = inputs.now()
         let pid = PIDBox()
-        try Self.write(RunRecord(started: started), to: runFile)
+        try Self.write(RunRecord(started: started).confined(launch), to: runFile)
         let result: CommandResult
         do {
-            result = try await runner.run(executable: command.executable, arguments: command.arguments, cwd: cwd,
-                                          environment: environment, processGroup: true,
+            result = try await runner.run(executable: launch.executable, arguments: launch.arguments, cwd: cwd,
+                                          environment: launch.environment, processGroup: true,
                                           onSpawn: { spawned in
                                               pid.set(spawned)
-                                              try? Self.write(RunRecord(pid: spawned, started: started), to: runFile)
+                                              try? Self.write(RunRecord(pid: spawned, started: started).confined(launch), to: runFile)
                                           },
                                           onStdout: { chunk in
                                               try? stream.write(contentsOf: chunk)
                                               activity.feed(chunk)
                                           })
         } catch is CancellationError {
-            try? Self.write(RunRecord(pid: pid.value, started: started, finished: inputs.now()), to: runFile)
+            try? Self.write(RunRecord(pid: pid.value, started: started, finished: inputs.now()).confined(launch), to: runFile)
             activity.finish(exitCode: nil)
             throw CancellationError()
         } catch {
-            try? Self.write(RunRecord(pid: pid.value, started: started, finished: inputs.now()), to: runFile)
+            try? Self.write(RunRecord(pid: pid.value, started: started, finished: inputs.now()).confined(launch), to: runFile)
             activity.finish(exitCode: nil, error: "Could not run \(command.executable)")
             return .failed(Diagnosis(category: .harnessError, detail: "Could not run \(command.executable): \(error)",
                                      action: "Check that \(command.executable) is installed, then retry."), sessionID: nil)
@@ -864,15 +962,16 @@ public struct RoundExecutor: Sendable {
         } catch {
             // agy reports its conversation even on a turn that produced no answer, and that
             // turn is resumable (`SchemaRepair`); every other harness still reports none here.
-            outcome = .failed(FailureDiagnosis.classify(exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr,
-                                                        parseError: error is NonZeroExit ? nil : error, agent: choice.agent),
+            let diagnosis = FailureDiagnosis.classify(exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr,
+                                                      parseError: error is NonZeroExit ? nil : error, agent: choice.agent)
+            outcome = .failed(FailureDiagnosis.explainingWithheldLogins(diagnosis, withheld: launch.withheldLogins, agent: choice.agent),
                               sessionID: error is NonZeroExit ? nil : HeadlessOutput.reportedSession(choice.agent, stdout: result.stdout))
         }
         // The finished record goes down BEFORE stderr: a write that fails would otherwise
         // leave a pid with no `finished`, which a restart's reaper reads as a child still
         // alive — and might signal whatever process has since reused that pid.
         try Self.write(RunRecord(pid: pid.value, sessionID: session, started: started, finished: inputs.now(),
-                                 exitCode: result.exitCode), to: runFile)
+                                 exitCode: result.exitCode).confined(launch), to: runFile)
         try Data(result.stderr.utf8).write(to: dir.appendingPathComponent("stderr"), options: .atomic)
         // The schema-repair hook (spec §3.4): a harness without a native schema flag gets ONE
         // resumed retry of an answer that failed to validate. `SchemaRepair.retry` decides
@@ -895,10 +994,16 @@ public struct RoundExecutor: Sendable {
     /// human's browser — is checked with its read-only `signInCheck` first, and a signed-out
     /// account pauses the seat as `authExpired` without the run ever being spawned. A check that
     /// cannot even run falls through to the real run, whose own failure is then diagnosed.
+    /// Review C-5: the check is a launch of the agent's CLI in the repo, so it runs inside the
+    /// sandbox too, with nothing writable; one that cannot be wrapped falls through the same way
+    /// (the real run's wrap then refuses with the reason).
     private func signedOutDiagnosis(_ profile: any AgentProfile, cwd: URL, environment: [String: String]) async -> Diagnosis? {
         let check = profile.signInCheck
-        guard let result = try? await runner.run(executable: profile.binaryName, arguments: check.arguments,
-                                                 cwd: cwd, environment: environment) else { return nil }
+        guard let launch = try? await sandbox.confine((profile.binaryName, check.arguments, []), environment: environment, cwd: cwd,
+                                             policy: AgentSandboxPolicy(readable: [cwd])) else { return nil }
+        defer { launch.cleanup() }
+        guard let result = try? await runner.run(executable: launch.executable, arguments: launch.arguments,
+                                                 cwd: cwd, environment: launch.environment) else { return nil }
         let output = SignInCheckOutput(stdout: String(decoding: result.stdout, as: UTF8.self), stderr: result.stderr,
                                        exitCode: result.exitCode)
         guard case .signedOut(let hint) = check.readiness(output) else { return nil }
@@ -1021,13 +1126,25 @@ public struct RoundExecutor: Sendable {
     /// (Sketch) — the first surviving draft. Only the head counts: an edit to an older
     /// checkpoint is kept on disk but feeds nothing. Encode, polish, fresh-eyes and dedup copy
     /// this file into their own checkpoint's `plan.md`, so the edits carry forward as plan.
-    /// The visual ids a change set may cite: the head plan's stored, non-pending visuals. `Set()`,
-    /// never nil, for a plan with none, so a `visualRefs` entry there is always dropped.
+    /// The visual ids a change set may cite: the head plan's stored visuals, pending fence or not
+    /// (A2-1), as `block.json` has them now (A2-2: a Make primary after the head checkpoint is the
+    /// human's current choice). `Set()`, never nil, for a plan with none.
     private func knownVisuals(_ inputs: RoundInputs) -> (Set<String>, [String: Set<String>]) {
         let text = (try? currentPlan(inputs)).flatMap { try? Data(contentsOf: $0) }.map { String(decoding: $0, as: UTF8.self) }
-        let states = PlanVisualFence.knownVisualStates(plan: text, store: DiskVisualStore(tape: inputs.store),
-                                                       checkpoint: inputs.store.headPlanCheckpoint(in: inputs.tape))
+        let states = PlanVisualFence.knownVisualStates(plan: text, store: DiskVisualStore(tape: inputs.store))
         return (Set(states.keys), states)
+    }
+
+    /// The entry keys of the head plan's `fd-arch` blocks, sorted: what a task may cite in `archRefs`.
+    /// `Set()`, never nil, for a plan with no block.
+    private func knownArchKeys(_ inputs: RoundInputs) -> Set<String> {
+        guard let plan = try? currentPlan(inputs) else { return [] }
+        return Set(archKeys(plan: plan))
+    }
+
+    private func archKeys(plan: URL) -> [String] {
+        let text = (try? Data(contentsOf: plan)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        return PlanArchKeys.keys(in: text).sorted()
     }
 
     /// Validation's warnings (visual refs it dropped) on the round's note, after the agent's summary.
@@ -1036,12 +1153,41 @@ public struct RoundExecutor: Sendable {
         record.note = ([record.note].compactMap { $0 }.filter { !$0.isEmpty } + warnings).joined(separator: "\n")
     }
 
-    /// The visuals catalogue (spec §12) for the plan at `plan`, as the head plan checkpoint
-    /// recorded its block states: the same rule as `knownVisuals` and release.
+    /// What a planning round is offered about visuals (spec §11, wave 2): the plan's visuals with
+    /// their files, and the kinds the integrator may ask for. nil when there is neither, so a
+    /// round on a plan with no visuals and no providers runs exactly as it always did.
+    /// Gated on this round's own integrator, from its rotation (A2-9), which is also recorded as
+    /// the agent that makes the round's requests.
+    private func roundVisuals(_ inputs: RoundInputs, plan: URL, planned: PlannedRound) -> RoundVisuals? {
+        let entries = visualCatalogue(inputs, plan: plan)
+        let kinds = visualKinds(inputs.project)
+        let integrator = inputs.config.integrator(rotation: planned.rotation)
+        let usable = kinds.filter { VisualKindCatalogue.unavailable($0, agent: integrator.agent) == nil }
+        guard !entries.isEmpty || !usable.isEmpty else { return nil }
+        let text = (try? Data(contentsOf: plan)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let store = DiskVisualStore(tape: inputs.store)
+        let jobs = VisualJobStore(intakeDirectory: inputs.store.intakeDirectory)
+        let blocks = PlanVisualFence.blocks(in: text).map(\.id)
+        let made = Set(blocks.filter { store.blockState($0) != nil }.map(\.rawValue))
+        // Placeholders a job is already making or offering (A2-5): asked for once, never twice.
+        let requested = Set(blocks.filter { id in
+            jobs.jobs(id).contains { !$0.alternate && $0.state != .failed }
+        }.map(\.rawValue)).subtracting(made)
+        let catalogue = usable.isEmpty ? "No visual kinds can be made for this intake, so ask for none."
+            : "Kinds you may ask for:\n" + usable.map { o in
+                "- `\(o.kind)` — \(o.summary)" + (o.cost.map { " (about \($0.seconds) s and \($0.tokens) tokens)" } ?? "")
+            }.joined(separator: "\n")
+        return RoundVisuals(entries: entries, made: made, requested: requested,
+                            maker: usable.isEmpty ? nil : integrator,
+                            integrate: RoundPrompts.integrateVisuals(kinds: catalogue, visuals: entries,
+                                                                     requested: requested.sorted()))
+    }
+
+    /// The visuals catalogue (spec §12) for the plan at `plan`, as `block.json` has each visual
+    /// now (A2-2): the same rule as `knownVisuals` and release.
     private func visualCatalogue(_ inputs: RoundInputs, plan: URL) -> [VisualCatalogueEntry] {
         let text = (try? Data(contentsOf: plan)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        return VisualCatalogue.entries(plan: text, store: DiskVisualStore(tape: inputs.store), tape: inputs.store,
-                                       checkpoint: inputs.store.headPlanCheckpoint(in: inputs.tape))
+        return VisualCatalogue.entries(plan: text, store: DiskVisualStore(tape: inputs.store), tape: inputs.store)
     }
 
     private func currentPlan(_ inputs: RoundInputs) throws -> URL {
@@ -1091,4 +1237,27 @@ private final class PIDBox: @unchecked Sendable {
     private var pid: Int32?
     func set(_ p: Int32) { lock.lock(); pid = p; lock.unlock() }
     var value: Int32? { lock.lock(); defer { lock.unlock() }; return pid }
+}
+
+/// One round's visuals, as `RoundExecutor.roundVisuals` found them.
+struct RoundVisuals: Sendable {
+    let entries: [VisualCatalogueEntry]
+    /// The visuals with a block state: a round's request for one of these is refused (D16).
+    let made: Set<String>
+    /// Placeholders a job is already making or offering: refused as a second request (A2-5).
+    let requested: Set<String>
+    /// The agent that makes this round's requests; nil when no kind is offered.
+    let maker: ModelChoice?
+    /// The integrator's instructions (`RoundPrompts.integrateVisuals`).
+    let integrate: String
+
+    /// The visual schema only when the plan has a visual to aim an issue at (A2-7).
+    var reviewSchema: String { entries.isEmpty ? RoundSchemas.review : RoundSchemas.reviewVisual }
+
+    /// What a reviewing seat on `agent` reads: sources, and snapshots only when it can open images.
+    func review(_ agent: AgentID) -> String {
+        RoundPrompts.visualsForReview(entries, readsImages: HeadlessCommand.readsImages(agent))
+    }
+
+    func readable(_ inputs: RoundInputs) -> [URL] { entries.isEmpty ? [] : [inputs.store.visualsRoot] }
 }

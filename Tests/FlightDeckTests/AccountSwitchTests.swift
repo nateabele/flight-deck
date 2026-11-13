@@ -64,6 +64,14 @@ final class AccountSwitchTests: XCTestCase {
         }
     }
 
+    /// Asleep, and a waker that cannot wake it: the display a Mac has overnight.
+    private final class SleepingDisplay: DisplayInspecting, @unchecked Sendable { var isDrawable = false }
+    private final class UnwakeableDisplay: DisplayWaking, @unchecked Sendable {
+        private(set) var calls = 0
+        func wakeAndWaitForDrawable(timeout: TimeInterval) -> Bool { calls += 1; return false }
+        func wakeAndWaitForDrawable(timeout: TimeInterval) async -> Bool { calls += 1; return false }
+    }
+
     private var suite: URL!
     private var retained: [AnyObject] = []
 
@@ -450,6 +458,25 @@ final class AccountSwitchTests: XCTestCase {
         XCTAssertEqual(result.message, "Already on “First”.")
         XCTAssertNil(result.to)
         XCTAssertTrue(rig.store.rollingOver.isEmpty)
+    }
+
+    /// The thaw's rollover already waits for a drawable display (`wakeIfAsleep`); a requested
+    /// switch did not, so one made while the display slept retired the agent and built an
+    /// inert terminal. Nothing may be stopped until a terminal can be built.
+    func testASwitchWithTheDisplayAsleepAndUnwakeableStopsNothing() async {
+        let rig = rig()
+        rig.store.injectorOverride = Composer("❯")
+        rig.store.display = SleepingDisplay()
+        rig.store.displayWaker = UnwakeableDisplay()
+        let configsBefore = rig.provider.configs.count
+
+        XCTAssertTrue(rig.store.requestAccountSwitch(rig.tab.id, target: "Second").ok)
+        await settle(rig)
+
+        XCTAssertEqual(rig.daemons.terminated, [], "the agent was not stopped")
+        XCTAssertEqual(rig.provider.configs.count, configsBefore, "no inert terminal was built")
+        XCTAssertEqual(session(rig)?.accountID, rig.first.id, "still on first")
+        XCTAssertTrue(rig.notices.posted.last?.body.contains("display is asleep") ?? false)
     }
 
     func testASecondRequestWhileOneIsMovingIsRefused() async {

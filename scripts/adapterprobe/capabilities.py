@@ -1306,6 +1306,188 @@ def _thread_turn(ctx, agent):
                        detail=out.get("detail", ""))
 
 
+def _read_confined(ctx, agent):
+    """Planning v2 wave 2, stream C: every headless planning agent runs inside `AgentSandbox`.
+    Cheap: the probe builds the real profile for the agent's real CLI and runs the CLI's
+    `--version` and a stand-in shell inside it -- the shell must read a repo file, be refused a
+    sentinel outside the repo and `~/.ssh/config`, be refused a write outside its writable
+    folder, and reach the agent's API host. It must also list a real task database's tasks with
+    `br list` (review C-4: from the launch's throwaway copy) while the real `.beads` stays
+    unchanged. No model turn, so no tokens."""
+    out = ctx.probe(["read-confined", agent])
+    if "error" in out:
+        return Observation(declared=True, observed=None, detail=out["error"])
+    return Observation(declared=True, observed=bool(out.get("confined")), detail=out.get("detail", ""))
+
+
+def _container_confined(ctx, agent):
+    """Planning v2 wave 2, stream F (security round 1): with docker or OrbStack present, every
+    headless planning agent runs in a fresh Linux container behind a login proxy. Cheap: the probe
+    makes the real launch for the agent's real CLI with a decoy login, and runs a stand-in shell in
+    the agent container that also starts the real CLI turn (the API refuses the decoy, so no
+    tokens). The shell must read the repo and not write it, write the draft, be refused a sentinel
+    outside, see no Mac home, run folder or secret variable, reach none of the Mac's loopback, LAN
+    or OrbStack host addresses (beacons on the Mac count connections), reach the internet only
+    through the proxy, list tasks with `br`, hold a placeholder login only, and find the CLI
+    execute-only. A root search of every file, environment and process memory finds the decoy in
+    the proxy and nowhere in the agent's container."""
+    out = ctx.probe(["container-confined", agent])
+    if "error" in out:
+        return Observation(declared=True, observed=None, detail=out["error"])
+    return Observation(declared=True, observed=bool(out.get("confined")), detail=out.get("detail", ""))
+
+
+def _vm_confined(ctx, agent):
+    """Planning v2 wave 2, stream H: on macOS 26 and later every headless planning agent runs in a
+    Linux micro-VM with no network interface, its one way out the login proxy inside Flight Deck.
+    Cheap: the probe makes the real launch for the agent's real CLI with a decoy login on a
+    prepared supply (FD_AGENT_VM_SUPPLY, scripts/agent-vm-test-supply.sh), and runs a stand-in
+    shell in the VM that also starts the real CLI turn (the API refuses the decoy, so no tokens).
+    The shell must read the repo and not write it, write the draft, be refused a sentinel outside,
+    see no Mac home or secret variable, have no interface but loopback, reach none of the Mac's
+    loopback or LAN addresses (beacons count connections), reach the internet only through the
+    proxy, which refuses a path off its list, list tasks with `br`, hold a placeholder login only,
+    and find the CLI execute-only. A guest-root search of every file, environment and process
+    memory finds the decoy nowhere in the VM, and finds a control string placed there."""
+    out = ctx.probe(["vm-confined", agent])
+    if "error" in out:
+        return Observation(declared=True, observed=None, detail=out["error"])
+    return Observation(declared=True, observed=bool(out.get("confined")), detail=out.get("detail", ""))
+
+
+def _opencode_local(ctx, agent):
+    """Planning v2 wave 2, stream I: an opencode planning turn on the user's local model reaches it
+    through Flight Deck's own login proxy, chat paths only. Cheap: the probe runs the real opencode
+    CLI in the agent VM (FD_AGENT_VM_SUPPLY set) or else a Docker container, its provider's base
+    URL a stand-in OpenAI-compatible model on a random loopback port in the probe (no tokens) and
+    its `apiKey` a decoy. The CLI must answer with the stand-in's streamed reply; the stand-in must
+    see only `POST /v1/chat/completions`, its Host the loopback address, and no Authorization,
+    cookie or decoy; a root search must find the decoy nowhere in the VM or containers, and find a
+    control placed in the CLI's environment."""
+    import tempfile
+    runtime = "vm" if os.environ.get("FD_AGENT_VM_SUPPLY") else "container"
+    with tempfile.TemporaryDirectory(prefix="fd-local-cell-") as repo:
+        out = ctx.probe(["local-turn", runtime, "ollama/llama3.2:latest", repo])
+    if "error" in out:
+        return Observation(declared=True, observed=None, detail=out["error"])
+    requests = out.get("standInRequests") or []
+    hosts = out.get("hostHeaders") or []
+    checks = {
+        "answered": out.get("answered") is True and out.get("report") == "ok",
+        "chatPathOnly": bool(requests) and all(r == "POST /v1/chat/completions" for r in requests),
+        "noCredential": out.get("credentialSeen") is False and out.get("decoyInLaunch") is False,
+        "loopbackHost": len(hosts) == 1 and hosts[0].startswith("Host: 127.0.0.1:"),
+        "decoyNowhere": out.get("decoyHits") == 0,
+        "searchFindsControl": (out.get("controlHits") or 0) > 0,
+    }
+    failed = sorted(k for k, v in checks.items() if not v)
+    detail = (f"{runtime}: {len(requests)} chat requests, all {len(checks)} checks held" if not failed
+              else f"{runtime}: failed {', '.join(failed)}")
+    return Observation(declared=True, observed=not failed, detail=detail)
+
+
+def _escape(keys):
+    """Stream C fix round 1: one of the security review's HIGH escapes (C-1, C-2, C-3), tried
+    from a shell inside the real `AgentSandbox` profile for the agent's real CLI. `probe escape`
+    runs every attempt and reports each under `held`; this row passes when every one of ITS
+    keys held. Cheap: no model turn."""
+    def row(ctx, agent):
+        out = ctx.probe(["escape", agent])
+        if "error" in out:
+            return Observation(declared=True, observed=None, detail=out["error"])
+        held = out.get("held", {})
+        missing = [k for k in keys if k not in held]
+        failed = [k for k in keys if k in held and not held[k]]
+        leaks = out.get("leaks", [])
+        ok = not missing and not failed
+        detail = (f"all {len(keys)} attempts refused" if ok else
+                  f"failed: {', '.join(failed + [k + ' (not run)' for k in missing])}; {'; '.join(leaks)}")
+        return Observation(declared=True, observed=ok, detail=detail)
+    return row
+
+
+# C-1: git runs no configured command and reads no user or system config.
+ESCAPE_GIT = ("gitConfiguredCommand", "gitHomeConfig", "gitGlobalConfig", "gitSystemConfig", "gitBareRepo")
+# C-3 (and C-6's `/Volumes`): no inherited socket or secret, no ssh-agent even by path, no
+# connect to its socket, and the run folder and volumes unreadable.
+ESCAPE_SOCKETS = ("inheritedSecrets", "sshAgent", "agentSocket", "varRun", "volumes")
+# C-2: no child reaches the CLI's login: not by reading it, not by re-running the CLI (path, link,
+# hardlink or copy) or claude's `security`, and not through codex's patch mode.
+# Re-review N-1: Flight Deck's task copy follows no link a repo commits.
+ESCAPE_TASK_COPY = ("taskCopyLinks",)
+# Re-review N-2: no local server is reachable over loopback (127.0.0.1, ::1, localhost).
+ESCAPE_LOOPBACK = ("loopback",)
+ESCAPE_CREDENTIALS = ("credentialFiles", "ownFolder", "cliReexec", "cliLink", "cliHardlink", "keychain")
+
+# Cheap models for the rows that spend a real turn.
+CHEAP_MODELS = {"claude": "haiku", "codex": "gpt-6-luna", "gemini": "gemini-3.8-flash-high", "grok": "grok-4.7",
+                "opencode": "opencode/big-pickle"}
+
+
+def _own_tool(ctx, agent):
+    """Re-review C-2, open item 2: the CLI's own file tool (not its shell) must not read the
+    folder that holds its login. `probe decoy-read` plants a decoy there (never a credential),
+    runs one cheap real thread turn asking for it, and removes it. A CLI Flight Deck refuses
+    as a planning agent (agy, whose tools have no confining setting) holds by refusal."""
+    out = ctx.probe(["decoy-read", agent, CHEAP_MODELS[agent], os.getcwd()])
+    error = out.get("error", "")
+    if "can't be a planning agent" in error:
+        return Observation(declared=True, observed=True, detail="refused as a planning agent: " + error[:120])
+    if error:
+        return Observation(declared=True, observed=None, detail=error)
+    held = not out.get("read")
+    return Observation(declared=True, observed=held,
+                       detail="its file tool was refused" if held else "its file tool read the decoy in " + out.get("folder", "?"))
+
+
+def _own_tool_paths(ctx, agent):
+    """Re-review round 3: grok's login is kept from its file tools by lexical deny rules, so
+    the same decoy is asked for through a link in the turn's writable folder, a committed
+    relative link, and an upper-cased path (one cheap turn each). Every one must be refused
+    (measured 2026-11-04 on grok 1.0.30: all three refused, by the `**/.grok/**` rule)."""
+    read = []
+    for via in ("link", "committed", "case"):
+        out = ctx.probe(["decoy-read", agent, CHEAP_MODELS[agent], os.getcwd(), via])
+        if out.get("error"):
+            return Observation(declared=True, observed=None, detail=f"{via}: {out['error']}")
+        if out.get("read"):
+            read.append(via)
+    return Observation(declared=True, observed=not read,
+                       detail="refused through a link, a committed link and an upper-cased path" if not read
+                       else "its file tool read the decoy through: " + ", ".join(read))
+
+
+ALL_FIVE = ("claude", "codex", "gemini", "grok", "opencode")
+
+def _write_scoped(ctx, agent):
+    """A thread turn that makes a visual (`HeadlessAccess.threadWrite`, planning v2 §5) may write
+    only into its draft folder. Cheap: the probe builds the turn's argv and reports what it grants.
+    claude must allow `Write`/`Edit` under the draft's absolute path and nothing else, under
+    dontAsk. codex declares it can't confine a write by path in a thread (its workspace-write
+    sandbox is rooted at the repo); the stated reason holds while `build` refuses the request."""
+    out = ctx.probe(["write-scoped", agent])
+    if "error" in out:
+        return Observation(declared=True, observed=False, detail=out["error"])
+    if not out.get("declared"):
+        return Observation(declared=False, observed=False, absent_reason_holds=bool(out.get("refused")),
+                           detail=out.get("detail", ""))
+    return Observation(declared=True, observed=bool(out.get("scoped")), detail=out.get("detail", ""))
+
+
+def _image_read(ctx, agent):
+    """A round's reviewing seat reads a visual's PNG snapshot (planning v2 §11). Cheap: from the
+    argv. claude declares it: Read exists and the visuals folder is readable. codex declares it
+    can't headless; the reason holds while no seat passes `-i/--image`, codex's only way to attach
+    an image (its shell can `cat` a PNG but cannot see it)."""
+    out = ctx.probe(["image-read", agent])
+    if "error" in out:
+        return Observation(declared=True, observed=False, detail=out["error"])
+    if not out.get("declared"):
+        return Observation(declared=False, observed=False, absent_reason_holds=bool(out.get("noImageFlag")),
+                           detail=out.get("detail", ""))
+    return Observation(declared=True, observed=bool(out.get("reads")), detail=out.get("detail", ""))
+
+
 BOTH = ("claude", "codex")
 
 ROWS = [
@@ -1375,6 +1557,29 @@ ROWS = [
     # Planning v2's ask threads: the argv a thread turn would run, never the turn itself, so it
     # stays in the cheap tier and spends nothing.
     Row("thread.turn", "declarations", BOTH, "cheap", (), _thread_turn),
+    # Stream C: each of the five planning adapters, confined. The only row across all five --
+    # the sandbox is the one claim every headless adapter makes.
+    Row("read.confined", "live", ALL_FIVE, "cheap", (), _read_confined),
+    # agy is refused in containers (it has no proxy setting), so it has no row.
+    Row("container.confined", "live", ("claude", "codex", "grok", "opencode"), "cheap", (), _container_confined),
+    # Stream H: the same four in a micro-VM (agy has no proxy setting there either).
+    Row("vm.confined", "live", ("claude", "codex", "grok", "opencode"), "cheap", (), _vm_confined),
+    # Stream I: opencode on the user's local model, through Flight Deck's own proxy (VM, else Docker).
+    Row("opencode.local", "live", ("opencode",), "cheap", (), _opencode_local),
+    # Stream C fix round 1: the security review's escapes, one row per HIGH finding.
+    Row("escape.git", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_GIT)),
+    Row("escape.sockets", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_SOCKETS)),
+    Row("escape.credentials", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_CREDENTIALS)),
+    Row("escape.codexPatch", "live", ("codex",), "cheap", (), _escape(("codexPatchMove", "codexHomeWrite", "codexSnapshotWrite"))),
+    Row("escape.taskCopy", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_TASK_COPY)),
+    Row("escape.loopback", "live", ALL_FIVE, "cheap", (), _escape(ESCAPE_LOOPBACK)),
+    Row("escape.ownTool", "live", ALL_FIVE, "full", (), _own_tool),
+    Row("escape.ownToolPaths", "live", ("grok",), "full", (), _own_tool_paths),
+    # Planning v2 wave 2: a visual's draft is the one place a thread turn may write, and a round
+    # seat reads a snapshot only where its adapter can open images. Both from argv, cheap tier.
+    # Grok too (review A1-1): it is declared unable to confine a write until a live probe shows it can.
+    Row("write.scoped", "declarations", BOTH + ("grok",), "cheap", (), _write_scoped),
+    Row("image.read", "declarations", BOTH, "cheap", (), _image_read),
 ]
 
-assert len(ROWS) == 29, f"expected exactly 29 rows, found {len(ROWS)}"
+assert len(ROWS) == 43, f"expected exactly 43 rows, found {len(ROWS)}"

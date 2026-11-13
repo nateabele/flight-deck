@@ -9,8 +9,10 @@ enum HostdPorts {
 }
 
 /// Reported in `host.info`. Bumped by hand with the wire, not derived from git: the container
-/// that builds this has no repository metadata to derive it from.
-let hostdVersion = "0.1.0"
+/// that builds this has no repository metadata to derive it from. 0.2.0: the cloud
+/// interruption notice (`InterruptionPoller`, `hostEvent`, `host.info`'s `interruption`), so a
+/// controller can tell a cloud machine that will report one from one too old to.
+let hostdVersion = "0.2.0"
 
 /// The machine's name as a controller shows it: the hostname without a trailing `.local`, the
 /// same trim `HostInfoProbe` applies, so helloAck and host.info agree.
@@ -57,6 +59,10 @@ final class LinuxHostd: @unchecked Sendable {
     private let delegation: DelegationHost
     private let window = PairingWindow()
     private let avahi = AvahiPublisher()
+    /// The cloud's "taking this machine back" notice, polled from the metadata server and
+    /// handed to the core, which pushes it to every controller. Stops itself on a machine
+    /// that is not a cloud one.
+    let interruptions: InterruptionPoller
 
     private let lock = NSLock()
     private var peers: [ObjectIdentifier: NIOHostPeer] = [:]
@@ -82,7 +88,10 @@ final class LinuxHostd: @unchecked Sendable {
     /// Linux in v1); a test passes its own. The core reports the router's own idle tracker,
     /// so `host.info`'s `idleSince` counts exactly the runs, services and syncs it serves; on
     /// Linux there is no console session to count besides.
-    init(root: URL, port: Int, hostName: String, delegation: DelegationHost? = nil) {
+    ///
+    /// `metadata` is the cloud metadata server the interruption poller asks; a test passes a fake.
+    init(root: URL, port: Int, hostName: String, delegation: DelegationHost? = nil,
+         metadata: MetadataFetching = LinkLocalMetadataClient()) {
         self.root = root
         self.port = port
         self.hostName = hostName
@@ -94,6 +103,12 @@ final class LinuxHostd: @unchecked Sendable {
                               probe: HostInfoProbe(stateRoot: root, hostdVersion: hostdVersion),
                               endpoints: { Self.advertisedEndpoints(from: HostEndpoints.enumerate(), port: port) },
                               delegation: delegation, idle: delegation.idle)
+        interruptions = InterruptionPoller(fetch: metadata) { [core] notice in
+            if let notice {
+                FileHandle.standardError.write(Data("cloud interruption notice: \(notice.action) at \(notice.time) (\(notice.source))\n".utf8))
+            }
+            core.announce(notice)
+        }
         knownSlots = Set(store.all().map(\.slot))
         _idleThreshold = IdleFile.load(root: root)
     }
@@ -148,6 +163,9 @@ final class LinuxHostd: @unchecked Sendable {
             done.wait()
             exit(0)
         }
+        // After the listener is up, so a notice found on the first poll has peers to reach
+        // (the core replays it to each later hello either way).
+        interruptions.start()
         FileHandle.standardOutput.write(Data("listening on \(port)\n".utf8))
         try await channel.closeFuture.get()
         withExtendedLifetime(signals) {}

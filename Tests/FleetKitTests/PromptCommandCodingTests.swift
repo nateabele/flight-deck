@@ -47,7 +47,7 @@ final class PromptCommandCodingTests: XCTestCase {
         "token":"\(token.uuidString)","text":\(String(data: try JSONEncoder().encode(hostile), encoding: .utf8)!)}
         """
         let frame = try JSONDecoder().decode(ClientFrame.self, from: Data(line.utf8))
-        guard case .cmd(3, .prompt(session, token, let text)) = frame else {
+        guard case .cmd(3, .prompt(session, token, let text, _)) = frame else {
             return XCTFail("a prompt whose text the Mac will refuse must still decode as a prompt")
         }
         XCTAssertEqual(text, hostile, "and it must arrive verbatim, not sanitised in transit")
@@ -76,5 +76,26 @@ final class PromptCommandCodingTests: XCTestCase {
     func testAPromptWithoutATokenThrows() {
         let line = #"{"t":"cmd","cid":7,"op":"session.prompt","id":"\#(session.uuidString)","text":"hi"}"#
         XCTAssertThrowsError(try JSONDecoder().decode(ClientFrame.self, from: Data(line.utf8)))
+    }
+
+    func testVoicePromptRoundTrips() throws {
+        let sent = ClientFrame.cmd(cid: 5, .prompt(id: session, token: token, text: "hi", voice: true))
+        XCTAssertEqual(try object(sent)["voice"] as? Bool, true)
+        let back = try JSONDecoder().decode(ClientFrame.self, from: JSONEncoder().encode(sent))
+        guard case .cmd(5, .prompt(_, _, "hi", let voice)) = back else { return XCTFail("\(back)") }
+        XCTAssertTrue(voice)
+    }
+
+    func testPromptWithoutVoiceKeyDecodesFalse() throws {
+        let line = #"{"t":"cmd","cid":3,"op":"session.prompt","id":"\#(session.uuidString)","token":"\#(token.uuidString)","text":"hi"}"#
+        let frame = try JSONDecoder().decode(ClientFrame.self, from: Data(line.utf8))
+        guard case .cmd(3, .prompt(_, _, "hi", let voice)) = frame else { return XCTFail("\(frame)") }
+        XCTAssertFalse(voice)
+    }
+
+    /// The flag rides only when true, so every typed prompt keeps the bytes it always had.
+    func testNonVoicePromptEncodesNoVoiceKey() throws {
+        let json = try object(.cmd(cid: 5, .prompt(id: session, token: token, text: "hi", voice: false)))
+        XCTAssertNil(json["voice"])
     }
 }

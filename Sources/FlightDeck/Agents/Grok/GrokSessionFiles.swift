@@ -98,6 +98,68 @@ enum GrokSessionFiles {
         return entries.contains { ($0["session_id"] as? String)?.lowercased() == id }
     }
 
+    /// One registry row. `openedAt` is kept as grok wrote it (ISO-8601, UTC, `Z`): rows of one
+    /// pid are only ever compared with each other, and equal-length fractions sort correctly.
+    struct RegistryEntry: Equatable, Sendable {
+        let sessionID: String
+        let pid: pid_t
+        let openedAt: String
+    }
+
+    static func registryEntries(fromData data: Data) -> [RegistryEntry] {
+        guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+        return rows.compactMap { row in
+            guard let id = row["session_id"] as? String, let pid = row["pid"] as? Int else { return nil }
+            return RegistryEntry(sessionID: id.lowercased(), pid: pid_t(pid), openedAt: row["opened_at"] as? String ?? "")
+        }
+    }
+
+    /// The session a running grok has MOVED TO, or nil when it is still on `current`.
+    ///
+    /// One grok process can change session without exiting (probed on 1.0.30, 2026-11-04 and
+    /// 2026-11-12): `/new` and `/clear` replace the process's registry row with a fresh session
+    /// id; `/fork` and `/resume` of a session from disk ADD a row and make it the foreground,
+    /// leaving the old one listed. `/resume` back to a session the process still lists changes
+    /// nothing in the registry, and writes nothing to that session until its next turn. `pids`
+    /// are the processes this tab owns; a row of any other pid is somebody else's session.
+    ///
+    /// So the foreground is the owned row most recently active: a row counts as active when it
+    /// was opened and whenever its `events.jsonl` or `updates.jsonl` was last written
+    /// (`lastWrite`). A new row wins at once; a resume back wins on its first turn, which is when
+    /// the tab and grok would otherwise first disagree about where a prompt went. Ties go to the
+    /// newer row, so `lastWrite` answering nil reduces this to newest-opened.
+    static func successor(
+        of current: UUID, among entries: [RegistryEntry], ownedPIDs pids: Set<pid_t>,
+        lastWrite: (String) -> Date? = { _ in nil }
+    ) -> UUID? {
+        let id = current.uuidString.lowercased()
+        let mine = entries.filter { pids.contains($0.pid) }
+        func activity(_ row: RegistryEntry) -> Date {
+            max(openedDate(row.openedAt) ?? .distantPast, lastWrite(row.sessionID) ?? .distantPast)
+        }
+        guard let front = mine.max(by: { (activity($0), $0.openedAt) < (activity($1), $1.openedAt) }),
+              front.sessionID != id else { return nil }
+        return UUID(uuidString: front.sessionID)
+    }
+
+    /// `opened_at` as a date. grok writes microseconds (`…T15:54:59.123456Z`), which
+    /// `ISO8601DateFormatter` does not read, so the fraction is cut to milliseconds first.
+    static func openedDate(_ stamp: String) -> Date? {
+        var text = stamp
+        if let dot = text.firstIndex(of: "."), let zone = text[dot...].firstIndex(where: { $0 == "Z" || $0 == "+" || $0 == "-" }) {
+            let fraction = text[text.index(after: dot)..<zone].prefix(3)
+            text = String(text[..<dot]) + "." + fraction.padding(toLength: 3, withPad: "0", startingAt: 0) + text[zone...]
+        }
+        return openedFormatter.date(from: text)
+            ?? ISO8601DateFormatter().date(from: stamp)
+    }
+
+    private static let openedFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
     static func defaultListing(_ path: String) -> [String] {
         (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []
     }

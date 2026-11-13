@@ -85,6 +85,11 @@ final class CLIArgumentsTests: XCTestCase {
                        .timeline(session: "s", anchor: .before(900), limit: 5))
     }
     func testReopenNeedsAFullUUID() { XCTAssertThrowsError(try parse("reopen", "abcd")) }
+    func testMoveTakesASessionAndAProject() throws {
+        XCTAssertEqual(try parse("move", "self", "quarry").command, .move(session: "self", project: "quarry"))
+        XCTAssertThrowsError(try parse("move", "self"))
+        XCTAssertThrowsError(try parse("move"))
+    }
     func testUnknownVerbIsAUsageError() {
         XCTAssertThrowsError(try parse("frobnicate")) { XCTAssertTrue(($0 as? CLIUsageError)?.message.contains("frobnicate") == true) }
     }
@@ -145,6 +150,31 @@ final class CLIArgumentsTests: XCTestCase {
                        .new(project: "p", agent: "codex", account: 2))
     }
 
+    func testNewTakesAModelAndEffortForANamedAgentOnly() throws {
+        XCTAssertEqual(try parse("new", "p", "--agent", "grok", "--model", "m", "--effort", "low").command,
+                       .new(project: "p", agent: "grok", account: 0, model: "m", effort: "low"))
+        XCTAssertNotNil(usageMessage("new", "p", "--model", "m"))
+        XCTAssertNotNil(usageMessage("new", "p", "--effort", "low"))
+    }
+
+    func testNewTakesAWorktreeAndABaseThatNeedsIt() throws {
+        XCTAssertEqual(try parse("new", "p", "--worktree", "job").command,
+                       .new(project: "p", agent: nil, account: nil, worktree: "job"))
+        XCTAssertEqual(try parse("new", "p", "--worktree", "job", "--base", "origin/main").command,
+                       .new(project: "p", agent: nil, account: nil, worktree: "job", base: "origin/main"))
+        // Combines with the agent flags exactly as a plain `new` does.
+        XCTAssertEqual(try parse("new", "p", "--agent", "codex", "--model", "m", "--worktree", "job").command,
+                       .new(project: "p", agent: "codex", account: 0, model: "m", worktree: "job"))
+        // A base with no worktree to branch would be ignored, and the caller would believe it was not.
+        XCTAssertEqual(usageMessage("new", "p", "--base", "main"), "new: --base needs --worktree")
+        XCTAssertNotNil(usageMessage("new", "p", "--worktree"))
+    }
+
+    func testInterruptNamesOneSession() throws {
+        XCTAssertEqual(try parse("interrupt", "s").command, .interrupt(session: "s"))
+        XCTAssertNotNil(usageMessage("interrupt"))
+    }
+
     func testWaitForTakesOnlyARealCondition() {
         XCTAssertNotNil(usageMessage("wait", "s", "--for", "idel"))
         for condition in ["idle", "busy", "waiting", "gone"] {
@@ -158,6 +188,45 @@ final class CLIArgumentsTests: XCTestCase {
         XCTAssertEqual(parsed.command, .send(session: "s", text: "--json"))
         XCTAssertFalse(parsed.json)
         XCTAssertEqual(try parse("rename", "s", "--", "--socket").command, .rename("s", title: "--socket"))
+    }
+
+    private let input = CLIInputs.MessageSource(
+        readFile: { path in
+            guard path == "/m.txt" else { throw CLIUsageError("--file: cannot read \(path)") }
+            return "a \"quoted\" $(thing)\nsecond\n"
+        },
+        readStdin: { "piped\n" })
+    private func parse(with input: CLIInputs.MessageSource, _ s: String...) throws -> CLIInvocation {
+        try CLIArguments.parse(s, input: input)
+    }
+
+    func testTimeoutAcceptsDurationsOnWaitAndSend() throws {
+        for (raw, secs) in [("90", 90), ("90s", 90), ("2m", 120), ("1h", 3600), ("1m30s", 90)] {
+            XCTAssertEqual(try parse("wait", "abcd", "--for", "idle", "--timeout", raw).command,
+                           .wait(session: "abcd", condition: "idle", timeout: TimeInterval(secs)), raw)
+            XCTAssertEqual(try parse("send", "s", "hi", "--wait", "--timeout", raw).command,
+                           .send(session: "s", text: "hi", wait: true, timeout: TimeInterval(secs)), raw)
+        }
+        XCTAssertEqual(try parse("wait", "r7", "--timeout", "2m").command, .delegate(.wait(run: "r7", timeout: 120, from: nil)))
+        XCTAssertEqual(usageMessage("wait", "abcd", "--for", "idle", "--timeout", "soon")?.contains("1m30s"), true)
+        XCTAssertNotNil(usageMessage("send", "s", "hi", "--wait", "--timeout", "1s1m"))
+        XCTAssertEqual(usageMessage("tail", "--since", "5s")?.contains("expects a number"), true, "other int flags unchanged")
+    }
+    func testSendTextFromFileOrStdin() throws {
+        XCTAssertEqual(try parse(with: input, "send", "S", "--file", "/m.txt").command,
+                       .send(session: "S", text: "a \"quoted\" $(thing)\nsecond"))
+        XCTAssertEqual(try parse(with: input, "send", "S", "--wait", "--file", "/m.txt").command,
+                       .send(session: "S", text: "a \"quoted\" $(thing)\nsecond", wait: true))
+        XCTAssertEqual(try parse(with: input, "send", "S", "-").command, .send(session: "S", text: "piped"))
+        XCTAssertEqual(try parse(with: input, "send", "S", "--", "-").command, .send(session: "S", text: "-"))
+        XCTAssertEqual(try parse(with: input, "send", "S", "--", "- fix it").command, .send(session: "S", text: "- fix it"))
+    }
+    func testSendTextSourceIsExactlyOne() {
+        XCTAssertThrowsError(try parse(with: input, "send", "S", "hi", "--file", "/m.txt"))
+        XCTAssertThrowsError(try parse(with: input, "send", "S", "-", "--file", "/m.txt"))
+        XCTAssertThrowsError(try parse(with: input, "send", "S", "--file", "/missing"))
+        XCTAssertThrowsError(try parse(with: input, "send", "S"))
+        XCTAssertThrowsError(try parse(with: input, "send", "S", "--file"))
     }
 
     func testSendWaitAndItsTimeout() {

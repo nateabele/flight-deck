@@ -31,6 +31,39 @@ final class InfraConfigTests: XCTestCase {
         XCTAssertEqual(c.idle, InfraConfig.defaultIdle); XCTAssertFalse(c.autoUp); XCTAssertFalse(c.spot)
     }
 
+    func testOnOnlineIsAStringAndOptional() throws {
+        let base = "[infra.a]\npreset = \"aws-linux\"\nregion = \"r\"\ninstance_type = \"t\"\nttl = \"1h\"\n"
+        XCTAssertNil(try XCTUnwrap(DelegateConfigParser.parse(base).config.infra["a"]).onOnline)
+        let set = try XCTUnwrap(DelegateConfigParser.parse(base + "on_online = \"./scripts/prewarm.sh $FLIGHTDECK_HOST\"\n").config.infra["a"])
+        XCTAssertEqual(set.onOnline, "./scripts/prewarm.sh $FLIGHTDECK_HOST")
+        // Checked for its type only: the command is the user's, but `on_online = 5` would
+        // otherwise be refused as nothing at all and the prewarm silently never run.
+        XCTAssertThrowsError(try DelegateConfigParser.parse(base + "on_online = 5\n")) {
+            XCTAssertTrue("\($0)".contains("infra.a.on_online"), "\($0)")
+        }
+    }
+
+    /// Off by default, so a config without it behaves exactly as before.
+    func testSeedIsOptionalWithDefaults() throws {
+        let base = "[infra.a]\npreset = \"aws-linux\"\nregion = \"r\"\ninstance_type = \"t\"\nttl = \"1h\"\n"
+        XCTAssertNil(try XCTUnwrap(DelegateConfigParser.parse(base).config.infra["a"]).seed)
+        let both = try XCTUnwrap(DelegateConfigParser.parse(base + "seed = { remote = \"upstream\", ref = \"release/1.0\" }\n").config.infra["a"])
+        XCTAssertEqual(both.seed, InfraConfig.SeedConfig(remote: "upstream", ref: "release/1.0"))
+        let empty = try XCTUnwrap(DelegateConfigParser.parse(base + "seed = {}\n").config.infra["a"])
+        XCTAssertEqual(empty.seed, InfraConfig.SeedConfig(remote: "origin", ref: "master"))
+    }
+
+    func testSeedRefusesWhatCouldNotBeFetched() {
+        let base = "[infra.a]\npreset = \"aws-linux\"\nregion = \"r\"\ninstance_type = \"t\"\nttl = \"1h\"\n"
+        for (line, says) in [("seed = true", "inline table"), ("seed = { ref = \"a:b\" }", "infra.a.seed.ref"),
+                             ("seed = { remote = \"-x\" }", "infra.a.seed.remote"), ("seed = { branch = \"m\" }", "unknown key infra.a.seed.branch"),
+                             ("seed = { ref = 5 }", "infra.a.seed.ref must be a string")] {
+            XCTAssertThrowsError(try DelegateConfigParser.parse(base + line + "\n"), line) {
+                XCTAssertTrue("\($0)".contains(says), "\(line): \($0)")
+            }
+        }
+    }
+
     func testTTLIsRequired() {
         XCTAssertThrowsError(try DelegateConfigParser.parse("[infra.a]\npreset = \"aws-linux\"\nregion = \"r\"\ninstance_type = \"t\"\n")) {
             XCTAssertTrue("\($0)".contains("infra.a.ttl"), "\($0)")

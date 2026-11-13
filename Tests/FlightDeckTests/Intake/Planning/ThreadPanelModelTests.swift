@@ -590,17 +590,69 @@ final class ThreadPanelModelTests: XCTestCase {
         XCTAssertEqual(m.agentChoices, menu)
         m.setAgent(t.id, menu[1])
         XCTAssertEqual(moved, [menu[1]])
+        // Stream C: every agent has a shell in the agent sandbox, so no menu entry reads files only.
         XCTAssertFalse(menu[0].readsFilesOnly)
-        XCTAssertTrue(menu[1].readsFilesOnly)
-        XCTAssertTrue(ThreadAgentChoice(agent: .opencode, model: "", modelName: "", effort: "").readsFilesOnly)
+        XCTAssertFalse(menu[1].readsFilesOnly)
+        XCTAssertFalse(ThreadAgentChoice(agent: .opencode, model: "", modelName: "", effort: "").readsFilesOnly)
     }
 
-    func testTheHeaderSaysWhenTheAgentOnlyReadsFiles() {
+    /// Stream C: a grok thread's header no longer says it reads files only.
+    func testAGrokThreadsHeaderNoLongerSaysItOnlyReadsFiles() {
         let t = store.add("Why?")
         store.records[0].agent = .grok
         let m = model()
         m.refresh()
-        XCTAssertEqual(m.header(for: t.id)?.readsFilesOnly, true)
+        XCTAssertEqual(m.header(for: t.id)?.readsFilesOnly, false)
+    }
+
+    /// Stream F: the header says where the latest turn's agent ran, and why it wasn't a container.
+    func testTheHeaderSaysWhereTheLatestTurnsAgentRan() {
+        let t = store.add("Why?")
+        let m = model()
+        m.refresh()
+        XCTAssertNil(m.header(for: t.id)?.confinement, "no turn has run an agent yet")
+        var first = ThreadTurn(seq: 1, messageID: "m1", you: "a", checkpoint: 1, startedAt: Date(timeIntervalSince1970: 1))
+        first.confinement = .container
+        var second = ThreadTurn(seq: 2, messageID: "m2", you: "b", checkpoint: 1, startedAt: Date(timeIntervalSince1970: 2))
+        second.confinement = .sandbox
+        second.confinementNote = "the container runtime isn't running"
+        let divider = ThreadTurn(seq: 3, messageID: "d", reply: "Now reading Refine 2", checkpoint: 2,
+                                 startedAt: Date(timeIntervalSince1970: 3))
+        store.turnsByThread[t.id] = [first, second, divider]
+        m.refresh()
+        XCTAssertEqual(m.header(for: t.id)?.confinement, .sandbox, "the latest turn an agent ran, not the divider")
+        XCTAssertEqual(m.header(for: t.id)?.confinementNote, "the container runtime isn't running")
+        XCTAssertEqual(AgentConfinement.sandbox.label, "sandboxed")
+    }
+
+    /// Review F-7: while the agent image builds, the header says so, with its progress.
+    func testTheHeaderShowsTheAgentImagesBuildProgress() {
+        let t = store.add("Why?")
+        let m = model()
+        m.imageBuildStatus = { "Preparing the agent image… 40%" }
+        m.refresh()
+        XCTAssertEqual(m.header(for: t.id)?.imageBuild, "Preparing the agent image… 40%")
+        m.imageBuildStatus = { nil }
+        m.refresh()
+        XCTAssertNil(m.header(for: t.id)?.imageBuild)
+    }
+
+    /// Stream H: the micro-VM's first download shows in the header like the image build, with
+    /// the kernel's GPL source notice while it runs; a VM turn reads "in a VM".
+    func testTheHeaderShowsTheAgentVMsDownloadAndItsKernelNotice() {
+        let t = store.add("Why?")
+        let m = model()
+        m.imageBuildStatus = { AgentMicroVM.Status(state: .preparing, step: "downloading the Linux kernel", fraction: 0.4).label }
+        m.vmPreparing = { true }
+        m.refresh()
+        XCTAssertEqual(m.header(for: t.id)?.imageBuild, "Preparing the agent VM: downloading the Linux kernel… 40%")
+        XCTAssertEqual(m.header(for: t.id)?.kernelNotice, true)
+        m.imageBuildStatus = { nil }
+        m.vmPreparing = { false }
+        m.refresh()
+        XCTAssertNil(m.header(for: t.id)?.imageBuild)
+        XCTAssertEqual(m.header(for: t.id)?.kernelNotice, false)
+        XCTAssertEqual(AgentConfinement.vm.label, "in a VM")
     }
 
     // MARK: Keys, polling lifecycle, refusals

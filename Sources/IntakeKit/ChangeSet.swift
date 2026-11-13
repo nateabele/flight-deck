@@ -93,12 +93,19 @@ public struct NewBead: Codable, Equatable, Sendable {
     /// code writes only the "Fidelity references" text from them, so the section's wording and
     /// links are deterministic (V-R3). nil on every change set written before visuals existed.
     public var visualRefs: [VisualRef]?
+    /// The architecture-block entries this task implements, by entry key (`ArchOutline`'s keys:
+    /// a module's path, `<module>#<symbol>`, a package's path). nil on every change set written
+    /// before the architecture view existed, and when the plan has no `fd-arch` block: "cites
+    /// nothing". `[]` is an explicit "cites nothing" that a `replace` uses to drop refs.
+    public var archRefs: [String]?
     public init(tempId: String, title: String, type: String = "task", priority: Int = 2,
                 description: String, acceptance: String? = nil, labels: [String] = [],
-                taskKind: KindID? = nil, kindProposal: KindProposal? = nil, visualRefs: [VisualRef]? = nil) {
+                taskKind: KindID? = nil, kindProposal: KindProposal? = nil, visualRefs: [VisualRef]? = nil,
+                archRefs: [String]? = nil) {
         self.tempId = tempId; self.title = title; self.type = type; self.priority = priority
         self.description = description; self.acceptance = acceptance; self.labels = labels
         self.taskKind = taskKind; self.kindProposal = kindProposal; self.visualRefs = visualRefs
+        self.archRefs = archRefs
     }
 }
 
@@ -122,7 +129,7 @@ public enum ChangeOp: Equatable, Sendable {
 
 extension ChangeOp: Codable {
     private enum Key: String, CodingKey {
-        case op, tempId, title, type, priority, description, acceptance, labels, taskKind, kindProposal, visualRefs
+        case op, tempId, title, type, priority, description, acceptance, labels, taskKind, kindProposal, visualRefs, archRefs
         case from, to, kind, id, set, pre, delivery, reason, of
     }
     public struct UnknownOp: Error, Equatable { public let op: String }
@@ -146,7 +153,8 @@ extension ChangeOp: Codable {
                 // rather than null, and an empty id would route as an unknown kind.
                 taskKind: try c.decodeIfPresent(KindID.self, forKey: .taskKind).flatMap { $0.rawValue.isEmpty ? nil : $0 },
                 kindProposal: try c.decodeIfPresent(KindProposal.self, forKey: .kindProposal),
-                visualRefs: try c.decodeIfPresent([VisualRef].self, forKey: .visualRefs)))
+                visualRefs: try c.decodeIfPresent([VisualRef].self, forKey: .visualRefs),
+                archRefs: try c.decodeIfPresent([String].self, forKey: .archRefs)))
         case "addEdge":
             self = .addEdge(from: try c.decode(BeadRef.self, forKey: .from),
                             to: try c.decode(BeadRef.self, forKey: .to),
@@ -184,6 +192,7 @@ extension ChangeOp: Codable {
             try c.encodeIfPresent(b.kindProposal, forKey: .kindProposal)
             // Absent when nil, so a change set with no visuals keeps the exact bytes it had.
             try c.encodeIfPresent(b.visualRefs, forKey: .visualRefs)
+            try c.encodeIfPresent(b.archRefs, forKey: .archRefs)
         case .addEdge(let from, let to, let kind):
             try c.encode("addEdge", forKey: .op)
             try c.encode(from, forKey: .from); try c.encode(to, forKey: .to); try c.encode(kind, forKey: .kind)

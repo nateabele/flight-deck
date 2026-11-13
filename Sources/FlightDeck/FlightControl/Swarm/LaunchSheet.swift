@@ -1,3 +1,4 @@
+import Combine
 import IntakeKit
 import SwiftUI
 
@@ -67,11 +68,32 @@ final class LaunchSheetModel: ObservableObject {
     private var launching = false
     private let now: () -> Date
     private var projectURL: URL { URL(fileURLWithPath: request.project, isDirectory: true) }
+    private var serviceChanges: AnyCancellable?
 
     init(request: SwarmLaunchRequest, backend: SwarmBackend, service: SwarmService,
          registry: RoutingCapabilityRegistry, now: @escaping () -> Date = Date.init) {
         self.request = request; self.backend = backend; self.service = service; self.registry = registry; self.now = now
+        // The project's swarm can pause, resume or stop while the sheet is open.
+        serviceChanges = service.$revision.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
     }
+
+    /// The project's swarm that is not stopped. The service runs one swarm per project, so while
+    /// it exists Launch cannot start another: the sheet says so instead of doing nothing.
+    var existing: SwarmRecord? {
+        service.record(forProject: request.project).flatMap { $0.state == .stopped ? nil : $0 }
+    }
+
+    var canResumeExisting: Bool { existing.map { $0.state == .paused || $0.state == .draining } ?? false }
+
+    var existingNotice: String? {
+        guard let existing else { return nil }
+        return canResumeExisting
+            ? "\(request.title) already has a \(existing.state.rawValue) swarm. Resume it, or stop it to launch a new one."
+            : "\(request.title) already has a \(existing.state.rawValue) swarm. Stop it to launch a new one."
+    }
+
+    func resumeExisting() { service.resume(project: request.project) }
+    func stopExisting() { service.stop(project: request.project) }
 
     /// The pools the Override picker offers for `harness`; empty means the sheet falls back to free text.
     func poolOptions(for agent: AgentID) -> [PoolSummary] { directory?.pools().filter { $0.agent == agent } ?? [] }
@@ -90,7 +112,13 @@ final class LaunchSheetModel: ObservableObject {
     }
 
     var pools: [String] { Set(rows.compactMap { $0.unroutable == nil ? $0.block?.pool.rawValue : nil }).sorted() }
-    var canLaunch: Bool { service.dependencies != nil && rows.contains { $0.unroutable == nil } }
+    var canLaunch: Bool { service.dependencies != nil && existing == nil && rows.contains { $0.unroutable == nil } }
+
+    /// A pool's name as Settings shows it, never its id (`pool-5253225e`); the id only when the
+    /// directory no longer lists it.
+    func poolLabel(_ pool: String) -> String {
+        directory?.pools().first { $0.id.rawValue == pool }?.label ?? pool
+    }
 
     func load() async {
         loading = true
@@ -188,7 +216,12 @@ final class LaunchSheetModel: ObservableObject {
             error = "Could not save the routing for \(failed.joined(separator: ", "))"
             return nil
         }
-        return service.launch(project: request.project, cap: cap, poolCaps: poolCaps, filter: request.filter)
+        let notice = existingNotice
+        guard let record = service.launch(project: request.project, cap: cap, poolCaps: poolCaps, filter: request.filter) else {
+            error = notice ?? "Flight Control could not start the swarm."
+            return nil
+        }
+        return record
     }
 
     /// `effort=high, agent=build` → knobs. Nil on a fragment with no `=`.
@@ -216,6 +249,7 @@ struct LaunchSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Run tasks — \(model.request.title)").font(.headline)
             if let error = model.error { Text(error).foregroundStyle(.red) }
+            if let notice = model.existingNotice { existingSwarm(notice) }
             List(model.rows) { row in
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -245,9 +279,12 @@ struct LaunchSheet: View {
                 Stepper("Agents at once: \(model.cap)", value: $model.cap, in: 1...16)
                     .accessibilityIdentifier("launch-cap")
                 ForEach(model.pools, id: \.self) { pool in
-                    Stepper("\(pool): \(model.poolCaps[pool].map(String.init) ?? "—")",
+                    // How many of this pool's agents may run at once, under the overall cap.
+                    Stepper("\(model.poolLabel(pool)): \(model.poolCaps[pool].map(String.init) ?? "—") at once",
                             value: Binding(get: { model.poolCaps[pool] ?? model.cap },
                                            set: { model.poolCaps[pool] = $0 }), in: 1...16)
+                        .help("At most this many agents from the \(model.poolLabel(pool)) pool run at once")
+                        .accessibilityIdentifier("launch-pool-cap-\(pool)")
                 }
             }
             HStack {
@@ -264,6 +301,27 @@ struct LaunchSheet: View {
         .task { await model.load() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("swarm-launch-sheet")
+    }
+
+    /// The swarm that keeps Launch disabled, with its banner (why it paused) and the two ways out.
+    private func existingSwarm(_ notice: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice)
+                if let banner = model.existing?.banner { Text(banner).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            if model.canResumeExisting {
+                Button("Resume Swarm") { model.resumeExisting(); onClose() }
+                    .accessibilityIdentifier("launch-resume-existing")
+            }
+            Button("Stop Swarm") { model.stopExisting() }
+                .accessibilityIdentifier("launch-stop-existing")
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.orange.opacity(0.12)))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("launch-existing-swarm")
     }
 
     private func overrideEditor(_ id: String) -> some View {

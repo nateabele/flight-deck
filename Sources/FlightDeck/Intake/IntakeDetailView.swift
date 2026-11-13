@@ -5,7 +5,7 @@ import SwiftUI
 /// calm scrolling document (spec §3, Direction D) — the header, the answered Clarifications, the
 /// stage's live card or body, the plan while shaping — over a pinned action bar, with the
 /// inspector on the trailing edge. From review on the task views take the document's place, with
-/// the final plan a Tasks | Plan toggle away, over the review or released bar (spec §7.1).
+/// the plan, its diff and the task changes a tab away, over the review or released bar (spec §7.1).
 /// `DetailLayout` decides which parts show and what the bars say; this view lays them out and
 /// wires them to the service.
 ///
@@ -22,6 +22,9 @@ struct IntakeDetailView: View {
     let intake: Intake
     /// Opens the launch sheet for the tasks this intake released (L3-S). Nil hides the button.
     var onRunTasks: (([String]) -> Void)? = nil
+    /// The project's swarm, whose state and controls a released intake's header carries. nil
+    /// (Flight Control not built yet, a test) leaves Run Tasks… alone there.
+    var swarm: SwarmService? = nil
     /// Per project, held by `IntakeService` (`inspectorShown(forProject:)`); `ProjectView`'s
     /// toolbar button (⌥⌘I) toggles it, and Edit in Inspector and the notes open it.
     @Binding var showsInspector: Bool
@@ -54,6 +57,9 @@ struct IntakeDetailView: View {
     /// kept per intake the same way `expandedRounds` is: `ProjectView` keys this view on the
     /// intake's id, so another row starts closed and coming back starts closed again.
     @State private var requestExpanded: Bool
+    /// Whether the answered rounds show, once triage is done: the header's Triage link toggles
+    /// them. Before that they always show, since there is no link yet to open them with.
+    @State private var clarificationsShown: Bool
     @State private var confirmingDiscard = false
     /// Stop asks first (`PlanningActions.shaping`): set by the bar's key and ⌘. alike.
     @State private var confirmingStop = false
@@ -114,6 +120,8 @@ struct IntakeDetailView: View {
     /// round publishes about once a second): see `refreshDerived`.
     @State private var summary: [ProgressItem] = []
     @State private var planHead: Int?
+    /// The head plan's `fd-arch` blocks, read when the derived state refreshes.
+    @State private var archDiskBody: String?
     /// The section heatmap under the board (spec §8.3): nil while closed.
     @State private var heatmap: HeatmapFocus?
     /// What the plan was last asked to show by a heatmap cell (`PlanSection.focus`): the diff it
@@ -135,8 +143,11 @@ struct IntakeDetailView: View {
     /// Once released, the released tasks' live snapshots while the Tasks view is on screen
     /// (`ReleasedTaskWatcher`); nil until the first read lands. Kept when the view leaves.
     @State private var liveTasks: [String: BeadSnapshot]?
-    /// The Tasks | Plan side the human last chose here, as `IntakeService` keeps it.
-    @State private var tasksOrPlanChoice: DetailLayout.TasksOrPlan?
+    /// The pane tab the human last chose here from review on, as `IntakeService` keeps it.
+    @State private var paneTabChoice: ShapingModel.ViewerMode?
+    /// The Tasks tab's header at its full height, measured, so its box is exactly as tall as it
+    /// (`takeoverHeader`) up to the cap.
+    @State private var takeoverHeaderHeight: CGFloat?
     private let reviewExpanded: Bool
     /// The document's own scroll view, which the pinned block hands its wheel events to.
     @State private var documentScroll = DocumentScroll()
@@ -148,7 +159,7 @@ struct IntakeDetailView: View {
     /// render's `RunLoop.run(until:)` pumping never redelivers the hop back, so the bar would
     /// otherwise draw its "checking" state. `reviewExpanded` opens the review bar's details.
     init(service: IntakeService, intake: Intake,
-         onRunTasks: (([String]) -> Void)? = nil,
+         onRunTasks: (([String]) -> Void)? = nil, swarm: SwarmService? = nil,
          showsInspector: Binding<Bool> = .constant(false), expandedRounds: Set<Int> = [], requestExpanded: Bool = false,
          selectedSeat: String? = nil,
          heatmap: HeatmapFocus? = nil, opensConvergenceCard: Bool = false,
@@ -159,14 +170,16 @@ struct IntakeDetailView: View {
         self.service = service
         self.intake = intake
         self.onRunTasks = onRunTasks
+        self.swarm = swarm
         _review = State(initialValue: review)
         _liveTasks = State(initialValue: liveTasks)
         _taskFocus = State(initialValue: taskFocus)
         self.reviewExpanded = reviewExpanded
-        _tasksOrPlanChoice = State(initialValue: service.tasksOrPlan(intake.id))
+        _paneTabChoice = State(initialValue: service.paneTab(intake.id))
         _showsInspector = showsInspector
         _columnPresented = State(initialValue: showsInspector.wrappedValue)
         _expandedRounds = State(initialValue: expandedRounds)
+        _clarificationsShown = State(initialValue: !expandedRounds.isEmpty)
         _requestExpanded = State(initialValue: requestExpanded)
         _selectedSeat = State(initialValue: selectedSeat)
     }
@@ -186,14 +199,25 @@ struct IntakeDetailView: View {
         let _ = RenderProbe.hit("detail")
         let sections = DetailLayout.sections(for: intake.state, hasClarifications: !answeredRounds.isEmpty)
         VStack(spacing: 0) {
-            if sections.contains(.tasksOrPlan) && side == .tasks {
-                // In a reader, which takes the room it is offered and asks for none: under
-                // `.inspector` the pane is sized from its content's ideal height, and the task
-                // views' own ran past the window and pushed the bar out of it. The document's
-                // scroller asks for none either, which is why it never did.
-                GeometryReader { _ in taskTakeover(sections) }
-            } else {
-                document(sections)
+            // In a reader, which takes the room it is offered and asks for none, in every state:
+            // what is pinned over the bars must never be taller than the window. Under
+            // `.inspector` the pane is sized from its content, and a pinned header with the
+            // plan under it (larkOS: a long request, its questions, a 143-line plan) ran past
+            // the window — the whole window's content, both sidebars with it, was pushed up out
+            // of reach and stayed up under the toolbar after the plan was left.
+            GeometryReader { proxy in
+                Group {
+                    // Tasks and Task Changes alike: the task views fill the pane under the
+                    // header; only the Plan and Diff tabs read as a page.
+                    if sections.contains(.tasksOrPlan) && (paneTab == .taskGraph || paneTab == .taskChanges) {
+                        taskTakeover(sections, height: proxy.size.height)
+                    } else {
+                        // Every other tab, and every state before review: one scrolling page,
+                        // the header at its top and the tabs in the plan's own row.
+                        document(sections)
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
             }
             // Pinned outside the ScrollView so the way forward (and out) is always in reach,
             // however long the questions or the plan run.
@@ -211,7 +235,14 @@ struct IntakeDetailView: View {
             if sections.contains(.releasedBar) {
                 Divider()
                 ReleasedBar(record: intake.release, counts: liveTasks == nil ? [:] : reviewTasks?.statusCounts ?? [:], primaryKey: DetailLayout.primaryKey(for: intake.state),
-                            onRunTasks: onRunTasks, onDismiss: { [service, id = intake.id] in service.discard(id) })
+                            onRunTasks: nil, onDismiss: { [service, undoManager, id = intake.id, project = intake.projectPath] in
+                                guard service.dismissReleased(id) else { return }
+                                undoManager?.registerUndo(withTarget: service) { service in
+                                    service.unarchive(id)
+                                    service.select(id, inProject: project)
+                                }
+                                undoManager?.setActionName("Archive Plan")
+                            })
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -296,12 +327,10 @@ struct IntakeDetailView: View {
                     headerBlock(sections)
                     if sections.contains(.liveCard) { liveCard.id(Self.cardAnchor) }
                     if sections.contains(.stageBody) { stageBody }
-                    if sections.contains(.plan) { planSection }
-                    // The Plan side of the review's toggle: today's final plan, under it.
-                    if sections.contains(.tasksOrPlan) {
-                        tasksOrPlanToggle
-                        planSection
-                    }
+                    if sections.contains(.plan) { planSection() }
+                    // From review on, every tab but Tasks: the final plan, its diff, or its
+                    // task changes, under the same tabs.
+                    if sections.contains(.tasksOrPlan) { planSection() }
                 }
                 .padding(.horizontal, Metrics.margin)
                 .padding(.vertical, 18)
@@ -330,13 +359,24 @@ struct IntakeDetailView: View {
         }
     }
 
-    /// The header and the answered rounds, atop the document and the takeover alike.
+    /// The header and the answered rounds, atop the document and the takeover alike. A
+    /// released intake's header also carries its project's swarm: Run Tasks… before one runs,
+    /// its state, controls and trouble after.
     @ViewBuilder
     private func headerBlock(_ sections: [DetailLayout.Section]) -> some View {
-        DetailHeader(state: intake.state, intent: intake.intent, summary: summary,
-                     expanded: requestExpanded, setExpanded: { requestExpanded = $0 })
-            .equatable()
-        if sections.contains(.clarifications) {
+        let linked = sections.contains(.clarifications) && summary.contains { $0.label == ProgressSummary.triageLabel }
+        HStack(alignment: .top, spacing: 16) {
+            DetailHeader(state: intake.state, title: IntakeTitle(intake: intake), intent: intake.intent, summary: summary,
+                         requestShown: requestExpanded, clarificationsLinked: linked,
+                         clarificationsShown: clarificationsShown,
+                         setRequestShown: { requestExpanded = $0 }, setClarificationsShown: { clarificationsShown = $0 })
+                .equatable()
+            if intake.state == .released || intake.state == .partiallyReleased {
+                IntakeSwarmSlot(swarm: swarm, project: intake.projectPath,
+                                tasks: intake.release?.idMap.values.sorted() ?? [], onRunTasks: onRunTasks)
+            }
+        }
+        if sections.contains(.clarifications) && (!linked || clarificationsShown) {
             ClarificationsSection(exchanges: intake.exchanges, expanded: expandedRounds,
                                   setExpanded: { index, open in
                                       if open { expandedRounds.insert(index) } else { expandedRounds.remove(index) }
@@ -345,51 +385,60 @@ struct IntakeDetailView: View {
         }
     }
 
-    // MARK: - Tasks | Plan
+    // MARK: - Pane tabs
 
-    /// The side of the takeover shown (`DetailLayout.tasksOrPlan`): Tasks unless the human chose
-    /// Plan here, and always Tasks for a single task.
-    private var side: DetailLayout.TasksOrPlan {
-        DetailLayout.tasksOrPlan(stored: tasksOrPlanChoice, preset: intake.chosenPreset)
+    /// The takeover's tab (`DetailLayout.paneTab`): Tasks unless the human chose another here,
+    /// and always Tasks for a single task.
+    private var paneTab: ShapingModel.ViewerMode {
+        DetailLayout.paneTab(stored: paneTabChoice, preset: intake.chosenPreset)
     }
 
-    private func show(_ side: DetailLayout.TasksOrPlan) {
-        tasksOrPlanChoice = side
-        service.setTasksOrPlan(side, for: intake.id)
+    private func show(_ tab: ShapingModel.ViewerMode) {
+        paneTabChoice = tab
+        service.setPaneTab(tab, for: intake.id)
     }
 
+    /// The tabs from review on, shared by the task views' toolbar and the plan's row; nil for a
+    /// single task, which has only its task to show.
+    private var paneTabs: Binding<ShapingModel.ViewerMode>? {
+        guard DetailLayout.showsPlanToggle(preset: intake.chosenPreset) else { return nil }
+        return Binding(get: { paneTab }, set: { show($0) })
+    }
+
+    /// The header and answered rounds over the Tasks tab, then a divider: as tall as it is up to
+    /// `DetailLayout.pinnedHeaderShare` of the pane, then scrolling inside that, so an open
+    /// request or a long round of questions never squeezes the task views out.
     @ViewBuilder
-    private var tasksOrPlanToggle: some View {
-        if DetailLayout.showsPlanToggle(preset: intake.chosenPreset) {
-            Picker("Show", selection: Binding(get: { side }, set: { show($0) })) {
-                ForEach(DetailLayout.TasksOrPlan.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .accessibilityIdentifier("intake-tasks-or-plan")
+    private func takeoverHeader(_ sections: [DetailLayout.Section], height: CGFloat) -> some View {
+        let header = VStack(alignment: .leading, spacing: 14) { headerBlock(sections) }
+            .padding(.horizontal, Metrics.margin)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        ScrollView {
+            header.background(GeometryReader { Color.clear.preference(key: TakeoverHeaderHeightKey.self, value: $0.size.height) })
         }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(takeoverHeaderHeight ?? 120, height * DetailLayout.pinnedHeaderShare))
+        .onPreferenceChange(TakeoverHeaderHeightKey.self) { takeoverHeaderHeight = $0 }
+        Divider()
     }
 
     /// From review on, the Tasks side: the header and the toggle over the task views, which fill
     /// the pane down to the bar (spec §7.1). Not in the document's scroller: the graph pans and
     /// zooms on its own, and a page scrolling around it would fight it for the wheel.
-    private func taskTakeover(_ sections: [DetailLayout.Section]) -> some View {
+    private func taskTakeover(_ sections: [DetailLayout.Section], height: CGFloat) -> some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 14) {
-                headerBlock(sections)
-                tasksOrPlanToggle
-            }
-            .padding(.horizontal, Metrics.margin)
-            .padding(.top, 18)
-            .padding(.bottom, 12)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            Divider()
+            takeoverHeader(sections, height: height)
             Group {
-                if let reviewTasks, !reviewTasks.nodes.isEmpty {
+                if paneTab == .taskChanges {
+                    // The final round's task changes, in the same room as Tasks.
+                    planSection(fills: true)
+                } else if let reviewTasks, !reviewTasks.nodes.isEmpty {
                     TaskViews(set: reviewTasks, mode: service.taskViewMode(intake.id) ?? TaskViewState.defaultMode(for: intake.state),
                               focus: taskFocus, editing: editActions,
-                              onModeChange: { [service, id = intake.id] in service.setTaskViewMode($0, for: id) })
+                              onModeChange: { [service, id = intake.id] in service.setTaskViewMode($0, for: id) },
+                              tabs: paneTabs)
                         .task(id: releasedWatchKey) { await watchReleasedTasks() }
                 } else {
                     InspectorPlaceholder(title: "No Tasks", message: "This change set writes no tasks.")
@@ -472,7 +521,7 @@ struct IntakeDetailView: View {
         let model = ReviewBarModel(ops: service.reviewOps(intake.id), drift: review.drift, dropped: intake.droppedOps,
                                    confirmed: intake.confirmedDrift, titles: review.titles)
         guard let id = model.nextDriftedTask(after: taskFocus.focus, in: reviewTasks) else { return }
-        show(.tasks)
+        show(.taskGraph)
         taskFocus.focus = id
         showInspector(.task)
     }
@@ -565,6 +614,7 @@ struct IntakeDetailView: View {
         summary = ProgressSummary.line(intake: intake, tape: tape, triage: service.triageActivity(intake.id), loadFile: load)
             .map { ProgressItem(label: $0.label, detail: $0.detail) }
         planHead = PlanSection.planHead(tape: tape, loadFile: load)
+        archDiskBody = planHead.flatMap { ArchInspectorSection.body(of: PlanSection.effectivePlan(checkpoint: $0, tape: tape, loadFile: load)) }
     }
 
     // MARK: - Live card
@@ -819,7 +869,7 @@ struct IntakeDetailView: View {
     /// scroller, under the pinned bar and board like everything else. The block's height is
     /// what the editor keeps clear above its caret and a heatmap jump lands below
     /// (`pageObscuredTop`). The final plan (review on) has no pinned block over it.
-    private var planSection: some View {
+    private func planSection(fills: Bool = false) -> some View {
         let final = DetailLayout.planIsFinal(for: intake.state)
         let pinnedHeight = final ? 0
             : DetailLayout.pinnedBlockHeight(bar: barHeight, board: boardHeight, heatmap: heatmapHeight) ?? Metrics.pinnedEstimate
@@ -830,6 +880,7 @@ struct IntakeDetailView: View {
                             noteShown: service.editNoteShown.contains(intake.id), notes: final ? nil : notes,
                             acceptedStamp: final ? nil : service.threadEditStamp(intake.id),
                             taskFocus: taskFocus, defaultTaskView: TaskViewState.defaultMode(for: intake.state),
+                            tab: final ? paneTabs : nil, fills: fills,
                             onOpenNotes: { showInspector(.notes) })
             .equatable()
             .environment(\.pageObscuredTop, pinnedHeight)
@@ -1234,9 +1285,16 @@ struct IntakeDetailView: View {
                           onSelect: { [taskFocus] in taskFocus.focus = $0 },
                           // The review bar's sheet takes it from here; a single task has no rounds to go back to.
                           onSendBack: taskFocus.editable && DetailLayout.showsPlanToggle(preset: intake.chosenPreset)
-                              ? { [taskFocus] id, note in taskFocus.sendBack = SendBackRequest(chosen: [id], note: note) } : nil)
+                              ? { [taskFocus] id, note in taskFocus.sendBack = SendBackRequest(chosen: [id], note: note) } : nil,
+                          archBody: archBody)
         }
     }
+
+    /// The `fd-arch` blocks for the inspector's Architecture section; nil when the plan has none.
+    /// The editor's own text while it shows the plan (unsaved keystrokes included, parsed once per
+    /// change of the blocks: `TaskFocusModel.plan(text:)`); else the head plan as last read from
+    /// disk (`refreshDerived`), never read per render.
+    private var archBody: String? { taskFocus.archBody ?? archDiskBody }
 
     @ViewBuilder
     private var roundsEditor: some View {
@@ -1417,6 +1475,12 @@ private struct BarFrames: Equatable {
     var heatmap: CGRect?
 }
 
+/// The Tasks tab's header, measured inside its scroller (`IntakeDetailView.takeoverHeader`).
+private struct TakeoverHeaderHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
 private struct BarGeometryKey: PreferenceKey {
     enum Part { case bar, board }
     static let defaultValue = BarFrames()
@@ -1463,136 +1527,118 @@ private struct SeatReader<Content: View>: View {
     var body: some View { content(feed.files(id)) }
 }
 
-/// The eyebrow ("INTAKE · SHAPING"), the request as its own disclosure, and the phases done so
-/// far. Plain values, so it redraws only when one of them changes; `setExpanded` is not compared.
+/// The intake's title and state, then the phases done so far as one line. Plain values, so it
+/// redraws only when one of them changes; the setters are not compared.
 ///
-/// The request IS the disclosure: collapsed, the chevron sits beside its title (`IntakeTitle`, the
-/// first sentence or clause); open, the same line runs on into the rest of the request. An intent
-/// is often a paragraph, and set whole as a bold title it towered over the page and pushed the
-/// live work below the fold. A separate "Request · Full text" section under the title (the first
-/// cut of this) read as a second heading that only repeated the first.
+/// The title is the model's name for the intake (`Intake.title`), else the request's first
+/// clause. Everything else is a drill-down: **Request** opens the request as typed, and the
+/// Triage item ("1 round of questions") opens the rounds it asked.
 private struct DetailHeader: View, Equatable {
     let state: IntakeState
+    let title: IntakeTitle
     let intent: String
     let summary: [ProgressItem]
-    let expanded: Bool
-    let setExpanded: (Bool) -> Void
+    let requestShown: Bool
+    /// The Triage item opens the rounds of questions (there are answered ones, and triage is done).
+    let clarificationsLinked: Bool
+    let clarificationsShown: Bool
+    let setRequestShown: (Bool) -> Void
+    let setClarificationsShown: (Bool) -> Void
 
     static func == (a: Self, b: Self) -> Bool {
-        a.state == b.state && a.intent == b.intent && a.summary == b.summary && a.expanded == b.expanded
+        a.state == b.state && a.title == b.title && a.intent == b.intent && a.summary == b.summary
+            && a.requestShown == b.requestShown && a.clarificationsLinked == b.clarificationsLinked
+            && a.clarificationsShown == b.clarificationsShown
     }
+
+    /// A model's title names the intake without being the request, so the request is always
+    /// there to open; a cut title opens it only when the cut left something out.
+    private var hasRequest: Bool { !title.isWhole }
 
     var body: some View {
         let _ = RenderProbe.hit("header")
-        VStack(alignment: .leading, spacing: 4) {
-            (Text("Intake · ") + Text(IntakeStatePill.stateName(state))
-                .foregroundColor(state.needsAttention ? .orange : nil))
-                .font(.system(size: 11, weight: .semibold))
-                .tracking(0.8)
-                .textCase(.uppercase)
-                .foregroundStyle(.tertiary)
-                .accessibilityIdentifier("intake-state-eyebrow")
-            RequestDisclosure(intent: intent, expanded: expanded, setExpanded: setExpanded)
-            if !summary.isEmpty {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title.title)
+                    .font(.title3.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("intake-title")
+                Text(IntakeStatePill.stateName(state))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(state.needsAttention ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(Capsule().fill(.quaternary))
+                    .accessibilityLabel("State: \(IntakeStatePill.stateName(state))")
+                    .accessibilityIdentifier("intake-state-eyebrow")
+            }
+            if hasRequest || !summary.isEmpty {
                 WrappingRow(spacing: 18, lineSpacing: 4) {
+                    if hasRequest {
+                        DrillLink(label: "Request", detail: "", open: requestShown) { setRequestShown(!requestShown) }
+                            .accessibilityIdentifier("intake-request")
+                    }
                     ForEach(summary) { item in
-                        HStack(spacing: 5) {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.tertiary)
-                            Text(item.label).fontWeight(.semibold)
-                            if !item.detail.isEmpty { Text(item.detail).foregroundStyle(.secondary) }
+                        if clarificationsLinked && item.label == ProgressSummary.triageLabel {
+                            DrillLink(label: item.label, detail: item.detail, open: clarificationsShown) {
+                                setClarificationsShown(!clarificationsShown)
+                            }
+                            .accessibilityIdentifier("intake-triage-link")
+                        } else {
+                            HStack(spacing: 5) {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.tertiary)
+                                Text(item.label).fontWeight(.semibold)
+                                if !item.detail.isEmpty { Text(item.detail).foregroundStyle(.secondary) }
+                            }
+                            .accessibilityElement(children: .combine)
                         }
-                        .accessibilityElement(children: .combine)
                     }
                 }
                 .font(.callout)
-                .padding(.top, 6)
                 .accessibilityIdentifier("intake-progress-summary")
             }
+            if hasRequest && requestShown {
+                Text(intent.trimmingCharacters(in: .whitespacesAndNewlines))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(.top, 4)
+                    .accessibilityIdentifier("intake-request-text")
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-/// The request's title with a disclosure chevron; open, the title runs on into the rest of the
-/// request in regular secondary text, the way an intake row reads (`IntakeRow`), so the first
-/// sentence is never shown twice. A request that is one short sentence has nothing more to show,
-/// so it is the title alone, with no chevron promising more.
-///
-/// Collapsed, the chevron and the title are one `Button` — there's nothing to select yet, so the
-/// whole row is just a toggle. Open, only the chevron stays a `Button`: a `Button`'s label
-/// swallows every click and drag before `.textSelection` ever sees them, so the request text used
-/// to sit un-copyable inside it. The text now sits beside the chevron as a plain `Text` with
-/// `.textSelection(.enabled)` — the same mechanism the Q&A answers already use — in the same
-/// `HStack`, so nothing moves; clicking it no longer collapses the disclosure, only the chevron
-/// does.
-// Not `private`: `RequestDisclosureTests` instantiates it directly to inspect the view tree a
-// real click/drag can reach, which a real AX-tree walk cannot do in a headless test host (see
-// that test's header comment).
-struct RequestDisclosure: View {
-    let intent: String
-    let expanded: Bool
-    let setExpanded: (Bool) -> Void
+/// One drill-down in the header's line: a chevron that turns when open, the label in the accent
+/// colour so it reads as something to click, and its detail.
+private struct DrillLink: View {
+    let label: String
+    let detail: String
+    let open: Bool
+    let toggle: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let parts = IntakeTitle(intent: intent)
-        if parts.isWhole {
-            title(Text(parts.title))
-                .textSelection(.enabled)
-        } else if expanded {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Button {
-                    if reduceMotion { setExpanded(false) }
-                    else { withAnimation(.easeInOut(duration: 0.2)) { setExpanded(false) } }
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(90))
-                        .frame(width: 12)
-                }
-                .buttonStyle(.plain)
-                // Enlarges only the hit target, not the layout — the glyph itself stays the same
-                // size and position so the row is pixel-identical to the old all-in-one button.
-                .contentShape(Rectangle().inset(by: -4))
-                .accessibilityLabel(parts.title)
-                .accessibilityValue("expanded")
-                .accessibilityHint("Hides the rest of the request")
-                .accessibilityIdentifier("intake-request")
-                title(Text(parts.lead)
-                      + Text(" " + parts.rest).font(.body).fontWeight(.regular).foregroundColor(.secondary))
-                    .textSelection(.enabled)
-                    .accessibilityIdentifier("intake-request-text")
+        Button {
+            if reduceMotion { toggle() } else { withAnimation(.easeInOut(duration: 0.2)) { toggle() } }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 10)
+                Text(label).fontWeight(.semibold).foregroundStyle(Color.accentColor)
+                if !detail.isEmpty { Text(detail).foregroundStyle(Color.accentColor.opacity(0.85)) }
             }
-        } else {
-            Button {
-                if reduceMotion { setExpanded(true) }
-                else { withAnimation(.easeInOut(duration: 0.2)) { setExpanded(true) } }
-            } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 12)
-                    title(Text(parts.title))
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(parts.title)
-            .accessibilityValue("collapsed")
-            .accessibilityHint("Shows the whole request")
-            .accessibilityIdentifier("intake-request")
+            .contentShape(Rectangle())
         }
-    }
-
-    private func title(_ text: Text) -> some View {
-        text
-            .font(.title3.weight(.semibold))
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .multilineTextAlignment(.leading)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("intake-title")
+        .buttonStyle(.plain)
+        .accessibilityValue(open ? "shown" : "hidden")
+        .help(open ? "Hide" : "Show")
     }
 }
 
@@ -1611,7 +1657,6 @@ private struct ClarificationsSection: View, Equatable {
         let answered = exchanges.indices.filter { exchanges[$0].answers != nil }
         if !answered.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Clarifications").font(.headline)
                 GroupedRows(count: answered.count) { n in
                     let index = answered[n]
                     DisclosureGroup(isExpanded: Binding(get: { expanded.contains(index) }, set: { setExpanded(index, $0) })) {
@@ -1668,22 +1713,29 @@ private struct DocumentPlan: View, Equatable {
     let taskFocus: TaskFocusModel
     /// The task view an intake with no remembered choice opens in (`TaskViewState.defaultMode`).
     let defaultTaskView: TaskViewMode
+    /// From review on, the takeover's tabs (Tasks among them); nil keeps the tab in the plan.
+    let tab: Binding<ShapingModel.ViewerMode>?
+    /// Task Changes from review on: fill the takeover rather than sit in the page.
+    let fills: Bool
     let onOpenNotes: () -> Void
 
     static func == (a: Self, b: Self) -> Bool {
         a.intakeID == b.intakeID && a.projectPath == b.projectPath && a.title == b.title && a.tape == b.tape && a.final == b.final
             && a.selection == b.selection && a.focus == b.focus && a.churn?.cycle == b.churn?.cycle
             && a.noteShown == b.noteShown && a.notes === b.notes && a.acceptedStamp == b.acceptedStamp
-            && a.taskFocus === b.taskFocus && a.defaultTaskView == b.defaultTaskView
+            && a.taskFocus === b.taskFocus && a.defaultTaskView == b.defaultTaskView && a.fills == b.fills
     }
 
     var body: some View {
         let _ = RenderProbe.hit("plan")
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(title).font(.headline)
-                Spacer(minLength: 0)
-                if let notes { NotesChip(controller: notes, onOpen: onOpenNotes) }
+            // From review on the tabs say what is shown, right under the header as on Tasks.
+            if !final {
+                HStack(spacing: 8) {
+                    Text(title).font(.headline)
+                    Spacer(minLength: 0)
+                    if let notes { NotesChip(controller: notes, onOpen: onOpenNotes) }
+                }
             }
             PlanSection(intakeID: intakeID, tape: tape,
                         loadFile: { [service, intakeID] checkpoint, path in
@@ -1709,7 +1761,10 @@ private struct DocumentPlan: View, Equatable {
                 .churnLane(churn)
                 .focus(focus)
                 .readOnly(final)
+                .tab(tab)
+                .fills(fills)
         }
+        .frame(maxHeight: fills ? .infinity : nil, alignment: .top)
     }
 }
 

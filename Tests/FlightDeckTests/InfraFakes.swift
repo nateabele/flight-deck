@@ -294,6 +294,33 @@ final class SpyInfraNotifier: InfraNotifying, @unchecked Sendable {
     }
 }
 
+/// Records each `on_online` launch and lets the test end it, so no hook is a real process.
+final class FakeOnOnlineSpawner: OnOnlineSpawning, @unchecked Sendable {
+    final class Process: OnOnlineProcess, @unchecked Sendable {
+        let launch: OnOnlineLaunch
+        fileprivate let onExit: @Sendable (OnOnlineExit) -> Void
+        private let lock = NSLock()
+        private var _terminated = false
+        var terminated: Bool { lock.withLock { _terminated } }
+        init(_ launch: OnOnlineLaunch, onExit: @escaping @Sendable (OnOnlineExit) -> Void) { self.launch = launch; self.onExit = onExit }
+        func terminate() { lock.withLock { _terminated = true } }
+        func finish(_ exit: OnOnlineExit) { onExit(exit) }
+    }
+    private let lock = NSLock()
+    private var _started: [Process] = []
+    var started: [Process] { lock.withLock { _started } }
+    /// Runs inside `spawn`, before it returns: what the registry holds when the process starts.
+    var onSpawn: ((OnOnlineLaunch) -> Void)?
+    var failure: Error?
+    func spawn(_ launch: OnOnlineLaunch, onExit: @escaping @Sendable (OnOnlineExit) -> Void) throws -> OnOnlineProcess {
+        onSpawn?(launch)
+        if let failure { throw failure }
+        let process = Process(launch, onExit: onExit)
+        lock.withLock { _started.append(process) }
+        return process
+    }
+}
+
 struct ConstantPrice: PriceSource {
     let hourly: Double
     func hourly(_ q: PriceQuery) async throws -> Double { hourly }
@@ -429,6 +456,11 @@ final class InfraHarness {
     /// How many of the next `env.publicIP` calls fail, as a lookup on a network that is not up yet.
     var publicIPFailures = 0
     var controllerID = "00000000-0000-4000-8000-000000000001"
+    /// Every `on_online` hook the service starts, and the notifications a failed one sends.
+    let spawner = FakeOnOnlineSpawner()
+    let seeder = FakeStoreSeeder()
+    let seedGate = SeedGate()
+    let hookNotifier = SpyInfraNotifier()
     /// What `env.baseEnvironment` answers; a test may make it slow or record where it ran.
     var baseEnvironment: @Sendable () async -> [String: String] = { ["PATH": "/usr/bin:/bin:/login/shell/bin"] }
 
@@ -500,6 +532,12 @@ final class InfraHarness {
             // Weak: an `up` a test left running (its wait gave up) can outlive the harness, and
             // an unowned read here then crashed the whole xctest process.
             budget: { [weak self] in self?.budget ?? .default },
+            notifier: hookNotifier,
+            onOnline: spawner,
+            seeder: seeder,
+            seedGate: seedGate,
+            cli: URL(fileURLWithPath: "/Applications/Flight Deck.app/Contents/MacOS/flightdeck"),
+            controlSocket: URL(fileURLWithPath: "/tmp/fd-test/control.sock"),
             baseEnvironment: baseEnvironment,
             enrollTimeout: enrollTimeout,
             instancePoll: instancePoll,
@@ -615,6 +653,8 @@ final class CloudSetupHarness {
         var clearedSecrets: [String] = []
         /// Seconds the fake run takes; it honours cancellation, as the real one must.
         var runDelay: TimeInterval = 0
+        /// What the clipboard holds now: a test changes it while the model watches.
+        var clipboard: String?
     }
     let spies = Spies()
     var opened: [URL] { spies.opened }
@@ -629,7 +669,7 @@ final class CloudSetupHarness {
 
     lazy var model = CloudSetupModel(
         service: infra.service, tailnet: tailnet, accounts: ["aws": infra.account, "gcp": infra.gcpAccount],
-        open: { [spies] in spies.opened.append($0) }, clipboard: { [clipboard] in clipboard },
+        open: { [spies] in spies.opened.append($0) }, clipboard: { [spies] in spies.clipboard },
         copy: { [spies] in spies.copied = $0 },
         clearClipboard: { [spies] in spies.clearedSecrets.append($0) }, resolver: infra.resolver,
         budget: { [infra] in infra.budget },
@@ -639,20 +679,26 @@ final class CloudSetupHarness {
             if let runError = spies.runError { throw runError }
             return spies.runOutput
         },
-        workRoot: infra.repo, testRunTimeout: testRunTimeout)
-
-    private let clipboard: String?
+        workRoot: infra.repo, testRunTimeout: testRunTimeout, pollInterval: 0.01)
 
     static let policyURL = "https://api.tailscale.com/api/v2/tailnet/-/acl"
+    static let keysURL = "https://api.tailscale.com/api/v2/tailnet/-/keys"
+    /// The token the Tailscale tests copy, and the key URL revoking it calls.
+    static let token = "tskey-api-kTok1-TOKENSECRET"
+    static let tokenURL = keysURL + "/kTok1"
+    static let createdClient = #"{"id":"kNew1","key":"tskey-client-kNew1-NEWSECRET","keyType":"client"}"#
 
     init(tailnet mode: TailnetMode = .notConfigured(tailnet: "example-tailnet.ts.net"),
          aws: AccountStatus = .ready(identity: "123456789012"), quota: QuotaCheck? = nil,
-         policy: String = "{\n  \"acls\": []\n}\n", clipboard: String? = nil) throws {
+         policy: String = "{\n  \"acls\": []\n}\n", clipboard: String? = nil,
+         extraResponses: [String: String] = [:], statuses: [String: Int] = [:]) throws {
         infra = try InfraHarness()
         infra.account.accountStatus = aws
         if let quota { infra.account.quotaResult = quota }
-        self.clipboard = clipboard
-        http = FakeHTTP(responses: [Self.policyURL: policy], responseHeaders: [Self.policyURL: ["ETag": "\"e1\""]])
+        spies.clipboard = clipboard
+        let responses = [Self.policyURL: policy, Self.keysURL: Self.createdClient, Self.tokenURL: ""]
+            .merging(extraResponses) { $1 }
+        http = FakeHTTP(responses: responses, responseHeaders: [Self.policyURL: ["ETag": "\"e1\""]], statuses: statuses)
         let client: TailscaleOAuthClient?
         let cli: URL?
         switch mode {
@@ -683,4 +729,28 @@ extension XCTestCase {
     /// The session the infra tests' machines belong to: `up` takes no machine without an owner.
     static var infraTab: UUID { UUID(uuidString: "00000000-0000-0000-0000-0000000000A1")! }
     static var infraOwner: InfraOwner { .session(infraTab) }
+}
+
+/// `StoreSeeding` that never reaches a host: records each seed and holds it open until the test
+/// says how it ended, so a test can look at the gate and the record while it "fetches".
+@MainActor
+final class FakeStoreSeeder: StoreSeeding {
+    struct Call { let repo: URL; let config: InfraConfig.SeedConfig; let host: String; let slot: UUID }
+    private(set) var calls: [Call] = []
+    private var pending: [CheckedContinuation<SeedResult, Never>] = []
+    /// When set, every seed ends at once with this.
+    var immediate: SeedResult?
+
+    func seed(repo: URL, config: InfraConfig.SeedConfig, host: String, slot: UUID) async -> SeedResult {
+        calls.append(Call(repo: repo, config: config, host: host, slot: slot))
+        if let immediate { return immediate }
+        return await withCheckedContinuation { pending.append($0) }
+    }
+
+    var waiting: Int { pending.count }
+
+    func finish(_ result: SeedResult) {
+        guard !pending.isEmpty else { return }
+        pending.removeFirst().resume(returning: result)
+    }
 }

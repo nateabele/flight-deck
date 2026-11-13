@@ -90,6 +90,20 @@ struct VisualFixture {
         try block("pairing-handshake", representations: [1, 2, 3], primary: 1)
     }
 
+    /// A visual job as ThreadRunner keeps it (`visuals/<id>/jobs.json`), appended.
+    func job(_ id: String, _ jobID: String, kind: String = "diagram.flow", state: VisualJob.State, alternate: Bool = false,
+             reason: String? = nil, failure: String? = nil, by: VisualMaker = .round("Refine 2"),
+             cost: StructuredQuestion.Cost? = StructuredQuestion.Cost(seconds: 20, tokens: 6000),
+             brief: String = "The pairing handshake as a flow") throws {
+        let vid = VisualID(rawValue: id)!
+        let url = tape.visualsDirectory(vid).appendingPathComponent("jobs.json")
+        var jobs = (try? Data(contentsOf: url)).flatMap { try? IntakeJSON.decoder.decode([VisualJob].self, from: $0) } ?? []
+        jobs.append(VisualJob(id: jobID, visualID: vid, kind: kind, brief: brief, reason: reason, alternate: alternate, by: by,
+                              checkpoint: 2, state: state, failure: failure, cost: cost, createdAt: Date(timeIntervalSince1970: 1_800_000_000)))
+        try FileManager.default.createDirectory(at: tape.visualsDirectory(vid), withIntermediateDirectories: true)
+        try IntakeJSON.encoder.encode(jobs).write(to: url)
+    }
+
     static func sha(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 
     /// Where a test's PNGs go: `FD_PLANNING_RENDER_DIR` (or `FD_INTAKE_RENDER_DIR`) when set, which

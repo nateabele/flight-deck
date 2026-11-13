@@ -46,7 +46,12 @@ final class SessionTimelineLostMessageTests: XCTestCase {
         super.setUp()
         let clock = self.clock
         model = SessionTimelineModel(sessionID: session, fleet: fleet)
-        model.lostDetector = LostMessageDetector(clock: { clock.now })
+        // The clock jumps between single observations here to stand for an awake phone, so
+        // the detector's suspension rule (`Thresholds.asleepAfter`) is off; its own tests
+        // cover it.
+        var thresholds = LostMessageDetector.Thresholds()
+        thresholds.asleepAfter = .infinity
+        model.lostDetector = LostMessageDetector(thresholds: thresholds, clock: { clock.now })
         model.lostMessageContext = { [session] _ in
             .init(session: session, activity: "idle", waitingFor: nil, connection: "connected",
                   connectedSince: Date(timeIntervalSince1970: 4_000_000), appBuild: "9 (9)")

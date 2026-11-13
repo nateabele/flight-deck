@@ -33,15 +33,40 @@ final class CloudSettingsRenderTests: XCTestCase {
                                  to: dir.appendingPathComponent("cloud-tab.png"))
 
         await h.model.refresh()
-        _ = await h.model.applyPolicy(token: "tskey-api-EXAMPLE")
         try PlanningRender.write(CloudSetupSheet(model: h.model), size: NSSize(width: 560, height: 640),
                                  to: dir.appendingPathComponent("cloud-setup-sheet.png"))
+        try PlanningRender.write(CloudSetupSheet(model: h.model, policyDiffExpanded: true), size: NSSize(width: 560, height: 640),
+                                 to: dir.appendingPathComponent("cloud-setup-sheet-preview.png")) { view in
+            Self.scrollToBottom(view)
+        }
+        // Connect, watching the clipboard (it holds nothing, so the watch stays up).
+        h.model.startWatching()
         try PlanningRender.write(CloudSetupSheet(model: h.model), size: NSSize(width: 560, height: 640),
-                                 to: dir.appendingPathComponent("cloud-setup-sheet-scrolled.png")) { view in
+                                 to: dir.appendingPathComponent("cloud-setup-sheet-watching.png")) { view in
+            Self.scrollToBottom(view)
+        }
+        h.model.startWatching()
+        try PlanningRender.write(CloudSetupSheet(model: h.model), size: NSSize(width: 560, height: 640),
+                                 to: dir.appendingPathComponent("cloud-setup-sheet-watching-light.png"), appearance: .aqua) { view in
+            Self.scrollToBottom(view)
+        }
+        h.model.stopWatching()
+        // Connected: the token paid for the policy, the client and its own revocation, each
+        // ticked off on the checklist that stays up until Close.
+        await h.model.connect(token: CloudSetupHarness.token)
+        try PlanningRender.write(CloudSetupSheet(model: h.model), size: NSSize(width: 560, height: 640),
+                                 to: dir.appendingPathComponent("cloud-setup-sheet-connected.png")) { view in
             Self.scrollToBottom(view)
         }
         try PlanningRender.write(CloudSetupSheet(model: h.model), size: NSSize(width: 560, height: 640),
-                                 to: dir.appendingPathComponent("cloud-setup-sheet-light.png"), appearance: .aqua)
+                                 to: dir.appendingPathComponent("cloud-setup-sheet-connected-light.png"), appearance: .aqua) { view in
+            Self.scrollToBottom(view)
+        }
+        h.model.closeConnectRun()
+        try PlanningRender.write(CloudSetupSheet(model: h.model, policyDiffExpanded: true), size: NSSize(width: 560, height: 640),
+                                 to: dir.appendingPathComponent("cloud-setup-sheet-closed.png")) { view in
+            Self.scrollToBottom(view)
+        }
 
         try PlanningRender.write(HostsSettingsTab(hostService: h.infra.hosts, infra: h.infra.service),
                                  size: NSSize(width: 720, height: 320), to: dir.appendingPathComponent("hosts-cloud-row.png"))

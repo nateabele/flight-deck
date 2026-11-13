@@ -31,17 +31,22 @@ public struct WireReleaseReview: Codable, Equatable, Sendable {
     public var tasks: [WireReviewTask]
     /// Once release has started or finished.
     public var result: WireReleaseResult?
+    /// Tasks the plan does not touch but an edge names (an existing task a new one waits on): no
+    /// op, nothing to decide, but the phone's wave map needs them as endpoints for its lines.
+    /// nil from a Mac that predates the map.
+    public var contextTasks: [WireContextTask]?
 
     public init(
         state: String, summary: String, droppedLine: String? = nil, canRelease: Bool, releaseHelp: String? = nil,
         releaseButton: String, confirmation: String, exportRefusal: String? = nil, visualWarnings: [String] = [],
-        canSendBack: Bool = true, tasks: [WireReviewTask] = [], result: WireReleaseResult? = nil
+        canSendBack: Bool = true, tasks: [WireReviewTask] = [], result: WireReleaseResult? = nil,
+        contextTasks: [WireContextTask]? = nil
     ) {
         self.state = state; self.summary = summary; self.droppedLine = droppedLine
         self.canRelease = canRelease; self.releaseHelp = releaseHelp; self.releaseButton = releaseButton
         self.confirmation = confirmation; self.exportRefusal = exportRefusal
         self.visualWarnings = visualWarnings; self.canSendBack = canSendBack; self.tasks = tasks
-        self.result = result
+        self.result = result; self.contextTasks = contextTasks
     }
 }
 
@@ -80,13 +85,25 @@ public struct WireReviewTask: Codable, Equatable, Sendable, Identifiable {
     /// existing task's id, or nil for a task not yet created. Never the raw `new:` temp id, which
     /// `id` still carries for addressing. Optional so a review from an older Mac decodes.
     public var shownID: String?
+    /// 0-based: the longest `blocks` path to the task (`TaskSet.Node.wave`); 0 can start now. A
+    /// dropped task is placed where its dropped edges would have put it. nil from an older Mac,
+    /// which the phone reads as "no wave map".
+    public var wave: Int?
+    /// The node ids behind `dependsOn` / `neededBy`, in the same order, so the map can draw a line
+    /// to a task rather than to a title two tasks may share. nil from an older Mac.
+    public var dependsOnIDs: [String]?
+    public var neededByIDs: [String]?
+    /// `TaskSet.Status` raw value: `ready`, `blocked`, `inProgress`, `done`, `deferred`,
+    /// `notReleased`. A string so a newer Mac's status degrades instead of throwing.
+    public var status: String?
 
     public init(
         op: Int, id: String, title: String, origin: String, type: String? = nil, priority: Int? = nil,
         labels: [String] = [], description: String? = nil, acceptance: String? = nil, isDropped: Bool = false,
         undoOp: Int? = nil, alsoDrops: Int = 0, drift: WireTaskDrift? = nil, revised: Bool = false,
         reviewEdited: Bool = false, waitsForRelease: Bool = false, dependsOn: [String] = [], neededBy: [String] = [],
-        shownID: String? = nil
+        shownID: String? = nil, wave: Int? = nil, dependsOnIDs: [String]? = nil, neededByIDs: [String]? = nil,
+        status: String? = nil
     ) {
         self.op = op; self.id = id; self.title = title; self.origin = origin; self.type = type
         self.priority = priority; self.labels = labels; self.description = description
@@ -94,6 +111,27 @@ public struct WireReviewTask: Codable, Equatable, Sendable, Identifiable {
         self.alsoDrops = alsoDrops; self.drift = drift; self.revised = revised
         self.reviewEdited = reviewEdited; self.waitsForRelease = waitsForRelease
         self.dependsOn = dependsOn; self.neededBy = neededBy; self.shownID = shownID
+        self.wave = wave; self.dependsOnIDs = dependsOnIDs; self.neededByIDs = neededByIDs; self.status = status
+    }
+}
+
+/// A task only an edge of the plan names (`TaskSet.Origin.existing`): read-only context the wave
+/// map draws faded, so a line from a new task to the existing one it waits on has an end.
+public struct WireContextTask: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var title: String
+    /// The id a person should see (`TaskItemStyle.shownID`).
+    public var shownID: String?
+    public var wave: Int
+    /// As `WireReviewTask.status`.
+    public var status: String
+    public var dependsOnIDs: [String]
+    public var neededByIDs: [String]
+
+    public init(id: String, title: String, shownID: String? = nil, wave: Int, status: String,
+                dependsOnIDs: [String] = [], neededByIDs: [String] = []) {
+        self.id = id; self.title = title; self.shownID = shownID; self.wave = wave; self.status = status
+        self.dependsOnIDs = dependsOnIDs; self.neededByIDs = neededByIDs
     }
 }
 

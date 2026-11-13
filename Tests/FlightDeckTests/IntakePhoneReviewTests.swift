@@ -69,7 +69,8 @@ final class IntakePhoneReviewTests: XCTestCase {
     }
 
     /// 0 create n1, 1 create n2, 2 n2 depends on n1, 3 edit b1, 4 create n3, 5 n3 waits on nothing new.
-    private func reviewIntake(state: IntakeState = .review, preset: Preset = .bead) throws -> UUID {
+    /// `extra` ops go after those five.
+    private func reviewIntake(state: IntakeState = .review, preset: Preset = .bead, extra: [ChangeOp] = []) throws -> UUID {
         var i = Intake(projectPath: "/p", intent: "Do things")
         i.state = state
         i.recommended = preset
@@ -81,7 +82,7 @@ final class IntakePhoneReviewTests: XCTestCase {
             .addEdge(from: .new("n2"), to: .new("n1"), kind: .blocks),
             .editBead(id: "b1", set: FieldSet(title: "Edited b1"), pre: Precondition(status: "open", assignee: nil), delivery: nil),
             .createBead(NewBead(tempId: "n3", title: "Third", description: "d")),
-        ])
+        ] + extra)
         let intakes = IntakeStore(root: root)
         try intakes.save(i)
         let triage = intakes.directory(for: i.id).appendingPathComponent("triage", isDirectory: true)
@@ -182,6 +183,49 @@ final class IntakePhoneReviewTests: XCTestCase {
         let restored = try await read(svc, id)
         XCTAssertEqual(restored.tasks.first { $0.op == 0 }?.isDropped, false)
         XCTAssertNil(restored.droppedLine)
+    }
+
+    /// The phone's wave map: each row's wave, its edges by node id beside the titles, its status,
+    /// and the existing tasks only an edge names as context.
+    func testTheReadCarriesWavesEdgeIDsStatusAndContextTasks() async throws {
+        let id = try reviewIntake(extra: [.addEdge(from: .new("n3"), to: .existing("b2"), kind: .blocks)])
+        let svc = service(runner())
+        let review = try await read(svc, id)
+        let first = try XCTUnwrap(review.tasks.first { $0.op == 0 })
+        XCTAssertEqual(first.wave, 0)
+        XCTAssertEqual(first.neededByIDs, ["new:n2"])
+        XCTAssertEqual(first.dependsOnIDs, [])
+        XCTAssertEqual(first.status, "ready")
+        let second = try XCTUnwrap(review.tasks.first { $0.op == 1 })
+        XCTAssertEqual(second.wave, 1)
+        XCTAssertEqual(second.dependsOnIDs, ["new:n1"])
+        XCTAssertEqual(second.dependsOn, ["First"], "the titles stay for an older phone")
+        XCTAssertEqual(second.status, "blocked")
+        let third = try XCTUnwrap(review.tasks.first { $0.op == 4 })
+        XCTAssertEqual(third.wave, 1)
+        XCTAssertEqual(third.dependsOnIDs, ["b2"])
+
+        let context = try XCTUnwrap(review.contextTasks)
+        XCTAssertEqual(context.map(\.id), ["b2"], "an op's task is a row, not context")
+        XCTAssertEqual(context.first?.title, "T b2")
+        XCTAssertEqual(context.first?.shownID, "b2")
+        XCTAssertEqual(context.first?.wave, 0)
+        XCTAssertEqual(context.first?.neededByIDs, ["new:n3"])
+        XCTAssertNotNil(context.first.map(\.status))
+    }
+
+    /// A dropped task's edges go with it, so the set puts it first; the map draws it where its
+    /// dropped edges had it.
+    func testADroppedTaskKeepsTheWaveItsDroppedEdgesGaveIt() async throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        XCTAssertNil(svc.phoneReviewOp(id, token: UUID(), op: 1, action: "drop"))
+        let review = try await read(svc, id)
+        let second = try XCTUnwrap(review.tasks.first { $0.op == 1 })
+        XCTAssertTrue(second.isDropped)
+        XCTAssertEqual(second.wave, 1)
+        XCTAssertEqual(second.dependsOnIDs, [], "a dropped edge draws no line")
+        XCTAssertEqual(review.tasks.first { $0.op == 0 }?.neededByIDs, [])
     }
 
     func testTheShownIDIsTheRealIDNeverATempOne() async throws {

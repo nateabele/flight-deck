@@ -110,6 +110,9 @@ extension FleetSnapshot {
 
         case .planGateChanged(let id, let gate):
             mutate(id) { $0.planGate = gate }
+
+        case .hostChanged:
+            break // Hosts are not in the snapshot; the event is news, not state.
         }
     }
 

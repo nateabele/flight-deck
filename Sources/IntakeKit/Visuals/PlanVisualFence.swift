@@ -85,11 +85,34 @@ extension PlanVisualFence {
     }
 
     /// The visual ids a change set may cite (`ChangeSetValidator`'s `knownVisuals`): each
-    /// non-pending block in `plan` with a block state (checkpoint `checkpoint`'s record first, then
+    /// block in `plan`, pending fence or not (wave 2, A2-1), with a block state (checkpoint `checkpoint`'s record first, then
     /// `block.json`) whose primary revision loads: exactly what release exports and `VisualCatalogue`
     /// lists, so a task never cites a folder that is not written. A pending placeholder has
     /// nothing to export, so a task cannot be built to match it yet. Empty, never nil, for a
     /// plan with no visuals or no plan at all.
+    /// `plan` without the `fd-visual` blocks of `ids`, each with the blank line after it.
+    public static func removingBlocks(_ ids: [String], from plan: String) -> String {
+        guard !ids.isEmpty else { return plan }
+        let drop = Set(ids)
+        let lines = plan.components(separatedBy: "\n")
+        var out: [String] = []
+        var i = 0
+        while i < lines.count {
+            if let open = fenceOpen(lines[i]), let v = parse(open.info), drop.contains(v.id) {
+                var j = i + 1
+                while j < lines.count, !isClose(lines[j], of: open) { j += 1 }
+                if j < lines.count {
+                    i = j + 1
+                    if i < lines.count, lines[i].trimmingCharacters(in: .whitespaces).isEmpty, out.last?.trimmingCharacters(in: .whitespaces).isEmpty ?? true { i += 1 }
+                    continue
+                }
+            }
+            out.append(lines[i])
+            i += 1
+        }
+        return out.joined(separator: "\n")
+    }
+
     public static func knownVisuals(plan: String?, store: any VisualStoreReading, checkpoint: Int? = nil) -> Set<String> {
         Set(knownVisualStates(plan: plan, store: store, checkpoint: checkpoint).keys)
     }
@@ -99,7 +122,9 @@ extension PlanVisualFence {
     public static func knownVisualStates(plan: String?, store: any VisualStoreReading, checkpoint: Int? = nil) -> [String: Set<String>] {
         guard let plan else { return [:] }
         var out: [String: Set<String>] = [:]
-        for b in blocks(in: plan) where !b.pending {
+        // A pending block counts once its visual is stored (A2-1): an agent's visual keeps the
+        // word until its fence is edited, and a block state with a primary that loads is made.
+        for b in blocks(in: plan) {
             guard let state = checkpoint.flatMap({ store.blockState(b.id, checkpoint: $0) }) ?? store.blockState(b.id),
                   let rev = store.revision(b.id, r: state.primary.r) else { continue }
             out[b.id.rawValue] = Set(rev.manifest.states.isEmpty ? ["default"] : rev.manifest.states)

@@ -602,3 +602,59 @@ final class KeepaliveTests: XCTestCase {
         XCTAssertEqual(options["TCP_KEEPCNT"], 4)
     }
 }
+
+/// The real `serve` wiring of the interruption poller: a spot notice from the metadata server
+/// reaches a connected controller as a `hostEvent`, unasked, and `host.info` reports it.
+final class InterruptionNoticeTests: XCTestCase {
+    /// EC2's IMDSv2, with the notice already posted.
+    private struct NoticedEC2: MetadataFetching {
+        func fetch(method: String, path: String, headers: [(String, String)]) -> MetadataResponse? {
+            switch (method, path) {
+            case ("PUT", "/latest/api/token"): return MetadataResponse(status: 200, body: "tok")
+            case ("GET", "/latest/meta-data/spot/instance-action"):
+                return MetadataResponse(status: 200, body: #"{"action":"terminate","time":"2026-11-09T08:22:00Z"}"#)
+            default: return nil
+            }
+        }
+    }
+
+    private final class Peer: HostPeer, @unchecked Sendable {
+        let slot = UUID()
+        private let lock = NSLock()
+        private var sent: [HostServerFrame] = []
+        func send(text: String) {
+            guard let frame = try? HostWire.decode(HostServerFrame.self, from: text) else { return }
+            lock.withLock { sent.append(frame) }
+        }
+        func close() {}
+        var frames: [HostServerFrame] { lock.withLock { sent } }
+    }
+
+    func testNoticeIsPushedAndReported() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("fd-notice-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let hostd = LinuxHostd(root: root, port: 47499, hostName: "linux-test", metadata: NoticedEC2())
+        let peer = Peer()
+        hostd.core.receive(text: try HostWire.encode(HostClientFrame.hello(
+            protocolVersion: .current, capabilities: [.hostInfo, .hostEvent], controllerName: "laptop")), from: peer)
+        hostd.interruptions.start()
+        defer { hostd.interruptions.stop() }
+        let expected = HostInterruption(action: "terminate", time: "2026-11-09T08:22:00Z", source: "aws")
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline, !peer.frames.contains(.hostEvent(.interruption(expected))) {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertTrue(peer.frames.contains(.hostEvent(.interruption(expected))), "\(peer.frames)")
+
+        hostd.core.receive(text: try HostWire.encode(HostClientFrame.request(id: 7, .hostInfo)), from: peer)
+        let infoDeadline = Date().addingTimeInterval(60)
+        var info: HostInfo?
+        while Date() < infoDeadline, info == nil {
+            info = peer.frames.lazy.compactMap { if case .reply(7, .hostInfo(let i)) = $0 { return i } else { return nil } }.first
+            if info == nil { Thread.sleep(forTimeInterval: 0.01) }
+        }
+        XCTAssertEqual(info?.interruption, expected)
+        XCTAssertEqual(info?.hostdVersion, "0.2.0")
+    }
+}

@@ -97,6 +97,14 @@ enum IntakePlanProjection {
     /// with no plan. The diff is against the previous checkpoint that HAS a plan
     /// (`ShapingModel.previousPlanCheckpoint`, as the Mac's own diff does) — an encode or polish
     /// checkpoint's parent carries a change set, and diffing against nothing marks every block new.
+    /// The tasks citing each entry of the plan's `fd-arch` blocks, by shown id, for the phone's chips;
+    /// nil when the plan has no block or no task cites an entry.
+    static func archTasks(markdown: String, tasks: TaskSet?) -> [String: [String]]? {
+        guard let tasks, !ArchBlock.blocks(in: markdown).isEmpty else { return nil }
+        let chips = ArchTaskChips.chips(tasks).mapValues { $0.map(\.label) }
+        return chips.isEmpty ? nil : chips
+    }
+
     @MainActor
     static func plan(_ id: UUID, checkpoint requested: Int?, changes: Bool, service: IntakeService) -> WireIntakePlan? {
         guard service.intakes.contains(where: { $0.id == id }) else { return nil }
@@ -127,10 +135,20 @@ enum IntakePlanProjection {
                               outline: outline(markdown: markdown, blocks: blocks, churn: churn, divergingSection: diverging),
                               notes: notes, added: added, removed: removed)
         IntakeThreadProjection.fill(&wire, intake: id, blocks: blocks, service: service)
+        // The chips on an architecture block: the newest tasks at or before this checkpoint, by the
+        // entries they cite. Only when the plan has a block to put them on.
+        if markdown.contains("fd-arch"),
+           let tasksAt = TaskSet.latestWithChangeSet(upTo: checkpointID, tape: tape, loadFile: load),
+           case .success(let set)? = TaskSet.load(checkpoint: tasksAt, loadFile: load) {
+            wire.archTasks = archTasks(markdown: markdown, tasks: set)
+        }
         // Only while the gate is open, as for the detail's flag: a phone told nothing of visuals
         // gets a plan with nothing to fetch.
         if service.visualsAvailable {
-            wire.visuals = IntakeVisualProjection.refs(markdown: markdown, checkpoint: checkpointID, reader: service.visualReader(id))
+            // The head as `block.json` has it now (A2-2); an older checkpoint as it recorded it.
+            let head = PlanSection.planHead(tape: tape, loadFile: load)
+            wire.visuals = IntakeVisualProjection.refs(markdown: markdown, checkpoint: checkpointID == head ? nil : checkpointID,
+                                                       reader: service.visualReader(id))
         }
         return wire
     }

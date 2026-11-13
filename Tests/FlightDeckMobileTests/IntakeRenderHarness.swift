@@ -466,6 +466,78 @@ final class IntakeRenderHarness: XCTestCase {
         try write(screenImage(of: reader, style: .light, size: nil, height: 1100), to: "reader-visuals-gate-shut.png")
     }
 
+    /// The reader with an `fd-arch` block (plan architecture view): the viewer inline with its tally,
+    /// filter, chips and rows, open to the module level, light and dark; a version with the filter
+    /// typed is a Mac-side test's, since a text field cannot be driven offscreen. Then the gate
+    /// shut: the same plan from a Mac that does not say `arch` shows the plain code block.
+    func testDrawReaderWithAnArchBlock() throws {
+        try begin()
+        var detail = Fixture.running
+        detail.arch = true
+        let id = detail.summary.id
+        let markdown = """
+        ## Approach
+
+        Pagination becomes a property of an action's config, merged like `http` defaults.
+
+        ```fd-arch
+        * packages/server
+          + src/resources/module/paginator.mts
+            + interface PaginationMetadata
+              + total?: number
+              + cursor?: string
+            + func parse(raw: Record<string, unknown>) → PaginationConfig | null
+              + z.object().safeParse()
+          * src/resources/module/cache.mts
+            * func executeAction(resourceAction, params, options?)
+              params:
+                + options?: ExecuteOptions
+                - legacy: boolean
+              returns: Promise<unknown> → Promise<PageResult>
+              calls:
+                + Paginator.parse()
+                - Legacy.paginate()
+          - src/resources/module/legacy-paginate.mts
+            - func paginate(action, params, max)
+          > src/http/retry.mts → src/net/retry.mts
+        * packages/sdk
+          * src/client.mts
+            * method Client.list(resource, params)
+        ```
+
+        Nothing below this line depends on it.
+        """
+        var plan = Fixture.plan
+        plan.markdown = markdown
+        plan.notes = []
+        plan.added = nil
+        plan.removed = nil
+        plan.archTasks = ["packages/server/src/resources/module/paginator.mts": ["T-2"],
+                          "packages/server/src/resources/module/cache.mts#executeAction": ["T-4", "T-6"],
+                          "packages/server/src/resources/module/legacy-paginate.mts": ["T-6"]]
+        let fetcher = stub(detail)
+        fetcher.plan = plan
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let flightControl = FlightControlModel(fetcher: fetcher)
+            flightControl.detailModel(for: id).refresh()
+            let reader = NavigationStack {
+                PlanReaderScreen(intake: id, checkpoint: nil, startBlock: nil, changes: false, flightControl: flightControl)
+            }
+            try write(screenImage(of: reader, style: style, size: nil, height: 1100),
+                      to: "reader-arch-\(Self.styleName(style)).png")
+        }
+        var ungated = detail
+        ungated.arch = nil
+        let shutFetcher = stub(ungated)
+        shutFetcher.plan = plan
+        let flightControl = FlightControlModel(fetcher: shutFetcher)
+        flightControl.detailModel(for: id).refresh()
+        let reader = NavigationStack {
+            PlanReaderScreen(intake: id, checkpoint: nil, startBlock: nil, changes: false, flightControl: flightControl)
+        }
+        try write(screenImage(of: reader, style: .light, size: nil, height: 1100), to: "reader-arch-gate-shut.png")
+    }
+
     /// The reader at Refine 1 with notes written on earlier versions: in a block of this plan
     /// (the version named on the card) and listed under their version below the plan, each group
     /// a row that opens that version. Never "can't find".
@@ -622,11 +694,37 @@ final class IntakeRenderHarness: XCTestCase {
         }
     }
 
+    /// The review's wave map (`ReviewWaveMapView`) on the mockup's three-wave plan: Store open on
+    /// wave 2, then Menu items, then Document on wave 3; a dropped row with Undo; and the List
+    /// one tap away. Scrolled so the map is on screen, as it is once the summary is read.
+    func testDrawWaveMap() throws {
+        try begin()
+        let map = try XCTUnwrap(ReviewWaveMap(WaveMapFixture.review))
+        let cases: [(String, WireReleaseReview, String, ReviewTaskView)] = [
+            ("store", WaveMapFixture.review, WaveMapFixture.store, .map),
+            ("menu", WaveMapFixture.review, WaveMapFixture.menu, .map),
+            ("document", WaveMapFixture.review, WaveMapFixture.document, .map),
+            ("settings", WaveMapFixture.review, WaveMapFixture.settings, .map),
+            ("dropped", WaveMapFixture.withDrop, WaveMapFixture.surface, .map),
+            ("list", WaveMapFixture.review, WaveMapFixture.store, .list),
+        ]
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            for (name, review, focus, view) in cases {
+                try drawReview(Fixture.reviewDetail, review, style: style, to: "wavemap-\(name)-\(Self.styleName(style)).png",
+                               scrolledBy: 160) { model in
+                    model.taskView = view
+                    model.hop(to: focus, in: map)
+                }
+            }
+        }
+    }
+
     // MARK: - Drawing
 
     private func drawReview(_ detail: WireIntakeDetail, _ review: WireReleaseReview, style: UIUserInterfaceStyle,
                             to name: String, size: DynamicTypeSize? = nil, height: CGFloat = screenHeight,
-                            confirming: Bool = false, only: Bool = true) throws {
+                            confirming: Bool = false, only: Bool = true, scrolledBy offset: CGFloat = 0,
+                            prepare: (IntakeReviewModel) -> Void = { _ in }) throws {
         guard only else { return }
         let fleet = FleetModel(store: InMemoryPairedMacStore())
         let model = IntakeDetailModel(id: detail.summary.id, fetcher: stub(detail))
@@ -634,8 +732,9 @@ final class IntakeRenderHarness: XCTestCase {
         let reviewModel = fleet.flightControl.reviewModel(for: detail.summary.id)
         reviewModel.load(review)
         reviewModel.confirmingRelease = confirming
+        prepare(reviewModel)
         let view = NavigationStack { IntakeScreen(id: detail.summary.id, model: model, fleet: fleet) }
-        try write(screenImage(of: view, style: style, size: size, height: height), to: name)
+        try write(screenImage(of: view, style: style, size: size, height: height, scrolledBy: offset), to: name)
     }
 
     private func draw(intake detail: WireIntakeDetail, style: UIUserInterfaceStyle, size: DynamicTypeSize?,

@@ -137,6 +137,9 @@ public enum RecipeWriter {
         if recipe.apply != .review { lines.append("apply = \(quote(recipe.apply.rawValue))") }
         if let pool = recipe.pool { lines.append("pool = \(pool)") }
         if let timeout = recipe.orphanTimeout { lines.append("orphan_timeout = \(timeout)") }
+        if !recipe.includeRepos.isEmpty {
+            lines.append("include_repos = [\(recipe.includeRepos.map(quote).joined(separator: ", "))]")
+        }
         return lines
     }
 

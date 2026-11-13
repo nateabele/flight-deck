@@ -89,7 +89,7 @@ public struct PromptOutbox: Equatable, Sendable {
 
     /// Files a new entry and records what the conversation already held.
     public mutating func add(id: UUID, text: String, alreadyShowing items: [TimelineItem]) {
-        witnessed[id] = Set(items.lazy.filter { $0.kind == .userTurn }.map(\.id))
+        witnessed[id] = Set(items.lazy.filter(Self.canConfirm).map(\.id))
         entries.append(PromptOutboxEntry(id: id, text: text))
     }
 
@@ -163,13 +163,16 @@ public struct PromptOutbox: Equatable, Sendable {
     /// test is "not in the recorded set" and not "after the recorded newest".
     public mutating func reconcile(with items: [TimelineItem]) {
         guard !entries.isEmpty else { return }
-        var unclaimed = items.filter { $0.kind == .userTurn }
+        var unclaimed = items.filter(Self.canConfirm)
         var retired: Set<UUID> = []
         for entry in entries {
             let seen = witnessed[entry.id] ?? []
             let text = Self.comparable(entry.text)
-            guard let index = unclaimed.firstIndex(where: {
-                Self.comparable($0.body.text) == text && !seen.contains($0.id)
+            let command = Self.commandName(text)
+            guard let index = unclaimed.firstIndex(where: { item in
+                guard !seen.contains(item.id) else { return false }
+                if item.kind == .userTurn { return Self.comparable(item.body.text) == text }
+                return command != nil && Self.comparable(item.body.text) == command
             }) else { continue }
             unclaimed.remove(at: index)
             retired.insert(entry.id)
@@ -177,6 +180,26 @@ public struct PromptOutbox: Equatable, Sendable {
         guard !retired.isEmpty else { return }
         entries.removeAll { retired.contains($0.id) }
         for id in retired { witnessed.removeValue(forKey: id) }
+    }
+
+    /// The rows that can retire an entry: a `.userTurn`, or the `<command-name>` notice claude
+    /// writes for a slash command.
+    ///
+    /// **A slash command never becomes a `.userTurn`.** Claude writes `/compact` as a `user`
+    /// record of `<command-name>` wrappers, and a plugin's command (`/switch-account`, which
+    /// the phone's session sheet types) as a `system` `local_command` record whose
+    /// `<command-args>` is empty. Matching turns alone left every command the phone sent
+    /// `.delivered` until `LostMessageDetector` reported it `neverApplied`, though it had run.
+    private static func canConfirm(_ item: TimelineItem) -> Bool {
+        item.kind == .userTurn || (item.kind == .systemNotice && item.body.tool == "command-name")
+    }
+
+    /// `/name` when the message is a slash command (`/name` or `/name args`), else `nil`. Only
+    /// the name: the transcript does not always carry the arguments.
+    private static func commandName(_ text: Substring) -> Substring? {
+        guard text.first == "/" else { return nil }
+        let name = text.prefix { !$0.isWhitespace }
+        return name.count > 1 ? name : nil
     }
 
     /// The text as both ends agree on it: whitespace at either end dropped. Claude Code trims

@@ -79,6 +79,13 @@ public enum FleetEvent: Equatable, Sendable {
     /// throws on an unknown tag.
     case sessionCloudChanged(id: UUID, cloud: WireSessionCloud?)
 
+    /// A paired host's `host ls` row changed: its status (online, reclaiming, offline, …),
+    /// detail or interruption notice. The whole row, so a `flightdeck tail` consumer needs no
+    /// second call to act on it. Not fleet state: no snapshot holds hosts, so it folds into
+    /// nothing (`FleetSnapshot.apply`). Sent only to peers that advertise
+    /// `FleetCapability.hosts`, for `sessionCloudChanged`'s reason.
+    case hostChanged(WireHost)
+
     /// A plan gate opened, changed subject, or closed on this session.
     ///
     /// Without this case, `planGate` was a field the projection oracle could see
@@ -124,7 +131,7 @@ extension FleetEvent {
              .sessionCloudChanged(let id, _):
             return id
         case .projectAdded, .projectRemoved, .projectCollapsed,
-             .projectsReordered, .sessionsReordered, .projectIntakes, .projectSwarm:
+             .projectsReordered, .sessionsReordered, .projectIntakes, .projectSwarm, .hostChanged:
             return nil
         }
     }
@@ -138,7 +145,7 @@ extension FleetEvent {
             return id
         case .sessionAdded, .sessionRemoved, .sessionMoved, .projectsReordered,
              .renamed, .activityChanged, .unreadChanged, .planGateChanged, .promptExpired,
-             .promptTyped, .apiErrorChanged, .sessionCloudChanged:
+             .promptTyped, .apiErrorChanged, .sessionCloudChanged, .hostChanged:
             return nil
         }
     }

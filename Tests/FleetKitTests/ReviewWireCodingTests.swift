@@ -72,6 +72,34 @@ final class ReviewWireCodingTests: XCTestCase {
         XCTAssertEqual(again.reviewTag, "abc")
     }
 
+    /// The wave map's fields are additive: a review from a Mac that predates them decodes with
+    /// them nil (the phone then shows the list only), and a newer one round-trips them.
+    func testTheWaveMapFieldsAreOptionalSoAnOlderMacStaysReadable() throws {
+        let older = Data(#"""
+        {"state":"review","summary":"1 new task","canRelease":true,"releaseButton":"Release 1 New Task",
+         "confirmation":"Writes 1 new task.","visualWarnings":[],"canSendBack":false,
+         "tasks":[{"op":0,"id":"new:t1","title":"First","origin":"new","labels":[],"isDropped":false,
+                   "alsoDrops":0,"revised":false,"reviewEdited":false,"waitsForRelease":false,
+                   "dependsOn":[],"neededBy":[]}]}
+        """#.utf8)
+        let decoded = try JSONDecoder().decode(WireReleaseReview.self, from: older)
+        XCTAssertNil(decoded.contextTasks)
+        let task = try XCTUnwrap(decoded.tasks.first)
+        XCTAssertNil(task.wave)
+        XCTAssertNil(task.dependsOnIDs)
+        XCTAssertNil(task.neededByIDs)
+        XCTAssertNil(task.status)
+
+        var newer = Self.review
+        newer.tasks[0].wave = 0
+        newer.tasks[0].dependsOnIDs = []
+        newer.tasks[0].neededByIDs = ["new:t2"]
+        newer.tasks[0].status = "ready"
+        newer.contextTasks = [WireContextTask(id: "fd-12", title: "Settings window", shownID: "fd-12", wave: 0,
+                                              status: "inProgress", neededByIDs: ["new:t2"])]
+        XCTAssertEqual(try JSONDecoder().decode(WireReleaseReview.self, from: JSONEncoder().encode(newer)), newer)
+    }
+
     static let review = WireReleaseReview(
         state: "review", summary: "3 new tasks · 1 edit", droppedLine: "1 dropped", canRelease: false,
         releaseHelp: "Release is blocked: 1 task changed since triage. Confirm or drop it first.",

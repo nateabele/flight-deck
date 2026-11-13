@@ -67,7 +67,10 @@ extension VisualEdit {
         guard mark.kind == .deleted, storage.length > 0 else { return false }
         let at = min(mark.range.location, storage.length - 1)
         var whole = NSRange(location: 0, length: 0)
-        guard storage.attribute(.planVisual, at: at, longestEffectiveRange: &whole, in: NSRange(location: 0, length: storage.length)) != nil
+        let all = NSRange(location: 0, length: storage.length)
+        // A hidden architecture block owns its marks the same way (its bar says it).
+        guard storage.attribute(.planVisual, at: at, longestEffectiveRange: &whole, in: all) != nil
+                || storage.attribute(.planArch, at: at, longestEffectiveRange: &whole, in: all) != nil
         else { return false }
         return owns(mark, in: whole)
     }
@@ -114,15 +117,26 @@ final class VisualBlockOverlay {
     /// Off, no block goes live and every block shows its picture: a render's, since a web view's
     /// content is not in its layer and would draw blank.
     var allowsLive = true
-    /// Make a block's alternate its primary — see `VisualBlockView.onMakePrimary`. Nil (as in
-    /// P2a, where nothing here may write `block.json`) leaves "Make primary" disabled.
-    var onMakePrimary: ((String, Int) -> Void)? {
-        didSet {
-            for (key, block) in blocks {
-                let id = String(key[..<(key.lastIndex(of: "#") ?? key.endIndex)])
-                block.onMakePrimary = onMakePrimary.map { action in { r in action(id, r) } }
-            }
-        }
+    /// The block's actions, each by visual id (wave 2), bound by the notes bridge to the
+    /// intake's thread commands. Nil leaves the control disabled or hidden.
+    /// - `onMakePrimary`: Compare's "Make primary" — a command; ThreadRunner writes `block.json`.
+    /// - `onMakeIt`: "Make it" on a round's suggested visual, by job id.
+    /// - `onAnotherView`: "＋ Another view…", the block's thread with a `makeVisual` request filled in.
+    /// - `onAsk`: ✦ Ask, the block's thread.
+    var onMakePrimary: ((String, Int) -> Void)? { didSet { rewire() } }
+    var onMakeIt: ((String, String) -> Void)? { didSet { rewire() } }
+    var onAnotherView: ((String) -> Void)? { didSet { rewire() } }
+    var onAsk: ((String) -> Void)? { didSet { rewire() } }
+
+    private func rewire() {
+        for (key, block) in blocks { wire(block, id: String(key[..<(key.lastIndex(of: "#") ?? key.endIndex)])) }
+    }
+
+    private func wire(_ block: VisualBlockView, id: String) {
+        block.onMakePrimary = onMakePrimary.map { action in { r in action(id, r) } }
+        block.onMakeIt = onMakeIt.map { action in { job in action(id, job) } }
+        block.onAnotherView = onAnotherView.map { action in { action(id) } }
+        block.onAsk = onAsk.map { action in { action(id) } }
     }
 
     private var models: [String: VisualBlockModel] = [:]
@@ -132,7 +146,26 @@ final class VisualBlockOverlay {
     private var onScreen: Set<ObjectIdentifier> = []
     private var refreshQueued = false
 
-    init(view: PlanNSTextView) { self.view = view }
+    init(view: PlanNSTextView) {
+        self.view = view
+        // A job ended, a revision was made, a Make primary landed (A2-3): nothing in the plan's
+        // text changes, so the store says so, and the blocks read again.
+        changeObserver = NotificationCenter.default.addObserver(forName: .flightDeckVisualsChanged, object: nil, queue: nil) {
+            [weak self] note in
+            let path = note.object as? String
+            MainActor.assumeIsolated { self?.visualsChanged(path) }
+        }
+    }
+
+    private var changeObserver: NSObjectProtocol?
+    deinit { if let changeObserver { NotificationCenter.default.removeObserver(changeObserver) } }
+
+    private func visualsChanged(_ path: String?) {
+        guard let store, let path, VisualStoreIdentity.of(store) == path else { return }
+        reload()
+        onHeightsChanged?()
+        refresh()
+    }
 
     // MARK: - Models
 
@@ -201,13 +234,13 @@ final class VisualBlockOverlay {
     /// The band `range`'s laid-out lines occupy: from the first line's top to the last line's
     /// bottom, without the spacing kept above and below the block. Nil when its lines are not
     /// laid out as the block's (a folded section hides them).
-    func band(for range: NSRange) -> CGRect? {
+    func band(for range: NSRange, attribute: NSAttributedString.Key = .planVisual) -> CGRect? {
         guard range.length > 0, let layout = view.textLayoutManager, let content = layout.textContentManager,
               let start = content.location(content.documentRange.location, offsetBy: range.location),
               let end = content.location(content.documentRange.location, offsetBy: NSMaxRange(range) - 1) else { return nil }
         if let whole = NSTextRange(location: start, end: content.location(end, offsetBy: 1) ?? end) { layout.ensureLayout(for: whole) }
         guard let first = layout.textLayoutFragment(for: start), let last = layout.textLayoutFragment(for: end),
-              Self.isVisual(first), Self.isVisual(last) else { return nil }
+              Self.isHidden(first, attribute), Self.isHidden(last, attribute) else { return nil }
         let top = first.layoutFragmentFrame.minY + (first.textLineFragments.first?.typographicBounds.minY ?? 0)
         let bottom = last.layoutFragmentFrame.minY + (last.textLineFragments.last?.typographicBounds.maxY ?? last.layoutFragmentFrame.height)
         let origin = view.textContainerOrigin
@@ -216,9 +249,9 @@ final class VisualBlockOverlay {
         return CGRect(x: origin.x + padding, y: origin.y + top, width: max(0, width), height: max(0, bottom - top))
     }
 
-    private static func isVisual(_ fragment: NSTextLayoutFragment) -> Bool {
+    private static func isHidden(_ fragment: NSTextLayoutFragment, _ attribute: NSAttributedString.Key) -> Bool {
         guard let paragraph = (fragment.textElement as? NSTextParagraph)?.attributedString, paragraph.length > 0 else { return false }
-        return paragraph.attribute(.planVisual, at: 0, effectiveRange: nil) is PlanVisualRef
+        return paragraph.attribute(attribute, at: 0, effectiveRange: nil) != nil
     }
 
     /// On the next turn of the run loop, once, however many scroll ticks and layout passes ask.
@@ -236,6 +269,8 @@ final class VisualBlockOverlay {
     /// Puts every block's view in its band now, removes the views of blocks that are gone or
     /// whose source shows, and settles which blocks are live.
     func refresh() {
+        // Every caller that moves a visual's view moves an architecture viewer's too.
+        view.archBlocks.refresh()
         guard let storage = view.textStorage else { return }
         var seen = Set<String>()
         var counts: [String: Int] = [:]
@@ -262,7 +297,7 @@ final class VisualBlockOverlay {
                     self?.onScreen.remove(ObjectIdentifier(block))
                     self?.updateLiveness()
                 }
-                block.onMakePrimary = onMakePrimary.map { action in { r in action(ref.id, r) } }
+                wire(block, id: ref.id)
                 block.onDrawnAspect = { [weak self] id, r, aspect in self?.drawn(id, r: r, aspect: aspect) }
                 view.addSubview(block)
                 blocks[key] = block

@@ -35,6 +35,21 @@ struct InfraEnvironment {
     var controllerID: String
     var now: () -> Date
     var budget: () -> BudgetSettings
+    /// How a failed `on_online` hook reaches the user.
+    var notifier: InfraNotifying
+    /// Starts `on_online` hooks; the real one is a process, a test passes a fake.
+    var onOnline: OnOnlineSpawning = PosixOnOnlineSpawner()
+    /// Seeds a `seed` machine's repo store from its git remote (`StoreSeeding`); nil seeds
+    /// nothing, and the first sync sends the full history, as before seeding existed.
+    var seeder: StoreSeeding? = nil
+    /// The deploy keys `infra seed-key` shows and changes; nil where there are none to manage.
+    var seedKeys: SeedKeyStore? = nil
+    /// Where syncs wait while a seed runs; shared with `DelegationService` in the app.
+    var seedGate: SeedGate? = nil
+    /// This build's CLI, put in a hook's `FLIGHTDECK_CLI` and `PATH`; nil in a bundle without one.
+    var cli: URL? = nil
+    /// This build's control socket, for a hook's `flightdeck` to find the app that started it.
+    var controlSocket: URL? = nil
     /// The environment every tool starts from; the login-shell-repaired app environment.
     /// Async and `@Sendable`, so it runs off the main actor: the real one waits on a login
     /// shell the first time, and `resumeAfterLaunch` reaches it from launch.
@@ -89,7 +104,15 @@ final class InfraService: InfraSessionHooks {
     /// closed ids: reopening a session reuses its id, and a reopened session may provision again.
     private var sessionCloses: [UUID: Int] = [:]
 
+    /// The `on_online` hooks this process is supervising, by lowercased machine name. Memory only:
+    /// a hook cut off by a quit or crash is shown as interrupted, and never started again.
+    private var onlineHooks: [String: (startedAt: Date, process: OnOnlineProcess)] = [:]
+    /// Machines whose seed this process is running, lowercased: a record with no end that is not
+    /// here was cut off by a quit and shows as interrupted.
+    private var seeding: Set<String> = []
+
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "infra")
+    private var interruptionWatch: AnyCancellable?
     /// Tailscale auth keys outlive the boot that redeems them by this much at most.
     static let authKeyExpiry = HostKit.Duration(seconds: 900)
 
@@ -101,6 +124,23 @@ final class InfraService: InfraSessionHooks {
         self.budgets = budgets
         self.hosts = hosts
         self.env = env
+        // `@Published` hands the sink the new map before `hosts` holds it, so it is used as given.
+        interruptionWatch = hosts.$interruptions.sink { [weak self] in self?.interruptionsChanged($0) }
+    }
+
+    /// Mirrors each machine's host notice onto its record, so `infra ls` and `infra.json` mark a
+    /// machine the cloud is reclaiming. Only machines with a host (a slot) can have one.
+    private func interruptionsChanged(_ notices: [UUID: HostInterruption]) {
+        for var machine in registry.machines {
+            guard let slot = machine.slot, machine.interruption != notices[slot] else { continue }
+            machine.interruption = notices[slot]
+            if let notice = machine.interruption {
+                Self.logger.notice("\(machine.name, privacy: .public) is being reclaimed by \(machine.cloud, privacy: .public): \(notice.action, privacy: .public) at \(notice.time, privacy: .public)")
+            }
+            do { try registry.upsert(machine) } catch {
+                Self.logger.error("\(machine.name, privacy: .public): could not record its interruption notice: \(String(describing: error), privacy: .public)")
+            }
+        }
     }
 
     // MARK: - Tools
@@ -181,7 +221,8 @@ final class InfraService: InfraSessionHooks {
             region: config.region ?? "", slot: nil, state: .planned, failure: nil,
             network: client == nil ? .public : .tailnet, createdAt: createdAt, deadline: deadline, idle: config.idle,
             allowCIDR: nil, instanceID: nil, address: nil, hourlyUSD: plan.catalogHourly ?? config.maxHourly,
-            machineDeadline: deadline, session: session)
+            machineDeadline: deadline, session: session, onOnlineCommand: config.onOnline)
+        machine.seedConfig = config.seed
         try registry.upsert(machine)
 
         var applyBegan = false
@@ -215,6 +256,10 @@ final class InfraService: InfraSessionHooks {
             await rollBack(name, events: events)
             throw InfraError.refused("the session that asked for \(name) closed while it was being created, so it was destroyed")
         }
+        // After the close check, so a machine about to be rolled back never starts a hook. The
+        // seed first: its gate is up before `on_online`'s first run can ask for tips.
+        startSeed(name, events: events)
+        machine = await startOnOnline(name, events: events) ?? machine
         events(.cost(costLine(for: machine, now: env.now())))
         events(.ready(machine))
         return machine
@@ -464,6 +509,7 @@ final class InfraService: InfraSessionHooks {
 
     /// `down`'s work, for a caller that already holds the name's claim.
     private func destroyClaimed(name: String, events: @escaping (InfraEvent) -> Void) async throws {
+        terminateOnOnline(name)
         guard var machine = registry.machine(named: name) else { throw InfraError.notFound(name) }
         machine.state = .destroying
         try registry.upsert(machine)
@@ -528,6 +574,182 @@ final class InfraService: InfraSessionHooks {
         try registry.remove(name: machine.name)
     }
 
+    // MARK: - on_online
+
+    /// Starts the machine's `on_online` hook if this cloud instance has not had it, and returns
+    /// the record as it now stands (nil when nothing started). Called at both ways a machine
+    /// becomes `ready`: the end of `up`, and a relaunch adopting an enrolled one.
+    ///
+    /// The run is written to `infra.json` *before* the process starts and nothing starts if that
+    /// write fails: a crash or quit in between must leave "started, never finished" (shown as
+    /// interrupted), not a hook that runs again on the next launch. "Has had it" is the recorded
+    /// run naming this machine's `instanceID`, so a name recreated after a spot reclaim, whether
+    /// as a new record or under this one with a new instance, runs it again.
+    ///
+    /// Nothing here waits for the hook: the process is detached and its exit arrives later in
+    /// `onOnlineExited`, so `up` and `run --on`'s auto-up return as soon as the machine is ready.
+    @discardableResult
+    private func startOnOnline(_ name: String, events: ((InfraEvent) -> Void)? = nil) async -> InfraMachine? {
+        // Awaited before the registry is read: from there to the spawn nothing suspends, so the
+        // state checked is the state acted on and a `down` cannot slip in between.
+        let base = await env.baseEnvironment()
+        guard var machine = registry.machine(named: name), machine.state == .ready,
+              let command = machine.onOnlineCommand,
+              !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        if let run = machine.onOnline, run.instanceID == machine.instanceID { return nil }
+
+        let log = registry.workdir(for: name).appendingPathComponent("on-online.log")
+        let started = env.now()
+        machine.onOnline = OnOnlineRun(startedAt: started, instanceID: machine.instanceID, log: log.path)
+        do { try registry.upsert(machine) } catch {
+            Self.logger.error("\(name, privacy: .public): on_online not started, its run could not be recorded: \(String(describing: error), privacy: .public)")
+            return nil
+        }
+        appendToOnOnlineLog(log, "[\(Self.stamp(started))] on_online: \(command)\n")
+
+        let launch = OnOnlineLaunch(
+            shell: Self.loginShell(), command: command, cwd: URL(fileURLWithPath: machine.repoRoot, isDirectory: true),
+            environment: Self.onOnlineEnvironment(base: base, machine: machine, cli: env.cli, controlSocket: env.controlSocket),
+            log: log)
+        do {
+            let process = try env.onOnline.spawn(launch) { [weak self] exit in
+                Task { @MainActor in self?.onOnlineExited(name, startedAt: started, exit) }
+            }
+            onlineHooks[name.lowercased()] = (started, process)
+            events?(.progress("on_online started (log: \(log.path))"))
+        } catch {
+            finishOnOnline(name, startedAt: started) { run in run.failure = String(describing: error) }
+        }
+        return registry.machine(named: name)
+    }
+
+    private func onOnlineExited(_ name: String, startedAt: Date, _ exit: OnOnlineExit) {
+        if onlineHooks[name.lowercased()]?.startedAt == startedAt { onlineHooks[name.lowercased()] = nil }
+        finishOnOnline(name, startedAt: startedAt) { run in
+            switch exit {
+            case .exited(let status): run.exitStatus = Int(status)
+            case .signaled(let signal): run.signal = Int(signal)
+            }
+        }
+    }
+
+    /// Ends the run `startedAt` began: the record, the log's trailer and, when it failed, the
+    /// notification. A record that is gone (the machine was destroyed, which is why the hook was
+    /// killed) or that names a later run is left alone: there is nothing to report on.
+    private func finishOnOnline(_ name: String, startedAt: Date, _ outcome: (inout OnOnlineRun) -> Void) {
+        guard var machine = registry.machine(named: name), var run = machine.onOnline, run.startedAt == startedAt,
+              run.finishedAt == nil else { return }
+        run.finishedAt = env.now()
+        outcome(&run)
+        machine.onOnline = run
+        do { try registry.upsert(machine) } catch {
+            Self.logger.error("\(name, privacy: .public): could not record the end of on_online: \(String(describing: error), privacy: .public)")
+        }
+        let status = run.status(supervised: false)
+        let ended = run.failure.map { "could not start: \($0)" }
+            ?? run.signal.map { "signal \($0)" } ?? "exit status \(run.exitStatus ?? -1)"
+        appendToOnOnlineLog(URL(fileURLWithPath: run.log), "[\(Self.stamp(run.finishedAt ?? startedAt))] on_online ended: \(ended)\n")
+        guard status != "ok" else { return }
+        env.notifier.notify(id: "on-online-\(name)", title: "\(name): on_online failed", body: "\(ended). Log: \(run.log)")
+    }
+
+    private func appendToOnOnlineLog(_ log: URL, _ text: String) {
+        do {
+            try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if !FileManager.default.fileExists(atPath: log.path) {
+                FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            }
+            let handle = try FileHandle(forWritingTo: log)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(text.utf8))
+        } catch {
+            Self.logger.error("on_online log \(log.path, privacy: .public) not written: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    private static func stamp(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }
+
+    /// SIGTERM (then SIGKILL after ten seconds) to the hook of a machine being destroyed.
+    private func terminateOnOnline(_ name: String) {
+        onlineHooks.removeValue(forKey: name.lowercased())?.process.terminate()
+    }
+
+    /// At quit: a hook outliving the app would go on prewarming a machine nobody is watching.
+    func terminateOnOnlineHooks() {
+        let running = onlineHooks.values
+        onlineHooks = [:]
+        for hook in running { hook.process.terminate() }
+    }
+
+    /// `running` only for a hook this process is supervising; see `OnOnlineRun.status`.
+    func onOnlineStatus(_ m: InfraMachine) -> String? {
+        guard let run = m.onOnline else { return nil }
+        return run.status(supervised: onlineHooks[m.name.lowercased()]?.startedAt == run.startedAt)
+    }
+
+    // MARK: - seed
+
+    var seedKeys: SeedKeyStore? { env.seedKeys }
+
+    /// Starts seeding a `seed` machine's repo store from its remote (`StoreSeeding.swift`), at
+    /// most once per instance, and returns at once: `up` and `run --on`'s auto-up never wait
+    /// for it. Syncs to the machine wait at the gate until it ends (bounded by the gate).
+    ///
+    /// Written to `infra.json` before it starts, as `on_online` is. Nothing it can hit is fatal:
+    /// a missing key, an older hostd, a failed fetch are one log line and a status in `infra
+    /// ls`, and the machine syncs its full history as it would have without `seed`.
+    func startSeed(_ name: String, events: ((InfraEvent) -> Void)? = nil) {
+        guard let seeder = env.seeder, var machine = registry.machine(named: name), machine.state == .ready,
+              let config = machine.seedConfig, let slot = machine.slot else { return }
+        if let run = machine.seed, run.instanceID == machine.instanceID { return }
+        let started = env.now()
+        machine.seed = SeedRun(startedAt: started, instanceID: machine.instanceID)
+        do { try registry.upsert(machine) } catch {
+            Self.logger.error("\(name, privacy: .public): seed not started, it could not be recorded: \(String(describing: error), privacy: .public)")
+            return
+        }
+        events?(.progress("seeding \(name)'s repo store from \(config.remote)/\(config.ref); its first sync waits for it"))
+        let gate = env.seedGate
+        gate?.begin(host: name)
+        seeding.insert(name.lowercased())
+        let repo = URL(fileURLWithPath: machine.repoRoot, isDirectory: true)
+        Task { @MainActor [weak self] in
+            let result = await seeder.seed(repo: repo, config: config, host: name, slot: slot)
+            gate?.end(host: name)
+            self?.finishSeed(name, startedAt: started, result)
+        }
+    }
+
+    private func finishSeed(_ name: String, startedAt: Date, _ result: SeedResult) {
+        seeding.remove(name.lowercased())
+        switch result {
+        case .seeded(let commit, let seconds):
+            Self.logger.notice("\(name, privacy: .public): seeded its repo store at \(commit, privacy: .public) in \(Int(seconds))s")
+        case .skipped(let why):
+            Self.logger.notice("\(name, privacy: .public): seed skipped (\(why, privacy: .public)); its first sync sends the full history")
+        case .failed(let why):
+            Self.logger.error("\(name, privacy: .public): seed failed (\(SecretRedaction.redact(why), privacy: .public)); its first sync sends the full history")
+        }
+        // A machine destroyed meanwhile, or recreated with a later seed, is not this run's.
+        guard var machine = registry.machine(named: name), var run = machine.seed, run.startedAt == startedAt else { return }
+        run.finishedAt = env.now()
+        switch result {
+        case .seeded(let commit, let seconds): run.commit = commit; run.seconds = seconds
+        case .skipped(let why): run.skipped = why
+        case .failed(let why): run.failure = SecretRedaction.redact(why)
+        }
+        machine.seed = run
+        do { try registry.upsert(machine) } catch {
+            Self.logger.error("\(name, privacy: .public): could not record its seed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// `running` only while this process is seeding it; see `SeedRun.status`.
+    func seedStatus(_ m: InfraMachine) -> String? {
+        m.seed?.status(supervised: seeding.contains(m.name.lowercased()))
+    }
+
     // MARK: - extend
 
     /// Plan deviation 6: the machine's own timer (AWS's poweroff timer, GCP's
@@ -556,7 +778,7 @@ final class InfraService: InfraSessionHooks {
         if let rate = machine.hourlyUSD {
             let remaining = HostKit.Duration(seconds: max(0, Int(proposed.timeIntervalSince(now).rounded(.up))))
             let worst = CostModel.worstCase(hourly: rate, ttl: remaining)
-            let spent = ledger.spent(name: name, now: now), month = ledger.monthToDate(now: now)
+            let spent = ledger.spent(name: name, since: machine.createdAt, now: now), month = ledger.monthToDate(now: now)
             let usd = InfraPreflight.usd
             if let cap = budget.perMachineCapUSD, spent + worst > cap + 1e-9 {
                 throw InfraError.refused("\(usd(spent)) spent plus up to \(usd(worst)) more is over the \(usd(cap)) per-machine cap; raise Per-machine cap in Settings → Cloud → Budget.")
@@ -744,7 +966,7 @@ final class InfraService: InfraSessionHooks {
         for m in registry.machines {
             switch m.state {
             case .enrolling:
-                if isOnline(m) { markReady(m.name) } else { enrolling.append(m) }
+                if isOnline(m) { await markReady(m.name) } else { enrolling.append(m) }
             case .planned, .provisioning:
                 // A gone instance is still destroyed first: its security group, firewall rule
                 // and the rest of tfstate outlive it.
@@ -765,7 +987,7 @@ final class InfraService: InfraSessionHooks {
                 let wait = enrollWait(for: m, now: now)
                 group.addTask { @MainActor in
                     if let slot = m.slot, await self.waitOnline(slot: slot, timeout: wait) {
-                        self.markReady(m.name)
+                        await self.markReady(m.name)
                     } else {
                         await self.downLogged(m.name)
                     }
@@ -786,12 +1008,14 @@ final class InfraService: InfraSessionHooks {
         return true
     }
 
-    private func markReady(_ name: String) {
+    private func markReady(_ name: String) async {
         guard var m = registry.machine(named: name) else { return }
         m.state = .ready
         do { try registry.upsert(m) } catch {
             Self.logger.error("\(name, privacy: .public): could not record ready: \(String(describing: error), privacy: .public)")
         }
+        startSeed(name)
+        await startOnOnline(name)
     }
 
     /// `refreshShowsGone` holding the name, so no `up`, `down` or address change runs against
@@ -953,7 +1177,7 @@ final class InfraService: InfraSessionHooks {
         var parts = [m.name, m.instanceType.isEmpty ? "module" : m.instanceType]
         parts.append(m.hourlyUSD.map { "\(usd($0))/h est." } ?? "price unknown")
         parts.append("up \(Self.span(now.timeIntervalSince(m.createdAt)))")
-        if m.hourlyUSD != nil { parts.append("~\(usd(ledger.spent(name: m.name, now: now)))") }
+        if m.hourlyUSD != nil { parts.append("~\(usd(ledger.spent(name: m.name, since: m.createdAt, now: now)))") }
         parts.append("TTL \(Self.span(m.deadline.timeIntervalSince(now)))")
         var month = "month ~\(usd(ledger.monthToDate(now: now)))"
         if let cap = env.budget().monthlyCapUSD {
@@ -963,6 +1187,7 @@ final class InfraService: InfraSessionHooks {
         if let session = m.session, let b = budgets.budget(for: session) {
             parts.append("session ~\(usd(ledger.spent(session: session, since: b.since, now: now))) of \(usd(b.capUSD))")
         }
+        if let notice = m.interruption { parts.append("reclaiming: \(notice.action) at \(notice.time)") }
         return parts.joined(separator: " · ")
     }
 
@@ -970,9 +1195,10 @@ final class InfraService: InfraSessionHooks {
     func wire(_ m: InfraMachine, now: Date) -> WireInfraMachine {
         WireInfraMachine(
             name: m.name, cloud: m.cloud, instanceType: m.instanceType, region: m.region, state: m.state.rawValue,
-            network: m.network.rawValue, hourlyUsd: m.hourlyUSD, spentUsd: ledger.spent(name: m.name, now: now),
+            network: m.network.rawValue, hourlyUsd: m.hourlyUSD, spentUsd: ledger.spent(name: m.name, since: m.createdAt, now: now),
             ttlRemaining: max(0, Int(m.deadline.timeIntervalSince(now))), monthUsd: ledger.monthToDate(now: now),
-            monthCapUsd: env.budget().monthlyCapUSD, failure: m.failure, costLine: costLine(for: m, now: now))
+            monthCapUsd: env.budget().monthlyCapUSD, failure: m.failure, costLine: costLine(for: m, now: now),
+            interruption: m.interruption.map(HostProjection.wire), onOnline: onOnlineStatus(m), seed: seedStatus(m))
     }
 
     /// The service's clock, so a caller stamps every machine in one answer with the same `now`.

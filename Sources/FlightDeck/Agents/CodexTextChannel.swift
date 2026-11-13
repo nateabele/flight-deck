@@ -165,7 +165,10 @@ struct CodexTextChannel: AgentTextChannel, AgentRenameTyping {
     /// uses. Foreseen, not discovered late: `docs/FOLLOWUPS.md` flagged this exact remedy for
     /// claude's rename path back when it was still a hypothetical ("a program that debounces
     /// paste input could in principle still be assembling the paste when the keypress lands");
-    /// codex is where it turned out to be real.
+    /// codex is where it turned out to be real first. claude showed it too, on 2026-11-08, and
+    /// there the fixed hop was not enough: a gap on the wire does not help a TUI still busy
+    /// when the gap ends, so `ClaudeTextChannel.pressReturnOnceThePasteShows` waits for the
+    /// paste on screen instead. This hop has the same weakness under load (docs/FOLLOWUPS.md).
     func submit(
         _ text: String,
         into injector: TextInjecting,

@@ -32,7 +32,8 @@ enum DelegationServiceFactory {
             }),
             worktrees: LiveWorktreeLocator(),
             sessionTitle: sessionTitle,
-            directory: directory)
+            directory: directory,
+            seedGate: .shared)
         let service = DelegationService(registry: RunRegistry(file: state.appendingPathComponent("delegation.json")),
                                         dependencies: dependencies)
         // Runs whose host was offline at launch are skipped by the service's own first pass.

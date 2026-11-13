@@ -15,7 +15,7 @@ enum RoutingCapability<Value> {
 enum AccountModel: String, Sendable { case login, providerKeys, none }
 
 /// The model and knobs a spawn asks for, on top of the agent's preferences.
-struct LaunchOverrides: Equatable, Sendable {
+struct LaunchOverrides: Equatable, Sendable, Codable {
     var model: String?
     var knobs: [String: String]
 }

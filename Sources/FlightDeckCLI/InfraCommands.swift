@@ -17,6 +17,11 @@ public enum InfraCommand: Equatable {
     case extend(name: String, by: String)
     /// The calling tab's session budget.
     case budget(InfraRequest.BudgetAction)
+    /// The deploy key `[infra.<name>] seed` uses: `show`, `register`, `rotate` or `remove`.
+    /// `yes` runs the GitHub steps without asking (each is still printed first).
+    case seedKey(name: String, action: SeedKeyVerb, yes: Bool)
+
+    public enum SeedKeyVerb: String, Equatable { case show, register, rotate, remove }
 
     func request(cwd: String) -> InfraRequest {
         switch self {
@@ -27,13 +32,21 @@ public enum InfraCommand: Equatable {
         case .doctor: return .doctor
         case .extend(let name, let by): return .extend(name: name, seconds: HostKit.Duration.parse(by)?.seconds ?? 0)
         case .budget(let action): return .budget(action)
+        case .seedKey(let name, let verb, _):
+            let action: InfraRequest.SeedKeyAction = switch verb {
+            case .show: .show
+            case .register: .create
+            case .rotate: .rotate
+            case .remove: .remove
+            }
+            return .seedKey(name: name, cwd: cwd, action: action)
         }
     }
 }
 
 enum InfraArguments {
     static func parse(_ c: inout CLIArguments.Cursor) throws -> CLICommand {
-        let sub = try c.requirePositional("infra: missing subcommand (up, down, ls, doctor, extend or budget)")
+        let sub = try c.requirePositional("infra: missing subcommand (up, down, ls, doctor, extend, budget or seed-key)")
         switch sub {
         case "up":
             return .infra(.up(name: try c.requirePositional("infra up: missing machine name")))
@@ -73,6 +86,23 @@ enum InfraArguments {
             return .infra(.extend(name: name, by: by))
         case "budget":
             return .infra(.budget(try budgetAction(&c)))
+        case "seed-key":
+            let name = try c.requirePositional("infra seed-key: missing machine name")
+            var verb = InfraCommand.SeedKeyVerb.show
+            if let word = c.optionalPositional() {
+                guard let v = InfraCommand.SeedKeyVerb(rawValue: word) else {
+                    throw CLIUsageError("infra seed-key: unknown action \"\(word)\" (show, register, rotate or remove)")
+                }
+                verb = v
+            }
+            var yes = false
+            while let flag = c.nextFlag() {
+                switch flag {
+                case "--yes", "-y": yes = true
+                default: throw CLIArguments.Cursor.unknownFlag(flag, in: "infra seed-key")
+                }
+            }
+            return .infra(.seedKey(name: name, action: verb, yes: yes))
         default:
             throw CLIUsageError("infra: unknown subcommand \"\(sub)\"")
         }
@@ -114,6 +144,10 @@ struct InfraRunnerHooks {
     var out: (String) -> Void
     var err: (String) -> Void
     var finish: (Int32) -> Void
+    /// Asks the person at the terminal; false when there is none (`SeedKeySteps.confirmOnTerminal`).
+    var confirm: (String) -> Bool = { _ in false }
+    /// Runs a command (`gh`) and returns its status and combined output.
+    var exec: ([String]) -> (status: Int32, output: String) = { _ in (127, "not available") }
 }
 
 /// One `infra` verb from request to exit.
@@ -168,6 +202,13 @@ final class InfraCommandRunner {
                     }
                 }
                 self.finish(0)
+            case .infraSeedKey(_, let key):
+                if self.wantsJSON {
+                    self.hooks.out(CLIOutput.json(key))
+                    return self.finish(0)
+                }
+                guard case .seedKey(let name, let verb, let yes) = self.command else { return self.refused("unexpected_reply", nil) }
+                self.finish(SeedKeySteps(key: key, machine: name, verb: verb, yes: yes, hooks: self.hooks).run())
             case .infraBudget(_, let budget):
                 self.hooks.out(self.wantsJSON ? CLIOutput.json(budget) : budget.line)
                 self.finish(0)
@@ -217,16 +258,27 @@ enum InfraOutput {
     }
 
     /// `NAME CLOUD TYPE STATE NET $/H SPENT TTL`, and a `TOTAL` row once there is more than
-    /// nothing to add up. Every dollar figure is an estimate, so spend reads `~$…`.
+    /// nothing to add up. Every dollar figure is an estimate, so spend reads `~$…`. An `ON_ONLINE`
+    /// column (the machine's hook: running, ok, failed (exit N), interrupted) appears only once
+    /// some machine has one, so the table of a setup without hooks is unchanged.
     static func table(_ machines: [WireInfraMachine]) -> String {
         guard !machines.isEmpty else { return "no cloud machines" }
-        var rows = [["NAME", "CLOUD", "TYPE", "STATE", "NET", "$/H", "SPENT", "TTL"]]
+        let hooks = machines.contains { $0.onOnline != nil }
+        // Likewise SEED, once some machine has a `seed`: how its repo store was seeded.
+        let seeds = machines.contains { $0.seed != nil }
+        var rows = [["NAME", "CLOUD", "TYPE", "STATE", "NET", "$/H", "SPENT", "TTL"] + (hooks ? ["ON_ONLINE"] : [])
+                    + (seeds ? ["SEED"] : [])]
         for m in machines {
-            rows.append([m.name, m.cloud, m.instanceType.isEmpty ? "module" : m.instanceType, m.state, m.network,
-                         m.hourlyUsd.map(usd) ?? "?", "~" + usd(m.spentUsd), span(m.ttlRemaining)])
+            // "reclaiming" in place of a live state while the cloud's notice stands: the one
+            // thing about the machine a reader must act on.
+            let state = m.interruption != nil && ["ready", "idle"].contains(m.state) ? "reclaiming" : m.state
+            rows.append([m.name, m.cloud, m.instanceType.isEmpty ? "module" : m.instanceType, state, m.network,
+                         m.hourlyUsd.map(usd) ?? "?", "~" + usd(m.spentUsd), span(m.ttlRemaining)]
+                        + (hooks ? [m.onOnline ?? "-"] : []) + (seeds ? [m.seed ?? "-"] : []))
         }
         let hourly = machines.compactMap(\.hourlyUsd).reduce(0, +)
-        rows.append(["TOTAL", "", "", "", "", usd(hourly), "~" + usd(machines.map(\.spentUsd).reduce(0, +)), ""])
+        rows.append(["TOTAL", "", "", "", "", usd(hourly), "~" + usd(machines.map(\.spentUsd).reduce(0, +)), ""]
+                    + (hooks ? [""] : []) + (seeds ? [""] : []))
         return CLIOutput.columns(rows)
     }
 

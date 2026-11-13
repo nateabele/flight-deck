@@ -69,6 +69,68 @@ def guard_home(path):
         )
 
 
+def stop_codex_daemons(home, grace=2.0):
+    """Stop every `codex` process whose environment names `home` as its `CODEX_HOME`.
+
+    codex's TUI starts a `codex app-server --managed-daemon` (and its `pid-update-loop`) under
+    its home, and the daemon outlives the TUI. Removing the home does not stop it, so old probe
+    runs once left 16 of them running. A process is stopped only when BOTH hold: its program is
+    named `codex`, and its environment carries exactly `CODEX_HOME=<home>` (or the home's real
+    path) as its own entry. A shell whose command line merely mentions the path does not match,
+    and neither does the user's own codex with `~/.codex`. SIGTERM first, SIGKILL after `grace`.
+    """
+    import signal, time
+    homes = {home, os.path.realpath(home)}
+    tokens = {f"CODEX_HOME={h}" for h in homes}
+    try:
+        out = subprocess.run(["ps", "-axww", "-E", "-o", "pid=,command="],
+                             capture_output=True, text=True, timeout=10,
+                             stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    pids = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 2 or not parts[0].isdigit():
+            continue
+        if os.path.basename(parts[1]) != "codex":
+            continue
+        if tokens.intersection(parts[2:]):
+            pids.append(int(parts[0]))
+    pids = [p for p in pids if p != os.getpid()]
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    deadline = time.monotonic() + grace
+    alive = list(pids)
+    while alive and time.monotonic() < deadline:
+        time.sleep(0.05)
+        alive = [p for p in alive if _alive(p)]
+    for pid in alive:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    return pids
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    # A zombie child of this process still answers signal 0; reap it if it is ours.
+    try:
+        done, _ = os.waitpid(pid, os.WNOHANG)
+        return done == 0
+    except ChildProcessError:
+        return True
+
+
 class AgentSandbox:
     def __init__(self, keep=False):
         self.keep = keep
@@ -227,6 +289,9 @@ class AgentSandbox:
         return e
 
     def __exit__(self, *exc):
+        if self.root:
+            # Even with `keep`: the tree is for inspection, a running daemon is not.
+            stop_codex_daemons(self.codex_home)
         if self.root and not self.keep:
             shutil.rmtree(self.root, ignore_errors=True)
         return False

@@ -65,16 +65,15 @@ final class TaskViewsLiveTests: XCTestCase {
 
     // MARK: - Task 9: the planning tabs
 
-    /// The Plan side's Task Graph tab: Graph, Board and Outline by click and by ⌘1–3; a click on a
-    /// card shows it in the inspector; search; ⌘F lands in the task search, not the app's Find.
+    /// The Tasks tab: Graph, Board and Outline (a view style, beside the pane's tabs in one row)
+    /// by click and by ⌘1–3; a click on a card shows it in the inspector; search; ⌘F lands in the
+    /// task search, not the app's Find.
     func testPlanningTabs() async throws {
         let fx = try await reviewFixture()
-        fx.service.setTasksOrPlan(.plan, for: fx.id)
         let window = open(DetailHost(service: fx.service, id: fx.id), size: NSSize(width: 1300, height: 860))
         await settle(1.5)
-        let tabs = try XCTUnwrap(segmented(in: window) { $0.contains("Task Graph") }, "the plan's view tabs")
-        select(tabs, "Task Graph")
-        await settle(1.5)
+        let tabs = try XCTUnwrap(segmented(in: window) { $0 == Self.paneTabs }, "the pane's tabs")
+        XCTAssertEqual(label(tabs), "Tasks")
         let modes = try XCTUnwrap(segmented(in: window) { $0 == ["Graph", "Board", "Outline"] }, "Graph | Board | Outline")
         XCTAssertEqual(label(modes), "Graph")
         try shot(window, "09-plan-task-graph")
@@ -124,20 +123,49 @@ final class TaskViewsLiveTests: XCTestCase {
         let fx = try await reviewFixture()
         let window = open(DetailHost(service: fx.service, id: fx.id), size: NSSize(width: 1300, height: 860))
         await settle(1.5)
-        let side = try XCTUnwrap(segmented(in: window) { $0 == ["Tasks", "Plan"] }, "the Tasks | Plan control")
+        let side = try XCTUnwrap(segmented(in: window) { $0 == Self.paneTabs }, "the pane's tabs")
         XCTAssertEqual(label(side), "Tasks", "Tasks takes over from review on")
         XCTAssertNotNil(segmented(in: window) { $0 == ["Graph", "Board", "Outline"] }, "the task views fill the pane")
         try await waitUntil("the review read lands", timeout: 20) { self.buttonEnabled("Release", in: window) == true }
         try shot(window, "10-takeover-tasks")
 
-        select(side, "Plan")
+        // Task Changes takes the same room as Tasks: the task views fill the pane under the
+        // header, not a box inside a scrolling page.
+        let tasksViewport = try XCTUnwrap(canvasViewport(in: window), "the Tasks graph's viewport")
+        select(side, "Task Changes")
+        await settle(1.5)
+        XCTAssertEqual(label(try XCTUnwrap(segmented(in: window) { $0 == Self.paneTabs })), "Task Changes")
+        let changesViewport = try XCTUnwrap(canvasViewport(in: window), "the Task Changes graph's viewport")
+        record("10 Tasks viewport \(tasksViewport), Task Changes viewport \(changesViewport)")
+        XCTAssertEqual(changesViewport.width, tasksViewport.width, accuracy: 2, "as wide as Tasks")
+        // Less only the "Task changes in … since …" line over it.
+        XCTAssertGreaterThan(changesViewport.height, tasksViewport.height - 48, "as tall as Tasks, less its one line")
+        XCTAssertEqual(changesViewport.minY, tasksViewport.minY, accuracy: 2, "down to the bar, as Tasks (window points: minY is the bottom)")
+        try shot(window, "10-takeover-task-changes")
+
+        select(try XCTUnwrap(segmented(in: window) { $0 == Self.paneTabs }), "Plan")
         await settle(1)
-        XCTAssertEqual(label(try XCTUnwrap(segmented(in: window) { $0 == ["Tasks", "Plan"] })), "Plan")
-        XCTAssertNotNil(segmented(in: window) { $0.contains("Task Graph") }, "the Plan side is the final plan")
+        XCTAssertEqual(label(try XCTUnwrap(segmented(in: window) { $0 == Self.paneTabs }, "one row of tabs on the plan too")), "Plan")
+        XCTAssertNil(segmented(in: window) { $0 == ["Graph", "Board", "Outline"] }, "the Plan tab is the final plan")
+        XCTAssertEqual(all(NSSegmentedControl.self, in: window.contentView).filter { c in
+            (0..<c.segmentCount).map { segmentName(c, $0) } == Self.paneTabs }.count, 1, "never a second row of tabs")
         try shot(window, "10-takeover-plan")
-        select(try XCTUnwrap(segmented(in: window) { $0 == ["Tasks", "Plan"] }), "Tasks")
+        // The Plan tab in a small window: nothing pinned outgrows it, so the page's top and the bar
+        // both stay in the window (larkOS: the header and plan pushed the window's content up out
+        // of reach, both sidebars with it).
+        window.setContentSize(NSSize(width: 700, height: 420))
+        await settle(1.5)
+        let top = texts(in: window).first { $0.text.contains("REVIEW") || $0.text.contains("Review") }
+        let bar = texts(in: window).first { $0.text.hasPrefix("Release") }
+        record("10 Plan at 700×420: header \(top.map { "\($0.rect)" } ?? "none"), Release \(bar.map { "\($0.rect)" } ?? "none"), content \(window.contentLayoutRect)")
+        if let top { XCTAssertTrue(window.contentLayoutRect.contains(top.rect), "the page's top is in the window") } else { XCTFail("no header") }
+        if let bar { XCTAssertTrue(window.contentLayoutRect.contains(bar.rect), "the bar is in the window") } else { XCTFail("no Release") }
+        try shot(window, "10-takeover-plan-small")
+        window.setContentSize(NSSize(width: 1300, height: 860))
         await settle(1)
-        XCTAssertEqual(label(try XCTUnwrap(segmented(in: window) { $0 == ["Tasks", "Plan"] })), "Tasks", "and back")
+        select(try XCTUnwrap(segmented(in: window) { $0 == Self.paneTabs }), "Tasks")
+        await settle(1)
+        XCTAssertEqual(label(try XCTUnwrap(segmented(in: window) { $0 == Self.paneTabs })), "Tasks", "and back")
 
         // Small: the review bar stays in the window.
         window.setContentSize(NSSize(width: 700, height: 560))
@@ -581,7 +609,7 @@ final class TaskViewsLiveTests: XCTestCase {
         commands.graphList = fx.scripted.graphList
         commands.graphEdges = fx.scripted.graphEdges
         return await IntakeRunner(root: intakes, intakeID: fx.id,
-                                  executor: RoundExecutor(runner: commands, graphReader: GraphReader(runner: commands, environment: [:])),
+                                  executor: RoundExecutor(runner: commands, graphReader: GraphReader(runner: commands, environment: [:]), sandbox: .disabled),
                                   environment: ["PATH": "/usr/bin:/bin"], pollInterval: .milliseconds(20)).run()
     }
 
@@ -853,14 +881,24 @@ final class TaskViewsLiveTests: XCTestCase {
         texts(in: window).first { $0.text.contains("Released:") && $0.rect.maxY < 120 }?.text
     }
 
+    /// The pane's four tabs, the same in every state.
+    static let paneTabs = ["Plan", "Diff vs Previous", "Tasks", "Task Changes"]
+
+    /// A segment's name: its label, or for an icon segment (the view style) its tooltip or image.
+    private func segmentName(_ control: NSSegmentedControl, _ i: Int) -> String {
+        if let label = control.label(forSegment: i), !label.isEmpty { return label }
+        if let tip = control.toolTip(forSegment: i), !tip.isEmpty { return tip }
+        return control.image(forSegment: i)?.accessibilityDescription ?? ""
+    }
+
     private func segmented(in window: NSWindow, where matches: ([String]) -> Bool) -> NSSegmentedControl? {
         all(NSSegmentedControl.self, in: window.contentView).first { control in
-            matches((0..<control.segmentCount).map { control.label(forSegment: $0) ?? "" })
+            matches((0..<control.segmentCount).map { segmentName(control, $0) })
         }
     }
 
     private func select(_ control: NSSegmentedControl, _ label: String) {
-        guard let index = (0..<control.segmentCount).first(where: { control.label(forSegment: $0) == label }) else {
+        guard let index = (0..<control.segmentCount).first(where: { segmentName(control, $0) == label }) else {
             return XCTFail("no segment \(label)")
         }
         control.selectedSegment = index
@@ -868,7 +906,7 @@ final class TaskViewsLiveTests: XCTestCase {
     }
 
     private func label(_ control: NSSegmentedControl) -> String? {
-        control.selectedSegment >= 0 ? control.label(forSegment: control.selectedSegment) : nil
+        control.selectedSegment >= 0 ? segmentName(control, control.selectedSegment) : nil
     }
 
     private func textField(placeholder: String, in window: NSWindow) -> NSTextField? {

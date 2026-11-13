@@ -300,6 +300,8 @@ extension InfraLive {
             controllerID = UUID().uuidString.lowercased()
         }
         let info = Bundle.main.infoDictionary
+        // Flight Deck's own state directory, never the repo: see `SeedKeyStore`.
+        let seedKeys = SeedKeyStore(root: root.appendingPathComponent("seed-keys", isDirectory: true))
         let pluginCache = root.appendingPathComponent("tools", isDirectory: true).appendingPathComponent("tofu-plugins", isDirectory: true)
         let env = InfraEnvironment(
             tofu: { tool, environment in
@@ -318,7 +320,13 @@ extension InfraLive {
             controllerName: controllerName,
             controllerID: controllerID,
             now: { Date() },
-            budget: { choices.current.budget })
+            budget: { choices.current.budget },
+            notifier: UserNotificationInfraNotifier(),
+            seeder: LiveStoreSeeder(keys: seedKeys, hosts: hosts),
+            seedKeys: seedKeys,
+            seedGate: .shared,
+            cli: RouteShims.bundledCLI(),
+            controlSocket: ControlEnvironment.socketURL())
         let registry = InfraRegistry(fileURL: root.appendingPathComponent("infra.json"),
                                      workRoot: root.appendingPathComponent("infra", isDirectory: true))
         let provenance = ResourceProvenance(fileURL: root.appendingPathComponent("infra-provenance.json")) {
@@ -334,6 +342,11 @@ extension InfraLive {
             budgets: SessionBudgets(fileURL: root.appendingPathComponent("infra-budgets.json")),
             provenance: provenance,
             hosts: hosts, env: env)
+        // A hook outliving the app would keep prewarming a machine nothing is watching any more.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
+                                               queue: .main) { [weak service] _ in
+            MainActor.assumeIsolated { service?.terminateOnOnlineHooks() }
+        }
 
         var reaper: Reaper?
         if !reset {

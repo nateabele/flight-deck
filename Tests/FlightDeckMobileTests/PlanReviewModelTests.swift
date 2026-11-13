@@ -75,7 +75,7 @@ final class PlanReviewModelTests: XCTestCase {
         )
         model.feedback = "ship it, but rename X"
         model.resolve(approve: true)
-        guard case .resolvePlan(_, _, _, let approve, let feedback) = sent.last else {
+        guard case .resolvePlan(_, _, _, let approve, let feedback, _) = sent.last else {
             return XCTFail("expected resolvePlan")
         }
         XCTAssertTrue(approve)

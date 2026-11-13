@@ -155,4 +155,25 @@ final class FailureDiagnosisTests: XCTestCase {
         XCTAssertEqual(d.category, .harnessError)
         XCTAssertEqual(d.detail, "stream disconnected before completion")
     }
+
+    /// Re-review N-5: a planning agent never receives an API key, Bedrock or Vertex variables
+    /// (any process on the Mac could read them), so an account that logs in only that way fails
+    /// to authenticate inside the sandbox. Its `authExpired` diagnosis names what was withheld,
+    /// by variable name only, and says to use the CLI's own login; any other diagnosis, or none
+    /// withheld, is unchanged.
+    func testAnAuthFailureNamesTheLoginTheSandboxWithheld() {
+        let auth = Diagnosis(category: .authExpired, detail: "Invalid API key", action: "Run `claude /login` in a terminal")
+        let explained = FailureDiagnosis.explainingWithheldLogins(auth, withheld: ["an API key (ANTHROPIC_API_KEY)", "Bedrock (AWS_ variables)"],
+                                                                   agent: .claude)
+        XCTAssertEqual(explained.category, .authExpired)
+        XCTAssertTrue(explained.detail.contains("ANTHROPIC_API_KEY"), explained.detail)
+        XCTAssertTrue(explained.detail.contains("Bedrock"), explained.detail)
+        XCTAssertTrue(explained.detail.hasPrefix("Invalid API key"), explained.detail)
+        XCTAssertTrue(explained.action.contains("Claude's own login"), explained.action)
+        XCTAssertTrue(explained.action.contains("claude /login"), explained.action)
+
+        XCTAssertEqual(FailureDiagnosis.explainingWithheldLogins(auth, withheld: [], agent: .claude), auth)
+        let other = Diagnosis(category: .harnessError, detail: "x", action: "y")
+        XCTAssertEqual(FailureDiagnosis.explainingWithheldLogins(other, withheld: ["an API key (OPENAI_API_KEY)"], agent: .codex), other)
+    }
 }

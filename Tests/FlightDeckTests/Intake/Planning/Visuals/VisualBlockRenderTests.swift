@@ -141,6 +141,35 @@ final class VisualBlockRenderTests: XCTestCase {
         }
     }
 
+    /// Wave 2's job states: a visual being generated, one that gave up with its reason, a round's
+    /// suggested visual with its cost and Make it, and a filmstrip with an amber, round-proposed
+    /// alternate beside a suggested and a generating one still to come.
+    func testRenderJobStates() throws {
+        try fixture.job("pairing-gen", "t-1", kind: "diagram.sequence", state: .running, by: .thread(ThreadID()),
+                        brief: "The pairing handshake between phone, Mac and hostd")
+        try fixture.job("pairing-failed", "t-2", kind: "diagram.sequence", state: .failed,
+                        failure: "diagram.mmd reaches outside the visual: https://cdn.example.com/mermaid.js")
+        try fixture.job("pairing-suggested", "cp2-0", kind: "diagram.state", state: .suggested, reason: "The pairing window is a state machine")
+        try fixture.pairing()
+        try fixture.job("pairing-handshake", "cp2-1", kind: "diagram.state", state: .suggested, alternate: true,
+                        reason: "As states")
+        try fixture.job("pairing-handshake", "t-3", kind: "diagram.er", state: .queued, alternate: true, by: .thread(ThreadID()))
+        for (mode, appearance) in appearances {
+            for (name, fence) in [("generating", "fd-visual id=pairing-gen pending"), ("failed", "fd-visual id=pairing-failed pending"),
+                                  ("suggested", "fd-visual id=pairing-suggested pending")] {
+                let e = editor(Self.plan(fence, caption: "Pairing handshake: phone, Mac and hostd"), appearance: appearance)
+                defer { e.view.visualBlocks.tearDown(); e.window.close() }
+                e.view.visualBlocks.onMakeIt = { _, _ in }
+                try write(e, "block-job-\(name)-\(mode)")
+            }
+            let strip = editor(Self.plan("fd-visual id=pairing-handshake"), appearance: appearance)
+            defer { strip.view.visualBlocks.tearDown(); strip.window.close() }
+            strip.view.visualBlocks.onMakeIt = { _, _ in }
+            strip.view.visualBlocks.onAnotherView = { _ in }
+            try write(strip, "block-job-alternates-\(mode)", width: 980)
+        }
+    }
+
     /// Concern 6: the human's edits on a block's hidden lines, as one bar the block's height in the
     /// edit lane (green: added, green over red: changed).
     func testRenderEditedBlocks() throws {

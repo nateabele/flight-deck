@@ -12,8 +12,16 @@ import SwiftUI
     /// The app's canvas. Without one a comp block shows its stored pictures only.
     static weak var engine: CanvasAttachmentEngine?
     static var enabled: () -> Bool = { CanvasPreferences.isEnabled() }
-    /// The human saved a text edit as the artifact's checkpoint (`<visualID>-r<n>`): make it revision n.
+    /// The human saved a text edit under a staging checkpoint (or sent a failed one again): ThreadRunner gives it its revision.
     static var onEdited: ((CanvasArtifact) -> Void)?
+    /// The command for a saved edit: a staged one names its staging checkpoint and the revision it
+    /// was made from, and ThreadRunner gives it its number (NEW-1).
+    static func editedCommand(_ artifact: CanvasArtifact, thread: ThreadID) -> ThreadCommand {
+        let staged = CanvasArtifact.isStaging(artifact.checkpointID, visualID: artifact.visualID, parent: artifact.revision)
+        return .compEdited(thread, visualID: artifact.visualID, revision: artifact.revision, staged: staged ? artifact.checkpointID : nil)
+    }
+    /// "Discard edit" on a failed staged edit (intake, visual, staging id): ThreadRunner drops its failure.
+    static var onDiscard: ((UUID, String, String) -> Void)?
     /// The pins on a revision, as the canvas has them now.
     static var onPins: ((CanvasArtifact, [VisualPin]) -> Void)?
     /// The pins last handed on, per revision, this launch.
@@ -60,11 +68,15 @@ struct CanvasCompBlockBody: View {
     @ObservedObject var state: CanvasCompBlockState
     let onSave: (CanvasArtifact) -> Void
     let onComment: () -> Void
+    /// Names the next save's staging checkpoint (NEW-1): a new one after every save, so a second
+    /// edit never reuses the first's id.
+    @State private var token = Self.newToken()
+    static func newToken() -> String { String(UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(12)) }
 
     var body: some View {
         CanvasAttachmentView(artifact: artifact, mode: $state.mode, screen: $state.screen, viewport: $state.viewport,
-                             nextCheckpointID: CanvasArtifact.checkpointID(visualID: artifact.visualID, revision: artifact.revision + 1),
-                             onSave: onSave, showsPickers: false, onComment: onComment)
+                             nextCheckpointID: CanvasArtifact.stagingCheckpointID(visualID: artifact.visualID, parent: artifact.revision, token: token),
+                             onSave: { saved in onSave(saved); token = Self.newToken() }, showsPickers: false, onComment: onComment)
             .padding(.horizontal, 10).padding(.vertical, 6)
     }
 }

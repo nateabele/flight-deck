@@ -462,7 +462,7 @@ extension Workspace {
                 return
             }
         }
-        try? fm.removeItem(at: sub)
+        try fm.removeTree(at: sub)
         try fm.createDirectory(at: sub.deletingLastPathComponent(), withIntermediateDirectories: true)
         try git.run(["worktree", "prune"], in: cache)
         try git.run(["worktree", "add", "-q", "--detach", "--force", sub.path, commit], in: cache, timeout: GitRunner.longTimeout)
@@ -493,7 +493,7 @@ extension Workspace {
             let ownerDir = owner.map { top.appendingPathComponent($0) } ?? top
             let relative = owner.map { String(stale.dropFirst($0.count + 1)) } ?? stale
             let tracked = (try? git.fields(["ls-files", "-z", "--", relative], in: ownerDir)) ?? []
-            if tracked.isEmpty { try? fm.removeItem(at: dir) } else { try? fm.removeItem(at: dir.appendingPathComponent(".git")) }
+            if tracked.isEmpty { try? fm.removeTree(at: dir) } else { try? fm.removeItem(at: dir.appendingPathComponent(".git")) }
         }
         try Data(placed.map { $0 + "\n" }.joined().utf8).write(to: record)
     }

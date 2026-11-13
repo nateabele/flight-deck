@@ -1,0 +1,48 @@
+* packages/server
+  + src/resources/module/paginator.mts
+    + const PAGINATION_TYPES: readonly ["offset", "cursor", "page"]
+    + type PaginationType = (typeof PAGINATION_TYPES)[number]
+    + interface PaginationMetadata
+      + total?: number
+      + cursor?: string
+      + nextPage?: number
+    + func parse(raw: Record<string, unknown>) → PaginationConfig | null
+      + z.object().safeParse()
+    + func execute({ config, params, run, page?, paginate? }) → Promise<unknown>
+      + run() — the caller's fetch of one page; tracking runs inside it
+  * src/resources/module/defaults.mts
+    * interface MergedDefaults
+      + pagination?: PaginationConfig
+      * timeout: number → Duration
+  * src/resources/module/cache.mts
+    * func resolveActionConfig(action, scopes)
+      calls:
+        * Defaults.merge(["http"] → ["http", "pagination"])
+    * func executeAction(resourceAction, params, options?)
+      params:
+        + options?: ExecuteOptions
+        * params: Params → Params & PageParams — @page and @paginate are taken out before the Zod parse
+        - legacy: boolean
+      returns: Promise<unknown> → Promise<PageResult>
+      calls:
+        resourceAction.paramsType.parse()
+        + Paginator.parse()
+        + Paginator.execute() — wraps trackAPICall, handler and extractResponseJSON
+        - Legacy.paginate()
+    * class ResourceCache
+      + pageSize: number
+      * method invalidate(key)
+        params:
+          + scope?: CacheScope
+      - method flushAll() — callers use invalidate(key, "all")
+      > method get → read
+  - src/resources/module/legacy-paginate.mts
+    - func paginate(action, params, max)
+  > src/http/retry.mts → src/net/retry.mts
+* packages/sdk
+  * src/client.mts
+    * method Client.list(resource, params)
+      params:
+        + page?: number
+      calls:
+        + Pagination.envelope()

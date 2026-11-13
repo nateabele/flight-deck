@@ -29,6 +29,11 @@ enum HostEnrollError: Error, Equatable {
 @MainActor
 final class HostService: ObservableObject {
     @Published private(set) var statuses: [UUID: HostLinkState] = [:]
+    /// Each host's standing cloud interruption notice (EC2 spot, GCE preemption), as its hostd
+    /// last pushed it. Kept across a drop, because a machine being reclaimed usually drops
+    /// next: `host ls` then says why it went offline. Replaced on the next hello, when the
+    /// host re-sends its state (a hostd before 0.2.0 never sends one, and never had a notice).
+    @Published private(set) var interruptions: [UUID: HostInterruption] = [:]
     let registry: HostRegistry
 
     /// Every hostd's pairing listener port, Linux and Mac (`DarwinHostServer.pairingPort`), so
@@ -171,6 +176,9 @@ final class HostService: ObservableObject {
             // rather than trusted, under the code a malformed answer would get.
             throw HostLinkError.remote(code: "unexpected_reply", message: "\(name) answered host.info with something else")
         case .hostInfo(let info):
+            // The reply is as current as a push (an older hostd's lacks the field, and never
+            // pushed a notice either, so nil there is the truth too).
+            interrupted(record.slot, info.interruption)
             var current = registry.hosts.first { $0.slot == record.slot } ?? record
             if current.platform != info.platform {
                 current.platform = info.platform
@@ -262,6 +270,7 @@ final class HostService: ObservableObject {
         let key = link.key
         link.onStateChange = nil
         link.onEndpointsChanged = nil
+        link.onInterruption = nil
         link.stop()
         open(record, key: key)
     }
@@ -274,9 +283,11 @@ final class HostService: ObservableObject {
             // Detached first, or `stop()`'s own `.offline` report would put the status back.
             link.onStateChange = nil
             link.onEndpointsChanged = nil
+            link.onInterruption = nil
             link.stop()
         }
         statuses.removeValue(forKey: slot)
+        interruptions.removeValue(forKey: slot)
         registry.remove(slot: slot)
     }
 
@@ -294,6 +305,7 @@ final class HostService: ObservableObject {
         let slot = record.slot
         link.onStateChange = { [weak self] state in self?.linkChanged(slot, state) }
         link.onEndpointsChanged = { [weak self] endpoints in self?.learned(slot, endpoints) }
+        link.onInterruption = { [weak self] notice in self?.interrupted(slot, notice) }
         links[slot] = link
         statuses[slot] = link.state
         link.start()
@@ -316,6 +328,15 @@ final class HostService: ObservableObject {
         case .connecting, .offline, .refused, .keyUnavailable:
             break
         }
+    }
+
+    /// Internal, not private, only so a test can stand in for a link's push.
+    func interrupted(_ slot: UUID, _ notice: HostInterruption?) {
+        guard interruptions[slot] != notice, isPaired(slot) else { return }
+        if let notice {
+            Self.logger.notice("\(slot.uuidString, privacy: .public): cloud interruption notice: \(notice.action, privacy: .public) at \(notice.time, privacy: .public) (\(notice.source, privacy: .public))")
+        }
+        interruptions[slot] = notice
     }
 
     /// The link's merge (`HostLink.mergedEndpoints`), persisted so the next launch dials the

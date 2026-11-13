@@ -327,6 +327,9 @@ Settings → Hosts → Add Host → Linux shows one command, `curl -fsSL <base>/
 3. **Publishing is a manual, outward-facing step that no script performs.** Create the GitHub
    release `hostd-v<MARKETING_VERSION>` and upload the two tarballs, `hostd-install.sh` and
    `SHA256SUMS` from step 1, with no rebuild in between: the digest pins those exact bytes.
+   Publish it with `gh release create … --latest=false`. If a hostd release becomes Latest, the
+   website's download button (`releases/latest/download/FlightDeck-macOS-arm64.zip`) 404s until
+   `gh release edit v<app version> --latest` puts the app release back.
 4. Build the Release app (`scripts/swap-release.sh`). The Release config includes
    `build/hostd-release/installer.xcconfig` optionally, so it embeds the digest. Debug, and any
    checkout that has no assets built, keep the digest empty.

@@ -2,7 +2,8 @@ import FleetKit
 import SwiftUI
 
 /// A file a transcript linked, read from the Mac: markdown drawn the way the plan reader draws
-/// a plan, text in a face meant for reading, an image at the size of the screen.
+/// a plan, text in a face meant for reading, an image at the size of the screen, an HTML page
+/// live in a web view with the files it links read from the Mac (`HTMLFileView`).
 ///
 /// **Markdown is the plan reader's rendering without its margin.** Same split, same segments,
 /// same serif — a README two taps from the timeline should read like the plans the phone
@@ -12,6 +13,8 @@ struct FileViewerScreen: View {
     let route: FileRoute
     @State private var model: FileViewerModel
     @State private var scrolledToLine = false
+    /// An HTML page's own `<title>`, as it changes with in-place navigation.
+    @State private var pageTitle: String?
 
     init(route: FileRoute, reader: any FileReading) {
         self.route = route
@@ -20,7 +23,7 @@ struct FileViewerScreen: View {
 
     var body: some View {
         content
-            .navigationTitle(route.link.fileName)
+            .navigationTitle(pageTitle ?? route.link.fileName)
             .navigationBarTitleDisplayMode(.inline)
             .task { model.start() }
             .opensFileLinks(session: route.session, directory: model.resolvedPath.map { ($0 as NSString).deletingLastPathComponent })
@@ -42,6 +45,7 @@ struct FileViewerScreen: View {
             case .markdown: markdown
             case .text(let code): text(code: code)
             case .image: image
+            case .html: html
             }
         }
     }
@@ -135,6 +139,15 @@ struct FileViewerScreen: View {
                 .padding(.vertical, 1)
                 .background(number == highlight ? Color.yellow.opacity(0.3) : .clear)
             }
+        }
+    }
+
+    // MARK: HTML
+
+    @ViewBuilder private var html: some View {
+        if let url = model.htmlURL, let handler = model.htmlHandler {
+            HTMLFileView(url: url, handler: handler, title: $pageTitle)
+                .ignoresSafeArea(edges: .bottom)
         }
     }
 

@@ -379,6 +379,16 @@ written into a new marker. gc evicts before it touches git, and one store's fail
 stops the rest: on a full disk git's own steps fail with ENOSPC, and they used to abort gc before
 anything was freed. Submodule caches are not part of retention (FOLLOWUPS).
 
+Every delete of a checkout tree (an apply's rebuild of a broken slot, gc, `prune`, a submodule
+worktree replaced) goes through `FileManager.removeTree`. A run's output can hold read-only
+directories (a 0555 bundle cache with 0444 files, Go's module cache), and deleting a directory's
+entries needs write permission on that directory. A plain recursive delete removed `.git` and part
+of the tree, then failed; the failure was swallowed, and every later run on that slot failed in
+`git worktree add` with "already exists" (exit 128). That failed 8+ runs in a row on jeeves on
+2026-11-08. `removeTree` retries once after giving the owner `rwx` on every directory in the tree
+(symlinks not followed). The rebuild's delete now throws if the tree still will not go, so the run
+reports the real cause instead of git's "already exists".
+
 `host ls --disk` (`Workspace.usage`) stats every file of every checkout, and the controller waits
 up to an hour for it (`LiveHostLink.bulkReplyTimeout`). On the full jeeves disk that walk ran for
 minutes. It now runs on a global queue, one per controller at a time (asking again joins it), and
@@ -418,6 +428,49 @@ does not (`submodules_unsupported`), or whose capabilities it does not know yet,
 (`host_unavailable`), because it would drop the pins and run against empty directories. A
 submodule-free snapshot is byte-identical on the wire to what earlier builds sent.
 
+**Companion repos** (`Companions.swift`, `CompanionPlacement.swift`; `flightdeck run|up
+--include-repo <path>[:<dest>]`, `include_repos` in `delegate.toml`; spec:
+[the include-repo design](superpowers/specs/2026-11-09-include-repo-and-on-online-design.md)). A job
+sometimes needs a second repository next to the one it runs in: quarry's `mix.exs` reads
+`../../jsengine`, a sibling checkout whose local commits the host cannot fetch. Each companion is
+synced **exactly as the main tree is**: `Snapshotter` on the companion's own top level (tracked
+plus untracked-not-ignored, its own `.gitignore`, its own submodule pins and checks, LFS refused),
+then the same `sync.tips`/`sync.push` pair into the host's store for **that repo's own root
+commit**, keyed by that repo's own `wtKey`. A repeat run sends only what the host lacks, and two
+worktrees naming one companion share a store. The pins travel inside the main ref
+(`SnapshotRef.companions`, `{dest, ref}` each), so `run.start`, `service.sync` and `reapply` carry
+them with no op of their own; the field is omitted when empty and read with `decodeIfPresent`, so
+a companion-free snapshot is byte-identical on the wire. `dest` is relative to the host checkout,
+default `../<repo name>` (the checkout's sibling, as the local layout has it); the paths in
+`delegate.toml` are relative to the worktree, on the command line to the cwd, merged top level,
+recipe, command line (one dest for two repos is `include_repo_conflict`). On the host, after the
+main tree is applied and verified and its submodules placed, each companion becomes a **per-slot**
+`git worktree` of its own store at `<slot dir>/<dest>`: `checkout --force --detach`, `clean -fd`
+with the companion's own excludes and never `-x` (its build output survives), its submodules
+placed, its tree verified (`tree_mismatch` names it), the same recover-by-rebuild under an
+exclusive lease. A shared companion pool would need a second lease per run; per-slot has neither
+that nor submodules' trouble. `dest` is checked on the controller (`invalid_include_repo`) and
+again on the host (`CompanionDest`: relative, no empty or `.` component, one leading `..` at most,
+inside the slot directory, not the worktree, `.git`, a reserved name or another companion).
+Three places where a companion beside the tree can be mistaken for the tree, and are not: a
+**sibling** companion sits in the slot directory beside the main worktree, so
+`Workspace.worktreeNames` (`existingCheckout`, `usage`, retention) takes the one whose `.git`
+points into the slot's own store and carries no `fd-companion` mark in its admin dir (the mark is
+needed because a companion that is another clone of the same repo shares the store); an
+**in-tree** dest is written as `/<dest>/` into the slot's `flightdeck-excludes` before the main
+`clean`, so neither it, nor the result commit's `add -A`, nor the end-of-run status sees it; and
+pool **sharing** also compares every companion's `(dest, commit)`. A reused slot loses companions
+the next apply no longer names (recorded in the slot's `.fd-companions`), or a build would read a
+stale sibling. Nothing inside a companion comes back (as with submodules): the run's output ends
+with one `flightdeck: warning:` line per companion whose tracked files it changed. A host
+advertises `include-repo`; the controller refuses a snapshot with companions to one that does not
+(`include_repo_unsupported`) or whose capabilities it does not know yet (`host_unavailable`).
+`exec` refuses `--include-repo`; `sync <service>` re-ships the companions the service was started
+with, stored on its run record (`CompanionSource`). Companion stores are ordinary repo stores
+under `workspaces/<controller>/<root>/`, listed by `host ls --disk`; a slot's companion bytes
+count under the main worktree's row, and `host prune <repo>` deletes the slots, so their
+companion worktrees, while the companion stores stay until pruned by their own repo.
+
 **Results come back two ways.** Tracked changes are committed on the host as a child of the
 snapshot (`refs/fd/results/<run>`) and fetched as a one-commit bundle. The host keeps it until the
 controller sends `run.ack` after storing that bundle, or for 24 h. The spec had the host drop it
@@ -426,7 +479,7 @@ connection died before the Mac's copy landed, so the controller's ack is what re
 worktree, so edits made during the run conflict instead of being overwritten. `apply = "auto"`
 applies on completion and falls back to review on a conflict. `ResultApplier` trusts nothing the
 host sends: a path into `.git`, through a symlink, or colliding with another after case and NFC
-folding is refused as `unsafe_path` with nothing written. Nothing inside a submodule comes back:
+folding is refused as `unsafe_path` with nothing written. Nothing inside a submodule (or a companion repo, above) comes back:
 the host's result commit leaves every gitlink at its pin (its `add -A` excludes them), the run's
 output ends with a `flightdeck: warning:` line naming each submodule the run changed, and
 `ResultApplier` drops any gitlink change (and anything beneath one) a result carries, so a host
@@ -697,6 +750,60 @@ Application Support, because its installer refuses a path with a space. The gclo
 no Python and macOS's 3.9 is too old, so the resolver finds a 3.10+ one and passes it as
 `CLOUDSDK_PYTHON`. Tailscale is never installed (it is a system network extension).
 
+**`on_online`** (`[infra.<name>] on_online = "<command>"`, `InfraOnOnline.swift`). A shell command the
+controller runs the first time a cloud instance reaches `ready`, at both transitions (the end of
+`up`, and `markReady` when a relaunch adopts an enrolled machine), so a prewarm can use
+`flightdeck run --on "$FLIGHTDECK_HOST"` before the first job does. **Once means once per instance,
+at most once:** the run (`OnOnlineRun`: start, instance id, log path, then end and status) is written
+to `infra.json` before the process starts, and a `ready` machine whose recorded run names its
+`instanceID` never starts it again, so a crash mid-hook shows as `interrupted` and is not re-run; a
+name recreated after `down` or a spot reclaim has a new instance and runs it again. The command is
+copied onto the record (`onOnlineCommand`) because a relaunch has no recipe to read it from. It runs
+detached (`up` and `run --on`'s auto-up never wait) as `<login shell from the passwd entry> -lc
+'<command>'` in the repo that named the machine, as its own process group (`PosixOnOnlineSpawner`,
+behind `OnOnlineSpawning` so tests use a fake), with the login environment plus `FLIGHTDECK_HOST`,
+`FLIGHTDECK_INFRA_NAME`, `FLIGHTDECK_INFRA_REPO`, `FLIGHTDECK_INFRA_INSTANCE_ID`, `FLIGHTDECK_CLI`
+(its directory first on `PATH`) and this build's `FLIGHT_DECK_CONTROL_SOCKET`. `FLIGHT_DECK_SESSION_ID`
+and the caller token are removed, so its `flightdeck` is a human shell: unscoped, owning no tab. Output
+goes to `infra/<name>/on-online.log` with a header and an exit trailer. There is no timeout; `down`,
+the Reaper and quit send the group SIGTERM, then SIGKILL after 10 s. A non-zero exit, a signal or a
+spawn failure is an `InfraNotifier` notification and `on_online: failed (…)` in `infra ls`'s
+`ON_ONLINE` column; the machine stays `ready` and nothing retries. The log is removed with the
+machine's work directory on `down`.
+
+**Seeding a host's repo store** (`[infra.<name>] seed = { remote = "origin", ref = "master" }`,
+either key optional; `Sources/FlightDeck/Infra/StoreSeeding.swift`, HostKit `Delegation/StoreSeed.swift`).
+A fresh host's store is empty, so `sync.tips` answers nothing and the first bundle is the repo's
+whole history from the Mac's uplink: 214 MB for Quarry, 2–3 minutes on Wi-Fi, five times that when
+five first runs raced. With `seed`, when the machine reaches `ready` (both transitions, as
+`on_online`, and before it), `InfraService.startSeed` sends `sync.seed {repoRoot, url, branch, key,
+knownHosts}` over the host's TLS-PSK link. The host writes the key at 0600 in a 0700 directory under
+its state root, fetches `+refs/heads/<branch>` straight into `store.git` as
+`refs/fd/heads/seed-<branch>` (`GIT_SSH_COMMAND`: `-F /dev/null`, `IdentitiesOnly`, no agent,
+`StrictHostKeyChecking=yes` against GitHub's published ed25519 key only, batch mode, 15 s
+connect and keepalives; 15-minute bound), and deletes the key however the fetch ended. `tips`
+lists that ref like any worktree's head, so the controller's next bundle is only what the remote
+lacks: newer local commits and uncommitted work, as before. A store that already has a head is not
+seeded (`skipped`). The fetch is full history: `StoreSeedTests` proves a seeded store passes
+`receive`'s fetch and tree check and the checkout, and that the first bundle shrinks (a 1.2 MB
+fixture to 81 KB); shallow is a follow-up. **Ordering:** syncs wait. `SeedGate` (shared by
+`InfraService` and `DelegationService.push`, keyed by host) holds every push's `sync.tips` until
+the seed ends, 5 minutes at most; on the host, a `tips` that arrives mid-seed waits on the store
+lock the fetch holds. **The key** is one ed25519 key per GitHub repo, no passphrase,
+`<state>/seed-keys/github.com/<owner>/<repo>/id_ed25519` (0600, directories 0700): never in the
+repo, user-data (readable through IMDS and `DescribeInstanceAttribute` for the instance's life),
+terraform state or a log. `flightdeck infra seed-key NAME [show|register|rotate|remove]` (the app
+answers `infra.seedKey` with the public half only) prints the exact `gh repo deploy-key add … --repo
+owner/repo --title flightdeck-seed-<name>` (never `--allow-write`) and the by-hand path, and runs
+each GitHub step only after a yes on `/dev/tty` or `--yes`; `rotate` and `remove` find the old
+GitHub entry by its key body, never by title. Changing a key is fleet-wide scope, like `infra up`;
+`show` is read-only. **Never fatal:** no remote, a non-GitHub remote, no key, a host without the
+`sync.seed` capability, an offline link, a refused key or a failed fetch is one log line and
+`infra ls`'s `SEED` column (`running`, `seeded <commit> in Ns`, `skipped (…)`, `failed (…)`,
+`interrupted`; recorded on `infra.json` as `seed`, once per instance like `on_online`), and the
+host syncs in full. Without `seed` in the recipe nothing is sent, nothing waits, and no field is
+written.
+
 **Idle.** hostd's `IdleTracker` reports `idleSince` in `host.info` (nil while anything runs, and
 always nil from the macOS hostd). The Reaper reaps only after it has watched the *same*
 `idleSince` for the whole idle period on this Mac's clock, so a host clock running behind can
@@ -704,6 +811,28 @@ never reap early, and any activity in between restarts the count. Two hostd fixe
 peer from pinning a host busy forever: TCP keepalive on every accepted socket (60 s idle, then
 probes every 15 s), and a 10-minute per-chunk deadline on transfers, which fail as
 `transfer_stalled`.
+
+**Interruption notices (spot / preemption).** The Linux hostd (0.2.0+) runs an
+`InterruptionPoller` (HostKit `Infra/`): every 5 s it asks the link-local metadata server at
+169.254.169.254, over a plain POSIX-socket HTTP client (`LinkLocalMetadataClient`; not URLSession,
+whose Linux half would drag libcurl into the static hostd), for EC2's IMDSv2
+`/latest/meta-data/spot/instance-action` (token first; 404 is "none") or GCE's
+`/computeMetadata/v1/instance/preempted` (`Metadata-Flavor: Google`). Detection tries both clouds
+three times, 5 s apart, and then stops for the life of the process on a machine that is neither.
+A notice `{action, time, source}` (`HostInterruption`; `source` is "aws"/"gcp", `time` ISO-8601,
+GCE's is "first seen + 30 s") goes to `HostServerCore.announce`, which pushes a
+`{"t":"hostEvent","ev":{"kind":"interruption","interruption":{…}}}` frame to every controller
+whose hello listed the `hostEvent` capability, sends the current state (notice or none) on each
+such hello, and reports it as `host.info`'s `interruption`. The controller keeps it per host
+(`HostService.interruptions`, held across the drop that usually follows), and
+`HostProjection.row` turns it into `host ls` status **"reclaiming"** while the link is up
+(detail `aws spot interruption: terminate at …`), then `offline` with detail `reclaimed (…)`.
+`HostEventRelay` records a `host.changed` fleet event (the whole `WireHost` row, withheld from
+peers without the `hosts` capability) for every row change, so `flightdeck tail` emits
+one flat line per change, `{"host":{"name":…,"status":"reclaiming","detail":…,"interruption":{…}},"seq":N,"t":"host.changed"}`
+(a `--session` tail filters them out); it folds into no snapshot.
+`InfraService` mirrors the notice onto the machine's `infra.json` record (`interruption`), `infra
+ls` shows STATE `reclaiming` and `--json` carries `interruption` beside the raw `state`.
 
 **Reaper**, once a minute per machine, first destroy wins: drift (at most every 10 minutes,
 `tofu plan -refresh-only` with `-lock=false`: it writes nothing, so it must never hold the state
@@ -3174,8 +3303,11 @@ command past `threads/cursor`, or a queued turn), and it exits when idle after a
 
 **A turn** is one resumed headless run of the thread's agent through `HeadlessCommand` with
 `.threadRead` access: the repo is the working directory, the workspace is readable, and the
-answer is the `ThreadActions` schema. Claude gets a read-command allow-list, codex and gemini
-keep their sandboxes, grok and OpenCode read files only. The agent CLI carries a
+answer is the `ThreadActions` schema. When the plan has visuals, the intake's `visuals/` is
+readable too, read-only (`ThreadRunner.turnReadable`, final review W-3), so the sources and
+snapshots the workspace's `visuals.md` lists open in a container and in the sandbox. Every agent
+runs confined (`AgentSandbox.confine`, below); claude
+also keeps its read-command allow-list, and grok and OpenCode have a shell. The agent CLI carries a
 `FLIGHT_DECK_CALLER` the socket reads as invalid; round seats now carry the same. A turn is
 written to `turns.jsonl` before the cursor moves past its command and keeps its seq for good,
 so a turn rerun after a crash makes the same note and diff ids, and nothing lands twice.
@@ -3196,6 +3328,321 @@ decision since the last round, so a refine round keeps the change.
 summaries and pending diffs on `intake.plan`, the conversation on demand (`intake.thread.get`),
 and sends `intake.thread.*` and `intake.diff.decide` only while the detail's `threads` flag is set.
 
+### Agent confinement (planning v2 wave 2, `Sources/IntakeKit/AgentSandbox.swift`, `Sources/IntakeKit/AgentContainer/`)
+
+*Which runtime (stream H, 2026-11-04).* Every caller goes through `AgentSandbox.confine`, which
+asks `AgentRuntimeChoice.choose`:
+
+| Runtime | When | What the agent reaches | Header |
+|---|---|---|---|
+| Micro-VM (`AgentMicroVM`, `flightdeck-agent-vm`) | macOS 26+, VM supported, supply published | no network interface; one relayed socket to the in-process login proxy | in a VM |
+| Container (`AgentContainer`, Docker or OrbStack) | the VM is not this Mac's runtime, and `docker` answers | the turn's proxy container only | in a container |
+| Refused (`AgentSandboxError.containerUnavailable`) | the runtime that is this Mac's is installed but not ready | nothing: the turn fails with the reason | (none) |
+| Sandbox (`AgentSandbox.wrap`, F-R1) | neither runtime is installed: the VM is not this Mac's, and no `docker` command or runtime socket | see below | sandboxed |
+| Local model (stream I, `AgentLocalModel`) | an opencode turn whose model's provider is not `opencode`, in any of the runtimes above | the user's model on the Mac's loopback through Flight Deck's own proxy: exactly `POST <base>/chat/completions` and `GET <base>/models`, no credential | unchanged |
+
+The five cases, in order:
+1. The VM is ready: the turn runs in the VM.
+2. The VM is this Mac's runtime but not ready: refused. Not ready means still downloading, a
+   failed or mismatched download, or a VZ error. Never Docker, never the sandbox.
+3. Docker is installed and answering: Docker.
+4. Docker is installed but failing: refused (re-review 3 N-2b).
+5. Neither is installed: the sandbox, with why (`AgentLaunch.confinementNote`).
+
+*A local model (stream I, 2026-11-05).* An opencode turn on a provider other than `opencode`
+(Ollama behind Headroom, say) reaches that model through Flight Deck's own login proxy, in every
+runtime, and nothing else on the Mac. `AgentLocalModel.provider` reads the user's opencode config
+as opencode 1.18.34 does (measured with stand-in servers): `config.json`, `opencode.json`,
+`opencode.jsonc` in `$XDG_CONFIG_HOME/opencode` (else `~/.config/opencode`), then the file
+`OPENCODE_CONFIG` names, deep-merged, read only. The model is `-m`, else the config's `model`. The
+provider must be `@ai-sdk/openai-compatible` and have `options.baseURL` (opencode ignores
+`_baseURL`: measured, "undefined/chat/completions"). `AgentLocalUpstream.parse` accepts only `http`
+or `https` to `localhost`, `127.0.0.1` or `::1`, any port, no user, query, fragment, escape or dot
+segment; `localhost` is taken as 127.0.0.1, never asked of DNS. The plan (`AgentProxyPlan.local`)
+has no token, and its allow-list is `POST ^<base>/chat/completions$` and `GET ^<base>/models$`
+(no query on either), checked after normalisation and forwarded as checked (F's H-1). The proxy
+forwards only `Content-Type`, `Accept`, `User-Agent` and the framing header (review I, H-1:
+Headroom obeys `X-Headroom-Base-Url` and sends the request to any public host), sets `Host` to the
+loopback address and port, refuses a browser's request (`Origin`, `Sec-Fetch-*`), reads a chat
+body whole (32 MiB cap, two bodies at a time per turn: 16 x 32 MiB peaked at 190 MiB) and checks
+it with a streaming scanner (`AgentProxyRules.BodyScan`, no object graph): strict UTF-8 JSON, one
+object, exactly one key that case-folds to `model`, spelled `model`, whose value is a configured
+model's API name (its `id`, else its key), compared as bytes; anything else is a 400 (L-4,
+re-review 1: Headroom and Ollama keep the last duplicate key and Ollama folds case). After the
+request it drains whatever else the client sends. It streams answers as they arrive. The agent's
+config keeps only each model's descriptive fields and `id` (L-2). A local `https` base URL must pass the system's trust; a
+self-signed endpoint fails. A model that is down refuses the turn
+(`AgentSandboxError.localModelUnavailable`) naming its URL; a request after that gets a 502 naming it.
+The agent's opencode config (`OPENCODE_CONFIG_CONTENT`, which outranks a repo's `opencode.json`,
+measured) holds the provider's `npm`, `name` and `models` and the proxy's base URL, never a key.
+How each runtime reaches the proxy:
+- **Micro-VM:** the helper's in-process proxy, plain HTTP (or TLS, as the base URL says) to the
+  model's port; the guest's nginx forwards `fd-proxy:8080` to the relayed socket as for every CLI.
+- **Docker (`AgentStdioRelay`):** OrbStack 2.2.5 carries no unix socket between the Mac and a
+  container in either direction (measured: `ECONNREFUSED` on a bind-mounted Mac socket, as root
+  and uid 1000, folder or file, ro or rw; the reverse refused on the Mac too), and the sidecar may
+  not reach the Mac's loopback. So there is no nginx sidecar and no egress network: the sidecar is
+  `docker run -i` of the image's Perl, `fd-proxy:8080` on the turn's internal network alone, uid
+  1001, no capability, which frames each connection over its stdio to the runner's in-process
+  proxy (a socket pair per connection). It exits when its stdin closes (measured: 0.65 s after its
+  owner's SIGKILL). No image change. Bytes the proxy hasn't read are held to 1 MiB a stream and
+  8 MiB in all (the relay's frames wait), a stream stalled 30 s is cut, and an open over the
+  proxy's 16 connections is ended before any socket pair (review I, M-1).
+- **Sandbox:** the proxy listens on one ephemeral `127.0.0.1` port (`startLoopback`) and serves
+  only `Host: 127.0.0.1:<port>`; the profile allows `(remote ip4 "localhost:<port>")` after its
+  loopback deny, and the turn's config points the provider there. The model's own port and every
+  other stay denied. A model whose provider can't be used locally is refused, never run direct.
+
+Idle: the proxy waits up to `upstreamIdle` (3600 s) for the model; a cold `qwen3-coder:32k` gave
+its first token after 18.4 s through Headroom (warm 0.9 s), so the local upstream has no limit of
+its own. The 120 s idle applies to the agent's side while it sends a request.
+
+*The micro-VM (stream H).* The owner is `flightdeck-agent-vm`, in Contents/MacOS beside
+`flightdeck`. It is the only executable that links Apple's Containerization (pinned `exact`
+0.54.0) and holds `com.apple.security.virtualization`, and its deployment target is macOS 26. The
+launch (`AgentMicroVM.launch`) writes these and returns `flightdeck-agent-vm run <spec>` as the
+turn's process:
+- the turn's folders (`<scratch>-owner`, `-login`, `-seed`, `-out`, W-1 and W-2 as for
+  containers);
+- the token in `-login/token` (0600), which the helper reads and unlinks before the VM boots;
+- a JSON spec (`AgentVMTurnSpec`) with no secret in it.
+
+The helper then:
+- serves the login proxy (`AgentLoginProxy`: F's nginx rules in `AgentProxyRules`, TLS upstream
+  over Network.framework) on `$TMPDIR/fdvm-<pid>-<id>.sock`;
+- clones the base ext4 (APFS clonefile) to `agent-vm/turns/<id>.ext4`;
+- boots the VM: 8 vCPUs, 2 GiB, no NIC, the shares (readable folders read-only, enforced by the
+  host; writable folders, scratch and `/run/fd-out` read-write; `/run/fd-seed` read-only), and the
+  socket relayed to `/run/fd-proxy.sock`;
+- runs `AgentMicroVM.guestSetup` as guest root: the `fd-proxy` hosts entry, nginx forwarding 8080
+  (and 8443 with the per-turn certificate, for codex) to the socket, path links, the CA bundle, and
+  the seeded home;
+- runs the CLI as uid 1000, with no capabilities and `no_new_privs`, streaming its stdout and
+  stderr;
+- copies the session folders out as the agent;
+- stops the VM and removes the disk, the container folder and the socket.
+
+On SIGTERM, or when the parent dies, the helper unlinks the socket and the disk first, then stops
+the VM: the runner SIGKILLs half a second after its SIGTERM. The VM dies with the helper (kill -9
+measured: gone in 10–15 ms). `AgentMicroVM.sweep` runs at each launch and at app start
+(`sweepAtStartup`). It removes `fdvm-<pid>-…` disks, container folders and sockets whose pid is
+gone, then F's owner-marked turn folders. There is no watchdog and no heartbeat.
+
+The supply lives in `~/Library/Application Support/Flight Deck/agent-vm/` and is written by
+`flightdeck-agent-vm prepare`, one at a time under `prepare.lock`:
+- the kernel, a GHCR blob fetched anonymously, whose digest is its sha256;
+- `store/initfs.ext4`, from Apple's vminit 0.54.0, by digest;
+- the agent image, from GHCR by digest;
+- `agent-base-<digest>.ext4`, unpacked once.
+
+Every piece is checked against `AgentVMPins` before use. Progress goes to `status.json`, which
+the thread header shows as "Preparing the agent VM: … N%", with the kernel's GPL source link.
+`ready.json` is written last. `.github/workflows/agent-image.yml` builds and publishes the image
+and the kernel (with its source tarball and config), and `scripts/agent-vm-pins.sh <run>` writes
+their digests. Until then the pins are placeholders, the VM is "not published", and Docker stays
+the runtime. Debug builds take `FD_AGENT_IMAGE_LOCAL` (an OCI layout from `docker save`) and
+`FD_AGENT_KERNEL_LOCAL` (`scripts/agent-vm-test-supply.sh`).
+
+Measured on this Mac (load 18–24, 10 runs each, whole turn from helper start to exit, warm page
+cache, 8 vCPUs):
+- `true`: median 410 ms, p90 423;
+- a first `rg -c TODO .` over the main checkout: median 1,555 ms, p90 1,737;
+- `git log --oneline -200`: median 535 ms, p90 564.
+
+Seccomp is not applied (Containerization applies it only through an OCI runtime in the guest).
+The VM is the boundary.
+
+*Containers (stream F, 2026-11-04).* On a Mac where the VM is not the runtime, every caller below goes through
+`AgentSandbox.confine`, not `wrap`. When `docker` answers (OrbStack or Docker Desktop) and the
+agent image is built, the agent runs in a fresh Linux container (`AgentContainer`) that never
+holds its login. Only on a Mac
+with no runtime installed (`Availability.absent`: no `docker` command and no runtime socket) and
+no usable micro-VM does it run in the `sandbox-exec` profile described after this, with the
+reason on the launch (`AgentLaunch.confinementNote`). An installed runtime that can't run the turn (`.failing`) refuses
+the agent with `AgentSandboxError.containerUnavailable`. That covers a stopped daemon, an image
+still building or failed, and a login that can't be handed over. The reason is re-review 3 N-2b:
+the sandbox cannot deny the runtime's bridge subnet, where container services are reachable. The Mac sandbox cannot close one hole: any same-user process
+reads every other's environment through `KERN_PROCARGS2` (re-review C, N-3). A container sees
+none of the Mac's processes.
+
+- **Image.** `Sources/IntakeKit/AgentContainer/Dockerfile` is a resource of IntakeKit. It pins
+  Debian trixie-slim by digest, installs Debian packages from snapshot.debian.org at one fixed
+  timestamp (review F-4: it builds the same on any later day), and pins each CLI, `br`, `rg` and
+  codex's helpers by version and sha256. The tag is `flightdeck-agent:<first 16 hex of the file's
+  sha256>`, never `latest`. When the image is missing, `AgentContainerRuntime.availability`
+  starts one background `docker build` (one at a time, `build.lock`, progress in
+  `~/Library/Application Support/Flight Deck/agent-image/build.log` and `status.json`). Until it
+  finishes, agents are refused with the build step in the reason, and the thread header shows
+  "Preparing the agent image… N%" (`BuildStatus.label`). A failed build is retried after ten
+  minutes. A good build removes older `flightdeck-agent` tags.
+- **Two containers per turn on a network of their own** (security round 1, review F). `docker
+  network create --internal flightdeck-agent-<id>-net`, which has no route out.
+  - *The proxy* (`fd-proxy-init`, `flightdeck-agent-<id>-proxy`) starts on the turn's own egress
+    network (`flightdeck-agent-<id>-egress`, `enable_icc=false`; never Docker's default bridge,
+    re-review NEW-1), joins the turn's network as `fd-proxy`, and closes its own way to the Mac and
+    the LAN (outbound private ranges dropped, replies allowed). Inbound, it accepts 8080/8443 from
+    the agent's subnet alone, the network's gateway dropped first: the runtime routes other
+    containers through it (measured). nginx passes only the CLI's inference paths
+    (`AgentLogin.allowedPaths`, re-review NEW-2: claude `/v1/messages`, codex
+    `/backend-api/codex/{responses,models}` plus exactly `GET /backend-api/wham/accounts/check`
+    with no query (F-R18: it answers only with that routing check), grok
+    `/v1/{responses,models,settings}`, opencode `/zen/v1/{chat/completions,responses}`). Every other path gets a 403 from the proxy, logged by method and
+    path to `AgentContainer`'s log at teardown; `wham/*`, `/v1/code/*`, account and plugin paths
+    among them. It makes a per-turn CA and a certificate
+    for `fd-proxy` (keys stay in its memory, the CA certificate goes to `<scratch>-tls/` for the
+    agent). It reads the real token from `<scratch>-login/` and removes it from there, so from
+    the Mac. nginx then runs as `fd-proxy` (uid 1001): one fixed upstream host, the auth header
+    set, `access_log off`, `--log-driver none`.
+  - *The agent* (`fd-agent-init`, `flightdeck-agent-<id>`) is on the internal network alone. Its
+    firewall allows loopback (Docker's DNS) and the proxy, with a default of drop. It holds a
+    placeholder login and is pointed at the proxy: claude by `ANTHROPIC_BASE_URL`, codex by
+    `chatgpt_base_url` over HTTPS (it refuses plain HTTP) with the turn's CA in `SSL_CERT_FILE`,
+    grok by `GROK_CLI_CHAT_PROXY_BASE_URL`, and opencode by its provider `baseURL` (its own
+    models only). agy can't go through the proxy and is refused (`AgentLogin.stage`). A command
+    that is no agent CLI (a test's stand-in) runs with no network at all.
+- **Run flags** (both): `--rm --init --pull never --cap-drop ALL` plus `NET_ADMIN`, `SETUID`,
+  `SETGID`, `SETPCAP`, `KILL` (and `CHOWN` for the proxy) for the init alone; `no-new-privileges`,
+  a read-only root, tmpfs `/tmp` and `/run`, IPv6 off, `--pids-limit 2048`. The labels are
+  `dev.flightdeck.agent=1` and `dev.flightdeck.agent.runner=<pid>:<start time>`. The CLI runs under
+  `timeout 10800`.
+- **Lifecycle** (review F-5, re-review F-5): a counter in `<scratch>-hb/beat`, rewritten every
+  5 s by the process that made the launch (`AgentHeartbeat`, by rename), is mounted read-only
+  into both containers. Each runs `fd-watchdog`, which kills everything in its container once the
+  counter has not changed for 45 s. Its loop forks nothing (bash builtins: `read`, `printf
+  '%(%s)T'`, `read -t` on a FIFO, `kill`), so an agent that uses up the container's pids cannot
+  stop it, and any step that fails kills the container. Flight Deck also reaps orphans when it
+  starts (`AgentContainer.reapAtStartup`). Cleanup runs
+  `docker rm -f` on both containers and removes the network. Each launch first removes Flight Deck
+  containers and networks whose runner is gone (`reapOrphans`), and the turn folders of every turn
+  that is over (`removeStaleTurnFolders`, final review W-1): each turn writes `<scratch>-owner`
+  (the runner's `pid:start`) before its folders and removes it after them, and its folders go only
+  once that runner is gone, at any age. A turn with no marker (an older build) goes once its
+  folders and its heartbeat are ten minutes old. Nothing without the label is ever touched.
+- **Mounts:** the policy's readable folders and a worktree's common `.git`, read-only; the
+  writable folders and the scratch (task copy, `BEADS_DIR`), read-write. Each sits at its Mac
+  path, so paths in prompts, citations, diffs and `ThreadActions` quotes need no translation. A
+  path given through a link (`/var/folders`) is mounted at that name too. Then the turn's seed
+  (read-only), session output, CA and heartbeat folders. `/`, `/Users`, `/Volumes`, the home folder
+  and any parent of it are refused.
+- **Home** (review F-2): a fresh tmpfs every turn, seeded from `<scratch>-seed/` (the placeholder
+  login and the one session the turn resumes, `AgentSandboxPolicy.resumeSessionID`, with the files
+  every session shares: grok's prompt history, opencode's database; final review W-2). After the CLI exits, the init kills every agent process and
+  copies the CLI's session folders to `<scratch>-out/`. Flight Deck imports from there into its
+  store (`agent-containers/<agent>-<hash of agent, account home, project>`). Only named folders
+  cross (claude `projects/<repo>/*.jsonl`, codex `sessions/**/rollout-*.jsonl`, grok
+  `sessions/**/*.json{,l}`, opencode `opencode.db*`), as regular files of 64 MB at most, written
+  0600 (`AgentSessions`). Config, plugins, hooks, `AGENTS*.md` and `bin/` never cross. Only the
+  files the turn changed or made (by content against its seed) are written back, each under the
+  store's `flock` (`.fd-store.lock`) and only when the store's copy is not newer
+  (`AgentSessions.merge`), so overlapping turns on one store never revert each other's sessions.
+  At startup `AgentContainer.pruneSessions` drops sessions no intake names (any `…sessionID` in
+  an intake's JSON) that are older than 30 days, then the oldest over a 1 GB cap, never one written
+  in the last day, and logs one line of what it removed or skipped (`AgentSessions.prune`).
+- **No link is followed on the Mac** (review F-3): the seed, the import and the removal of every
+  turn folder are descriptor-relative (`openat` with `O_NOFOLLOW | O_DIRECTORY`, `unlinkat`,
+  `renameat`; `SafeFiles`).
+- **Environment:** the sandbox's allow-list, with `HOME`, `PATH`, `TMPDIR`, every CLI home
+  variable and `XDG_*` moved into the container, plus the CLI's proxy settings. git gets
+  `safe.directory=*` plus the sandbox's command-disabling overrides.
+- **Logins** (`AgentLogin.stage`): only the turn's CLI's, read where the CLI keeps it (claude's
+  keychain item, the others' files). A login that expires within 30 minutes is refused: the proxy
+  can't refresh it.
+- **Records:** `RunRecord.confinement`/`confinementNote` in a seat's `run.json`, and
+  `ThreadTurn.confinement`/`confinementNote`. The executor writes `confinement.json` into the
+  turn's run folder, and ThreadRunner copies it onto the turn. The thread header shows
+  "in a container" or "sandboxed", with the note as its help.
+- **Cost** (loaded Mac, load average 115–300): about 2 s for the agent container to start. Add
+  1–3 s for the network and the proxy (the per-turn CA is a 2048-bit RSA key). The research note
+  is `docs/superpowers/research/2026-11-04-agent-containers.md`.
+
+The sandbox, unchanged, is the fallback on a Mac with neither runtime installed:
+
+
+Every headless planning agent — round seats (`RoundExecutor.attempt`), thread turns
+(`ThreadTurnExecutor`) and triage (`SystemHeadlessRunner.run(…confinement:…)`) — runs as
+`sandbox-exec -D … -p <profile> <cli as found on PATH> <argv>`. The threat it answers: a turn that
+reads hostile repo content, run by an agent with network access, could read any file the user can
+and send it anywhere. `AgentSandbox.wrap` takes the built command, the environment
+`HeadlessCommand.environment` made (so `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`,
+`XDG_DATA_HOME` name the account's home) and an `AgentSandboxPolicy` (`readable`, `writable`,
+`network`; `AgentSandboxPolicy(request)` is cwd + `readableDirs` readable, the integrator's work dir
++ `request.writable` writable). It returns an `AgentLaunch` whose `cleanup()` removes the run's
+private scratch. A missing `sandbox-exec` throws `sandboxUnavailable`, and the seat, turn or
+triage fails with the reason; nothing runs unconfined. Tests with scripted runners pass
+`AgentSandbox.disabled`; no production caller may.
+
+*The profile* (`AgentSandbox.profile`, every path a `-D` define): `(allow default)`; reads denied
+in the home folder (`getpwuid`, never `$HOME`, which grok's environment moves), every folder under
+`/Users`, shared scratch (`/private/tmp`, the per-user `/var/folders/<xx>/<yy>`, `/private/var/tmp`),
+`/private/var/run` and `/Volumes`, then allowed back in the readable and writable folders, the
+scratch, a linked worktree's common `.git`, the CLI's install, and `rg`/`git`/`br`/`bv` binaries
+that live under home; metadata of every ancestor; writes only to the scratch, the writable folders
+and the null/tty/pty/`dtracehelper` devices; network on, but no outbound unix-socket connect except
+`/private/var/run/mDNSResponder` (DNS needs it, measured); `lsopen`, `appleevent-send`, the
+pasteboard and signals outside the sandbox off. The CLI's own config, credentials and session
+state are granted by `process-path` to its resolved binary alone, and only the launch may start
+that binary: the CLI is exec'd by `sandbox-exec` alone and its helper (claude's `/usr/bin/security`)
+by the CLI alone, so no shell re-runs either (by path, link or hardlink; a copy runs with no
+rights). codex patches files in-process, so the codex process writes only `CODEX_HOME`
+(`cliWritesOwnFoldersOnly`) and its shell writes the rest. The files a later unsandboxed run would
+execute stay unwritable by anyone. `TMPDIR`, `TMP`, `TEMP`, `CLAUDE_CODE_TMPDIR` and `xcrun_db`
+point into the scratch.
+
+*The environment* is an allow-list (`AgentSandbox.allowListed`): no `*_SOCK`/`*_SOCKET`, ssh or
+gpg agent variable, token, API key, secret or password reaches the agent. git reads no user or
+system config (`isolateGit`): `GIT_CONFIG_GLOBAL` is a scratch file holding `safe.directory`
+alone, `GIT_CONFIG_NOSYSTEM`/`GIT_ATTR_NOSYSTEM` are set, and `GIT_CONFIG_COUNT` overrides turn
+off fsmonitor, hooks, the global attributes and excludes files, the pager and any external diff.
+The project's `.beads` is copied into the scratch (database by `VACUUM INTO` from a read-only
+open) with `BEADS_DIR`/`BEADS_DB` naming the copy, so `br` read verbs work and FD stays the only
+writer of the real one. A gemini seat's `agy models` sign-in check runs inside the sandbox too.
+
+*Round 2 (security re-review, 2026-11-04).* The task copy follows no link: the folder is opened
+component by component with `O_NOFOLLOW`, `.beads` must hold only regular files (64 MB at most;
+`br`'s `.br_history/` is left behind), and `beads.db` is opened `SQLITE_OPEN_NOFOLLOW` with its
+inode checked before and after the snapshot; anything else gives no copy, logged (round 3: also
+over 2,000 entries). Loopback is denied as `(remote ip4 "localhost:*")`, which also covers the
+Mac's own IPv4 addresses, and all IPv6 egress is denied (round 3: IPv4-mapped addresses passed
+the older `ip` rule). git refuses bare repositories by discovery
+(`safe.bareRepository=explicit`). No CLI's own file tool reads its login: grok denies its file
+tools its home by absolute path, claude (`--restricted`), opencode (`external_directory`) and
+codex (no in-process read tool) were measured refusing a decoy, and agy, whose tools have no
+confining setting, is refused as a planning agent (`AgentSandbox.refusedAgents`,
+`toolsReachLogin`) until it has one. Each CLI writes only a measured allow-list of its home:
+
+| Agent | Writable (the CLI process only) |
+|---|---|
+| claude | `projects/<this repo>` (made before launch), never its `memory/` |
+| codex | `tmp/`, `sessions/`, `thread-writer-locks/`, `shell_snapshots/` for new files only (every snapshot there at launch is protected: other sessions source them), `installation_id`, `session_index.jsonl(.lock)`, `history.jsonl`, each existing `*.sqlite` and its sidecars |
+| grok | `logs/`, `sessions/`, `active_sessions.lock`, `agent_id`, `managed_config.lock`, each existing `*.db`/`*.sqlite` and its sidecars |
+| opencode | data `log/`, `snapshot/`, `tool-output/`, `opencode.db` and sidecars; state `locks/`; its cache, never `cache/bin` |
+
+A failed sign-in whose login the environment allow-list withheld (an API key, Bedrock or Vertex)
+says so by name (`AgentLaunch.withheldLogins`, `FailureDiagnosis.explainingWithheldLogins`).
+
+*Per adapter* (`AgentRuntime.paths`; measured 2026-11-03 with `sandbox-exec` probes and the
+kernel's sandbox log on claude 2.1.318, codex-cli 0.166.0, agy, grok 1.0.30, opencode 1.18.34):
+
+| Agent | Install (readable by all) | CLI-only reads | CLI-only writes | Never writable | Notes |
+|---|---|---|---|---|---|
+| claude | `~/.local/bin/claude` → `~/.local/share/claude/versions/` | config dir (`CLAUDE_CONFIG_DIR` or `~/.claude`, plus `~/.claude.json` for the built-in home), `~/Library/Keychains/login.keychain-db` (also to `/usr/bin/security`) | `<config>/projects` (made before launch) | — | login is the keychain (unreadable: "Not logged in"); `.claude.json`, plugin and cache writes are refused and it still answers and resumes; its own temp dir is `CLAUDE_CODE_TMPDIR`, else `/tmp/claude-<uid>` |
+| codex | release `bin/` (`~/.codex/packages/standalone/releases/<v>/bin`) | `CODEX_HOME` | `CODEX_HOME` (sqlite state, logs, sessions, `auth.json` refresh) | `config.toml`, `hooks.json`, `AGENTS.md`, `rules/`, `skills/`, `plugins/`, `packages/` | its `-s` seatbelt cannot nest (`forbidden-sandbox-reinit`): the wrapper turns it into `danger-full-access` |
+| gemini (agy) | `~/.local/bin/agy` (file only: `~/.local/bin` is a PATH folder) | `~/.gemini` | `~/.gemini` (login is `antigravity-cli/antigravity-oauth-token`) | `settings.json`, `GEMINI.md`, `commands/`, `policies/`, `config/`, `antigravity-cli/{settings.json,builtin/}` | needs a pty for its shell; write mode's `--sandbox` is dropped |
+| grok | `~/.local/bin/grok` → `~/.grok/downloads/` | `GROK_HOME` | `GROK_HOME` | `config.toml`, `skills/`, `installed-plugins/`, `bin/`, `downloads/`, `bundled/`, `vendor/`, `memory/`, `memory-v2/` | `HOME` is `GROK_HOME`, so the sandbox's home comes from `getpwuid` |
+| opencode | `~/.opencode/bin/` | `~/.config/opencode` | data (`XDG_DATA_HOME`/opencode), `~/.local/state/opencode`, `~/.cache/opencode` | — | its grep runs the ripgrep in `~/.cache/opencode/bin`, so that folder is readable by all |
+
+*Threads get shells.* With reads confined by path, R1's patterns are no longer the boundary:
+grok threads run `run_terminal_cmd` (`--allow Bash`), OpenCode threads `bash: allow`, and
+`threadReadsFilesOnly` is false for all. `scripts/test-adapters.sh`'s `read.confined` row checks
+each of the five CLIs' real profile with no tokens (the CLI starts; a shell in it reads the repo,
+is refused a sentinel, `~/.ssh/config` and a write outside, writes its writable folder, and
+reaches the API host, and `br list` reads the throwaway task database). The `escape.git`,
+`escape.sockets`, `escape.credentials` and `escape.codexPatch` rows try the security review's
+escapes from a shell in the same profile (`probe escape <agent>`). Cost: 11–18 ms per launch,
+plus up to 0.8 s for a turn's first cold `git`. `escape.taskCopy`, `escape.loopback` and the full-tier
+`escape.ownTool` (a decoy in the CLI's login folder, asked for through its own file tool) cover
+round 2.
+
 ### Visual blocks (planning v2 P2a, `Sources/IntakeKit/Visuals/`, `Intake/Planning/Visuals/`)
 
 A plan names a visual with a fenced block, ```` ```fd-visual id=<id> ```` and a caption line, so the
@@ -3209,9 +3656,12 @@ and its errata (V-R1–V-R6).
 
 | File | Writer | What |
 |---|---|---|
-| `visuals/<id>/r<n>/…`, `visuals/<id>/block.json` | ThreadRunner (none yet; the `visuals` UI fixture seeds one) | a revision, final once written; the block's representations and primary |
+| `visuals/<id>/r<n>/…`, `visuals/<id>/block.json` | ThreadRunner | a revision, final once written (its manifest gains snapshot entries once, nothing else); the block's representations, primary, and alternates' reasons |
+| `visuals/<id>/jobs.json`, `visuals/<id>/draft-<n>/`, `visuals/<id>/.lock`, `visuals/.state/approved.json`, `visuals/.state/rounds.cursor` | ThreadRunner | visual jobs (wave 2) and their drafts; kinds approved for the intake; the last checkpoint whose requests became jobs |
+| `visual-snapshots/<id>/r<n>/` | app | snapshots `VisualRenderHost` drew, handed to ThreadRunner by `ThreadCommand.snapshots` |
+| `checkpoints/<n>/visual-requests.json` | IntakeRunner | a round's visual requests and alternates, what it refused and which seats read sources only |
 | `visuals/<id>/r<n>/pins.json` | ThreadRunner, from `ThreadCommand.pins` the app appends | a comp's canvas annotations on that revision; the one file of a final revision that changes, never in its manifest |
-| `threads/comp-edits/<id>-r<n>.json` / `.failed` | ThreadRunner, from `ThreadCommand.compEdited` | a saved comp text edit waiting to become revision n, or why it did not |
+| `threads/comp-edits/<id>-<staging id>.json` (or `<id>-r<n>.json`) / `.failed` | ThreadRunner, from `ThreadCommand.compEdited`; the number is reserved on it under the visual's lock | a saved comp text edit waiting to become revision n, or why it did not |
 | `checkpoints/<n>/visuals.json` | IntakeRunner | the block states the checkpoint saw (`CheckpointBlockStates`), so an old plan shows its visuals as they were |
 | `docs/plans/<slug>/` in the user's repo | release (`RepoCommitter`) | the exported plan and its visuals, committed by path |
 
@@ -3243,9 +3693,11 @@ loader fetches only the files a page runs from (`VisualLoader.liveFiles`), never
 `PlanExporter` (pure) and `RepoCommitter`, which commits that folder only and refuses a folder with
 uncommitted changes, then writes the tasks, each citing its visuals' exported folder.
 
-**Comps (P2b).** A `comp.screen` or `comp.flow` revision is a canvas document (`CanvasCompFiles.isCanvas`): its folder holds
+**Comps (P2b).** Agents make none until the canvas's atomic stream (W2A-17): `AgentComps` marks
+every `output = "canvas"` kind unavailable to agents, so what follows on making a comp is the
+machinery behind that gate; human edits and comments work. A `comp.screen` or `comp.flow` revision is a canvas document (`CanvasCompFiles.isCanvas`): its folder holds
 `canvas.ref.json` (`CanvasCompRef`, the `CanvasArtifact` keys), the checkpoint's static `export/` and the canvas's snapshots.
-ThreadRunner makes one through `CanvasCompMaking` = `CanvasCompMaker` over `FlightdeckCanvasCLI`, the same `flightdeck` binary
+ThreadRunner would make one through `CanvasCompMaking` = `CanvasCompMaker` over `FlightdeckCanvasCLI`, the same `flightdeck` binary
 calling `canvas create --intake/stream/apply/export-checkpoint/snapshot` over the control socket as the intake's runner; exit 69
 is "open Flight Deck to make comps". On the Mac a comp block mounts `CanvasAttachmentView` read-only at its checkpoint (modes View,
 ✎ Edit text, Comment in the header; `CanvasCompHost` is the app's seam), and its pictures are the stored snapshots, or
@@ -3262,10 +3714,56 @@ an `about:srcdoc` subframe still in the page (`VisualWebConfig.decide`), and `fr
 so page script cannot tamper with it, removes every other frame shape before its load commits; the page-world lockdown closes
 the script routes to a shadow root the refusal could not see. `frame-src` stays `'none'`, under which WebKit still draws srcdoc.
 
+### Architecture blocks (plan architecture view, `Sources/FleetKit/Arch*.swift`, `Sources/IntakeKit/Arch/`)
+
+A plan carries its code changes as one `fd-arch` fenced block: a hierarchical diff (packages, modules, symbols; marks
+`+ - * >`; `params:`, `returns:`, `calls:`). Spec: `docs/superpowers/specs/2026-11-12-plan-architecture-view-design.md`.
+`ArchOutline.parse` (FleetKit, Foundation only, so the Mac and the phone share it) never throws and returns the tree with each
+entry's key, counts, a move's or type change's two sides and a function's signature with its parameter changes folded in.
+`ArchOutline.visibility(Filter)` is the viewer's filter (text, mark chips, task scope) and `ArchOutline.ranges` the highlight.
+`ArchBlock.blocks(in:)` finds the fences by the editor's fence rules (an unclosed one runs to the end). The viewer is `Sources/ArchView/` (below).
+
+**Keys and refs.** A package key is its path (a move's new side); a module's is its path from the repo root, `<package>/<module path>`
+under a package; a symbol is `<module>#<name>`, and a method in a type
+`<module>#<Type>.<method>`. A created task's `archRefs` cite them; `ChangeSetValidator` keeps only keys `PlanArchKeys` (IntakeKit's
+small copy of the key and fence rules, which cannot import FleetKit) finds in the plan, and `ArchOutlineCrossCheckTests` pins both
+copies to the same keys. Encode and the change-set rounds list the keys (`RoundPrompts.archCatalogue`); every plan-writing round
+carries `RoundPrompts.archBlockRules`. `TaskSet.Node.archRefs` is what the inspector reads, and `BeadWriter` writes a task's refs into its
+`br` `agent_context` at `flight_deck.architecture` (`ArchReferences`), merged beside `flight_deck.execution`, so `br show` and a
+claim print them to the agent working the task and the description stays the person's text.
+
+**The viewer (`Sources/ArchView/`).** One SwiftUI folder compiled into both app targets (`project.yml`, as `ProviderKit`).
+`ArchViewState` (FleetKit, tested in the logic lane) holds the filter, the open and closed overrides and the flat `rows`; `ArchViewModel`
+wraps it with the task chips and the height it reports; `ArchOutlineView` draws it and `ArchRowText` styles a row (folded signature,
+moves, type changes, highlights, a zero-width space after `/` and `.` for wrapping). `ArchPalette` resolves the system green and red per
+appearance and applies `ArchTone` (brightness and saturation times 0.9, in HSB); `TaskChangeTone` is untouched. Filtering never re-parses.
+- *Mac, inline.* `MarkdownStyler` gives a closed `fd-arch` fence the kind `.arch` and hides its lines like a visual's (`styleArch`,
+  `.planArch`); `ArchBlockOverlay` lays an `NSHostingView<ArchOutlineView>` over the band (`VisualBlockOverlay.band(for:attribute:)`, refreshed
+  by `visualBlocks.refresh()`). The viewer reports its height; the overlay restyles the plan once on the next run-loop turn so the hidden lines
+  are as tall as the viewer. A block's model is keyed by its body and which twin it is. The caret in the block, or an unclosed fence, shows
+  the source. Chips come from the newest task set (`ArchTaskChips`, `PlanSection.loadArchTasks`) and select through `TaskFocusModel`.
+- *Mac, inspector.* `ArchInspectorSection` after the description, when the head plan has a block (`IntakeDetailView.archBody`).
+- *Phone.* `WireIntakeDetail.arch` gates it (set by `IntakeDetailProjection`); `TimelineSegmenter.clamp(arch:)` makes `.arch(body:)`
+  segments, drawn by `ArchBlockCard`. `WireIntakePlan.archTasks` (entry key to shown task ids) carries the chips, which select nothing.
+
 ## Visual providers (`Packages/HostKit/.../Providers/`, `Sources/ProviderKit/`)
 
 A provider is a folder with `provider.toml`. P3 core is the loader, trust, sandbox, checker and
-Settings list. The planning flow does not call providers yet.
+Settings list. Wave 2 connects them to planning: `ProviderHost` (`Sources/ProviderKit/`) offers
+each enabled provider's kinds, and the unavailable ones with the reason, to ThreadRunner's
+workspace, to rounds and to triage, and runs a kind's generator (or the injected canvas comp
+maker) on an agent's draft. Validation and finalizing are IntakeKit's (`VisualDraftValidator`,
+`VisualRevisionWriter`), so ThreadRunner and `provider check --sample` check a draft the same way.
+`Resources/VisualProviders/` bundles `fd.diagram.mermaid` and `fd.diagram.svg`.
+
+**Making a visual (wave 2).** A thread's `makeVisual`/`addAlternate` or a round's request becomes
+a job (`visuals/<id>/jobs.json`). ThreadRunner runs it with the agent's Write confined to the
+draft (`HeadlessAccess.threadWrite`: claude only; the landed sandbox and containers did not change
+that, see `HeadlessCommand.threadConfinesWrites`), then the generator, then validation
+(entry exists, declared states exist, no external URL, 10 MB and 64 files), with two retries; a
+pass is renamed to `r<n>` and named in `block.json`. A round's request is made at once when its
+kind was approved (triage's `visual-offer`, or a "Make it"), else waits as a suggestion. The app
+draws snapshots into its own inbox and hands them over with `ThreadCommand.snapshots`.
 
 **Manifest.** `ProviderManifestParser` (HostKit, on `TOMLReader`) reads `id`, `name`, `version`,
 `contract`, one `[[kind]]` per kind (`output`, `entry`, `pins`, `states`, `sizes`, `cost`,

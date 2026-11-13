@@ -118,6 +118,20 @@ final class ReaperTests: XCTestCase {
         XCTAssertTrue(h.tofu.destroyed.contains("gpu"))
     }
 
+    /// The per-machine cap is the current instance's own spend: an earlier machine of the same
+    /// name, long since destroyed, must not count against a fresh one.
+    func testPerMachineCapIgnoresEarlierInstancesOfTheSameName() async throws {
+        h.budget.perMachineCapUSD = 10
+        try h.ledger.open(name: "gpu", hourlyUSD: 1, at: h.now.addingTimeInterval(-20 * 3600))
+        try h.ledger.close(name: "gpu", at: h.now.addingTimeInterval(-5 * 3600))
+        try h.readyMachine("gpu", hourlyUSD: 1, createdAt: h.now.addingTimeInterval(-60))
+        await reaper.tick()
+        XCTAssertTrue(spy.sent.filter { $0.title.contains("budget") }.isEmpty, "\(spy.sent)")
+        h.clock.advance(by: 301); await reaper.tick()
+        XCTAssertFalse(h.tofu.destroyed.contains("gpu"))
+        XCTAssertEqual(h.service.ledger.spent(name: "gpu", since: h.now.addingTimeInterval(-60), now: h.now), 1.0 / 60, accuracy: 1e-9)
+    }
+
     /// Spec §8.2: raising the cap is the one thing that saves a machine over budget.
     func testRaisingTheCapCancelsTheBudgetDestroy() async throws {
         h.budget.perMachineCapUSD = 1

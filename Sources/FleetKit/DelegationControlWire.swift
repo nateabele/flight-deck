@@ -268,6 +268,9 @@ public struct WireDelegateRun: Codable, Equatable, Sendable {
     public var fetch: [String]
     public var env: [String: String]
     public var ports: [String]
+    /// `--include-repo <path>[:<dest>]`, as typed: `path` is relative to `cwd`. The app
+    /// resolves each to its repo's top level and a dest, so the CLI needs no git.
+    public var includeRepos: [String]
     public var pty: Bool
     public var screen: Bool
     public var detach: Bool
@@ -277,8 +280,8 @@ public struct WireDelegateRun: Codable, Equatable, Sendable {
 
     public init(cwd: String, host: String? = nil, recipe: String? = nil, command: [String] = [],
                 include: [String] = [], fetch: [String] = [], env: [String: String] = [:],
-                ports: [String] = [], pty: Bool = false, screen: Bool = false, detach: Bool = false,
-                columns: Int? = nil, rows: Int? = nil) {
+                ports: [String] = [], includeRepos: [String] = [], pty: Bool = false, screen: Bool = false,
+                detach: Bool = false, columns: Int? = nil, rows: Int? = nil) {
         self.cwd = cwd
         self.host = host
         self.recipe = recipe
@@ -287,6 +290,7 @@ public struct WireDelegateRun: Codable, Equatable, Sendable {
         self.fetch = fetch
         self.env = env
         self.ports = ports
+        self.includeRepos = includeRepos
         self.pty = pty
         self.screen = screen
         self.detach = detach
@@ -295,7 +299,7 @@ public struct WireDelegateRun: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case cwd, host, recipe, command, include, fetch, env, ports, pty, screen, detach, columns, rows
+        case cwd, host, recipe, command, include, fetch, env, ports, includeRepos, pty, screen, detach, columns, rows
     }
 
     /// Lenient: every flag left off the command line may be absent, so a CLI that never sends
@@ -311,6 +315,7 @@ public struct WireDelegateRun: Codable, Equatable, Sendable {
             fetch: try c.decodeIfPresent([String].self, forKey: .fetch) ?? [],
             env: try c.decodeIfPresent([String: String].self, forKey: .env) ?? [:],
             ports: try c.decodeIfPresent([String].self, forKey: .ports) ?? [],
+            includeRepos: try c.decodeIfPresent([String].self, forKey: .includeRepos) ?? [],
             pty: try c.decodeIfPresent(Bool.self, forKey: .pty) ?? false,
             screen: try c.decodeIfPresent(Bool.self, forKey: .screen) ?? false,
             detach: try c.decodeIfPresent(Bool.self, forKey: .detach) ?? false,

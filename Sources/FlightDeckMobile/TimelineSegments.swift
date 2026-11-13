@@ -23,6 +23,10 @@ enum TimelineSegment: Equatable {
     /// a Mac that does not say it serves visuals gets the fence as `.code`, the way plans looked
     /// before.
     case visual(id: String, caption: String)
+    /// A plan's `fd-arch` block (plan architecture view): the fence's body, which `ArchOutline`
+    /// parses. **Only made when the caller opens the architecture gate** (`clamp`'s `arch`): a Mac
+    /// that does not say `arch` gets the fence as `.code`, as plans always looked.
+    case arch(body: String)
 
     /// The text this segment shows. For `.code` that is the contents; for the other two it is
     /// the markdown source, which is also what they render from.
@@ -31,6 +35,7 @@ enum TimelineSegment: Equatable {
         case .prose(let text), .richBlock(let text): return text
         case .code(_, let text): return text
         case .visual(_, let caption): return caption
+        case .arch(let body): return body
         }
     }
 
@@ -84,8 +89,8 @@ enum TimelineSegmenter {
     }
 
     /// Split `text` whole, spending no budget. What an expanded row draws.
-    static func segments(of text: String, visuals: Bool = false) -> [TimelineSegment] {
-        clamp(text, budget: nil, visuals: visuals).segments
+    static func segments(of text: String, visuals: Bool = false, arch: Bool = false) -> [TimelineSegment] {
+        clamp(text, budget: nil, visuals: visuals, arch: arch).segments
     }
 
     /// Split `text`, stopping once `budget` lines are spent.
@@ -104,9 +109,10 @@ enum TimelineSegmenter {
     /// **`visuals` is the gate.** Off, an `fd-visual` fence is the code block it always was. On,
     /// one whose info string `VisualFenceInfo.parse` accepts (the same parser the Mac's editor
     /// uses, so the two cannot disagree about which blocks are visuals) becomes `.visual`. Only the
-    /// plan reader turns it on; a transcript never has visual blocks.
+    /// plan reader turns it on; a transcript never has visual blocks. **`arch` is the same gate for
+    /// `fd-arch` fences** (`ArchBlock.isArchInfo`, which the Mac's editor uses): off, the fence stays `.code`.
     static func clamp(_ text: String, budget: Int?, columns: Int = TimelineStyle.proseColumns,
-                      visuals: Bool = false) -> Clamped {
+                      visuals: Bool = false, arch: Bool = false) -> Clamped {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         var segments: [TimelineSegment] = []
         var remaining = budget
@@ -121,6 +127,8 @@ enum TimelineSegmenter {
                 index = next
                 if visuals, let visual = VisualFenceInfo.parse(fence.info) {
                     segments.append(.visual(id: visual.id, caption: block.contents))
+                } else if arch, ArchBlock.isArchInfo(fence.info) {
+                    segments.append(.arch(body: block.contents))
                 } else if !block.contents.isEmpty || block.language != nil {
                     segments.append(.code(language: block.language, block.contents))
                 }

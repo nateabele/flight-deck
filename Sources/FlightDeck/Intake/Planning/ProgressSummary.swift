@@ -7,6 +7,9 @@ import IntakeKit
 /// Every number comes from a timestamp or a count the engine wrote down; a phase with nothing
 /// recorded shows its name alone rather than a guess (spec §2 "honest data only").
 enum ProgressSummary {
+    /// The Triage item's label: the header makes it the link to the rounds of questions.
+    static let triageLabel = "Triage"
+
     /// - Parameters:
     ///   - triage: the last triage turn's `SeatActivity` (`IntakeService.triageActivity`) — nil
     ///     after a relaunch, since the service only keeps it for the session that ran it.
@@ -17,7 +20,7 @@ enum ProgressSummary {
                      loadFile: ((Int, String) -> Data?)? = nil) -> [(label: String, detail: String)] {
         var out: [(label: String, detail: String)] = []
         if triageFinished(intake) {
-            out.append((label: "Triage", detail: triageDetail(intake, triage)))
+            out.append((label: triageLabel, detail: triageDetail(intake, triage)))
         }
         let cps = tape.checkpoints
 

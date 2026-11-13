@@ -111,7 +111,7 @@ extension InfraService {
                     WireCloudMachine(
                         name: m.name, cloud: m.cloud, instanceType: m.instanceType, region: m.region,
                         state: m.state.rawValue, network: m.network.rawValue, hourlyUsd: m.hourlyUSD,
-                        spentUsd: ledger.spent(name: m.name, now: now), createdAt: m.createdAt, deadline: m.deadline,
+                        spentUsd: ledger.spent(name: m.name, since: m.createdAt, now: now), createdAt: m.createdAt, deadline: m.deadline,
                         machineDeadline: m.machineDeadline, failure: m.failure.map(SecretRedaction.redact))
                 },
                 spentUsd: status.spent,

@@ -65,6 +65,26 @@ final class SQLiteSearchIndexTests: XCTestCase {
         XCTAssertEqual(hits.first?.projectPath, "/w/fd")
     }
 
+    /// A running tab's watcher indexes messages before any pass has named the conversation.
+    /// Its hits are named by the first thing the user asked, not by an id prefix.
+    func testAnUnnamedConversationIsNamedByItsFirstUserMessage() throws {
+        try index.ingest(
+            [message("why does the sidebar\nkeep the old title", at: 0),
+             message("a later rename question", at: 5)],
+            for: ref(source("a.jsonl"), projectPath: "/w/fd"), offset: nil
+        )
+
+        let hits = try index.search(#""rename"*"#, projects: ["/w/fd"], limit: 10)
+
+        XCTAssertEqual(hits.first?.conversationName, "why does the sidebar")
+    }
+
+    func testAFallbackNameIsCutAtASidebarTitlesLength() {
+        let long = String(repeating: "x", count: 150)
+        XCTAssertEqual(SQLiteSearchIndex.fallbackName("\n  \(long)")?.count, 100)
+        XCTAssertNil(SQLiteSearchIndex.fallbackName("  \n "))
+    }
+
     /// The preview the user asked for: two lines with the matched terms marked. The markers
     /// are sentinels rather than ranges so nothing has to carry a `String.Index` across the
     /// SQLite boundary.

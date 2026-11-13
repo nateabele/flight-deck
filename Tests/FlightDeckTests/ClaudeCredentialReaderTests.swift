@@ -10,10 +10,10 @@ final class ClaudeCredentialReaderTests: XCTestCase {
     func testServiceNameHashesConfigDir() {
         XCTAssertEqual(
             ClaudeCredentialReader.serviceName(forConfigHome: URL(fileURLWithPath: "/Users/me/.claude-field-team"), isBuiltIn: false),
-            "Claude Code-credentials-05ba3f0c")
+            "Claude Code-credentials-1c2da10c")
         XCTAssertEqual(
             ClaudeCredentialReader.serviceName(forConfigHome: URL(fileURLWithPath: "/Users/me/.claude-robot-summer-camp"), isBuiltIn: false),
-            "Claude Code-credentials-c1172b99")
+            "Claude Code-credentials-61ca39cc")
     }
 
     func testParseReadsTokenAndExpiry() throws {
@@ -60,7 +60,7 @@ final class ClaudeCredentialReaderTests: XCTestCase {
         XCTAssertEqual(token.value, "tok")
         XCTAssertEqual(fake.calls.count, 1)
         XCTAssertEqual(fake.calls.first?.0.path, "/usr/bin/security")
-        XCTAssertEqual(fake.calls.first?.1, ["find-generic-password", "-s", "Claude Code-credentials-05ba3f0c", "-w"])
+        XCTAssertEqual(fake.calls.first?.1, ["find-generic-password", "-s", "Claude Code-credentials-1c2da10c", "-w"])
         XCTAssertEqual(fake.timeouts, [15])
     }
 

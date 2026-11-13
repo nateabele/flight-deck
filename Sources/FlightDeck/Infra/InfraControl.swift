@@ -61,6 +61,9 @@ extension InfraService {
                                       message: "a cloud budget belongs to a Flight Deck session: run /budget in the session, or `flightdeck infra budget` in its tab")
                     }
                     reply(.infraBudget(cid: cid, try self.budget(action, session: session)))
+                case .seedKey(let name, let cwd, let action):
+                    let (root, recipe) = try await Self.recipe(name, cwd: cwd, config: config, worktrees: worktrees)
+                    reply(.infraSeedKey(cid: cid, try await self.seedKey(name: name, recipe: recipe, repo: root, action: action)))
                 case .extend(let name, let seconds):
                     let machine = try await self.extend(name: name, by: HostKit.Duration(seconds: seconds))
                     reply(.infraMachine(cid: cid, self.wire(machine, now: self.now)))
@@ -70,6 +73,46 @@ extension InfraService {
                 reply(.err(cid: cid, code: refusal.code, message: refusal.message))
             }
         }
+    }
+
+    /// `infra seed-key`: this Mac's half of the deploy key's lifecycle. Registering it on GitHub
+    /// (and deleting it there) is outward-facing, so the CLI does that, showing the exact
+    /// command and asking each time; the app only makes, replaces and deletes the local file.
+    private func seedKey(name: String, recipe: InfraConfig, repo: URL,
+                         action: InfraRequest.SeedKeyAction) async throws -> WireSeedKey {
+        guard let seed = recipe.seed else {
+            throw Refusal(code: "infra_not_found",
+                          message: "[infra.\(name)] has no seed; add seed = { remote = \"origin\", ref = \"master\" } to it first")
+        }
+        guard let keys = seedKeys else { throw Refusal(code: "infra_unavailable", message: "this Flight Deck keeps no deploy keys") }
+        let url: String
+        do { url = try await offloaded { try GitRunner().text(["remote", "get-url", seed.remote], in: repo) } } catch {
+            throw Refusal(code: "infra_not_found", message: "\(repo.path) has no remote \(seed.remote)")
+        }
+        guard let remote = SeedRemote(url: url) else {
+            throw Refusal(code: "infra_refused", message: "\(seed.remote) is \(url), not a github.com repo; seeding supports GitHub remotes only")
+        }
+        var previous: SeedKey?
+        let key: SeedKey?
+        do {
+            switch action {
+            case .show: key = keys.key(remote)
+            case .create: key = try await offloaded { try keys.ensure(remote) }
+            case .rotate:
+                let rotated = try await offloaded { try keys.rotate(remote) }
+                previous = rotated.old
+                key = rotated.new
+            case .remove:
+                previous = keys.key(remote)
+                try keys.remove(remote)
+                key = nil
+            }
+        } catch {
+            throw Refusal(code: "infra_failed", message: "deploy key for \(remote.slug): \(error)")
+        }
+        return WireSeedKey(repo: remote.slug, remote: seed.remote, ref: seed.ref, publicKey: key?.publicKey,
+                           fingerprint: key?.fingerprint, path: key?.privateKey.path, title: "flightdeck-seed-\(name)",
+                           previousPublicKey: previous?.publicKey)
     }
 
     /// `[infra.<name>]` from the `delegate.toml` of the repo `cwd` is in, and that repo's root.
@@ -126,7 +169,7 @@ extension InfraService {
     }
 
     /// A refusal decided here rather than by the service, already in its wire form.
-    private struct Refusal: Error {
+    struct Refusal: Error {
         let code: String
         let message: String
 

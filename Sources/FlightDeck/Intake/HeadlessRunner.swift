@@ -28,6 +28,13 @@ protocol HeadlessRunner: Sendable {
         _ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
         cwd: URL, account: AgentAccountRef?, onStdout: (@Sendable (Data) -> Void)?
     ) async throws -> (stdout: Data, stderr: String, exitCode: Int32)
+
+    /// The same, for a planning agent (triage): run inside the agent sandbox with `confinement`
+    /// (stream C), carrying the fail-closed control-socket caller thread agents carry.
+    func run(
+        _ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
+        cwd: URL, account: AgentAccountRef?, confinement: AgentSandboxPolicy, onStdout: (@Sendable (Data) -> Void)?
+    ) async throws -> (stdout: Data, stderr: String, exitCode: Int32)
 }
 
 extension HeadlessRunner {
@@ -48,6 +55,14 @@ extension HeadlessRunner {
     ) async throws -> (stdout: Data, stderr: String, exitCode: Int32) {
         try await run(command, cwd: cwd, onStdout: onStdout)
     }
+
+    /// A runner that spawns nothing (every test fake) has nothing to confine.
+    func run(
+        _ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
+        cwd: URL, account: AgentAccountRef?, confinement: AgentSandboxPolicy, onStdout: (@Sendable (Data) -> Void)?
+    ) async throws -> (stdout: Data, stderr: String, exitCode: Int32) {
+        try await run(command, cwd: cwd, account: account, onStdout: onStdout)
+    }
 }
 
 /// A thin adapter over `IntakeKit.SystemCommandRunner`, which carries the actual process
@@ -56,6 +71,7 @@ extension HeadlessRunner {
 /// always used and unwrap `CommandResult` back into the tuple shape `HeadlessRunner` promises.
 struct SystemHeadlessRunner: HeadlessRunner {
     private let runner = SystemCommandRunner()
+    var sandbox: AgentSandbox = .system
 
     func run(
         _ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
@@ -82,6 +98,25 @@ struct SystemHeadlessRunner: HeadlessRunner {
                                                      account: account)
         let result = try await runner.run(executable: command.executable, arguments: command.arguments,
                                           cwd: cwd, environment: environment, processGroup: false,
+                                          onSpawn: nil, onStdout: onStdout)
+        return (result.stdout, result.stderr, result.exitCode)
+    }
+
+    func run(
+        _ command: (executable: String, arguments: [String], unsetEnvironment: [String]),
+        cwd: URL, account: AgentAccountRef?, confinement: AgentSandboxPolicy, onStdout: (@Sendable (Data) -> Void)?
+    ) async throws -> (stdout: Data, stderr: String, exitCode: Int32) {
+        // With no caller value the control socket reads a process as the unscoped human; a
+        // triage agent gets the value it refuses as invalid, as round seats and thread agents do.
+        var base = LoginShellPath.repairing(ProcessInfo.processInfo.environment)
+        base[ThreadTurnExecutor.callerVariable] = ThreadTurnExecutor.agentCaller
+        let environment = HeadlessCommand.environment(for: command, base: base, account: account)
+        let launch = try await sandbox.confine(command, environment: environment, cwd: cwd, policy: confinement)
+        defer { launch.cleanup() }
+        // Its own process group, as a round seat's: whatever the sandboxed CLI forks is reached
+        // by cancellation, and the scratch is not removed under a child still writing it.
+        let result = try await runner.run(executable: launch.executable, arguments: launch.arguments,
+                                          cwd: cwd, environment: launch.environment, processGroup: true,
                                           onSpawn: nil, onStdout: onStdout)
         return (result.stdout, result.stderr, result.exitCode)
     }

@@ -20,10 +20,10 @@ private final class StubFleet: TimelinePaging, PromptSending, PromptAnswering, P
     var answerCommandBeforeReturning: Result<Void, FleetRequestError>?
 
     var promptTexts: [String] {
-        commands.compactMap { if case .prompt(_, _, let t) = $0 { return t } else { return nil } }
+        commands.compactMap { if case .prompt(_, _, let t, _) = $0 { return t } else { return nil } }
     }
     var promptTokens: [UUID] {
-        commands.compactMap { if case .prompt(_, let t, _) = $0 { return t } else { return nil } }
+        commands.compactMap { if case .prompt(_, let t, _, _) = $0 { return t } else { return nil } }
     }
 
     func timelinePage(

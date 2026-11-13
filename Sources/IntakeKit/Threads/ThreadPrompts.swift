@@ -51,13 +51,27 @@ public enum ThreadPrompts {
         - actions, each with every field present and the ones its op doesn't use null:
           - proposeDiff: a change to the plan. checkpoint is \(workspace.checkpoint); quote is the plan's exact \
         words, found exactly once (give prefix and suffix context when the words occur more than once); \
-        replacement is the new text. The human accepts or rejects it.
+        replacement is the new text. The human accepts or rejects it. If a diff changes the code the plan \
+        touches, update the plan's `fd-arch` block in the same turn.
           - addNote: a note for the next round, of kind comment, mustChange, delete or replace, anchored on a \
         quote of checkpoint \(workspace.checkpoint) or with a null anchor for the whole plan.
-          - askQuestion: a question for the human to answer by choosing; ids must be unique.
+          - askQuestion: a question for the human to answer by choosing; ids must be unique.\(visualOps(workspace))
 
         The human says:
         \(message)
+        """
+    }
+
+    /// The two visual ops, when the workspace has a visuals catalogue to choose kinds from.
+    static func visualOps(_ workspace: ThreadWorkspace) -> String {
+        guard workspace.files.contains("visuals.md") else { return "" }
+        return """
+
+          - makeVisual: ask for a diagram or another visual, of a kind listed in \(workspace.directory.path)/visuals.md \
+        (visualKind), with a brief saying what it shows. visualID is null for a new visual, or the id of a \
+        `pending` placeholder already in the plan. You will be asked to write it next, into a folder of its own.
+          - addAlternate: another way to show a visual the plan already has: visualID, visualKind, brief, and the \
+        reason it is worth comparing.
         """
     }
 

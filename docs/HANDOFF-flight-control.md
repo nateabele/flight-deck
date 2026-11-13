@@ -300,6 +300,12 @@ The data lives in `~/Library/Application Support/Flight Deck/intakes/<uuid>/`. A
     `RoundPrompts.visualsCatalogue`): each visual's id, kind, section, states, and its source and
     default-snapshot paths. The seat may read `visuals/`. A polish-family `replace` of a create that
     leaves `visualRefs` null keeps the refs its tempId had (`ChangeSetPatch.apply`); `[]` drops them. A plan with no visuals gets exactly the old prompt.
+  - **Architecture refs (plan architecture view).** A new task may carry `archRefs` (`[String]`, entry
+    keys of the plan's `fd-arch` block). Additive: absent when nil, so old change sets keep their bytes. `ChangeSetValidator`'s
+    `knownArchKeys` (`PlanArchKeys.keys(in:)`, `Set()` for a plan with no block) drops unknown keys with a warning; nil skips
+    the check. Same `replace` rule as `visualRefs`. `TaskSet.Node.archRefs` is what the inspector reads; `BeadWriter` writes them into the task's
+    `br` `agent_context` JSON at `flight_deck.architecture` (`{"v":1,"refs":[...]}`, `ArchReferences`), merged beside the execution
+    block; the description is left alone. The strict op schema lists `archRefs` on every op.
 - **`DriftClassifier`** compares each op's precondition with the live graph. The result is
   `holds`, `drifted` or `impossible`.
 - **Release** (`IntakeService.runRelease`):
@@ -346,10 +352,60 @@ Spec §5, §6, §10, §11, with the plan's rulings R1–R9 and the ledger's ruli
   only append: thread commands to `threads/commands.jsonl` (R8), an accepted diff's
   `applyThreadDiff` to the tape's `commands.jsonl`.
 - **A turn** is one resumed headless run (`ThreadTurnExecutor`) with `.threadRead` access (R1),
-  cwd the repo, the workspace readable, and the `ThreadActions` schema. Its CLI carries
+  cwd the repo, the workspace readable, and the `ThreadActions` schema. When the plan has visuals,
+  the intake's `visuals/` is readable too, read-only, so the sources and snapshots `visuals.md`
+  lists open (final review W-3; `ThreadRunner.turnReadable`). Its CLI carries
   `FLIGHT_DECK_CALLER = ThreadTurnExecutor.agentCaller` ("thread-agent:none"), which the socket
   reads as `.invalid`. Round seats carry the same value (`RoundExecutor`), never the runner's token.
-  Grok and OpenCode read files only (`HeadlessCommand.threadReadsFilesOnly`; OpenCode has no bash).
+  Every turn, round seat and triage agent runs inside `AgentSandbox` (wave 2 stream C): reads
+  only in the repo, the workspace and the CLI's own runtime, writes only its scratch and the
+  request's `writable` folders, network on, and no `sandbox-exec` means the agent is refused.
+  Since the security review's fix round: no local socket but DNS's, an allow-listed environment
+  (no agent sockets or tokens), git that reads no user or system config, a CLI binary only the
+  launch may start (so no child reaches its login), and a throwaway copy of `.beads` per launch
+  so `br` read verbs work. The `agy models` sign-in check is confined too.
+  Round 2: the task copy follows no link, loopback is denied, git refuses bare repositories,
+  no CLI's own file tool reads its login (grok denies its home; agy is refused as a planning
+  agent until it can be confined), each CLI writes only a measured allow-list of its home, and
+  a sign-in that failed for a withheld key says so.
+  Grok (`run_terminal_cmd`) and OpenCode (`bash`) threads have a shell under it;
+  `threadReadsFilesOnly` is false for all. See ARCHITECTURE.md, "Agent confinement".
+  **Confinement as built (wave 2 streams C and F):** containers first, the sandbox as the
+  fallback only on a Mac with no container runtime installed, and a refusal with the reason when a
+  runtime is installed but failing (stopped, image building or failed, a login that can't be handed
+  over). The sandbox paragraph above describes that fallback.
+  Wave 2 stream F: with docker or OrbStack running, every planning agent runs in a fresh Linux
+  container instead (`AgentSandbox.confine` → `AgentContainer`). The image is built from
+  `Sources/IntakeKit/AgentContainer/Dockerfile` on first use. A Mac with no runtime installed
+  falls back to the sandbox. On a Mac with one installed, an agent that can't run in a container
+  (daemon stopped, image building or failed) is refused with the reason, never sandboxed
+  (re-review 3, N-2b). The container sees only the repo, the workspace, the writable folders and its own home,
+  and reaches nothing but its turn's login proxy, which holds the real token. Its home is fresh
+  each turn; only session transcripts carry over: the turn is seeded with the one session it
+  resumes, and only the session files it changed or made go back to the store, newer write winning
+  (final review W-2). The store is pruned at startup. A turn's folders are swept only once the
+  runner that owns them is gone, never by age (W-1). agy stays refused. Each turn records where it ran, and
+  the thread header says "in a container" or "sandboxed".
+  **Wave 2 stream H (micro-VMs):** on macOS 26 and later every planning agent runs in a Linux
+  micro-VM instead (`AgentMicroVM`, owned by `flightdeck-agent-vm` in Contents/MacOS, the one
+  executable with the virtualization entitlement). The VM has no network interface. Its one way
+  out is a relayed socket to the login proxy inside that process (`AgentLoginProxy`, F's nginx
+  rules in Swift). Docker stays the runtime on macOS 14 and 15. With neither installed, the agent
+  runs in the sandbox, as F. A VM still downloading or failed refuses the turn with its
+  progress, never falling back. Its kernel, vminit and image are fetched on first use and verified
+  against `AgentVMPins`. Those pins are placeholders until `.github/workflows/agent-image.yml`
+  runs and `scripts/agent-vm-pins.sh` writes them; until then Docker is used. Seeding, merging,
+  the owner-marker sweep and the read-only visuals share are the containers'. The header says
+  "in a VM". See ARCHITECTURE.md, "Agent confinement", and the spec's "Errata: wave 2 H".
+  **Wave 2 stream I (a local model):** an opencode turn on a provider other than `opencode`
+  (Ollama behind Headroom) reaches it through Flight Deck's own login proxy, in every runtime:
+  exactly `POST <base>/chat/completions` and `GET <base>/models`, no credential, the base URL
+  read from the user's opencode config (`options.baseURL`, loopback only; `_baseURL` is ignored by
+  opencode and refused with a reason). The VM's helper proxy speaks plain HTTP to the model's
+  port; Docker reaches the runner's in-process proxy through a stdio relay sidecar
+  (`AgentStdioRelay`, OrbStack carries no unix socket); the sandbox allows the proxy's one
+  loopback port. A model that is down refuses the turn naming its URL. See the spec's
+  "Errata: wave 2 I".
   At most 2 turns run at once per intake (R3). Actions are validated (R6) and retried twice.
 - **Accepting a diff** (`ThreadAccept.append`, used by the Mac's `decideDiff` and the phone's
   `phoneDiffDecide`): `applyThreadDiff` is composed on the newest version of the head — the last
@@ -567,7 +623,8 @@ Ask threads (spec §6, files under `Intake/Planning/Threads/`):
 - **The thread panel** (`ThreadPanel.swift`, `ThreadPanelModel.swift`) replaces the rail in the
   inspector (R7): an index (Open by section, Needs you, Resolved; a filter; "＋ New thread on
   whole plan") and the conversation. The header has the title, Resolve, the agent menu, the
-  auto-accept switch, the version followed, and "reads files only" for grok and opencode. ⌘↩
+  auto-accept switch and the version followed ("reads files only" no longer shows: every agent
+  has a shell inside the agent sandbox). ⌘↩
   sends, ⌘⇧↩ sends and resolves, ⌘[ ⌘] move between threads. The model polls the binding's reader
   (`IntakeThreadBinding`), and its refusals read as words (`ThreadPanelModel.words`).
 - **Diffs in the plan** (`DiffGutter.swift`, D17 option B): the proposed text drawn in place of
@@ -665,7 +722,7 @@ fidelity". Several working plans get a line each.
 | Clarifications | `ClarificationsScreen.swift` | Answered Q&A, read-only |
 | Model | `FlightControlModel.swift`, `IntakeCommands.swift` | Banners, one detail and one command model per intake, a plan cache of 4. Commands time out after 10 s and reuse their token within 60 s. |
 | Answer form | `AnswerFormModel.swift`, `AnswerDraftStore.swift` | One per intake. Decides when the form shows, when it reads "Sending…", and when it starts again, all keyed on the round's digest. Chosen answers persist per intake and digest in UserDefaults until a send is acked. The intake screen settles the sent marker on every appearance (`observe` in `onAppear`), so a round that moved on while the screen was popped does not stay "Sending…". |
-| Ask threads | `ThreadScreen.swift`, `ThreadOutbox.swift`, `PhoneDiffGutter.swift`, `ThreadGate` | Ask in the reader's selection menu (and "Ask about the whole plan") opens a thread; the thread screen shows the conversation (fetched with `intake.thread.get`, polled while open), inline questions, "reads files only" for grok and opencode, and a composer. Pending diffs draw as a green bar beside the proposed text (in the plan's serif); a diff that can't be placed is a tinted card under its block. Tapping shows the old text struck through with Accept / ✗. Unsent notes and asks sit full width under their passage. The fleet row shows a "needs you" count. All of it only when the detail's `threads` flag is true. |
+| Ask threads | `ThreadScreen.swift`, `ThreadOutbox.swift`, `PhoneDiffGutter.swift`, `ThreadGate` | Ask in the reader's selection menu (and "Ask about the whole plan") opens a thread; the thread screen shows the conversation (fetched with `intake.thread.get`, polled while open), inline questions, and a composer (the "reads files only" note no longer shows since stream C). Pending diffs draw as a green bar beside the proposed text (in the plan's serif); a diff that can't be placed is a tinted card under its block. Tapping shows the old text struck through with Accept / ✗. Unsent notes and asks sit full width under their passage. The fleet row shows a "needs you" count. All of it only when the detail's `threads` flag is true. |
 
 `PlanReviewScreen` and `PlanReviewModel` are the Plannotator plan gate for sessions, not Flight
 Control.
@@ -837,8 +894,7 @@ the edit. Requests are safe, because an unknown request gets an error reply.
 
 A visual provider is a folder with a `provider.toml` that tells Flight Control which kinds of
 picture it can make. P3 core ships the loader, the trust gate, the sandbox, the checker, the
-Settings list and the authoring skill. Nothing in planning calls a provider yet (see
-`docs/FOLLOWUPS.md`, "Visual providers").
+Settings list and the authoring skill. Planning calls providers since wave 2 (§5.6).
 
 **Where the code lives:**
 - `Packages/HostKit/Sources/HostKit/Providers/`: `ProviderManifest` and `ProviderManifestParser`.
@@ -885,19 +941,70 @@ sample, 2 usage error.
 **The disabled switch.** The on/off switch is stored in `UserDefaults` under
 `visualProviders.disabled.v2`. Each entry is `<source>:<id>`, with source `repo`, `user` or
 `bundled`. A bundled switch must not reach a repo override of the same id. The old key
-`visualProviders.disabled.v1` (ids only) is migrated on first read. Nothing reads the key yet:
-P3-integration must.
+`visualProviders.disabled.v1` (ids only) is migrated on first read. `ProviderHost.savedDisabled`
+reads it (from the app's defaults domain, so the CLI sees the same switches).
 
 **Skill installs.** Codex gets the skill folder under `~/.codex/skills/` with a
 `.flightdeck-managed` digest sidecar. The installer never follows a link and swaps a refresh in
 whole. A folder that holds a `.git` counts as edited by the user and is left frozen, so it never
 auto-upgrades.
 
-### 5.6 Canvas comps (P2b)
+### 5.6 Making visuals (wave 2, stream A)
+
+Agents now make diagrams. The spec's errata section "Errata: wave 2 A (visuals)" has every ruling.
+
+**The path.** A thread's `makeVisual` / `addAlternate`, or a round's `visualRequest` / alternate
+(recorded in `checkpoints/<n>/visual-requests.json`), becomes a `VisualJob` in
+`visuals/<id>/jobs.json`. ThreadRunner (`ThreadRunner+Visuals.swift`) runs it: the thread's own
+session (or the integrator, fresh, for a round), Write confined to `visuals/<id>/draft-<n>/`,
+then `ProviderHost.generate` (the generator in `ProviderSandbox`, or `CanvasCompMaking` for a
+canvas kind), then `VisualDraftValidator`. Two retries, then the job fails with the reason. A
+passing draft gets its manifest and is renamed to `r<n>`; `block.json` names it.
+
+**Where the code lives:**
+- `Sources/IntakeKit/Visuals/`: `VisualJobs` (jobs, approvals, the rounds cursor), `VisualKinds`
+  (`VisualKindOffer`, the `VisualProviderHosting` seam, the agent's catalogue), `VisualDraft`
+  (draft folder, validator, `VisualRevisionWriter`), `VisualRounds` (round schema types,
+  `RoundVisualRules`), `VisualSnapshotInbox`, and `CanvasCompMaking` (stream D implements it).
+- `Sources/ProviderKit/ProviderHost.swift` and `ProviderSample.swift`, linked by the CLI (which
+  hands `ProviderHost.live()` to ThreadRunner and `RoundExecutor`) and by the app (triage's offer).
+- `Resources/VisualProviders/fd.diagram.mermaid/` and `fd.diagram.svg/`, bundled.
+
+**Which agents can make visuals.** Only claude (`HeadlessCommand.threadConfinesWrites`), whose
+Write is limited to the draft by path. That ruling stands now that the sandbox and the containers
+have landed: both confine where an agent may write, but no live `write.scoped` run has yet shown
+grok, codex or OpenCode keeping a job's writes to its draft. Grok, codex, gemini and OpenCode see
+every kind as "this agent can't make visuals". Canvas comps are gated for every agent (below).
+`scripts/test-adapters.sh`'s `write.scoped` row pins the argv for claude, codex and grok.
+
+**Made means stored.** Every reader counts a block with a stored primary as made, pending fence
+or not; the head reads `block.json`, an older checkpoint its `visuals.json`. A revision is never
+replaced: numbers, drafts and every `block.json` write go through `visuals/<id>/.lock`.
+
+**Snapshots.** The app draws them (`IntakeService.pollVisualSnapshots`, each tick for the shaping
+intakes) into `visual-snapshots/<id>/r<n>/` and appends `ThreadCommand.snapshots`; ThreadRunner
+adds them to the revision. The detached runner never runs WebKit.
+
+**Rounds.** Offered visuals only when the plan has some or the round's integrator can use a kind;
+with the bundled providers every round on a claude integrator gains the visual paragraph, and a
+reviewer gets the visual schema only when the plan has a visual. A placeholder with no request
+comes out of the round's plan; release offers to drop or keep any that were never made. Claude reviewers get snapshot paths
+(`HeadlessCommand.readsImages`); others get sources, and the round record names them.
+
+**Triage.** With kinds available, triage may ask one `visual-offer` multi question; each option
+carries its manifest cost scaled by the model family (`VisualOffer.scale`, no money). The ticked
+kinds are approved for the intake; "Make it" approves a kind too (`visuals/.state/approved.json`).
+
+### 5.7 Canvas comps (P2b)
 
 `fd.comp.canvas` (`Resources/VisualProviders/fd.comp.canvas/`, kinds `comp.screen` and `comp.flow`, `output = "canvas"`) is
 the bundled comp provider. Its instructions teach the agent the canvas's compact NDJSON records and kit; the agent writes
 `comp.ndjson` into the draft and never runs a command.
+
+**Agents make no comps yet (W2A-17).** Every `output = "canvas"` kind is offered to agents as
+unavailable ("comps from agents arrive with the canvas's atomic stream", `AgentComps`): a thread,
+a round or triage never makes one, and a job that asks is refused before anything streams. What
+follows is the machinery behind the gate. Humans still edit and comment on comps.
 
 **Making a comp.** ProviderHost hands the draft to `CanvasCompMaking` (`Sources/IntakeKit/Visuals/CanvasCompMaker.swift`).
 The live one, wired in `Sources/FlightDeckTool/main.swift`, runs this binary's own `canvas` verbs over the control socket as
@@ -1256,6 +1363,15 @@ Already merged; their worktrees could be removed: `rounds-timeline-editor`, `rou
   query the phone's mDNS over unicast and re-advertise it from the Mac with `dns-sd -P`.
   - Check that the phone is not on cellular.
   - Redo the proxy when the uuid or `authTag` changes.
+
+### 8.3a The architecture view
+
+An `fd-arch` block in a plan draws as a viewer (spec `docs/superpowers/specs/2026-11-12-plan-architecture-view-design.md`; code map in
+`docs/ARCHITECTURE.md`, "Architecture blocks"). The viewer is `Sources/ArchView/`, in both apps. To look at it:
+`FD_PLANNING_RENDER_DIR=<dir> FD_TEST_FILTER=ArchViewRenderTests ./scripts/test-unit.sh` (`arch-*.png`), and the phone's
+`IntakeRenderHarness/testDrawReaderWithAnArchBlock` (`reader-arch-*.png`, `RENDER_INTAKE` as in `docs/MOBILE-UI.md`). Gotchas: the viewer
+reports its height from inside a layout pass, so the overlay restyles on the next run-loop turn; keys include the package path; the
+phone's gate is `WireIntakeDetail.arch` and its chips come from `WireIntakePlan.archTasks`. The checklist's "Architecture view" lines are unwalked.
 
 ### 8.4 Release ritual
 

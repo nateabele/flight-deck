@@ -8,16 +8,20 @@ public struct DelegateConfig: Sendable, Equatable {
     public var defaultHost: String?
     /// Declared ignored files sent with every run.
     public var include: [String]
+    /// Companion repos every run of this project takes along (`<path>[:<dest>]`, paths
+    /// relative to the worktree root), beside the recipe's and the command line's.
+    public var includeRepos: [String]
     public var recipes: [String: Recipe]
     /// In file order: the first match wins.
     public var routes: [Route]
     /// `[infra.<name>]`: cloud machines this project can bring up.
     public var infra: [String: InfraConfig]
 
-    public init(defaultHost: String? = nil, include: [String] = [], recipes: [String: Recipe] = [:],
-                routes: [Route] = [], infra: [String: InfraConfig] = [:]) {
+    public init(defaultHost: String? = nil, include: [String] = [], includeRepos: [String] = [],
+                recipes: [String: Recipe] = [:], routes: [Route] = [], infra: [String: InfraConfig] = [:]) {
         self.defaultHost = defaultHost
         self.include = include
+        self.includeRepos = includeRepos
         self.recipes = recipes
         self.routes = routes
         self.infra = infra
@@ -46,11 +50,15 @@ public struct Recipe: Codable, Sendable, Equatable {
     /// (`RunSpec.orphanTimeout`); nil means the host's default. A database that takes minutes
     /// to warm up is worth keeping through a laptop's longer sleep, and a throwaway one is not.
     public var orphanTimeout: Int?
+    /// Companion repos this recipe's runs take along (`<path>[:<dest>]`, relative to the
+    /// worktree root), after the project's own.
+    public var includeRepos: [String] = []
 
     public init(host: String? = nil, run: String, down: String? = nil, screen: Bool = false,
                 long: Bool = false, service: Bool = false, restartOnSync: Bool = false,
                 fetch: [String] = [], ports: [String] = [], env: [String: String] = [:],
-                apply: ApplyMode = .review, pool: Int? = nil, orphanTimeout: Int? = nil) {
+                apply: ApplyMode = .review, pool: Int? = nil, orphanTimeout: Int? = nil,
+                includeRepos: [String] = []) {
         self.host = host
         self.run = run
         self.down = down
@@ -64,6 +72,7 @@ public struct Recipe: Codable, Sendable, Equatable {
         self.apply = apply
         self.pool = pool
         self.orphanTimeout = orphanTimeout
+        self.includeRepos = includeRepos
     }
 
     enum CodingKeys: String, CodingKey {
@@ -80,6 +89,7 @@ public struct Recipe: Codable, Sendable, Equatable {
         case apply = "apply"
         case pool = "pool"
         case orphanTimeout = "orphanTimeout"
+        case includeRepos = "includeRepos"
     }
 
     /// Lenient, like the file it mirrors: an absent field is its default. A strict decode
@@ -99,7 +109,8 @@ public struct Recipe: Codable, Sendable, Equatable {
             env: try c.decodeIfPresent([String: String].self, forKey: .env) ?? [:],
             apply: try c.decodeIfPresent(ApplyMode.self, forKey: .apply) ?? .review,
             pool: try c.decodeIfPresent(Int.self, forKey: .pool),
-            orphanTimeout: try c.decodeIfPresent(Int.self, forKey: .orphanTimeout))
+            orphanTimeout: try c.decodeIfPresent(Int.self, forKey: .orphanTimeout),
+            includeRepos: try c.decodeIfPresent([String].self, forKey: .includeRepos) ?? [])
     }
 }
 

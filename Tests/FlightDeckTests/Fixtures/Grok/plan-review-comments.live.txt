@@ -1,0 +1,20 @@
+  /private/tmp/scratchcwd
+  ╭─ plan.md ─────────────────────────────────────────────────────────────────────────────────────────────────────── [↗] ╮
+  │1 Add a README                                                                                                      │
+  │  ● L1 tighten step one                                                                                             │
+  │2                                                                                                                   │
+  │3 1. Create README.md at the repo root.                                                                             │
+  │4 2. Add a one-line description of the project and how to run it.                                                   │
+  │5 3. Commit the new file.                                                                                           │
+  │                                                                                                                    │ █
+  │                                                                                                                    │ █
+  │                                                                                                                    │ █
+  │────────────────────────────────────────────────────────────────────────────────────────────────────────────────────│ █
+  │           a approve w/ comments  |  s request changes  |  c comment 1 ●  |  y copy plan  |  q quit plan            │ █
+  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ Build anything                                                                                                   │
+  ╰────────────────────────────────────────────────────────────────────────────────── Grok 4.7 (high) · plan approval ─╯
+                                                                                                                [stable]
+  c:comment  │  y:copy plan  │  s:send  │  q:quit plan  │  v:select  │  Tab:prompt

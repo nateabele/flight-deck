@@ -62,6 +62,9 @@ struct SessionTimelineScreen: View {
     /// Whether the prompt card wants the composer out of the way — see the inset.
     @State private var promptHidesComposer = false
     @State private var reviewModel: PlanReviewModel?
+    /// The app's voice mode, focused on this session while it is on screen. Nil in a screen
+    /// built without the app (a test or a render).
+    @Environment(VoiceSession.self) private var voice: VoiceSession?
 
     #if DEBUG
     /// How many times `body` has run. `ScrollBodyCostTests` reads it: a scroll must not re-run
@@ -91,6 +94,8 @@ struct SessionTimelineScreen: View {
         .navigationTitle(session?.title ?? "Session")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // Voice mode on and off, as on the Sessions list (voice spec §4.1).
+            ToolbarItem(placement: .topBarTrailing) { VoiceToggle() }
             if let cloud = session?.cloud {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink(value: CloudRoute(session: model.sessionID)) {
@@ -124,6 +129,7 @@ struct SessionTimelineScreen: View {
                 agent: session?.agent
             )
             .opensFileLinks(session: model.sessionID)
+            .holdsVoiceFocus(model.sessionID)
         }
         // A second `.navigationDestination`, keyed on presence rather than on a value: this
         // is a `PlanReviewModel` and the `for:` form above needs a `Hashable` value to match a
@@ -136,6 +142,7 @@ struct SessionTimelineScreen: View {
         )) {
             if let reviewModel {
                 PlanReviewScreen(model: reviewModel)
+                    .holdsVoiceFocus(model.sessionID)
             }
         }
         // Keyed on the session, not on nothing: a `.task` re-firing over the SAME model is
@@ -159,8 +166,13 @@ struct SessionTimelineScreen: View {
         // Reported from the SCREEN rather than the model: the model is cached per tab and
         // outlives the screen (see `FleetModel.timelineModel(for:)`), so tying presence to its
         // lifetime would leave a badge glowing for a conversation nobody is looking at.
+        //
+        // Voice focus follows a wider rule (voice spec §4.3): this session is voice's target
+        // while its timeline OR a screen pushed from it is on screen, so the plan reader, an
+        // item's detail and the cloud pane hold focus too. See `holdsVoiceFocus`.
         .onAppear { model.viewing(true) }
         .onDisappear { model.viewing(false) }
+        .holdsVoiceFocus(model.sessionID)
         // `safeAreaInset`, not a row in the `List` and not an overlay: the inset is what
         // reserves height so the last line of the conversation is not covered, and it is what
         // rides above the keyboard when the field takes focus. A row would scroll away from

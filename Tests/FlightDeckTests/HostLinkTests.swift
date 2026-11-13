@@ -222,7 +222,7 @@ final class HostLinkBehaviourTests: XCTestCase {
         link.start()
         dialed(0).onReady?()
         XCTAssertEqual(try HostWire.decode(HostClientFrame.self, from: dialed(0).sent[0]),
-                       .hello(protocolVersion: .current, capabilities: [.hostInfo], controllerName: "test"))
+                       .hello(protocolVersion: .current, capabilities: [.hostInfo, .hostEvent], controllerName: "test"))
     }
 
     func testThreeMissedPongsGoOfflineAndReconnect() {

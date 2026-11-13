@@ -87,3 +87,73 @@ final class PeerMessagingTests: XCTestCase {
         XCTAssertNil(PeerMessagingService.attribute("from-name", in: "plain text"))
     }
 }
+
+@MainActor
+final class PeerSendDeduperTests: XCTestCase {
+    private struct Boom: Error {}
+    private var clock = Date(timeIntervalSince1970: 1_000)
+    private var deliveries = 0
+    private let key = PeerSendDeduper.Key(source: UUID(), target: "tab-b", message: "hello", notifyWhenIdle: false)
+
+    private func makeDeduper() -> PeerSendDeduper { PeerSendDeduper(now: { self.clock }) }
+    private func deliver() async throws -> Any { deliveries += 1; return ["status": "sent", "to": "uds:/tmp/b.sock"] }
+    private func fields(_ value: Any) throws -> [String: Any] { try XCTUnwrap(value as? [String: Any]) }
+
+    func testRepeatWhileInFlightWaitsForTheFirstAndIsMarkedDuplicate() async throws {
+        let deduper = makeDeduper()
+        var gate: CheckedContinuation<Void, Never>?
+        let first = Task { try await deduper.send(self.key) {
+            self.deliveries += 1
+            await withCheckedContinuation { gate = $0 }
+            return ["status": "sent", "to": "uds:/tmp/b.sock"]
+        } }
+        while gate == nil { await Task.yield() }
+        let second = Task { try await deduper.send(self.key) { try await self.deliver() } }
+        for _ in 0..<20 { await Task.yield() }
+        clock += 3
+        gate?.resume()
+        let original = try fields(try await first.value), repeated = try fields(try await second.value)
+        XCTAssertEqual(deliveries, 1)
+        XCTAssertNil(original["duplicate"])
+        XCTAssertEqual(repeated["duplicate"] as? Bool, true)
+        XCTAssertEqual(repeated["status"] as? String, "sent")
+        XCTAssertEqual(repeated["to"] as? String, "uds:/tmp/b.sock")
+    }
+    func testRepeatAfterSuccessIsNotDeliveredAgain() async throws {
+        let deduper = makeDeduper()
+        _ = try await deduper.send(key) { try await self.deliver() }
+        clock += 42
+        let repeated = try fields(try await deduper.send(key) { try await self.deliver() })
+        XCTAssertEqual(deliveries, 1)
+        XCTAssertEqual(repeated["status"] as? String, "sent")
+        XCTAssertEqual(repeated["to"] as? String, "uds:/tmp/b.sock")
+        XCTAssertEqual(repeated["duplicate"] as? Bool, true)
+        XCTAssertEqual(repeated["firstSentSecondsAgo"] as? Int, 42)
+    }
+    func testRepeatAfterFailureIsDelivered() async throws {
+        let deduper = makeDeduper()
+        do { _ = try await deduper.send(key) { throw Boom() }; XCTFail("the failure must reach the caller") } catch is Boom {}
+        let retried = try fields(try await deduper.send(key) { try await self.deliver() })
+        XCTAssertEqual(deliveries, 1)
+        XCTAssertNil(retried["duplicate"])
+    }
+    func testRepeatAfterTheWindowIsDelivered() async throws {
+        let deduper = makeDeduper()
+        _ = try await deduper.send(key) { try await self.deliver() }
+        clock += PeerSendDeduper.window + 1
+        let again = try fields(try await deduper.send(key) { try await self.deliver() })
+        XCTAssertEqual(deliveries, 2)
+        XCTAssertNil(again["duplicate"])
+    }
+    func testDifferentTextTargetOrIdleFlagIsNotADuplicate() async throws {
+        let deduper = makeDeduper()
+        _ = try await deduper.send(key) { try await self.deliver() }
+        for other in [PeerSendDeduper.Key(source: key.source, target: key.target, message: "hello!", notifyWhenIdle: false),
+                      PeerSendDeduper.Key(source: key.source, target: "tab-c", message: "hello", notifyWhenIdle: false),
+                      PeerSendDeduper.Key(source: key.source, target: key.target, message: "hello", notifyWhenIdle: true),
+                      PeerSendDeduper.Key(source: UUID(), target: key.target, message: "hello", notifyWhenIdle: false)] {
+            _ = try await deduper.send(other) { try await self.deliver() }
+        }
+        XCTAssertEqual(deliveries, 5)
+    }
+}

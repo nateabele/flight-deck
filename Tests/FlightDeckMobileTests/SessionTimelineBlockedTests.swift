@@ -226,7 +226,7 @@ final class SessionTimelineBlockedTests: XCTestCase {
     func testTappingAnOptionSendsAnAnswerNamingTheCall() {
         let (model, stub) = makeModel()
         model.answer(.option(index: 1, label: "No"), to: "toolu_A")
-        guard case .answerPrompt(let id, _, let call, let answer, _)? = stub.sent
+        guard case .answerPrompt(let id, _, let call, let answer, _, _)? = stub.sent
         else { return XCTFail("expected an answer command") }
         XCTAssertEqual(id, model.sessionID)
         XCTAssertEqual(call, "toolu_A")
@@ -591,7 +591,7 @@ final class SessionTimelineBlockedTests: XCTestCase {
         stub.answer(.success(page([permissionItem(callID: "toolu_SUB")], session: model.sessionID)))
         XCTAssertEqual(model.blockedPrompt?.callID, "toolu_SUB")
         model.answer(.allow, to: "toolu_SUB")
-        guard case .answerPrompt(_, _, "toolu_SUB", .allow, let sentAgent)? = stub.sent else {
+        guard case .answerPrompt(_, _, "toolu_SUB", .allow, let sentAgent, _)? = stub.sent else {
             return XCTFail("expected an answer naming the agent")
         }
         XCTAssertEqual(sentAgent, "a28ad87b")
@@ -627,7 +627,7 @@ final class SessionTimelineBlockedTests: XCTestCase {
                        .permission(callID: "call_9", tool: "write_to_file", summary: "Create a.txt"))
 
         model.answer(.deny, to: "call_9")
-        guard case .answerPrompt(model.sessionID, _, "call_9", .deny, nil)? = stub.sent else {
+        guard case .answerPrompt(model.sessionID, _, "call_9", .deny, nil, _)? = stub.sent else {
             return XCTFail("expected a deny naming the sent call, got \(String(describing: stub.sent))")
         }
     }
@@ -712,7 +712,7 @@ final class SessionTimelineBlockedTests: XCTestCase {
         XCTAssertEqual(model.blockedPrompt, screenMenu)
 
         model.answer(.option(index: 1, label: "Console"), to: screenMenu.callID)
-        guard case .answerPrompt(model.sessionID, _, let call, .option(1, "Console"), nil)? = stub.sent else {
+        guard case .answerPrompt(model.sessionID, _, let call, .option(1, "Console"), nil, _)? = stub.sent else {
             return XCTFail("expected an option answer, got \(String(describing: stub.sent))")
         }
         XCTAssertEqual(call, screenMenu.callID)
@@ -772,7 +772,7 @@ final class SessionTimelineBlockedTests: XCTestCase {
         XCTAssertEqual(model.blockedPrompt, signIn)
 
         model.answerSet(try XCTUnwrap(PromptCard.signInSelections(code: " abc123#def \n")), to: signIn.callID)
-        guard case .answerPrompt(model.sessionID, _, signIn.callID, .answers(let selections), nil)? = stub.sent
+        guard case .answerPrompt(model.sessionID, _, signIn.callID, .answers(let selections), nil, _)? = stub.sent
         else { return XCTFail("expected an answers command, got \(String(describing: stub.sent))") }
         XCTAssertEqual(selections, [[AnswerSelection(index: 0, label: "", text: "abc123#def")]])
     }

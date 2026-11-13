@@ -79,17 +79,67 @@ final class ThreadModelCodingTests: XCTestCase {
         try roundTrip(running)
     }
 
-    /// A turn written by a later build (P2a's `makeVisual`) still loads here: the action this
-    /// build can't show is dropped, not the whole turn — or a thread would vanish from the panel.
+    /// A turn written by a later build still loads here: the action this build can't show is
+    /// dropped, not the whole turn — or a thread would vanish from the panel.
     func testATurnWithAnActionFromALaterBuildKeepsTheRest() throws {
         let json = """
         {"seq":1,"messageID":"m","reply":"r","actions":[
-          {"op":"makeVisual","kind":"diagram.sequence","brief":"b","anchorSection":"s3"},
+          {"op":"pinVisual","visualID":"flow","target":"n1"},
           {"op":"askQuestion","question":{"id":"q1","text":"T?","kind":"text","options":[],"recommended":[],"allowOther":false}}],
          "errors":[],"checkpoint":3,"startedAt":"2026-10-31T10:00:00.000Z"}
         """
         let turn = try IntakeJSON.decoder.decode(ThreadTurn.self, from: Data(json.utf8))
         XCTAssertEqual(turn.actions, [.askQuestion(.text(id: "q1", "T?"))])
+    }
+
+    /// The spec's own shape for `makeVisual` (`kind`, `brief`, the P1 draft's `anchorSection`),
+    /// which a turn may hold from before wave 2 named the field `visualKind`, decodes as the
+    /// action it always meant.
+    func testAMakeVisualInTheSpecsShapeDecodes() throws {
+        let json = """
+        {"seq":1,"messageID":"m","reply":"r","actions":[
+          {"op":"makeVisual","kind":"diagram.sequence","brief":"b","anchorSection":"s3"}],
+         "errors":[],"checkpoint":3,"startedAt":"2026-10-31T10:00:00.000Z"}
+        """
+        let turn = try IntakeJSON.decoder.decode(ThreadTurn.self, from: Data(json.utf8))
+        XCTAssertEqual(turn.actions, [.makeVisual(VisualAsk(kind: "diagram.sequence", visualID: nil, brief: "b"))])
+    }
+
+    /// Wave 2's visual actions: each decodes from the strict schema's shape (every key present,
+    /// the unused ones null) and round-trips as a stored turn, with the fields an op does not use
+    /// left out.
+    func testVisualActionsDecodeFromTheSchemaShapeAndRoundTrip() throws {
+        let nulls = #""checkpoint":null,"quote":null,"prefix":null,"suffix":null,"section":null,"replacement":null,"kind":null,"anchor":null,"note":null,"question":null"#
+        let json = """
+        {"reply":"Drawn.","decision":"","actions":[
+          {"op":"makeVisual",\(nulls),"visualKind":"diagram.sequence","visualID":null,"brief":"Phone, Mac and hostd pairing","reason":null},
+          {"op":"makeVisual",\(nulls),"visualKind":"diagram.flow","visualID":"sync-flow","brief":"The sync loop","reason":null},
+          {"op":"addAlternate",\(nulls),"visualKind":"diagram.state","visualID":"sync-flow","brief":"As states","reason":"The loop is a state machine"}]}
+        """
+        let answer = try ThreadActions.decode(Data(json.utf8))
+        XCTAssertEqual(answer.actions, [
+            .makeVisual(VisualAsk(kind: "diagram.sequence", visualID: nil, brief: "Phone, Mac and hostd pairing")),
+            .makeVisual(VisualAsk(kind: "diagram.flow", visualID: "sync-flow", brief: "The sync loop")),
+            .addAlternate(AlternateAsk(visualID: "sync-flow", kind: "diagram.state", brief: "As states",
+                                       reason: "The loop is a state machine")),
+        ])
+        let turn = ThreadTurn(seq: 1, messageID: "m", reply: "Drawn.", actions: answer.actions, checkpoint: 2,
+                              startedAt: Date(timeIntervalSince1970: 1_800_000_000))
+        try roundTrip(turn)
+        let make = try object(ThreadAction.makeVisual(VisualAsk(kind: "diagram.flow", visualID: nil, brief: "b")))
+        XCTAssertEqual(Set(make.keys), ["op", "visualKind", "brief"], "a stored action keeps only its own fields")
+        let alt = try object(ThreadAction.addAlternate(AlternateAsk(visualID: "v", kind: "k", brief: "b", reason: "r")))
+        XCTAssertEqual(Set(alt.keys), ["op", "visualKind", "visualID", "brief", "reason"])
+    }
+
+    /// A visual action missing what it needs is refused with a reason, never half-made.
+    func testAVisualActionWithoutItsFieldsIsRefused() {
+        for json in [#"{"reply":"r","decision":"","actions":[{"op":"makeVisual","visualKind":"diagram.flow"}]}"#,
+                     #"{"reply":"r","decision":"","actions":[{"op":"makeVisual","brief":"b"}]}"#,
+                     #"{"reply":"r","decision":"","actions":[{"op":"addAlternate","visualKind":"k","brief":"b","reason":"r"}]}"#,
+                     #"{"reply":"r","decision":"","actions":[{"op":"addAlternate","visualKind":"k","visualID":"v","brief":"b"}]}"#] {
+            XCTAssertThrowsError(try ThreadActions.decode(Data(json.utf8)), json)
+        }
     }
 
     func testDiffRoundTripsInEveryState() throws {
@@ -198,7 +248,7 @@ final class ThreadModelCodingTests: XCTestCase {
     /// Off-schema output is refused with a reason ThreadRunner can feed back to the agent,
     /// never half-applied.
     func testAnswerRefusesAnUnknownOpAndAMissingField() {
-        for json in [#"{"reply":"r","decision":"","actions":[{"op":"makeVisual"}]}"#,
+        for json in [#"{"reply":"r","decision":"","actions":[{"op":"drawCat"}]}"#,
                      #"{"reply":"r","decision":"","actions":[{"op":"proposeDiff","checkpoint":1,"quote":"q"}]}"#,
                      #"{"reply":"r","decision":"","actions":[{"op":"addNote","kind":"shout","note":"n"}]}"#,
                      #"{"decision":"","actions":[]}"#] {
@@ -224,7 +274,7 @@ final class ThreadModelCodingTests: XCTestCase {
         check(schema, "$")
         let ops = (((schema["properties"] as? [String: Any])?["actions"] as? [String: Any])?["items"] as? [String: Any])
             .flatMap { ($0["properties"] as? [String: Any])?["op"] as? [String: Any] }?["enum"] as? [String]
-        XCTAssertEqual(ops, ["proposeDiff", "addNote", "askQuestion"])
+        XCTAssertEqual(ops, ["proposeDiff", "addNote", "askQuestion", "makeVisual", "addAlternate"])
         let action = ((schema["properties"] as? [String: Any])?["actions"] as? [String: Any])?["items"] as? [String: Any]
         XCTAssertEqual((action?["properties"] as? [String: Any])?["section"] as? [String: [String]],
                        ["type": ["string", "null"]], "a diff's section is nullable, strict style")
@@ -256,6 +306,24 @@ final class ThreadModelCodingTests: XCTestCase {
                                                      subjectRevision: nil))
         XCTAssertEqual(Set(plain.keys), ["kind", "thread", "text", "messageID"], "the canvas fields stay absent when nil")
         try roundTrip(ThreadCommandEnvelope(seq: 7, command: .resolve(thread)))
+    }
+
+    /// The visual commands (wave 2) address a visual, not a thread: no `thread` key, and they are
+    /// never mistaken for `stop`.
+    func testTheVisualCommandsRoundTripWithoutAThread() throws {
+        let cases: [(ThreadCommand, String, Set<String>)] = [
+            (.makeSuggested(visualID: "flow", job: "cp3-0"), "makeSuggested", ["kind", "visualID", "job"]),
+            (.makePrimary(visualID: "flow", revision: 2), "makePrimary", ["kind", "visualID", "revision"]),
+            (.snapshots(visualID: "flow", revision: 1), "snapshots", ["kind", "visualID", "revision"]),
+        ]
+        for (command, kind, keys) in cases {
+            try roundTrip(command)
+            let obj = try object(command)
+            XCTAssertEqual(obj["kind"] as? String, kind)
+            XCTAssertEqual(Set(obj.keys), keys)
+            XCTAssertNil(command.thread)
+            XCTAssertNotEqual(command, .stop)
+        }
     }
 
     /// A kind a later build adds must fail this build's decode, so the line is dropped like an

@@ -97,7 +97,7 @@ struct TaskGraphCanvas: View {
                 Canvas { context, size in
                     RenderProbe.hit("taskCanvasDraw")
                     TaskViews.signposter.withIntervalSignpost("TaskGraphCanvas.draw") {
-                        Self.draw(set: set, layout: layout, state: state, dimmed: derived.dimmed, critical: derived.critical, chain: derived.chain,
+                        Self.draw(set: set, layout: layout, state: state, derived: derived,
                                   handles: editing != nil, camera: live, in: &context, size: size)
                     }
                 }
@@ -200,6 +200,10 @@ struct TaskGraphCanvas: View {
         var dimmed: Set<String>
         var critical: Set<Set<String>>
         var chain: Set<String>?
+        /// The selection with what it waits on, and with what needs it: the two sides of the
+        /// chain, whose lines light blue and purple as the phone's do.
+        var upstream: Set<String> = []
+        var downstream: Set<String> = []
 
         init(dimmed: Set<String>, critical: Set<Set<String>>, chain: Set<String>?) {
             self.dimmed = dimmed; self.critical = critical; self.chain = chain
@@ -208,6 +212,11 @@ struct TaskGraphCanvas: View {
         init(_ set: TaskSet, state: TaskViewState) {
             self.init(dimmed: state.dimmed(set), critical: state.showCriticalPath ? TaskGraphCanvas.criticalEdges(set) : [],
                       chain: TaskGraphCanvas.focusChain(set, state: state))
+            let roots = state.focus.map { [$0] } ?? Array(state.selection)
+            for root in roots {
+                upstream.formUnion(set.upstream(of: root)); upstream.insert(root)
+                downstream.formUnion(set.downstream(of: root)); downstream.insert(root)
+            }
         }
     }
 
@@ -558,9 +567,9 @@ struct TaskGraphCanvas: View {
         }
     }
 
-    private static func draw(set: TaskSet, layout: TaskGraphLayout, state: TaskViewState, dimmed: Set<String>,
-                             critical: Set<Set<String>>, chain: Set<String>?, handles: Bool, camera: DAGCamera,
-                             in context: inout GraphicsContext, size: CGSize) {
+    private static func draw(set: TaskSet, layout: TaskGraphLayout, state: TaskViewState, derived: Derived,
+                             handles: Bool, camera: DAGCamera, in context: inout GraphicsContext, size: CGSize) {
+        let dimmed = derived.dimmed, critical = derived.critical, chain = derived.chain
         let scale = camera.scale
         let px = 1 / scale   // one screen point, in graph units
         context.concatenate(camera.transform(viewport: size))
@@ -574,33 +583,55 @@ struct TaskGraphCanvas: View {
             context.draw(label, at: CGPoint(x: band.rect.midX, y: band.rect.minY - 4), anchor: .bottom)
         }
 
-        // Edges.
+        // Edges, drawn as a subway map's lines: thick and coloured, a station dot where each
+        // meets a card. Waves run left to right, so the side a line leaves from says its
+        // direction. With a selection, what it waits on lights blue and what needs it purple,
+        // as on the phone; everything else goes quiet.
+        // Zoomed out, the plain lines thin and fade so a large graph's bundles do not set
+        // solid, and only lit lines keep their stations.
+        // Below 1x the lines and stations shrink with the cards (to a floor), so a zoomed-out
+        // graph is not all line: `line(w)` is a w-point line at 1x, in graph units.
+        let far = scale < titleOnlyBelow
+        let weight = min(1, max(scale, 0.35))
+        func line(_ w: CGFloat) -> CGFloat { max(w * weight, 0.75) * px }
+        var stations: [Station.Key: Station] = [:]
+        var lit: [(Path, Color, StrokeStyle)] = []
         for route in layout.routes where route.points.count >= 2 {
             let edge = route.edge
             if edge.kind == .related && !state.showRelated { continue }
             let path = smoothPath(route.points)
             if !path.boundingRect.insetBy(dx: -20, dy: -20).intersects(visible) { continue }
             let isCritical = edge.kind == .blocks && !edge.isDropped && critical.contains([edge.from, edge.to])
-            var width: CGFloat = edge.kind == .parentChild ? 1 : 1.5
-            var color: Color = edge.kind == .blocks ? .primary.opacity(0.55) : .gray.opacity(0.6)
-            if isCritical { width = 2.5; color = .accentColor }
-            if edge.isDropped { color = color.opacity(0.4) }
-            if !isCritical {
-                // Quiet by default; with a selection only the focus chain's edges stay full.
-                if let chain { if !(chain.contains(edge.from) && chain.contains(edge.to)) { color = color.opacity(0.12) } }
-                else { color = color.opacity(0.35) }
+            var width: CGFloat = edge.kind == .parentChild ? 2 : 3
+            var color: Color = edge.kind == .blocks ? Color(nsColor: .systemGray) : .gray.opacity(0.6)
+            var rank = 1
+            if chain != nil {
+                if derived.upstream.contains(edge.from) && derived.upstream.contains(edge.to) {
+                    color = .blue; width = 4; rank = 2
+                } else if derived.downstream.contains(edge.from) && derived.downstream.contains(edge.to) {
+                    color = .purple; width = 4; rank = 2
+                } else {
+                    color = color.opacity(0.18); rank = 0
+                }
+            } else if isCritical {
+                color = .accentColor; width = 4; rank = 2
+            } else {
+                color = color.opacity(far ? 0.4 : 0.7)
             }
-            if edge == state.selectedEdge { width = 3; color = .accentColor }
-            var style = StrokeStyle(lineWidth: width * px, lineCap: .round, lineJoin: .round)
-            if edge.kind == .related { style.dash = [1 * px, 4 * px]; style.lineWidth = 1.5 * px }
-            else if edge.isHeld { style.dash = [6 * px, 4 * px] }
-            context.stroke(path, with: .color(color), style: style)
-            if edge.kind == .blocks {
-                // The arrow lands on the task depended on, which is where the route starts.
-                let tip = route.points[0], next = route.points[1]
-                context.fill(arrowhead(tip: tip, from: CGPoint(x: next.x, y: tip.y), size: 9 * px), with: .color(color))
+            if edge.isDropped { color = color.opacity(0.4) }
+            if edge == state.selectedEdge { width = 5; color = .accentColor; rank = 3 }
+            var style = StrokeStyle(lineWidth: line(width), lineCap: .round, lineJoin: .round)
+            if edge.kind == .related { style.dash = [line(1), line(5)]; style.lineWidth = line(2) }
+            else if edge.isHeld { style.dash = [line(8), line(5)] }
+            // Lit lines go on top of the rest, so a bundle never buries them.
+            if rank >= 2 { lit.append((path, color, style)) } else { context.stroke(path, with: .color(color), style: style) }
+            if far && rank < 2 { continue }
+            for end in [route.points[0], route.points[route.points.count - 1]] {
+                let key = Station.Key(x: end.x, y: end.y)
+                if (stations[key]?.rank ?? -1) < rank { stations[key] = Station(point: end, color: color, rank: rank) }
             }
         }
+        for (path, color, style) in lit { context.stroke(path, with: .color(color), style: style) }
 
         // Nodes.
         let titleOnly = scale < titleOnlyBelow
@@ -608,6 +639,21 @@ struct TaskGraphCanvas: View {
             guard let rect = layout.positions[node.id], rect.intersects(visible) else { continue }
             drawNode(node, rect: rect, titleOnly: titleOnly, px: px, selected: state.selection.contains(node.id),
                      focused: state.focus == node.id, dimmed: dimmed.contains(node.id), in: &context)
+        }
+
+        // Stations, over the cards' edges: one per card side the lines meet, in the brightest
+        // line's colour.
+        let background = Color(nsColor: .controlBackgroundColor)
+        for station in stations.values {
+            let point = station.point
+            let r = max(5 * weight, 2.5) * px
+            let dot = CGRect(x: point.x - r, y: point.y - r, width: 2 * r, height: 2 * r)
+            context.fill(Path(ellipseIn: dot), with: .color(background))
+            context.stroke(Path(ellipseIn: dot), with: .color(station.color), lineWidth: line(station.rank >= 2 ? 3 : 2.5))
+        }
+
+        for node in set.nodes {
+            guard let rect = layout.positions[node.id], rect.intersects(visible) else { continue }
             if handles && !titleOnly && !node.isDropped {
                 let h = handlePoint(rect)
                 let dot = CGRect(x: h.x - 4.5 * px, y: h.y - 4.5 * px, width: 9 * px, height: 9 * px)
@@ -615,6 +661,12 @@ struct TaskGraphCanvas: View {
                 context.stroke(Path(ellipseIn: dot), with: .color(.accentColor), lineWidth: 1.5 * px)
             }
         }
+    }
+
+    /// A line's end on a card: the colour of the brightest line meeting there.
+    private struct Station {
+        struct Key: Hashable { var x: CGFloat; var y: CGFloat }
+        var point: CGPoint; var color: Color; var rank: Int
     }
 
     /// The focus plus everything it depends on and everything depending on it; nil with nothing selected.

@@ -5,8 +5,15 @@ import SwiftUI
 
 @main
 struct FlightDeckMobileApp: App {
-    @State private var model = FleetModel(cache: PhoneCache(), drafts: DraftStore(), answerDrafts: AnswerDraftStore(),
-                                            intakeDrafts: DraftStore(directory: DraftStore.defaultIntakeDirectory()))
+    @State private var model: FleetModel
+    /// Voice mode, one for the app and built on `model`. Off until a toolbar's mic toggle turns
+    /// it on; `scenePhase` below ends it whenever the app leaves the foreground (spec §4.1, V1).
+    /// Handed down through the environment, so the toolbars and the timeline's focus reach it
+    /// without every screen in between taking it as a parameter.
+    @State private var voice: VoiceSession
+    /// What an utterance does. It hooks itself onto `voice.onUtterance` when built, and must
+    /// live as long as `voice`: without it, heard words go nowhere.
+    @State private var commander: VoiceCommander
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Remembers whether the app was actually suspended. See `RedialOnReturn` — reading it off
@@ -16,6 +23,29 @@ struct FlightDeckMobileApp: App {
     /// sees `scenePhase`, so a Wi-Fi↔cellular change that happens without the app leaving the
     /// foreground is invisible to it. See `RedialOnPathChange`'s doc comment for the full case.
     @State private var pathWatcher = PathChangeWatcher()
+
+    init() {
+        let model = FleetModel(cache: PhoneCache(), drafts: DraftStore(), answerDrafts: AnswerDraftStore(),
+                               intakeDrafts: DraftStore(directory: DraftStore.defaultIntakeDirectory()))
+        let settings = VoiceSettings()
+        // `SpeechAnalyzer` on iOS 26 when its model for the language is on the phone,
+        // `SFSpeechListener` otherwise. Shared with the permissions so `turnOn`'s on-device
+        // check is about the listener the factory will make.
+        let listeners = ListenerChoice()
+        let speaker = SystemSpeaker(settings: settings)
+        let audio = SystemVoiceAudio()
+        audio.beforeDeactivate = { [weak speaker] in speaker?.releaseOutput() }
+        let voice = VoiceSession(
+            fleet: model, settings: settings,
+            makeListener: { listeners.makeListener() },
+            speaker: speaker,
+            audio: audio,
+            permissions: SystemVoicePermissions(listeners: listeners)
+        )
+        _model = State(initialValue: model)
+        _voice = State(initialValue: voice)
+        _commander = State(initialValue: VoiceCommander(fleet: model, session: voice))
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -53,6 +83,25 @@ struct FlightDeckMobileApp: App {
                 }
             }
             .animation(.default, value: model.flightControl.banners.first?.id)
+            // The voice bar (spec §4.1): on the root rather than on each screen, so it is at
+            // the bottom of every screen the stack pushes and survives the push. An inset, not
+            // an overlay, so each screen's own content and bottom inset (the timeline's prompt
+            // card and composer) are laid out above it and nothing is covered. The bar draws
+            // nothing while voice mode is off.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VoiceBar(voice: voice, commander: commander, fleet: model)
+            }
+            .animation(reduceMotion ? nil : .default, value: voice.isOn)
+            .environment(voice)
+            // "Open it", or a tap on the bar's target chip (§4.3, §4.6): pushed the way a
+            // Sessions-list row pushes, by the tab id. No push when that timeline is already
+            // the one on screen, which would stack a second copy of it.
+            .onChange(of: voice.requestedOpen) { _, id in
+                guard let id else { return }
+                voice.requestedOpen = nil
+                guard voice.focusedSession != id else { return }
+                model.path.append(id)
+            }
             // Every fenced block in every screen below, coloured as the Mac's terminal colours it.
             .markdownCodeSyntaxHighlighter(.claudeCode)
             // Started here, once, alongside the view it backs — `start()` is idempotent so a
@@ -87,6 +136,7 @@ struct FlightDeckMobileApp: App {
         // `.background` behind it. `RedialOnReturn` carries the whole argument, including the
         // banner case this still deliberately ignores.
         .onChange(of: scenePhase) { _, phase in
+            voice.scenePhaseChanged(to: phase)
             // The last moment this process is sure to run: write what it holds, so the next
             // launch opens on it and resumes rather than re-downloading.
             if phase == .background { model.persistNow() }

@@ -52,11 +52,15 @@ final class VisualRoundsTests: XCTestCase {
         XCTAssertTrue(PlanVisualFence.blocks(in: "```fd-visual id=a\ncaption\n").isEmpty)
     }
 
-    /// Only a non-pending block whose visual is stored may be cited; a plan with none is `Set()`.
-    func testKnownVisualsAreTheStoredNonPendingBlocks() throws {
+    /// A block whose visual is stored may be cited, whatever its fence says (wave 2 ruling A2-1:
+    /// an agent's visual keeps `pending` until its fence is edited); a pending block with nothing
+    /// stored may not; a plan with none is `Set()`.
+    func testKnownVisualsAreTheStoredBlocksPendingOrNot() throws {
         try VisualDiskFixture.install(tape, id: "pairing")
+        XCTAssertEqual(PlanVisualFence.knownVisuals(plan: plan, store: store), ["pairing"], "a pending block with nothing stored")
         try VisualDiskFixture.install(tape, id: "later")
-        XCTAssertEqual(PlanVisualFence.knownVisuals(plan: plan, store: store), ["pairing"])
+        XCTAssertEqual(PlanVisualFence.knownVisuals(plan: plan, store: store), ["pairing", "later"])
+        XCTAssertEqual(VisualCatalogue.entries(plan: plan, store: store, tape: tape).map(\.id), ["pairing", "later"])
         XCTAssertEqual(PlanVisualFence.knownVisuals(plan: "# No visuals\n", store: store), Set<String>())
         XCTAssertEqual(PlanVisualFence.knownVisuals(plan: nil, store: store), Set<String>())
     }

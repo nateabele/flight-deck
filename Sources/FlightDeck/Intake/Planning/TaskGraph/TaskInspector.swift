@@ -24,6 +24,9 @@ struct TaskInspector: View {
     var onSelect: (String) -> Void
     /// Review only, and not for a single task: send this task (by id) back with a note to start from.
     var onSendBack: ((_ id: String, _ note: String) -> Void)?
+    /// The body of the plan's `fd-arch` blocks (`ArchInspectorSection.body(of:)`); nil when the plan
+    /// has none, and the "Architecture" section does not show.
+    var archBody: String?
 
     /// The link group whose "+" picker is open.
     @State private var picking: LinkGroup?
@@ -35,9 +38,11 @@ struct TaskInspector: View {
 
     init(set: TaskSet, id: String?, diff: TaskSetDiff.Entry? = nil, previous: TaskSet? = nil,
          editing: TaskEditActions? = nil, onFieldFocus: @escaping (_ editor: String, _ commit: (() -> Bool)?) -> Void = { _, _ in },
-         onSelect: @escaping (String) -> Void, onSendBack: ((_ id: String, _ note: String) -> Void)? = nil) {
+         onSelect: @escaping (String) -> Void, onSendBack: ((_ id: String, _ note: String) -> Void)? = nil,
+         archBody: String? = nil) {
         self.set = set; self.id = id; self.diff = diff; self.previous = previous
         self.editing = editing; self.onFieldFocus = onFieldFocus; self.onSelect = onSelect; self.onSendBack = onSendBack
+        self.archBody = archBody
     }
 
     var body: some View {
@@ -66,6 +71,12 @@ struct TaskInspector: View {
                         }
                     }
                 }
+                if let archBody {
+                    // Keyed on the text too: an edited block is a new viewer, not a stale one.
+                    ArchInspectorSection(body: archBody, refs: node.archRefs, taskID: node.id,
+                                         chips: ArchTaskChips.chips(set), onSelect: onSelect)
+                        .id("\(node.id)|\(archBody.hashValue)")
+                }
                 if let delivery = node.delivery { fieldLine("Delivery", Self.delivery(delivery)) }
                 if let reason = node.reason { fieldLine("Reopened because", reason) }
                 links(node)
@@ -80,11 +91,8 @@ struct TaskInspector: View {
             }
             .accessibilityIdentifier("task-inspector")
         } else {
-            Text(Self.placeholder)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("task-inspector-empty")
+            // No task selected: the set at a glance.
+            TaskSetSummaryView(set: set, onSelect: onSelect)
         }
     }
 

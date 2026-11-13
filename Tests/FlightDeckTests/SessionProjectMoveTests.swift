@@ -103,6 +103,40 @@ final class SessionProjectMoveTests: XCTestCase {
         )
     }
 
+    /// A tab filed under another project by hand (a sidebar drag, or `flightdeck open
+    /// --project`) while `claude` keeps running where its transcript is. Every tick reports that
+    /// directory, which is an open project, and nothing about it is new: Flight Deck chose to run
+    /// `claude` there. Refiling on it put the tab straight back, so the user's choice lasted one
+    /// tick. The DuckDB tab, 2026-11-07, went back from quarry to flight-deck this way.
+    func testAHandMoveSurvivesTheRegistryReportingTheDirectoryClaudeAlreadyRanIn() {
+        let store = makeStore()
+        let a = store.newSession(in: URL(fileURLWithPath: "/a", isDirectory: true))
+        _ = store.newSession(in: URL(fileURLWithPath: "/b", isDirectory: true))
+        store.applyRegistry([1: row(a.pinnedConversationID, cwd: "/a")])
+
+        store.moveSession(a.id, toProjectAt: URL(fileURLWithPath: "/b", isDirectory: true))
+        store.applyRegistry([1: row(a.pinnedConversationID, cwd: "/a")])
+        store.applyRegistry([1: row(a.pinnedConversationID, cwd: "/a")])
+
+        XCTAssertEqual(store.repos.first { $0.url.path == "/b" }?.sessions.map(\.id).contains(a.id), true)
+        XCTAssertEqual(store.repos.first { $0.url.path == "/a" }?.sessions.map(\.id), [])
+    }
+
+    /// …and a later real move of `claude` itself still refiles it: the cwd changed, which is
+    /// new information about where the conversation now belongs.
+    func testAHandMovedTabStillFollowsClaudeIntoAThirdOpenProject() {
+        let store = makeStore()
+        let a = store.newSession(in: URL(fileURLWithPath: "/a", isDirectory: true))
+        _ = store.newSession(in: URL(fileURLWithPath: "/b", isDirectory: true))
+        _ = store.newSession(in: URL(fileURLWithPath: "/c", isDirectory: true))
+        store.applyRegistry([1: row(a.pinnedConversationID, cwd: "/a")])
+        store.moveSession(a.id, toProjectAt: URL(fileURLWithPath: "/b", isDirectory: true))
+
+        store.applyRegistry([1: row(a.pinnedConversationID, cwd: "/c")])
+
+        XCTAssertEqual(store.repos.first { $0.url.path == "/c" }?.sessions.map(\.id).contains(a.id), true)
+    }
+
     func testRegistryCanRepinAndMoveInOneTick() {
         let store = makeStore()
         let a = store.newSession(in: URL(fileURLWithPath: "/a", isDirectory: true))

@@ -73,6 +73,16 @@ final class VisualWireCodingTests: XCTestCase {
         XCTAssertNil(plan.visuals)
         XCTAssertNil(plan.pendingDiffs, "added after pendingDiffs: the thread fields are untouched")
         XCTAssertNil(try object(plan)["visuals"], "absent, never null")
+        XCTAssertNil(plan.archTasks)
+        XCTAssertNil(try object(plan)["archTasks"], "absent, never null")
+    }
+
+    /// The tasks citing each architecture entry ride on the plan, so the phone's chips can show.
+    func testAPlanCarriesTheTasksCitingEachArchitectureEntry() throws {
+        let plan = WireIntakePlan(checkpoint: 2, roundName: "Draft", editsVersion: "e1", markdown: "# P",
+                                  archTasks: ["src/a.mts#f": ["T-4", "T-6"]])
+        XCTAssertEqual(try JSONDecoder().decode(WireIntakePlan.self, from: JSONEncoder().encode(plan)), plan)
+        XCTAssertEqual(try object(plan)["archTasks"] as? [String: [String]], ["src/a.mts#f": ["T-4", "T-6"]])
     }
 
     func testAPlanCarriesItsVisuals() throws {
@@ -90,6 +100,21 @@ final class VisualWireCodingTests: XCTestCase {
             intent: "i", servedAt: Date(timeIntervalSince1970: 0))
         XCTAssertNil(detail.visuals)
         XCTAssertNil(try object(detail)["visuals"])
+    }
+
+    /// The architecture view's flag (plan architecture view §4): absent from an older Mac, which
+    /// leaves an `fd-arch` fence a code block on the phone, and written back only when set.
+    func testTheDetailsArchFlagIsAbsentFromAnOlderMacAndRoundTripsWhenSet() throws {
+        let summary = WireIntakeSummary(id: intake, title: "T", state: "shaping", needsAttention: false,
+                                        createdAt: Date(timeIntervalSince1970: 0))
+        var detail = WireIntakeDetail(etag: "e", project: UUID(), summary: summary, intent: "i",
+                                      servedAt: Date(timeIntervalSince1970: 0))
+        XCTAssertNil(detail.arch)
+        XCTAssertNil(try object(detail)["arch"], "absent, never null")
+        detail = WireIntakeDetail(etag: "e", project: UUID(), summary: summary, intent: "i",
+                                  servedAt: Date(timeIntervalSince1970: 0), arch: true)
+        XCTAssertEqual(try object(detail)["arch"] as? Bool, true)
+        XCTAssertEqual(try JSONDecoder().decode(WireIntakeDetail.self, from: JSONEncoder().encode(detail)).arch, true)
     }
 
     // MARK: - The fetch op

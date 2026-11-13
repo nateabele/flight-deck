@@ -601,15 +601,33 @@ final class SessionStore: ObservableObject {
     /// The options a tab launches with: the project's resolved preferences, with a swarm task's
     /// overrides laid on top by the agent's own routing capability. Overrides the agent cannot
     /// apply refuse the launch — a task routed to a model must never quietly run on another.
+    /// A tab's options for a relaunch: its project's settings, with the overrides it was
+    /// started on laid back over them (`Session.launchOverrides`). An override the agent no
+    /// longer takes falls back to the project's settings rather than refusing the relaunch.
+    func options(for session: Session, project: String) -> AgentOptions {
+        let base = options(for: session.agent, project: project)
+        guard let overrides = session.launchOverrides,
+              let capabilities = routingCapabilities.capabilities(for: session.agent),
+              case .supported(let applied) = capabilities.applying(overrides, to: base)
+        else { return base }
+        return applied
+    }
+
+    /// The overrides worth keeping on a tab: nil for none at all.
+    static func kept(_ overrides: LaunchOverrides?) -> LaunchOverrides? {
+        guard let overrides, overrides.model != nil || !overrides.knobs.isEmpty else { return nil }
+        return overrides
+    }
+
     func launchOptions(for agent: AgentID, project: String, overrides: LaunchOverrides?) -> Result<AgentOptions, AgentLaunchError> {
         let base = options(for: agent, project: project)
         guard let overrides, overrides.model != nil || !overrides.knobs.isEmpty else { return .success(base) }
         guard let capabilities = routingCapabilities.capabilities(for: agent) else {
-            return .failure(.prepareFailed("\(agent.displayName) has no routing capabilities"))
+            return .failure(.agentFailed(agent: agent.displayName, why: "it has no routing capabilities"))
         }
         switch capabilities.applying(overrides, to: base) {
         case .supported(let applied): return .success(applied)
-        case .unsupported(let reason): return .failure(.prepareFailed(reason))
+        case .unsupported(let reason): return .failure(.agentFailed(agent: agent.displayName, why: reason))
         }
     }
 
@@ -1626,7 +1644,7 @@ final class SessionStore: ObservableObject {
         stopStatusWatchingIfUnused(account: oldKey)
         persist()
 
-        let options = options(for: updated.agent, project: updated.workingDirectory)
+        let options = options(for: updated, project: updated.workingDirectory)
         let command: String
         if updated.agent.negotiatesIdentity {
             // codex and OpenCode: the new account's server is started and the conversation
@@ -1912,6 +1930,15 @@ final class SessionStore: ObservableObject {
         guard session(for: id) != nil else { rollingOver.remove(id); return }
         let wound = await windDown(id)
         guard let session = session(for: id) else { rollingOver.remove(id); return }
+        // Before anything is stopped: the move ends by building a new terminal, and one built
+        // with the display asleep is inert, so the old agent would be gone and nothing would
+        // replace it. See `wakeIfAsleep`, where a thaw's rollover is guarded the same way.
+        guard await awaitTerminalCreatable() else {
+            rollingOver.remove(id)
+            notifier?.notify(sessionID: id, title: "Could not move to “\(account.displayName)”", subtitle: session.title,
+                             body: Self.displayAsleepMoveBody)
+            return
+        }
         if wound.draft == nil {
             notifier?.notify(sessionID: id, title: "Unsent text not carried to “\(account.displayName)”", subtitle: session.title,
                              body: "Flight Deck could not read this tab’s composer before moving it, so any text you had not sent stayed behind.")
@@ -1921,6 +1948,177 @@ final class SessionStore: ObservableObject {
         let resolution = AccountResolution(agent: session.agent, account: account, source: .assigned)
         await rollOver(id, to: account, resolution: resolution, draft: wound.draft ?? "", origin: .requested,
                        continuing: wound.cutShort)
+    }
+
+    /// Why a requested move (`flightdeck move`, `/switch-account`) did nothing.
+    static let displayAsleepMoveBody =
+        "This Mac's display is asleep and would not wake, so Flight Deck could not start the moved agent. "
+        + "Nothing was moved and the agent is still running here. Try again."
+
+    // MARK: - flightdeck move
+
+    /// Typed into a moved conversation whose work the move cut short.
+    static let projectMoveContinuePrompt =
+        "Keep going. Flight Deck just moved this conversation to another project, which interrupted your last turn "
+        + "and stopped any background tasks or subagents it had running. Your working directory changed. "
+        + "Restart anything that is still needed."
+
+    /// Moves tab `id`'s conversation into the project at `projectPath` (`flightdeck move`): the
+    /// tab is filed under that project AND its agent runs there.
+    ///
+    /// **Why filing alone is not enough.** A sidebar drag (`moveSession`) only refiles the tab;
+    /// `claude` keeps running in the old directory and writing the transcript there, because
+    /// `claude --resume` finds a conversation only under the project directory its cwd encodes.
+    /// So the conversation still belongs to the old project: a relaunch resumes it there, and
+    /// search lists it there. This moves the transcript into the new project's directory and
+    /// resumes `claude` in the new project, in the same tab, the way `/switch-account` moves one
+    /// between account homes.
+    ///
+    /// Answered before the move starts, like `requestAccountSwitch`: the agent that asked may be
+    /// the one the move retires.
+    func requestProjectMove(_ id: UUID, toProjectAt projectPath: String,
+                            directoryExists: (String) -> Bool = { path in
+                                var isDirectory: ObjCBool = false
+                                return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+                                    && isDirectory.boolValue
+                            }) -> WireProjectMoveResult {
+        guard let session = session(for: id) else {
+            return WireProjectMoveResult(ok: false, message: "No such tab.")
+        }
+        let target = URL(fileURLWithPath: projectPath, isDirectory: true).standardizedFileURL
+        guard directoryExists(target.path) else {
+            return WireProjectMoveResult(ok: false, message: "\(target.path) is not a directory.")
+        }
+        // The project's own recorded path when it is open, as `moveSession` files it.
+        let project = indexOfRepo(for: target).map { repos[$0].url } ?? target
+        if let refusal = projectMoveRefusal(for: session) {
+            return WireProjectMoveResult(ok: false, message: refusal)
+        }
+        let name = project.lastPathComponent
+        if Self.comparablePath(session.workingDirectory) == Self.comparablePath(project.path),
+           Self.comparablePath(session.transcriptDirectory) == Self.comparablePath(project.path) {
+            return WireProjectMoveResult(ok: true, message: "Already in “\(name)”.")
+        }
+        rollingOver.insert(id)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: self?.accountSwitchDelay ?? .zero)
+            await self?.beginProjectMove(id, to: project)
+        }
+        return WireProjectMoveResult(
+            ok: true,
+            message: "Moving this conversation to “\(name)”. Anything still running stops first and picks up again there.",
+            to: project.path)
+    }
+
+    private func projectMoveRefusal(for session: Session) -> String? {
+        let id = session.id
+        // Claude only, for now: its transcript is the one keyed by the agent's cwd. The others
+        // keep conversations by id, but none has been probed resuming from another directory.
+        guard session.agent == .claude else {
+            return "Only claude conversations can move to another project so far."
+        }
+        if session.cloudSessionID != nil {
+            return "This tab is a cloud session's local copy; it stays in its teleport worktree."
+        }
+        if swarmServiceIfBuilt?.agentRecord(id) != nil {
+            return "This tab is a swarm agent; its project is the swarm's."
+        }
+        if sleepController.asleep.contains(id) { return "This tab is asleep. Open it, then try again." }
+        if rollingOver.contains(id) { return "This conversation is already being moved." }
+        if accountIsMissing(for: session) { return "This tab's account is missing, so its transcript cannot be found." }
+        return nil
+    }
+
+    /// The move itself: wind the agent down, stop it, move its transcript, file the tab under
+    /// `project`, and resume it there. A transcript that cannot be moved leaves the agent
+    /// resuming where it was, filed where it was.
+    private func beginProjectMove(_ id: UUID, to project: URL) async {
+        defer { rollingOver.remove(id) }
+        guard session(for: id) != nil else { return }
+        let wound = await windDown(id)
+        guard let old = session(for: id) else { return }
+        // Before the agent is stopped, for `beginRequestedMove`'s reason. Seen live on
+        // 2026-11-07: a move made a minute after the display slept again retired the agent and
+        // left the tab with an inert terminal and no claude behind it.
+        guard await awaitTerminalCreatable() else {
+            notifier?.notify(sessionID: id, title: "Could not move to “\(project.lastPathComponent)”", subtitle: old.title,
+                             body: Self.displayAsleepMoveBody)
+            return
+        }
+
+        // `claude` encodes `process.cwd()`, which has symlinks resolved, into the transcript's
+        // directory name. The tab's project keeps the path as the user named it.
+        let cwd = project.resolvingSymlinksInPath().path
+        let root = transcriptsRoot(forAccount: old.accountID)
+        let name = "\(old.pinnedConversationID.uuidString.lowercased()).jsonl"
+        let source = [old.transcriptPath.map { URL(fileURLWithPath: $0) },
+                      expectedTranscriptURL(for: old, cwd: old.transcriptDirectory)]
+            .compactMap { $0 }.first(where: TransferFiles.exists)
+            ?? ClaudeConversationTransfer.find(name, under: root)
+        let destination = ClaudeSession.transcriptURL(
+            sessionID: old.pinnedConversationID, workingDirectory: cwd, projectsRoot: root)
+
+        // Retire the agent first, so nothing writes the source while it moves.
+        tearDownSurface(for: id)
+        daemonControl.terminate(id)
+        stopWatching(id)
+
+        var moved = true
+        if let source, source.standardizedFileURL != destination.standardizedFileURL {
+            do {
+                try TransferFiles.relocate(source, to: destination)
+                let sidecar = ClaudeConversationTransfer.sidecar(of: source, old)
+                if TransferFiles.exists(sidecar) {
+                    try TransferFiles.relocate(sidecar, to: ClaudeConversationTransfer.sidecar(of: destination, old))
+                }
+                let home = root.deletingLastPathComponent()
+                recordTranscriptMove(conversationID: old.pinnedConversationID.uuidString, agent: old.agent,
+                                     from: home, to: home,
+                                     files: [MovedTranscript(from: source.path, to: destination.path)],
+                                     reason: "move-project")
+            } catch {
+                moved = false
+                notifier?.notify(sessionID: id, title: "Could not move to “\(project.lastPathComponent)”", subtitle: old.title,
+                                 body: "Moving this conversation's transcript failed (\(error.localizedDescription)), so it resumed where it was.")
+            }
+        }
+
+        // Re-found: the tab may have closed while it wound down.
+        guard let at = locate(id) else { return }
+        if moved {
+            var updated = repos[at.repo].sessions[at.session]
+            updated.transcriptDirectory = cwd
+            if updated.transcriptPath != nil || source != nil { updated.transcriptPath = destination.path }
+            repos[at.repo].sessions[at.session] = updated
+            moveSession(id, toProjectAt: project)
+        }
+        statuses.removeValue(forKey: id)
+        // The anchor named the retired process; see `rollOver`.
+        anchors.removeValue(forKey: id)
+        guard let current = session(for: id) else { return }
+        resetComposerReadiness(for: id, conversation: current.pinnedConversationID)
+        persist()
+
+        let adapter = adapter(for: instance(for: current))
+        let command = adapter.resumeCommand(adapter.binding(for: current), current,
+                                            options(for: current, project: current.workingDirectory))
+        makeAttachSurface(id: id, typed: command)
+        report(terminalSize, to: id)
+        provider?.tick()
+        startWatching(tabID: id)
+
+        if let draft = wound.draft, !draft.isEmpty {
+            pendingDrafts[id] = DeferredPrompt(text: draft, deadline: now().addingTimeInterval(Self.draftRestoreWindow))
+        }
+        if wound.cutShort {
+            pendingPrompts[id] = DeferredPrompt(text: Self.projectMoveContinuePrompt,
+                                                deadline: now().addingTimeInterval(Self.resumePromptWindow))
+        }
+        if wound.draft == nil {
+            notifier?.notify(sessionID: id, title: "Unsent text not carried to “\(project.lastPathComponent)”", subtitle: current.title,
+                             body: "Flight Deck could not read this tab’s composer before moving it, so any text you had not sent stayed behind.")
+        }
+        objectWillChange.send()
     }
 
     /// Pastes each carried draft into its resumed agent's composer, once that composer is on
@@ -1984,7 +2182,8 @@ final class SessionStore: ObservableObject {
             // root or a relocated account is picked up rather than frozen here.
             adapter = GrokAdapter(home: { [weak self] in
                 self?.home(ofAccount: instance.account, agent: .grok) ?? AgentID.grok.builtInHome
-            }, orientation: AgentOrientation.text(root: AgentOrientation.root()))
+            }, orientation: AgentOrientation.text(root: AgentOrientation.root()),
+               orientationFile: AgentOrientation.file(root: AgentOrientation.root()))
         case .gemini:
             adapter = GeminiAdapter(paths: geminiPaths)
         case .opencode:
@@ -2031,6 +2230,16 @@ final class SessionStore: ObservableObject {
                 workingDirectory: { [weak self] conversationID in
                     self?.repos.flatMap(\.sessions)
                         .first { $0.pinnedConversationID == conversationID }?.transcriptDirectory
+                },
+                // The tab's daemon and shell: the grok under them is the one whose registry row
+                // says which session the tab is on (`GrokSessionFiles.successor`).
+                roots: { [weak self] conversationID in
+                    guard let self,
+                          let tab = self.repos.lazy.flatMap(\.sessions)
+                              .first(where: { $0.pinnedConversationID == conversationID })?.id
+                    else { return [] }
+                    return [self.daemonControl.daemonPID(tab), self.processRegistry.process(for: tab)?.identity.pid]
+                        .compactMap { $0 }
                 })
             runtimes[instance] = runtime
             return runtime
@@ -2625,6 +2834,15 @@ final class SessionStore: ObservableObject {
         // before `FlightDeckApp` attaches routing — and must still see it.
         service.encodeRouting = { [weak self] in self?.flightControlRouting }
         service.accountResolver = accounts
+        // Triage's visual offer lists the kinds the person's providers can make (wave 2). Only
+        // the app names a state directory, so a store a test builds offers none.
+        if intakesRoot != nil {
+            let providers = ProviderHost.live()
+            service.visualKinds = { providers.kinds(repo: $0) }
+        }
+        // Each intake's title is written by a model (`IntakeService.titleHeadless`); only the app
+        // names a state directory, so a store a test builds spawns no agent for it.
+        if intakesRoot != nil { service.titleHeadless = SystemHeadlessRunner() }
         // The model menus' lists, read from each CLI and kept in the state directory. Only the app
         // names a state directory, so a store a test builds spawns no CLI to list models.
         if intakesRoot != nil, let preferences {
@@ -2992,7 +3210,7 @@ final class SessionStore: ObservableObject {
     }
 
     /// `ensureTerminalCreatable`, for a caller that can afford to await instead of blocking.
-    /// The phone's `.newSession` is the only one. Behaviour is identical in every other
+    /// Every caller that can await should: see `DisplayWaker` for why blocking fails. Behaviour is identical in every other
     /// respect, including the `provider == nil` short-circuit inherited from `canCreateTerminal`.
     func awaitTerminalCreatable(_ policy: DisplayWakePolicy = .wakeIfNeeded) async -> Bool {
         if canCreateTerminal { lastFailedWake = nil; return true }
@@ -3044,7 +3262,7 @@ final class SessionStore: ObservableObject {
         // a NON-optional `AgentOptions`, and the adapter comes from the tab's instance, not
         // from `AgentID`.
         let adapter = adapter(for: instance(for: session))
-        let options = options(for: session.agent, project: session.workingDirectory)
+        let options = options(for: session, project: session.workingDirectory)
         let shell = preferences?.resolvedShell() ?? ShellResolver.resolve()
         let live = daemonControl.isLive(session.id)
         // A teleport tab with no transcript yet must teleport again: the launch command would
@@ -3707,6 +3925,8 @@ final class SessionStore: ObservableObject {
     ///   to true, preserving every existing desk caller's behaviour; `createSession` threads a
     ///   client's `false` through this same parameter for its claude branch. See
     ///   `select(_:selecting:)`.
+    /// - Parameter transcriptDirectory: where the agent runs when that is not the project, a
+    ///   worktree made for this tab. The tab stays filed under `url`; see `Session.transcriptDirectory`.
     /// - Parameter flywheelIdentity: the Agent-Mail identity this tab was already booted under,
     ///   or nil for every non-flywheel caller (the default, and ~140 existing call sites).
     ///   `createSession`'s claude branch is the only caller that ever passes non-nil — see
@@ -3717,7 +3937,7 @@ final class SessionStore: ObservableObject {
         in url: URL, at index: Int? = nil, account explicit: UUID? = nil,
         waking: DisplayWakePolicy = .wakeIfNeeded, selecting: Bool = true,
         flywheelIdentity: FlywheelIdentity? = nil, overrides: LaunchOverrides? = nil,
-        agent: AgentID = .claude, resolved: AccountResolution? = nil
+        agent: AgentID = .claude, resolved: AccountResolution? = nil, transcriptDirectory: String? = nil
     ) -> Session {
         guard ensureTerminalCreatable(waking) else {
             launchFailureReporter.report(.terminalUnavailable(displayAsleep: true))
@@ -3750,10 +3970,11 @@ final class SessionStore: ObservableObject {
         // home" forever — correct only by accident today, and wrong the moment the user adds a
         // second login or reassigns this project's default, which would silently move every
         // existing tab's conversation to a home it was never written in.
-        let session = Session(
-            title: nextSessionTitle(), workingDirectory: url.path, agent: agent, accountID: account?.id,
-            flywheelIdentity: flywheelIdentity
+        var session = Session(
+            title: nextSessionTitle(), workingDirectory: url.path, transcriptDirectory: transcriptDirectory,
+            agent: agent, accountID: account?.id, flywheelIdentity: flywheelIdentity
         )
+        session.launchOverrides = Self.kept(overrides)
         let adapter = adapter(for: instance(for: session))
         // `createSession` has already refused an override this agent cannot apply, so a failure
         // here is unreachable from it; the plain preferences are the right answer for any other
@@ -3795,15 +4016,15 @@ final class SessionStore: ObservableObject {
     @discardableResult
     func createSession(
         agent: AgentID, in directory: String, at index: Int? = nil, account explicit: UUID? = nil,
-        selecting: Bool = true, overrides: LaunchOverrides? = nil
+        selecting: Bool = true, overrides: LaunchOverrides? = nil, transcriptDirectory: String? = nil
     ) async -> Result<UUID, AgentLaunchError> {
         // Before anything else, covering both branches below: the codex branch calls
         // `addSession` directly rather than routing through `newSession(in:)`, so it does not
         // get that guard for free, and a codex tab created with the display asleep would
         // otherwise be born just as inert as the bug this exists to fix. Reported through
         // `launchFailureReporter` exactly as the neighbouring `launchAccount` failure branch
-        // does, just below.
-        guard ensureTerminalCreatable() else {
+        // does, just below. Awaited, never the blocking twin: see `DisplayWaker`.
+        guard await awaitTerminalCreatable() else {
             let error = AgentLaunchError.terminalUnavailable(displayAsleep: true)
             launchFailureReporter.report(error)
             return .failure(error)
@@ -3854,19 +4075,27 @@ final class SessionStore: ObservableObject {
             do {
                 identity = try await bootFlywheelIdentityIfNeeded(agent: agent, project: directory)
             } catch {
-                let failure = launchError(from: error)
+                let failure = launchError(from: error, agent: agent)
                 launchFailureReporter.report(failure)
                 return .failure(failure)
             }
+            // The boot above can take seconds, and the display can sleep while it runs. Woken
+            // here, awaited, because `newSession` can only wake it by blocking this actor, and
+            // a blocked actor does not see the wake (`DisplayWaker`). A wake that fails is
+            // `newSession`'s to report.
+            _ = await awaitTerminalCreatable()
             // `newSession` now owns the lease: it files it with the tab, or releases it if the
             // terminal cannot be created after all.
             leaseHandedOff = true
-            return .success(
-                newSession(
-                    in: url, at: index, account: explicit, selecting: selecting,
-                    flywheelIdentity: identity, overrides: overrides, agent: agent, resolved: resolution
-                ).id
+            let created = newSession(
+                in: url, at: index, account: explicit, selecting: selecting,
+                flywheelIdentity: identity, overrides: overrides, agent: agent, resolved: resolution,
+                transcriptDirectory: transcriptDirectory
             )
+            // Given a `resolved`, the terminal is the only thing `newSession` can refuse over, and it has
+            // already told the user. Its unfiled draft is not a tab, so this is not a success.
+            guard sessionExists(created.id) else { return .failure(.terminalUnavailable(displayAsleep: true)) }
+            return .success(created.id)
         }
 
         // Named before `prepare`, not after: `thread/name/set` is what commits the thread,
@@ -3878,8 +4107,8 @@ final class SessionStore: ObservableObject {
         // negotiation runs against — see `instance` below and `newSession` for why the stamp
         // cannot be deferred.
         let draft = Session(
-            title: nextSessionTitle(), workingDirectory: directory, agent: agent,
-            accountID: account?.id
+            title: nextSessionTitle(), workingDirectory: directory, transcriptDirectory: transcriptDirectory,
+            agent: agent, accountID: account?.id
         )
         let options = launchOptions
         // Resolved once, from the draft, and used for every registry the creation touches:
@@ -3924,7 +4153,7 @@ final class SessionStore: ObservableObject {
         do {
             binding = try await preparedAdapter(for: instance).prepare(for: draft, options: options)
         } catch {
-            let failure = launchError(from: error)
+            let failure = launchError(from: error, agent: agent)
             launchFailureReporter.report(failure)
             return .failure(failure)
         }
@@ -3937,7 +4166,7 @@ final class SessionStore: ObservableObject {
         do {
             fwIdentity = try await bootFlywheelIdentityIfNeeded(agent: agent, project: directory)
         } catch {
-            let failure = launchError(from: error)
+            let failure = launchError(from: error, agent: agent)
             launchFailureReporter.report(failure)
             return .failure(failure)
         }
@@ -3945,10 +4174,11 @@ final class SessionStore: ObservableObject {
         // Rebuilt rather than mutated so the tab is pinned to what codex actually named,
         // including the rollout path it reported. `id` is carried over so the title minted
         // above still belongs to this tab.
-        let session = Session(
+        var session = Session(
             id: draft.id,
             title: draft.title,
             workingDirectory: directory,
+            transcriptDirectory: transcriptDirectory,
             pinnedConversationID: binding.conversationID,
             agent: agent,
             // Carried over from the draft, like `id`: the tab has to keep the account its
@@ -3957,12 +4187,15 @@ final class SessionStore: ObservableObject {
             transcriptPath: binding.transcriptURL?.path,
             flywheelIdentity: fwIdentity
         )
+        session.launchOverrides = Self.kept(overrides)
         // One of the three places a codex pin is first established — see
         // `codexThreadsEverPinned`. Recorded here rather than left to `repinCodex`, which this
         // path never calls: a thread this tab was born on must stay untakeable by its
         // neighbours even after the tab is closed.
         if agent == .codex { codexThreadsEverPinned.insert(binding.conversationID) }
         let adapter = adapter(for: instance)
+        // `prepare` and the boot above can take seconds, and the display can sleep while they run.
+        _ = await awaitTerminalCreatable()
         addSession(
             session,
             in: url,
@@ -3976,7 +4209,7 @@ final class SessionStore: ObservableObject {
     }
 
     /// How long `bootFlywheelIdentityIfNeeded` waits for `am macros start-session` before
-    /// giving up. A generous budget — `am` shells out to its own store on first run.
+    /// giving up, not counting its wait for a turn in `AgentMailBootQueue`. A generous budget — `am` shells out to its own store on first run.
     ///
     /// This is a real wall-clock bound, including against a truly hung `am`: the race below
     /// cancels the boot child task on timeout, and `SystemFlywheelProcessRunner.run` is
@@ -4030,17 +4263,19 @@ final class SessionStore: ObservableObject {
         let coordinator = flywheelCoordinator
         let program = FlywheelProgram.rawValue(for: agent)
         let seconds = Self.flywheelBootTimeout
-        return try await withThrowingTaskGroup(of: FlywheelIdentity.self) { group in
-            group.addTask {
-                try await coordinator.boot(project: key, program: program, model: model, name: name)
+        return try await AgentMailBootQueue.shared.inTurn {
+            try await withThrowingTaskGroup(of: FlywheelIdentity.self) { group in
+                group.addTask {
+                    try await coordinator.boot(project: key, program: program, model: model, name: name)
+                }
+                group.addTask {
+                    try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                    throw FlywheelBootTimedOut()
+                }
+                defer { group.cancelAll() }
+                guard let first = try await group.next() else { throw FlywheelBootTimedOut() }
+                return first
             }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                throw FlywheelBootTimedOut()
-            }
-            defer { group.cancelAll() }
-            guard let first = try await group.next() else { throw FlywheelBootTimedOut() }
-            return first
         }
     }
 
@@ -4582,7 +4817,10 @@ final class SessionStore: ObservableObject {
     /// `String(describing:)` is `transportClosed` — an alert that shows either has told the
     /// user nothing. The one exception is a remote error, whose message comes from codex and
     /// is the most specific thing anyone knows about the failure ("cwd is not trusted").
-    private func launchError(from error: Error) -> AgentLaunchError {
+    ///
+    /// `agent` is the agent a launch was for. Without one (a project-setup failure) the default
+    /// branch has no agent to name.
+    private func launchError(from error: Error, agent: AgentID? = nil) -> AgentLaunchError {
         switch error {
         case let launch as AgentLaunchError:
             return launch
@@ -4597,9 +4835,8 @@ final class SessionStore: ObservableObject {
         case let openCode as OpenCodeError:
             return .agentFailed(agent: "OpenCode", why: openCode.errorDescription ?? String(describing: openCode))
         default:
-            return .prepareFailed(
-                (error as? LocalizedError)?.errorDescription ?? String(describing: error)
-            )
+            let why = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+            return agent.map { .agentFailed(agent: $0.displayName, why: why) } ?? .prepareFailed(why)
         }
     }
 
@@ -5041,6 +5278,7 @@ final class SessionStore: ObservableObject {
                 },
                 cloudSessionID: entry.cloudSessionID.map(CloudSessionID.init(rawValue:))
             )
+            session.launchOverrides = entry.launchOverrides
             // Seeded from every restored codex pin, orphaned tabs included — see
             // `codexThreadsEverPinned`. An orphan is exactly the case that matters: it never
             // resumes and never re-pins, so this is the only chance to record the thread it
@@ -5119,7 +5357,7 @@ final class SessionStore: ObservableObject {
                     // up its project's overrides rather than the first repo's — and a
                     // session restored inside a worktree still gets its project's, which
                     // resolving from the transcript directory would silently lose.
-                    options(for: session.agent, project: entry.workingDirectory)
+                    options(for: session, project: entry.workingDirectory)
                 )
             }
             insertSession(session, in: url, initialInput: initialInput, deferSurface: rebuildsWorktree)
@@ -5452,7 +5690,7 @@ final class SessionStore: ObservableObject {
             // The tab's own agent: codex and OpenCode both restore through here (every agent
             // that negotiates identity does), and OpenCode's `rebind` creates a fresh session
             // with these options when the pinned one was deleted.
-            let options = options(for: session.agent, project: session.workingDirectory)
+            let options = options(for: session, project: session.workingDirectory)
 
             var binding = adapter.binding(for: session)
             if prepared != nil,
@@ -5769,7 +6007,8 @@ final class SessionStore: ObservableObject {
                     accountID: $0.accountID,
                     transcriptPath: $0.transcriptPath,
                     flywheelAgentName: $0.flywheelIdentity?.agentName,
-                    cloudSessionID: $0.cloudSessionID?.rawValue
+                    cloudSessionID: $0.cloudSessionID?.rawValue,
+                    launchOverrides: $0.launchOverrides
                 )
             },
             projects: repos.map { .init(path: $0.url.path, isCollapsed: $0.isCollapsed) },
@@ -6045,6 +6284,7 @@ final class SessionStore: ObservableObject {
         // rather than inheriting one from a session that is over.
         promptQueue.removeValue(forKey: id)
         promptTypingLogged.removeValue(forKey: id)
+        voiceHoldLogged.removeValue(forKey: id)
         attachedToLiveDaemon.removeValue(forKey: id)
         acceptedPromptTokens.removeValue(forKey: id)
         answeredPromptTokens.removeValue(forKey: id)
@@ -6644,7 +6884,7 @@ final class SessionStore: ObservableObject {
                 session,
                 // From the tab's *project*, not from wherever it was last writing, so a tab
                 // reopened inside a worktree still gets its project's overrides.
-                options(for: session.agent, project: session.workingDirectory)
+                options(for: session, project: session.workingDirectory)
             )
         }
 
@@ -6899,7 +7139,7 @@ final class SessionStore: ObservableObject {
                     let adapter = self.adapter(for: self.instance(for: rebuilt))
                     resume = adapter.resumeCommand(
                         adapter.binding(for: rebuilt), rebuilt,
-                        self.options(for: rebuilt.agent, project: rebuilt.workingDirectory))
+                        self.options(for: rebuilt, project: rebuilt.workingDirectory))
                 }
                 guard self.makeAttachSurface(id: id, typed: resume) != nil else { return }
                 self.report(self.terminalSize, to: id)
@@ -7475,10 +7715,27 @@ final class SessionStore: ObservableObject {
     /// button go through `newSessionBelowActive`/`addProject` instead — so there is no caller
     /// that would ever want `true` here. A client's `+` must not move the desk's selection off
     /// whatever is on screen. See `select(_:selecting:)`.
-    @discardableResult
-    func newSession(inProject id: Repo.ID) -> Session? {
+    ///
+    /// Waits for the launch and returns its real result: the new tab's id, or why it failed.
+    /// `newClaudeTab` cannot be used here. In an Agent Mail project it starts the launch in a
+    /// background task and returns a placeholder at once, so a caller that checks the
+    /// placeholder reports `launch_failed` for every launch there, including the ones that
+    /// open a tab a moment later. A refusal that gives no reason has a nil `error`.
+    ///
+    /// `transcriptDirectory` runs the tab somewhere other than the project (a worktree made for
+    /// it), still filed under the project.
+    func newSession(inProject id: Repo.ID, transcriptDirectory: String? = nil) async -> Result<UUID, NewTabRefusal>? {
         guard let index = repos.firstIndex(where: { $0.id == id }) else { return nil }
-        return newClaudeTab(in: repos[index].url, selecting: false)
+        let url = repos[index].url
+        if preferences?.projectSettings(url.path).flywheelEnabled == true {
+            return await createSession(agent: .claude, in: url.path, selecting: false,
+                                       transcriptDirectory: transcriptDirectory)
+                .mapError { NewTabRefusal(error: $0) }
+        }
+        // `newSession(in:)` returns an unfiled draft when it refuses a launch. It reports the
+        // reason to the user itself and does not return it.
+        let session = newSession(in: url, selecting: false, transcriptDirectory: transcriptDirectory)
+        return sessionExists(session.id) ? .success(session.id) : .failure(NewTabRefusal(error: nil))
     }
 
     func setCollapsed(_ isCollapsed: Bool, forProjectAt id: Repo.ID) {
@@ -8065,11 +8322,42 @@ final class SessionStore: ObservableObject {
         let token: UUID
         /// When it stops being worth typing. See `phonePromptWindow`.
         let deadline: Date
+        /// Spoken on the phone. Typing it writes a voice-turn marker; see `VoiceTurnWriter`.
+        let voice: Bool
+        /// When `submitPrompt` accepted it. Kept by a restart requeue, which re-queues the same
+        /// entry, so a retyped prompt does not earn a fresh freshness window.
+        let enqueuedAt: Date
     }
+
+    /// Writes the voice-turn marker when a spoken prompt is typed. Replaced in tests.
+    var voiceTurns = VoiceTurnWriter()
 
     /// FIFO per tab. Internal rather than private so tests can watch a deferral stay
     /// deferred, in the same style as `pendingPrompts`; nothing outside this type writes it.
     private(set) var promptQueue: [UUID: [QueuedPrompt]] = [:]
+
+    /// A prompt `flushPromptQueue` typed, and the claude process it was typed into.
+    struct TypedPrompt: Equatable {
+        let prompt: QueuedPrompt
+        let typedAt: Date
+        /// `anchors[id]` when it was typed. `nil` means no process was known, and then a
+        /// restart cannot be told apart from the same process, so nothing is retyped.
+        let anchor: ConversationPin.Anchor?
+    }
+
+    /// Prompts typed into each tab, kept until their `phonePromptWindow` ends.
+    ///
+    /// **This is what a restarted claude gets back.** Typed into a busy claude, a prompt waits
+    /// in claude's in-memory queue until the running tool call returns. If the process exits
+    /// before then, the prompt is lost, even though `promptTyped` has already told the phone it
+    /// was typed. When `applyRegistry` sees a new process for the same conversation, it puts
+    /// back into `promptQueue` each prompt that went into a different process and that the
+    /// transcript shows still queued (`ClaudeQueueLedger`). See `requeuePromptsLostInRestart`.
+    ///
+    /// **Kept across `closeSession`, unlike `promptQueue`.** The usual restart is a close and a
+    /// reopen with the same tab id, and that is when these prompts need retyping. If the tab
+    /// is never reopened, the entries expire with their window.
+    private(set) var typedPrompts: [UUID: [TypedPrompt]] = [:]
 
     /// What `flushPromptQueue(_:)` last wrote to the typing log for each tab's head prompt:
     /// which token, and the `inject` result once one was logged (nil = only "attempt" so far).
@@ -8080,6 +8368,11 @@ final class SessionStore: ObservableObject {
     /// change of outcome are news. Pruned in `flushPromptQueue()` to the tabs that still have a
     /// queue, and dropped on close, so a retired entry cannot leak or suppress a later one.
     private var promptTypingLogged: [UUID: (token: UUID, started: Bool?)] = [:]
+
+    /// The spoken prompt each tab last logged as held for its agent to go idle, so a wait of
+    /// minutes writes one `voiceHeld` line rather than one per tick. Pruned with
+    /// `promptTypingLogged`.
+    private var voiceHoldLogged: [UUID: UUID] = [:]
 
     /// How long a phone-sent prompt stays worth typing.
     ///
@@ -8145,7 +8438,7 @@ final class SessionStore: ObservableObject {
     /// `onSent` — the point where the text actually lands in the pty, which for a queued
     /// prompt can be well after this call returns.
     @discardableResult
-    func submitPrompt(_ raw: String, token: UUID, to id: UUID) -> PromptDispatch {
+    func submitPrompt(_ raw: String, token: UUID, to id: UUID, voice: Bool = false) -> PromptDispatch {
         guard let at = locate(id) else { return .unknownSession }
         guard repos[at.repo].sessions[at.session].agent.textChannel != nil else {
             return .unsupportedAgent
@@ -8174,7 +8467,8 @@ final class SessionStore: ObservableObject {
         promptQueue[id, default: []].append(
             QueuedPrompt(
                 text: text.value, token: token,
-                deadline: now().addingTimeInterval(Self.phonePromptWindow)
+                deadline: now().addingTimeInterval(Self.phonePromptWindow),
+                voice: voice, enqueuedAt: now()
             )
         )
         // Tried at once rather than left for the next registry tick, so an idle tab feels
@@ -8243,7 +8537,52 @@ final class SessionStore: ObservableObject {
     /// often not a status change at all, so gating the retry on one would strand it.
     private func flushPromptQueue() {
         promptTypingLogged = promptTypingLogged.filter { promptQueue[$0.key] != nil }
+        voiceHoldLogged = voiceHoldLogged.filter { promptQueue[$0.key] != nil }
+        if !typedPrompts.isEmpty {
+            let currentTime = now()
+            typedPrompts = typedPrompts
+                .mapValues { $0.filter { currentTime < $0.prompt.deadline } }
+                .filter { !$0.value.isEmpty }
+        }
         for id in promptQueue.keys { flushPromptQueue(id) }
+    }
+
+    /// A new claude process now backs `tab`'s conversation. Puts back into `promptQueue`, at
+    /// the front and in their original order, the prompts typed into an earlier process that
+    /// its transcript shows were still in claude's queue when it stopped. See `typedPrompts`.
+    ///
+    /// Each prompt keeps its token and its deadline. The phone's outbox is matched on the
+    /// token, so a second `promptTyped` is a no-op there. The deadline is still the one from
+    /// `submitPrompt`, so a prompt older than `phonePromptWindow` expires through the queue's
+    /// own path, and the phone hears `promptExpired` rather than nothing.
+    private func requeuePromptsLostInRestart(_ tab: UUID, to anchor: ConversationPin.Anchor) {
+        guard let typed = typedPrompts[tab], let session = session(for: tab) else { return }
+        // Only prompts typed into some other process. One typed into this same process is
+        // still in its queue. That happens when an anchor drops for a tick and comes back,
+        // which a second account's first scan causes.
+        let earlier = typed.filter { $0.anchor != nil && $0.anchor != anchor }
+        guard let since = earlier.map(\.typedAt).min() else { return }
+        // Every prompt in `earlier` is settled now. The ones the old process took are done,
+        // and the ones it did not take go back in the queue. None of them may be checked a
+        // second time.
+        typedPrompts[tab] = typed.filter { !earlier.contains($0) }
+        if typedPrompts[tab]?.isEmpty == true { typedPrompts.removeValue(forKey: tab) }
+        // Claude stamps the enqueue about when the Return lands, which can be a moment before
+        // `onSent` runs. A second of slack covers that, and a restart takes longer than that.
+        var orphaned = ClaudeQueueLedger.orphanedEnqueues(
+            in: expectedTranscriptURL(for: session, cwd: session.transcriptDirectory),
+            since: since.addingTimeInterval(-1))
+        let queued = Set(promptQueue[tab, default: []].map(\.token))
+        var lost: [QueuedPrompt] = []
+        for entry in earlier.sorted(by: { $0.typedAt < $1.typedAt }) {
+            let text = ClaudeQueueLedger.comparable(entry.prompt.text)
+            guard !queued.contains(entry.prompt.token),
+                  let index = orphaned.firstIndex(of: text) else { continue }
+            orphaned.remove(at: index)
+            lost.append(entry.prompt)
+        }
+        guard !lost.isEmpty else { return }
+        promptQueue[tab] = lost + promptQueue[tab, default: []]
     }
 
     /// One tab's turn at the input box.
@@ -8286,6 +8625,32 @@ final class SessionStore: ObservableObject {
         // resume queue holds text that stops making sense in two minutes. This queue has
         // fifteen.
         guard pendingRenames[id] == nil, pendingPrompts[id] == nil else { return }
+        // **A spoken prompt waits for the turn to end; a typed one does not.** Typed mid-turn,
+        // claude holds the text in its own queue, and the RUNNING turn's `Stop` fires
+        // `voice-turn.sh`, which deletes the marker before the spoken prompt's turn starts (or
+        // claude folds it into the running turn, and no `UserPromptSubmit` ever matches it).
+        // Either way the reply is unconditioned, and the phone, whose voice turn starts on
+        // `promptTyped`, reads the previous turn's reply as the answer. Held until idle, the
+        // marker, the hook and the phone's tracker all line up on one turn. Not `.waiting`
+        // either: a dialog is still the old turn. The 60 s freshness rule in
+        // `VoiceTurnWriter` still runs at typing time, so a prompt that waited out a long
+        // turn is typed as an ordinary one. Entries behind a voice head wait with it: the
+        // queue is FIFO, and two messages typed in order arrive in order.
+        //
+        // **The main agent's activity, not the tab's.** `activity` folds background subagents
+        // in (`SessionStatus.tree`), so a coordinator idle at its prompt reads busy for as
+        // long as its subagents run, and a spoken prompt would wait them out, lose its marker
+        // at 60 s and expire at 900. The agent is what takes the prompt as a new turn, so
+        // `agentActivity` is the one asked; it still reports `.waiting` for a dialog.
+        if head.voice, statuses[id]?.agentActivity != .idle {
+            // Once per prompt: the registry tick retries this at 2 Hz. Without a line, a
+            // prompt waiting here looks exactly like one that was never sent.
+            if voiceHoldLogged[id] != head.token {
+                voiceHoldLogged[id] = head.token
+                logPromptTyping("voiceHeld", for: id)
+            }
+            return
+        }
         // Same token, same refusal as last time writes nothing and reads no viewport: see
         // `promptTypingLogged`. A new head token starts over, so each prompt is still traced.
         if promptTypingLogged[id]?.token != head.token {
@@ -8304,6 +8669,18 @@ final class SessionStore: ObservableObject {
                 self.promptQueue[id]?.removeFirst()
                 if self.promptQueue[id]?.isEmpty == true {
                     self.promptQueue.removeValue(forKey: id)
+                }
+                var typed = self.typedPrompts[id, default: []]
+                typed.append(TypedPrompt(prompt: head, typedAt: self.now(), anchor: self.anchors[id]))
+                if typed.count > Self.maxRememberedPromptTokens {
+                    typed.removeFirst(typed.count - Self.maxRememberedPromptTokens)
+                }
+                self.typedPrompts[id] = typed
+                // At the moment of typing, not acceptance: a queued prompt must not leave a
+                // marker behind for whatever is typed at the desk before it flushes. A restart
+                // requeue lands here again with the same token, which overwrites the same file.
+                if head.voice {
+                    self.voiceTurns.promptTyped(tab: id, token: head.token, enqueuedAt: head.enqueuedAt)
                 }
                 self.emit([.promptTyped(id: id, token: head.token)])
             }
@@ -8723,7 +9100,11 @@ final class SessionStore: ObservableObject {
     ) -> AnswerDispatch {
         guard let at = locate(id) else { return .unknownSession }
         let agent = repos[at.repo].sessions[at.session].agent
-        guard (agent == .claude || agent == .codex), let driver = agent.dialogDriver else { return .unsupportedAgent }
+        let trustScreen = agent.trustScreen
+        // grok is here for its folder-trust screen alone (`GrokTrustScreen`); every other grok
+        // dialog is answered by the transcript-derived path in `answerPrompt`.
+        guard agent == .claude || agent == .codex || trustScreen != nil, let driver = agent.dialogDriver
+        else { return .unsupportedAgent }
         if answeredPromptTokens[id, default: []].contains(token) { return .duplicate }
         guard statuses[id]?.activity == .waiting else { return .notWaiting }
         guard let injector = injector(for: id) else {
@@ -8738,7 +9119,11 @@ final class SessionStore: ObservableObject {
             recordScreenAbort(.unreadableBeforePress)
             return .unreadableScreen
         }
-        let parseScreen: (String) -> OpenPrompt? = agent == .codex ? CodexScreenPrompt.read : { ScreenPromptReader.read(inViewport: $0) }
+        let parseScreen: (String) -> OpenPrompt? = switch agent {
+        case .codex: CodexScreenPrompt.read
+        case .claude: { ScreenPromptReader.read(inViewport: $0) }
+        default: { trustScreen?.read(inViewport: $0)?.prompt }
+        }
         guard let seen = parseScreen(viewport), seen.callID == call else {
             recordScreenAbort(.screenPromptChanged)
             return .promptChanged
@@ -8746,7 +9131,14 @@ final class SessionStore: ObservableObject {
 
         if answer == .deny {
             remember(answered: token, for: id)
-            driver.deny(injector)
+            // A screen answered by key is declined by the key its decline row prints; Escape or
+            // Ctrl+C on it is a guess nobody probed.
+            if let trust = trustScreen?.read(inViewport: viewport), let keys = trust.keys,
+               let decline = trust.declineRow {
+                injector.sendCharacterKey(keys[decline])
+            } else {
+                driver.deny(injector)
+            }
             return .dispatched
         }
 
@@ -8809,15 +9201,22 @@ final class SessionStore: ObservableObject {
             // interlock — which requires them — reads nothing on it. Its own reader carries the
             // same two facts, the cursor and each row's words, and the same checks are made of
             // them: before any key, and again after the arrows, before the Return.
-            if let trust = ScreenPromptReader.workspaceTrust(inViewport: viewport) {
+            if let trust = trustScreen?.read(inViewport: viewport) {
                 guard trust.rows.indices.contains(index), trust.rows[index] == label else {
                     recordScreenAbort(.screenRowMismatch, focused: trust.focused, viewport: viewport)
                     return .unreadableScreen
                 }
+                // A screen with no cursor to drive (grok's) is answered by the row's own key:
+                // one press, after the identity and row checks above, and nothing to land on.
+                if let keys = trust.keys {
+                    remember(answered: token, for: id)
+                    injector.sendCharacterKey(keys[index])
+                    return .dispatched
+                }
                 return drive(
                     from: trust.focused, to: index,
                     confirm: {
-                        guard let landed = ScreenPromptReader.workspaceTrust(inViewport: $0) else { return false }
+                        guard let landed = trustScreen?.read(inViewport: $0) else { return false }
                         return landed.focused == index && landed.rows[index] == label
                             && landed.prompt.callID == call
                     },
@@ -10566,6 +10965,10 @@ final class SessionStore: ObservableObject {
     /// `FleetReplicator`'s DEBUG drift check.
     func viewport(of id: UUID) -> String? { injector(for: id)?.readViewport() }
 
+    /// The tab's keyboard, for `GrokPlanDriver`: a plan review is answered by key and nothing
+    /// else carries it.
+    func planInjector(for id: UUID) -> TextInjecting? { injector(for: id) }
+
     func sessionExists(_ id: UUID) -> Bool { locate(id) != nil }
 
     /// The project half of `sessionExists`, for the commands whose only precondition is that
@@ -10774,6 +11177,7 @@ final class SessionStore: ObservableObject {
     /// Safe to run twice in one instant: every flush below is idempotent and
     /// deadline-guarded, and `inject` refuses re-entry for a tab already mid-settle.
     private func maintenanceTick() {
+        refreshRegistrylessTrustScreens()
         // First: a carried draft goes back into its composer before anything else is typed
         // there, so every later injection (which preserves drafts) types around it.
         flushPendingDrafts()
@@ -10799,7 +11203,18 @@ final class SessionStore: ObservableObject {
         flushPluginReloads()
         // Throttled inside: a tab's pool lease follows its agent process (see the method).
         reconcileTabLeasesIfDue()
+        // A fleet with no claude tab has no registry beat, and `applyRegistry` is the only
+        // other caller: without this a grok plan under review was never polled, so it never
+        // became a gate (measured live, 2026-11-04). When the registry did poll this beat, skip.
+        if lastPlanGatePoll.map({ now().timeIntervalSince($0) >= Self.planGatePollInterval }) ?? true {
+            pollPlanGates()
+        }
     }
+
+    /// When `pollPlanGates()` last ran, so `maintenanceTick` polls only on beats the registry
+    /// did not. Longer than one 500 ms beat, so a claude fleet keeps its single poll per beat.
+    private var lastPlanGatePoll: Date?
+    static let planGatePollInterval: TimeInterval = 0.75
 
     /// Rebuilds `statuses` from a registry scan and keeps each tab's anchor current.
     /// Entries for processes Flight Deck does not own are dropped: the registry lists
@@ -10839,6 +11254,12 @@ final class SessionStore: ObservableObject {
             let priorAnchor = anchors[tab]
             anchors[tab] = resolution.anchor
             guard let session = session(for: tab) else { continue }
+            // A new process for the same conversation is a restart. The prompts claude had
+            // queued but not taken died with the old process. See `typedPrompts`.
+            if let anchor = resolution.anchor, anchor != priorAnchor,
+               resolution.conversationID == session.pinnedConversationID {
+                requeuePromptsLostInRestart(tab, to: anchor)
+            }
             // **A tab with no live `claude` behind it stops reading `.live`.** Neither agent
             // reliably announces its own death — `SessionReaper`'s `SIGHUP → SIGTERM →
             // SIGKILL` escalation means the `SessionEnd` hook usually never fires, and codex
@@ -10954,8 +11375,16 @@ final class SessionStore: ObservableObject {
             // a tab under a phantom project every time `EnterWorktree` ran. Moving into a
             // project that is *already* open remains allowed: the resumed-into-another-
             // project case §7 of the pinning design describes.
+            //
+            // And only when `claude` has moved: a directory it was already writing from (the
+            // tab's `transcriptDirectory` before this tick) is no evidence about the project.
+            // A tab filed under another project by hand runs `claude` in its old directory, and
+            // every tick reports that directory. Read as a move, it put the tab back in its old
+            // project one tick after the user moved it (`moveSession`, `openConversation` with
+            // `--project`).
             if let reported = resolution.reportedDirectory,
                Self.comparablePath(reported) != Self.comparablePath(session.workingDirectory),
+               Self.comparablePath(reported) != Self.comparablePath(session.transcriptDirectory),
                let destination = indexOfRepo(
                    for: URL(fileURLWithPath: reported, isDirectory: true)
                ) {
@@ -11076,6 +11505,7 @@ final class SessionStore: ObservableObject {
     /// that is a tick late is a poll, not a failure.
     private func pollPlanGates() {
         guard let planGates else { return }
+        lastPlanGatePoll = now()
         Task { @MainActor [weak self] in
             await planGates.refresh()
             self?.deliverPlanGateNotifications()
@@ -11675,7 +12105,8 @@ final class SessionStore: ObservableObject {
         for id in waitingIDs {
             // A tab on claude's folder-trust screen has no transcript to probe, and no reason
             // to sit out the debounce below: the screen is all there is, and it is unambiguous.
-            if trustScreenTabs.contains(id), let trust = trustScreen(for: id) {
+            if trustScreenTabs.contains(id) || registrylessTrustTabs.contains(id),
+               let trust = trustScreen(for: id) {
                 calls[id] = trust.prompt.callID
                 offers[id] = trust.prompt
                 stuckPromptEpisodes[id] = nil
@@ -11754,21 +12185,59 @@ final class SessionStore: ObservableObject {
         return ScreenPromptReader.read(inViewport: viewport)
     }
 
-    /// claude's folder-trust screen, when that is what a claude tab is showing. Same rules as
-    /// `screenPrompt(for:)`: claude only, never a sleeping or rolling-over tab, and served from
-    /// the viewport cache.
+    /// A folder-trust screen, when that is what a tab is showing — read with its own agent's
+    /// grammar (`AgentAdapter.trustScreen`; claude's and grok's). Same rules as
+    /// `screenPrompt(for:)`: never a sleeping or rolling-over tab, and served from the viewport
+    /// cache.
     func trustScreen(for id: UUID) -> ScreenPromptReader.WorkspaceTrust? {
-        guard let at = locate(id), repos[at.repo].sessions[at.session].agent == .claude,
+        guard let at = locate(id),
+              let reader = repos[at.repo].sessions[at.session].agent.trustScreen,
               !rollingOver.contains(id),
               let viewport = (injectorOverride ?? surfaces[id])?.readViewport()
         else { return nil }
-        return ScreenPromptReader.workspaceTrust(inViewport: viewport)
+        return reader.read(inViewport: viewport)
     }
 
     /// Claude tabs the last registry tick found with no row and a folder-trust screen up — the
     /// tabs whose `waiting` came from the screen rather than from claude, and the only ones the
     /// trust card and the automatic answer are asked about.
     private var trustScreenTabs: Set<UUID> = []
+
+    /// The same, for agents with **no status registry** (grok): tabs whose `waiting` this store
+    /// put there from a trust screen, because nothing else reports for an agent that has not
+    /// created its session yet. Kept apart from `trustScreenTabs`, which `applyRegistry` rebuilds
+    /// from claude's rows on every tick, and which alone the automatic carry-over answer
+    /// (`answerTrustScreensTrustedElsewhere`, a claude-account feature) walks.
+    private var registrylessTrustTabs: Set<UUID> = []
+
+    /// Gives a registry-less agent's tab on its folder-trust screen the status claude's registry
+    /// tick gives its own: `waiting`, for "folder trust". Run from `maintenanceTick`, which
+    /// every fleet has, since grok has no registry tick of its own.
+    ///
+    /// **Only a tab that is idle or has no status yet is read**, plus the tabs this put there:
+    /// a grok tab mid-turn, or waiting on a permission card its runtime reported, never has its
+    /// screen read for this, so the poll costs nothing while a session runs. When the screen is
+    /// gone the status goes back to `idle`; from there grok's own events (`GrokRuntime`) take
+    /// over, as they did before.
+    private func refreshRegistrylessTrustScreens() {
+        var next = statuses
+        var tabs: Set<UUID> = []
+        for session in repos.flatMap(\.sessions)
+        where !session.agent.hasStatusRegistry && session.agent.trustScreen != nil {
+            let id = session.id
+            let ours = registrylessTrustTabs.contains(id)
+            guard ours || statuses[id] == nil || statuses[id]?.activity == .idle else { continue }
+            if trustScreen(for: id) != nil {
+                next[id] = SessionStatus(activity: .waiting, waitingFor: "folder trust")
+                tabs.insert(id)
+            } else if ours {
+                next[id] = SessionStatus.tree(agent: .idle, waitingFor: nil, subagentCount: subagentCounts[id] ?? 0)
+            }
+        }
+        guard tabs != registrylessTrustTabs || next != statuses else { return }
+        registrylessTrustTabs = tabs
+        commitStatuses(next, backgroundWork: backgroundWorkSessions)
+    }
 
     /// One trust screen as the automatic answer sees it.
     private struct TrustScreenSighting {
@@ -12013,6 +12482,27 @@ final class SessionStore: ObservableObject {
               let injector = injector(for: id) else { return false }
         sendInterruptKey(id, to: injector)
         return true
+    }
+
+    /// `FleetCommand.interruptSession`: stop the turn a tab's agent is running, for the CLI and a
+    /// phone. Returns the wire code of a refusal, or nil when the stop was sent.
+    ///
+    /// The same guard as `interruptTurn`, with each refusal named: an idle tab would lose its
+    /// draft to the key, and a waiting tab's key is a denial, which `prompt.answer` and
+    /// `prompt.abort` already say with a call in hand. An agent with an API stop (opencode)
+    /// takes that instead of the key.
+    func interruptSession(_ id: UUID) -> String? {
+        guard let session = session(for: id) else { return "unknown_session" }
+        guard let status = statuses[id] else { return "not_busy" }
+        if status.activity == .waiting { return "waiting" }
+        guard status.agentActivity == .busy else { return "not_busy" }
+        if let responder = session.agent.promptResponder, let target = agentTarget(for: id),
+           responder.interruptTurn(for: target) {
+            return nil
+        }
+        guard let injector = injector(for: id) else { return "unreadable_screen" }
+        sendInterruptKey(id, to: injector)
+        return nil
     }
 
     /// The agent's own stop key: Escape for claude and codex, Ctrl+C for grok, whose Escape
@@ -12326,6 +12816,15 @@ final class SessionStore: ObservableObject {
         // `sessions.json`.
         case .lifecycle(let readiness):
             composerReadinessByTab[tabID] = readiness
+            // An agent with no status registry (grok) has no row to lose when it exits, so its
+            // last report would read idle at a bare shell for good. `.absent` is its exit:
+            // the status goes, as a claude tab's does when its registry row does.
+            if readiness == .absent, statuses[tabID] != nil,
+               session(for: tabID)?.agent.hasStatusRegistry == false {
+                var next = statuses
+                next.removeValue(forKey: tabID)
+                commitStatuses(next, backgroundWork: backgroundWorkSessions)
+            }
         case .rebound(let binding):
             repinRebound(tabID, to: binding)
         }
@@ -12652,3 +13151,9 @@ enum AnswerAbortLog {
 final class IntakeRetentionTicker {}
 
 extension SessionStore: SessionCommandSink {}
+
+/// Why `SessionStore.newSession(inProject:)` opened no tab. `error` is nil when the launch path
+/// that refused does not return its reason.
+struct NewTabRefusal: Error {
+    let error: AgentLaunchError?
+}

@@ -1,0 +1,67 @@
+# Flight Deck's bundled Mermaid diagrams (planning v2 §8, §9), as a contract-1 provider folder.
+# Data only: the agent writes Mermaid source, and the app draws it with the vendored, hash-checked
+# mermaid.min.js (Resources/Visuals/mermaid). There is no generator to run.
+id = "fd.diagram.mermaid"
+name = "Mermaid diagrams"
+version = "1.0.0"
+contract = 1
+
+[[kind]]
+id = "diagram.sequence"
+summary = "Message order between named participants"
+output = "mermaid"
+entry = "diagram.mmd"
+pins = "nodes"
+states = []
+sizes = ["default"]
+cost = { seconds = 20, tokens = 6000 }
+instructions = "kinds/diagram.sequence.md"
+assets = []
+
+[[kind]]
+id = "diagram.component"
+summary = "The parts of a system and what connects them (a flowchart of components)"
+output = "mermaid"
+entry = "diagram.mmd"
+pins = "nodes"
+states = []
+sizes = ["default"]
+cost = { seconds = 20, tokens = 6000 }
+instructions = "kinds/diagram.component.md"
+assets = []
+
+[[kind]]
+id = "diagram.flow"
+summary = "Steps and decisions in order: a process, a request path, a data flow"
+output = "mermaid"
+entry = "diagram.mmd"
+pins = "nodes"
+states = []
+sizes = ["default"]
+cost = { seconds = 20, tokens = 6000 }
+instructions = "kinds/diagram.flow.md"
+assets = []
+
+[[kind]]
+id = "diagram.state"
+summary = "The states something moves through and what moves it"
+output = "mermaid"
+entry = "diagram.mmd"
+pins = "nodes"
+states = []
+sizes = ["default"]
+cost = { seconds = 20, tokens = 6000 }
+instructions = "kinds/diagram.state.md"
+assets = []
+
+[[kind]]
+id = "diagram.er"
+summary = "Entities, their fields and how they relate"
+output = "mermaid"
+entry = "diagram.mmd"
+pins = "nodes"
+states = []
+sizes = ["default"]
+cost = { seconds = 20, tokens = 6000 }
+instructions = "kinds/diagram.er.md"
+assets = []

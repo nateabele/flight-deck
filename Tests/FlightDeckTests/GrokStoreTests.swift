@@ -60,6 +60,17 @@ final class GrokStoreTests: XCTestCase {
                        "grok -s \(session.pinnedConversationID.uuidString.lowercased())\n")
     }
 
+    /// `/quit` leaves a bare shell. grok has no registry row to lose, so the tab kept the last
+    /// thing grok reported (idle) for good, and the phone showed a typeable agent (live, 2026-11-04).
+    func testAGrokTabWhoseAgentExitedHasNoStatus() async throws {
+        let (store, _, id) = try await makeStore(activity: .idle, screen: "tui-idle.synthetic")
+        XCTAssertNotNil(store.status(for: id))
+        store.apply(.lifecycle(.absent), to: id)
+        XCTAssertNil(store.status(for: id), "the agent is gone; idle would be a lie")
+        store.apply(.activity(.idle), to: id)
+        XCTAssertEqual(store.status(for: id)?.activity, .idle, "a relaunch in the same tab reports again")
+    }
+
     /// The card focuses always-approve; allow presses the plain "Yes" row's own key, and no
     /// Return or arrow ever reaches the terminal.
     func testAllowPressesTheYesKeyAndNeverReturn() async throws {
@@ -102,6 +113,29 @@ final class GrokStoreTests: XCTestCase {
         let (store, spy, id) = try await makeStore(activity: .busy, screen: "tui-busy.synthetic")
         XCTAssertTrue(store.interruptTurn(id))
         XCTAssertEqual(spy.events, [.control("c")])
+    }
+
+    func testTheInterruptCommandStopsABusyTabWithItsAgentsKey() async throws {
+        let (store, spy, id) = try await makeStore(activity: .busy, screen: "tui-busy.synthetic")
+        XCTAssertNil(store.interruptSession(id))
+        XCTAssertEqual(spy.events, [.control("c")])
+    }
+
+    func testTheInterruptCommandRefusesAnIdleTabAndTypesNothing() async throws {
+        let (store, spy, id) = try await makeStore(activity: .idle, screen: "tui-idle.synthetic")
+        XCTAssertEqual(store.interruptSession(id), "not_busy")
+        XCTAssertEqual(spy.events, [])
+    }
+
+    func testTheInterruptCommandRefusesAWaitingTab() async throws {
+        let (store, spy, id) = try await makeStore(activity: .waiting, screen: "permission-write.synthetic")
+        XCTAssertEqual(store.interruptSession(id), "waiting")
+        XCTAssertEqual(spy.events, [])
+    }
+
+    func testTheInterruptCommandRefusesAnUnknownTab() async throws {
+        let (store, _, _) = try await makeStore(activity: .busy, screen: "tui-busy.synthetic")
+        XCTAssertEqual(store.interruptSession(UUID()), "unknown_session")
     }
 
     func testARenameIsTypedAsOneSlashCommand() async throws {

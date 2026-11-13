@@ -126,17 +126,17 @@ enum TimelineProseText {
     /// unlike the MarkdownUI path this one is kept in lockstep with (see the preflight note on
     /// `MarkdownParser.swift`'s `autolink` extension).
     ///
-    /// A match is skipped rather than applied where it lands on `.link` (already a markdown
-    /// link — no double-linking one) or on `.backgroundColor` (the one attribute only the
-    /// `isCode` branch above ever sets — a URL inside a code span stays code, exactly as it
-    /// would if MarkdownUI's own autolink extension had produced it, since cmark does not
-    /// autolink inside a code span either).
+    /// A match is skipped where it lands on `.link` (already a markdown link — no
+    /// double-linking one). **A URL inside a code span is linked**, keeping its code face: an
+    /// address in backticks is one an agent means literally, and the phone is where it has to
+    /// be tapped rather than copied (`URLLinkDetection.linkingCodeSpans` does the same for the
+    /// MarkdownUI rows, where cmark would never autolink inside a span).
     private static func linkifyBareURLs(in output: NSMutableAttributedString) {
         for (range, url) in URLLinkDetection.matches(in: output.string) {
             guard range.location != NSNotFound, NSMaxRange(range) <= output.length else { continue }
             var overlapsExisting = false
             output.enumerateAttributes(in: range, options: []) { attributes, _, stop in
-                guard attributes[.link] != nil || attributes[.backgroundColor] != nil else { return }
+                guard attributes[.link] != nil else { return }
                 overlapsExisting = true
                 stop.pointee = true
             }

@@ -558,6 +558,108 @@ final class IntakeThreadServiceTests: XCTestCase {
         XCTAssertEqual(threadRunner.reaped, [i.id])
     }
 
+    // MARK: - Visuals (wave 2)
+
+    /// A final revision with no snapshots is drawn by the app (here a fake drawer: no WebKit) into
+    /// its inbox, once, and handed to ThreadRunner as `snapshots`; the app never writes `visuals/`.
+    func testTheTickDrawsAFinalRevisionsSnapshotsAndHandsThemToThreadRunner() async throws {
+        let i = try shapingIntake()
+        let svc = await makeService()
+        let tape = TapeStore(intakeDirectory: directory(i.id))
+        try VisualDiskFixture.install(tape, id: "flow", files: ["diagram.mmd": Data("flowchart TD\n  a --> b\n".utf8)])
+        var drawn: [String] = []
+        svc.snapshotDrawer = { _, id, r, folder in
+            drawn.append("\(id.rawValue)/r\(r)")
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? VisualDiskFixture.png(width: 760, height: 400).write(to: folder.appendingPathComponent("snapshot@default-wide.png"))
+            return true
+        }
+        svc.pollTapes()
+        try await waitUntil { self.threadCommands(i.id).contains(.snapshots(visualID: "flow", revision: 1)) }
+        XCTAssertEqual(drawn, ["flow/r1"])
+        let inbox = VisualSnapshotInbox.directory(VisualID(rawValue: "flow")!, r: 1, intakeDirectory: directory(i.id))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: inbox.appendingPathComponent("snapshot@default-wide.png").path))
+        XCTAssertEqual(DiskVisualStore(tape: tape).revision(VisualID(rawValue: "flow")!, r: 1)?.manifest.files.map(\.path),
+                       ["diagram.mmd"], "the manifest is ThreadRunner's to change")
+        svc.pollTapes()
+        try FileManager.default.createDirectory(at: tape.visualsRoot.appendingPathComponent("touch"), withIntermediateDirectories: true)
+        svc.pollTapes()
+        XCTAssertEqual(drawn, ["flow/r1"], "drawn once a session")
+    }
+
+    /// A revision that already lists its snapshots is not drawn again.
+    func testARevisionWithItsSnapshotsIsNotDrawn() async throws {
+        let i = try shapingIntake()
+        let svc = await makeService()
+        try VisualDiskFixture.install(TapeStore(intakeDirectory: directory(i.id)), id: "flow")
+        var drawn = 0
+        svc.snapshotDrawer = { _, _, _, _ in drawn += 1; return true }
+        svc.pollTapes()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(drawn, 0)
+    }
+
+    /// Make primary and Make it are commands for ThreadRunner, through the thread binding.
+    func testMakePrimaryAndMakeItAppendVisualCommands() async throws {
+        let i = try shapingIntake()
+        let svc = await makeService()
+        let binding = svc.threadBinding(for: i.id)
+        XCTAssertNil(binding.makeVisualPrimary("flow", revision: 2))
+        XCTAssertNil(binding.makeSuggestedVisual("flow", job: "cp3-0"))
+        XCTAssertEqual(threadCommands(i.id), [.makePrimary(visualID: "flow", revision: 2), .makeSuggested(visualID: "flow", job: "cp3-0")])
+        XCTAssertEqual(threadRunner.started.first, i.id, "the runner is started for them")
+    }
+
+    /// A2-4: Make it works in review, where thread messages don't: the command is taken and the
+    /// runner started, so a suggestion made late doesn't block release.
+    func testMakeItInReviewStartsTheThreadRunner() async throws {
+        var i = try shapingIntake()
+        i.state = .review
+        try IntakeStore(root: root).save(i)
+        let svc = await makeService()
+        XCTAssertNil(svc.threadBinding(for: i.id).makeSuggestedVisual("flow", job: "cp3-0"))
+        XCTAssertEqual(threadCommands(i.id), [.makeSuggested(visualID: "flow", job: "cp3-0")])
+        XCTAssertEqual(threadRunner.started, [i.id])
+    }
+
+    /// NEW-4: in review a queued thread turn is not work: the tick starts no runner for it.
+    func testInReviewAQueuedTurnStartsNoRunner() async throws {
+        var i = try shapingIntake()
+        let threadID = ThreadID()
+        try writeThread(i.id, record(threadID))
+        let turns = [ThreadTurn(seq: 1, messageID: "m", you: "Why?", checkpoint: 1, startedAt: date)]
+        let store = ThreadStore(intakeDirectory: directory(i.id))
+        var data = Data()
+        let lines = JSONEncoder()
+        lines.dateEncodingStrategy = .iso8601
+        for t in turns { data.append(try lines.encode(t)); data.append(0x0A) }
+        try data.write(to: store.directory(threadID).appendingPathComponent("turns.jsonl"))
+        i.state = .review
+        try IntakeStore(root: root).save(i)
+        let svc = await makeService()
+        svc.pollTapes()
+        XCTAssertEqual(threadRunner.started, [], "a turn waits for shaping")
+    }
+
+    /// A round that lands with a visual request is ThreadRunner's work: the tick starts it.
+    func testARoundsVisualRequestStartsTheThreadRunner() async throws {
+        let i = try shapingIntake()
+        let svc = await makeService()
+        let tape = TapeStore(intakeDirectory: directory(i.id))
+        try IntakeJSON.encoder.encode(RoundVisualRecord(requests: [RoundVisualRequest(id: "flow", kind: "diagram.flow", brief: "b", reason: "r")]))
+            .write(to: tape.checkpointDirectory(1).appendingPathComponent(RoundVisualRecord.fileName))
+        svc.pollTapes()
+        XCTAssertEqual(threadRunner.started, [i.id])
+    }
+
+    private func waitUntil(_ condition: @escaping () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while !condition() {
+            if Date() > deadline { return XCTFail("timed out") }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
     // MARK: - Wire
 
     /// The real `FleetService` arm over a real socket reaches the real op: a resolve of a thread

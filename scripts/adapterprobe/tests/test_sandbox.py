@@ -1,4 +1,4 @@
-import os, sys, tempfile, unittest
+import os, sys, tempfile, time, unittest
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sandbox import AgentSandbox, UnsafeHome, guard_home, _CLAUDE_SESSION_MARKERS
@@ -73,6 +73,70 @@ class SandboxTests(unittest.TestCase):
         # Cleanup on a failed construction is unconditional — even with keep=True (not the case
         # here, but the property __enter__ must hold regardless).
         self.assertFalse(os.path.exists(sb.root))
+
+
+class DaemonSweepTests(unittest.TestCase):
+    """codex's TUI starts a `--managed-daemon` app-server under its `CODEX_HOME` that outlives
+    the TUI. Removing the sandbox tree does not stop it, so 16 of them once piled up from old
+    probe runs. Leaving the sandbox must stop every codex process with the sandbox's home, and
+    nothing else: not a codex with another home, and not another program with this home."""
+
+    def setUp(self):
+        import subprocess
+        self.bin = tempfile.mkdtemp(prefix="adapterprobe-bin-")
+        self.procs = []
+        # A stand-in compiled here, not a link to `/bin/sleep`: `ps -E` hides the environment
+        # of Apple platform binaries, while the real codex (not one) shows it.
+        src = os.path.join(self.bin, "nap.c")
+        with open(src, "w") as f:
+            f.write("#include <unistd.h>\nint main(void){sleep(60);return 0;}\n")
+        self.codex = os.path.join(self.bin, "codex")
+        self.not_codex = os.path.join(self.bin, "nap")
+        for out in (self.codex, self.not_codex):
+            r = subprocess.run(["cc", "-o", out, src], capture_output=True, timeout=60,
+                               stdin=subprocess.DEVNULL)
+            if r.returncode != 0:
+                self.skipTest("no C compiler for the stand-in daemon")
+
+    def tearDown(self):
+        for p in self.procs:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+        import shutil; shutil.rmtree(self.bin, ignore_errors=True)
+
+    def _spawn(self, exe, home):
+        import subprocess
+        p = subprocess.Popen([exe], env={"CODEX_HOME": home},
+                             stdin=subprocess.DEVNULL)
+        self.procs.append(p)
+        return p
+
+    def _wait_for_exit(self, p, seconds=5):
+        import subprocess
+        try:
+            p.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            pass
+        return p.poll() is not None
+
+    def test_leaving_stops_codex_daemons_on_the_sandbox_home_only(self):
+        other_home = tempfile.mkdtemp(prefix="adapterprobe-other-")
+        try:
+            with mock.patch.object(AgentSandbox, "_copy_credentials"):
+                for keep in (False, True):
+                    with AgentSandbox(keep=keep) as sb:
+                        ours = self._spawn(self.codex, sb.codex_home)
+                        other_codex = self._spawn(self.codex, other_home)
+                        not_codex = self._spawn(self.not_codex, sb.codex_home)
+                        time.sleep(0.3)   # let each exec finish before the sweep reads ps
+                    if keep:
+                        import shutil; shutil.rmtree(sb.root)
+                    self.assertTrue(self._wait_for_exit(ours), f"keep={keep}")
+                    self.assertIsNone(other_codex.poll(), f"keep={keep}")
+                    self.assertIsNone(not_codex.poll(), f"keep={keep}")
+        finally:
+            os.rmdir(other_home)
 
 
 class ChildEnvTests(unittest.TestCase):

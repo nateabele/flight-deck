@@ -50,6 +50,8 @@ final class CLIRunner {
     private let schedule: (TimeInterval, @escaping () -> Void) -> Void
 
     private var fleet = FleetSnapshot.empty
+    /// `flightdeck open --project`'s path, absolute, for `openedElsewhereNote`.
+    private var openedInto: String?
     private var lastSeq = 0
     /// The socket reached `.ready`, or any frame arrived. Before that, a disconnect is an
     /// unreachable Mac (69) — unless the agent's sandbox refused the `connect()` itself, which
@@ -276,14 +278,19 @@ final class CLIRunner {
             command(on: token) { .renameSession(id: $0, title: title) }
         case .abort(let token):
             command(on: token) { .abortPrompt(id: $0, token: UUID()) }
+        case .interrupt(let token):
+            command(on: token) { .interruptSession(id: $0) }
+        case .move(let token, let projectToken):
+            guard let id = sessionID(token), let path = moveDestination(projectToken) else { return }
+            request(.sessionMove(session: id, projectPath: path))
         case .reopen(let id):
             // Not resolved: a closed tab is by definition absent from the fleet.
             send(.reopenClosed(session: id))
         case .collapse(let token, let collapsed):
             guard let id = project(token) else { return }
             send(.setProjectCollapsed(id: id, isCollapsed: collapsed))
-        case .new(let token, let agent, let account):
-            new(token, agent: agent, account: account)
+        case .new(let token, let agent, let account, let model, let effort, let worktree, let base):
+            new(token, agent: agent, account: account, model: model, effort: effort, worktree: worktree, base: base)
         case .prompt(let token):
             derivePrompt(token) { _, prompt in
                 self.out(self.wantsJSON ? CLIOutput.promptJSON(prompt) : CLIOutput.prompt(prompt))
@@ -309,6 +316,7 @@ final class CLIRunner {
             guard let id = project(token) else { return }
             request(.newSessionOptions(project: id))
         case .open(let conversation, let path):
+            openedInto = path.map { Self.absolutePath(($0 as NSString).expandingTildeInPath, cwd: context.cwd) }
             request(openRequest(conversation: conversation, projectPath: path))
         case .hostList:
             request(.hostList)
@@ -335,11 +343,16 @@ final class CLIRunner {
                 out: out, err: err, finish: { self.finish($0) }, schedule: schedule))
             canvasRunner = runner; runner.start()
         case .infra(let command):
+            // `seed-key` prints the steps it is about to take on GitHub and asks before each:
+            // JSON only when asked for, never just because stdout is not a terminal, or an
+            // agent's `register` would print the key's JSON and skip the GitHub step silently.
+            let json: Bool = if case .seedKey = command { context.json || invocation.json } else { wantsJSON }
             let runner = InfraCommandRunner(
-                command: command, cwd: context.cwd, wantsJSON: wantsJSON,
+                command: command, cwd: context.cwd, wantsJSON: json,
                 hooks: InfraRunnerHooks(send: { self.transport.send($0) },
                                         expect: { cid, handler in self.replies[cid] = handler },
-                                        out: out, err: err, finish: { self.finish($0) }))
+                                        out: out, err: err, finish: { self.finish($0) },
+                                        confirm: SeedKeySteps.confirmOnTerminal, exec: SeedKeySteps.execute))
             infraRunner = runner
             runner.start()
         case .providerCheck, .index:
@@ -496,9 +509,12 @@ final class CLIRunner {
     /// With `--agent`, the row is checked against the project's own menu first: FleetService
     /// reads an agent/account it cannot match as a plain `+`, so an unchecked typo would open
     /// the project's default agent and exit 0 as if it had worked.
-    private func new(_ token: String, agent: String?, account: Int?) {
+    private func new(_ token: String, agent: String?, account: Int?, model: String? = nil, effort: String? = nil,
+                     worktree: String? = nil, base: String? = nil) {
         guard let projectID = project(token) else { return }
-        guard let agent, let account else { return launch(projectID, agent: nil, account: nil) }
+        guard let agent, let account else {
+            return launch(projectID, agent: nil, account: nil, worktree: worktree, base: base)
+        }
         let cid = transport.send(.newSessionOptions(project: projectID))
         replies[cid] = { frame in
             guard case .newSessionOptions(_, let menu) = frame else {
@@ -510,27 +526,34 @@ final class CLIRunner {
                 return self.usage((["no such agent/account for this project: \(agent) \(account); available:"]
                                    + (rows.isEmpty ? ["  (none)"] : rows)).joined(separator: "\n"))
             }
-            self.launch(projectID, agent: agent, account: account)
+            self.launch(projectID, agent: agent, account: account, model: model, effort: effort,
+                        worktree: worktree, base: base)
         }
     }
 
-    private func launch(_ projectID: UUID, agent: String?, account: Int?) {
+    /// `ServerFrame.sessionWorktree` is how a Mac says it made the worktree. Its absence after
+    /// `worktree` was sent means an older Mac, which ignored the key and opened the tab in the
+    /// project itself.
+    private func launch(_ projectID: UUID, agent: String?, account: Int?, model: String? = nil, effort: String? = nil,
+                        worktree: String? = nil, base: String? = nil) {
         // The Mac names the tab it made (`.session`, spec §5). Its row arrives as `sessionAdded`,
         // possibly before the reply; only `--json` needs the row. An older Mac acks before it
         // creates and names nothing: then the first tab in this project is the best answer left,
         // which is what this command always printed.
         var created: UUID?
+        var createdPath: String?
         var legacyAcked = false
         var firstAdded: WireSession?
         var added: [UUID: WireSession] = [:]
         let settle = {
             guard let id = created ?? (legacyAcked ? firstAdded?.id : nil) else { return }
             if !self.wantsJSON {
-                self.out(id.uuidString)
+                self.out(createdPath.map { "\(id.uuidString)  \($0)" } ?? id.uuidString)
                 return self.finish(0)
             }
             guard let session = added[id] ?? self.session(id) else { return }
-            self.out(CLIOutput.json(session))
+            self.out(createdPath.map { CLIOutput.json(WorktreeSessionRow(session: session, worktree: $0)) }
+                     ?? CLIOutput.json(session))
             self.finish(0)
         }
         onEvent = { event in
@@ -539,10 +562,17 @@ final class CLIRunner {
             if firstAdded == nil { firstAdded = session }
             settle()
         }
-        let cid = transport.send(.newSession(project: projectID, agent: agent, accountIndex: account))
+        let cid = transport.send(.newSession(project: projectID, agent: agent, accountIndex: account,
+                                             model: model, effort: effort, worktree: worktree, base: base))
         replies[cid] = { frame in
             switch frame {
+            // A refusal the caller can fix is a usage error (exit 2); git failing is not.
+            case .err(_, let code, let message) where code.hasPrefix("worktree_") && code != "worktree_failed":
+                self.usage(message ?? code)
             case .err(_, let code, let message): self.fail(code, message)
+            case .sessionWorktree(_, let id, let path): created = id; createdPath = path; settle()
+            case .session where worktree != nil, .ack where worktree != nil:
+                self.fail("worktree_unsupported", "this Flight Deck predates --worktree: it opened the tab in the project, not a worktree")
             case .session(_, let id): created = id; settle()
             default: legacyAcked = true; settle()
             }
@@ -563,6 +593,13 @@ final class CLIRunner {
     /// 2026-11-02).
     private func derivePrompt(_ token: String, then: @escaping (WireSession, OpenPrompt) -> Void) {
         guard let resolved = session(token) else { return }
+        // A dialog the Mac read off the screen is in no transcript, and its tab may have none at
+        // all yet (an agent on its folder-trust screen has written no session file), so the
+        // fetch below would answer "unreadable" and end the command. The Mac's own words are the
+        // whole answer, so there is nothing to fetch.
+        if let screen = offeredPrompt(resolved), ScreenPromptID.isScreenDerived(screen.callID) {
+            return then(resolved, screen)
+        }
         let cid = transport.send(.timeline(session: resolved.id, anchor: .latest,
                                            limit: TimelineLimits.maxLimit,
                                            agent: resolved.openPromptAgent))
@@ -573,17 +610,22 @@ final class CLIRunner {
             }
             // The fleet as of the page, not the request: the session may have left `waiting`.
             let current = self.session(resolved.id) ?? resolved
-            var offered: OpenPrompt?
-            if current.activity == "waiting", let open = current.openPrompt?.prompt,
-               case .call(let id) = current.openPromptCall, open.callID == id {
-                offered = open
-            }
+            let offered = self.offeredPrompt(current)
             let derived = offered.map { ScreenPromptID.isScreenDerived($0.callID) } == true
                 ? offered
                 : OpenPrompt.find(in: page.items, agent: current.agent, activity: current.activity) ?? offered
             guard let prompt = derived else { return self.fail("no_prompt") }
             then(current, prompt)
         }
+    }
+
+    /// The Mac's own words for the dialog `session` is blocked on, while `openPromptCall` names
+    /// that very call.
+    private func offeredPrompt(_ session: WireSession) -> OpenPrompt? {
+        guard session.activity == "waiting", let open = session.openPrompt?.prompt,
+              case .call(let id) = session.openPromptCall, open.callID == id
+        else { return nil }
+        return open
     }
 
     private func answer(_ prompt: OpenPrompt, session: UUID, choice: CLIAnswerChoice, call: String?,
@@ -689,7 +731,10 @@ final class CLIRunner {
             case .conversations(_, let catalogue): self.out(CLIOutput.json(catalogue))
             case .searchHits(_, let hits):
                 self.out(self.wantsJSON ? CLIOutput.json(hits) : CLIOutput.searchHits(hits.hits))
-            case .session(_, let id): self.out(id.uuidString)
+            case .session(_, let id):
+                self.out(id.uuidString)
+                if let note = self.openedElsewhereNote(id) { self.err("flightdeck: \(note)") }
+            case .sessionWorktree(_, let id, let path): self.out("\(id.uuidString)  \(path)")
             case .hostList(_, let hosts):
                 self.out(self.wantsJSON ? CLIOutput.json(hosts) : CLIOutput.table(hosts, now: Date()))
             case .hostInfo(_, let info):
@@ -700,10 +745,13 @@ final class CLIRunner {
                 // A refusal is the Mac saying no, like any `err`: message on stderr, exit 1.
                 if !result.ok { return self.fail("refused", result.message) }
                 self.out(self.askedForJSON ? CLIOutput.json(result) : result.message)
+            case .projectMoved(_, let result):
+                if !result.ok { return self.fail("refused", result.message) }
+                self.out(self.askedForJSON ? CLIOutput.json(result) : result.message)
             case .ack, .snapshot, .event, .caughtUp, .phoneRequest: self.out(CLIOutput.line(frame))
             case .delegateStarted, .delegateNotice, .delegateOutput, .delegateExit, .delegateRuns,
                  .delegatePatch, .delegateApplied, .recipes, .recipeCheck, .hostDisk,
-                 .infraProgress, .infraMachine, .infraList, .infraDoctor, .infraDone, .infraBudget:
+                 .infraProgress, .infraMachine, .infraList, .infraDoctor, .infraDone, .infraBudget, .infraSeedKey:
                 // Delegation and infra verbs never come through here — their own runners send
                 // and read them, streams included — so no request here draws one; printed raw
                 // like the arm above rather than dropped.
@@ -729,6 +777,39 @@ final class CLIRunner {
 
     private func session(_ id: UUID) -> WireSession? {
         fleet.projects.lazy.flatMap(\.sessions).first { $0.id == id }
+    }
+
+    /// `flightdeck move`'s P as the Mac must see it: an open project's own path, or else a
+    /// directory to open as one. Ambiguity is still an error; only "no open project matches"
+    /// falls through to the path.
+    private func moveDestination(_ token: String) -> String? {
+        switch CLISessionResolver.project(token, in: fleet, cwd: context.cwd) {
+        case .success(let id):
+            return fleet.projects.first { $0.id == id }?.path
+        case .failure(.notFound):
+            let path = Self.absolutePath((token as NSString).expandingTildeInPath, cwd: context.cwd)
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                usage("no project or directory matches \"\(token)\"")
+                return nil
+            }
+            return path
+        case .failure(let error):
+            resolveFailed(error, "project")
+            return nil
+        }
+    }
+
+    /// For `flightdeck open --project P`: an already-open conversation selects its existing tab
+    /// wherever that tab is filed. Said on stderr when that is not P, so the caller does not
+    /// take the id it printed for a tab in P.
+    private func openedElsewhereNote(_ id: UUID) -> String? {
+        guard let requested = openedInto,
+              let project = fleet.projects.first(where: { $0.sessions.contains { $0.id == id } }),
+              Self.absolutePath(project.path, cwd: "/") != requested
+        else { return nil }
+        return "this conversation is already open in \(project.name) (\(project.path)); "
+            + "flightdeck move \(id.uuidString) \(requested) moves it"
     }
 
     private func project(_ token: String) -> UUID? {

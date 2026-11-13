@@ -60,6 +60,15 @@ enum SidebarRow: Identifiable, Hashable {
         }
     }
 
+    /// The tab a `.session` row draws, found by its id alone, never through the project the
+    /// row names. A row keeps its identity when its tab moves to another project (see `id`). If
+    /// the table renders the row as it was before the move, a lookup through that old project
+    /// finds no tab and the row draws empty. On 2026-11-07 a tab the store had moved from quarry
+    /// to flight-deck was drawn under quarry, then not at all.
+    static func session(_ id: Session.ID, in repos: [Repo]) -> Session? {
+        repos.lazy.flatMap(\.sessions).first { $0.id == id }
+    }
+
     static func rows(for repos: [Repo]) -> [SidebarRow] {
         repos.flatMap { repo -> [SidebarRow] in
             let header: SidebarRow = .project(repo.id)
