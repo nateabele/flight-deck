@@ -41,6 +41,33 @@ final class SubagentTreeTests: XCTestCase {
         XCTAssertEqual(SubagentFiles.state(ofTail: lines([toolUse("t1")])), .running)
     }
 
+    /// Claude's interrupt marker, as a stopped agent's file ends (2.1.319, Ref ID's
+    /// a4bb0107799dd7b66 and a3b30bb74480fc326 on 2026-11-10): `TaskStop` or an Esc writes it
+    /// as the agent's last record, and nothing more ever follows.
+    private func interrupted(_ text: String) -> String {
+        #"{"isSidechain":true,"type":"user","message":{"role":"user","content":[{"type":"text","text":"\#(text)"}]}}"#
+    }
+
+    func testAnAgentStoppedMidCallIsDone() {
+        XCTAssertEqual(SubagentFiles.state(ofTail: lines([
+            toolUse("t1"),
+            #"{"isSidechain":true,"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"The user doesn't want to proceed with this tool use."}]}}"#,
+            interrupted("[Request interrupted by user for tool use]"),
+        ])), .done)
+    }
+
+    func testAnAgentStoppedBetweenCallsIsDone() {
+        XCTAssertEqual(SubagentFiles.state(ofTail: lines([
+            toolUse("t1"), toolResult("t1"), interrupted("[Request interrupted by user]"),
+        ])), .done)
+    }
+
+    func testAnAgentResumedAfterAStopIsRunningAgain() {
+        XCTAssertEqual(SubagentFiles.state(ofTail: lines([
+            toolUse("t1"), interrupted("[Request interrupted by user]"), userText("Carry on."),
+        ])), .running)
+    }
+
     func testAResumeAfterDoneIsRunningAgain() {
         XCTAssertEqual(SubagentFiles.state(ofTail: lines([assistantText("done"),
                                                          userText("Also check X.")])), .running)
