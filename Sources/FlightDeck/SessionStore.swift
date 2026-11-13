@@ -424,6 +424,31 @@ final class SessionStore: ObservableObject {
     /// like `swarmLaunchRequest`: a picker left open across a relaunch has no tab to move.
     @Published var accountPickRequest: AccountPickRequest?
 
+    /// The sheet that says an account's folder is signed in as someone else and offers the
+    /// fixes (`AccountGuardRequest`). Set when a launch or a resume is refused for that reason,
+    /// cleared by the sheet. Transient, like the two above.
+    @Published var accountGuardRequest: AccountGuardRequest?
+
+    /// Reads and saves an agent's login so a mismatch can be undone (`AccountCredentialVault`).
+    /// nil by default and set only by the app: a store built by a test never touches a real
+    /// keychain or a real home's login files, whatever else it exercises.
+    var accountVault: AccountCredentialVault?
+
+    /// Runs credential work (a keychain tool exec per account) off the main thread. A test
+    /// replaces it with `{ $0() }` to run the work inline and assert on the result.
+    var credentialWork: (@escaping @Sendable () -> Void) -> Void = { work in
+        AccountCredentialVault.queue.async(execute: work)
+    }
+
+    /// When each account's saved login was last checked against its files, so the Accounts
+    /// pane's two-second timer costs one `security` exec per account every half minute rather
+    /// than every tick. A launch, a resume and a finished turn bypass it.
+    var accountSnapshotChecked: [UUID: Date] = [:]
+
+    /// Polls an account's folder for the login the user was just sent to make, until it reads as
+    /// the pinned one (`signBackIn`). One per account.
+    var accountLoginWatchers: [UUID: Task<Void, Never>] = [:]
+
     /// Weak: `GhosttyApp.shared` is a process-wide static that owns itself for the life of
     /// the process (see `GhosttyApp.shared`'s doc comment); the store must not co-own it.
     private weak var provider: SurfaceProvider?
@@ -1204,11 +1229,18 @@ final class SessionStore: ObservableObject {
         guard let preferences, let resolver = accountResolver else {
             return .success(AccountResolution(agent: agent, account: nil, source: .unassigned))
         }
+        // Re-read this agent's logins BEFORE resolving: a `/login` as somebody else inside a
+        // folder may have landed since the last tick, and the answer below must not be a pool
+        // lease or a tab on the strength of a pin nobody has checked since. Also what lets a
+        // folder fixed outside Flight Deck launch at once instead of waiting for the next tick.
+        reconcileAccountIdentities(Set(preferences.preferences.accounts(for: agent).map(\.id)))
         let resolution: AccountResolution
         if let explicit {
             guard let named = preferences.account(id: explicit) else {
                 return .failure(.accountMissing(agent.displayName))
             }
+            // The one path that skips the resolver's own check: the dropdown named it.
+            if named.isMismatched { return .failure(.accountMismatched(named)) }
             resolution = AccountResolution(agent: agent, account: named, source: .assigned)
         } else {
             // A tombstoned assignment counts as missing, and so does a pool with no live member
@@ -4024,7 +4056,7 @@ final class SessionStore: ObservableObject {
             switch launchAccount(for: agent, project: url.path, choosing: explicit) {
             case .success(let r): resolution = r
             case .failure(let error):
-                launchFailureReporter.report(error)
+                reportLaunchFailure(error, project: url.path)
                 return Session(title: "", workingDirectory: url.path)
             }
         }
@@ -4103,7 +4135,7 @@ final class SessionStore: ObservableObject {
         switch launchAccount(for: agent, project: directory, choosing: explicit) {
         case .success(let resolved): resolution = resolved
         case .failure(let error):
-            launchFailureReporter.report(error)
+            reportLaunchFailure(error, project: directory)
             return .failure(error)
         }
         let account = resolution.account
@@ -5297,6 +5329,14 @@ final class SessionStore: ObservableObject {
         // reported in the loop so a login that took six tabs with it raises one alert.
         var orphanedAgents: Set<AgentID> = []
 
+        // The accounts whose folder is signed in as someone else and so left tabs un-resumed
+        // below: one sheet for them, not one per tab, for the reason above.
+        var guardedAccounts: Set<UUID> = []
+
+        // Re-read every login before a single tab is resumed on one: a `/login` as somebody
+        // else may have happened while Flight Deck was not running.
+        reconcileAccountIdentities()
+
         // Wake a sleeping display before building a single surface. libghostty needs a
         // drawable to create one (see `DisplayInspecting`), and without it every restored tab
         // comes up inert: the 2026-09-30 release swap relaunched with the screen off and all
@@ -5375,7 +5415,6 @@ final class SessionStore: ObservableObject {
             // An orphaned codex tab is left out of that list rather than deferred into it:
             // settling it would spawn an app-server for a login that no longer exists.
             let deferred = session.agent.negotiatesIdentity
-            if deferred, !orphaned { deferredCodexResumes.append(session.id) }
             // The agent never stopped: `fd-abduco` still has its shell attached and running,
             // so there is nothing to resume and nothing to nudge. Same probe `insertSession`
             // makes below (through `LaunchPlan.decide`) — this is the one that decides whether
@@ -5384,6 +5423,15 @@ final class SessionStore: ObservableObject {
             // "already running" as a live Claude one, and neither reads the daemon's answer
             // differently.
             let isLive = daemonControl.isLive(entry.id)
+            // A tab whose login's folder is signed in as someone else now. Rebuilt and left
+            // un-resumed, like an orphan, but NOT an orphan: its shell keeps the account's
+            // variable, so a `claude` typed by hand still runs in the right home. A tab whose
+            // agent is still running inside its daemon is "not interrupted" and needs nothing.
+            let guarded = !orphaned && !isLive && accountIsMismatched(for: session)
+            if guarded, let id = preferences?.resolvedAccountID(for: session.agent, in: session.accountID) {
+                guardedAccounts.insert(id)
+            }
+            if deferred, !orphaned, !guarded { deferredCodexResumes.append(session.id) }
             // `--plugin-dir` is claude's alone; codex picks its skill up from `CODEX_HOME`,
             // which `CodexDelegateSkill` keeps current without a command.
             if isLive, !orphaned, session.agent == .claude { adoptedClaudeTabs.insert(entry.id) }
@@ -5407,7 +5455,7 @@ final class SessionStore: ObservableObject {
                 ? nil : teleportRelaunchCommand(for: session)
             let reteleport = isLive ? nil : unmaterialised
             let initialInput: String
-            if orphaned || deferred || isLive || rebuildsWorktree {
+            if orphaned || guarded || deferred || isLive || rebuildsWorktree {
                 initialInput = ""
             } else if let reteleport {
                 initialInput = reteleport
@@ -5502,7 +5550,7 @@ final class SessionStore: ObservableObject {
             // `teleportTranscriptExists`: a teleport tab with no transcript is owed exactly one
             // line, its `/rename`, and "Keep going" would start a model turn nobody asked for —
             // in the main checkout, when its worktree has gone.
-            if autoResume, !orphaned, !isLive, teleportTranscriptExists(session),
+            if autoResume, !orphaned, !guarded, !isLive, teleportTranscriptExists(session),
                session.agent.textChannel != nil,
                let activity = restored.activity,
                Self.isResumable(activity: activity, hasBackgroundWork: hasBackgroundWork) {
@@ -5518,6 +5566,7 @@ final class SessionStore: ObservableObject {
         for agent in AgentID.allCases where orphanedAgents.contains(agent) {
             launchFailureReporter.report(.accountMissing(agent.displayName))
         }
+        presentResumeRefusal(forAccounts: guardedAccounts)
 
         let restoredIDs = repos.flatMap(\.sessions).map(\.id)
         // Every session this run actually rebuilt is now known, so any daemon whose socket
@@ -6924,6 +6973,13 @@ final class SessionStore: ObservableObject {
     ) -> Bool {
         var session = session
         let orphaned = accountIsMissing(for: session)
+        // As in `restore`: a tab on a login whose folder is signed in as someone else is
+        // reopened, not resumed, and the sheet says why. Re-read first — this is a launch.
+        reconcileAccountIdentities(Set([preferences?.resolvedAccountID(for: session.agent, in: session.accountID)].compactMap { $0 }))
+        let guarded = !orphaned && accountIsMismatched(for: session)
+        if guarded, let id = preferences?.resolvedAccountID(for: session.agent, in: session.accountID) {
+            presentResumeRefusal(forAccounts: [id])
+        }
         // A teleport tab whose worktree has gone: as in `restore`, no terminal until
         // `rebuildLostTeleportWorktree` has brought the worktree back. Never the fallback below,
         // which would run claude in the main checkout.
@@ -6941,9 +6997,9 @@ final class SessionStore: ObservableObject {
 
         let deferred = session.agent.negotiatesIdentity
         // A teleported tab whose transcript was never written: see `teleportRelaunchCommand`.
-        let reteleport = orphaned || deferred ? nil : teleportRelaunchCommand(for: session)
+        let reteleport = orphaned || guarded || deferred ? nil : teleportRelaunchCommand(for: session)
         let initialInput: String
-        if orphaned || deferred {
+        if orphaned || guarded || deferred {
             initialInput = ""
         } else if let reteleport {
             initialInput = reteleport
@@ -6991,7 +7047,7 @@ final class SessionStore: ObservableObject {
             at: index
         )
         if reteleport != nil { queueTeleportRename(session.id) }
-        return deferred && !orphaned
+        return deferred && !orphaned && !guarded
     }
 
     // MARK: - Teleport tabs (cloud sessions brought to this Mac)
@@ -7449,7 +7505,7 @@ final class SessionStore: ObservableObject {
             switch target.resolution {
             case .success(let resolved): resolution = resolved
             case .failure(let error):
-                launchFailureReporter.report(error)
+                reportLaunchFailure(error, project: projectPath)
                 return nil
             }
             transcriptPath = target.transcriptPath
@@ -7472,7 +7528,7 @@ final class SessionStore: ObservableObject {
             switch launchAccount(for: agent, project: projectPath) {
             case .success(let resolved): resolution = resolved
             case .failure(let error):
-                launchFailureReporter.report(error)
+                reportLaunchFailure(error, project: projectPath)
                 return nil
             }
         }
@@ -7625,7 +7681,15 @@ final class SessionStore: ObservableObject {
         let liveAccounts = (preferences?.preferences.accounts ?? []).filter { $0.agent == agent && !$0.isRemoved }
         let owner = liveAccounts.first { AgentAccount.key($0.home) == AgentAccount.key(home) }
 
-        if let owner {
+        if var owner {
+            // The conversation lives in this home and would resume as whoever is signed in over
+            // it now, which `launchAccount` is never asked about on this path.
+            reconcileAccountIdentities([owner.id])
+            owner = preferences?.account(id: owner.id) ?? owner
+            if owner.isMismatched {
+                return ResumeTarget(resolution: .failure(.accountMismatched(owner)), transcriptPath: path,
+                                    workingDirectory: directory, move: nil, notice: nil, ownerIsResolved: true)
+            }
             let plan = accountResolver?.resumePlan(agent: agent, project: projectPath, owner: owner) ?? .inPlace(nil)
             switch plan {
             case .inPlace(let notice):
@@ -12023,6 +12087,9 @@ final class SessionStore: ObservableObject {
         // After `applyReadState`, which still needs the window this tick may close.
         pluginReload.settle(transitions, now: stamp)
         deliverNotifications(transitions)
+        // A `/login` typed in a tab is caught within the turn it was typed in: the turn ending
+        // is the earliest moment after it that anything is idle enough to look.
+        reconcileAccountsOfFinishedTurns(transitions)
         cancelSupersededPrompts(transitions)
         // Below the three-axis guard above, so this writes only on a real transition — a
         // handful of small atomic writes a minute, not one per poll.
@@ -13045,7 +13112,8 @@ final class SessionStore: ObservableObject {
         )
     }
 
-    private func session(for id: UUID) -> Session? {
+    /// Not private: `SessionStore+AccountGuard` is in another file.
+    func session(for id: UUID) -> Session? {
         guard let at = locate(id) else { return nil }
         return repos[at.repo].sessions[at.session]
     }

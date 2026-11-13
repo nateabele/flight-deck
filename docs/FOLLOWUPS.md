@@ -300,6 +300,70 @@ has left the fleet.
   locked). Both were built at `f9983fe7b`. No new report has tested the case yet: a message
   whose session closes while the phone is away should now clear its row, not raise a report.
 
+## Account mismatch guard (2026-11-13) — built and unit-tested, not run on a device
+
+An account is pinned to the login it was registered as; a folder that is signed in as somebody else
+is flagged, refused at launch and resume, and fixable five ways (ARCHITECTURE.md, "An account is
+pinned to the login it was registered as"). Everything below needs a Release build running on a Mac
+with two logins per agent, because the unit suite uses temporary homes and fake keychains and the
+real `security` tool, the real CLIs and the real sheet were not exercised. Do it with throwaway
+accounts, not the real ones: the restore and keep fixes rewrite login files and keychain items.
+
+1. **Re-login as another user in a codex tab.** Open a codex tab on account "A" (signed in as
+   `a@…`, shown in Settings → Accounts). In that tab run `codex login` and sign in as `b@…`. Within a
+   turn (or at once, if Settings → Accounts is open): the tab gets the orange triangle badge, hovering
+   it names both emails, and exactly ONE notification arrives ("“A” is signed in as someone else").
+   The account's row reads "Mismatched: Signed in as b@…, but set up as a@…". Leave it open for a
+   minute: no second notification. The tab keeps running.
+2. **Launch refused.** With "A" mismatched, press ⌘N on a project that uses it (and: restore, by
+   quitting and reopening with a tab on it; and ⌘⇧T on a closed tab of it). No agent starts as `b@…`;
+   the sheet opens naming both logins instead of the OK alert. A restored tab is rebuilt but nothing is
+   typed into it. A pool containing "A" leases its other members and never "A".
+3. **Restore previous login.** In the sheet, Restore. Settings → Accounts reads `a@…` again, the badge and
+   sheet go, the banner is withdrawn, and `codex` in a NEW tab on "A" answers as `a@…` without a
+   sign-in. Check what the bytes can't: if Codex says it must sign in, its refresh token had rotated
+   past the saved copy — the sheet cannot know that — and "Sign back in" is the way out.
+4. **Keep as a new account.** Repeat 1, then "Keep b@… as a new account". A new account appears next
+   to "A" with its own folder (`~/.codex-<name>-b`), signed in as `b@…`, with no conversations in it;
+   "A" is `a@…` again; both rows are healthy. Run codex in each.
+5. **Accept.** Repeat 1, then Accept with a new name: the account is renamed, pinned to `b@…`, the
+   badge goes, and its projects and pools follow `b@…`.
+6. **Sign back in.** Repeat 1, then "Sign back in as a@…": a tab opens running the login. For claude
+   it runs `claude auth login --email a@…` and the browser page should have the address filled in;
+   for codex and grok nothing is pre-filled (neither CLI has an option). Finish it as `a@…`: the badge
+   clears within a few seconds without touching anything.
+7. **Use another account.** From the badge's popover on a running tab: "Use another account…" opens
+   the picker over that tab and the move works (it is the `/switch-account` move).
+8. **claude's keychain.** Repeat 1–3 with a claude account on a non-default home. Confirm in
+   Keychain Access that `Claude Code-credentials-<hash>` is the item Restore rewrites, that Flight
+   Deck never asks for keychain access on any of this (it goes through `/usr/bin/security`, which
+   claude's own items trust), and that Flight Deck's own items appear as `dev.flightdeck.account-login`
+   (one per account). If a prompt does appear, `SecurityToolKeychain` is not trusted for that item.
+9. **Signed out is fine.** Run `codex logout` in "A"'s tab: no badge, no notification, and it still
+   launches (and signing back in as `a@…` shows nothing either).
+10. **No warning for gemini and opencode.** Their Accounts group footers say Flight Deck cannot tell
+    whose login it is. Nothing watches them.
+
+Known limits, not fixed here:
+
+- **A token that rotated is invisible until it is used.** A saved codex login whose refresh token
+  has since been used up looks fine to every check this build can make; Restore reports success and the
+  agent then asks to sign in. The vault only calls a login dead when the bytes lack a refresh token.
+- **Running tabs keep what they have.** A claude tab that started as `a@…` and is still running when
+  the folder is restored may rewrite its keychain item with its own refreshed token later (still `a@…`,
+  so harmless); a tab that started as `b@…` keeps running as `b@…` until restarted. The sheet says so.
+- **Stale until looked at.** With no Accounts pane open, no tab ending a turn, and no launch, a login
+  swapped by hand in a terminal is noticed at the next of those. A `/login` typed inside a claude tab
+  usually ends that tab's turn, which is the case that is covered.
+- **Claude's keychain item is saved and restored whole,** including any MCP OAuth tokens it holds, so a
+  restore also puts those back to their saved state.
+- **Rewriting `.claude.json`.** Restoring `oauthAccount` re-serializes the file (two-space indent,
+  keys sorted) because the file holds the rest of claude's state. No key but
+  `oauthAccount` changes.
+- **A keep-as-new claude home** holds only the login and `oauthAccount`: claude will run its first-run
+  onboarding there once.
+- **Opencode, gemini:** unsupported on purpose (above).
+
 ## `/switch-account` in codex and grok tabs (2026-11-12)
 
 Built on a worktree branch and unit-tested; **not run in a real Flight Deck tab**, because that needs

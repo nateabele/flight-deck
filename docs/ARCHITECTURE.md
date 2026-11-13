@@ -1727,6 +1727,66 @@ a folder icon; one with no settings drops out once deselected). In a path's acco
 unset row reads "Inherit from <folder> (<account or pool>)" when an ancestor sets that agent, else
 "Default (…)".
 
+**An account is pinned to the login it was registered as, and the folder is held to it** (account
+mismatch guard, 2026-11-13). Identity used to be a label that followed the folder, so a `/login` as
+somebody else inside "Work"'s folder rewrote the label and "Work" went on running as another person
+with its projects, pools and usage following. Now `AgentAccount.pinnedIdentity` is the promise and
+`cachedIdentity` the label; `PreferencesStore.refreshAccountIdentities(only:)` reads each home and
+hands the answer to `AccountPinPolicy.apply` (`Agents/AccountPin.swift`, pure): the same email (case
+and padding ignored) refreshes the label; a different one is RECORDED as `observedIdentity` — which
+alone makes the account `isMismatched` — and the label stays on the pinned login; **signed out (no
+email, or no reader: gemini, opencode) is never a mismatch**. An account with no pin takes its first
+read as its pin; `Preferences.migrateAccountPinsIfNeeded` pins every existing account to its cached
+identity at load (a new optional field, so older blobs decode and older builds ignore it), `addAccount`
+pins an account added already signed in, and `relocateAccount` re-pins to the new folder. The read
+runs on the Accounts pane's timer, at the start of `SessionStore.launchAccount` and `resumeTarget`'s
+owner check (before any resolution, so a folder fixed outside Flight Deck launches at once),
+in `restore` and `resumeExisting`, and when a tab's turn ends or its agent exits
+(`reconcileAccountsOfFinishedTurns`, off the status tick's transitions). All of them go through
+`SessionStore.reconcileAccountIdentities` (`SessionStore+AccountGuard.swift`), which posts ONE
+notification per mismatch occurrence (the policy's `startedMismatch`: the account was not mismatched,
+or the observed login changed; an unchanged mismatch ticking on says nothing), keyed by the account.
+**What a mismatch does:** `AccountList.effectivePools` leaves the account out of every pool, which is
+the one place pools skip it (leases, thaw, `/switch-account`'s pool pick, usage attribution);
+`AccountResolver.resolve` fails an assignment to it, or an unassigned project whose topmost account it
+is, with `.accountMismatched` (never the next account: that is the wrong-login bug); `launchAccount`
+refuses a named account the same way. `SessionStore.reportLaunchFailure` turns that refusal into
+`accountGuardRequest`, the sheet `RootView` presents (`AccountGuardSheet`), instead of the OK alert;
+`restore` and `resumeExisting` rebuild a tab on it without typing a resume (one sheet per restore, not
+per tab, and not for a tab whose agent is still alive in its daemon), and `loginMismatchedSessionIDs`
+puts the warning badge on every tab running on it — the existing account badge in its orange form,
+whose popover is the same `AccountGuardContent`. **Running tabs are never interrupted.**
+**Fixes** (`AccountGuardAction`): *Accept* re-pins to the observed login, with an optional rename;
+*Sign back in* opens the usual sign-in tab in the account's home (`claude auth login --email <pin>`
+for claude; `codex login` and `grok login` have no address option, so the sheet says which address to
+choose) and polls the folder until it reads right; *Use another account* opens the existing
+`AccountPickerSheet` for the tab (for a refused launch, a menu of the agent's other accounts starts
+the tab there); *Restore previous login* and *Keep as a new account* use the saved login below.
+**The saved login** (`Agents/AccountCredentials.swift`, `AccountCredentialIO.swift`): per-agent
+`AccountCredentialLocator` says where a login lives — claude: the login-keychain item `Claude Code-
+credentials-<first 8 hex of sha256(config dir path)>` (account = the user name; verified against the
+claude binary's own `security add-generic-password -U -a … -s … -X …` and six real homes), the
+`oauthAccount` key of `<home>/.claude.json`, and `.credentials.json` when present; codex and grok:
+`<home>/auth.json` (codex only while `cli_auth_credentials_store` is not `keyring`); gemini and
+opencode: **unsupported, with a stated reason** (gemini's single `gemini`/`antigravity` keychain item is
+shared by every install; neither has a per-account home or an identity reader, and the Accounts pane
+footer says Flight Deck will not warn about them). `AccountCredentialVault` keeps one copy per
+account in Flight Deck's OWN keychain items (service `dev.flightdeck.account-login`, account = the
+account id, the `HostSecretStoring` shape; never a plain file): `snapshotIfChanged` runs only for a
+login that just read as its pin, re-checks the identity after reading the bytes, and writes only when
+the bytes differ — so a token refresh or rotation re-snapshots, and a mismatched login never replaces
+the good copy. Every keychain and file touch is behind `AccountCredentialIO` (tests use fakes and
+temporary directories; `SessionStore.accountVault` is nil unless `FlightDeckApp` installs the real
+one). The real keychain half shells to `/usr/bin/security` rather than calling `SecItem*`, because
+claude's items trust `security` and not Flight Deck, so `SecItem*` would prompt, and a write goes down
+`security -i`'s stdin, not argv. Restore writes the copy back, verifies the folder reads as the pin,
+and reports `restoredButDead` when the saved bytes are known unusable (what the bytes can say: no
+refresh token); a refresh token the provider rotated away looks fine locally and shows only when the
+agent next runs, which is why "Sign back in" stays one click away. Keep-as-new copies the CURRENT
+login into a sibling folder (`<home>-<email local part>`, the prefix `AccountDirectory.discover`
+finds), verifies it reads as that login there, then restores the old one; credentials and the
+`oauthAccount` key only, never conversations or transcripts.
+
 **One resolver turns an assignment into a login.** `AccountResolver` (`Agents/AccountResolver.swift`,
 `SessionStore.accountResolver`, built on `UsageService.shared.ledger`) answers which account a
 project's work for one agent runs as. No assignment → the agent's default if one is set (an account

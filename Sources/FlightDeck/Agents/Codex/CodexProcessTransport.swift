@@ -20,6 +20,11 @@ enum AgentLaunchError: LocalizedError, Equatable {
     /// name: the fix is per-account, and "Claude's home is missing" tells a user with three
     /// claude logins nothing.
     case accountHomeMissing(String)
+    /// The login resolves, but its folder is signed in as someone other than the login it is
+    /// pinned to (`AgentAccount.isMismatched`). Carries the whole record because the answer is a
+    /// sheet with fixes (`AccountGuardRequest`), not a sentence: `SessionStore` routes this one
+    /// there instead of to the alert reporter.
+    case accountMismatched(AgentAccount)
     /// No terminal could be opened. `displayAsleep` is carried because it is the cause we have
     /// actually observed and the only one with a physical fix — libghostty needs a drawable,
     /// and a sleeping or inactive display is not one. See spec §1.1.
@@ -50,6 +55,13 @@ enum AgentLaunchError: LocalizedError, Equatable {
         case .accountHomeMissing(let account):
             "The home directory for the “\(account)” account is missing. "
             + "Relocate it in Preferences → Accounts, or choose another account for this project."
+        // The text a headless caller (a phone's `createSession`, a log line) gets; the desk
+        // shows the sheet. Names both logins, because "signed in as someone else" is no fix.
+        case .accountMismatched(let account):
+            "The “\(account.displayName)” account is now signed in as "
+            + "\(account.observedIdentity?.email ?? "someone else"), not "
+            + "\(account.pinnedIdentity?.email ?? "the login it was set up with"). "
+            + "Fix it in Settings → Accounts, or choose another account."
         case .agentTooOld(let agent, let found, let minimum):
             "\(agent) \(found) is too old; Flight Deck needs \(minimum) or newer."
         case .agentFailed(let agent, let why):

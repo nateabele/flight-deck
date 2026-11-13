@@ -226,6 +226,8 @@ final class CapabilityIndexService: ObservableObject {
             "the account chosen for the capability index no longer exists — choose another under Refresh agent"
         case .poolUnavailable(let pool, _):
             "the pool chosen for the capability index (\(pool)) has no account to use — choose another under Refresh agent"
+        case .accountMismatched(let account):
+            "“\(account.displayName)” is signed in as someone else — fix it in Settings → Accounts, or choose another under Refresh agent"
         }
     }
 

@@ -110,6 +110,11 @@ struct RootView: View {
             AccountPickerSheet(store: store, request: request,
                                onClose: { store.accountPickRequest = nil })
         }
+        // A tab refused because its account's folder is signed in as someone else: the fixes,
+        // in place of the alert every other refusal gets (`SessionStore.reportLaunchFailure`).
+        .sheet(item: $store.accountGuardRequest, onDismiss: refocusTerminal) { request in
+            AccountGuardSheet(store: store, request: request, onClose: { store.accountGuardRequest = nil })
+        }
         // Over the whole window, not the detail column: the scrim has to cover the sidebar too,
         // or a click there would change the selection behind an overlay the user is reading.
         .overlay {

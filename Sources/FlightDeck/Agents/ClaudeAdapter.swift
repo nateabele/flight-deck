@@ -170,6 +170,16 @@ struct ClaudeAdapter: AgentAdapter {
         LoginInvocation(command: "claude", inject: "/login")
     }
 
+    /// With an address to come back as, the shell-level `claude auth login --email <email>`
+    /// (claude 2.1.325's `auth login --help`: "Pre-populate email address on the login page"):
+    /// one command that ends at the shell, nothing to type into a running session afterwards.
+    /// The plain form above stays the default because it is what every sign-in has used.
+    func loginInvocation(for account: AgentAccount, expecting email: String?) -> LoginInvocation {
+        guard let email, !email.isEmpty else { return loginInvocation(for: account) }
+        let quoted = "'" + email.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return LoginInvocation(command: "claude auth login --email \(quoted)", inject: nil)
+    }
+
     /// Where the bundled plugin's `record.sh` appends, and the only thing that switches the
     /// hook feed on: the script's first line is `[ -n "${FLIGHT_DECK_EVENT_DIR:-}" ] || exit 0`,
     /// so a session launched without this reports nothing at all and stays `.unknown` for the

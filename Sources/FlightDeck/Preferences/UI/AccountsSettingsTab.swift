@@ -29,6 +29,9 @@ struct AccountsSettingsTab: View {
     @State private var pendingFileDelete: AgentAccount?
     @State private var pendingPoolRemoval: AccountPool?
     @State private var justAdded: AgentAccount?
+    /// The mismatched account whose fixes are open. Local to this window: `RootView` presents
+    /// the store's own request in the main one, and the same item must not open in both.
+    @State private var fixing: AccountGuardRequest?
     /// The row a drag is hovering, for the drop indicator.
     @State private var dropTargetRow: String?
     @State private var dropTargetGroupEnd: AgentID?
@@ -78,9 +81,14 @@ struct AccountsSettingsTab: View {
         // Each tick reads one small JSON per account and writes nothing unless a login changed.
         .task {
             while !Task.isCancelled {
-                preferences.refreshAccountIdentities()
+                // Through the store, not the preferences alone: a login that stops being the
+                // pinned one is announced and guarded there, and a verified one is saved.
+                sessions.reconcileAccountIdentities(throttled: true)
                 try? await Task.sleep(for: .seconds(2))
             }
+        }
+        .sheet(item: $fixing) { request in
+            AccountGuardSheet(store: sessions, request: request, onClose: { fixing = nil })
         }
         .sheet(item: $addingAccountFor) { choice in
             AddAccountSheet(preferences: preferences, agent: choice.agent) { justAdded = $0 }
@@ -202,7 +210,8 @@ struct AccountsSettingsTab: View {
     /// The footer says what the order means, and doubles as the drop zone for "last at top
     /// level" — the one place a row can be dropped that is not another row.
     private func groupFooter(_ group: AccountsPaneModel.Group) -> some View {
-        return Text(AccountsPaneModel.footer(for: group, in: list))
+        return Text(AccountsPaneModel.footer(for: group, in: list)
+                    + (AccountsPaneModel.credentialNote(for: group.agent).map { " " + $0 } ?? ""))
             .font(.caption)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -343,12 +352,13 @@ struct AccountsSettingsTab: View {
         let isDefault = account.id == group.defaultAccountID
         let _ = usage.revision
         let usageModel = MeterFormatter.accountUsage(account: account.id, ledger: usage.ledger, now: Date())
+        let loginState = AccountsPaneModel.loginState(account)
         return HStack(spacing: Self.iconSpacing) {
-            Image(systemName: account.cachedIdentity == nil ? "person.crop.circle.badge.questionmark" : "person.crop.circle.fill")
+            Image(systemName: Self.loginSymbol(loginState))
                 .font(.title2)
-                .foregroundStyle(account.cachedIdentity == nil ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                .foregroundStyle(loginState == .signedIn ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
                 .frame(width: Self.iconColumn)
-                .accessibilityLabel(account.cachedIdentity == nil ? "Not signed in" : "Signed in")
+                .accessibilityLabel(Self.loginLabel(loginState))
             VStack(alignment: .leading, spacing: 2) {
                 if editingID == account.id {
                     TextField("Name", text: $editingName, onCommit: { commitRename(account) })
@@ -363,6 +373,19 @@ struct AccountsSettingsTab: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if let warning = AccountsPaneModel.mismatchCaption(account) {
+                    HStack(spacing: 6) {
+                        Text("Mismatched: \(warning)")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .lineLimit(2)
+                            .accessibilityIdentifier("account-mismatch-caption")
+                        Button("Fix…") { fixing = AccountGuardRequest(account: account.id, context: .settings) }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                            .accessibilityIdentifier("account-mismatch-fix")
+                    }
+                }
             }
             Spacer(minLength: 8)
             AccountUsageCluster(model: usageModel, accountName: account.displayName)
@@ -523,28 +546,34 @@ struct AccountsSettingsTab: View {
         preferences.relocateAccount(id: account.id, to: chosen)
     }
 
+    /// Through the pin, like the timer: a refresh that overwrote the label would be the silent
+    /// swap this guard exists to stop, with a menu item to do it on purpose.
     private func refreshIdentity(_ account: AgentAccount) {
-        guard let index = preferences.preferences.accounts.firstIndex(where: { $0.id == account.id }) else { return }
-        preferences.preferences.accounts[index].cachedIdentity =
-            AccountDirectory.identity(atHome: account.home, agent: account.agent)
+        sessions.reconcileAccountIdentities([account.id])
+    }
+
+    static func loginSymbol(_ state: AccountsPaneModel.LoginState) -> String {
+        switch state {
+        case .signedOut: "person.crop.circle.badge.questionmark"
+        case .signedIn: "person.crop.circle.fill"
+        case .mismatched: "exclamationmark.triangle.fill"
+        }
+    }
+
+    static func loginLabel(_ state: AccountsPaneModel.LoginState) -> String {
+        switch state {
+        case .signedOut: "Not signed in"
+        case .signedIn: "Signed in"
+        case .mismatched(let expected, let found): "Mismatched: signed in as \(found), set up as \(expected)"
+        }
     }
 
     /// "Sign In Now" and "Sign In Again" are the same thing: the account's own adapter's login
     /// invocation, run in a tab the store opens. See `SessionStore.openSignInSession`.
     private func signIn(_ account: AgentAccount) {
         let adapter = sessions.adapter(for: account.agent, account: account.id)
-        sessions.openSignInSession(for: account, in: frontmostProjectPath ?? account.home.path,
+        sessions.openSignInSession(for: account, in: sessions.frontmostProjectPath ?? account.home.path,
                                    using: adapter.loginInvocation(for: account))
-    }
-
-    /// The project Sign In opens its tab in: the selected session's, else the topmost open
-    /// project, else the account's own home — a first login has to start somewhere.
-    private var frontmostProjectPath: String? {
-        if let selected = sessions.selectedSessionID,
-           let repo = sessions.repos.first(where: { $0.sessions.contains { $0.id == selected } }) {
-            return repo.url.path
-        }
-        return sessions.repos.first?.url.path
     }
 }
 
