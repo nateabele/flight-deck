@@ -10,7 +10,7 @@ carried forward on trust.
 The phone reported "…and then close this session" as `neverDelivered`. It was typed at 19:10:10
 local (`flight-deck-prompt.log`, `inject=true`) and the agent ran `flightdeck close self`. The
 phone was away from 19:08 to 19:17, and the resume fold dropped `promptTyped` because the same
-gap held `sessionRemoved`. Fixed on `fix/replay-keeps-prompt-typed-for-closed-session`: the fold
+gap held `sessionRemoved`. Fixed in `f9983fe7b`: the fold
 keeps `promptTyped`/`promptExpired`, and the detector stops at `.delivered` once the session
 has left the fleet.
 
@@ -20,8 +20,10 @@ has left the fleet.
   report is true, but "Waiting for your Mac to type this" is wrong for those 15 minutes.
   Emitting `promptExpired` for each queued token there would end the row at once. The
   replay now carries it.
-- **Not yet on the phone or in /Applications.** The fix is in FleetKit (Mac replay) and
-  FlightDeckMobile (detector context). Both ends need a new build.
+- **Shipped 2026-11-13, behaviour not yet seen live.** The Mac Release was swapped in at 12:10
+  and the phone Release was installed on Mobile3 (not relaunched, because the phone was
+  locked). Both were built at `f9983fe7b`. No new report has tested the case yet: a message
+  whose session closes while the phone is away should now clear its row, not raise a report.
 
 ## Phone HTML file preview (2026-11-11)
 
