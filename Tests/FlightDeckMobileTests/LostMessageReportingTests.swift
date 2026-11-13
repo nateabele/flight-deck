@@ -63,14 +63,35 @@ final class SessionTimelineLostMessageTests: XCTestCase {
         model.cancelOutstandingWork()
     }
 
-    /// The link died with the frame in flight: the Mac may have it or not, so it is lost.
+    /// The link died with the frame in flight: the Mac may have it or not. Lost only if
+    /// nothing says otherwise within an unanswered send's allowance.
     func testASendThatFailsAtTheTransportIsReportedAsNoAck() {
         model.send("hello there")
         fleet.answer(.failure(.disconnected))
+        XCTAssertTrue(reports.isEmpty, "the Mac may still type it and say so")
+        clock.advance(30)
+        model.observeLostMessages()
         XCTAssertEqual(reports.map(\.stage), ["noAck"])
         XCTAssertEqual(reports.first?.session, session)
         XCTAssertEqual(reports.first?.textPreview, "hello there")
         XCTAssertEqual(reports.first?.appBuild, "9 (9)")
+    }
+
+    /// **The 2026-11-13 report.** The link died ten seconds after the send. The Mac typed the
+    /// prompt 1.5 s later and said so (`promptTyped`), so nothing was lost and nothing is
+    /// reported.
+    func testAnInFlightDropTheMacTypesAnywayIsNotReported() {
+        model.send("hello there")
+        let token = try! XCTUnwrap(model.outbox.entries.first?.id)
+        clock.advance(10)
+        fleet.answer(.failure(.disconnected))
+        clock.advance(2)
+        model.promptTyped(token)
+        model.observeLostMessages()
+        clock.advance(25)
+        model.observeLostMessages()
+        XCTAssertTrue(reports.isEmpty)
+        XCTAssertEqual(model.outbox.entries.first?.state, .delivered)
     }
 
     /// Typed while the phone had no link: the frame never left, the reader is told "wasn't

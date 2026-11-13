@@ -266,6 +266,23 @@ final class SessionTimelinePromptTests: XCTestCase {
         )
     }
 
+    /// **The 2026-11-13 report.** A link that dies AFTER the send returned took the frame with
+    /// it. The Mac may have it (that time it typed it 1.5 s later), so "wasn't sent" is a claim
+    /// the phone cannot make. It still offers Retry, which the Mac's token dedupe makes safe.
+    func testALinkThatDiesWithTheFrameInFlightDoesNotClaimItWasntSent() {
+        let fleet = StubFleet()
+        let model = model(fleet)
+        model.send("ship it")
+        fleet.answerCommand(.failure(.disconnected))
+
+        let entry = try! XCTUnwrap(model.outbox.entries.first)
+        XCTAssertEqual(entry.state, .failed(SessionTimelineModel.linkDropped))
+        XCTAssertNotEqual(SessionTimelineModel.linkDropped,
+                          SessionTimelineModel.promptMessage(for: .disconnected))
+        XCTAssertTrue(entry.canRetry)
+        XCTAssertEqual(entry.failureOrigin, .transport)
+    }
+
     func testEachSendCarriesItsOwnToken() {
         let fleet = StubFleet()
         let model = model(fleet)

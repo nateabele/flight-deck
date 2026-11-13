@@ -307,7 +307,14 @@ public struct LostMessageDetector: Sendable {
             return now.timeIntervalSince(since) >= thresholds.noAck ? .noAck : nil
         case .failed:
             switch entry.failureOrigin {
-            case .transport: return .noAck
+            // "No answer came" is not "the Mac does not have it". The link can die with the
+            // frame written, and the Mac types it anyway and replays `promptTyped` on the
+            // next link, which turns this entry `.delivered`. So it gets an unanswered send's
+            // allowance, counted on a live link only: with no link that word cannot arrive.
+            case .transport:
+                guard let live else { return nil }
+                let since = max(track.sentAt, live, awake)
+                return now.timeIntervalSince(since) >= thresholds.noAck ? .noAck : nil
             case .mac: return .failed
             // Never sent, and the reader was told so: not a lost message.
             case .offline: return nil
