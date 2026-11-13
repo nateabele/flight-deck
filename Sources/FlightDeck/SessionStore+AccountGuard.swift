@@ -141,13 +141,15 @@ extension SessionStore {
     /// Re-reads account logins from their folders and applies them to the pins: records a
     /// mismatch (and says so, once), clears one, and keeps the saved copy of a verified login
     /// current. `ids` nil is every live account. `throttled` is the Accounts pane's timer, which
-    /// asks every two seconds and must not exec the keychain tool every time.
+    /// asks every two seconds and must not exec the keychain tool every time. `relabel` is the
+    /// pane's own business (a sign-out blanks the row's email): a launch, a resume and a finished
+    /// turn read the folder for the guard alone and leave the label as it is.
     @discardableResult
     func reconcileAccountIdentities(
-        _ ids: Set<UUID>? = nil, throttled: Bool = false
+        _ ids: Set<UUID>? = nil, throttled: Bool = false, relabel: Bool = false
     ) -> [PreferencesStore.AccountIdentityChange] {
         guard let preferences else { return [] }
-        let changes = preferences.refreshAccountIdentities(only: ids)
+        let changes = preferences.refreshAccountIdentities(only: ids, relabelsSignedOut: relabel)
         let stamp = now()
         for change in changes {
             guard let account = preferences.account(id: change.id) else { continue }

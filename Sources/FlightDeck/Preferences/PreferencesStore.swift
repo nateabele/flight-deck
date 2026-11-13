@@ -427,13 +427,13 @@ final class PreferencesStore: ObservableObject {
     /// Writes only what changed: every preferences write is persisted, and `readAt` is ignored
     /// by the comparison, so an unchanged login does not save the blob every tick.
     @discardableResult
-    func refreshAccountIdentities(only ids: Set<UUID>? = nil) -> [AccountIdentityChange] {
+    func refreshAccountIdentities(only ids: Set<UUID>? = nil, relabelsSignedOut: Bool = true) -> [AccountIdentityChange] {
         var accounts = preferences.accounts
         var changes: [AccountIdentityChange] = []
         var dirty = false
         for index in accounts.indices where !accounts[index].isRemoved && ids?.contains(accounts[index].id) != false {
             let read = AccountDirectory.identity(atHome: accounts[index].home, agent: accounts[index].agent)
-            let reading = AccountPinPolicy.apply(read, to: &accounts[index])
+            let reading = AccountPinPolicy.apply(read, to: &accounts[index], relabelsWhenSignedOut: relabelsSignedOut)
             dirty = dirty || reading.changed
             changes.append(AccountIdentityChange(id: accounts[index].id, reading: reading))
         }

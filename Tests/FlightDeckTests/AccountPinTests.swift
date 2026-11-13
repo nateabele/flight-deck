@@ -74,6 +74,17 @@ final class AccountPinTests: XCTestCase {
         XCTAssertFalse(reading.isVerified)
     }
 
+    /// The guard's own reads (a launch, a resume, a finished turn) must not rewrite the row.
+    func testASignedOutReadMayLeaveTheLabelAlone() {
+        var a = account(pinned: "a@x.com", cached: "a@x.com")
+        let reading = AccountPinPolicy.apply(nil, to: &a, relabelsWhenSignedOut: false)
+
+        XCTAssertEqual(reading.state, .signedOut)
+        XCTAssertFalse(reading.changed)
+        XCTAssertEqual(a.cachedIdentity?.email, "a@x.com")
+        XCTAssertFalse(a.isMismatched)
+    }
+
     func testAnOrganizationOnlyReadIsSignedOutToo() {
         var a = account(pinned: "a@x.com", cached: "a@x.com")
         XCTAssertEqual(AccountPinPolicy.apply(identity(nil, org: "Org"), to: &a).state, .signedOut)

@@ -42,8 +42,14 @@ enum AccountPinPolicy {
     /// Applies one read of `account`'s home to it. `read` is nil for a signed-out or unreadable
     /// home, and for an agent that has no identity reader at all (gemini, opencode): those are
     /// never pinned and never mismatched.
+    ///
+    /// `relabelsWhenSignedOut` is whether a sign-out also blanks the label (`cachedIdentity`),
+    /// as the Accounts pane always has. It is true only for the pane's timer and its Refresh
+    /// Identity item: a launch, a resume and a finished turn look at the folder for the guard's
+    /// sake alone, and must not rewrite what the row says because a file was briefly unreadable.
     @discardableResult
-    static func apply(_ read: AccountIdentity?, to account: inout AgentAccount) -> Reading {
+    static func apply(_ read: AccountIdentity?, to account: inout AgentAccount,
+                      relabelsWhenSignedOut: Bool = true) -> Reading {
         let before = account
         let state: State
         if let key = read?.loginKey {
@@ -63,7 +69,7 @@ enum AccountPinPolicy {
             }
         } else {
             // Today's behaviour for the label: it goes blank when the login does.
-            account.cachedIdentity = read
+            if relabelsWhenSignedOut { account.cachedIdentity = read }
             account.observedIdentity = nil
             state = .signedOut
         }

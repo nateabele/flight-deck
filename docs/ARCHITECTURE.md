@@ -1746,6 +1746,10 @@ in `restore` and `resumeExisting`, and when a tab's turn ends or its agent exits
 `SessionStore.reconcileAccountIdentities` (`SessionStore+AccountGuard.swift`), which posts ONE
 notification per mismatch occurrence (the policy's `startedMismatch`: the account was not mismatched,
 or the observed login changed; an unchanged mismatch ticking on says nothing), keyed by the account.
+Only the pane's timer and its Refresh Identity item blank the label when a folder is signed out
+(`relabel: true`); the launch, resume and turn-end reads look for the guard alone, because a launch
+that blanked the label of every account whose file was briefly unreadable broke `/switch-account`'s
+by-email matching (found by the full suite).
 **What a mismatch does:** `AccountList.effectivePools` leaves the account out of every pool, which is
 the one place pools skip it (leases, thaw, `/switch-account`'s pool pick, usage attribution);
 `AccountResolver.resolve` fails an assignment to it, or an unassigned project whose topmost account it

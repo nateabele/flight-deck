@@ -83,7 +83,7 @@ struct AccountsSettingsTab: View {
             while !Task.isCancelled {
                 // Through the store, not the preferences alone: a login that stops being the
                 // pinned one is announced and guarded there, and a verified one is saved.
-                sessions.reconcileAccountIdentities(throttled: true)
+                sessions.reconcileAccountIdentities(throttled: true, relabel: true)
                 try? await Task.sleep(for: .seconds(2))
             }
         }
@@ -549,7 +549,7 @@ struct AccountsSettingsTab: View {
     /// Through the pin, like the timer: a refresh that overwrote the label would be the silent
     /// swap this guard exists to stop, with a menu item to do it on purpose.
     private func refreshIdentity(_ account: AgentAccount) {
-        sessions.reconcileAccountIdentities([account.id])
+        sessions.reconcileAccountIdentities([account.id], relabel: true)
     }
 
     static func loginSymbol(_ state: AccountsPaneModel.LoginState) -> String {

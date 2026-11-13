@@ -180,6 +180,26 @@ final class AccountGuardTests: XCTestCase {
         XCTAssertNotNil(try? store.accountResolver?.resolve(agent: .codex, project: project.path).get())
     }
 
+    /// Found by the full suite: `AccountSwitchTests` names an account by an email that exists only in
+    /// its fixture, and a launch that blanked the label because no file backed it broke every one.
+    func testALaunchLeavesAnUnreadableLabelAloneButThePanesTimerBlanksIt() {
+        var work = account(.claude, as: nil)
+        work.cachedIdentity = AccountIdentity(email: "a@x.com")
+        work.pinnedIdentity = work.cachedIdentity
+        let prefs = preferences([work])
+        let store = makeStore(prefs)
+
+        store.newSession(in: project, account: work.id)
+        XCTAssertEqual(prefs.account(id: work.id)?.cachedIdentity?.email, "a@x.com", "a launch only guards")
+        store.reconcileAccountIdentities([work.id])
+        XCTAssertEqual(prefs.account(id: work.id)?.cachedIdentity?.email, "a@x.com")
+
+        store.reconcileAccountIdentities([work.id], throttled: true, relabel: true)
+        XCTAssertNil(prefs.account(id: work.id)?.cachedIdentity, "the pane's timer keeps its old behaviour")
+        XCTAssertEqual(prefs.account(id: work.id)?.pinnedIdentity?.email, "a@x.com")
+        XCTAssertFalse(prefs.account(id: work.id)!.isMismatched)
+    }
+
     func testReconcilingOnlyLooksAtTheAccountsItIsGiven() {
         let one = account(.codex, "One"), two = account(.codex, "Two", as: "t@x.com")
         let prefs = preferences([one, two])
