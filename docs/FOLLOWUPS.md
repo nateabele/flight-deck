@@ -14,12 +14,17 @@ gap held `sessionRemoved`. Fixed in `f9983fe7b`: the fold
 keeps `promptTyped`/`promptExpired`, and the detector stops at `.delivered` once the session
 has left the fleet.
 
-- **Closing a tab drops its prompt queue without `promptExpired`.** The close path in
-  `SessionStore` does `promptQueue.removeValue(forKey: id)` with no event. So a phone row
-  stays `.accepted` until the detector's 15-minute ceiling reports `neverDelivered`. That
-  report is true, but "Waiting for your Mac to type this" is wrong for those 15 minutes.
-  Emitting `promptExpired` for each queued token there would end the row at once. The
-  replay now carries it.
+- **Closing a tab no longer drops its prompt queue (fixed 2026-11-13).** `closeSession` used
+  to remove `promptQueue` with no event, which lost "Everything done here?" when its tab was
+  restarted 18 s after the message queued. The queue and its tokens are now kept across the
+  close. A reopen on the same id types the prompt, and a tab that never comes back ends it
+  with `promptExpired` at the 15-minute window. The phone row still says "Waiting for your
+  Mac to type this" while the tab is closed, which is now true.
+- **Why the composer read non-empty is not known.** At 21:02:56 local the prompt was refused
+  with `composer=boxNonEmpty(vp=17951)`, on a screen about twice the usual size. If that
+  reading was a misread, the refusal itself is a second bug. Not investigated.
+- **What restarted tab 4E3FFEF5 at 21:03:14 is not known.** No log records the close or the
+  reopen. The fix covers every close-and-reopen path.
 - **Shipped 2026-11-13, behaviour not yet seen live.** The Mac Release was swapped in at 12:10
   and the phone Release was installed on Mobile3 (not relaunched, because the phone was
   locked). Both were built at `f9983fe7b`. No new report has tested the case yet: a message
