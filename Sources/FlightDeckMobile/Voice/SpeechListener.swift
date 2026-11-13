@@ -5,7 +5,7 @@ import Foundation
 /// The mic, as text. One instance per listen: `VoiceSession` makes a fresh one each time, so an
 /// implementation never has to reset itself.
 ///
-/// It only streams. When to stop (the 0.8 s endpoint, a hold's release, the follow-up window)
+/// It only streams. When to stop (a second tap, a hold's release, the follow-up window)
 /// is `VoiceSession`'s decision, so every implementation behaves the same.
 @MainActor protocol SpeechListener: AnyObject {
     /// Opens the mic. `onPartial` gets the whole transcript so far, each time it changes.

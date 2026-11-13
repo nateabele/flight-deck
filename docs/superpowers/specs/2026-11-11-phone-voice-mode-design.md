@@ -86,7 +86,7 @@ When the target has an open prompt, the phone reads it in a fixed shape, then op
 - **Plan gate:** "*Seed* has a plan ready: *<plan title>*. Approve, send back, or read it?" The title is the first heading of `WirePlanGate.plan`; with none, "a plan".
 
 ### 4.5 Speaking
-- **Tap** the mic to talk; recognition stops at end of speech (on-device endpointing, ~0.8 s of silence). **Hold** to talk; it stops on release.
+- **Tap** the mic to talk, and tap again to send. Nothing guesses where a sentence ends (changed 2026-11-13 at the maintainer's request; was ~0.8 s of silence). **Hold** to talk; it stops on release.
 - The headset play/pause button acts as tap. It works through `MPRemoteCommandCenter` while the voice audio session is active, so it is best-effort: verify on device (§9).
 - **Press while the phone is speaking:** speech stops at once and the mic opens.
 - **Follow-up window:** about 5 s after the phone finishes a reply or a prompt read-out. A start tone sounds, then a close tone if nothing is said.
@@ -148,7 +148,7 @@ New code in `Sources/FlightDeckMobile/Voice/`, with the pure logic in FleetKit s
 
 ### 6.1 Parts
 - **`VoiceSession`** (`@MainActor`, owned by the app):
-  - Owns the audio session: `.playAndRecord`, mode `.voiceChat` for system echo cancellation, `.allowBluetoothHFP`, `.defaultToSpeaker`.
+  - Owns the audio session: `.playAndRecord`, mode `.default` (`.voiceChat` held the speaker at call volume, too quiet even at max; changed 2026-11-13), `.allowBluetoothHFP`, `.defaultToSpeaker`.
   - Owns the on/off state, the idle-timer override, foreground observation (V1), and the headset remote command.
   - It ends on `scenePhase != .active`.
 - **`Announcer`** (pure, FleetKit): `(previous snapshot, next snapshot, voice-turn ids, now) → [Announcement]`. It holds the tier, coalescing and flood-cap rules of §4.2, with an injected clock.

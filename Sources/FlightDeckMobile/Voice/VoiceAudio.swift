@@ -38,10 +38,14 @@ final class SystemVoiceAudio: VoiceAudioControl {
     func begin(onHeadsetButton: @escaping () -> Void) throws {
         generation += 1
         let session = AVAudioSession.sharedInstance()
-        // `.voiceChat` turns on the system's echo cancellation, so the phone's own speech is not
-        // transcribed when the mic opens right after it. `.allowBluetoothHFP` is the iOS 26
-        // SDK's name for `.allowBluetooth`, available back to iOS 1: the headset mic is HFP.
-        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
+        // `.default`, not `.voiceChat`. `.voiceChat`'s voice processing (echo cancellation)
+        // holds the loudspeaker at call volume, which is too quiet to hear across a room even at
+        // full volume. Echo cancellation is not needed: the mic is never open while the phone
+        // speaks. A press cuts speech before the mic opens, the follow-up window opens only after
+        // a line finishes, and announcements wait while the mic is open. `.allowBluetoothHFP` is
+        // the iOS 26 SDK's name for `.allowBluetooth`, available back to iOS 1: the headset mic
+        // is HFP.
+        try session.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .defaultToSpeaker])
         try session.setActive(true)
         UIApplication.shared.isIdleTimerDisabled = true
 
@@ -56,7 +60,7 @@ final class SystemVoiceAudio: VoiceAudioControl {
 
     /// Runs just before the deferred deactivation: the app stops the earcon engine here. A
     /// running `AVAudioEngine` keeps output I/O open, and `setActive(false)` then fails
-    /// (silently, behind `try?`), so other apps' audio never resumes and the `.voiceChat`
+    /// (silently, behind `try?`), so other apps' audio never resumes and the record
     /// session outlives voice mode. After the delay, so the off earcon still finishes.
     var beforeDeactivate: (() -> Void)?
 

@@ -134,6 +134,55 @@ public enum VoiceGrammar {
         "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9,
     ]
 
+    // MARK: Picking a session by name
+
+    /// What a name said with no session in focus picks out.
+    public enum SessionMatch: Equatable, Sendable {
+        case one(UUID)
+        case many([UUID])
+        case none
+    }
+
+    /// Lead-ins that may come before a name: "talk to seed", "switch to the auth tab".
+    private static let nameLeadIns: [[String]] = [
+        ["talk", "to"], ["switch", "to"], ["go", "to"], ["select"], ["open"], ["focus"],
+    ]
+
+    /// The session whose title the utterance names, with no session in focus.
+    ///
+    /// Tried in order, the first step with any match deciding: the whole title; a run of
+    /// whole words inside the title ("login bug" in "Fix the login bug"); then the same two
+    /// with a small spelling slack (edit distance up to a fifth of the name, none under four
+    /// letters), for a recogniser that heard "seat" for "Seed". Several matches in a step is
+    /// `.many`, never a guess, so the phone can ask which.
+    public static func matchSession(_ utterance: String, among sessions: [(id: UUID, title: String)]) -> SessionMatch {
+        var words = normalize(utterance)
+        if let lead = nameLeadIns.first(where: { words.starts(with: $0) }) { words.removeFirst(lead.count) }
+        if words.first == "the" { words.removeFirst() }
+        if let last = words.last, ["session", "tab"].contains(last), words.count > 1 { words.removeLast() }
+        let said = words.joined(separator: " ")
+        guard !said.isEmpty else { return .none }
+
+        let titled = sessions.map { (id: $0.id, words: normalize($0.title)) }.filter { !$0.words.isEmpty }
+        func windows(_ title: [String]) -> [String] {
+            guard title.count >= words.count else { return [] }
+            return (0...(title.count - words.count)).map { title[$0..<($0 + words.count)].joined(separator: " ") }
+        }
+        let slack = said.count < 4 ? 0 : max(1, said.count / 5)
+        let steps: [([String]) -> Bool] = [
+            { $0.joined(separator: " ") == said },
+            { windows($0).contains(said) },
+            { editDistance($0.joined(separator: " "), said) <= slack },
+            { windows($0).contains { editDistance($0, said) <= slack } },
+        ]
+        for step in steps {
+            let hits = titled.filter { step($0.words) }.map(\.id)
+            if hits.count == 1 { return .one(hits[0]) }
+            if hits.count > 1 { return .many(hits) }
+        }
+        return .none
+    }
+
     // MARK: helpers
 
     /// Lowercase, apostrophes dropped ("who's" -> "whos"), other punctuation to spaces,
