@@ -127,23 +127,41 @@ final class VoiceSessionTests: XCTestCase {
 
     // MARK: Speaking (§4.5)
 
-    func testTapEndpointsAfterSilence() async throws {
+    func testTapListensThroughPausesUntilTheNextTap() async throws {
         try await turnedOn()
         var heard: [String] = []
         voice.onUtterance = { heard.append($0) }
 
         voice.tap()
         listener?.say("who's")
-        clock.advance(0.5)
+        clock.advance(5)
         listener?.say("who's waiting")
         XCTAssertEqual(voice.phase, .listening(partial: "who's waiting"))
-        clock.advance(0.7)
-        XCTAssertEqual(heard, [], "each partial restarts the 0.8 s endpoint")
-        clock.advance(0.2)
+        clock.advance(VoiceSession.silenceTimeout * 3)
+        XCTAssertEqual(heard, [], "a pause never ends a tapped listen")
+        XCTAssertEqual(listener?.cancelled, false)
+        voice.tap()
 
         XCTAssertEqual(heard, ["who's waiting"])
         XCTAssertEqual(listener?.finished, true)
         XCTAssertEqual(voice.phase, .idle)
+    }
+
+    /// Nothing the phone says, and no tone, cuts in while the person is talking, however long
+    /// they talk: every line waits for the mic to close.
+    func testNothingSpeaksWhileListening() async throws {
+        try await turnedOn()
+        voice.tap()
+        listener?.say("add a test for")
+        let earconsBefore = speaker.earcons.count
+        voice.queue.enqueue("Seed needs you.", tier: 1, earcon: .needsYou)
+        voice.queue.enqueue("Auth finished.", tier: 4, earcon: .done)
+        clock.advance(120)
+        XCTAssertEqual(speaker.spoken, [], "no line while the mic is open")
+        XCTAssertEqual(speaker.earcons.count, earconsBefore, "no tone while the mic is open")
+
+        voice.tap()
+        XCTAssertEqual(speaker.spoken.first, "Seed needs you.", "held lines play once the mic closes")
     }
 
     func testTapWithNoSpeechGivesUp() async throws {
@@ -208,7 +226,7 @@ final class VoiceSessionTests: XCTestCase {
         XCTAssertEqual(voice.phase, .idle)
     }
 
-    func testFollowUpSpeechEndpointsNormally() async throws {
+    func testFollowUpSpeechWaitsForATap() async throws {
         settings.followUpSeconds = 3
         try await turnedOn()
         var heard: [String] = []
@@ -218,9 +236,11 @@ final class VoiceSessionTests: XCTestCase {
 
         clock.advance(2.5)
         listener?.say("allow")
-        clock.advance(0.9)
+        clock.advance(10)
+        XCTAssertEqual(heard, [], "speech inside the window outlives the window")
+        voice.tap()
 
-        XCTAssertEqual(heard, ["allow"], "speech inside the window outlives the window")
+        XCTAssertEqual(heard, ["allow"])
         XCTAssertEqual(listener?.cancelled, false)
     }
 
@@ -526,7 +546,7 @@ final class VoiceSessionTests: XCTestCase {
         voice.tap()
         let first = try XCTUnwrap(listener)
         first.say("status")
-        clock.advance(1)                       // endpoint: the utterance is finished
+        voice.tap()                            // the utterance is finished
         XCTAssertTrue(first.finished)
         voice.tap()                            // a new listen is open
 

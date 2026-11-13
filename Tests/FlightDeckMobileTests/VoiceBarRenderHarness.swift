@@ -49,7 +49,7 @@ final class VoiceBarRenderHarness: XCTestCase {
         voice.tap()
         listeners.last?.say("add a test for the cache eviction")
         states.append(("listening", state()))
-        clock.advance(VoiceSession.endpointSilence)
+        voice.tap()
         states.append(("undo", state()))
         commander.undo()
         commander.handle("interrupt")

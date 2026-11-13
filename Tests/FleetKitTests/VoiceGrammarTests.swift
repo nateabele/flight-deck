@@ -192,4 +192,45 @@ final class VoiceGrammarTests: XCTestCase {
         XCTAssertEqual(parse("anything", VoiceContext(hasTarget: false)), .noMatch)
         XCTAssertEqual(parse("   ", idle), .noMatch)
     }
+
+    // MARK: Picking a session by name
+
+    private let a = UUID(), b = UUID(), c = UUID()
+    private var named: [(id: UUID, title: String)] {
+        [(a, "Seed"), (b, "Fix the login bug in auth"), (c, "Fix the logout bug")]
+    }
+
+    func testWholeTitleMatches() {
+        XCTAssertEqual(VoiceGrammar.matchSession("Seed.", among: named), .one(a))
+    }
+
+    func testLeadInsAndTailWordsAreIgnored() {
+        XCTAssertEqual(VoiceGrammar.matchSession("talk to the seed session", among: named), .one(a))
+        XCTAssertEqual(VoiceGrammar.matchSession("switch to seed", among: named), .one(a))
+    }
+
+    func testRunOfWordsInsideTitleMatches() {
+        XCTAssertEqual(VoiceGrammar.matchSession("login bug", among: named), .one(b))
+    }
+
+    func testSharedWordsAreMany() {
+        XCTAssertEqual(VoiceGrammar.matchSession("fix the", among: named), .many([b, c]))
+    }
+
+    func testSmallMishearingStillMatches() {
+        XCTAssertEqual(VoiceGrammar.matchSession("loggin bug", among: named), .one(b))
+    }
+
+    func testShortNamesNeedExactWords() {
+        XCTAssertEqual(VoiceGrammar.matchSession("seat", among: named), .none)
+    }
+
+    func testUnknownNameIsNone() {
+        XCTAssertEqual(VoiceGrammar.matchSession("deploy pipeline", among: named), .none)
+        XCTAssertEqual(VoiceGrammar.matchSession("talk to", among: named), .none)
+    }
+
+    func testEmojiOnlyTitleNeverMatches() {
+        XCTAssertEqual(VoiceGrammar.matchSession("rocket", among: [(a, "🚀")]), .none)
+    }
 }

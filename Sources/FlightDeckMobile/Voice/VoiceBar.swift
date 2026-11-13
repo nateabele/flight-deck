@@ -252,7 +252,7 @@ struct VoiceBarContent: View {
 /// between the two is something the hand already does. The hold starts at the threshold, not at
 /// touch-down: starting at touch-down would open a hold-mode mic on every tap and then have to
 /// turn it into a tap-mode one on release, and the two end on different rules (release against
-/// 0.8 s of silence). A tap acts on release, as any button does.
+/// a second tap). A tap acts on release, as any button does.
 ///
 /// A gesture rather than a `Button`, which cannot tell a hold from a tap; VoiceOver gets it as
 /// a button whose action is the tap.
@@ -362,6 +362,28 @@ struct VoiceToggle: View {
             .accessibilityLabel("Voice mode")
             .accessibilityValue(voice.isOn ? "On" : "Off")
             .accessibilityIdentifier("voice-toggle")
+        }
+    }
+}
+
+// MARK: - Placement
+
+extension View {
+    /// The voice bar, under everything this view shows, on the app's root so it stays put
+    /// through pushes.
+    ///
+    /// **Stacked below, not inset or overlaid.** The bar first sat in a root `safeAreaInset`.
+    /// A bottom inset outside a `NavigationStack` never reaches the lists inside it, so the bar
+    /// covered the last rows of the Sessions list and they could not be scrolled clear
+    /// (reported 2026-11-13). An inset applied per screen was no better: a list does not pick
+    /// up an inset whose height changes after it has drawn, which is every time voice mode is
+    /// turned on. In a `VStack` the stack's own frame ends at the bar's top, so every screen
+    /// in it lays out above the bar with nothing to propagate (`VoiceBarInsetTests`). The bar
+    /// is zero height while hidden, which leaves the stack exactly as it was.
+    func withVoiceBar(voice: VoiceSession, commander: VoiceCommander?, fleet: any VoiceFleetPort) -> some View {
+        VStack(spacing: 0) {
+            self
+            VoiceBar(voice: voice, commander: commander, fleet: fleet)
         }
     }
 }

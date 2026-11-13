@@ -14,6 +14,8 @@ public enum VoiceLines {
     public static let lostMac = "Lost the Mac."
     public static let notConnected = "Not connected."
     public static let noSession = "No session in focus."
+    /// A name said with no session in focus that matches no session's title.
+    public static let noSessionNamed = "No session by that name."
     public static let useScreen = "Use the screen"
     public static let waitingNotWorking = "It's waiting on you, not working."
     /// "Interrupt" on a tab that is neither busy nor waiting: there is no turn to stop.
@@ -100,6 +102,18 @@ public enum VoiceLines {
 
     /// "Two need you: Seed, Auth. One stopped. Five working." Plus "And four more finished." when
     /// the flood cap swallowed some.
+    /// A name picked a session: "Talking to Seed."
+    public static func talkingTo(_ title: String) -> String {
+        "Talking to \(SpokenText.shortTitle(title))."
+    }
+
+    /// A name that fits several sessions: "Which one: Fix login, or Fix logout?"
+    public static func whichSession(_ titles: [String]) -> String {
+        let names = titles.prefix(4).map(SpokenText.shortTitle)
+        guard names.count > 1 else { return names.first.map { "Which one: \($0)?" } ?? noSessionNamed }
+        return "Which one: \(names.dropLast().joined(separator: ", ")), or \(names.last!)?"
+    }
+
     public static func status(waiting: [String], stopped: Int, working: Int, droppedFinished: Int) -> String {
         var parts: [String] = []
         switch waiting.count {

@@ -84,13 +84,10 @@ struct FlightDeckMobileApp: App {
             }
             .animation(.default, value: model.flightControl.banners.first?.id)
             // The voice bar (spec §4.1): on the root rather than on each screen, so it is at
-            // the bottom of every screen the stack pushes and survives the push. An inset, not
-            // an overlay, so each screen's own content and bottom inset (the timeline's prompt
-            // card and composer) are laid out above it and nothing is covered. The bar draws
-            // nothing while voice mode is off.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VoiceBar(voice: voice, commander: commander, fleet: model)
-            }
+            // the bottom of every screen the stack pushes and survives the push. Stacked
+            // below the screens rather than inset, so each one lays out above it (see
+            // `withVoiceBar`). The bar draws nothing while voice mode is off.
+            .withVoiceBar(voice: voice, commander: commander, fleet: model)
             .animation(reduceMotion ? nil : .default, value: voice.isOn)
             .environment(voice)
             // "Open it", or a tap on the bar's target chip (§4.3, §4.6): pushed the way a

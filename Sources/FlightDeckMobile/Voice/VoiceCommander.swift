@@ -112,7 +112,7 @@ final class VoiceCommander {
         }
 
         if case .undo = pending { fire() }
-        guard let target = session.target, liveSession(target) != nil else { return say(VoiceLines.noSession) }
+        guard let target = session.target, liveSession(target) != nil else { return pickSession(named: utterance) }
         guard fleet.isConnected else { return say(VoiceLines.notConnected) }
         fleet.fetchOpenPrompt(for: target) { [weak self] prompt in
             guard let self else { return }
@@ -422,6 +422,23 @@ final class VoiceCommander {
             working: sessions.filter { $0.activity == "busy" }.count,
             droppedFinished: session.takeDroppedFinished()
         )
+    }
+
+    /// With no session in focus, an utterance is a session's name: the session it names
+    /// becomes the target, and a question or plan it is waiting on is read out at once.
+    private func pickSession(named utterance: String) {
+        let sessions = fleet.voiceSessions
+        switch VoiceGrammar.matchSession(utterance, among: sessions.map { ($0.id, $0.title) }) {
+        case .one(let id):
+            guard let wire = liveSession(id) else { return say(VoiceLines.noSessionNamed) }
+            session.setTarget(id)
+            say(VoiceLines.talkingTo(wire.title))
+            if Self.needsInput(wire) || wire.planGate != nil { session.readOut(wire) }
+        case .many(let ids):
+            say(VoiceLines.whichSession(ids.compactMap { liveSession($0)?.title }))
+        case .none:
+            say(VoiceLines.noSessionNamed)
+        }
     }
 
     /// The next session needing input after the target, in Sessions-list order, wrapping round
