@@ -141,10 +141,11 @@ final class AccountGuardTests: XCTestCase {
         store.reconcileAccountIdentities()
         XCTAssertTrue(prefs.account(id: work.id)!.isMismatched)
         XCTAssertEqual(notices.notices.count, 1)
-        XCTAssertTrue(notices.notices[0].title.contains("Work"))
-        XCTAssertTrue(notices.notices[0].body.contains("a@x.com"), "names what it was set up as")
-        XCTAssertTrue(notices.notices[0].body.contains("b@y.com"), "and what it holds now")
-        XCTAssertEqual(notices.notices[0].id, work.id, "one banner per account, however many tabs")
+        guard let notice = notices.notices.first else { return }
+        XCTAssertTrue(notice.title.contains("Work"))
+        XCTAssertTrue(notice.body.contains("a@x.com"), "names what it was set up as")
+        XCTAssertTrue(notice.body.contains("b@y.com"), "and what it holds now")
+        XCTAssertEqual(notice.id, work.id, "one banner per account, however many tabs")
 
         // The same mismatch, ticked on again and again, is not said again.
         for _ in 0..<5 { store.reconcileAccountIdentities() }
