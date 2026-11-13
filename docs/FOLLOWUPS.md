@@ -19,8 +19,12 @@ holds a line wider than the grid is re-read one physical row at a time
   still unwraps them. A replay that resets row flags, or drops history from before the last
   resize, would fix the source.
 - **`busy` was false.** Subagents killed by TaskStop or an interrupt read `running` forever and
-  fold into `activity = busy`. Fixed separately on `fix/stopped-subagent-not-running`
-  (`609536725`, `SubagentTree.swift`), not yet merged.
+  fold into `activity = busy`. Fixed in `SubagentFiles.state(ofTail:)`: a file that ends on
+  claude's interrupt marker reads as done.
+- **"Your Mac stayed busy" is the only expiry text.** `promptExpired` carries no reason, so a
+  prompt Flight Deck could not type into an idle tab is reported as a busy Mac.
+- **Ref ID's message must be sent again.** "Is anything actively running here?" was never
+  typed. The user has to resend it.
 - **The typing log does not say which gate refused.** `typing stage=inject=false` is the same
   line for a refused gate, a refused `submit` and a held `injecting` mark. Naming the refusal
   would have made this an hour's work.
