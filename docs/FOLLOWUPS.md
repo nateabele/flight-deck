@@ -29,6 +29,11 @@ holds a line wider than the grid is re-read one physical row at a time
   `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents`.
   `AgentLoginProxyTests.testThousandsOfIdleConnectionsAreTurnedAwayOrClosedAtTheHeadDeadline`
   is flaky under load (1 pass in 3 local runs).
+  `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks` also fails on
+  master on the UI-test Mac. `AgentContainerIntegrationTests.testTheTurnsContainersStopWhenFlightDecksHeartbeatStopsEvenWithThePidsUsedUp`
+  failed once in the logic lane. `InfraControlWireTests` (2) and
+  `InfraServiceTests.testAMachineThatEndsBeforeEnrollingFailsAtOnceAndIsDestroyed` failed in
+  the full sharded run and passed when run alone, on this branch and on master.
 
 ## Lost-message report for a session that closed itself (2026-11-13)
 
