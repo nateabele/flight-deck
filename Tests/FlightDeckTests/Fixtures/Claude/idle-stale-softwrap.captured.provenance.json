@@ -1,0 +1,15 @@
+{
+  "files": [
+    "idle-stale-softwrap.ghostty-read.captured.txt",
+    "idle-stale-softwrap.rows.captured.txt"
+  ],
+  "isVerbatimCapturedOutput": false,
+  "editingRule": "Truncated to the rows from the last turn summary (the line starting with ✻) to the bottom of the screen, and the account email in the status line replaced by the equal-length 'user@example.invalid', so no cell moves. Nothing else was changed.",
+  "claudeVersion": "2.1.319 (Claude Code)",
+  "capturedOn": "2026-11-12",
+  "source": "The 4 MB fd-abduco output log of a real tab, replayed through vendor/ghostty's own Terminal at 356x97, the replay a relaunched Flight Deck gave that tab's new surface. ghostty-read is Screen.selectionString over the whole active area, which is what ghostty_surface_read_text returns (unwrap = true, trim = false); its full, untruncated length was 16446 characters, matching the viewport length the app logged for that tab (flight-deck-prompt.log, vp=16446). rows is one selectionString per physical row, joined with newlines.",
+  "sha256": {
+    "idle-stale-softwrap.ghostty-read.captured.txt": "1d217c206b90552ad0d3d319dd355487798d43b330e13d1d1081d405f19e0e31",
+    "idle-stale-softwrap.rows.captured.txt": "2c50f9b9e2087b8e902c17faa65214f39bc6e16acb0b14c0999caf63d6b572c6"
+  }
+}

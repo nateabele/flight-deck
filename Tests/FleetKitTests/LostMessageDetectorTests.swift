@@ -27,13 +27,14 @@ final class LostMessageDetectorTests: XCTestCase {
     }
 
     private func context(
-        activity: String? = "busy", waitingFor: String? = nil, connected: Bool = true
+        activity: String? = "busy", waitingFor: String? = nil, connected: Bool = true,
+        sessionOpen: Bool = true
     ) -> LostMessageDetector.Context {
         .init(
             session: session, activity: activity, waitingFor: waitingFor,
             connection: connected ? "connected" : "lost",
             connectedSince: connected ? Date(timeIntervalSince1970: 900_000) : nil,
-            appBuild: "1.2 (34)"
+            appBuild: "1.2 (34)", sessionOpen: sessionOpen
         )
     }
 
@@ -59,17 +60,76 @@ final class LostMessageDetectorTests: XCTestCase {
         XCTAssertEqual(reports.first?.session, session)
     }
 
-    func testATransportFailureIsReportedAsNoAckAtOnce() {
+    /// A transport failure is "no answer came", not "the Mac does not have it", so it gets the
+    /// same allowance an unanswered send gets, on a live link, before it is called lost.
+    func testATransportFailureIsReportedAsNoAckOnceTheAllowanceRunsOnALiveLink() {
         let token = UUID()
         outbox.add(id: token, text: "hello", alreadyShowing: [])
         observe()
+        clock.advance(15)
         outbox.fail(token, "Your Mac didn't confirm it got this.", canRetry: false,
                     origin: .transport)
 
-        let reports = observe(context(connected: false))
+        XCTAssertTrue(observe().isEmpty, "15 s since the send is inside the allowance")
+        clock.advance(14)
+        XCTAssertTrue(observe().isEmpty, "29 s is still inside it")
+        clock.advance(1)
+        let reports = observe()
         XCTAssertEqual(reports.map(\.stage), ["noAck"])
         XCTAssertEqual(reports.first?.failureReason, "Your Mac didn't confirm it got this.")
-        XCTAssertEqual(reports.first?.connection, "lost")
+    }
+
+    /// **The 2026-11-13 report.** The link died ten seconds after the send, during a Mac-side
+    /// stall, with the frame already written. The Mac typed the prompt 1.5 s later and
+    /// replayed `promptTyped` when the phone reconnected. Reporting the failure the moment it
+    /// was filed accused a message that landed. The clock does not run while there is no link,
+    /// because the phone cannot hear `promptTyped` then, and it restarts when a link comes up.
+    func testALinkThatDiesWithTheFrameInFlightIsNotReportedWhenTheMacTypesItAfterAll() {
+        let token = UUID()
+        outbox.add(id: token, text: "hello", alreadyShowing: [])
+        observe()
+        clock.advance(10)
+        outbox.fail(token, "Not connected to your Mac, so this wasn't sent.", canRetry: true,
+                    origin: .transport)
+        XCTAssertTrue(observe(context(connected: false)).isEmpty,
+                      "an in-flight drop is not yet a lost message")
+
+        clock.advance(60)
+        XCTAssertTrue(observe(context(connected: false)).isEmpty,
+                      "no link, so no promptTyped could have arrived: nothing is late")
+
+        // Back on a link that came up just now, and the Mac's replay says it typed it.
+        let reconnected = LostMessageDetector.Context(
+            session: session, activity: "busy", waitingFor: nil, connection: "connected",
+            connectedSince: clock.now, appBuild: "1.2 (34)"
+        )
+        XCTAssertTrue(observe(reconnected).isEmpty, "a fresh link gets the full allowance")
+        clock.advance(3)
+        outbox.deliver(token)
+        clock.advance(60)
+        XCTAssertTrue(observe(reconnected).isEmpty,
+                      "typed into a busy agent: the Mac had it all along, nothing was lost")
+    }
+
+    /// And if the link comes back and nothing says the Mac has it, it IS reported, once the
+    /// allowance runs from the reconnect.
+    func testAnInFlightDropWithNoWordAfterReconnectingIsReportedAsNoAck() {
+        let token = UUID()
+        outbox.add(id: token, text: "hello", alreadyShowing: [])
+        observe()
+        clock.advance(10)
+        outbox.fail(token, "lost", canRetry: true, origin: .transport)
+        observe(context(connected: false))
+        clock.advance(20)
+        let reconnected = LostMessageDetector.Context(
+            session: session, activity: "busy", waitingFor: nil, connection: "connected",
+            connectedSince: clock.now, appBuild: "1.2 (34)"
+        )
+        XCTAssertTrue(observe(reconnected).isEmpty)
+        clock.advance(29)
+        XCTAssertTrue(observe(reconnected).isEmpty)
+        clock.advance(1)
+        XCTAssertEqual(observe(reconnected).map(\.stage), ["noAck"])
     }
 
     /// Never sent for want of a link, and the reader was told so: not a lost message, now or
@@ -262,6 +322,38 @@ final class LostMessageDetectorTests: XCTestCase {
         XCTAssertEqual(observe().map(\.stage), ["neverApplied"])
     }
 
+    /// **The 2026-11-13 report, second half.** Once the replay keeps `promptTyped` for a session
+    /// closed in the gap (`FleetReplayFoldTests.testASessionRemovedInTheGapKeepsItsPromptOutcomes`),
+    /// the row reaches `.delivered` — and then nothing can retire it: `reconcile` runs on a
+    /// transcript fetch, and a fetch for a closed session is `unknown_session`. Left alone the
+    /// ceiling would file `neverApplied` thirty minutes on, about a message the Mac typed and
+    /// the agent acted on (the message was "…and then close this session"). Whether a typed
+    /// message landed is a question for a transcript the phone can no longer read, so a closed
+    /// session ends the accusation.
+    func testATypedMessageWhoseSessionHasClosedIsNeverReported() {
+        let token = UUID()
+        outbox.add(id: token, text: "close this session", alreadyShowing: [])
+        outbox.accept(token)
+        outbox.deliver(token)
+        let closed = context(activity: nil, sessionOpen: false)
+        observe(closed)
+        clock.advance(31 * 60)
+        XCTAssertTrue(observe(closed).isEmpty)
+    }
+
+    /// The other side of that line, kept on purpose. Closing a tab drops its prompt queue
+    /// (`SessionStore`'s close path) without a `promptExpired`, so a message still `.accepted`
+    /// when its session closes really was never typed, and saying so is the detector's job.
+    func testAQueuedMessageWhoseSessionHasClosedIsStillReported() {
+        let token = UUID()
+        outbox.add(id: token, text: "hello", alreadyShowing: [])
+        outbox.accept(token)
+        let closed = context(activity: nil, sessionOpen: false)
+        observe(closed)
+        clock.advance(15 * 60)
+        XCTAssertEqual(observe(closed).map(\.stage), ["neverDelivered"])
+    }
+
     func testAnEntryReconcileRetiresIsNeverReported() {
         let token = UUID()
         outbox.add(id: token, text: "hello", alreadyShowing: [])
@@ -384,6 +476,8 @@ final class LostMessageDetectorTests: XCTestCase {
         outbox.add(id: token, text: "hello", alreadyShowing: [])
         observe()
         outbox.fail(token, "The link dropped", canRetry: true, origin: .transport)
+        observe()
+        clock.advance(30)
         XCTAssertEqual(observe().map(\.stage), ["noAck"])
 
         outbox.retry(token)

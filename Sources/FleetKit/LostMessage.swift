@@ -196,10 +196,15 @@ public struct LostMessageDetector: Sendable {
         /// delivery and application clocks start no earlier than this.
         public var connectedSince: Date?
         public var appBuild: String
+        /// The session is still in the fleet. `activity == nil` cannot say this: it also means
+        /// a tab with no agent registered, whose transcript the phone can still read. A closed
+        /// session's cannot be read at all (`unknown_session`), so nothing will ever retire a
+        /// typed message's row; see `stage(of:)`.
+        public var sessionOpen: Bool
 
         public init(
             session: UUID, activity: String?, waitingFor: String?, connection: String,
-            connectedSince: Date?, appBuild: String
+            connectedSince: Date?, appBuild: String, sessionOpen: Bool = true
         ) {
             self.session = session
             self.activity = activity
@@ -207,6 +212,7 @@ public struct LostMessageDetector: Sendable {
             self.connection = connection
             self.connectedSince = connectedSince
             self.appBuild = appBuild
+            self.sessionOpen = sessionOpen
         }
     }
 
@@ -301,7 +307,14 @@ public struct LostMessageDetector: Sendable {
             return now.timeIntervalSince(since) >= thresholds.noAck ? .noAck : nil
         case .failed:
             switch entry.failureOrigin {
-            case .transport: return .noAck
+            // "No answer came" is not "the Mac does not have it". The link can die with the
+            // frame written, and the Mac types it anyway and replays `promptTyped` on the
+            // next link, which turns this entry `.delivered`. So it gets an unanswered send's
+            // allowance, counted on a live link only: with no link that word cannot arrive.
+            case .transport:
+                guard let live else { return nil }
+                let since = max(track.sentAt, live, awake)
+                return now.timeIntervalSince(since) >= thresholds.noAck ? .noAck : nil
             case .mac: return .failed
             // Never sent, and the reader was told so: not a lost message.
             case .offline: return nil
@@ -315,7 +328,11 @@ public struct LostMessageDetector: Sendable {
             let since = max(track.acceptedAt ?? now, live, awake)
             return now.timeIntervalSince(since) >= thresholds.neverDeliveredCeiling ? .neverDelivered : nil
         case .delivered:
-            guard let live else { return nil }
+            // Typed, and then the session closed: no transcript is left to show the turn, so
+            // nothing can retire the row and every clock below would run out on a message the
+            // Mac did type (the 2026-11-13 report: "…and then close this session"). `.accepted`
+            // keeps its clocks on purpose, because closing a tab drops its queue untyped.
+            guard context.sessionOpen, let live else { return nil }
             if let idle = track.idleSince, now.timeIntervalSince(idle) >= thresholds.neverApplied {
                 return .neverApplied
             }

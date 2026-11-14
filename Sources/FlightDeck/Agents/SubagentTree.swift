@@ -115,11 +115,42 @@ enum SubagentFiles {
     /// Done when the newest conversational item is assistant text with nothing after it: 268 of
     /// 268 finished files on 2026-10-05 ended that way. Everything else is running — including
     /// an open call, which only attribution may call blocked.
+    ///
+    /// **A stopped agent is done too.** `TaskStop`, or an Esc, ends the file on claude's own
+    /// interrupt marker rather than on assistant text, and nothing is ever written after it.
+    /// Read as running, one stopped agent held its whole tab at `busy` for days (Ref ID,
+    /// 2026-11-10 to 11-13), and a phone prompt to that idle tab was reported as "Your Mac
+    /// stayed busy". A message sent to the agent afterwards is a later line, so it still
+    /// reads as running.
     static func state(ofTail lines: [SourceLine]) -> SubagentNode.State {
+        if let last = lines.last(where: { !$0.text.isEmpty }), isInterruptMarker(last.text) {
+            return .done
+        }
         let items = lines.flatMap {
             ClaudeTimelineMapper.items(inLine: $0.text, at: $0.offset, sidechain: true)
         }
         guard let last = items.last else { return .running }
         return last.kind == .assistantText ? .done : .running
+    }
+
+    /// claude's `[Request interrupted by user]` / `[… for tool use]` record: a user message
+    /// whose only content is that text.
+    static func isInterruptMarker(_ line: String) -> Bool {
+        guard line.contains("[Request interrupted by user"),
+              let data = line.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              obj["type"] as? String == "user",
+              let message = obj["message"] as? [String: Any]
+        else { return false }
+        let text: String?
+        if let plain = message["content"] as? String {
+            text = plain
+        } else if let blocks = message["content"] as? [[String: Any]], blocks.count == 1,
+                  blocks[0]["type"] as? String == "text" {
+            text = blocks[0]["text"] as? String
+        } else {
+            text = nil
+        }
+        return text?.hasPrefix("[Request interrupted by user") == true
     }
 }

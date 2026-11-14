@@ -222,4 +222,62 @@ final class FileViewerTests: XCTestCase {
         XCTAssertEqual(washed, ["bb"])
         XCTAssertTrue(FileTextStyle.attributed("a", firstLine: 0, highlight: 41).runs.allSatisfy { $0.backgroundColor == nil })
     }
+
+    // MARK: Highlighting
+
+    func testCodeFilesNameTheirHighlightLanguage() {
+        XCTAssertEqual(link("Sources/Foo.swift:42")?.highlightLanguage, "swift")
+        XCTAssertEqual(link("a.rs")?.highlightLanguage, "rs")
+        XCTAssertEqual(link("events.jsonl")?.highlightLanguage, "json")
+        XCTAssertEqual(link("Info.plist")?.highlightLanguage, "xml")
+        XCTAssertEqual(link("Makefile")?.highlightLanguage, "makefile")
+        XCTAssertEqual(link("Package.resolved")?.highlightLanguage, "json")
+        XCTAssertNil(link("a.log")?.highlightLanguage)
+        XCTAssertNil(link("README.md")?.highlightLanguage)
+    }
+
+    /// Every name the table maps to is a grammar the bundled highlight.js has: one it lacks
+    /// would draw as plain text without anyone noticing.
+    func testEveryMappedLanguageIsAGrammar() throws {
+        let names = ["jsonl", "plist", "xcconfig", "env", "gradle", "patch", "el", "mm", "h", "cc",
+                     "swift", "rs", "py", "ts", "tsx", "js", "mjs", "cjs", "kt", "kts", "rb", "go", "yml",
+                     "toml", "zsh", "sql", "css", "scss", "ex", "exs", "hs", "proto", "graphql", "lua"]
+        for ext in names {
+            let language = try XCTUnwrap(link("a.\(ext)")?.highlightLanguage, ext)
+            let sample = ["xml": #"<a b="c"/>"#, "bash": #"echo "x""#, "zsh": #"echo "x""#, "diff": "+a\n-b"][language] ?? "x = 1 // a"
+            let runs = try XCTUnwrap(ClaudeCodeHighlightEngine.shared.runs(for: sample, language: language))
+            XCTAssertTrue(runs.contains { $0.paletteIndex != nil }, "\(ext) → \(language) drew nothing coloured: \(runs)")
+        }
+        for name in ["Makefile", "Dockerfile", "Gemfile"] {
+            let language = try XCTUnwrap(link(name)?.highlightLanguage)
+            let runs = try XCTUnwrap(ClaudeCodeHighlightEngine.shared.runs(for: "FROM x # y\nall: z", language: language))
+            XCTAssertTrue(runs.contains { $0.paletteIndex != nil }, "\(name) → \(language): \(runs)")
+        }
+    }
+
+    /// A block comment opened in one chunk colours the lines the next chunk brings.
+    func testACodeFileIsHighlightedAcrossChunks() async throws {
+        let text = "let a = 1\n/* open\nstill comment */\nlet b = 2\n"
+        let (model, _) = model("a.swift", text, chunk: 16)
+        model.start()
+        drain(model)
+        await model.highlightTask?.value
+        XCTAssertEqual(model.highlightedLines.count, 4)
+        XCTAssertEqual(model.highlightedLines.map { String($0.characters) }, ["let a = 1", "/* open", "still comment */", "let b = 2"])
+        let comment = model.highlightedLines[2]
+        XCTAssertTrue(comment.runs.allSatisfy { $0.foregroundColor == TerminalPalette.ansi(2) }, "\(comment)")
+    }
+
+    func testProseFilesAreNotHighlighted() async {
+        let (model, _) = model("a.log", "let a = 1\n")
+        model.start()
+        await model.highlightTask?.value
+        XCTAssertTrue(model.highlightedLines.isEmpty)
+    }
+
+    func testTheHighlightStopsAtAWholeLine() {
+        XCTAssertEqual(FileViewerModel.wholeLines(of: "ab\ncd\nef", upTo: 6), "ab\ncd")
+        XCTAssertEqual(FileViewerModel.wholeLines(of: "ab\ncd", upTo: 100), "ab\ncd")
+        XCTAssertEqual(FileViewerModel.wholeLines(of: "abcdef", upTo: 3), "")
+    }
 }

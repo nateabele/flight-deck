@@ -91,6 +91,35 @@ struct LocalFileLink: Hashable {
         return nil
     }
 
+    /// The highlight.js language a code file is coloured as, or nil for a file drawn in the
+    /// reading face. Mostly the extension itself, which highlight.js knows as an alias
+    /// (`rs`, `py`, `yml`, `zsh`…); the table covers the ones it does not. An extension it
+    /// has no grammar for still gets a language: the highlighter falls back to plain text in
+    /// the terminal's foreground rather than nil's unhighlighted colour.
+    var highlightLanguage: String? {
+        guard kind == .text(code: true) else { return nil }
+        let name = fileName
+        if let byName = Self.languageByName[name] { return byName }
+        var ext = (name as NSString).pathExtension.lowercased()
+        if ext.isEmpty, name.hasPrefix(".") { ext = String(name.dropFirst()).lowercased() }
+        return Self.languageByExtension[ext] ?? ext
+    }
+
+    private static let languageByExtension: [String: String] = [
+        "jsonl": "json", "ndjson": "json", "resolved": "json", "entitlements": "xml", "plist": "xml",
+        "svg": "xml", "vue": "xml", "svelte": "xml", "xcconfig": "ini", "cfg": "ini", "conf": "ini",
+        "env": "bash", "fish": "bash", "tf": "ini", "tfvars": "ini", "hcl": "ini", "gradle": "groovy",
+        "patch": "diff", "strings": "plaintext", "lock": "plaintext", "mod": "plaintext",
+        "sum": "plaintext", "gitignore": "plaintext", "gitattributes": "plaintext",
+        "editorconfig": "ini", "dockerignore": "plaintext", "el": "lisp", "cc": "cpp", "mm": "objectivec",
+        "m": "objectivec", "h": "cpp", "hpp": "cpp",
+    ]
+    private static let languageByName: [String: String] = [
+        "Makefile": "makefile", "Justfile": "makefile", "justfile": "makefile", "Dockerfile": "dockerfile",
+        "Gemfile": "ruby", "Podfile": "ruby", "Rakefile": "ruby", "Vagrantfile": "ruby", "Brewfile": "ruby",
+        "Procfile": "yaml", "CODEOWNERS": "plaintext", "Cargo.lock": "toml", "Package.resolved": "json",
+    ]
+
     private static let markdown: Set<String> = ["md", "markdown", "mdown", "mkd", "mdx"]
     private static let html: Set<String> = ["html", "htm", "xhtml"]
     private static let images: Set<String> = ["png", "jpg", "jpeg", "gif", "heic", "heif", "webp", "tif", "tiff", "bmp"]

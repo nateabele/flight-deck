@@ -479,9 +479,35 @@ final class VoiceCommanderTests: XCTestCase {
         say("read it")
         clock.advance(5)
         XCTAssertTrue(fleet.sentCommands.isEmpty)
-        XCTAssertEqual(spoken, [VoiceLines.noSession, VoiceLines.noSession])
+        XCTAssertEqual(spoken, [VoiceLines.noSessionNamed, VoiceLines.noSession])
         say("status")
         XCTAssertEqual(spoken.last, "Nothing needs you.")
+    }
+
+    func testSayingANameWithNoFocusSelectsThatSession() {
+        voice.focusedSession = nil
+        say("talk to auth")
+        XCTAssertEqual(voice.target, auth)
+        XCTAssertEqual(spoken, ["Talking to Auth."])
+        XCTAssertTrue(fleet.sentCommands.isEmpty, "a name is never sent as a prompt")
+    }
+
+    func testPickedSessionThatIsWaitingReadsItsQuestion() {
+        voice.focusedSession = nil
+        waiting(on: .permission(callID: "toolu_A", tool: "Bash", summary: "rm -rf build"), auth)
+        say("Auth")
+        XCTAssertEqual(voice.target, auth)
+        XCTAssertEqual(spoken.first, "Talking to Auth.")
+        XCTAssertEqual(spoken.count, 2, "the question it is waiting on follows")
+    }
+
+    func testAmbiguousNameAsksWhichOne() {
+        let other = UUID()
+        fleet.voiceSessions = [session(seed, "Fix login", "idle"), session(other, "Fix logout", "idle")]
+        voice.focusedSession = nil
+        say("fix")
+        XCTAssertNil(voice.target)
+        XCTAssertEqual(spoken, ["Which one: Fix login, or Fix logout?"])
     }
 
     func testPendingCommandForClosedTabSaysNoSession() {

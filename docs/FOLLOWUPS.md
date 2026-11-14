@@ -5,6 +5,98 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Phone prompts refused by a stale soft-wrap flag (2026-11-13)
+
+"Your Mac stayed busy" losses on 6FC6FEAD, 7D1D9908 and 1386A4CB (2026-11-12). After the
+18:31 relaunch, each surface replayed an fd-abduco log of frames drawn at older widths. Rows
+kept soft-wrap flags, the unwrapped screen read glued the composer to its bottom rule, and
+`hasComposerBox` refused every tick. Fixed in `SurfaceView.cachedVisibleContents`: a read that
+holds a line wider than the grid is re-read one physical row at a time
+(`StaleSoftWrapViewportTests`).
+
+- **The replay still leaves stale flags.** fd-abduco replays history drawn at any width into
+  the new grid. The read is now immune, but `cachedScreenContents` (accessibility, scrollback)
+  still unwraps them. A replay that resets row flags, or drops history from before the last
+  resize, would fix the source.
+- **`busy` was false.** Subagents killed by TaskStop or an interrupt read `running` forever and
+  fold into `activity = busy`. Fixed in `SubagentFiles.state(ofTail:)`: a file that ends on
+  claude's interrupt marker reads as done.
+- **"Your Mac stayed busy" is the only expiry text.** `promptExpired` carries no reason, so a
+  prompt Flight Deck could not type into an idle tab is reported as a busy Mac.
+- **Ref ID's message must be sent again.** "Is anything actively running here?" was never
+  typed. The user has to resend it.
+- **The typing log does not say which gate refused.** `typing stage=inject=false` is the same
+  line for a refused gate, a refused `submit` and a held `injecting` mark. Naming the refusal
+  would have made this an hour's work.
+- **Tests failing on master before this change:**
+  `ClaudeStatusLineTests.testNoRateLimitsWritesNoFile` and
+  `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents`.
+  `AgentLoginProxyTests.testThousandsOfIdleConnectionsAreTurnedAwayOrClosedAtTheHeadDeadline`
+  is flaky under load (1 pass in 3 local runs).
+  `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks` also fails on
+  master on the UI-test Mac. `AgentContainerIntegrationTests.testTheTurnsContainersStopWhenFlightDecksHeartbeatStopsEvenWithThePidsUsedUp`
+  failed once in the logic lane. `InfraControlWireTests` (2) and
+  `InfraServiceTests.testAMachineThatEndsBeforeEnrollingFailsAtOnceAndIsDestroyed` failed in
+  the full sharded run and passed when run alone, on this branch and on master.
+
+## A link that drops with a prompt in flight was reported lost (2026-11-13)
+
+The phone reported "Make sure the skill is installed…" as `noAck`, "Not connected to your Mac,
+so this wasn't sent". The prompt had landed. The phone's link died 10 s after the send, and the
+Mac typed the prompt at 12:42:03Z, 1.5 s after the phone gave up. Fixed on
+master (2026-11-13). A `.transport` failure now gets the noAck allowance on a live
+link before it is reported. A late `.disconnected` gets its own copy (`linkDropped`), so it no
+longer says "wasn't sent".
+
+- **The Mac was unresponsive for about 20 s, cause unknown.** From 06:41:43 to 06:42:03 local,
+  the app wrote no logs of its own. Control-socket clients that connected in that window timed
+  out at 15 s. The display was off, but the system was not asleep. There was no hang report.
+  The phone app was not attached afterwards, so its own log of the drop could not be pulled. A
+  Mac main-thread stall watchdog, like the phone's `perf` "main stalled" sampler, would name
+  the next one.
+- **Why the phone dropped its link at 10 s is unknown.** It was a pull-to-refresh, a
+  foreground return or `RedialOnPathChange`. All three call `reconnect()`, which drains
+  pending acks as `.disconnected`. The phone's log for 12:41–12:42Z would tell which.
+- **Behaviour not yet seen live.** A drop with a message in flight should now show `linkDropped`,
+  and no report if the Mac's `promptTyped` replay arrives within 30 s of the reconnect.
+- **`AgentContainerIntegrationTests.testADecoyLoginNeverEntersTheAgentContainerAndOnlyTranscriptsCrossTurns`
+  is flaky under the full logic lane.** It failed in two full runs, once with "the agent container
+  never started" and once with `hits` returning nil. Each time it passed when run alone. It
+  depends on Docker timing (a `sleep 15` window). `AgentLoginProxyTests`' two load tests
+  (thread bound 40, 2000 idle connections) also failed in one full run, and on master too.
+- **The app-hosted lane fails on master `b73cd6721` without this change.** On the UI-test Mac:
+  `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks`,
+  `ClaudeStatusLineTests.testNoRateLimitsWritesNoFile`,
+  `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents`, and the two
+  codex tests (`FleetServiceTests…NoAccountLaunchesThatAgent`, `FlywheelSpawnTests…BootedIdentity`,
+  which are the known m3-lacks-codex gap). `InfraServiceTests` and `ReaperTests` failed timing
+  asserts in one full run and passed alone, on master and on the branch.
+
+## Lost-message report for a session that closed itself (2026-11-13)
+
+The phone reported "…and then close this session" as `neverDelivered`. It was typed at 19:10:10
+local (`flight-deck-prompt.log`, `inject=true`) and the agent ran `flightdeck close self`. The
+phone was away from 19:08 to 19:17, and the resume fold dropped `promptTyped` because the same
+gap held `sessionRemoved`. Fixed in `f9983fe7b`: the fold
+keeps `promptTyped`/`promptExpired`, and the detector stops at `.delivered` once the session
+has left the fleet.
+
+- **Closing a tab no longer drops its prompt queue (fixed 2026-11-13).** `closeSession` used
+  to remove `promptQueue` with no event, which lost "Everything done here?" when its tab was
+  restarted 18 s after the message queued. The queue and its tokens are now kept across the
+  close. A reopen on the same id types the prompt, and a tab that never comes back ends it
+  with `promptExpired` at the 15-minute window. The phone row still says "Waiting for your
+  Mac to type this" while the tab is closed, which is now true.
+- **Why the composer read non-empty is not known.** At 21:02:56 local the prompt was refused
+  with `composer=boxNonEmpty(vp=17951)`, on a screen about twice the usual size. If that
+  reading was a misread, the refusal itself is a second bug. Not investigated.
+- **What restarted tab 4E3FFEF5 at 21:03:14 is not known.** No log records the close or the
+  reopen. The fix covers every close-and-reopen path.
+- **Shipped 2026-11-13, behaviour not yet seen live.** The Mac Release was swapped in at 12:10
+  and the phone Release was installed on Mobile3 (not relaunched, because the phone was
+  locked). Both were built at `f9983fe7b`. No new report has tested the case yet: a message
+  whose session closes while the phone is away should now clear its row, not raise a report.
+
 ## Phone HTML file preview (2026-11-11)
 
 Landed in `071c692b0` (`HTMLFileView.swift`: `HTMLFileScope`, `HTMLFileSchemeHandler`,

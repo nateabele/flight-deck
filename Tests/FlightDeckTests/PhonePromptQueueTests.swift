@@ -302,15 +302,50 @@ final class PhonePromptQueueTests: XCTestCase {
         XCTAssertGreaterThan(SessionStore.phonePromptWindow, SessionStore.resumePromptWindow)
     }
 
-    /// Closing the tab is the most literal case of "a prompt that will never be typed".
-    func testClosingATabDropsItsQueue() {
-        let (store, _, id, _) = makeBusyStoreThatHoldsTheQueue()
-        store.submitPrompt("ship it", token: UUID(), to: id)
-        XCTAssertNotNil(store.promptQueue[id])
+    /// **A close is usually a restart, so a queued prompt waits it out.** The usual restart is
+    /// a close and a reopen on the same tab id (see `typedPrompts`). Dropping the queue at the
+    /// close lost the phone's message with no word to the phone: acked `.queued`, never
+    /// `promptTyped`, never `promptExpired`. That is how "Everything done here?" was lost on
+    /// 2026-11-13. The tab was restarted 18 s after the message queued behind a busy box, and
+    /// the reopened agent never received it.
+    func testAPromptQueuedBeforeACloseIsTypedIntoTheReopenedTab() {
+        let (store, spy, id, conversation) = makeBusyStoreThatHoldsTheQueue()
+        store.titleResolver = { _, _, done in done(nil) }
+        store.launchFailureReporter = SilentReporter()
+        let replicator = attachedReplicator(to: store)
+        let token = UUID()
+        XCTAssertEqual(store.submitPrompt("Everything done here?", token: token, to: id), .queued)
 
         store.closeSession(id)
+        XCTAssertEqual(store.submitPrompt("again", token: UUID(), to: id), .unknownSession,
+                       "a closed tab still takes no new prompt")
+        store.reopenLastClosed(directoryExists: { _ in true })
+        spy.typeDraft([""])
+        spy.buffer = ""
+        goIdle(store, conversation)
+
+        XCTAssertEqual(spy.sent, ["Everything done here?"])
         XCTAssertNil(store.promptQueue[id])
-        XCTAssertEqual(store.submitPrompt("again", token: UUID(), to: id), .unknownSession)
+        XCTAssertTrue(replicator.recorded.contains { $0 == .promptTyped(id: id, token: token) })
+    }
+
+    /// The other end of the same window: a tab that is closed and never comes back. The
+    /// prompt is ended by the queue's own expiry, so the phone hears `promptExpired` and does
+    /// not wait on a prompt that no longer exists.
+    func testAPromptQueuedOnATabClosedForGoodExpiresAndTellsThePhone() {
+        let (store, spy, id, _) = makeBusyStoreThatHoldsTheQueue()
+        let replicator = attachedReplicator(to: store)
+        let token = UUID()
+        store.submitPrompt("ship it", token: token, to: id)
+
+        store.closeSession(id)
+        store.flushPromptQueueForTesting()
+        XCTAssertTrue(spy.sent.isEmpty, "nothing is typed while the tab is gone")
+        store.now = { [clock] in clock.addingTimeInterval(SessionStore.phonePromptWindow + 1) }
+        store.flushPromptQueueForTesting()
+
+        XCTAssertNil(store.promptQueue[id])
+        XCTAssertTrue(replicator.recorded.contains { $0 == .promptExpired(id: id, token: token) })
     }
 
     /// The other half of the same guard, and the sharper half: what `pendingPrompts` holds —
@@ -342,12 +377,11 @@ final class PhonePromptQueueTests: XCTestCase {
         XCTAssertEqual(spy.sent, ["/login", "ship it"])
     }
 
-    /// The tokens go with the tab, which `acceptedPromptTokens` promises and only this
-    /// asserts. A reopened tab comes back on the closed one's id, so a dedupe window left
-    /// behind would answer `.duplicate` — an ack — to a genuinely new message whose token the
-    /// dead session happened to have seen, and the phone would call a send landed that never
-    /// was.
-    func testAReopenedTabDoesNotInheritTheClosedOnesTokens() {
+    /// The tokens stay with the queue they guard. The queued prompt waits out the close (see
+    /// `testAPromptQueuedBeforeACloseIsTypedIntoTheReopenedTab`), so a phone resending it
+    /// after the reopen is a retry of a message still on its way. That retry must ack as a
+    /// duplicate. It must not queue a second copy that types the same words twice.
+    func testAReopenedTabKeepsTheTokensOfThePromptsItStillHolds() {
         let (store, _, id, conversation) = makeBusyStoreThatHoldsTheQueue()
         store.titleResolver = { _, _, done in done(nil) }
         store.launchFailureReporter = SilentReporter()
@@ -360,8 +394,9 @@ final class PhonePromptQueueTests: XCTestCase {
         // gives it its status back.
         store.applyRegistry([1: entry(conversation, .busy, cwd: tmp.path)])
 
-        XCTAssertEqual(store.submitPrompt("ship it", token: token, to: id), .queued,
-                       "the dedupe window belonged to the session that is over")
+        XCTAssertEqual(store.submitPrompt("ship it", token: token, to: id), .duplicate,
+                       "the first send is still queued; a retry must not add a second")
+        XCTAssertEqual(store.promptQueue[id]?.count, 1)
     }
 
     /// A rename is a direct user action on the same input box and clears within a tick or

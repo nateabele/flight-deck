@@ -18,9 +18,20 @@ import Foundation
 /// arriving late from the debounced index query can only ever append *below* what is already
 /// on screen. The highlighted row can never be shoved out from under the user by results
 /// landing — which is why `SearchModel` can track selection by identity and have it hold.
+///
+/// **Diluted names are the one exception to names-first.** A match in a long name — a first
+/// prompt standing in for a title (`NameMatcher.isDiluted`) — goes BELOW the transcript hits:
+/// an 863-character prompt holds almost any query, and ranking it first buried every
+/// conversation that actually discussed the words. To keep the append-only property, those
+/// rows are withheld until `transcriptsSettled`, so they arrive in the same update as the hits
+/// above them rather than being drawn first and pushed down.
 public enum SearchRanker {
+    /// - Parameter transcriptsSettled: whether the transcript search for `query` has
+    ///   answered (with hits, none, or a failure). Until it has, diluted name matches are left
+    ///   out. Defaults to true for callers with no transcript search in flight.
     public static func rank(
-        names: [NameCandidate], query: String, transcripts: [TranscriptHit]
+        names: [NameCandidate], query: String, transcripts: [TranscriptHit],
+        transcriptsSettled: Bool = true
     ) -> [SearchResult] {
         // Nothing typed: the deck, most recent first. Projects are left out because a list
         // of every project is not what ⌘K-Return means, and transcripts because an empty
@@ -32,9 +43,12 @@ public enum SearchRanker {
                 .map { SearchResult(candidate: $0, tier: .exact, ranges: []) }
         }
 
-        var results: [SearchResult] = names.compactMap { candidate in
-            guard let match = NameMatcher.score(candidate.name, against: query) else { return nil }
-            return SearchResult(candidate: candidate, tier: match.tier, ranges: match.matchedRanges)
+        var results: [SearchResult] = []
+        var diluted: [SearchResult] = []
+        for candidate in names {
+            guard let match = NameMatcher.score(candidate.name, against: query) else { continue }
+            let result = SearchResult(candidate: candidate, tier: match.tier, ranges: match.matchedRanges)
+            if match.isDiluted { diluted.append(result) } else { results.append(result) }
         }
 
         // Transcript hits are GROUPED by conversation, not listed flat.
@@ -158,7 +172,12 @@ public enum SearchRanker {
         // would interleave conversations and break the grouping, and it is safe to append
         // because `.transcript` is unconditionally the last tier — the property that also lets
         // late-arriving results append below the highlighted row without moving it.
-        return results.sorted(by: byTierThenRecency) + grouped
+        //
+        // Diluted names last, and only once the transcript search has answered — see the
+        // type's doc comment. A diluted name that is also a transcript hit appears twice, as
+        // any name match that is also a hit does.
+        let tail = transcriptsSettled ? diluted.sorted(by: byTierThenRecency) : []
+        return results.sorted(by: byTierThenRecency) + grouped + tail
     }
 
     /// How many matches one conversation may contribute before the rest are dropped.

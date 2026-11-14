@@ -282,6 +282,79 @@ extension Ghostty {
         private(set) var cachedScreenContents: CachedValue<String>
         private(set) var cachedVisibleContents: CachedValue<String>
 
+        /// Flight Deck: the active screen as one line per physical row, which is what
+        /// `cachedVisibleContents` serves to `TextInjecting.readViewport()`.
+        ///
+        /// **Row by row because one read of the whole area joins rows.**
+        /// `ghostty_surface_read_text` always unwraps soft-wrapped rows (`Screen.selectionString`
+        /// hard-codes `unwrap = true`), and a row's soft-wrap flag can outlive the text that set
+        /// it. After a relaunch, a tab's new surface replays its fd-abduco output log, a history
+        /// full of frames claude drew at older widths. They overflow today's grid and flag the
+        /// rows they wrap. Claude's later frames rewrite those rows' cells but not the flag, so
+        /// the composer row came back with the rule under it glued onto its end. Every screen
+        /// rule in this app is written against physical rows (the `Fixtures/` captures are
+        /// verbatim pty output), so `hasComposerBox` refused that composer on every tick until
+        /// a phone's prompt expired (2026-11-12; `StaleSoftWrapViewportTests`). A selection that
+        /// ends on its own row cannot join it to the next one.
+        ///
+        /// **Only when the whole-area read shows a join** (`joinsRows`), because it costs more:
+        /// on that tab's real 356x97 screen, in libghostty's own Terminal at ReleaseFast, one
+        /// whole-area read took 232 µs and 97 row reads 3,530 µs. Claude and codex hard-wrap
+        /// everything they draw, so a healthy screen has no joins and keeps the single read.
+        ///
+        /// Every row is kept, blank ones too. A row that cannot be read makes the whole screen
+        /// unreadable (`nil`), never a shorter screen that still looks like one.
+        static func activeScreenText(rowCount: Int, readRow: (UInt32) -> String?) -> String? {
+            guard rowCount > 0 else { return nil }
+            var lines: [String] = []
+            lines.reserveCapacity(rowCount)
+            for y in 0..<rowCount {
+                guard let row = readRow(UInt32(y)) else { return nil }
+                lines.append(row)
+            }
+            return lines.joined(separator: "\n")
+        }
+
+        /// Whether a whole-area read of a grid `columns` cells wide holds a line that spans
+        /// more than one row, which only unwrapping can produce.
+        ///
+        /// **It may say yes wrongly, never no wrongly, and only yes costs anything.** A yes
+        /// re-reads the screen row by row, which is exact, so a false yes costs time and
+        /// nothing else. A false no would hand the screen rules a joined line again. So a
+        /// line's width is counted generously: every character takes at least one cell, and
+        /// any character that might be drawn two cells wide counts two. The first row of a
+        /// soft-wrapped pair is read with all its cells, blank ones too, so a joined line is
+        /// always at least `columns + 1` cells.
+        static func joinsRows(_ text: String, columns: Int) -> Bool {
+            guard columns > 0 else { return false }
+            for line in text.split(separator: "\n", omittingEmptySubsequences: true)
+            where line.count > columns / 2 {
+                var cells = 0
+                for character in line {
+                    cells += mayBeWide(character) ? 2 : 1
+                    if cells > columns { return true }
+                }
+            }
+            return false
+        }
+
+        /// Emoji, and the East Asian wide and fullwidth blocks. Generous on purpose: see
+        /// `joinsRows`.
+        private static func mayBeWide(_ character: Character) -> Bool {
+            guard let scalar = character.unicodeScalars.first else { return false }
+            if scalar.properties.isEmojiPresentation || character.unicodeScalars.count > 1 {
+                return true
+            }
+            switch scalar.value {
+            case 0x1100...0x115F, 0x2E80...0xA4CF, 0xAC00...0xD7A3, 0xF900...0xFAFF,
+                 0xFE30...0xFE4F, 0xFF00...0xFF60, 0xFFE0...0xFFE6, 0x1F000...0x1FAFF,
+                 0x20000...0x3FFFD:
+                return true
+            default:
+                return false
+            }
+        }
+
         /// Event monitor (see individual events for why)
         private var eventMonitor: Any?
 
@@ -327,7 +400,6 @@ extension Ghostty {
             cachedVisibleContents = .init(duration: .milliseconds(500)) { [weak self] in
                 guard let self else { return "" }
                 guard let surface = self.surface else { return "" }
-                var text = ghostty_text_s()
                 // GHOSTTY_POINT_ACTIVE, not _VIEWPORT: viewport's top-left tracks scroll
                 // position (`vendor/ghostty/src/terminal/point.zig`'s `Tag.viewport` doc:
                 // "if the user has scrolled in any direction, top-left changes"), so a
@@ -336,7 +408,14 @@ extension Ghostty {
                 // `hasComposerBox` permanently reject a composer that looked completely
                 // normal to the eye. `active` is the cursor-addressable live screen,
                 // unaffected by scroll, which is what "what's on screen right now" means.
-                let sel = ghostty_selection_s(
+                //
+                func read(_ sel: ghostty_selection_s) -> String? {
+                    var text = ghostty_text_s()
+                    guard ghostty_surface_read_text(surface, sel, &text) else { return nil }
+                    defer { ghostty_surface_free_text(surface, &text) }
+                    return String(cString: text.text)
+                }
+                guard let whole = read(ghostty_selection_s(
                     top_left: ghostty_point_s(
                         tag: GHOSTTY_POINT_ACTIVE,
                         coord: GHOSTTY_POINT_COORD_TOP_LEFT,
@@ -347,10 +426,28 @@ extension Ghostty {
                         coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT,
                         x: 0,
                         y: 0),
-                    rectangle: false)
-                guard ghostty_surface_read_text(surface, sel, &text) else { return "" }
-                defer { ghostty_surface_free_text(surface, &text) }
-                return String(cString: text.text)
+                    rectangle: false))
+                else { return "" }
+                // A screen read as one area joins soft-wrapped rows; when it shows a join, read
+                // it again one physical row at a time. See `activeScreenText`. An exact x past
+                // the last column is clamped to it by libghostty (`Point.pin` in
+                // `src/apprt/embedded.zig`), so `UInt32.max` is "the end of this row".
+                let size = ghostty_surface_size(surface)
+                guard Self.joinsRows(whole, columns: Int(size.columns)) else { return whole }
+                return Self.activeScreenText(rowCount: Int(size.rows)) { y in
+                    read(ghostty_selection_s(
+                        top_left: ghostty_point_s(
+                            tag: GHOSTTY_POINT_ACTIVE,
+                            coord: GHOSTTY_POINT_COORD_EXACT,
+                            x: 0,
+                            y: y),
+                        bottom_right: ghostty_point_s(
+                            tag: GHOSTTY_POINT_ACTIVE,
+                            coord: GHOSTTY_POINT_COORD_EXACT,
+                            x: UInt32.max,
+                            y: y),
+                        rectangle: false))
+                } ?? ""
             }
 
             // Set a timer to show the ghost emoji after 500ms if no title is set

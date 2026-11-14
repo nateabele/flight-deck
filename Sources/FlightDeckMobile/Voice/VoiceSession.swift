@@ -14,7 +14,7 @@ final class VoiceTimer {
     }
 }
 
-/// Voice mode's clock: the endpoint, follow-up, silence and flush timers all go through it, so
+/// Voice mode's clock: the follow-up, silence and flush timers all go through it, so
 /// a test moves time by hand instead of waiting.
 @MainActor
 struct VoiceScheduler {
@@ -50,10 +50,11 @@ struct VoiceScheduler {
 /// goes idle even if nobody is listening, so a later, unrelated turn on that tab is never read
 /// out as a voice reply. `turnOn` does not reset it for the same reason.
 ///
-/// **Listening modes.** A tap and the follow-up window end on 0.8 s without a new partial; a
-/// hold ends on release. A tap with no speech at all gives up after `silenceTimeout` and a
-/// follow-up window after `followUpSeconds`, each with the close tone. The endpoint timer lives
-/// here rather than in a listener so every listener endpoints alike (§6.1).
+/// **Listening modes.** Nothing guesses where a sentence ends. A tap, the headset button and
+/// the follow-up window listen until the next tap (or headset press); a hold listens until
+/// release. A pause mid-sentence never sends half of it. Only a listen that has heard nothing
+/// at all closes by itself: a tap after `silenceTimeout`, a follow-up window after
+/// `followUpSeconds`, each with the close tone. Once speech is heard, only the person ends it.
 @MainActor @Observable
 final class VoiceSession {
     enum Phase: Equatable {
@@ -64,7 +65,6 @@ final class VoiceSession {
 
     private enum ListenMode { case tap, hold, followUp }
 
-    static let endpointSilence: TimeInterval = 0.8
     /// A tap that hears nothing at all closes the mic after this long.
     static let silenceTimeout: TimeInterval = 6
     static let flushInterval: TimeInterval = 0.5
@@ -117,7 +117,6 @@ final class VoiceSession {
     @ObservationIgnored private var listener: SpeechListener?
     @ObservationIgnored private var listenMode: ListenMode?
     @ObservationIgnored private var heardSpeech = false
-    @ObservationIgnored private var endpointTimer: VoiceTimer?
     @ObservationIgnored private var giveUpTimer: VoiceTimer?
     @ObservationIgnored private var flushTimer: VoiceTimer?
 
@@ -226,7 +225,7 @@ final class VoiceSession {
     }
 
     /// A tap (or the headset button): while listening, send what was heard; otherwise cut any
-    /// speech and listen until 0.8 s of silence.
+    /// speech and listen until the next tap.
     func tap() {
         guard isOn else { return }
         if listener != nil {
@@ -325,11 +324,11 @@ final class VoiceSession {
         guard listener != nil else { return }
         phase = .listening(partial: partial)
         heardSpeech = heardSpeech || !partial.trimmingCharacters(in: .whitespaces).isEmpty
-        guard heardSpeech, listenMode != .hold else { return }
+        // Speech was heard: the no-speech timeout is over, and from here only a tap, a headset
+        // press or a release ends the listen.
+        guard heardSpeech else { return }
         giveUpTimer?.cancel()
         giveUpTimer = nil
-        endpointTimer?.cancel()
-        endpointTimer = scheduler.after(Self.endpointSilence) { [weak self] in self?.finishListening() }
     }
 
     private func finishListening() {
@@ -355,8 +354,6 @@ final class VoiceSession {
 
     private func endListening() {
         listenMode = nil
-        endpointTimer?.cancel()
-        endpointTimer = nil
         giveUpTimer?.cancel()
         giveUpTimer = nil
         if case .listening = phase { phase = .idle }
