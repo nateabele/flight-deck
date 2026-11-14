@@ -5,6 +5,32 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Phone voice mode: on-device checks and what is left (2026-11-14)
+
+Voice mode merged in `8c743f727`. The 2026-11-13 fixes are in `89334be08`: tap to send,
+louder speech, pick a session by name, and the voice bar stacked under the screens.
+
+- **On-device checks are owed** (plan Task 13). They need the phone in hand:
+  - the AirPods and EarPods buttons;
+  - the iOS 26 recogniser;
+  - the bar hiding for the keyboard;
+  - the 0.3 s hold;
+  - earcon teardown;
+  - 20-try medians against 100 ms (earcon) and 800 ms (ack).
+- **The follow-up window can close on a slow first partial.** It gives up after
+  `followUpSeconds` if the recogniser has produced no words yet. Speech that starts near the
+  end of the window can be dropped before its first partial arrives. Nothing measures voice
+  activity separately from partials.
+- **`VoiceBarInsetTests` turns voice mode on before it draws.** Turned on after the screen is
+  up, the test window never draws the bar's appearance (a phone does), so the layout could not
+  be measured that way.
+- **`ScrollBodyCostTests.testASessionUpdateTheListDoesNotDrawDoesNotReDiffTheConversation`
+  fails on master** (2 list re-runs, expected 0), with or without the voice changes.
+- **No install over Tailscale while the phone is on cellular.** CoreDevice opens no ports on
+  the tailnet then; a full port scan found nothing. The community bridges (ios-ota,
+  iphone-tailnet-bridge) still need the phone on some Wi-Fi first. TestFlight is blocked on
+  the Xcode sign-in described under "Phone link taps" below.
+
 ## Phone prompts refused by a stale soft-wrap flag (2026-11-13)
 
 "Your Mac stayed busy" losses on 6FC6FEAD, 7D1D9908 and 1386A4CB (2026-11-12). After the
