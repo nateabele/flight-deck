@@ -112,10 +112,12 @@ size. Fixed on `fix/fd-abduco-input-during-replay`: a per-client send queue flus
 writability, with client input and the pty serviced throughout
 (`Tests/fd-abduco/run_input_during_replay_test.sh`, which fails on master in both its cases).
 
-- **Only daemons started after the update get the daemon fix.** A daemon outlives every app
-  update, so each tab open today keeps the old daemon until it is closed or its agent
-  restarts. Until then a phone prompt typed during that tab's reattach replay still waits for
-  the replay to end, and can still be folded the same way.
+- **Rolled out by hand: a daemon outlives every app update.** Only daemons started after an
+  install get a daemon-side change, so the fix was installed at 10:08 on 2026-11-14 and every
+  open tab was then closed and reopened onto a fresh daemon, one at a time (10:19–11:10). A
+  tab left on an old daemon still holds input during its reattach replay. Any future
+  daemon-side change needs the same cycle; the client side reaches every tab at the next
+  launch.
 - **The two-way form is a permanent deadlock, found live.** When the attach client is itself
   blocked sending to a replaying daemon, neither reads again. Tab 274366EE's pair (daemon
   1157, client 40464) was in exactly that state 20 minutes after this swap: both 100% inside
