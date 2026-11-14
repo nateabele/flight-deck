@@ -5,6 +5,24 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## ⌘K long-name dilution: what is left (2026-11-14)
+
+`8df40e807` caps first-prompt conversation names and ranks a match in a long name below the
+transcript hits (ARCHITECTURE.md, "A long name is diluted"). It is on the Mac and the phone.
+
+- **Not checked in the ⌘K window.** The unit suites and a replay of the rule over the live
+  index's names pass. Nobody has typed a query in the real overlay yet.
+- **A title-length name can still match broadly.** Dilution starts at 60 characters. Under
+  that, the fuzzy tier still matches any in-order subsequence: `history` matches "list the
+  existing codex sessions in this" (40 characters) and ranks it above the transcript hits. A
+  span rule (matched letters spread over many times the query's length) would catch it.
+- **The 60-character line and the quarter ratio are judgement calls.** They come from one
+  index's name lengths: titles under 60, first prompts at 100 to 120 or more. Recheck them if
+  agents start giving longer titles.
+- **Claude's 120-character fallback names are not re-cut.** The cleanup at open trims only
+  names longer than `AgentTitle.maxLength`, so about 40 claude names stay at 120. They are
+  diluted, and new ones are cut to 100.
+
 ## Phone voice mode: on-device checks and what is left (2026-11-14)
 
 Voice mode merged in `8c743f727`. The 2026-11-13 fixes are in `89334be08`: tap to send,
