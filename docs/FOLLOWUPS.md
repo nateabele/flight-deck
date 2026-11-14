@@ -59,6 +59,18 @@ longer says "wasn't sent".
   pending acks as `.disconnected`. The phone's log for 12:41–12:42Z would tell which.
 - **Behaviour not yet seen live.** A drop with a message in flight should now show `linkDropped`,
   and no report if the Mac's `promptTyped` replay arrives within 30 s of the reconnect.
+- **Shipped at `8df40e807`.** The Mac Release swap completed at 18:30:21 on 2026-11-13, and the
+  phone Release was installed and relaunched on Mobile3 at 18:28. Later swaps by other sessions
+  have since replaced the Mac bundle.
+- **`hostd-v0.3.4` is due.** The change touched `Sources/FleetKit`, which the Linux host builds.
+  `test-hostd-install.sh` ended `INSTALL PASS` and `build-hostd-linux.sh` built both
+  architectures. Publishing the GitHub release is the maintainer's step (HANDOFF.md, "Releasing
+  the Linux host").
+- **master could not be pushed.** The pre-push leak hook blocked it on other sessions' unpushed
+  commits. The tool that memory `scrub-unpushed-before-push` names,
+  `~/Backups/flight-deck-scrub/work/cutover-unpushed.sh`, is gone: that `work/` directory no
+  longer exists, and Spotlight finds no copy of it, `scrub-unpushed.sh` or `rules.push.txt`.
+  The unpushed commits need a scrub tool rebuilt, or a decision on each blocked name.
 - **`AgentContainerIntegrationTests.testADecoyLoginNeverEntersTheAgentContainerAndOnlyTranscriptsCrossTurns`
   is flaky under the full logic lane.** It failed in two full runs, once with "the agent container
   never started" and once with `hits` returning nil. Each time it passed when run alone. It
