@@ -118,6 +118,12 @@ writability, with client input and the pty serviced throughout
   tab left on an old daemon still holds input during its reattach replay. Any future
   daemon-side change needs the same cycle; the client side reaches every tab at the next
   launch.
+- **Merged without the app-hosted test lane.** `./scripts/test-unit.sh` ran its logic lane
+  (2231 passed, 0 failed) and stopped: the UI-test Mac m3 was unreachable (sshd timed out on
+  its Tailscale and LAN addresses; LAN ping lost every packet). The change touches no Swift,
+  `Tests/fd-abduco/run_all.sh` passed, and the one app-hosted test that mentions fd-abduco
+  (`SessionSleepSmokeTests`) runs no real daemon, so the lane could not have exercised it.
+  Merged on the user's call; run the full gate once m3 answers again.
 - **The two-way form is a permanent deadlock, found live.** When the attach client is itself
   blocked sending to a replaying daemon, neither reads again. Tab 274366EE's pair (daemon
   1157, client 40464) was in exactly that state 20 minutes after this swap: both 100% inside
