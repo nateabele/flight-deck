@@ -39,8 +39,8 @@
 #include <sys/un.h>
 #include "protocol.h"
 
-/* Mirrors abduco.c's send_packet(): header (everything up to `u`) plus the
- * first `len` bytes of the union, as one write. */
+/* Mirrors abduco.c's packet framing (queue_packet()): header (everything up
+ * to `u`) plus the first `len` bytes of the union, as one write. */
 static int send_pkt(int fd, unsigned int type, const void *payload, size_t len) {
 	Packet p;
 	memset(&p, 0, sizeof p);
@@ -132,9 +132,12 @@ int main(int argc, char **argv) {
 		}
 	}
 
-	/* Still reading nothing: the replay stays undrained the whole time. */
+	/* Still reading nothing: the replay stays undrained the whole time. The
+	 * broken daemon never delivers, so the bound only has to outlast a loaded
+	 * machine; 3 s missed once at a load average of 310 (a release swap's
+	 * reattach storm on the same Mac). */
 	int delivered = 0;
-	for (int i = 0; i < 60 && !delivered; i++) {
+	for (int i = 0; i < 200 && !delivered; i++) {
 		if (file_exists(mark))
 			delivered = 1;
 		else
@@ -143,7 +146,7 @@ int main(int argc, char **argv) {
 	if (!delivered) {
 		fprintf(stderr,
 			"input typed during an undrained attach replay never reached the session "
-			"within 3 s (the daemon forwards no client input until the whole replay is sent)\n");
+			"within 10 s (the daemon forwards no client input until the whole replay is sent)\n");
 		return 1;
 	}
 

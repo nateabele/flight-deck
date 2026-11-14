@@ -110,6 +110,30 @@ baseline smoke test uses `-n`.
 
 ## Fork-delta log
 
+### 2026-11-14: the attach client queues its input too (`client.c`, `abduco.c`)
+
+The client sends through the same queue as the daemon (`queue_packet`/`queue_flush`) and
+always reads the daemon's socket, whatever it has waiting to send. It flushes the queue when
+`pselect` reports the socket writable, stops reading stdin while more than 1 MiB is waiting
+(the tty holds the rest), and waits up to about a second for the queue to drain before it
+closes after `MSG_EXIT` or `MSG_DETACH`. `send_packet` is gone; `queue_packet` keeps its guard
+against a packet larger than `Packet`.
+
+This is the half a new build delivers at once. A daemon outlives every app update, so each tab
+open at the update keeps the old daemon, which still writes its replay without reading. With
+upstream's client, input arriving during that replay (a phone prompt, or ghostty answering a
+query in the replayed history) filled both socket buffers. The client then blocked in
+`write_all`, stopped draining the replay, and the pair spun at full CPU for good. Tab
+274366EE's pair did exactly that after the 18:30 swap on 2026-11-14 (both processes sampled
+inside `write_all`) and again after the 19:07 one (the new client sampled there, the daemon at
+93% CPU). With this client the replay drains, and the old daemon reads the
+input when it ends. The input still waits for an old daemon's replay; only the new daemon
+forwards it during one.
+
+`Tests/fd-abduco/run_client_keeps_reading_test.sh` runs the real client against a fake daemon
+that writes replay for 3 s without reading while 64 KiB of input arrives. The previous client
+deadlocks it; this one keeps reading and delivers all of the input.
+
 ### 2026-11-14: per-client send queue (`abduco.c`, `server.c`)
 
 The daemon no longer sends to a client with `write_all`. Each `Client` carries a queue of

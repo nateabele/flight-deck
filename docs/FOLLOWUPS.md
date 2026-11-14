@@ -112,15 +112,21 @@ size. Fixed on `fix/fd-abduco-input-during-replay`: a per-client send queue flus
 writability, with client input and the pty serviced throughout
 (`Tests/fd-abduco/run_input_during_replay_test.sh`, which fails on master in both its cases).
 
-- **Only daemons started after the update get the fix.** A daemon outlives every app update,
-  so each tab open today keeps the spinning daemon until it is closed or its agent restarts.
+- **Only daemons started after the update get the daemon fix.** A daemon outlives every app
+  update, so each tab open today keeps the old daemon until it is closed or its agent
+  restarts. Until then a phone prompt typed during that tab's reattach replay still waits for
+  the replay to end, and can still be folded the same way.
 - **The two-way form is a permanent deadlock, found live.** When the attach client is itself
   blocked sending to a replaying daemon, neither reads again. Tab 274366EE's pair (daemon
   1157, client 40464) was in exactly that state 20 minutes after this swap: both 100% inside
-  `write_all`, ~1.5 cores between them, until the tab is torn down. Long-lived daemons carry
-  the sign of it in their CPU time: 498 min, a cluster at ~370 min, many at 10–40 min.
-  Measured on the old daemon: one undrained 2 MB replay burns 2.39 s of CPU per 3 s; the
-  fixed daemon burns 0.
+  `write_all`, ~1.5 cores between them, until the tab is torn down. The 19:07 swap rebuilt it
+  within a second: new client 94803 sampled inside `client_send_packet` → `write_all`, daemon
+  1157 at 93% CPU. Long-lived daemons carry the sign
+  of it in their CPU time: 498 min, a cluster at ~370 min, many at 10–40 min. Measured on the
+  old daemon: one undrained 2 MB replay burns 2.39 s of CPU per 3 s; the fixed daemon burns 0.
+  The attach client is fixed on the same branch (it now queues its input and always reads), and
+  a client is replaced at every launch, so the next launch breaks this deadlock for old daemons
+  too (`Tests/fd-abduco/run_client_keeps_reading_test.sh`).
 - **Smart sleep never freezes a claude tab whose agent runs under the tab's shell.**
   `PosixAgentGroupResolver` returns the daemon's direct child's group, which is the shell
   (zsh 76297 here), while claude runs in its own job group (76576). `hasLiveDescendants` then

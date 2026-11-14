@@ -20,13 +20,48 @@ static void client_sigwinch_handler(int sig) {
 	client.need_resize = true;
 }
 
+/* Flight Deck fork (send queue): input waiting for the daemon past this stops
+ * the client reading stdin, so the tty holds the rest instead of this
+ * process. Keystrokes and terminal replies are tiny; a megabyte means the
+ * daemon has not read for a long time. */
+#define CLIENT_QUEUE_MAX ((size_t)1 << 20)
+
+/* Flight Deck fork (send queue): queues `pkt` for the daemon and sends what the
+ * socket takes now; the main loop sends the rest when the socket is writable.
+ *
+ * Upstream sent with write_all(), which spins on EAGAIN without reading. Every
+ * daemon older than 2026-11-14 does the same with its attach replay, and those
+ * daemons outlive app updates. So input arriving during a replay (a phone
+ * prompt, or ghostty answering a query in the replayed history) filled the two
+ * socket buffers, the client stopped draining the replay, the daemon's write
+ * never finished, and both spun at full CPU until the tab was torn down (tab
+ * 274366EE's pair, sampled 20 minutes after a release swap). Queued, the client
+ * keeps reading the replay to its end, and the daemon reads the input then. */
 static bool client_send_packet(Packet *pkt) {
 	print_packet("client-send:", pkt);
-	if (send_packet(server.socket, pkt))
+	bool idle = queue_backlog(&client) == 0;
+	if (queue_packet(&client, pkt) && (!idle || queue_flush(&client, server.socket)))
 		return true;
 	debug("FAILED\n");
 	server.running = false;
 	return false;
+}
+
+/* Flight Deck fork (send queue): the last packets before close() -- the
+ * MSG_EXIT echo the daemon waits for, a MSG_DETACH -- must actually leave.
+ * Waits for the socket up to about a second, then closes regardless: by then
+ * the daemon is gone or not reading, and a client that cannot leave is worse. */
+static void client_drain_queue(void) {
+	for (int i = 0; i < 100 && server.running && queue_backlog(&client) > 0; i++) {
+		fd_set wfds;
+		FD_ZERO(&wfds);
+		FD_SET(server.socket, &wfds);
+		struct timeval tv = { .tv_sec = 0, .tv_usec = 10000 };
+		if (select(server.socket + 1, NULL, &wfds, NULL, &tv) == -1 && errno != EINTR)
+			return;
+		if (!queue_flush(&client, server.socket))
+			return;
+	}
 }
 
 static bool client_recv_packet(Packet *pkt) {
@@ -142,10 +177,18 @@ static int client_mainloop(void) {
 	client_send_packet(&pkt);
 
 	while (server.running) {
-		fd_set fds;
+		fd_set fds, wfds;
 		FD_ZERO(&fds);
-		FD_SET(STDIN_FILENO, &fds);
+		FD_ZERO(&wfds);
+		/* Flight Deck fork (send queue): the socket is always read, whatever
+		 * is waiting to be sent -- that is what breaks the deadlock with a
+		 * daemon that will not read until its replay is out. stdin is read
+		 * while the queue is modest; past CLIENT_QUEUE_MAX the tty holds it. */
+		if (queue_backlog(&client) < CLIENT_QUEUE_MAX)
+			FD_SET(STDIN_FILENO, &fds);
 		FD_SET(server.socket, &fds);
+		if (queue_backlog(&client) > 0)
+			FD_SET(server.socket, &wfds);
 
 		if (client.need_resize) {
 			struct winsize ws;
@@ -160,10 +203,16 @@ static int client_mainloop(void) {
 			}
 		}
 
-		if (pselect(server.socket+1, &fds, NULL, NULL, NULL, &emptyset) == -1) {
+		if (pselect(server.socket+1, &fds, &wfds, NULL, NULL, &emptyset) == -1) {
 			if (errno == EINTR)
 				continue;
 			die("client-mainloop");
+		}
+
+		if (FD_ISSET(server.socket, &wfds) && !queue_flush(&client, server.socket)) {
+			debug("client-flush: FAILED\n");
+			server.running = false;
+			break;
 		}
 
 		if (FD_ISSET(server.socket, &fds)) {
@@ -178,6 +227,7 @@ static int client_mainloop(void) {
 					break;
 				case MSG_EXIT:
 					client_send_packet(&pkt);
+					client_drain_queue();
 					close(server.socket);
 					return pkt.u.i;
 				}
@@ -198,6 +248,7 @@ static int client_mainloop(void) {
 					pkt.type = MSG_DETACH;
 					pkt.len = 0;
 					client_send_packet(&pkt);
+					client_drain_queue();
 					close(server.socket);
 					return -1;
 				} else if (!(client.flags & CLIENT_READONLY)) {

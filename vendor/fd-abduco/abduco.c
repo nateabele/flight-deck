@@ -177,12 +177,10 @@ static ssize_t read_all(int fd, char *buf, size_t len) {
 	return ret;
 }
 
-static bool send_packet(int socket, Packet *pkt) {
-	size_t size = packet_size(pkt);
-	if (size > sizeof(*pkt))
-		return false;
-	return write_all(socket, (char *)pkt, size) == size;
-}
+/* Flight Deck fork (send queue): upstream's send_packet() lived here, one
+ * write_all() of header plus body. Both sides now send through
+ * queue_packet()/queue_flush() below, which keep its framing and its one write
+ * per packet but never spin on EAGAIN. */
 
 static bool recv_packet(int socket, Packet *pkt) {
 	ssize_t len = read_all(socket, (char*)pkt, packet_header_size());
@@ -211,9 +209,12 @@ static size_t queue_backlog(const Client *c) {
 	return c->out_len - c->out_off;
 }
 
-/* Appends one packet to `c`'s queue. False only when memory runs out. */
+/* Appends one packet to `c`'s queue. False when memory runs out, or for a
+ * packet claiming more body than a Packet holds (send_packet()'s guard). */
 static bool queue_packet(Client *c, Packet *pkt) {
 	size_t size = packet_size(pkt);
+	if (size > sizeof(*pkt))
+		return false;
 	if (c->out_len + size > c->out_cap && c->out_off > 0) {
 		memmove(c->out, c->out + c->out_off, queue_backlog(c));
 		c->out_len -= c->out_off;

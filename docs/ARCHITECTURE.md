@@ -164,8 +164,10 @@ makes those events invisible to a running `claude`/`codex`: the agent's own pid 
   caveat.
 - **A reattach replay never holds input.** The daemon queues what it sends each client and
   flushes on writability, so keystrokes typed while a slow surface is still drawing the replay
-  reach the agent at once (`vendor/fd-abduco/PROVENANCE.md`, 2026-11-14). The screen a
-  reader sees during that time is the replay, not the agent's present state.
+  reach the agent at once. The attach client queues its input the same way and always reads,
+  so it cannot deadlock against a daemon that is still sending (`vendor/fd-abduco/PROVENANCE.md`,
+  2026-11-14). The screen a reader sees during a replay is the replay, not the agent's present
+  state.
 
 ## Hosts (`HostKit` / `HostDaemon` / `HostDaemonLinux` / `Sources/FlightDeck/Hosts/`)
 
