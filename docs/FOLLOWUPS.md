@@ -124,6 +124,13 @@ writability, with client input and the pty serviced throughout
   `Tests/fd-abduco/run_all.sh` passed, and the one app-hosted test that mentions fd-abduco
   (`SessionSleepSmokeTests`) runs no real daemon, so the lane could not have exercised it.
   Merged on the user's call; run the full gate once m3 answers again.
+- **A Release build ships whatever fd-abduco the checkout last built.** The app target copies
+  `vendor/fd-abduco-artifacts/fd-abduco` as is (project.yml, Copy Files), and nothing in the
+  build runs `scripts/build-fd-abduco.sh`: only the `Tests/fd-abduco` scripts do. The main
+  checkout's artifact dated from 2026-10-15, so the first Release built from master after this
+  merge still carried the old, spinning daemon (2.96 s of CPU per 3 s on the probe). It was
+  caught before the swap and rebuilt by hand. The fix is a pre-build script like
+  `build-fdindex.sh`, one that rewrites the artifact only when its bytes change.
 - **The two-way form is a permanent deadlock, found live.** When the attach client is itself
   blocked sending to a replaying daemon, neither reads again. Tab 274366EE's pair (daemon
   1157, client 40464) was in exactly that state 20 minutes after this swap: both 100% inside
