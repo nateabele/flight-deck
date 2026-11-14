@@ -5,6 +5,43 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Gemini (agy) can have more than one account: per-account HOME (2026-11-14)
+
+`GeminiAdapter.conversationTransfer = nil` rests on "agy has exactly one account". That is wrong.
+Probed on agy 1.5.7 and 1.5.8:
+- agy keeps its Google login as ONE keychain item (service `gemini`, account `antigravity`).
+  macOS finds that keychain through `$HOME/Library/Keychains`.
+- A fake `HOME` asks for a fresh sign-in. A fake `HOME` whose `Library` links to the real one
+  finds the real login.
+- A mirrored HOME works: symlinks to every entry of `~`, `Library/` links to every entry of
+  `~/Library` except `Keychains/`, and `Keychains/` holds a new passwordless, no-timeout
+  `login.keychain-db`. Create it with `HOME=<mirror> security create-keychain`; run from the real
+  HOME, it is added to the user's real search list.
+  - Under that HOME, agy saved a real sign-in into the mirror keychain.
+  - A headless `agy -p` then ran with no prompt.
+  - The real keychain item and search list were untouched.
+  - `.gemini` is a symlink, so conversations are shared and a switch is a relaunch with
+    `--conversation <id>`; no transfer is needed.
+- The CLI's only built-in switch is `/logout` and signing in again. Third-party switchers
+  (agy-swap and others) swap one machine-wide token, so only one account is live at a time.
+
+**Left:**
+- Prove two DIFFERENT Google accounts side by side. The probe signed in as the same account
+  twice, so this is still unproven.
+- Build it: per-account mirror homes, kept current at launch (new top-level entries in `~`), a
+  `GeminiAdapter` identity reader (agy logs `OAuth: authenticated successfully as <email>`;
+  its header shows the email), and gemini in `/switch-account` and the account mismatch guard.
+  The guard lists gemini as unsupported today.
+- Caveat: the agent's `$HOME` is the mirror folder, not the real home. A tool that creates a new
+  top-level dotfile writes it into the mirror.
+- **Danger: the keychain search list is shared.** With `Library/Preferences` symlinked to the
+  real one, `security` under the mirror HOME reads and writes the REAL user search list
+  (`com.apple.security.plist`). `HOME=<mirror> security delete-keychain` emptied the user's real
+  search list and default keychain (2026-11-14; restored by hand with `security list-keychains
+  -d user -s ~/Library/Keychains/login.keychain-db` and `security default-keychain -d user -s …`).
+  Fix: give the mirror its own `Library/Preferences/com.apple.security.plist`, or never call
+  `security` list or create or delete commands under a mirror HOME.
+
 ## Sidebar account popover and the full gate: what is left (2026-11-14)
 
 `113ef282d` and `cd38701de` gave the sidebar's different-account badge a popover that names both
