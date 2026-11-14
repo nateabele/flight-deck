@@ -143,6 +143,21 @@ writability, with client input and the pty serviced throughout
   counts claude itself as the shell's descendant, so the tab is never eligible; and if it were,
   SIGSTOP would stop the shell, not claude. The only stopped process on the Mac on
   2026-11-14 was a bare zsh. Found while ruling sleep out as this loss's cause; not changed here.
+- **A message sent to a codex tab before its resume settles stops the resume.** Found while
+  cycling every tab onto the fixed daemon (2026-11-14). `reopenClosedSession` defers a codex
+  tab's resume (`settleReopen` → `resumeRestoredCodex`), and `flightdeck wait --for idle`
+  answers at once from the thread's status. A `flightdeck send` 5 s after reopen went over the
+  app-server (it landed as a `userTurn`, and codex answered), and the `codex --remote … resume`
+  command was then never typed: the new shell sat at its prompt for good ("Visual Companion",
+  3F5E8C01; zsh history has no codex launch at 10:20:34). Reopened again with nothing sent,
+  `codex --remote` was running 5 s later. The tab looks idle and answers messages, but it has
+  no codex UI.
+- **Smart sleep can freeze a reopened codex tab before its resume runs.** Until the deferred
+  resume types `codex --remote`, the tab is an idle shell with no children, which is exactly
+  what the sleep policy freezes. "Nix" (3AC02FE3) was reopened at 10:52:03, its new zsh was
+  found stopped (`Ts+`) with no codex 3 minutes later, and the surface was torn down, so the
+  resume could not be typed. A second reopen came up in 2 s. Sleep should not count a tab
+  whose codex resume is still pending, or the resume should wake it.
 
 ## Phone prompts refused by a stale soft-wrap flag (2026-11-13)
 
