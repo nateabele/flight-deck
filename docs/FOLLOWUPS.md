@@ -49,6 +49,39 @@ louder speech, pick a session by name, and the voice bar stacked under the scree
   iphone-tailnet-bridge) still need the phone on some Wi-Fi first. TestFlight is blocked on
   the Xcode sign-in described under "Phone link taps" below.
 
+## A first message reported `neverApplied` though the agent answered it (2026-11-14)
+
+The "CPU" tab (3F0FB7A8): "Why is fd-abduco pegging my CPU?" was the first message to a tab
+the phone had just opened. The Mac typed it at 19:13:36 and sent `promptTyped`. The turn is in
+the transcript, on line 11, at 19:14:50. The phone held the entry `.delivered` for an hour and
+reported it `neverApplied`. The transcript did not exist when the message was filed, and the
+phone's first successful read was a `.latest` page that started more than a page after the
+turn. `reconcile` sees only the feed, and forward reads never go back. Fixed with
+`PromptOutbox.turnMayBeAbove` and `SessionTimelineModel.olderOwedToOutbox`, which read upwards
+for an entry filed with no place in the transcript
+(`PromptOutboxUnreadAboveTests`, `SessionTimelineDeliveredTests`).
+
+- **The phone's own timeline of that hour was not read.** Phone logs were not pulled: pulling
+  them has killed the app before. Prompt-log resumes at 19:13:51, 19:16:44 and then not until
+  20:04:02 are consistent with iOS suspending the app. Every path ends the same way, because a
+  first read later than about 19:14:55 starts after line 11.
+- **The turn took 74 s to reach the transcript after `promptTyped`.** The Mac's typing log is
+  normal (`inject=false` at 19:13:36.565 is the 2 Hz retry tick during the settle). The likely
+  cause is fd-abduco holding input under load, which `fix/fd-abduco-input-during-replay` is
+  about. Not proven for this tab. With no delay, the delivery chase's first reads would have
+  caught the turn while the file was one page long.
+- **Takes a phone release.** The Mac side is unchanged. Until the phone is updated, the first
+  message to a new tab can still be reported this way if the phone is suspended before its
+  turn lands.
+- **Prepending pages while the reader is at the bottom is not GUI-checked.** The follow logic
+  scrolls only when `newest` moves, and the scrollback runway already prepends right after the
+  opening jump on short sessions, but nobody has watched this read run on a device.
+- **A phone clock more than 5 minutes ahead of the Mac's stops the read short**
+  (`PromptOutbox.clockAllowance`), and the false report comes back.
+- **`CloudWiringTests.testAnErrCarriesItsCodeAndMessageAndAnOlderMacIsRecognised` is flaky
+  under load.** It failed in the full iOS run ("the fixture fleet never arrived", 10.5 s) and
+  passed alone. It touches neither the outbox nor the timeline model.
+
 ## Phone prompts refused by a stale soft-wrap flag (2026-11-13)
 
 "Your Mac stayed busy" losses on 6FC6FEAD, 7D1D9908 and 1386A4CB (2026-11-12). After the

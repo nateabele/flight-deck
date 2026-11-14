@@ -143,7 +143,8 @@ public enum LostMessageStage: String, Sendable, CaseIterable {
 /// socket and no session, so every threshold is testable by moving the clock.
 ///
 /// **It watches the outbox rather than being told about transitions**, because the outbox
-/// carries no timestamps and the phone mutates it from a dozen places. Whoever owns the outbox
+/// stamps no transition (it keeps only when each entry was filed, privately, for
+/// `PromptOutbox.turnMayBeAbove`) and the phone mutates it from a dozen places. Whoever owns the outbox
 /// calls `observe` after every change and on a timer; the detector stamps each transition at
 /// the first observation that sees it, which is at most one call late. A caller that observed
 /// only on a timer would report a transition's time as the tick's, not the event's.

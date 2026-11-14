@@ -93,6 +93,98 @@ public struct PromptOutbox: Equatable, Sendable {
         entries.append(PromptOutboxEntry(id: id, text: text))
     }
 
+    /// Files a new entry against the feed on screen, remembering whether that feed had read
+    /// any of the transcript yet. See `turnMayBeAbove`.
+    ///
+    /// **A feed that has read nothing gives the entry no place in the transcript.** The usual
+    /// reason is that there is no transcript yet: claude writes the file only when it takes
+    /// its first turn, so the first message sent to a new tab is filed against nothing, and
+    /// the turn it becomes is one of the file's first lines.
+    public mutating func add(id: UUID, text: String, filedOn feed: TimelineFeed, at date: Date = Date()) {
+        add(id: id, text: text, alreadyShowing: feed.items)
+        filedAt[id] = date
+        if !feed.hasLoadedAnything { unplaced.insert(id) }
+    }
+
+    /// The feed was thrown away and is about to start again from `.latest`: a `reset` page, a
+    /// replaced file, or a restored copy too far behind. That is the same jump a first read
+    /// makes, so every entry filed against the old feed loses its place.
+    public mutating func feedDiscarded() {
+        unplaced.formUnion(entries.map(\.id))
+    }
+
+    /// Whether a turn that would retire an entry could be in the transcript ABOVE everything
+    /// `feed` holds. When it is true, the caller reads older pages until it is false.
+    ///
+    /// **`reconcile` sees only what the feed holds, and forward reads see only what follows
+    /// it.** For an entry filed against a feed that had read the transcript, that is enough:
+    /// the turn is appended after the feed's newest record, and each forward read takes up
+    /// where the last one stopped. An entry with no place (`add(id:text:filedOn:at:)`,
+    /// `feedDiscarded`) is not covered. The feed's next read is a `.latest` page, the
+    /// newest 40 records. If the agent wrote more than that after the turn, the turn is above
+    /// the page and no read the screen makes ever returns it (the 2026-11-14 report: the first
+    /// message to a new tab, the phone suspended until the turn had scrolled a page away, and
+    /// an hour later the detector called a message the agent had answered `neverApplied`).
+    ///
+    /// **It stops at a record older than the send**, because the turn cannot be older than the
+    /// message. The record's time is the Mac's clock and the send's is the phone's, so the
+    /// comparison allows `clockAllowance` of disagreement. It also stops at the top of the
+    /// transcript, at a retired entry, and at an entry that will never be typed (the Mac
+    /// refused it, or it never left the phone). A record with no timestamp says nothing, so
+    /// the read continues past it; `hasOlder` still ends it.
+    public func turnMayBeAbove(_ feed: TimelineFeed) -> Bool {
+        guard feed.hasOlder else { return false }
+        let waiting = entries.filter { unplaced.contains($0.id) && Self.mayHaveBeenTyped($0) }
+        guard !waiting.isEmpty else { return false }
+        // Oldest first, so the first stamp found is the oldest the feed holds.
+        guard let top = feed.items.lazy.compactMap({ Self.date($0.at) }).first else { return true }
+        return waiting.contains { entry in
+            guard let filed = filedAt[entry.id] else { return true }
+            return top >= filed.addingTimeInterval(-Self.clockAllowance)
+        }
+    }
+
+    /// How far the Mac's clock and the phone's may disagree before a record stamped before the
+    /// send counts as proof that the turn is not above it. Generous on purpose: too small
+    /// stops the read short of the turn, which is the false report this exists to prevent,
+    /// and too large costs a few extra pages, only for an entry filed with no place.
+    public static let clockAllowance: TimeInterval = 5 * 60
+
+    /// When each entry was filed, by this phone's clock. Only `turnMayBeAbove` reads it.
+    private var filedAt: [UUID: Date] = [:]
+
+    /// The entries filed with no place in the transcript. See `turnMayBeAbove`.
+    private var unplaced: Set<UUID> = []
+
+    /// Not an entry the Mac refused, or one that never left the phone. Every other entry may
+    /// have reached the agent, whatever its state says: a send whose answer was lost can still
+    /// have been typed, which is why `reconcile` ignores state as well.
+    private static func mayHaveBeenTyped(_ entry: PromptOutboxEntry) -> Bool {
+        guard case .failed = entry.state else { return true }
+        return entry.failureOrigin == .transport
+    }
+
+    /// `TimelineItem.at` in both spellings: claude writes fractional seconds and codex does
+    /// not, and `ISO8601DateFormatter` rejects the one it is not configured for. The
+    /// formatters are only read after they are made, and `ISO8601DateFormatter` is safe to
+    /// read from any thread; `nonisolated(unsafe)` states that for Swift 6.
+    private static func date(_ raw: String?) -> Date? {
+        guard let raw else { return nil }
+        return isoFractional.date(from: raw) ?? isoPlain.date(from: raw)
+    }
+
+    nonisolated(unsafe) private static let isoFractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    nonisolated(unsafe) private static let isoPlain: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
     /// The Mac acked. A token with no entry is a no-op — an entry can be dismissed while its
     /// answer is in flight.
     public mutating func accept(_ id: UUID) {
@@ -138,7 +230,7 @@ public struct PromptOutbox: Equatable, Sendable {
     /// The reader has read the failure and wants the row gone.
     public mutating func dismiss(_ id: UUID) {
         entries.removeAll { $0.id == id }
-        witnessed.removeValue(forKey: id)
+        forget(id)
     }
 
     /// Retires every entry the transcript now holds.
@@ -179,7 +271,14 @@ public struct PromptOutbox: Equatable, Sendable {
         }
         guard !retired.isEmpty else { return }
         entries.removeAll { retired.contains($0.id) }
-        for id in retired { witnessed.removeValue(forKey: id) }
+        for id in retired { forget(id) }
+    }
+
+    /// Drops everything kept beside a finished entry.
+    private mutating func forget(_ id: UUID) {
+        witnessed.removeValue(forKey: id)
+        filedAt.removeValue(forKey: id)
+        unplaced.remove(id)
     }
 
     /// The rows that can retire an entry: a `.userTurn`, or the `<command-name>` notice claude

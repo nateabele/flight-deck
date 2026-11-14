@@ -272,4 +272,130 @@ final class SessionTimelineDeliveredTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(2))
         }
     }
+
+    // MARK: - A turn above the first page the phone reads
+
+    /// The anchor of the newest page request, or nil.
+    private func lastAnchor(_ fleet: StubFleet) -> TimelineAnchor? {
+        guard case .timeline(_, let anchor, _, _)? = fleet.requests.last else { return nil }
+        return anchor
+    }
+
+    /// An assistant record stamped `seconds` from now, in claude's spelling.
+    private func record(_ id: String, _ text: String, in seconds: TimeInterval) -> TimelineItem {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return TimelineItem(id: id, kind: .assistantText, status: .complete,
+                            body: .init(text: text), at: f.string(from: Date().addingTimeInterval(seconds)))
+    }
+
+    /// **The 2026-11-14 report, on the phone.** The first message to a tab the phone had just
+    /// opened, so there was no transcript yet (`unreadable`) when it was sent. The phone was
+    /// suspended before the turn landed, and its first successful read was the newest page,
+    /// every record of which the agent wrote after the turn. The turn was above that page,
+    /// nothing read upwards, and an hour later the detector reported the message
+    /// `neverApplied`, though the agent had answered it.
+    func testTheFirstMessageToANewTabIsFoundAboveTheFirstPageThePhoneReads() throws {
+        let fleet = StubFleet()
+        let model = model(fleet)
+        // Out of the way: this is about what one read leads to, not about the chase's timing.
+        model.deliveryChaseRetries = [.seconds(3600)]
+        model.open()
+        fleet.answerPage(.failure(.server(code: "unreadable")))
+        model.send("Why is fd-abduco pegging my CPU?")
+        fleet.answerCommand(.success(()))
+        fleet.answerPage(.failure(.server(code: "unreadable"))) // the post-ack read: still no file
+        let token = try XCTUnwrap(fleet.promptTokens.first)
+        defer { model.dismiss(token) }
+        model.promptTyped(token)
+
+        model.loadNewer()
+        XCTAssertEqual(lastAnchor(fleet), .latest)
+        fleet.answerPage(.success(TimelinePage(
+            session: session,
+            items: [record("8000#0", "Daemon 1157 is spinning.", in: 95),
+                    record("8600#0", "It never reads while it writes.", in: 97)],
+            start: 8000, end: 9100, hasMore: true, reset: false
+        )))
+
+        XCTAssertEqual(model.outbox.entries.map(\.state), [.delivered],
+                       "nothing on the newest page confirms it")
+        XCTAssertEqual(lastAnchor(fleet), .before(8000),
+                       "the turn can only be above the page, so the phone reads upwards")
+        fleet.answerPage(.success(TimelinePage(
+            session: session,
+            items: [TimelineItem(id: "1200#0", kind: .userTurn, status: .complete,
+                                 body: .init(text: "Why is fd-abduco pegging my CPU?")),
+                    record("1900#0", "Looking.", in: 3)],
+            start: 0, end: 8000, hasMore: false, reset: false
+        )))
+
+        XCTAssertTrue(model.outbox.entries.isEmpty, "the turn above the first page retires it")
+    }
+
+    /// **Every ordinary send must cost no history read.** Filed on a feed that had read the
+    /// transcript, the turn lands after what the feed holds and the forward reads find it, so
+    /// older history on the Mac is no reason to fetch it.
+    func testAMessageSentOnALoadedFeedReadsNoHistory() throws {
+        let fleet = StubFleet()
+        let model = model(fleet)
+        model.deliveryChaseRetries = [.seconds(3600)]
+        model.open()
+        fleet.answerPage(.success(TimelinePage(
+            session: session, items: [record("8000#0", "Busy.", in: -2)],
+            start: 8000, end: 9100, hasMore: true, reset: false
+        )))
+        model.send("ship it")
+        fleet.answerCommand(.success(()))
+        let token = try XCTUnwrap(fleet.promptTokens.first)
+        defer { model.dismiss(token) }
+        model.promptTyped(token)
+        XCTAssertEqual(lastAnchor(fleet), .after(9100))
+        fleet.answerPage(.success(TimelinePage(
+            session: session, items: [record("9100#0", "Still busy.", in: 1)],
+            start: 9100, end: 9800, hasMore: false, reset: false
+        )))
+
+        XCTAssertEqual(fleet.requests.count, 2, "the opening read and the post-ack read, nothing else")
+        XCTAssertEqual(model.outbox.entries.map(\.state), [.delivered])
+    }
+
+    /// A page from a different file throws the feed away and starts again from `.latest`,
+    /// which jumps the same way a first read does, so a message filed against the old feed
+    /// has to be looked for above the new one too.
+    func testAMessageFiledBeforeTheFileWasReplacedIsFoundAboveTheNewFeed() throws {
+        let fleet = StubFleet()
+        let model = model(fleet)
+        model.deliveryChaseRetries = [.seconds(3600)]
+        let old = "1:1:1", new = "1:2:2"
+        model.open()
+        fleet.answerPage(.success(TimelinePage(
+            session: session, items: [record("100#0", "Before.", in: -30)],
+            start: 100, end: 200, hasMore: false, reset: false, source: old
+        )))
+        model.send("start over")
+        fleet.answerCommand(.success(()))
+        let token = try XCTUnwrap(fleet.promptTokens.first)
+        defer { model.dismiss(token) }
+        model.promptTyped(token)
+        fleet.answerPage(.success(TimelinePage(
+            session: session, items: [], start: 200, end: 200, hasMore: false, reset: false,
+            source: new
+        )))
+        XCTAssertEqual(lastAnchor(fleet), .latest, "a replaced file starts again from the end")
+        fleet.answerPage(.success(TimelinePage(
+            session: session, items: [record("8000#0", "In the new file.", in: 95)],
+            start: 8000, end: 9100, hasMore: true, reset: false, source: new
+        )))
+
+        XCTAssertEqual(lastAnchor(fleet), .before(8000))
+        fleet.answerPage(.success(TimelinePage(
+            session: session,
+            items: [TimelineItem(id: "300#0", kind: .userTurn, status: .complete,
+                                 body: .init(text: "start over"))],
+            start: 0, end: 8000, hasMore: false, reset: false, source: new
+        )))
+
+        XCTAssertTrue(model.outbox.entries.isEmpty)
+    }
 }

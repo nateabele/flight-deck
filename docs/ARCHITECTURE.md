@@ -2203,7 +2203,14 @@ conversation is what the agent has actually written. **Nothing is set optimistic
 this screen** — the same rule covers marking a session unread — because a row that appears and
 then vanishes when the Mac disagrees is worse than one that takes a moment. `ack` means
 dispatched, and the outbox retires a row on exact string equality with the turn that comes back,
-so anything that rewrites a draft on its way out would strand it. `AskUserQuestion` is the same
+so anything that rewrites a draft on its way out would strand it. **`reconcile` sees only what the
+feed holds**, so a message filed before the feed had read anything (the first message to a new
+tab, whose transcript claude has not written yet) or against a feed later thrown away (`reset`, a
+replaced file) has no place in the transcript: the next read is a `.latest` page, and a turn more
+than a page above it is never read forwards. `PromptOutbox.turnMayBeAbove` says when that can be
+so, and the screen model reads older pages (`olderOwedToOutbox`) until the turn retires the entry,
+the feed reaches a record stamped more than `clockAllowance` before the send, or the top.
+`AskUserQuestion` is the same
 shape in the other direction: an open question replicates as `OpenPrompt`, the phone draws it as
 a card with one button per option, and `FleetCommand.answerPrompt` sends the choice.
 `PhonePromptLoopbackTests` and `AnswerLoopbackTests` are the end-to-end proofs.
