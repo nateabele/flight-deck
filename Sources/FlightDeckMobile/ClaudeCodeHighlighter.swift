@@ -108,20 +108,55 @@ final class ClaudeCodeHighlightEngine: @unchecked Sendable {
                     """)
             }
         }
-        loadIfNeeded()
-        let value: [HighlightRun]?
-        if let function, let json = function.call(withArguments: [code, language]), json.isString,
-           let parsed = Self.parse(json.toString()) {
-            value = parsed
-        } else {
-            // A failed load or a throwing grammar: plain text in the default colour, which is
-            // what Claude Code shows when highlight.js gives it nothing back.
-            value = [HighlightRun(text: code, paletteIndex: nil, bold: false, faint: false, italic: false, underline: false)]
-        }
+        let value: [HighlightRun]? = compute(code, language: language)
         cache[key] = value
         order.append(key)
         if order.count > capacity { cache.removeValue(forKey: order.removeFirst()) }
         return value
+    }
+
+    /// A whole file's runs, one array per line (`\n` split out), or nil when there is no
+    /// language. Not cached: a file is highlighted once per arrived chunk, and its text as a
+    /// cache key would pin a copy of the file. Call it off the main thread — a large file
+    /// takes highlight.js a while, and the shared lock is held for it.
+    func lines(for code: String, language: String?) -> [[HighlightRun]]? {
+        let language = language?.trimmingCharacters(in: .whitespaces)
+        guard let language, !language.isEmpty else { return nil }
+        let start = DispatchTime.now().uptimeNanoseconds
+        lock.lock()
+        let runs = compute(code, language: language)
+        lock.unlock()
+        PhoneLog.perfNote("highlight file ms=\(PhoneLog.elapsed(since: start)) bytes=\(code.utf8.count) lang=\(language)")
+        return Self.splitLines(runs)
+    }
+
+    /// Runs cut at every newline, the newline itself dropped: line `i` of the text is
+    /// element `i`, empty for an empty line.
+    static func splitLines(_ runs: [HighlightRun]) -> [[HighlightRun]] {
+        var lines: [[HighlightRun]] = [[]]
+        for run in runs {
+            let pieces = run.text.split(separator: "\n", omittingEmptySubsequences: false)
+            for (i, piece) in pieces.enumerated() {
+                if i > 0 { lines.append([]) }
+                guard !piece.isEmpty else { continue }
+                lines[lines.count - 1].append(HighlightRun(
+                    text: String(piece), paletteIndex: run.paletteIndex, bold: run.bold,
+                    faint: run.faint, italic: run.italic, underline: run.underline))
+            }
+        }
+        return lines
+    }
+
+    /// The caller holds `lock`.
+    private func compute(_ code: String, language: String) -> [HighlightRun] {
+        loadIfNeeded()
+        if let function, let json = function.call(withArguments: [code, language]), json.isString,
+           let parsed = Self.parse(json.toString()) {
+            return parsed
+        }
+        // A failed load or a throwing grammar: plain text in the default colour, which is
+        // what Claude Code shows when highlight.js gives it nothing back.
+        return [HighlightRun(text: code, paletteIndex: nil, bold: false, faint: false, italic: false, underline: false)]
     }
 
     private func loadIfNeeded() {

@@ -815,8 +815,9 @@ page.
     Each pushes a viewer titled with the file name, its full Mac path and size under the title.
     Markdown reads like the plan reader (serif prose, code in monospace, tables as grids) with no
     notes column or passage menu, and front matter shows as a YAML block; a relative link inside
-    it opens the file beside it. A `.txt`/`.log` reads in the body face with open line spacing; a
-    source file in monospace, scrolled to and washing the linked line. A big log draws its first
+    it opens the file beside it. A `.txt`/`.log` reads in the body face with open line spacing; a source file in monospace on the terminal's background, coloured the way the timeline colours a fence
+    in that language (a block comment crossing a chunk boundary stays green on both sides),
+    scrolled to and washing the linked line. A big log draws its first
     screen at once and buffers on as you scroll, stopping at 16 MB with "Showing the first …". A
     large photo or screenshot arrives quickly and the caption reads "6000 × 4000, shown at …";
     pinch and double-tap zoom. An `.html` file renders as a live page, titled with its `<title>`:
