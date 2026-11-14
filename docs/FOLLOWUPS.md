@@ -70,9 +70,15 @@ for an entry filed with no place in the transcript
   cause is fd-abduco holding input under load, which `fix/fd-abduco-input-during-replay` is
   about. Not proven for this tab. With no delay, the delivery chase's first reads would have
   caught the turn while the file was one page long.
-- **Takes a phone release.** The Mac side is unchanged. Until the phone is updated, the first
-  message to a new tab can still be reported this way if the phone is suspended before its
-  turn lands.
+- **On the phone since 2026-11-14 10:59** (`deploy-phone.sh --release` from master
+  `ed87bef55`). The Mac side is unchanged and needs no release. Not yet seen to retire a real
+  entry: the next first message to a new tab while the phone is suspended is the live check.
+- **The merge-bar run failed only tests already listed here as failing on master.** Logic lane:
+  `AgentLoginProxyTests.testThousandsOfIdleConnections…` (805 connections, not more than 2000;
+  its class passed when run alone, all 20 tests). App-hosted lane on the UI-test Mac: `CanvasAttachmentGuiTests`,
+  `ClaudeStatusLineTests.testNoRateLimitsWritesNoFile`,
+  `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents` and the two
+  codex tests that host cannot run.
 - **Prepending pages while the reader is at the bottom is not GUI-checked.** The follow logic
   scrolls only when `newest` moves, and the scrollback runway already prepends right after the
   opening jump on short sessions, but nobody has watched this read run on a device.
