@@ -39,6 +39,7 @@
 #include <sys/wait.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/mman.h> /* Flight Deck fork (send queue): ByteQueue's big buffers */
 #if defined(__linux__) || defined(__CYGWIN__)
 # include <pty.h>
 #elif defined(__FreeBSD__) || defined(__DragonFly__)
@@ -72,6 +73,16 @@
  * and replayed to a client when it attaches. See fd_outlog.h. */
 #include "fd_outlog.h"
 
+/* Flight Deck fork (send queue): bytes waiting for a non-blocking fd, live
+ * from `off` to `len`. The daemon keeps one per client for its output and one
+ * for the pty's input; the attach client keeps one for the daemon. See
+ * bq_append() and the queue_* functions below. */
+typedef struct {
+	char *data;
+	size_t len, off, cap;
+	bool mapped; /* `data` came from mmap(), not malloc() -- see bq_alloc() */
+} ByteQueue;
+
 typedef struct Client Client;
 struct Client {
 	int socket;
@@ -87,14 +98,14 @@ struct Client {
 		CLIENT_LOWPRIORITY = 1 << 1,
 	} flags;
 	/* Flight Deck fork (send queue): packets bound for this peer that its
-	 * socket has not taken yet -- whole packets, back to back, live from
-	 * `out_off` to `out_len`. `out_pkt_left` is what remains of the packet
-	 * at `out_off` when a write took only part of it (0 between packets).
-	 * See queue_flush() below and server_send_packet() in server.c for why
-	 * the daemon queues instead of writing until done. `exit_queued`: this
-	 * client has been sent MSG_EXIT (server_mainloop()). */
-	char *out;
-	size_t out_len, out_off, out_cap, out_pkt_left;
+	 * socket has not taken yet, whole and back to back. `out_pkt_left` is
+	 * what remains of the packet at the head when a write took only part of
+	 * it (0 between packets). See queue_flush() below and
+	 * server_send_packet() in server.c for why the daemon queues instead of
+	 * writing until done. `exit_queued`: this client has been sent MSG_EXIT
+	 * (server_mainloop()). */
+	ByteQueue out;
+	size_t out_pkt_left;
 	bool exit_queued;
 	Client *next;
 };
@@ -114,6 +125,10 @@ typedef struct {
 	char host[255];
 	bool read_pty;
 	FdOutlog outlog; /* Flight Deck fork (Task 3): captured PTY output, replayed on attach */
+	/* Flight Deck fork (send queue): client input the pty has not taken yet.
+	 * The pty master is non-blocking, so the daemon never waits on a child
+	 * that is not reading -- see server_write_pty() in server.c. */
+	ByteQueue pty_in;
 } Server;
 
 static Server server = { .running = true, .exit_status = -1, .host = "@localhost" };
@@ -198,15 +213,102 @@ static bool recv_packet(int socket, Packet *pkt) {
 	return true;
 }
 
-/* Flight Deck fork (send queue): what the daemon keeps for each client, and the
- * attach client for the daemon, instead of writing until done. write_all() above
- * spins on EAGAIN, so a peer that was slow to read stopped the writer entirely:
- * it read nothing until the last byte was out. See server_send_packet() in
- * server.c for what that cost. These three are the queue both sides use. */
+/* Flight Deck fork (send queue): what the daemon keeps for each client and for
+ * the pty, and the attach client for the daemon, instead of writing until done.
+ * write_all() above spins on EAGAIN, so a peer that was slow to read stopped the
+ * writer entirely: it read nothing until the last byte was out. See
+ * server_send_packet() in server.c for what that cost. */
+
+/* A drained queue keeps a buffer up to this size and frees a bigger one, so a
+ * 4 MiB attach replay does not stay resident in the daemon for good. */
+#define BQ_KEEP ((size_t)64 << 10)
+
+static size_t bq_backlog(const ByteQueue *q) {
+	return q->len - q->off;
+}
+
+/* A buffer for `cap` bytes. A big one comes straight from mmap(), so that
+ * releasing it gives the memory back at once: macOS malloc keeps a freed large
+ * block dirty in its cache, and malloc_zone_pressure_relief() did not purge it.
+ * Measured with footprint(1) and vmmap(1): a daemon that had sent one 4 MB
+ * replay through a malloc'd queue stayed 6 MB larger after the client left,
+ * the freed block sitting in MALLOC_LARGE (empty). Across a hundred tabs
+ * re-attached by a release swap, that is most of a gigabyte. */
+static char *bq_alloc(size_t cap, bool *mapped) {
+	*mapped = cap > BQ_KEEP;
+	if (!*mapped)
+		return malloc(cap);
+	void *p = mmap(NULL, cap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+	return p == MAP_FAILED ? NULL : p;
+}
+
+/* Frees a queue's buffer and empties it. */
+static void bq_release(ByteQueue *q) {
+	if (q->data && q->mapped)
+		munmap(q->data, q->cap);
+	else
+		free(q->data);
+	q->data = NULL;
+	q->len = q->off = q->cap = 0;
+	q->mapped = false;
+}
+
+/* Makes room for `n` more bytes. Growing moves only the live bytes into a
+ * buffer sized in one step, so a replay queued all at once is not grown
+ * through a dozen copies. In place, the spent prefix is reclaimed only once it
+ * is at least half the buffer, so a queue that sits near capacity while it
+ * drains is not copied whole for every append. */
+static bool bq_reserve(ByteQueue *q, size_t n) {
+	size_t live = bq_backlog(q);
+	if (q->len + n <= q->cap)
+		return true;
+	if (q->off > 0 && q->off >= q->cap / 2 && live + n <= q->cap) {
+		memmove(q->data, q->data + q->off, live);
+		q->len = live;
+		q->off = 0;
+		return true;
+	}
+	size_t cap = q->cap ? q->cap : 4096;
+	while (cap < live + n)
+		cap *= 2;
+	bool mapped;
+	char *data = bq_alloc(cap, &mapped);
+	if (!data)
+		return false;
+	if (live)
+		memcpy(data, q->data + q->off, live);
+	bq_release(q);
+	q->data = data;
+	q->cap = cap;
+	q->mapped = mapped;
+	q->len = live;
+	return true;
+}
+
+/* Appends `n` bytes. False only when memory runs out. */
+static bool bq_append(ByteQueue *q, const void *buf, size_t n) {
+	if (!bq_reserve(q, n))
+		return false;
+	memcpy(q->data + q->len, buf, n);
+	q->len += n;
+	return true;
+}
+
+/* Drops `n` bytes from the head, which a write has taken. A drained queue
+ * gives back a big buffer (bq_release()) and keeps a small one. */
+static void bq_consume(ByteQueue *q, size_t n) {
+	q->off += n;
+	if (q->off < q->len)
+		return;
+	if (q->cap > BQ_KEEP)
+		bq_release(q);
+	else
+		q->off = q->len = 0;
+}
 
 /* Bytes queued in `c` that its socket has not taken yet. */
 static size_t queue_backlog(const Client *c) {
-	return c->out_len - c->out_off;
+	return bq_backlog(&c->out);
 }
 
 /* Appends one packet to `c`'s queue. False when memory runs out, or for a
@@ -215,24 +317,7 @@ static bool queue_packet(Client *c, Packet *pkt) {
 	size_t size = packet_size(pkt);
 	if (size > sizeof(*pkt))
 		return false;
-	if (c->out_len + size > c->out_cap && c->out_off > 0) {
-		memmove(c->out, c->out + c->out_off, queue_backlog(c));
-		c->out_len -= c->out_off;
-		c->out_off = 0;
-	}
-	if (c->out_len + size > c->out_cap) {
-		size_t cap = c->out_cap ? c->out_cap : 65536;
-		while (cap < c->out_len + size)
-			cap *= 2;
-		char *out = realloc(c->out, cap);
-		if (!out)
-			return false;
-		c->out = out;
-		c->out_cap = cap;
-	}
-	memcpy(c->out + c->out_len, pkt, size);
-	c->out_len += size;
-	return true;
+	return bq_append(&c->out, pkt, size);
 }
 
 /* Writes as much of `c`'s queue to `fd` as it takes now, never waiting. False
@@ -254,13 +339,13 @@ static bool queue_flush(Client *c, int fd) {
 	while (queue_backlog(c) > 0) {
 		if (c->out_pkt_left == 0) {
 			Packet header;
-			memcpy(&header, c->out + c->out_off, packet_header_size());
+			memcpy(&header, c->out.data + c->out.off, packet_header_size());
 			c->out_pkt_left = packet_size(&header);
 		}
-		ssize_t n = write(fd, c->out + c->out_off, c->out_pkt_left);
+		ssize_t n = write(fd, c->out.data + c->out.off, c->out_pkt_left);
 		if (n > 0) {
-			c->out_off += (size_t)n;
 			c->out_pkt_left -= (size_t)n;
+			bq_consume(&c->out, (size_t)n);
 			continue;
 		}
 		if (n == -1 && errno == EINTR)
@@ -269,8 +354,6 @@ static bool queue_flush(Client *c, int fd) {
 			break;
 		return false;
 	}
-	if (queue_backlog(c) == 0)
-		c->out_off = c->out_len = 0;
 	return true;
 }
 

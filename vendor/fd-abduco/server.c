@@ -34,7 +34,7 @@ static void client_free(Client *c) {
 	if (c && c->socket > 0)
 		close(c->socket);
 	if (c)
-		free(c->out);
+		bq_release(&c->out);
 	free(c);
 }
 
@@ -149,14 +149,59 @@ static bool server_read_pty(Packet *pkt) {
 	return len > 0;
 }
 
+/* Flight Deck fork (send queue): client input waiting for the pty past this
+ * stops the daemon reading client sockets, so a child that never reads its
+ * input cannot grow the queue without bound; each client then holds its own
+ * input. Keystrokes and pastes are small; a megabyte means the child has not
+ * read for a long time. */
+#define SERVER_PTY_INPUT_MAX ((size_t)1 << 20)
+
+/* Flight Deck fork (send queue): writes what the pty takes now, never waiting.
+ * A write error other than EAGAIN means the child's side is gone, which is
+ * what upstream's failed write_all() concluded too. */
+static void server_flush_pty(void) {
+	while (bq_backlog(&server.pty_in) > 0) {
+		ssize_t n = write(server.pty, server.pty_in.data + server.pty_in.off,
+		                  bq_backlog(&server.pty_in));
+		if (n > 0) {
+			bq_consume(&server.pty_in, (size_t)n);
+			continue;
+		}
+		if (n == -1 && errno == EINTR)
+			continue;
+		if (n == -1 && (errno == EAGAIN || errno == EWOULDBLOCK))
+			return;
+		debug("server-flush-pty: FAILED\n");
+		server.running = false;
+		return;
+	}
+}
+
+/* Flight Deck fork (send queue): queues client input for the pty and writes
+ * what it takes now; the main loop writes the rest when the pty is writable.
+ *
+ * Upstream wrote with write_all() to a blocking pty master. A child like claude
+ * reads its input only between its own tty writes, so a child blocked writing
+ * output reads nothing, and once its input queue was full (2 KiB of input did
+ * it, measured) the daemon sat in write() for good: the one thing that could unblock the child, reading the
+ * pty, was the thing the daemon could no longer do. With the client send queue
+ * that state became reachable whenever a client fell past
+ * server_backlog_limit(), and it outlived the client that caused it (found in
+ * review, 2026-11-14; Tests/fd-abduco/run_backlog_recovery_test.sh). Packets
+ * arriving apart are still written apart while the pty keeps up, so a paste and
+ * a Return two seconds later still reach the child as two reads. */
 static bool server_write_pty(Packet *pkt) {
 	print_packet("server-write-pty:", pkt);
-	size_t size = pkt->len;
-	if (write_all(server.pty, pkt->u.msg, size) == size)
-		return true;
-	debug("FAILED\n");
-	server.running = false;
-	return false;
+	if (!server.running)
+		return false;
+	bool idle = bq_backlog(&server.pty_in) == 0;
+	if (!bq_append(&server.pty_in, pkt->u.msg, pkt->len)) {
+		debug("server-write-pty: out of memory, input dropped\n");
+		return false;
+	}
+	if (idle)
+		server_flush_pty();
+	return server.running;
 }
 
 static bool server_recv_packet(Client *c, Packet *pkt) {
@@ -227,6 +272,9 @@ static bool server_send_packet(Client *c, Packet *pkt) {
  * than continuing to write chunks to what server_send_packet() has already
  * marked STATE_DISCONNECTED. */
 static void server_send_content(Client *c, const char *buf, size_t len) {
+	/* Flight Deck fork (send queue): room for every packet at once. */
+	size_t body = sizeof(((Packet *)0)->u.msg);
+	bq_reserve(&c->out, len + (len + body - 1) / body * packet_header_size());
 	for (size_t off = 0; off < len; ) {
 		Packet rp;
 		memset(&rp, 0, sizeof rp);
@@ -334,6 +382,9 @@ static void server_mainloop(void) {
 	FD_SET(server.socket, &new_readfds);
 	int new_fdmax = server.socket;
 	bool exit_packet_delivered = false;
+	/* Flight Deck fork (send queue): input is written as the pty takes it
+	 * (server_write_pty()). Reads already treat EAGAIN as "nothing yet". */
+	server_set_socket_non_blocking(server.pty);
 
 	if (server.read_pty)
 		FD_SET_MAX(server.pty, &new_readfds, new_fdmax);
@@ -373,6 +424,14 @@ static void server_mainloop(void) {
 		 * server_backlog_limit(), which stops the pty being read below. */
 		bool backlogged = false;
 
+		/* Flight Deck fork (send queue): the pty takes what it can, and
+		 * client input is read only while what it has not taken is under
+		 * SERVER_PTY_INPUT_MAX. Once the child has exited, client sockets
+		 * are always read: the MSG_EXIT echo has to get through. */
+		if (FD_ISSET(server.pty, &writefds))
+			server_flush_pty();
+		bool take_input = !server.running || bq_backlog(&server.pty_in) < SERVER_PTY_INPUT_MAX;
+
 		for (Client **prev_next = &server.clients, *c = server.clients; c;) {
 			/* Flight Deck fork (send queue): first, whatever this client's
 			 * socket will now take. Then its input is read below whether or
@@ -380,7 +439,7 @@ static void server_mainloop(void) {
 			 * upstream daemon stopped doing while it waited on a slow client. */
 			if (FD_ISSET(c->socket, &writefds))
 				server_flush_client(c);
-			if (c->state != STATE_DISCONNECTED &&
+			if (c->state != STATE_DISCONNECTED && take_input &&
 			    FD_ISSET(c->socket, &readfds) && server_recv_packet(c, &client_packet)) {
 				switch (client_packet.type) {
 				case MSG_CONTENT:
@@ -461,7 +520,8 @@ static void server_mainloop(void) {
 				continue;
 			}
 
-			FD_SET_MAX(c->socket, &new_readfds, new_fdmax);
+			if (take_input)
+				FD_SET_MAX(c->socket, &new_readfds, new_fdmax);
 
 			/* Flight Deck fork (Task 3 fix): a client is STATE_CONNECTED from
 			 * accept() until its MSG_RESIZE lands (a separate select() iteration
@@ -505,6 +565,8 @@ static void server_mainloop(void) {
 
 		if (server.running && server.read_pty && !backlogged)
 			FD_SET_MAX(server.pty, &new_readfds, new_fdmax);
+		if (server.running && bq_backlog(&server.pty_in) > 0)
+			FD_SET_MAX(server.pty, &new_writefds, new_fdmax);
 	}
 
 	exit(EXIT_SUCCESS);

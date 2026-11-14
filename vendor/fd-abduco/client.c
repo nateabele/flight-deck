@@ -187,8 +187,6 @@ static int client_mainloop(void) {
 		if (queue_backlog(&client) < CLIENT_QUEUE_MAX)
 			FD_SET(STDIN_FILENO, &fds);
 		FD_SET(server.socket, &fds);
-		if (queue_backlog(&client) > 0)
-			FD_SET(server.socket, &wfds);
 
 		if (client.need_resize) {
 			struct winsize ws;
@@ -202,6 +200,11 @@ static int client_mainloop(void) {
 					client.need_resize = false;
 			}
 		}
+		/* Flight Deck fork (send queue): after the resize above, which may
+		 * have been queued rather than sent, so this pselect waits for room
+		 * to send it instead of for the next keystroke or daemon output. */
+		if (queue_backlog(&client) > 0)
+			FD_SET(server.socket, &wfds);
 
 		if (pselect(server.socket+1, &fds, &wfds, NULL, NULL, &emptyset) == -1) {
 			if (errno == EINTR)

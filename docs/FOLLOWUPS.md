@@ -127,6 +127,16 @@ writability, with client input and the pty serviced throughout
   The attach client is fixed on the same branch (it now queues its input and always reads), and
   a client is replaced at every launch, so the next launch breaks this deadlock for old daemons
   too (`Tests/fd-abduco/run_client_keeps_reading_test.sh`).
+- **A daemon whose child exits with no client attached never exits** (pre-existing, found in
+  review and measured 3 of 3 on both the old and new daemon). The daemon sends `MSG_EXIT`
+  before the replay; the client echoes it and closes; the replay write then fails, so the
+  client is freed before its echo is read, and `exit_packet_delivered` never becomes true
+  (`server.c`, the `MSG_RESIZE` replay and the `!server.running` arm). The new daemon flushes
+  before it reads, which turns upstream's race into a certainty. Each later attach reports the
+  exit and leaves the daemon behind.
+- **One pty chunk can reach a client twice** (pre-existing since the replay work). A chunk read
+  in the same pass as a client's `MSG_RESIZE` is appended to the ring before the client loop,
+  so it is in the replay, and then forwarded live because the client is now attached.
 - **Smart sleep never freezes a claude tab whose agent runs under the tab's shell.**
   `PosixAgentGroupResolver` returns the daemon's direct child's group, which is the shell
   (zsh 76297 here), while claude runs in its own job group (76576). `hasLiveDescendants` then

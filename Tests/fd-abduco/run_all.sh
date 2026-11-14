@@ -3,7 +3,8 @@
 # output-log helper, its query-scanning and mode-tracking coverage, baseline
 # create/list/exit roundtrip, replay, the ATTACH/RESIZE race regression,
 # client input during an undrained replay, the attach client draining an
-# old daemon's replay while it has input to send, budget-trim, the mode-preamble
+# old daemon's replay while it has input to send, recovery from a client too
+# far behind while the child cannot read its input, budget-trim, the mode-preamble
 # wire-protocol regression, the alternate-screen attach behavior, and the
 # pidfile sidecar, and a child's exit reaching the real attach client, in one
 # shot.
@@ -22,6 +23,7 @@ bash run_replay_test.sh
 bash run_replay_busy_test.sh
 bash run_input_during_replay_test.sh
 bash run_client_keeps_reading_test.sh
+bash run_backlog_recovery_test.sh
 bash run_trim_test.sh
 bash run_mode_preamble_test.sh
 bash run_alt_screen_test.sh

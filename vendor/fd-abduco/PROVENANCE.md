@@ -110,6 +110,40 @@ baseline smoke test uses `-n`.
 
 ## Fork-delta log
 
+### 2026-11-14: the daemon never blocks on the pty either (`server.c`, `abduco.c`, `client.c`)
+
+Found in review of the two entries below, and reproduced. Past `server_backlog_limit()` the
+daemon stops reading the pty, so a child like claude, whose tty writes block, stops reading
+its input. The daemon still read client input and wrote it to the pty with `write_all` on a
+blocking master. About 2 KiB filled the child's input queue and the daemon sat in `write()`
+for good: reading the pty, the one thing that could unblock the child, was what it could no
+longer do. It stayed wedged after the stuck client was killed. Upstream never read input while
+it was stuck on a client, so it recovered.
+
+- **The pty master is non-blocking, and client input has its own queue** (`Server.pty_in`,
+  `server_write_pty`, `server_flush_pty`). It is written as the pty takes it, and the main loop
+  waits for the pty to be writable while input is pending. Client sockets are read only while
+  less than 1 MiB is waiting (`SERVER_PTY_INPUT_MAX`), and always once the child has exited, so
+  the `MSG_EXIT` echo gets through. While the pty keeps up, packets that arrive apart are
+  written apart, so a paste and a Return two seconds later still reach the child as two
+  reads. This also removes upstream's own deadlock, in which a child in a long blocking write
+  wedged the daemon as soon as input arrived.
+- **Queues are a `ByteQueue`, and big buffers come from `mmap`.** macOS malloc kept a freed
+  large block dirty: with the queue malloc'd and already freed, a daemon that had sent one 4 MB
+  replay stayed 6 MB larger in `footprint(1)` after the client left (`MALLOC_LARGE (empty)` in
+  `vmmap`), and `malloc_zone_pressure_relief()` did not purge it. Buffers over 64 KiB are
+  mapped and unmapped when they drain: +160 KB after the same replay, against +6 MB. A replay
+  reserves its whole size at once, and the spent prefix is reclaimed only once it is half the
+  buffer, so a queue that sits near capacity is not copied whole on every append.
+- **The client waits for room to send a resize.** Its write set was built before the resize
+  was queued, so a resize that met a full socket waited for the next keystroke or daemon
+  output.
+
+`Tests/fd-abduco/run_backlog_recovery_test.sh` builds the wedge (a client that never reads, a
+child that writes 512-byte blocks and reads stdin only between them, 64 KiB typed by a second
+client), kills the stuck client, and requires every byte at the child and a replay for a new
+attach. The previous commit fails it (8 KiB typed, 0 received, 0 replayed).
+
 ### 2026-11-14: the attach client queues its input too (`client.c`, `abduco.c`)
 
 The client sends through the same queue as the daemon (`queue_packet`/`queue_flush`) and
