@@ -5,6 +5,28 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Sidebar account popover and the full gate: what is left (2026-11-14)
+
+`113ef282d` and `cd38701de` gave the sidebar's different-account badge a popover that names both
+logins and switches the tab. Both are in the release swapped in at 11:59.
+
+- **The clipped message is not explained.** The maintainer saw the swarm refusal cut off in the popover.
+  Three probes on the UI-test Mac (a real SwiftUI popover, the old and new layouts, a List row
+  with a trailing arrow) all grew to fit. The new layout shows refusals before any click, so it
+  should not happen again. Get a screenshot if it does.
+- **A swarm agent cannot be moved by hand.** Its swarm leases its account and the hand-off driver
+  moves the task itself. Supporting a manual move means swapping the swarm record's lease and
+  holding off the driver.
+- **Four app-hosted tests fail on master, with no link to the popover.** Each fails alone too:
+  `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents` (`4dd8f9edf`
+  now draws the count while the parent waits; the test still expects nothing),
+  `ClaudeStatusLineTests.testNoRateLimitsWritesNoFile`,
+  `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks`, and
+  `FlywheelSpawnTests.testCodexSessionInAFlywheelProjectIsStampedWithTheBootedIdentity` (codex,
+  like the known m3 `FleetServiceTests` failure, which also failed).
+- **The hostd-v0.3.4 GitHub release is due.** `build/hostd-release/` holds a fresh build that
+  passed `INSTALL PASS`. Publish it by hand (docs/HANDOFF.md, "Releasing the Linux host").
+
 ## ⌘K long-name dilution: what is left (2026-11-14)
 
 `8df40e807` caps first-prompt conversation names and ranks a match in a long name below the
