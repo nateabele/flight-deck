@@ -85,6 +85,36 @@ final class SQLiteSearchIndex: SearchIndex {
             try createSchema()
             for move in carried { try? insertMove(move) }
         }
+        try? capOverlongNames()
+    }
+
+    /// Trims names stored before `SearchIndexBuilder` cut corpus fallbacks with `fallbackName`.
+    ///
+    /// Only names longer than `AgentTitle.maxLength` are touched: no rename and no claude
+    /// title can be that long, so such a name can only be an uncut first message. In place
+    /// rather than by bumping `schemaVersion`, because a rebuild re-reads every transcript —
+    /// hundreds of megabytes — to fix a handful of rows. Idempotent: once cut, a name is 100
+    /// characters and never selected again, so running on every open costs one indexless
+    /// scan of a table of a few hundred rows.
+    private func capOverlongNames() throws {
+        let select = try prepare(
+            "SELECT conversation_id, name FROM conversation WHERE length(name) > \(AgentTitle.maxLength)"
+        )
+        var overlong: [(id: String, name: String)] = []
+        while sqlite3_step(select) == SQLITE_ROW {
+            overlong.append((text(select, 0), text(select, 1)))
+        }
+        sqlite3_finalize(select)
+
+        for row in overlong {
+            guard let name = Self.fallbackName(row.name) else { continue }
+            let update = try prepare("UPDATE conversation SET name = ? WHERE conversation_id = ?")
+            bind(update, 1, name)
+            bind(update, 2, row.id)
+            let done = sqlite3_step(update) == SQLITE_DONE
+            sqlite3_finalize(update)
+            guard done else { throw failure() }
+        }
     }
 
     deinit { close() }

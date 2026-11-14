@@ -2636,7 +2636,7 @@ always the last tiers: BM25 still governs which 200 candidate hits FTS5 returns 
 ORDER BY bm25(...)`), but within the overlay conversations are ordered by how closely their
 shown snippets match the typed text (`TranscriptMatch`: whole phrase, phrase ending mid-word,
 scattered terms), then by whether a tab is open, then by recency — and drawn only below every
-name match. Openness sits below match quality so it decides only between equally good matches;
+full-weight name match (diluted ones go below them; see the next paragraph but one). Openness sits below match quality so it decides only between equally good matches;
 a closed conversation holding the exact phrase still beats an open tab with scattered hits. That ordering is what lets the debounced transcript query's slower results
 append below an already-visible, already-selected row instead of reordering the list out from
 under the user's finger. `.automated` exists because 86% of rollouts on a working machine are
@@ -2648,6 +2648,22 @@ comparator once it is inside a group. The `.automated` ordering is therefore app
 **group sort** (whether a group's first hit is an `exec` run), which is also what keeps a
 conversation's continuation rows adjacent to their heading rather than split across the tier
 boundary.
+
+**A long name is diluted, and ranks below the transcript hits** (2026-11-13). codex and
+OpenCode conversations have no title, so the index names them after their first message, and a
+pasted prompt holds the letters, and often the words, of almost any query: an 863-character
+smoke-test prompt (with "session-history" in it) matched `history` as a word-start and ranked
+above every transcript that discussed the subject. Two fixes. First, `SearchIndexBuilder` cuts
+every corpus `.fallback` name with `SQLiteSearchIndex.fallbackName` (first line, 100
+characters), and opening the index trims any stored name longer than `AgentTitle.maxLength`,
+in place and without a rebuild. Second, `NameMatcher.isDiluted`: a non-exact match in a name over
+60 characters is diluted unless the query is at least a quarter of the name's length. 60 is
+where a real index's names split: titles cluster under 40, and what lies above 60 is first
+messages. `SearchRanker` puts diluted name matches **after** the transcript groups, and
+withholds them until the transcript search has answered (`transcriptsSettled`, tracked by the
+desk's `SearchModel` and the phone's `SessionSearchModel`). They then arrive in the same update
+as the hits above them, so the append-only property still holds: nothing already drawn is
+pushed down.
 
 **Activation resumes the result's own agent, into the directory the walk recorded.**
 `SearchActivation.plan` carries `agent` and `workingDirectory` through to

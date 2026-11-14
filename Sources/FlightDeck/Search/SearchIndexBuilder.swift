@@ -175,8 +175,13 @@ actor SearchIndexBuilder {
                 name, projectPath: ref.projectPath, agent: ref.agent.rawValue,
                 for: ref.conversationID
             )
-        case .fallback(let name):
-            if (try? index.conversationNames())?[ref.conversationID] == nil {
+        case .fallback(let raw):
+            // A fallback is a first message standing in for a title, so it gets the cut the
+            // index gives one it derives itself. codex and OpenCode hand back the message
+            // whole; an 863-character smoke-test prompt stored as a name matched almost every
+            // ⌘K query and ranked above the transcripts that actually held the words.
+            if let name = SQLiteSearchIndex.fallbackName(raw),
+               (try? index.conversationNames())?[ref.conversationID] == nil {
                 try? index.setConversationName(
                     name, projectPath: ref.projectPath, agent: ref.agent.rawValue,
                     for: ref.conversationID

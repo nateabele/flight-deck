@@ -550,4 +550,35 @@ final class SQLiteSearchIndexTests: XCTestCase {
             try reopened.search(#""rebuilt"*"#, projects: ["/w/fd"], limit: 10).count, 1
         )
     }
+
+    // MARK: - Name cap
+
+    /// Names written before corpus fallbacks were capped are trimmed when the index opens —
+    /// any name longer than `AgentTitle.maxLength` can only be one. Without a rebuild:
+    /// a rebuild re-reads every transcript, hundreds of megabytes on a real machine, to fix
+    /// a handful of rows.
+    func testOpeningAnIndexCapsNamesStoredBeforeTheCap() throws {
+        let url = directory.appendingPathComponent("uncapped.sqlite")
+        var first: SQLiteSearchIndex? = try SQLiteSearchIndex(at: url)
+        try first!.ingest(
+            [message("history")], for: ref(source("a.jsonl"), projectPath: "/w/fd"), offset: 1
+        )
+        first = nil  // see testOpeningAVersionTwoIndexRebuildsIt: WAL needs the handle closed
+
+        let long = String(repeating: "smoke ", count: 150)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, """
+            INSERT INTO conversation(conversation_id, name, project_path, agent)
+            VALUES ('old', '\(long)', '/w/fd', 'opencode'), ('short', 'Design', '/w/fd', 'claude')
+            """, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+
+        let reopened = try SQLiteSearchIndex(at: url)
+        let names = try reopened.conversationNames()
+        XCTAssertEqual(names["old"]?.name, SQLiteSearchIndex.fallbackName(long))
+        XCTAssertEqual(names["short"]?.name, "Design")
+        // Capped in place, not rebuilt: the indexed text survives.
+        XCTAssertEqual(try reopened.search(#""history"*"#, projects: ["/w/fd"], limit: 10).count, 1)
+    }
 }

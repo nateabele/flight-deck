@@ -25,6 +25,15 @@ public struct NameMatch: Equatable {
     /// Ranges into the *original* candidate, so the row can underline them without
     /// re-deriving anything from a lowercased copy.
     public let matchedRanges: [Range<String.Index>]
+    /// A match in a name so much longer than the query that it is weak evidence — see
+    /// `NameMatcher.isDiluted`. `SearchRanker` places these below transcript hits.
+    public let isDiluted: Bool
+
+    public init(tier: MatchTier, matchedRanges: [Range<String.Index>], isDiluted: Bool = false) {
+        self.tier = tier
+        self.matchedRanges = matchedRanges
+        self.isDiluted = isDiluted
+    }
 }
 
 /// Fuzzy matching for session, project and conversation names.
@@ -45,7 +54,33 @@ public enum NameMatcher {
     /// the exact and prefix hits under the entire fleet.
     private static let minimumFuzzyQueryLength = 3
 
+    /// Names longer than this are diluted unless the query covers a good share of them.
+    ///
+    /// 60 is where the names in a real index split: titles people and agents give sessions
+    /// cluster under 40 and almost none reach 60, while the names above it are first prompts
+    /// standing in for a title — capped at `AgentTitle.maxLength` (120) or, from codex and
+    /// OpenCode before that cap, hundreds of characters long.
+    public static let dilutionLength = 60
+
+    /// A query explaining at least 1/`dilutionRatio` of a long name keeps full weight: typing
+    /// a quarter of a pasted prompt is evidence the user means that conversation.
+    public static let dilutionRatio = 4
+
+    /// Whether a match of `queryLength` characters in a `nameLength`-character name is weak
+    /// evidence. A long name holds the letters of almost any query in order, and the words of
+    /// many, so matching one says little — the failure was an 863-character smoke-test prompt
+    /// outranking every transcript that actually discussed the query.
+    public static func isDiluted(nameLength: Int, queryLength: Int) -> Bool {
+        nameLength > dilutionLength && nameLength > queryLength * dilutionRatio
+    }
+
     public static func score(_ candidate: String, against query: String) -> NameMatch? {
+        guard let match = undilutedScore(candidate, against: query) else { return nil }
+        let diluted = isDiluted(nameLength: candidate.count, queryLength: query.count)
+        return NameMatch(tier: match.tier, matchedRanges: match.matchedRanges, isDiluted: diluted)
+    }
+
+    private static func undilutedScore(_ candidate: String, against query: String) -> NameMatch? {
         let needle = query.lowercased()
         let haystack = candidate.lowercased()
         guard !needle.isEmpty, needle.count <= haystack.count else { return nil }
