@@ -198,6 +198,8 @@ struct ReleaseReview {
     var exportRefusal: String?
     /// What validation dropped from the change set (a citation of a removed visual or state).
     var visualWarnings: [String] = []
+    /// Placeholder visuals with nothing made, which release must drop or keep as notes (A2-4).
+    var unmadePlaceholders: [String] = []
 
     /// What release will treat as op `i`'s precondition: the live state for a drifted op,
     /// the triage-time `pre` otherwise.
@@ -463,8 +465,21 @@ final class IntakeService: ObservableObject {
     /// `IntakeService+Threads`' state: one `ThreadStore` per intake (its read cache must outlive
     /// a poll), the thread-work memo, and the intakes whose thread daemon may need collecting.
     var threadStores: [UUID: ThreadStore] = [:]
-    var threadWorkMemo: [UUID: (stamp: ThreadWorkStamp, pending: Bool)] = [:]
+    var threadWorkMemo: [UUID: (stamp: ThreadWorkStamp, pending: Bool, turns: Bool)] = [:]
     var threadSockets: Set<UUID> = []
+    /// `IntakeService+Visuals`' snapshot state (wave 2): the visuals' stamp at the last look, per
+    /// intake, and the revisions drawn (or being drawn) this session, `<intake>/<visual>/<r>`.
+    var snapshotStamps: [UUID: Int] = [:]
+    /// What release does with placeholders that were never made, as the human chose (A2-4).
+    var unmadeChoices: [UUID: UnmadePlaceholders] = [:]
+    var snapshotsDrawn: Set<String> = []
+    /// Draws a revision's snapshots into a folder; replaceable so a test needs no WebKit.
+    var snapshotDrawer: @MainActor (any VisualStoreReading, VisualID, Int, URL) async -> Bool = { store, id, r, folder in
+        (try? await VisualRenderHost(store: store).writeSnapshots(id, r: r, to: folder)) != nil
+    }
+    /// The visual kinds the providers offer a project (triage's visual offer). None until the app
+    /// binds `ProviderHost` (`SessionStore`), so a service a test builds offers none.
+    var visualKinds: (URL) -> [VisualKindOffer] = { _ in [] }
     /// `tape.json`'s modification date at the last read, per intake, so an idle tick costs one
     /// stat per shaping intake rather than a decode.
     private var tapeDates: [UUID: Date] = [:]
@@ -537,8 +552,8 @@ final class IntakeService: ObservableObject {
     /// Each intake's Graph | Board | Outline choice, for the session: view state, never written to
     /// disk and not `@Published` (a click on the control redraws the tasks, not the window).
     private var taskViewModes: [UUID: TaskViewMode] = [:]
-    /// Each intake's Tasks | Plan choice from review on, kept the way `taskViewModes` is.
-    private var tasksOrPlans: [UUID: DetailLayout.TasksOrPlan] = [:]
+    /// Each intake's pane tab from review on, kept the way `taskViewModes` is.
+    private var paneTabs: [UUID: ShapingModel.ViewerMode] = [:]
     /// How long a pending start may stay silent before it reads as queued rather than starting.
     static let queuedAfter: TimeInterval = 15
     /// Each seat file's mtime at its last read, per intake, keyed by path — the same stat-first
@@ -972,6 +987,15 @@ final class IntakeService: ObservableObject {
         return true
     }
 
+    /// The released bar's Dismiss: a released intake is archived, never discarded. Its tasks
+    /// live on in `br` and a swarm may still be running them, so it has to stay findable (Show
+    /// Archived) and come back with ⌘Z; a discarded intake is in no list at all.
+    @discardableResult
+    func dismissReleased(_ id: UUID) -> Bool {
+        guard let i = intake(id), i.state == .released || i.state == .partiallyReleased else { return false }
+        return archive(id, inProject: i.projectPath)
+    }
+
     /// Brings an archived plan back. A plan stopped by its archive stays stopped: the human plays
     /// it again from the bar.
     func unarchive(_ id: UUID) {
@@ -1005,7 +1029,7 @@ final class IntakeService: ObservableObject {
         pending[id] = nil
         inspectorModeStore.forget(id)
         taskViewModes[id] = nil
-        tasksOrPlans[id] = nil
+        paneTabs[id] = nil
         reviseDiffs[id] = nil
         flapPolicies[id] = nil
         flapSeeded.remove(id)
@@ -1038,6 +1062,7 @@ final class IntakeService: ObservableObject {
         guard !intent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let intake = Intake(projectPath: Self.projectKey(project), intent: intent, createdAt: now(), id: id)
         save(intake)
+        requestTitle(intake.id)
         // The start of an intake is when the model menus are refreshed (and what they list is
         // re-read from each CLI); off the main actor, so triage never waits on it.
         if modelRefresher != nil { recheckAgents() }
@@ -1808,11 +1833,11 @@ final class IntakeService: ObservableObject {
 
     func setTaskViewMode(_ mode: TaskViewMode, for id: UUID) { taskViewModes[id] = mode }
 
-    /// The Tasks | Plan side last chosen for intake `id`; nil before the human chose one, which
-    /// `DetailLayout.tasksOrPlan(stored:preset:)` turns into Tasks.
-    func tasksOrPlan(_ id: UUID) -> DetailLayout.TasksOrPlan? { tasksOrPlans[id] }
+    /// The pane tab last chosen for intake `id` from review on; nil before the human chose one, which
+    /// `DetailLayout.paneTab(stored:preset:)` turns into Tasks.
+    func paneTab(_ id: UUID) -> ShapingModel.ViewerMode? { paneTabs[id] }
 
-    func setTasksOrPlan(_ side: DetailLayout.TasksOrPlan, for id: UUID) { tasksOrPlans[id] = side }
+    func setPaneTab(_ tab: ShapingModel.ViewerMode, for id: UUID) { paneTabs[id] = tab }
 
     /// `project`'s expanded composer's reading position and caret, as `planScroll`.
     func composerScroll(forProject project: String) -> PlanScrollMemory {
@@ -1928,7 +1953,11 @@ final class IntakeService: ObservableObject {
             if folded?.status == .reachedReview { finishShaping(id) }
             else if !(folded.map { sendBackFailed(id, tape: $0) } ?? false) { resumeIfStalled(id) }
         }
-        pollThreads(shaping)
+        // In review too (A2-4, A2-12): a Make it there needs a runner, and a revision made as the
+        // last round landed needs its snapshots before release.
+        let inReview = Set(intakes.lazy.filter { $0.state == .review }.map(\.id))
+        pollThreads(shaping.union(inReview))
+        pollVisualSnapshots(shaping.union(inReview))
         pollTriageActivity()
         settlePending()
         collectThreadStops()
@@ -2266,7 +2295,7 @@ final class IntakeService: ObservableObject {
         inspectorModeStore.forget(id)
         taskViewModes[id] = nil
         reviseDiffs[id] = nil
-        tasksOrPlans[id] = nil
+        paneTabs[id] = nil
         flapPolicies[id] = nil
         flapSeeded.remove(id)
         return true
@@ -2481,7 +2510,7 @@ final class IntakeService: ObservableObject {
         guard let i = intake(id), let am = amendments(id),
               let triaged = triageGraph(id) else { return nil }
         let cs = am.amended, stable = am.stableIndices
-        guard case .success(let v) = validate(cs, against: triaged, visuals: await knownVisuals(id)),
+        guard case .success(let v) = validate(cs, against: triaged, visuals: await knownVisuals(id), archKeys: await knownArchKeys(id)),
               let current = try? await graphReader.read(project: i.projectPath)
         else { return nil }
         let drift = DriftClassifier.classify(v, current: current)
@@ -2499,7 +2528,9 @@ final class IntakeService: ObservableObject {
         review.visualWarnings = v.warnings
         switch await releasePreview(latest) {
         case .success(let preview)?: review.export = preview
-        case .failure(let refusal)?: review.exportRefusal = refusal.message
+        case .failure(let refusal)?:
+            review.exportRefusal = refusal.message
+            review.unmadePlaceholders = refusal.unmade
         case nil: break
         }
         return review
@@ -2549,11 +2580,12 @@ final class IntakeService: ObservableObject {
         do { current = try await graphReader.read(project: i.projectPath) }
         catch { return fail(id, backTo: .review, "Could not read the task graph before release: \(error)") }
         let known = await knownVisuals(id)
+        let knownArch = await knownArchKeys(id)
         guard let triaged = triageGraph(id) else {
             return fail(id, backTo: .review, "The triage-time graph for this change set is missing or no longer validates; retry triage.")
         }
         let v: ValidatedChangeSet
-        switch validate(cs, against: triaged, visuals: known) {
+        switch validate(cs, against: triaged, visuals: known, archKeys: knownArch) {
         case .success(let good): v = good
         case .failure(let errs):
             return fail(id, backTo: .review, "The change set no longer validates: "
@@ -2583,7 +2615,7 @@ final class IntakeService: ObservableObject {
         var validated: ValidatedChangeSet?, kept: [Int] = []
         for _ in 0...ops.count {
             let (sub, map) = Self.releasable(ops, skipping: skip)
-            switch validate(ChangeSet(graphObservedAt: cs.graphObservedAt, ops: sub), against: current, visuals: known) {
+            switch validate(ChangeSet(graphObservedAt: cs.graphObservedAt, ops: sub), against: current, visuals: known, archKeys: knownArch) {
             case .success(let good):
                 validated = good; kept = map
             case .failure(let errs):
@@ -2846,7 +2878,7 @@ final class IntakeService: ObservableObject {
         if case .recommendation(let preset, let reason, var cs?) = result.triage {
             cs.graphObservedAt = observedAt  // FD owns this timestamp — see `Triage.initialPrompt`.
             // No plan exists at triage, so no visual can be cited: `Set()`, not nil.
-            if case .failure(let errs) = ChangeSetValidator.validate(cs, against: graph, knownVisuals: []) {
+            if case .failure(let errs) = ChangeSetValidator.validate(cs, against: graph, knownVisuals: [], knownArchKeys: []) {
                 // One automatic retry in the same session, errors listed (spec §11).
                 guard !Task.isCancelled else { return }
                 save(i)
@@ -2861,7 +2893,7 @@ final class IntakeService: ObservableObject {
                         return fail(id, "The corrected reply carried no change set.", raw: second.raw)
                     }
                     cs2.graphObservedAt = observedAt
-                    if case .failure(let errs2) = ChangeSetValidator.validate(cs2, against: graph, knownVisuals: []) {
+                    if case .failure(let errs2) = ChangeSetValidator.validate(cs2, against: graph, knownVisuals: [], knownArchKeys: []) {
                         return fail(id, "The change set failed validation twice: "
                                     + errs2.errors.map(\.userMessage).joined(separator: "; "), raw: second.raw)
                     }
@@ -2873,7 +2905,13 @@ final class IntakeService: ObservableObject {
         }
 
         switch result.triage {
-        case .questions(let q):
+        case .questions(let asked):
+            // Triage's visual offer (spec §11, D11): each candidate carries its cost, and a kind
+            // that can't be made here is not offered.
+            // Scaled for the agent that will make the visuals, the integrator, once there is one
+            // (A2-10); triage's own model before, and the option says which.
+            let q = VisualOffer.decorate(asked, kinds: visualKinds(URL(fileURLWithPath: i.projectPath, isDirectory: true)),
+                                         model: i.roundConfig?.integrator.model ?? session.model)
             i.exchanges.append(TriageExchange(questions: q.map(\.text), answers: nil, structured: q))
             i.state = .needsAnswers
         case .recommendation(let preset, let reason, let cs):
@@ -2934,7 +2972,7 @@ final class IntakeService: ObservableObject {
         let out: (stdout: Data, stderr: String, exitCode: Int32)
         do {
             out = try await headless.run(HeadlessCommand.build(request), cwd: project, account: request.account,
-                                         onStdout: { activity.feed($0) })
+                                         confinement: AgentSandboxPolicy(request), onStdout: { activity.feed($0) })
         } catch {
             activity.finish(exitCode: nil, error: Task.isCancelled ? nil : "Could not run \(settings.agent.displayName)")
             triageActivities[id] = activity.activity
@@ -2994,7 +3032,8 @@ final class IntakeService: ObservableObject {
         return Triage.initialPrompt(
             intent: i.intent, graphFile: files.graph.path, triageFile: files.bv.path,
             agentsFile: existing("AGENTS.md"), readmeFile: existing("README.md"), observedAt: observedAt,
-            kinds: KindRegistryStore.promptKinds(project: URL(fileURLWithPath: i.projectPath, isDirectory: true)))
+            kinds: KindRegistryStore.promptKinds(project: URL(fileURLWithPath: i.projectPath, isDirectory: true)),
+            visualKinds: visualKinds(URL(fileURLWithPath: i.projectPath, isDirectory: true)))
     }
 
     // MARK: - Plumbing
@@ -3016,6 +3055,91 @@ final class IntakeService: ObservableObject {
     private var graphReader: IntakeGraphReader { IntakeGraphReader(runner: processRunner, brPath: brPath) }
 
     func intake(_ id: UUID) -> Intake? { intakes.first { $0.id == id } }
+
+    // MARK: - Title
+
+    /// What writes `Intake.title`: one short headless turn per intake, on the agent triage uses.
+    /// Only the app sets it, so a test's scripted runner is never spent on a title. Setting it
+    /// titles every intake from before titles, once.
+    var titleHeadless: HeadlessRunner? {
+        didSet { if titleHeadless != nil { for i in intakes where i.title == nil && i.state != .discarded { requestTitle(i.id) } } }
+    }
+    private var titling: Set<UUID> = []
+
+    static let titleSchemaJSON = #"{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string"}}}"#
+
+    static func titlePrompt(_ intent: String) -> String {
+        """
+        Write a title for this software request, 3 to 7 words, the way a project list names it: \
+        say what is being built or changed, not that someone wants it. Title case, no trailing \
+        period, no quotes. Do not read files or run commands. Reply with JSON {"title": "..."}.
+
+        Request:
+        \(intent)
+        """
+    }
+
+    /// What the model sent, as the header shows it; nil for nothing usable.
+    static func cleanTitle(_ raw: String) -> String? {
+        let t = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'“”‘’.")))
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !t.isEmpty else { return nil }
+        return t.count > IntakeTitle.limit ? String(t.prefix(IntakeTitle.limit - 1)) + "…" : t
+    }
+
+    /// A cheap model where the agent has one: a title is a few words.
+    static func titleSettings(_ s: TriageSettings) -> TriageSettings {
+        switch s.agent {
+        case .claude: TriageSettings(agent: .claude, model: "haiku", effort: "")
+        case .codex: TriageSettings(agent: .codex, model: s.model, effort: "low")
+        default: s
+        }
+    }
+
+    func requestTitle(_ id: UUID) {
+        guard let headless = titleHeadless, !titling.contains(id), let i = intake(id), i.title == nil else { return }
+        titling.insert(id)
+        Task { [weak self] in
+            let title = await self?.generateTitle(i, headless: headless)
+            guard let self else { return }
+            self.titling.remove(id)
+            // Re-read: the intake moved on while the model wrote, and only the title is ours.
+            guard let title, var current = self.intake(id), current.title == nil else { return }
+            current.title = title
+            self.save(current)
+        }
+    }
+
+    private func generateTitle(_ i: Intake, headless: HeadlessRunner) async -> String? {
+        let detected: TriageSettings
+        if let s = triageSettings { detected = s } else { detected = await Task.detached { TriageSettings.detect() }.value }
+        let settings = Self.titleSettings(detected)
+        let project = URL(fileURLWithPath: i.projectPath, isDirectory: true)
+        // Billed like triage: the project's account for that agent, never a silent fallback.
+        var billing: RunnerAccounts.Entry?
+        if let accountResolver {
+            guard case .success(let resolved) = accountResolver.acquire(settings.agent, project: project.path) else { return nil }
+            billing = resolved.entry
+        }
+        defer { if let lease = billing?.lease { accountResolver?.release(lease.lease) } }
+        let dir = store.directory(for: i.id)
+        let schema = dir.appendingPathComponent("title-schema.json")
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(Self.titleSchemaJSON.utf8).write(to: schema, options: .atomic)
+        } catch { return nil }
+        let request = HeadlessRequest(agent: settings.agent, model: settings.model, effort: settings.effort, cwd: project,
+                                      readableDirs: [], prompt: Self.titlePrompt(i.intent), schemaFile: schema,
+                                      schemaJSON: Self.titleSchemaJSON, resumeSessionID: nil, account: billing?.ref)
+        guard let command = try? HeadlessCommand.build(request),
+              let out = try? await headless.run(command, cwd: project, account: request.account,
+                                                confinement: AgentSandboxPolicy(request), onStdout: nil),
+              out.exitCode == 0,
+              let parsed = try? HeadlessOutput.parse(settings.agent, stdout: out.stdout),
+              let object = try? JSONSerialization.jsonObject(with: parsed.structured) as? [String: Any],
+              let raw = object["title"] as? String else { return nil }
+        return Self.cleanTitle(raw)
+    }
 
     private func start(_ id: UUID, _ body: @escaping (IntakeService) async -> Void) {
         tasks[id]?.task.cancel()

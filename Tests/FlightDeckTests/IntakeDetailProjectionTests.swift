@@ -189,6 +189,7 @@ final class IntakeDetailProjectionTests: XCTestCase {
         let r = try XCTUnwrap(IntakeDetailProjection.detail(running.id, project: UUID(), service: svc, servedAt: Date()))
         XCTAssertEqual(r.board?.controls?.enabled, ["pause", "stop"])
         XCTAssertEqual(r.steer, true)
+        XCTAssertEqual(r.arch, true, "this Mac draws architecture blocks, so the phone may")
 
         let p = try XCTUnwrap(IntakeDetailProjection.detail(paused.id, project: UUID(), service: svc, servedAt: Date()))
         let controls = try XCTUnwrap(p.board?.controls)

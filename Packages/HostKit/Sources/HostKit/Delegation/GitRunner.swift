@@ -53,12 +53,20 @@ public enum SyncError: Error, Equatable, CustomStringConvertible {
     case unsafePath(String)
     /// git older than 2.40, which lacks `merge-tree --write-tree --merge-base`.
     case gitTooOld(String)
+    /// A companion repo (`--include-repo`) the host cannot place: a `dest` that breaks
+    /// `CompanionDest`'s rules, or a companion whose snapshot was never pushed. Raised by the
+    /// controller before anything is sent and again by the host, which never trusts the wire.
+    case includeRepo(dest: String, reason: String)
+    /// A companion's checkout is not the tree the controller snapshotted: `treeMismatch`, for
+    /// a repo the reader has to be told which one.
+    case companionTreeMismatch(dest: String, expected: String, actual: String)
 
     public var code: String {
         switch self {
         case .lfsUnsupported: return "lfs_unsupported"
         case .submodule(_, let problem): return problem.code
-        case .treeMismatch: return "tree_mismatch"
+        case .treeMismatch, .companionTreeMismatch: return "tree_mismatch"
+        case .includeRepo: return "invalid_include_repo"
         case .noCheckout: return "no_checkout"
         case .runActive: return "run_active"
         case .resultExpired: return "result_expired"
@@ -75,6 +83,9 @@ public enum SyncError: Error, Equatable, CustomStringConvertible {
         case .unbornHead: return "this worktree has no commits yet; commit once before delegating"
         case .treeMismatch(let expected, let actual):
             return "the host's checkout has tree \(actual.prefix(12)), not the snapshot's \(expected.prefix(12)); nothing ran"
+        case .includeRepo(let dest, let reason): return "include-repo \(dest): \(reason)"
+        case .companionTreeMismatch(let dest, let expected, let actual):
+            return "the host's checkout of the include-repo at \(dest) has tree \(actual.prefix(12)), not the snapshot's \(expected.prefix(12)); nothing ran"
         case .bundleLacksSnapshot(let commit): return "the sync bundle does not contain snapshot \(commit.prefix(12))"
         case .invalidName(let name): return "invalid workspace name \"\(name)\""
         case .artifactTracked(let glob, let path):

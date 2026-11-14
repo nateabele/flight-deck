@@ -41,6 +41,7 @@ public enum CLIHelp {
     private static let runFlags: [(String, String)] = [
         ("--on H", "the host to run on; defaults to the recipe's host, then the project's default_host"),
         ("--include P", "also send the git-ignored file P (e.g. .env); repeatable. Ignored files are never sent otherwise"),
+        ("--include-repo P[:DEST]", "also send the git repo containing P (relative to here), as a sibling of the host checkout, or at DEST relative to it (e.g. ../jsengine, or vendor/x). Its uncommitted work travels too; nothing it changes comes back. Repeatable; delegate.toml's include_repos adds more"),
         ("--fetch G", "copy files matching glob G back from the host when the run ends (e.g. build/**/*.xcresult); repeatable"),
         ("--env K=V", "set an environment variable on the host; repeatable. Your local environment is never sent"),
         ("--pty", "run under a terminal sized to yours, for a command that needs one"),
@@ -74,6 +75,8 @@ public enum CLIHelp {
                     Prints the current snapshot, then one JSON line per event until interrupted.
                     Survives a Flight Deck restart: it reconnects and resumes from the last event
                     it printed. A fresh {"type":"snapshot",…} line means the stream was reset.
+                    A paired host whose host ls row changes (online, reclaiming, offline) prints a
+                    {"t":"host.changed","host":{…}} line carrying the whole row.
                     """,
                     options: [
                         ("--session S", "only events for session S (\(sessionArg.1))"),
@@ -102,7 +105,7 @@ public enum CLIHelp {
                     arguments: [sessionArg, runArg],
                     options: [
                         ("--for STATE", "the session state to wait for: idle, busy, waiting or gone"),
-                        ("--timeout D", "give up after D seconds"),
+                        ("--timeout D", "give up after D: seconds or 90s, 2m, 1h, 1m30s"),
                         ("--from N", "runs only: resume the output at byte offset N instead of replaying it all"),
                     ],
                     examples: ["flightdeck wait \"API refactor\" --for idle --timeout 600", "flightdeck wait r7"]
@@ -117,11 +120,14 @@ public enum CLIHelp {
                     and prints the session.
 
                     Text that starts with - goes after --, or it is read as a flag.
+                    Long or quote-heavy text: pass - as TEXT to read stdin, or --file PATH (exactly
+                    one of TEXT, -, --file).
                     """,
-                    arguments: [sessionArg, ("TEXT", "the message; quote it")],
+                    arguments: [sessionArg, ("TEXT", "the message; quote it, or - for stdin")],
                     options: [
                         ("--wait", "block until the turn this message started has ended"),
-                        ("--timeout D", "with --wait: give up after D seconds (exit 1, timed_out)"),
+                        ("--timeout D", "with --wait: give up after D: seconds or 90s, 2m, 1h, 1m30s (exit 1, timed_out)"),
+                        ("--file PATH", "read TEXT from PATH instead (one trailing newline dropped); TEXT - reads stdin"),
                     ],
                     examples: [
                         "flightdeck send self \"run the tests\"",
@@ -131,9 +137,9 @@ public enum CLIHelp {
                 Page(
                     name: "peer", summary: "message another agent tab natively",
                     usage: [
-                        "flightdeck peer ask TARGET TEXT [--timeout SECONDS]",
-                        "flightdeck peer send TARGET TEXT [--notify-when-idle] [--from TAB]",
-                        "flightdeck peer list",
+                        "flightdeck peer ask TARGET TEXT [--timeout D] [--file PATH]",
+                        "flightdeck peer send TARGET TEXT [--notify-when-idle] [--file PATH] [--from TAB]",
+                        "flightdeck peer list|ls",
                         "flightdeck peer receive [--after CURSOR] [--from TAB]",
                         "flightdeck peer mcp",
                     ],
@@ -142,15 +148,19 @@ public enum CLIHelp {
                     blocks until the target answers, then prints the answer: one call, nothing
                     to poll. send delivers TEXT as a peer message and returns at once; a reply
                     wakes this tab by itself. TARGET is the tab's title, so no list is needed
-                    first. list shows the reachable tabs; receive reads this tab's relay inbox;
+                    first. TEXT may be - (read stdin) or replaced by --file PATH for long or
+                    quote-heavy messages. list (or ls) shows the reachable tabs; receive reads this tab's relay inbox;
                     mcp serves the verbs over MCP. A send acknowledges the socket write, not
                     that the model read it. Inside a tab the sender is authenticated
-                    automatically.
+                    automatically. Exit 0 ok, 1 failed, 2 usage, 3 outcome unknown: Flight Deck
+                    did not answer a send or ask in time and may still deliver it; do not
+                    resend, check flightdeck timeline TARGET.
                     """,
                     arguments: [("TARGET", "the tab's exact title, its id, a native conversation id, or a uds: address"),
-                                ("TEXT", "the message; quote it")],
+                                ("TEXT", "the message; quote it, or - for stdin")],
                     options: [
-                        ("--timeout SECONDS", "ask: how long to wait for the answer (default 110, at most 3600); exit 1 on no answer"),
+                        ("--timeout D", "ask: how long to wait for the answer: seconds or 90s, 2m, 1h, 1m30s (default 110, at most 1h); exit 1 on no answer"),
+                        ("--file PATH", "ask, send: read TEXT from PATH (one trailing newline dropped)"),
                         ("--notify-when-idle", "send: also report back when the target goes idle"),
                         ("--after CURSOR", "receive: only messages after this inbox cursor"),
                         ("--from TAB", "the sending tab, for a human shell outside any tab"),
@@ -160,18 +170,31 @@ public enum CLIHelp {
                 ),
                 Page(
                     name: "new", summary: "open a new session in a project",
-                    usage: ["flightdeck new P [--agent A [--account N]]"],
+                    usage: ["flightdeck new P [--agent A [--account N] [--model M] [--effort E]]",
+                            "              [--worktree NAME [--base REF]]"],
                     about: """
                     Opens a new tab in project P with its default agent, or with agent A. See
                     options P for the agents and accounts a project offers. An agent/account that
                     does not exist is refused (exit 2) with the list of ones that do.
+
+                    With --worktree the tab runs in a new git worktree of P's repository, on a new
+                    branch NAME, at P/.claude/worktrees/NAME; the printed row carries its path as
+                    "worktree". It is refused (exit 2) when P is not a git repository, NAME is not
+                    a valid new branch name or is taken, or the path exists. Merge the branch
+                    yourself when the job is done; closing the tab leaves the worktree.
                     """,
                     arguments: [projectArg],
                     options: [
                         ("--agent A", "the agent to start (e.g. claude, codex); see flightdeck options P"),
                         ("--account N", "with --agent: that agent's Nth account, from 0 (the default)"),
+                        ("--model M", "with --agent: start this tab on model M instead of the project's setting"),
+                        ("--effort E", "with --agent: start this tab at reasoning effort E (e.g. low, high)"),
+                        ("--worktree NAME", "run in a new worktree on a new branch NAME"),
+                        ("--base REF", "with --worktree: start the branch at REF (default: P's HEAD)"),
                     ],
-                    examples: ["flightdeck new .", "flightdeck new . --agent codex --account 1"]
+                    examples: ["flightdeck new .", "flightdeck new . --agent codex --account 1",
+                               "flightdeck new . --agent grok --model grok-4.7-build-fast --effort low",
+                               "flightdeck new . --worktree fix-login --base origin/main"]
                 ),
                 Page(
                     name: "options", summary: "list the agents and accounts new can open in a project",
@@ -190,6 +213,20 @@ public enum CLIHelp {
                     flightdeck reopen; flightdeck closed lists the ones that can.
                     """,
                     arguments: [sessionArg]
+                ),
+                Page(
+                    name: "move", summary: "move a session's conversation to another project",
+                    usage: ["flightdeck move S P"],
+                    about: """
+                    Moves session S's conversation into project P, in the same tab: the tab is
+                    filed under P, the agent's transcript moves into P's transcript directory, and
+                    the agent resumes running in P. Anything it was running stops first and picks
+                    up again there. P need not be open in the sidebar yet: an existing directory
+                    is opened as a project. Dragging a tab to another project in the sidebar only
+                    refiles it; the agent keeps running where it was. Claude sessions only.
+                    """,
+                    arguments: [sessionArg, ("P", "the project: . or here, its path, its name, 4+ leading characters of its id, or the path of a directory to open as one")],
+                    examples: ["flightdeck move self ~/Projects/other", "flightdeck move DuckDB quarry"]
                 ),
                 Page(
                     name: "reopen", summary: "reopen a closed session",
@@ -245,7 +282,7 @@ public enum CLIHelp {
                 Page(
                     name: "open", summary: "open a past conversation in a new tab",
                     usage: ["flightdeck open CONVO [--project PATH]"],
-                    about: "Resumes past conversation CONVO, as found by flightdeck search, in a new tab of the project at PATH. A cloud session (cse_...) is teleported into a checkout of its repository; --project names the checkout when the Mac cannot find one.",
+                    about: "Resumes past conversation CONVO, as found by flightdeck search, in a new tab of the project at PATH. A cloud session (cse_...) is teleported into a checkout of its repository; --project names the checkout when the Mac cannot find one. A conversation that is already open selects its tab wherever it is filed, and says so when that is not PATH; flightdeck move moves it.",
                     arguments: [("CONVO", "the conversation id from flightdeck search")],
                     options: [("--project PATH", "the project directory to open it in; required for a local conversation, optional for a cloud session")]
                 ),
@@ -307,6 +344,17 @@ public enum CLIHelp {
                     be stuck that way; use answer for an ordinary dialog.
                     """,
                     arguments: [sessionArg]
+                ),
+                Page(
+                    name: "interrupt", summary: "stop the turn a session is running",
+                    usage: ["flightdeck interrupt S"],
+                    about: """
+                    Stops session S's running turn, as its agent's own stop key does (Escape, or
+                    Ctrl+C for grok). Refused with not_busy when S is idle, because the key would
+                    clear its draft, and with waiting when S is in a dialog: use answer or abort.
+                    """,
+                    arguments: [sessionArg],
+                    examples: ["flightdeck interrupt cafe1234"]
                 ),
                 Page(
                     name: "plan approve", summary: "approve the plan a session is waiting on",
@@ -388,6 +436,7 @@ public enum CLIHelp {
                     examples: [
                         "flightdeck run --on mini -- xcodebuild test -scheme App",
                         "flightdeck run ui-tests --fetch 'build/**/*.xcresult'",
+                        "flightdeck run --on mini --include-repo ../jsengine -- mix test",
                     ]
                 ),
                 Page(
@@ -398,7 +447,7 @@ public enum CLIHelp {
                     anything first. For looking around: ls, git status, xcrun simctl list.
                     """,
                     arguments: [("CMD...", "the command and its arguments, after --")],
-                    options: runFlags.filter { $0.0 != "--include P" && $0.0 != "--fetch G" }
+                    options: runFlags.filter { !["--include P", "--include-repo P[:DEST]", "--fetch G"].contains($0.0) }
                 ),
                 Page(
                     name: "up", summary: "start a background service on a host",
@@ -435,8 +484,9 @@ public enum CLIHelp {
                     name: "sync", summary: "push this tree into a running service's checkout",
                     usage: ["flightdeck sync SERVICE"],
                     about: """
-                    Sends your current tree to a running service's checkout in place, without
-                    restarting it (unless its recipe sets restart_on_sync).
+                    Sends your current tree, and the --include-repo repos the service was started
+                    with, to its checkout in place, without restarting it (unless its recipe sets
+                    restart_on_sync).
                     """,
                     arguments: [serviceArg]
                 ),
@@ -522,7 +572,7 @@ public enum CLIHelp {
                 Page(
                     name: "host ls", summary: "list paired hosts",
                     usage: ["flightdeck host ls [--disk [HOST]]"],
-                    about: "Lists the paired hosts and whether each is online.",
+                    about: "Lists the paired hosts and whether each is online. A cloud machine the cloud has given notice it is taking back (EC2 spot interruption, GCE preemption) shows as reclaiming, with the notice; --json carries it as interruption {action, time, source}.",
                     options: [("--disk [HOST]", "instead, show the disk each project's checkouts use, on HOST or on every host")]
                 ),
                 Page(
@@ -556,7 +606,9 @@ public enum CLIHelp {
                     .flightdeck/delegate.toml and pairs it as a host. Takes minutes. Ctrl-C stops
                     watching, not the create: it carries on in Flight Deck. The machine belongs to
                     the session whose tab you run this in, so run it there; it is destroyed when
-                    that session closes.
+                    that session closes. If [infra.NAME] sets on_online, that command runs on this Mac
+                    once the machine is ready, without holding this command up; the line
+                    "on_online started (log: …)" says where its output goes.
                     """,
                     arguments: [("NAME", "the infra table's name")]
                 ),
@@ -570,7 +622,14 @@ public enum CLIHelp {
                 Page(
                     name: "infra ls", summary: "list cloud machines and their cost",
                     usage: ["flightdeck infra ls [--orphans]"],
-                    about: "Lists the cloud machines with their state, hourly rate, spend so far and time left before ttl.",
+                    about: """
+                    Lists the cloud machines with their state, hourly rate, spend so far and time left before ttl.
+                    A machine whose [infra.NAME] sets on_online also shows that hook's ON_ONLINE state: running,
+                    ok, failed (exit N), failed (signal N), failed (could not start) or interrupted. Its output
+                    is in on-online.log in the machine's directory under infra/ in Flight Deck's state directory.
+                    A machine whose [infra.NAME] sets seed also shows SEED: running, seeded COMMIT in Ns,
+                    skipped (why), failed (why) or interrupted.
+                    """,
                     options: [("--orphans", "instead, list resources left behind that no machine owns")]
                 ),
                 Page(
@@ -583,6 +642,23 @@ public enum CLIHelp {
                     usage: ["flightdeck infra extend NAME DURATION"],
                     about: "Pushes machine NAME's ttl back by DURATION. It keeps costing money for that long.",
                     arguments: [("NAME", "the machine's name"), ("DURATION", "e.g. 30m, 1h or 1h30m")]
+                ),
+                Page(
+                    name: "infra seed-key", summary: "the read-only deploy key a seed fetches with",
+                    usage: ["flightdeck infra seed-key NAME [show]", "flightdeck infra seed-key NAME register [--yes]",
+                            "flightdeck infra seed-key NAME rotate [--yes]", "flightdeck infra seed-key NAME remove [--yes]"],
+                    about: """
+                    [infra.NAME] seed = { remote = "origin", ref = "master" } makes a new cloud host fetch that
+                    branch from GitHub before its first sync, so the sync sends only what the remote lacks.
+                    The host fetches with a read-only deploy key Flight Deck keeps in its own state directory
+                    (one per GitHub repo, 0600, no passphrase). register makes the key if there is none and
+                    adds it to the repo with gh repo deploy-key add (never --allow-write); rotate replaces it
+                    and deletes the old one on GitHub; remove deletes this Mac's copy and offers to delete the
+                    GitHub one. Each GitHub step is printed first and asked at the terminal. Without a key, or
+                    with seed removed, hosts sync their full history, as before.
+                    """,
+                    arguments: [("NAME", "the infra table's name")],
+                    options: [("--yes", "run the GitHub steps without asking (each is still printed)")]
                 ),
                 Page(
                     name: "infra budget", summary: "this session's cloud budget",
@@ -604,7 +680,7 @@ public enum CLIHelp {
             pages: [
                 Page(
                     name: "provider check", summary: "validate a visual provider's folder",
-                    usage: ["flightdeck provider check DIR [--run-samples]"],
+                    usage: ["flightdeck provider check DIR [--run-samples] [--sample]"],
                     about: """
                     Reads DIR/provider.toml and reports every problem with its line number: the \
                     contract version, the kinds, and whether each kind's entry, instructions and \
@@ -617,11 +693,18 @@ public enum CLIHelp {
                     says the generator was not run. This works on this Mac only, with Flight \
                     Deck closed.
 
+                    --sample makes one sample visual per kind the way planning makes one: the \
+                    kind's instructions go to claude's Haiku, which writes into a private draft \
+                    folder and nowhere else, the generator runs in the sandbox, and the draft is \
+                    checked exactly as planning checks it, with two retries. It spends tokens, so \
+                    it runs only when you ask.
+
                     Exit status: 0 valid (warnings may print) · 1 problems found, or a sample \
                     failed · 2 usage error.
                     """,
                     arguments: [("DIR", "the provider's folder, the one holding provider.toml")],
-                    options: [("--run-samples", "run the generator on samples/KIND/ in the sandbox")],
+                    options: [("--run-samples", "run the generator on samples/KIND/ in the sandbox"),
+                              ("--sample", "make one sample visual per kind with a cheap model (spends tokens)")],
                     examples: ["flightdeck provider check .flightdeck/visual-providers/my-charts"]
                 ),
             ]

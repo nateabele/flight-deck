@@ -96,6 +96,30 @@ final class CheckoutRetentionTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: again.path.appendingPathComponent("a.txt"), encoding: .utf8), "old\n")
     }
 
+    /// Eviction must delete the whole slot even when the run left a read-only directory in it.
+    /// Its delete is best effort, and a plain recursive one stopped at the read-only directory
+    /// having removed `.git`: the disk stayed full, and the half-deleted slot made the next run
+    /// there fail in `worktree add` ("already exists").
+    func testIdleCheckoutWithReadOnlyDirectoryIsEvictedWhole() async throws {
+        let t0 = Date()
+        let clock = Clock(t0)
+        let store = makeStore(clock: clock)
+        let old = try await idle("old", in: store)
+        let fm = FileManager.default
+        let locked = old.slot.appendingPathComponent("repo/build/bundles/dca6")
+        try fm.createDirectory(at: locked, withIntermediateDirectories: true)
+        try Data("fixture".utf8).write(to: locked.appendingPathComponent("a.txt"))
+        try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: locked.appendingPathComponent("a.txt").path)
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+
+        try await store.gc(now: t0 + 3 * day + 3600)
+
+        XCTAssertFalse(exists(old.slot), "the read-only directory must not keep the slot on disk")
+        let again = try await store.checkout(controller: controller, ref: old.ref, pin: false)
+        XCTAssertEqual(try String(contentsOf: again.path.appendingPathComponent("a.txt"), encoding: .utf8), "old\n")
+    }
+
     /// A running build's tree deleted under it would surface as baffling compiler errors. The
     /// leased slot's marker is as old as the idle one's: only the live lease keeps it.
     func testLeasedCheckoutIsKept() async throws {

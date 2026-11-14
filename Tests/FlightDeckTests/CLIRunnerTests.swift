@@ -57,7 +57,7 @@ final class CLIRunnerTests: XCTestCase {
         let t = FakeTransport()
         _ = runner("send", "self", "hi", transport: t, selfID: a)
         t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
-        guard case .cmd(let cid, .prompt(a, _, "hi")) = t.sent.last else { return XCTFail("\(t.sent)") }
+        guard case .cmd(let cid, .prompt(a, _, "hi", _)) = t.sent.last else { return XCTFail("\(t.sent)") }
         XCTAssertNil(code)
         t.push(.ack(cid: cid))
         XCTAssertEqual(code, 0)
@@ -159,7 +159,7 @@ final class CLIRunnerTests: XCTestCase {
         let t = FakeTransport()
         _ = runner("new", "/w/a", transport: t)
         t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
-        guard case .cmd(let cid, .newSession(project, nil, nil)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        guard case .cmd(let cid, .newSession(project, nil, nil, nil, nil, nil, nil)) = t.sent.last else { return XCTFail("\(t.sent)") }
         t.push(.ack(cid: cid))
         let elsewhere = WireSession(id: UUID(), title: "x", agent: "claude")
         t.push(.event(seq: 2, .sessionAdded(elsewhere, project: other, at: 0)))
@@ -202,7 +202,7 @@ final class CLIRunnerTests: XCTestCase {
         t.push(.snapshot(seq: 1, fleet: fleet(activity: "waiting"), reason: .initial))
         guard case .req(let cid, .timeline(a, .latest, 200, nil)) = t.sent.last else { return XCTFail("\(t.sent)") }
         t.push(.page(cid: cid, questionPage()))
-        guard case .cmd(_, .answerPrompt(a, _, "toolu_q", let answer, _)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        guard case .cmd(_, .answerPrompt(a, _, "toolu_q", let answer, _, _)) = t.sent.last else { return XCTFail("\(t.sent)") }
         XCTAssertEqual(answer, .answers([[AnswerSelection(index: 1, label: "Blue")]]))
     }
 
@@ -227,6 +227,39 @@ final class CLIRunnerTests: XCTestCase {
         t.push(.page(cid: cid, TimelinePage(session: a, items: [], start: 0, end: 0, hasMore: false, reset: false)))
         XCTAssertTrue(out.joined().contains("codex-native:s:t:NTE="), "\(out) \(err)")
         XCTAssertTrue(out.joined().contains("git rebase master"), "\(out)")
+    }
+
+    /// A grok tab on its folder-trust screen: the Mac read the dialog off the screen, and the tab
+    /// has no session file yet, so a timeline fetch would answer "unreadable" and end the command.
+    private func trustFleet() -> FleetSnapshot {
+        let call = ScreenPromptID.menu(prompt: "Trust /w/a?", labels: ["Yes, proceed", "No, quit"])
+        let questions = [PromptQuestion(question: "Trust /w/a?", options: [
+            PromptQuestion.Option(label: "Yes, proceed"), PromptQuestion.Option(label: "No, quit"),
+        ])]
+        return FleetSnapshot(projects: [
+            WireProject(id: project, name: "a", path: "/w/a", sessions: [
+                WireSession(id: a, title: "alpha", agent: "grok", activity: "waiting",
+                            openPromptCall: .call(call),
+                            openPrompt: WireOpenPrompt(callID: call, kind: "question", questions: questions)),
+            ]),
+        ])
+    }
+
+    func testPromptShowsAScreenDialogWithoutFetchingATimeline() {
+        let t = FakeTransport()
+        _ = runner("prompt", "alpha", transport: t)
+        t.push(.snapshot(seq: 1, fleet: trustFleet(), reason: .initial))
+        XCTAssertTrue(t.sent.isEmpty, "no timeline request: \(t.sent)")
+        XCTAssertEqual(code, 0, "\(err)")
+        XCTAssertTrue(out.joined().contains("Yes, proceed"), "\(out)")
+    }
+
+    func testAnswerToAScreenDialogGoesStraightToTheMac() {
+        let t = FakeTransport()
+        _ = runner("answer", "alpha", "[[0]]", transport: t)
+        t.push(.snapshot(seq: 1, fleet: trustFleet(), reason: .initial))
+        guard case .cmd(_, .answerPrompt(a, _, _, let answer, _, _)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        XCTAssertEqual(answer, .answers([[AnswerSelection(index: 0, label: "Yes, proceed")]]))
     }
 
     func testPromptIgnoresAnOfferTheMacNoLongerNames() {
@@ -274,7 +307,7 @@ final class CLIRunnerTests: XCTestCase {
         t.push(.snapshot(seq: 1, fleet: subagentFleet(), reason: .initial))
         guard case .req(let cid, _) = t.sent.last else { return XCTFail("\(t.sent)") }
         t.push(.page(cid: cid, subagentBashPage()))
-        guard case .cmd(_, .answerPrompt(a, _, "toolu_SUB", .allow, .some("a4007ba5dd16f59f1"))) = t.sent.last
+        guard case .cmd(_, .answerPrompt(a, _, "toolu_SUB", .allow, .some("a4007ba5dd16f59f1"), _)) = t.sent.last
         else { return XCTFail("\(t.sent) \(err)") }
     }
 
@@ -435,6 +468,68 @@ final class CLIRunnerTests: XCTestCase {
         XCTAssertEqual(code, 0)
         XCTAssertEqual(out, [opened.uuidString])
     }
+
+    /// An already-open conversation selects its tab wherever it is filed. That tab's id alone
+    /// reads as "opened in /w/b" when it is in /w/a: the DuckDB agent took it that way.
+    func testOpenSaysWhenTheConversationIsAlreadyOpenInAnotherProject() {
+        let t = FakeTransport()
+        _ = runner("open", "conv-1", "--project", "/w/b", transport: t)
+        t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
+        guard case .req(let cid, .openConversation) = t.sent.last else { return XCTFail("\(t.sent)") }
+        t.push(.session(cid: cid, a))
+        XCTAssertEqual(code, 0, "still opened, so still success")
+        XCTAssertEqual(out, [a.uuidString])
+        XCTAssertTrue(err.joined().contains("already open in a (/w/a)"), err.joined())
+        XCTAssertTrue(err.joined().contains("flightdeck move \(a.uuidString) /w/b"), err.joined())
+    }
+
+    func testOpenIntoTheTabsOwnProjectSaysNothing() {
+        let t = FakeTransport()
+        _ = runner("open", "conv-1", "--project", "/w/a", transport: t)
+        t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
+        guard case .req(let cid, _) = t.sent.last else { return XCTFail() }
+        t.push(.session(cid: cid, a))
+        XCTAssertEqual(err, [])
+    }
+
+    func testMoveSendsTheOpenProjectsPath() {
+        let t = FakeTransport()
+        _ = runner("move", "alpha", "b", transport: t)
+        t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
+        guard case .req(let cid, .sessionMove(a, "/w/b")) = t.sent.last else { return XCTFail("\(t.sent)") }
+        let result = WireProjectMoveResult(ok: true, message: "Moving.", to: "/w/b")
+        t.push(.projectMoved(cid: cid, result))
+        XCTAssertEqual(code, 0)
+    }
+
+    func testMoveToADirectoryNoProjectNamesSendsItsPath() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fd-move-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let t = FakeTransport()
+        _ = runner("move", "alpha", dir.path, transport: t)
+        t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
+        guard case .req(_, .sessionMove(a, let path)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        XCTAssertEqual(path, dir.standardizedFileURL.path)
+    }
+
+    func testMoveToNothingIsAUsageError() {
+        let t = FakeTransport()
+        _ = runner("move", "alpha", "/no/such/fd-place", transport: t)
+        t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
+        XCTAssertEqual(code, 2)
+        XCTAssertTrue(err.joined().contains("no project or directory"), err.joined())
+    }
+
+    func testARefusedMoveIsExitOneWithItsMessage() {
+        let t = FakeTransport()
+        _ = runner("move", "alpha", "b", transport: t)
+        t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
+        guard case .req(let cid, _) = t.sent.last else { return XCTFail() }
+        t.push(.projectMoved(cid: cid, WireProjectMoveResult(ok: false, message: "Only claude conversations can move.")))
+        XCTAssertEqual(code, 1)
+        XCTAssertTrue(err.joined().contains("Only claude"), err.joined())
+    }
     // MARK: Final-review fixes
 
     private func activityChanged(_ seq: Int, _ value: String) -> ServerFrame {
@@ -458,8 +553,54 @@ final class CLIRunnerTests: XCTestCase {
         t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
         guard case .req(let cid, .newSessionOptions(project)) = t.sent.last else { return XCTFail("\(t.sent)") }
         t.push(options(cid))
-        guard case .cmd(_, .newSession(project, "codex", 0)) = t.sent.last else { return XCTFail("\(t.sent)") }
+        guard case .cmd(_, .newSession(project, "codex", 0, nil, nil, nil, nil)) = t.sent.last else { return XCTFail("\(t.sent)") }
         XCTAssertNil(code)
+    }
+
+    /// Runs `new /w/a --worktree job` (with `--base origin/main` when asked) and returns the cid
+    /// of the `session.new` it sent, having checked what the command carried.
+    private func sentWorktreeNew(base: Bool = false, t: FakeTransport) -> Int? {
+        _ = base ? runner("new", "/w/a", "--worktree", "job", "--base", "origin/main", transport: t)
+                 : runner("new", "/w/a", "--worktree", "job", transport: t)
+        t.push(.snapshot(seq: 1, fleet: fleet(), reason: .initial))
+        guard case .cmd(let cid, .newSession(project, nil, nil, nil, nil, "job", let sentBase)) = t.sent.last else {
+            XCTFail("\(t.sent)"); return nil
+        }
+        XCTAssertEqual(sentBase, base ? "origin/main" : nil)
+        return cid
+    }
+
+    func testNewWithAWorktreeSendsItAndPrintsThePathNextToTheID() throws {
+        let t = FakeTransport()
+        let cid = try XCTUnwrap(sentWorktreeNew(base: true, t: t))
+        let ours = WireSession(id: UUID(), title: "new", agent: "claude")
+        t.push(.event(seq: 2, .sessionAdded(ours, project: project, at: 1)))
+        t.push(.sessionWorktree(cid: cid, ours.id, path: "/w/a/.claude/worktrees/job"))
+        XCTAssertEqual(code, 0)
+        let row = try JSONSerialization.jsonObject(with: Data(out.joined().utf8)) as? [String: Any]
+        XCTAssertEqual(row?["id"] as? String, ours.id.uuidString)
+        XCTAssertEqual(row?["worktree"] as? String, "/w/a/.claude/worktrees/job")
+    }
+
+    /// An older Mac ignores the key and opens the tab in the project; exiting 0 would say it worked.
+    func testNewWithAWorktreeAgainstAnOlderMacFails() throws {
+        let t = FakeTransport()
+        let cid = try XCTUnwrap(sentWorktreeNew(t: t))
+        t.push(.session(cid: cid, UUID()))
+        XCTAssertEqual(code, 1)
+        XCTAssertTrue(err.joined().contains("predates --worktree"), err.joined())
+    }
+
+    func testAWorktreeRefusalTheCallerCanFixIsTwoButAGitFailureIsOne() throws {
+        for (refusal, expected) in [("worktree_branch_exists", Int32(2)), ("worktree_not_repo", 2),
+                                    ("worktree_unknown_base", 2), ("worktree_failed", 1)] {
+            code = nil; err = []
+            let t = FakeTransport()
+            let cid = try XCTUnwrap(sentWorktreeNew(t: t))
+            t.push(.err(cid: cid, code: refusal, message: "why"))
+            XCTAssertEqual(code, expected, refusal)
+            XCTAssertTrue(err.joined().contains("why"), refusal)
+        }
     }
 
     func testNewWithNoMatchingAgentAccountIsTwoAndNeverAsks() {
@@ -490,7 +631,7 @@ final class CLIRunnerTests: XCTestCase {
                           finish: { self.code = $0 }, schedule: { self.scheduled.append(($0, $1)) })
         r.run()
         t.push(.snapshot(seq: 1, fleet: fleet(activity: "idle"), reason: .initial))
-        guard case .cmd(let cid, .prompt(a, let token, "hi")) = t.sent.last else {
+        guard case .cmd(let cid, .prompt(a, let token, "hi", _)) = t.sent.last else {
             XCTFail("\(t.sent)"); return nil
         }
         t.push(.ack(cid: cid))

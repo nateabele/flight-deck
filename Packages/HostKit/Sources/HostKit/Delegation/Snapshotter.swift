@@ -137,6 +137,12 @@ public struct Snapshotter: SnapshotMaking {
         throw GitError.failed(args: ["update-ref", prefix], status: 1, stderr: "snapshot ref kept changing under us")
     }
 
+    /// The root commit that names `worktree`'s repo store on a host, exactly as `snapshot`
+    /// names it: a seed (`sync.seed`) fetched into any other store is one no sync ever reads.
+    public func repoRoot(worktree: URL) throws -> String {
+        try rootCommit(top: URL(fileURLWithPath: try git.text(["rev-parse", "--show-toplevel"], in: worktree)))
+    }
+
     /// The repo's oldest root commit (§4.1): a repo with several roots (a merged-in history)
     /// must name the same store from every clone, whichever root `rev-list` happens to list first.
     /// Cached, because it walks all of history and a repository's roots do not change. Keyed

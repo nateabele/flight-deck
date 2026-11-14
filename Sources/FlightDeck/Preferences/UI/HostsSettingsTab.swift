@@ -96,7 +96,7 @@ extension HostsSettingsTab {
             guard let infra, let m = infra.registry.machines.first(where: { $0.slot == host.slot }) else { return "" }
             let usd = InfraPreflight.usd
             guard let rate = m.hourlyUSD else { return "price unknown" }
-            return "\(usd(rate))/h est. · ~\(usd(infra.ledger.spent(name: m.name, now: infra.now)))"
+            return "\(usd(rate))/h est. · ~\(usd(infra.ledger.spent(name: m.name, since: m.createdAt, now: infra.now)))"
         }
     }
 }

@@ -277,4 +277,30 @@ final class TaskInspectorTests: XCTestCase {
                        "Drifted: claimed since triage. Suggested: Scope change")
         XCTAssertEqual(TaskInspector.sendBackNote(reason: "closed since triage.", suggested: nil), "Drifted: closed since triage.")
     }
+
+    /// With no task selected the inspector sums the set up: tasks and waves, kinds, the existing
+    /// tasks it links to, tasks per wave and the longest chain; nothing for review to look at.
+    func testSummaryOfASet() {
+        let s = set([create("a", "Store"), create("b", "Apply"), create("c", "Menu"),
+                     .addEdge(from: .new("b"), to: .new("a"), kind: .blocks),
+                     .addEdge(from: .new("c"), to: .new("b"), kind: .blocks),
+                     .addEdge(from: .new("a"), to: .existing("fd-9"), kind: .blocks)])
+        let summary = TaskSetSummary(s)
+        // The existing task the store waits on is the graph's first wave, so the waves match its columns.
+        XCTAssertEqual(summary.headline, "3 tasks in 4 waves")
+        XCTAssertEqual(summary.kinds, "3 new")
+        XCTAssertEqual(summary.existingLine, "Links to 1 existing task")
+        XCTAssertEqual(summary.perWave, [0, 1, 1, 1])
+        XCTAssertEqual(summary.criticalPath, ["new:a", "new:b", "new:c"])
+        XCTAssertNil(summary.reviewLine)
+    }
+
+    /// A set with nothing waiting on anything is one wave, with no chain to show.
+    func testSummaryOfAnEdgelessSet() {
+        let summary = TaskSetSummary(set([create("a", "A")]))
+        XCTAssertEqual(summary.headline, "1 task")
+        XCTAssertEqual(summary.perWave, [1])
+        XCTAssertTrue(summary.criticalPath.isEmpty)
+        XCTAssertTrue(TaskSetSummary(set([])).perWave.isEmpty)
+    }
 }

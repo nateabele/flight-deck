@@ -232,7 +232,7 @@ final class Reaper {
         var machineOnly = settings, monthOnly = settings
         machineOnly.monthlyCapUSD = nil
         monthOnly.perMachineCapUSD = nil
-        let machine = CostModel.checkRunning(spent: service.ledger.spent(name: name, now: now), monthToDate: 0, settings: machineOnly)
+        let machine = CostModel.checkRunning(spent: service.ledger.spent(name: name, since: m.createdAt, now: now), monthToDate: 0, settings: machineOnly)
         let month = CostModel.checkRunning(spent: 0, monthToDate: service.ledger.monthToDate(now: now), settings: monthOnly)
 
         for (key, state, id) in [("machine:\(name)", machine, Self.notificationID(name)), ("month", month, "infra.month")] {

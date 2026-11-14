@@ -144,6 +144,13 @@ struct PlanTextView: NSViewRepresentable {
     var visuals: (any VisualStoreReading)?
     /// The checkpoint whose plan is shown: its visuals are drawn as that checkpoint recorded them.
     var visualCheckpoint: Int?
+    /// The tasks that cite each architecture entry, by key, for the chips on the plan's `fd-arch`
+    /// blocks, and what a chip does (`ArchBlockOverlay`); none draws no chips.
+    var archChips: [String: [ArchTaskChip]] = [:]
+    var onSelectArchTask: ((String) -> Void)?
+    /// Told the editor's text as it is typed and when it loads, uncommitted edits included
+    /// (`observingText`); nil tells no one.
+    var onText: ((String) -> Void)?
     /// Writes `text` on every keystroke rather than after `EditPolicy.idle`. For an editor whose
     /// binding is a draft read at once (the intake composer's Triage), where waiting two
     /// seconds would send the text from before the last few keystrokes. A plan keeps the idle
@@ -234,6 +241,22 @@ struct PlanTextView: NSViewRepresentable {
         return view
     }
 
+    /// Draws the plan's `fd-arch` blocks with task chips from `chips` (entry key to the tasks citing
+    /// it); `onSelect` is what a chip does, with the task's id.
+    func architecture(chips: [String: [ArchTaskChip]], onSelect: ((String) -> Void)?) -> PlanTextView {
+        var view = self
+        view.archChips = chips
+        view.onSelectArchTask = onSelect
+        return view
+    }
+
+    /// Calls `body` with the editor's whole text on every load and keystroke, before any commit.
+    func observingText(_ body: @escaping (String) -> Void) -> PlanTextView {
+        var view = self
+        view.onText = body
+        return view
+    }
+
     /// This view committing on every keystroke — see `commitsEachKeystroke`.
     func committingEachKeystroke() -> PlanTextView {
         var view = self
@@ -265,6 +288,7 @@ struct PlanTextView: NSViewRepresentable {
         container.textView.onFocusChange = { [weak coordinator] in coordinator?.focusChanged() }
         container.textView.onFindMatch = { [weak coordinator] in coordinator?.focusChanged() }
         container.textView.visualBlocks.onHeightsChanged = { [weak coordinator] in coordinator?.restyleVisuals() }
+        container.textView.archBlocks.onHeightsChanged = { [weak coordinator] in coordinator?.restyleVisuals() }
         container.textView.onContainerWidth = { [weak coordinator] in coordinator?.containerWidthChanged() }
         if let folds { coordinator.foldStore = folds }
         coordinator.readingMemory = scrollMemory
@@ -285,6 +309,8 @@ struct PlanTextView: NSViewRepresentable {
         // Before the first load too: the styler holds each visual block to its height from these.
         container.textView.visualBlocks.store = visuals
         container.textView.visualBlocks.checkpoint = visualCheckpoint
+        container.textView.archBlocks.taskChips = archChips
+        container.textView.archBlocks.onSelectTask = onSelectArchTask
         coordinator.load(text)
         if focusOnAppear {
             // After the view is in a window; `makeNSView` runs before it is.
@@ -315,6 +341,8 @@ struct PlanTextView: NSViewRepresentable {
         // pending "Show in that version" is waiting for exactly that load).
         coordinator.notesBridge.attach(notes, to: container.textView)
         coordinator.visualsChanged(store: visuals, checkpoint: visualCheckpoint)
+        container.textView.archBlocks.taskChips = archChips
+        container.textView.archBlocks.onSelectTask = onSelectArchTask
         // While a commit's binding write is still queued, `text` is the pre-commit value; loading
         // it would put back the text the human just replaced.
         if coordinator.inFlight == 0, text != coordinator.lastBound { coordinator.load(text) }
@@ -340,6 +368,7 @@ struct PlanTextView: NSViewRepresentable {
         coordinator.notesBridge.detach()
         // Gives the blocks' live web views back to the shared pool.
         container.textView.visualBlocks.tearDown()
+        container.textView.archBlocks.tearDown()
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
@@ -420,6 +449,7 @@ struct PlanTextView: NSViewRepresentable {
         func load(_ text: String) {
             lastBound = text
             session.load(text)
+            parent.onText?(text)
             guard let textView, let storage = textView.textStorage else { return }
             // The line being read, before the text it is in goes (`resumeReading`).
             let firstLoad = !scrolling.loaded
@@ -552,8 +582,11 @@ struct PlanTextView: NSViewRepresentable {
                 // A Find match is selected while the find field has focus. A hidden visual block
                 // has the match under its view, so it shows its source. The caret alone does not, and nor
                 // does a selection left behind when focus moved elsewhere: only Find's own match.
-                guard selection.length > 0, textView.findMatch == selection, case .visual = blocks[index].kind else { return nil }
-                return index
+                guard selection.length > 0, textView.findMatch == selection else { return nil }
+                switch blocks[index].kind {
+                case .visual, .arch: return index
+                default: return nil
+                }
             }
             // A table never shows its source: the caret in it reveals nothing.
             return blocks[index].kind == .table ? nil : index
@@ -580,6 +613,11 @@ struct PlanTextView: NSViewRepresentable {
             if let overlay = textView?.visualBlocks {
                 theme.visualHeight = { [weak overlay] id, pending in
                     MainActor.assumeIsolated { overlay?.height(id: id, pending: pending) } ?? VisualBlockLayout.placeholder
+                }
+            }
+            if let arch = textView?.archBlocks {
+                theme.archHeight = { [weak arch] body, ordinal in
+                    MainActor.assumeIsolated { arch?.height(body: body, ordinal: ordinal) } ?? 120
                 }
             }
             return theme
@@ -717,7 +755,12 @@ struct PlanTextView: NSViewRepresentable {
         /// reported its shape) and the plan is laid out around them.
         func restyleVisuals() {
             guard let textView, let storage = textView.textStorage else { return }
-            let visuals = blocks.indices.filter { if case .visual = blocks[$0].kind { true } else { false } }
+            let visuals = blocks.indices.filter {
+                switch blocks[$0].kind {
+                case .visual, .arch: true
+                default: false
+                }
+            }
             guard !visuals.isEmpty else { return }
             style(storage, indices: visuals, reveal: revealed)
             textView.layOutWholePlan()
@@ -1111,6 +1154,7 @@ struct PlanTextView: NSViewRepresentable {
             guard let textView, let storage = textView.textStorage else { return }
             session.editing = true
             session.type(textView.string, at: Date())
+            parent.onText?(textView.string)
             // Marked text (an input method mid-composition) is restyled once it is committed.
             if !textView.hasMarkedText() {
                 let single = editCount == 1 ? pendingEdit : nil
@@ -1681,9 +1725,17 @@ class PlanNSTextView: NSTextView {
         // it at the end of the row's hidden line.
         if tables.mouseDown(event, at: point) { return }
         let before = selectedRange()
+        // AppKit calls `clicked(onLink:at:)` for a click from inside this call (its tracking
+        // loop), so a link reached while this is set is this click's, however late it runs.
+        let outer = mouseDownInDispatch
+        mouseDownInDispatch = event
+        defer { mouseDownInDispatch = outer }
         super.mouseDown(with: event)
         tables.finishDrag(from: point, selectionBefore: before)
     }
+
+    /// The mouse-down AppKit is dispatching to this view right now, nil outside that call.
+    private var mouseDownInDispatch: NSEvent?
 
     override func mouseDragged(with event: NSEvent) {
         if tables.mouseDragged(event, at: convert(event.locationInWindow, from: nil)) { return }
@@ -1705,6 +1757,8 @@ class PlanNSTextView: NSTextView {
     lazy var tables = PlanTableController(view: self)
     /// The visual blocks' views, laid over their hidden source (V-R1).
     lazy var visualBlocks = VisualBlockOverlay(view: self)
+    /// The architecture viewers, laid over their hidden `fd-arch` source the same way; refreshed by `visualBlocks.refresh()`.
+    lazy var archBlocks = ArchBlockOverlay(view: self)
 
     override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
         if let replacementString, !tables.structureEditing, !hasMarkedText() {
@@ -1916,8 +1970,14 @@ class PlanNSTextView: NSTextView {
     /// AppKit's link click — a click on a `.link` run, or VoiceOver's press on the AXLink.
     /// A plain click in an editor places the caret, it never navigates; anything else (the
     /// accessibility press has no mouse event) opens the link.
+    /// AppKit's click on a link and VoiceOver's press both land here: a click from inside
+    /// `-[NSTextView mouseDown:]`, a press from `-[NSAccessibilityElement accessibilityPerformPress]`
+    /// on the text's AXLink, which brings no event. What tells them apart is whether this view is
+    /// dispatching a mouse-down now, never `NSApp.currentEvent` (the last event the app took, kept
+    /// until the next: a press after a plain click finds that click's mouse-up there) and never an
+    /// event's age (a click dispatched late is still a click).
     override func clicked(onLink link: Any, at charIndex: Int) {
-        linkClicked(at: charIndex, event: NSApp.currentEvent)
+        linkClicked(at: charIndex, event: mouseDownInDispatch)
     }
 
     /// `clicked(onLink:at:)` with the event that caused it passed in, for tests.

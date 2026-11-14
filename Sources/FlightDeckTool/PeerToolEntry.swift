@@ -2,6 +2,13 @@ import Dispatch
 import FleetKit
 import Foundation
 
+/// The client deadline passed; carries the exit code `PeerDeadline` chose.
+private struct PeerTimeout: Error, CustomStringConvertible {
+    let message: String
+    let exitCode: Int32
+    var description: String { message }
+}
+
 enum PeerToolEntry {
     static func run(_ arguments: [String], environment: [String: String]) -> Never {
         if arguments.first == "mcp" { mcp(environment: environment) }
@@ -14,7 +21,8 @@ enum PeerToolEntry {
                     // An ask that got no answer is a failure the caller should see without parsing JSON.
                     exit(request.operation == "ask" && json.contains("\"status\":\"no_reply\"") ? 1 : 0)
                 case .failure(let error):
-                    FileHandle.standardError.write(Data("flightdeck: \(error)\n".utf8)); exit(1)
+                    FileHandle.standardError.write(Data("flightdeck: \(error)\n".utf8))
+                    exit((error as? PeerTimeout)?.exitCode ?? 1)
                 }
             }
             dispatchMain()
@@ -27,9 +35,9 @@ enum PeerToolEntry {
     /// names in a codex command, whose environment carries no `FLIGHT_DECK_SESSION_ID` of its
     /// own. A failure is the app not answering or not knowing the thread; the caller reports it.
     ///
-    /// The same 15 s as every other peer request. Measured on 2026-11-01 with the load average
-    /// at 130: this request took up to 6.4 s just after a codex tab opened, so an earlier 5 s
-    /// limit turned a slow answer into "self needs FLIGHT_DECK_SESSION_ID".
+    /// The same `PeerDeadline` as every other peer request. Measured on 2026-11-01 with the load
+    /// average at 130: this request took up to 6.4 s just after a codex tab opened, so an earlier
+    /// 5 s limit turned a slow answer into "self needs FLIGHT_DECK_SESSION_ID".
     static func whoami(environment: [String: String], completion: @escaping (Result<UUID, Error>) -> Void) {
         invoke(WirePeerRequest(operation: "whoami"), environment: environment) { result in
             completion(result.flatMap { json in
@@ -61,9 +69,17 @@ enum PeerToolEntry {
                 finish(.failure(CLIUsageError(message ?? code)))
             }
         }
-        client.onDisconnect = { error in finish(.failure(error ?? CLIUsageError("cannot reach Flight Deck at \(path)"))) }
-        // An ask is held open by the app for its own timeout; the transport waits that long plus the usual margin.
-        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(15 + (request.timeout ?? 0))) { finish(.failure(CLIUsageError("peer request timed out"))) }
+        client.onDisconnect = { error in
+            if case .pathTooLong(let bytes)? = error as? FleetSocketError {
+                finish(.failure(CLIUsageError("the control socket path is \(bytes) bytes; macOS allows at most \(FleetSocketError.maxLocalPathBytes)")))
+            } else {
+                finish(.failure(error ?? CLIUsageError("cannot reach Flight Deck at \(path)")))
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(PeerDeadline.seconds(for: request))) {
+            let outcome = PeerDeadline.timeoutOutcome(for: request)
+            finish(.failure(PeerTimeout(message: outcome.message, exitCode: outcome.exitCode)))
+        }
         client.connect(toLocal: path, lastSeq: 0)
     }
 

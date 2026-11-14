@@ -44,6 +44,16 @@ final class DelegateSkillTests: XCTestCase {
         }
     }
 
+    /// A job that reads a sibling repo is the case `--include-repo` exists for, and an agent
+    /// that does not know the flag copies the repo into its tree by hand. The skill must also
+    /// say the one thing that surprises: what a run changes in a companion does not come back.
+    func testSkillTeachesIncludeRepoAndItsLimit() throws {
+        let text = try String(contentsOf: try bundledSkill(), encoding: .utf8)
+        for phrase in ["--include-repo <path>[:<dest>]", "`include_repos`", "stay on the host", "`exec` does not"] {
+            XCTAssertTrue(text.contains(phrase), "the skill must say: \(phrase)")
+        }
+    }
+
     /// Every host and recipe in the text is a placeholder. A concrete name would be
     /// wrong for every user but one, and would go stale the moment that one re-pairs.
     func testSkillNeverNamesAHostOrRecipe() throws {

@@ -12,7 +12,12 @@ import Foundation
 ///     worktrees/<n>/flightdeck-excludes         the controller's excludes, per slot
 ///   checkouts/<wt-key>-<slot>/<worktree-name>/  one `git worktree` per pool slot
 ///     <submodule path>/                         a `git worktree` of that submodule's cache
+///   checkouts/<wt-key>-<slot>/<dest>/           a companion repo (`--include-repo`) whose dest
+///                                               is beside the worktree (`../jsengine`): a
+///                                               `git worktree` of that repo's own store
 ///   checkouts/<wt-key>-<slot>/.fd-last-used     when a lease last took or gave back the slot
+///   checkouts/<wt-key>-<slot>/.fd-companions    the dests placed here, so the next apply can
+///                                               remove the ones it no longer asks for
 /// <root>/submodules/<controller>/<name>-<hash>.git   one bare cache per submodule URL
 ///     refs/fd/pins/<commit>                     every commit a slot has had checked out
 ///     worktrees/<n>/                            one per slot and path it is placed at
@@ -53,6 +58,9 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
     private var queues: [PoolKey: [UUID]] = [:]
     private var generation: [PoolKey: Int] = [:]
     private var storeLocks: [String: NSLock] = [:]
+    /// Stores a `seed` is fetching into right now, by path (`StoreSeed.swift`). `tips` waits on
+    /// the store's lock for these, so a sync that asks mid-seed gets the seeded tip.
+    private var seeding: [String: Int] = [:]
     /// Test seam: runs as a checkout starts applying into its slot, off the lock (a slow apply).
     var applyHook: (@Sendable () -> Void)? {
         get { lock.withLock { _applyHook } }
@@ -73,6 +81,13 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
         set { lock.withLock { _evictionHook = newValue } }
     }
     private var _evictionHook: (@Sendable (URL) -> Void)?
+    /// Test seam: the `GIT_SSH_COMMAND` a seed fetches with, given the key and known_hosts
+    /// files, so a test can stand in for GitHub with a local repo. Nil is the real ssh.
+    var seedSSHHook: (@Sendable (_ key: URL, _ knownHosts: URL) -> String)? {
+        get { lock.withLock { _seedSSHHook } }
+        set { lock.withLock { _seedSSHHook = newValue } }
+    }
+    private var _seedSSHHook: (@Sendable (URL, URL) -> String)?
     /// Test seam: runs as `usage`'s walk starts measuring each directory (a slow disk).
     var usageWalkHook: (@Sendable (URL) -> Void)? {
         get { lock.withLock { _usageWalkHook } }
@@ -146,15 +161,32 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
     public func tips(controller: UUID, repoRoot: String, wtKey: String) async throws -> [String] {
         let store = storeURL(controller: controller, repoRoot: try SyncName.objectID(repoRoot))
         let wtKey = try SyncName.validate(wtKey)
-        return try await GitRunner.offload { [git] in
-            guard FileManager.default.fileExists(atPath: store.path) else { return [] }
-            // Every worktree's head, not just this one's: two local clones of one repo share the
-            // store (§4.1), and the more haves the controller can match, the smaller the bundle.
-            let ids = try git.text(["for-each-ref", "--format=%(objectname)", "refs/fd/heads/", "refs/fd/snapshots/\(wtKey)/"], in: store)
-            var seen = Set<String>()
-            return ids.split(separator: "\n").map(String.init).filter { seen.insert($0).inserted }
+        return try await GitRunner.offload { [self] in
+            // A seed in flight holds the store's lock for its fetch: answering before it ends
+            // would be "no tips", and the controller would send the whole history it is fetching.
+            func read() throws -> [String] {
+                guard FileManager.default.fileExists(atPath: store.path) else { return [] }
+                // Every worktree's head, not just this one's: two local clones of one repo share the
+                // store (§4.1), and the more haves the controller can match, the smaller the bundle.
+                // A seeded branch is one of these heads (`SeedName.storeRef`).
+                let ids = try git.text(["for-each-ref", "--format=%(objectname)", "refs/fd/heads/", "refs/fd/snapshots/\(wtKey)/"], in: store)
+                var seen = Set<String>()
+                return ids.split(separator: "\n").map(String.init).filter { seen.insert($0).inserted }
+            }
+            return try isSeeding(store) ? withStore(store, read) : read()
         }
     }
+
+    func beginSeed(_ store: URL) { lock.withLock { seeding[store.path, default: 0] += 1 } }
+
+    func endSeed(_ store: URL) {
+        lock.withLock {
+            seeding[store.path, default: 1] -= 1
+            if seeding[store.path] == 0 { seeding[store.path] = nil }
+        }
+    }
+
+    func isSeeding(_ store: URL) -> Bool { lock.withLock { seeding[store.path] != nil } }
 
     public func receive(controller: UUID, bundle: URL, ref: SnapshotRef) async throws {
         let ref = try validated(ref)
@@ -268,7 +300,12 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
         func dequeue() {
             if queued { queues[key]?.removeAll { $0 == id }; queued = false }
         }
-        if !pin, let (index, slot) = slots.first(where: { !$0.value.pinned && !$0.value.holders.isEmpty && $0.value.ref?.commit == ref.commit }) {
+        // A companion is part of what the run sees: a slot holding the same main commit with
+        // another companion commit (or none) must not be joined, or the run reads stale code.
+        if !pin, let (index, slot) = slots.first(where: {
+            !$0.value.pinned && !$0.value.holders.isEmpty && $0.value.ref?.commit == ref.commit
+                && $0.value.ref.map(Self.companionKey) == Self.companionKey(ref)
+        }) {
             // Joining while the first holder is still applying would hand out a half-written tree.
             guard slot.ready else { return .wait }
             // A share takes no slot, so it never waits its turn behind slot-takers.
@@ -352,13 +389,23 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
     /// repo; a submodule fetch can take minutes (a big repository, a slow remote), and held
     /// there it stalled every other agent syncing the same repo. The slot is still ours (leased,
     /// not `ready`, so nobody joins it half placed) and each cache has its own lock.
+    ///
+    /// Companion repos are placed last, the same way: each is its own store's worktree under
+    /// its own lock, and one that cannot be placed would fail again after a rebuild of the main
+    /// tree. An in-tree companion is the one thing the main tree must know *before* its `clean`,
+    /// as an exclude (`inTreeExcludes`).
     private func apply(_ ref: SnapshotRef, at path: URL, controller: UUID, exclusive: Bool) throws {
         let store = storeURL(controller: controller, repoRoot: ref.repoRoot)
-        try withStore(store) { try applyTree(ref, at: path, store: store, exclusive: exclusive) }
+        let plan = try companionPlan(ref)
+        try withStore(store) {
+            try applyTree(ref, at: path, store: store, exclusive: exclusive, extraExcludes: Self.inTreeExcludes(plan))
+        }
         try placeSubmodules(ref, in: path, controller: controller)
+        try placeCompanions(plan, in: path, controller: controller, exclusive: exclusive)
     }
 
-    private func applyTree(_ ref: SnapshotRef, at path: URL, store: URL, exclusive: Bool) throws {
+    func applyTree(_ ref: SnapshotRef, at path: URL, store: URL, exclusive: Bool, extraExcludes: [String] = [],
+                   companion: Bool = false) throws {
         let fm = FileManager.default
         if let admin = Self.adminDir(path), fm.fileExists(atPath: admin.path) {
             if exclusive {
@@ -371,29 +418,35 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
                 // and forcing a rebuild. Refreshing first re-hashes those and finds them clean.
                 try git.run(["update-index", "-q", "--refresh"], in: path, accept: [0, 1])
                 try git.run(["checkout", "-q", "--force", "--detach", ref.commit], in: path, timeout: GitRunner.longTimeout)
-                try finish(ref, at: path)
+                try finish(ref, at: path, extraExcludes: extraExcludes, companion: companion)
                 return
             } catch {
                 if !exclusive { throw error }
             }
         }
         // No usable worktree: a leftover from a prune, a crash mid-add, or an apply that failed
-        // for a reason no lock removal fixed.
-        try? fm.removeItem(at: path)
+        // for a reason no lock removal fixed. The delete must succeed or throw: a leftover the
+        // run made undeletable (`removeTree`) would otherwise fail this `worktree add` with
+        // "already exists", and every run after it the same way.
+        try fm.removeTree(at: path)
         try fm.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
         try git.run(["worktree", "prune"], in: store)
         try git.run(["worktree", "add", "-q", "--detach", "--force", path.path, ref.commit], in: store,
                     timeout: GitRunner.longTimeout)
-        try finish(ref, at: path)
+        try finish(ref, at: path, extraExcludes: extraExcludes, companion: companion)
     }
 
     /// The steps after the checkout: the controller's excludes into the admin dir, `clean`
-    /// with them, then the tree check (§4.4.3) before anything can run.
-    private func finish(_ ref: SnapshotRef, at path: URL) throws {
+    /// with them, then the tree check (§4.4.3) before anything can run. `extraExcludes` are
+    /// the host's own (the in-tree companions), which the controller's message cannot know.
+    private func finish(_ ref: SnapshotRef, at path: URL, extraExcludes: [String], companion: Bool) throws {
         guard let admin = Self.adminDir(path) else { throw SyncError.noCheckout }
+        // Written with the excludes, in the same step the worktree is made or moved, so a
+        // companion is never seen without it (`worktreeNames`).
+        if companion { try Data().write(to: admin.appendingPathComponent(Self.companionMark)) }
         let message = try git.text(["log", "-1", "--format=%B", ref.commit], in: path)
         let excludes = admin.appendingPathComponent("flightdeck-excludes")
-        try Data(SnapshotMessage.excludes(in: message).map { $0 + "\n" }.joined().utf8).write(to: excludes)
+        try Data((SnapshotMessage.excludes(in: message) + extraExcludes).map { $0 + "\n" }.joined().utf8).write(to: excludes)
         try git.run(Self.ignoring(excludes) + ["clean", "-fdq"], in: path, timeout: GitRunner.longTimeout)
         let actual = try git.text(["rev-parse", "HEAD^{tree}"], in: path)
         guard actual == ref.tree else { throw SyncError.treeMismatch(expected: ref.tree, actual: actual) }
@@ -427,7 +480,8 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
             let dirs = (try? fm.contentsOfDirectory(atPath: checkoutsDir(key).path)) ?? []
             return dirs.compactMap { dir -> (Int, URL, SnapshotRef, Date)? in
                 guard dir.hasPrefix(key.wtKey + "-"), let slot = Int(dir.dropFirst(key.wtKey.count + 1)),
-                      let name = Self.worktreeNames(in: checkoutsDir(key).appendingPathComponent(dir)).first
+                      let name = Self.worktreeNames(in: checkoutsDir(key).appendingPathComponent(dir),
+                                                    store: storeURL(controller: key.controller, repoRoot: key.repoRoot)).first
                 else { return nil }
                 let path = slotPath(key, slot, name)
                 guard let commit = try? git.text(["rev-parse", "HEAD"], in: path),
@@ -659,8 +713,16 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
             var byName: [String: [URL]] = [:]
             let checkouts = repo.appendingPathComponent("checkouts")
             for slot in (try? fm.contentsOfDirectory(atPath: checkouts.path)) ?? [] {
-                for name in Self.worktreeNames(in: checkouts.appendingPathComponent(slot)) {
-                    byName[name, default: []].append(checkouts.appendingPathComponent("\(slot)/\(name)"))
+                let slotDir = checkouts.appendingPathComponent(slot)
+                let entries = Self.slotEntries(in: slotDir)
+                // Whatever else the slot directory holds is a companion placed beside the
+                // worktree, and its bytes are this slot's cost: counted under the main
+                // worktree, never a row of its own. A slot with no worktree of this store (a
+                // broken one) keeps the old report, every entry by name.
+                if let main = Self.worktreeNames(in: slotDir, store: repo.appendingPathComponent("store.git")).first {
+                    byName[main, default: []] += entries.map { slotDir.appendingPathComponent($0) }
+                } else {
+                    for name in entries { byName[name, default: []].append(slotDir.appendingPathComponent(name)) }
                 }
             }
             targets += byName.sorted { $0.key < $1.key }.map { (repoRoot, $0.key, $0.value) }
@@ -731,7 +793,7 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
                 let repo = base.appendingPathComponent(repoRoot)
                 let store = repo.appendingPathComponent("store.git")
                 try withStore(store) {
-                    try? fm.removeItem(at: repo.appendingPathComponent("checkouts"))
+                    try? fm.removeTree(at: repo.appendingPathComponent("checkouts"))
                     if fm.fileExists(atPath: store.path) { try git.run(["worktree", "prune"], in: store) }
                 }
             }
@@ -775,10 +837,33 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
     /// evicts unleased slots oldest first, idle or not.
     static func highWaterMark(total: Int64) -> Int64 { max(total / 100 * 15, 10 << 30) }
 
-    /// The worktree directories in a slot directory: everything but the marker.
-    static func worktreeNames(in slotDir: URL) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: slotDir.path)) ?? []).filter { $0 != lastUsedMarker }
+    /// What the slot directory holds beyond its markers: the main worktree, and any companion
+    /// placed beside it.
+    static func slotEntries(in slotDir: URL) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: slotDir.path)) ?? [])
+            .filter { $0 != lastUsedMarker && $0 != companionRecord }
     }
+
+    /// The main worktree's directory in a slot directory. A sibling companion lives there too,
+    /// so the name cannot say which is which (`jsengine` is as good a directory name as the
+    /// worktree's): the `.git` file does. The main worktree's `gitdir:` points into this
+    /// repo's own store, and a companion's into its own repo's, with one exception that the
+    /// store cannot tell apart: a companion that is another clone of the same repo shares the
+    /// store. So a companion's admin dir also carries `companionMark`, and is never the main.
+    static func worktreeNames(in slotDir: URL, store: URL) -> [String] {
+        let own = store.resolvingSymlinksInPath().path + "/worktrees/"
+        return slotEntries(in: slotDir).filter { name in
+            guard let admin = adminDir(slotDir.appendingPathComponent(name)) else { return false }
+            return admin.resolvingSymlinksInPath().path.hasPrefix(own)
+                && !FileManager.default.fileExists(atPath: admin.appendingPathComponent(companionMark).path)
+        }
+    }
+
+    /// A file in a companion worktree's admin dir (which `git worktree prune` removes with it).
+    static let companionMark = "fd-companion"
+
+    /// The slot directory's record of the companions placed in it (`placeCompanions`).
+    static let companionRecord = ".fd-companions"
 
     /// Stamps the lease's slot as used now. Best effort: on a full disk the write fails (or
     /// truncates the marker, which `lastUsed` then reads by its mtime, also now), and the live
@@ -795,7 +880,7 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
     /// apply, the mtime of its worktree's index (every apply rewrites it, as `existingCheckout`
     /// relies on), then to the slot directory's own mtime; that time is written into a marker,
     /// so the fallback is taken once per slot and later passes read the marker.
-    private func lastUsed(_ slotDir: URL) -> Date {
+    private func lastUsed(_ slotDir: URL, store: URL) -> Date {
         let fm = FileManager.default
         let marker = slotDir.appendingPathComponent(Self.lastUsedMarker)
         func mtime(_ url: URL) -> Date? { (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date }
@@ -804,7 +889,7 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
             if let seconds = TimeInterval(text) { return Date(timeIntervalSince1970: seconds) }
             if let stamped = mtime(marker) { return stamped }
         }
-        let applied = Self.worktreeNames(in: slotDir)
+        let applied = Self.worktreeNames(in: slotDir, store: store)
             .compactMap { Self.adminDir(slotDir.appendingPathComponent($0)) }
             .compactMap { mtime($0.appendingPathComponent("index")) }.max()
         let when = applied ?? mtime(slotDir) ?? .distantPast
@@ -838,7 +923,7 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
                     guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else { continue }
                     found.append(SlotDir(key: PoolKey(controller: id, repoRoot: repoRoot, wtKey: String(name[..<dash])),
                                          index: index, dir: dir, store: repo.appendingPathComponent("store.git"),
-                                         lastUsed: lastUsed(dir)))
+                                         lastUsed: lastUsed(dir, store: repo.appendingPathComponent("store.git"))))
                 }
             }
         }
@@ -911,7 +996,7 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
         // Used between the pick and the reservation (a whole run came and went): not idle. A
         // second of slack, because a time read back through the marker's text and `Date` can
         // differ from the one first read in its last bits.
-        if lastUsed(slot.dir).timeIntervalSince(slot.lastUsed) > 1 {
+        if lastUsed(slot.dir, store: slot.store).timeIntervalSince(slot.lastUsed) > 1 {
             lock.withLock {
                 if created {
                     pools[slot.key]?[slot.index] = nil
@@ -928,7 +1013,7 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
             wake(slot.key)
         }
         let fm = FileManager.default
-        try? fm.removeItem(at: slot.dir)
+        try? fm.removeTree(at: slot.dir)
         // Best effort, like the delete: a record left stale is pruned by the next apply's own
         // `worktree prune`, and one failure here must not stop the rest of the pass.
         if fm.fileExists(atPath: slot.store.path) {
@@ -968,6 +1053,15 @@ public final class Workspace: WorkspaceStore, @unchecked Sendable {
         _ = try SyncName.directory(ref.worktreeName)
         _ = try SyncName.objectID(ref.commit)
         _ = try SyncName.objectID(ref.tree)
+        for pin in ref.companions {
+            // A companion is a plain snapshot: it places nothing of its own, so a pin that
+            // carries pins is not something this controller makes.
+            guard pin.ref.companions.isEmpty else {
+                throw SyncError.includeRepo(dest: pin.dest, reason: "a companion cannot have companions of its own")
+            }
+            _ = try validated(pin.ref)
+        }
+        try CompanionDest.validateSet(ref.companions.map(\.dest), worktreeName: ref.worktreeName)
         return ref
     }
 

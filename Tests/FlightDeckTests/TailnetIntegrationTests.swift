@@ -8,10 +8,18 @@ final class TailnetIntegrationTests: XCTestCase {
         XCTAssertEqual(m, .notRunning)
     }
 
+    /// A loaded full run starts the fake CLI slowly; that is not a wedged daemon, so it is read.
+    func testASlowFakeCLIIsStillRead() async throws {
+        let cli = try FakeExecutable.make("tailscale", script: #"sleep 2.5; echo '{"BackendState":"Running","CurrentTailnet":{"Name":"example-tailnet.ts.net"},"Self":{"TailscaleIPs":["100.64.0.2"]}}'"#)
+        let local = await TailnetIntegration(fakeCLI: cli, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).local()
+        XCTAssertTrue(local.running)
+        XCTAssertEqual(local.tailnet, "example-tailnet.ts.net")
+    }
+
     func testModeMismatchRefuses() async throws {
         let cli = try FakeExecutable.make("tailscale", script: #"echo '{"BackendState":"Running","CurrentTailnet":{"Name":"example-tailnet.ts.net"},"Self":{"TailscaleIPs":["100.64.0.2"]}}'"#)
         let secrets = MemoryTailnetSecrets(TailscaleOAuthClient(id: "k", secret: "s", tailnet: "other.ts.net"))
-        let m = await TailnetIntegration(cli: cli, http: FakeHTTP(), secrets: secrets).mode()
+        let m = await TailnetIntegration(fakeCLI: cli, http: FakeHTTP(), secrets: secrets).mode()
         XCTAssertEqual(m, .mismatch(local: "example-tailnet.ts.net", client: "other.ts.net"))
     }
 
@@ -48,18 +56,18 @@ final class TailnetIntegrationTests: XCTestCase {
 
     func testModeAvailableAndNotConfigured() async throws {
         let cli = try FakeExecutable.make("tailscale", script: #"echo '{"BackendState":"Running","CurrentTailnet":{"Name":"example-tailnet.ts.net"},"Self":{"TailscaleIPs":["100.64.0.2"]}}'"#)
-        let none = await TailnetIntegration(cli: cli, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).mode()
+        let none = await TailnetIntegration(fakeCLI: cli, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).mode()
         XCTAssertEqual(none, .notConfigured(tailnet: "example-tailnet.ts.net"))
         let client = TailscaleOAuthClient(id: "k", secret: "s", tailnet: "example-tailnet.ts.net")
-        let some = await TailnetIntegration(cli: cli, http: FakeHTTP(), secrets: MemoryTailnetSecrets(client)).mode()
+        let some = await TailnetIntegration(fakeCLI: cli, http: FakeHTTP(), secrets: MemoryTailnetSecrets(client)).mode()
         XCTAssertEqual(some, .available(client))
     }
 
     func testStoppedBackendIsNotRunning() async throws {
         let cli = try FakeExecutable.make("tailscale", script: #"echo '{"BackendState":"Stopped","CurrentTailnet":{"Name":"example-tailnet.ts.net"}}'"#)
-        let local = await TailnetIntegration(cli: cli, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).local()
+        let local = await TailnetIntegration(fakeCLI: cli, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).local()
         XCTAssertFalse(local.running)
-        let m = await TailnetIntegration(cli: cli, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).mode()
+        let m = await TailnetIntegration(fakeCLI: cli, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).mode()
         XCTAssertEqual(m, .notRunning)
     }
 
@@ -106,17 +114,17 @@ final class TailnetIntegrationTests: XCTestCase {
             """)
         }
         let signer = try fake(lock: #"{"Enabled":true,"PublicKey":"tlpub:aa","TrustedKeys":[{"Key":"tlpub:bb"},{"Key":"tlpub:aa"}]}"#)
-        let local = await TailnetIntegration(cli: signer, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).local()
+        let local = await TailnetIntegration(fakeCLI: signer, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).local()
         XCTAssertEqual(local, LocalTailnet(running: true, tailnet: "example-tailnet.ts.net", selfIP: "100.64.0.2", lockEnabled: true, lockSigner: true))
-        let signed = try await TailnetIntegration(cli: signer, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).signIfSigner(nodeKey: "nodekey:abc")
+        let signed = try await TailnetIntegration(fakeCLI: signer, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).signIfSigner(nodeKey: "nodekey:abc")
         XCTAssertTrue(signed)
         XCTAssertEqual(FakeExecutable.calls(log), ["lock sign nodekey:abc"])
 
         let notSigner = try fake(lock: #"{"Enabled":true,"PublicKey":"tlpub:aa","TrustedKeys":[{"Key":"tlpub:bb"}]}"#)
-        let skipped = try await TailnetIntegration(cli: notSigner, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).signIfSigner(nodeKey: "nodekey:abc")
+        let skipped = try await TailnetIntegration(fakeCLI: notSigner, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).signIfSigner(nodeKey: "nodekey:abc")
         XCTAssertFalse(skipped)
         let off = try fake(lock: #"{"Enabled":false,"PublicKey":"tlpub:aa","TrustedKeys":[{"Key":"tlpub:aa"}]}"#)
-        let unlocked = try await TailnetIntegration(cli: off, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).signIfSigner(nodeKey: "nodekey:abc")
+        let unlocked = try await TailnetIntegration(fakeCLI: off, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).signIfSigner(nodeKey: "nodekey:abc")
         XCTAssertFalse(unlocked)
         XCTAssertEqual(FakeExecutable.calls(log).count, 1)
     }
@@ -130,7 +138,7 @@ final class TailnetIntegrationTests: XCTestCase {
         esac
         """)
         do {
-            _ = try await TailnetIntegration(cli: cli, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).signIfSigner(nodeKey: "nodekey:abc")
+            _ = try await TailnetIntegration(fakeCLI: cli, http: FakeHTTP(), secrets: MemoryTailnetSecrets()).signIfSigner(nodeKey: "nodekey:abc")
             XCTFail("a failed `tailscale lock sign` must not read as signed")
         } catch {}
     }
@@ -214,5 +222,13 @@ final class TailnetIntegrationTests: XCTestCase {
         XCTAssertEqual(address, "100.64.0.5")
         let node = try await t.cloudNode(client: client, hostname: "fd-gpu")
         XCTAssertEqual(node, TailnetNode(address: "100.64.0.5", nodeKey: "nodekey:cloud"))
+    }
+}
+
+extension TailnetIntegration {
+    /// Over a fake `tailscale`: a shell script that a loaded full run starts slowly, which is
+    /// not the wedged daemon production's 2 s limit is for.
+    convenience init(fakeCLI cli: URL, http: HTTPFetching, secrets: TailnetSecretStoring) {
+        self.init(cli: cli, http: http, secrets: secrets, cliTimeout: InfraHarness.processTimeout)
     }
 }

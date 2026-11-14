@@ -53,6 +53,11 @@ struct Session: Identifiable, Equatable {
     /// Set by `SessionStore.openTeleport` and persisted via `SessionSnapshot.Entry.cloudSessionID`
     /// so a restore that finds no local transcript yet can teleport again instead of resuming.
     var cloudSessionID: CloudSessionID?
+    /// The model and knobs this one tab was started on over its project's settings
+    /// (`flightdeck new --model/--effort`, a routed Flight Control tab), or nil. Kept so every
+    /// relaunch of the tab — a reopen, an app restart, a resume after its agent exited — starts
+    /// it on the same model. Persisted via `SessionSnapshot.Entry.launchOverrides`.
+    var launchOverrides: LaunchOverrides?
 
     init(
         id: UUID = UUID(),

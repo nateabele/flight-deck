@@ -62,6 +62,15 @@ enum ClaudeTimelineMapper {
 
         let at = record["timestamp"] as? String
         if type == "attachment" { return typedMidTurn(record, offset: offset, at: at) }
+        // A plugin's slash command and its reply: `<command-name>…` then
+        // `<local-command-stdout>…`, each its own `system` record with no `message`. Mapped,
+        // the reader sees the command ran, and `PromptOutbox` can retire the one they sent.
+        if type == "system" {
+            guard record["subtype"] as? String == "local_command",
+                  let text = record["content"] as? String
+            else { return [] }
+            return normalized(text, offset: offset, at: at).filter { $0.kind == .systemNotice }
+        }
         guard let message = record["message"] as? [String: Any] else { return [] }
 
         switch type {

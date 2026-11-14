@@ -15,6 +15,7 @@ final class DelegationRunRegistryTests: XCTestCase {
                                applyMode: .review, request: WireDelegateRun(cwd: "/w"), resultCommit: nil, resultBundle: nil)
         run.include = [".env"]
         run.fetch = ["out/*"]
+        run.includeRepos = [CompanionSource(path: "/p/jsengine", dest: "../jsengine")]
         return run
     }
 
@@ -27,6 +28,8 @@ final class DelegationRunRegistryTests: XCTestCase {
         let reloaded = RunRegistry(file: url)
         XCTAssertEqual(reloaded.run(id)?.fetch, ["out/*"])
         XCTAssertEqual(reloaded.run(id)?.include, [".env"])
+        XCTAssertEqual(reloaded.run(id)?.includeRepos, [CompanionSource(path: "/p/jsengine", dest: "../jsengine")],
+                       "a service's companions, so `sync` after a relaunch still re-ships them")
         XCTAssertNotEqual(reloaded.mintID(), id)
     }
 
@@ -72,11 +75,13 @@ final class DelegationRunRegistryTests: XCTestCase {
         var runs = json["runs"] as! [[String: Any]]
         runs[0]["include"] = nil
         runs[0]["fetch"] = nil
+        runs[0]["includeRepos"] = nil
         json["runs"] = runs
         try JSONSerialization.data(withJSONObject: json).write(to: url)
         let reloaded = RunRegistry(file: url)
         XCTAssertEqual(reloaded.run("r1")?.fetch, [])
         XCTAssertEqual(reloaded.run("r1")?.include, [])
+        XCTAssertEqual(reloaded.run("r1")?.includeRepos, [])
     }
 
     // MARK: Saves

@@ -207,7 +207,19 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// **checks the agent matches** before using the index; if it does not, it falls back to the
     /// project's default rather than opening a session as an account nobody chose. A refusal is
     /// recoverable and a silent wrong account is not.
-    case newSession(project: UUID, agent: String? = nil, accountIndex: Int? = nil)
+    ///
+    /// `model` and `effort` launch this one tab on a model and effort other than the project's
+    /// settings (`LaunchOverrides`), for agents that take them; an agent that cannot is refused
+    /// `launch_failed` rather than opened on its defaults. They need `agent`. An older Mac
+    /// ignores both keys.
+    ///
+    /// `worktree` opens the tab in a new git worktree of the project's repository, on a new
+    /// branch of that name cut from `base` (the checkout's `HEAD` when nil). The Mac makes it
+    /// and answers `ServerFrame.sessionWorktree` with where. **An older Mac ignores both keys,
+    /// opens the tab in the project and answers a plain `session`**, so a client that sent
+    /// `worktree` must read that answer as a refusal.
+    case newSession(project: UUID, agent: String? = nil, accountIndex: Int? = nil,
+                    model: String? = nil, effort: String? = nil, worktree: String? = nil, base: String? = nil)
 
     /// Type `text` into tab `id`'s live agent and submit it.
     ///
@@ -228,7 +240,11 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// `token` is the client's own idempotency key, minted once per composed message. It is
     /// the entire answer to "what if the phone retries" — see `SessionStore.submitPrompt`,
     /// which dedupes on it and acks a repeat without queueing anything.
-    case prompt(id: UUID, token: UUID, text: String)
+    ///
+    /// `voice` says the text was dictated and the sender will speak the reply aloud. It is
+    /// encoded **only when true**, so every existing frame is byte-identical and an older Mac
+    /// decoding a voice frame simply ignores the unknown key.
+    case prompt(id: UUID, token: UUID, text: String, voice: Bool = false)
 
     /// Answer the dialog that tab `id` is blocked on.
     ///
@@ -258,8 +274,11 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     ///
     /// `agent` names the subagent whose transcript holds `call`, when the dialog is a
     /// subagent's. Absent for the conversation's own dialog, which is every older client.
+    ///
+    /// `voice` is the same flag `.prompt` carries: the answer was spoken. Encoded only when
+    /// true; it shares the flattened object with `PromptAnswer`, whose keys it does not use.
     case answerPrompt(id: UUID, token: UUID, call: String, answer: PromptAnswer,
-                      agent: String? = nil)
+                      agent: String? = nil, voice: Bool = false)
 
     /// One comment on an open plan gate. `block` is an **index into the Mac's own
     /// `PlanBlocks.split` of the plan**, never the text: the Mac resolves it against its own
@@ -272,7 +291,10 @@ public enum FleetCommand: Codable, Equatable, Sendable {
 
     /// Approve or request changes. **Both carry feedback**, because approving with notes is a
     /// real outcome — `POST /api/approve` takes a `feedback` field for exactly that.
-    case resolvePlan(id: UUID, token: UUID, call: String, approve: Bool, feedback: String?)
+    ///
+    /// `voice` is the same flag `.prompt` carries, encoded only when true.
+    case resolvePlan(id: UUID, token: UUID, call: String, approve: Bool, feedback: String?,
+                     voice: Bool = false)
 
     /// Escape at a dialog this Mac cannot name.
     ///
@@ -287,6 +309,15 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// rather than on a call, which is also why it is gated behind an explicit opt-in rather
     /// than riding on `answerPrompt`'s existing plumbing: see `WireSession.allowsBlockedAbort`.
     case abortPrompt(id: UUID, token: UUID)
+
+    /// Stop the turn this tab's agent is running: the agent's own stop key (Escape, or Ctrl+C
+    /// for grok), or its API where it has one (opencode). Refused `not_busy` for an idle tab,
+    /// whose draft the key would clear, and `waiting` for a tab in a dialog, where the key is a
+    /// denial: `answerPrompt` and `abortPrompt` say that with intent.
+    ///
+    /// An older Mac drops the socket on an unknown `op`, so a phone sends this only to a Mac
+    /// that advertises it.
+    case interruptSession(id: UUID)
 
     /// The phone steering a Flight Control intake: transport key, default play, a note, and a
     /// note's withdrawal. `id` is the intake's, `token` the idempotency key (a retry after a
@@ -406,6 +437,8 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case threadID, anchor, diffID, accept, turn
         case intent, report
         case action, chosen
+        case model, effort, worktree
+        case voice
     }
 
     private enum Op: String, Codable {
@@ -422,6 +455,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case annotatePlan = "plan.annotate"
         case resolvePlan = "plan.resolve"
         case abortPrompt = "prompt.abort"
+        case interruptSession = "session.interrupt"
         case intakeTape = "intake.tape"
         case intakeDefaultPlay = "intake.defaultPlay"
         case intakeRetry = "intake.retry"
@@ -477,25 +511,31 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(Op.setProjectCollapsed, forKey: .op)
             try c.encode(id, forKey: .id)
             try c.encode(isCollapsed, forKey: .isCollapsed)
-        case .newSession(let project, let agent, let accountIndex):
+        case .newSession(let project, let agent, let accountIndex, let model, let effort, let worktree, let base):
             try c.encode(Op.newSession, forKey: .op)
+            try c.encodeIfPresent(model, forKey: .model)
+            try c.encodeIfPresent(effort, forKey: .effort)
+            try c.encodeIfPresent(worktree, forKey: .worktree)
+            try c.encodeIfPresent(base, forKey: .base)
             try c.encode(project, forKey: .project)
             // `encodeIfPresent`, so a plain `+` tap puts exactly the bytes on the wire it put
             // there before this feature existed — and an older Mac decoding it sees the frame
             // it has always seen.
             try c.encodeIfPresent(agent, forKey: .agent)
             try c.encodeIfPresent(accountIndex, forKey: .accountIndex)
-        case .prompt(let id, let token, let text):
+        case .prompt(let id, let token, let text, let voice):
             try c.encode(Op.prompt, forKey: .op)
             try c.encode(id, forKey: .id)
             try c.encode(token, forKey: .token)
             try c.encode(text, forKey: .text)
-        case .answerPrompt(let id, let token, let call, let answer, let agent):
+            if voice { try c.encode(true, forKey: .voice) }
+        case .answerPrompt(let id, let token, let call, let answer, let agent, let voice):
             try c.encode(Op.answerPrompt, forKey: .op)
             try c.encode(id, forKey: .id)
             try c.encode(token, forKey: .token)
             try c.encode(call, forKey: .call)
             try c.encodeIfPresent(agent, forKey: .agent)
+            if voice { try c.encode(true, forKey: .voice) }
             // Flattened into the same object rather than nested, exactly as `ClientFrame`
             // flattens a command into a frame: two keyed containers over one encoder merge
             // into a single JSON object, and one command reading as one line is what makes a
@@ -508,13 +548,14 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(call, forKey: .call)
             try c.encode(text, forKey: .text)
             try c.encodeIfPresent(block, forKey: .block)
-        case .resolvePlan(let id, let token, let call, let approve, let feedback):
+        case .resolvePlan(let id, let token, let call, let approve, let feedback, let voice):
             try c.encode(Op.resolvePlan, forKey: .op)
             try c.encode(id, forKey: .id)
             try c.encode(token, forKey: .token)
             try c.encode(call, forKey: .call)
             try c.encode(approve, forKey: .approve)
             try c.encodeIfPresent(feedback, forKey: .feedback)
+            if voice { try c.encode(true, forKey: .voice) }
         case .intakeTape(let id, let token, let command, let stage):
             try c.encode(Op.intakeTape, forKey: .op)
             try c.encode(id, forKey: .id)
@@ -641,6 +682,9 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(Op.abortPrompt, forKey: .op)
             try c.encode(id, forKey: .id)
             try c.encode(token, forKey: .token)
+        case .interruptSession(let id):
+            try c.encode(Op.interruptSession, forKey: .op)
+            try c.encode(id, forKey: .id)
         }
     }
 
@@ -689,13 +733,18 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             self = .newSession(
                 project: try c.decode(UUID.self, forKey: .project),
                 agent: try c.decodeIfPresent(String.self, forKey: .agent),
-                accountIndex: try c.decodeIfPresent(Int.self, forKey: .accountIndex)
+                accountIndex: try c.decodeIfPresent(Int.self, forKey: .accountIndex),
+                model: try c.decodeIfPresent(String.self, forKey: .model),
+                effort: try c.decodeIfPresent(String.self, forKey: .effort),
+                worktree: try c.decodeIfPresent(String.self, forKey: .worktree),
+                base: try c.decodeIfPresent(String.self, forKey: .base)
             )
         case .prompt:
             self = .prompt(
                 id: try c.decode(UUID.self, forKey: .id),
                 token: try c.decode(UUID.self, forKey: .token),
-                text: try c.decode(String.self, forKey: .text)
+                text: try c.decode(String.self, forKey: .text),
+                voice: try c.decodeIfPresent(Bool.self, forKey: .voice) ?? false
             )
         case .answerPrompt:
             self = .answerPrompt(
@@ -703,7 +752,8 @@ public enum FleetCommand: Codable, Equatable, Sendable {
                 token: try c.decode(UUID.self, forKey: .token),
                 call: try c.decode(String.self, forKey: .call),
                 answer: try PromptAnswer(from: decoder),
-                agent: try c.decodeIfPresent(String.self, forKey: .agent)
+                agent: try c.decodeIfPresent(String.self, forKey: .agent),
+                voice: try c.decodeIfPresent(Bool.self, forKey: .voice) ?? false
             )
         case .annotatePlan:
             self = .annotatePlan(
@@ -719,13 +769,16 @@ public enum FleetCommand: Codable, Equatable, Sendable {
                 token: try c.decode(UUID.self, forKey: .token),
                 call: try c.decode(String.self, forKey: .call),
                 approve: try c.decode(Bool.self, forKey: .approve),
-                feedback: try c.decodeIfPresent(String.self, forKey: .feedback)
+                feedback: try c.decodeIfPresent(String.self, forKey: .feedback),
+                voice: try c.decodeIfPresent(Bool.self, forKey: .voice) ?? false
             )
         case .abortPrompt:
             self = .abortPrompt(
                 id: try c.decode(UUID.self, forKey: .id),
                 token: try c.decode(UUID.self, forKey: .token)
             )
+        case .interruptSession:
+            self = .interruptSession(id: try c.decode(UUID.self, forKey: .id))
         case .intakeTape:
             self = .intakeTape(
                 id: try c.decode(UUID.self, forKey: .id),
@@ -1056,6 +1109,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     case searchHits(cid: Int, WireSearchHits)
     /// The reply to `FleetRequest.openConversation`: the tab it was opened into.
     case session(cid: Int, UUID)
+    /// The reply to a `FleetCommand.newSession` that asked for a `worktree`: the tab, and the
+    /// absolute path of the worktree it runs in. A case of its own so `session` keeps its shape.
+    case sessionWorktree(cid: Int, UUID, path: String)
     /// The Mac asking the **phone** something — the only frame here that is not an answer.
     ///
     /// Correlated by a `cid` from the Mac's own space and answered with `ClientFrame.logs` or
@@ -1122,6 +1178,9 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     /// The reply to `FleetRequest.accountSwitch`. Unsequenced, like `page`; sent before the
     /// move it announces begins.
     case accountSwitched(cid: Int, WireAccountSwitchResult)
+    /// The reply to `FleetRequest.sessionMove`. Unsequenced, like `page`; sent before the move
+    /// it announces begins.
+    case projectMoved(cid: Int, WireProjectMoveResult)
 
     // The replies to `FleetRequest.infra` (see `InfraControlWire.swift`). Unsequenced and sent
     // only to the local CLI that asked, like the delegation replies; `up` and `down` stream.
@@ -1139,13 +1198,15 @@ public enum ServerFrame: Codable, Equatable, Sendable {
     case infraDone(cid: Int)
     /// The reply to `infra.budget`.
     case infraBudget(cid: Int, WireSessionBudget)
+    /// The reply to `infra.seedKey`: the machine's deploy key as it now is.
+    case infraSeedKey(cid: Int, WireSeedKey)
 
     enum CodingKeys: String, CodingKey {
         case t, seq, fleet, reason, epoch, cid, code, message, page, options, endpoints, peerJSON, canvasJSON
         case conversations, hits, session, closed, detail, plan, hosts, info
         case run, stream, data, status, runs, patch, applied, recipes, problems, offset, usage
-        case line, machine, machines, orphans, unreadable, checks, choices, switched, budget
-        case file, thread, review
+        case line, machine, machines, orphans, unreadable, checks, choices, switched, budget, seedKey
+        case file, thread, review, moved, worktree
     }
 
     /// Undotted, deliberately, and the newer five along with it — see the decoder below.
@@ -1154,9 +1215,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
         case ask, closed, intakeDetail, intakePlan, intakeThread, intakeReview, hosts, hostInfo
         case delegateStarted, delegateNotice, delegateOutput, delegateExit, delegateRuns
         case delegatePatch, delegateApplied, recipes, recipeCheck, hostDisk
-        case infraProgress, infraMachine, infraList, infraDoctor, infraDone, infraBudget
-        case accountChoices, accountSwitched
+        case infraProgress, infraMachine, infraList, infraDoctor, infraDone, infraBudget, infraSeedKey
+        case accountChoices, accountSwitched, projectMoved
         case fileChunk
+        case sessionWorktree
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -1219,6 +1281,11 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             try c.encode(Tag.session, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(session, forKey: .session)
+        case .sessionWorktree(let cid, let session, let path):
+            try c.encode(Tag.sessionWorktree, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(session, forKey: .session)
+            try c.encode(path, forKey: .worktree)
         case .phoneRequest(let cid, let request):
             try c.encode(Tag.ask, forKey: .t)
             try c.encode(cid, forKey: .cid)
@@ -1321,6 +1388,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             try c.encode(Tag.infraBudget, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(budget, forKey: .budget)
+        case .infraSeedKey(let cid, let key):
+            try c.encode(Tag.infraSeedKey, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(key, forKey: .seedKey)
         case .accountChoices(let cid, let choices):
             try c.encode(Tag.accountChoices, forKey: .t)
             try c.encode(cid, forKey: .cid)
@@ -1329,6 +1400,10 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             try c.encode(Tag.accountSwitched, forKey: .t)
             try c.encode(cid, forKey: .cid)
             try c.encode(result, forKey: .switched)
+        case .projectMoved(let cid, let result):
+            try c.encode(Tag.projectMoved, forKey: .t)
+            try c.encode(cid, forKey: .cid)
+            try c.encode(result, forKey: .moved)
         }
     }
 
@@ -1389,6 +1464,12 @@ public enum ServerFrame: Codable, Equatable, Sendable {
                 self = .session(
                     cid: try c.decode(Int.self, forKey: .cid),
                     try c.decode(UUID.self, forKey: .session)
+                )
+            case .sessionWorktree:
+                self = .sessionWorktree(
+                    cid: try c.decode(Int.self, forKey: .cid),
+                    try c.decode(UUID.self, forKey: .session),
+                    path: try c.decode(String.self, forKey: .worktree)
                 )
             case .ask:
                 self = .phoneRequest(
@@ -1469,12 +1550,18 @@ public enum ServerFrame: Codable, Equatable, Sendable {
             case .infraBudget:
                 self = .infraBudget(cid: try c.decode(Int.self, forKey: .cid),
                                     try c.decode(WireSessionBudget.self, forKey: .budget))
+            case .infraSeedKey:
+                self = .infraSeedKey(cid: try c.decode(Int.self, forKey: .cid),
+                                     try c.decode(WireSeedKey.self, forKey: .seedKey))
             case .accountChoices:
                 self = .accountChoices(cid: try c.decode(Int.self, forKey: .cid),
                                        try c.decode(WireAccountChoices.self, forKey: .choices))
             case .accountSwitched:
                 self = .accountSwitched(cid: try c.decode(Int.self, forKey: .cid),
                                         try c.decode(WireAccountSwitchResult.self, forKey: .switched))
+            case .projectMoved:
+                self = .projectMoved(cid: try c.decode(Int.self, forKey: .cid),
+                                     try c.decode(WireProjectMoveResult.self, forKey: .moved))
             }
             return
         }
@@ -1494,14 +1581,15 @@ public extension ServerFrame {
         case .snapshot, .event, .caughtUp: return nil
         case .ack(let cid), .err(let cid, _, _), .page(let cid, _), .newSessionOptions(let cid, _),
              .macEndpoints(let cid, _), .recentlyClosed(let cid, _), .conversations(let cid, _),
-             .searchHits(let cid, _), .session(let cid, _), .phoneRequest(let cid, _),
+             .searchHits(let cid, _), .session(let cid, _), .sessionWorktree(let cid, _, _), .phoneRequest(let cid, _),
              .intakeDetail(let cid, _), .intakePlan(let cid, _), .intakeThread(let cid, _), .intakeReview(let cid, _), .fileChunk(let cid, _), .hostList(let cid, _),
              .hostInfo(let cid, _), .delegateStarted(let cid, _), .delegateNotice(let cid, _),
              .delegateOutput(let cid, _, _, _), .delegateExit(let cid, _), .delegateRuns(let cid, _),
              .delegatePatch(let cid, _), .delegateApplied(let cid, _), .recipes(let cid, _),
              .recipeCheck(let cid, _), .hostDisk(let cid, _), .infraProgress(let cid, _),
              .infraMachine(let cid, _), .infraList(let cid, _, _, _), .infraDoctor(let cid, _), .infraDone(let cid),
-             .infraBudget(let cid, _), .accountChoices(let cid, _), .accountSwitched(let cid, _):
+             .infraBudget(let cid, _), .infraSeedKey(let cid, _), .accountChoices(let cid, _), .accountSwitched(let cid, _),
+             .projectMoved(let cid, _):
             return cid
         }
     }

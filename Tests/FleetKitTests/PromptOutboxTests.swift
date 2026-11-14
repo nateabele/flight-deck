@@ -132,4 +132,58 @@ final class PromptOutboxTests: XCTestCase {
         outbox.fail(UUID(), "nope")
         XCTAssertTrue(outbox.entries.isEmpty)
     }
+
+    // MARK: Slash commands
+
+    private func command(_ id: String, _ name: String) -> TimelineItem {
+        TimelineItem(id: id, kind: .systemNotice, status: .complete,
+                     body: .init(text: name, tool: "command-name"))
+    }
+
+    /// The reported loss (2026-11-11): the phone's session sheet typed
+    /// `/switch-account <uuid>`, the command ran and moved the tab, and 104 s later the entry
+    /// was reported `neverApplied`. A slash command never becomes a `.userTurn`: claude writes
+    /// it as a `<command-name>` record, and for a plugin command leaves `<command-args>` empty,
+    /// so only the command's name can be matched.
+    func testASlashCommandIsRetiredByItsCommandRecord() {
+        var outbox = PromptOutbox()
+        let token = UUID()
+        outbox.add(id: token, text: "/switch-account 8598C1EE-8B6F-419F-B836-D08992571779",
+                   alreadyShowing: [])
+        outbox.deliver(token)
+
+        outbox.reconcile(with: [command("10#0", "/compact")])
+        XCTAssertEqual(outbox.entries.map(\.id), [token], "another command confirms nothing")
+
+        outbox.reconcile(with: [command("10#0", "/compact"), command("50#0", "/switch-account")])
+        XCTAssertTrue(outbox.entries.isEmpty)
+    }
+
+    /// The witness rule holds for commands too: a `/switch-account` already in the
+    /// conversation is an earlier run, not this one.
+    func testASlashCommandIsNotRetiredByAnEarlierRunOfTheSameCommand() {
+        let existing = [command("10#0", "/switch-account")]
+        var outbox = PromptOutbox()
+        let token = UUID()
+        outbox.add(id: token, text: "/switch-account work", alreadyShowing: existing)
+        outbox.deliver(token)
+
+        outbox.reconcile(with: existing)
+        XCTAssertEqual(outbox.entries.map(\.id), [token])
+
+        outbox.reconcile(with: existing + [command("90#0", "/switch-account")])
+        XCTAssertTrue(outbox.entries.isEmpty)
+    }
+
+    /// Only a message that IS a command matches a command record: prose that mentions one
+    /// waits for its own turn.
+    func testProseIsNotRetiredByACommandRecord() {
+        var outbox = PromptOutbox()
+        let token = UUID()
+        outbox.add(id: token, text: "please run /compact", alreadyShowing: [])
+        outbox.deliver(token)
+
+        outbox.reconcile(with: [command("10#0", "/compact")])
+        XCTAssertEqual(outbox.entries.map(\.id), [token])
+    }
 }

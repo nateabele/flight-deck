@@ -82,7 +82,8 @@ struct ReleasedBar: View {
 
     @ViewBuilder
     private var dismissButton: some View {
-        // Not destructive: `discard` only hides a released intake; its record stays on disk.
+        // Not destructive: Dismiss archives a released intake (`dismissReleased`), so Show
+        // Archived lists it and ⌘Z brings it back.
         let button = Button("Dismiss", action: onDismiss)
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier("intake-primary-action")

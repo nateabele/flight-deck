@@ -16,7 +16,7 @@ private final class StubFleet: TimelinePaging, PromptSending, PromptAnswering, P
     private var pendingAcks: [(Result<Void, FleetRequestError>) -> Void] = []
 
     var promptTokens: [UUID] {
-        commands.compactMap { if case .prompt(_, let t, _) = $0 { return t } else { return nil } }
+        commands.compactMap { if case .prompt(_, let t, _, _) = $0 { return t } else { return nil } }
     }
 
     func timelinePage(

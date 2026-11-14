@@ -178,12 +178,26 @@ final class FakeSync: SnapshotMaking, BundleMaking, @unchecked Sendable {
     var snapshots = 0
     /// Every bundle file made, for the test's tearDown to remove.
     var made: [URL] = []
+    /// The worktrees snapshotted and bundled, in order: a companion is one more of each.
+    var snapshotted: [URL] = []
+    var bundled: [URL] = []
+    /// Gives every repo but "proj" a store and key of its own (for a companion's tips).
+    var distinctRepos = false
+    /// A snapshot error per worktree path, as the real snapshotter refuses LFS or a dirty submodule.
+    var failures: [String: Error] = [:]
     func snapshot(worktree: URL, host: String, include: [String]) async throws -> SnapshotRef {
         snapshots += 1
-        return SnapshotRef(repoRoot: "root", wtKey: "wt", worktreeName: worktree.lastPathComponent,
-                           commit: "c\(snapshots)", tree: "t\(snapshots)")
+        snapshotted.append(worktree)
+        if let failure = failures[worktree.path] { throw failure }
+        // Every repo its own store and key (the main tree's are "root" and "wt", as ever), so a
+        // test can tell the companion's `sync.tips` from the main tree's.
+        let main = !distinctRepos || worktree.lastPathComponent == "proj"
+        return SnapshotRef(repoRoot: main ? "root" : "root-\(worktree.lastPathComponent)",
+                           wtKey: main ? "wt" : "wt-\(worktree.lastPathComponent)",
+                           worktreeName: worktree.lastPathComponent, commit: "c\(snapshots)", tree: "t\(snapshots)")
     }
     func bundle(worktree: URL, snapshot: SnapshotRef, haves: [String]) async throws -> URL {
+        bundled.append(worktree)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("fd-bundle-\(UUID().uuidString)")
         try Data("bundle".utf8).write(to: file)
         made.append(file)
@@ -225,7 +239,18 @@ final class FakeConfig: DelegateConfigLoading {
 
 struct FakeWorktrees: WorktreeLocating {
     var root = URL(fileURLWithPath: "/w/proj")
-    func locate(cwd: URL) async throws -> (worktree: URL, subdir: String) { (root, "") }
+    /// Other repositories, by top level: a directory in one resolves to it. Everything else is
+    /// in `root`, as it always was.
+    var repos: [String] = []
+    /// Directories that are in no git repository.
+    var missing: [String] = []
+    func locate(cwd: URL) async throws -> (worktree: URL, subdir: String) {
+        if missing.contains(cwd.path) { throw CocoaError(.fileNoSuchFile) }
+        if let top = repos.first(where: { cwd.path == $0 || cwd.path.hasPrefix($0 + "/") }) {
+            return (URL(fileURLWithPath: top), "")
+        }
+        return (root, "")
+    }
     func ignored(_ paths: [String], in worktree: URL) async -> Set<String> { [] }
 }
 
@@ -325,6 +350,22 @@ final class DelegationServiceTests: XCTestCase {
     }
 
     private func hostRunID() -> String { "h\(mini.nextRun)" }
+
+    /// A run that reaches a host mid-seed asks for its tips only once the seed has ended, so
+    /// it sends what the seed lacks rather than the whole history (the 5x first-sync case).
+    func testARunWaitsForItsHostsSeedBeforeAskingForTips() async throws {
+        let gate = SeedGate()
+        var deps = dependencies()
+        deps.seedGate = gate
+        service = DelegationService(registry: RunRegistry(file: nil), dependencies: deps)
+        gate.begin(host: "mini")
+        let frames = send(.run(WireDelegateRun(cwd: "/w/proj", host: "mini", command: ["make"])))
+        for _ in 0..<200 { await Task.yield() }
+        XCTAssertFalse(mini.requests.contains { Self.op($0) == "sync.tips" }, "tips held while the seed runs: \(mini.requests)")
+        gate.end(host: "mini")
+        _ = try await started(frames)
+        XCTAssertEqual(mini.requests.map(Self.op).prefix(3), ["sync.tips", "sync.push", "run.start"])
+    }
 
     func testRunStreamsAndExitsWithRemoteCode() async throws {
         let frames = send(.run(WireDelegateRun(cwd: "/w/proj", host: "mini", command: ["make", "test"])))
@@ -674,6 +715,155 @@ final class DelegationServiceTests: XCTestCase {
         _ = try await started(frames)
         XCTAssertNil(service.registry.runs.first?.recipe)
         XCTAssertEqual(service.registry.runs.first?.host, "mini")
+    }
+
+    // MARK: Companion repos (--include-repo)
+
+    private func companionService(repos: [String] = ["/w/jsengine", "/w/a", "/w/b", "/w/c"], missing: [String] = []) {
+        sync.distinctRepos = true
+        makeService(worktrees: FakeWorktrees(repos: repos, missing: missing))
+    }
+
+    private func ops() -> [String] { mini.requests.map(Self.op) }
+
+    /// The companion is snapshotted and pushed like the main tree, each into its own host store,
+    /// before the run starts, and its pin rides in the ref `run.start` carries.
+    func testIncludeRepoShipsTheCompanionBeforeTheRunStarts() async throws {
+        companionService()
+        let frames = send(.run(WireDelegateRun(cwd: "/w/proj", host: "mini", command: ["mix test"],
+                                               includeRepos: ["../jsengine"])))
+        let id = try await started(frames)
+
+        XCTAssertEqual(sync.snapshotted.map(\.path), ["/w/proj", "/w/jsengine"])
+        XCTAssertEqual(sync.bundled.map(\.path), ["/w/proj", "/w/jsengine"], "each bundle is made from its own repo")
+        XCTAssertEqual(ops(), ["sync.tips", "sync.push", "sync.tips", "sync.push", "run.start"])
+        XCTAssertEqual(mini.requests[0], .syncTips(repoRoot: "root", wtKey: "wt"))
+        XCTAssertEqual(mini.requests[2], .syncTips(repoRoot: "root-jsengine", wtKey: "wt-jsengine"),
+                       "against the companion's own store and key")
+        guard case .runStart(let ref, _, _, true) = mini.requests[4] else { return XCTFail("\(mini.requests)") }
+        XCTAssertEqual(ref.companions.map(\.dest), ["../jsengine"])
+        XCTAssertEqual(ref.companions.first?.ref.repoRoot, "root-jsengine")
+        let record = try XCTUnwrap(service.registry.run(id))
+        XCTAssertEqual(record.includeRepos, [CompanionSource(path: "/w/jsengine", dest: "../jsengine")])
+        XCTAssertEqual(record.snapshot?.companions.count, 1)
+    }
+
+    /// delegate.toml's, then the recipe's, then the command line's; the same repo and dest twice
+    /// is one companion; paths in the file are the worktree's, on the command line the cwd's.
+    func testIncludeReposMergeInOrderAndDedupe() async throws {
+        companionService()
+        config.config = DelegateConfig(defaultHost: "mini", includeRepos: ["../a"],
+                                       recipes: ["t": Recipe(run: "mix test", includeRepos: ["../b:vendor/b"])])
+        let frames = send(.run(WireDelegateRun(cwd: "/w/proj/sub", recipe: "t", includeRepos: ["../../a", "/w/c"])))
+        _ = try await started(frames)
+        XCTAssertEqual(sync.snapshotted.map(\.path), ["/w/proj", "/w/a", "/w/b", "/w/c"])
+        guard case .runStart(let ref, _, _, _) = mini.requests.last else { return XCTFail("\(mini.requests)") }
+        XCTAssertEqual(ref.companions.map(\.dest), ["../a", "vendor/b", "../c"])
+    }
+
+    func testTwoReposForOneDestIsAConflict() async throws {
+        companionService()
+        let frames = send(.run(WireDelegateRun(cwd: "/w/proj", host: "mini", command: ["x"],
+                                               includeRepos: ["../a:../x", "../b:../x"])))
+        try await until { frames.all.contains(where: terminal) }
+        guard case .err(1, "include_repo_conflict", let message?) = frames.all.last else { return XCTFail("\(frames.all)") }
+        XCTAssertTrue(message.contains("../x") && message.contains("/w/a") && message.contains("/w/b"), message)
+        XCTAssertTrue(mini.requests.isEmpty)
+        XCTAssertEqual(sync.snapshots, 0, "refused before anything is snapshotted")
+    }
+
+    func testBadIncludeReposAreRefusedBeforeAnythingIsSent() async throws {
+        companionService(missing: ["/w/nowhere"])
+        let cases: [(String, String)] = [
+            ("../nowhere", "is not in a git repository"),
+            (".", "is the worktree being run"),               // resolves to /w/proj
+            ("sub/deeper", "is the worktree being run"),      // inside it
+            ("../a:../../x", "include-repo ../../x"),         // dest escapes the slot
+            ("../a:../proj", "include-repo ../proj"),         // dest is the worktree itself
+            ("../a:", "expected <path> or <path>:<dest>"),
+        ]
+        for (spec, fragment) in cases {
+            let frames = send(.run(WireDelegateRun(cwd: "/w/proj", host: "mini", command: ["x"], includeRepos: [spec])))
+            try await until("\(spec) refused") { frames.all.contains(where: terminal) }
+            guard case .err(1, "invalid_include_repo", let message?) = frames.all.last else { return XCTFail("\(spec): \(frames.all)") }
+            XCTAssertTrue(message.contains(fragment), "\(spec): \(message)")
+        }
+        XCTAssertTrue(mini.requests.isEmpty)
+        XCTAssertEqual(sync.snapshots, 0)
+    }
+
+    /// `exec` syncs nothing, so a companion could never arrive: the app refuses it for a raw
+    /// request too (the CLI refuses it by name before it gets this far).
+    func testExecRefusesIncludeRepoAndIgnoresConfiguredOnes() async throws {
+        companionService()
+        let refused = send(.exec(WireDelegateRun(cwd: "/w/proj", host: "mini", command: ["ls"], includeRepos: ["../a"])))
+        try await until { refused.all.contains(where: terminal) }
+        guard case .err(1, "invalid_include_repo", let message?) = refused.all.last else { return XCTFail("\(refused.all)") }
+        XCTAssertTrue(message.contains("exec"), message)
+        XCTAssertEqual(sync.snapshots, 0)
+
+        // delegate.toml's include_repos are for runs that sync; exec just runs.
+        config.config = DelegateConfig(defaultHost: "mini", includeRepos: ["../a"])
+        let plain = send(.exec(WireDelegateRun(cwd: "/w/proj", command: ["ls"])))
+        _ = try await started(plain)
+        XCTAssertEqual(sync.snapshotted.map(\.path), ["/w/proj"], "exec snapshots only for its workspace identity")
+        XCTAssertFalse(ops().contains("sync.push"))
+    }
+
+    /// A refusal of the companion's own snapshot (LFS, a dirty submodule) names the repo.
+    func testACompanionSnapshotRefusalNamesTheCompanion() async throws {
+        companionService()
+        sync.failures["/w/jsengine"] = DelegationError(code: "lfs_unsupported", message: "LFS repos are not supported for delegation yet — run it locally")
+        let frames = send(.run(WireDelegateRun(cwd: "/w/proj", host: "mini", command: ["x"], includeRepos: ["../jsengine"])))
+        try await until { frames.all.contains(where: terminal) }
+        guard case .err(1, "lfs_unsupported", let message?) = frames.all.last else { return XCTFail("\(frames.all)") }
+        XCTAssertTrue(message.contains("/w/jsengine"), message)
+        XCTAssertFalse(ops().contains("run.start"))
+    }
+
+    /// `sync <service>` re-ships the companions the service was started with, as it re-ships
+    /// `include`, and the host re-applies the whole ref.
+    func testSyncReshipsTheStoredCompanions() async throws {
+        companionService()
+        let up = send(.up(WireDelegateRun(cwd: "/w/proj", host: "mini", command: ["serve"], includeRepos: ["../jsengine:vendor/js"])))
+        let id = try await started(up)
+        mini.requests.removeAll()
+        sync.snapshotted.removeAll()
+
+        let synced = send(.sync(service: id, cwd: "/w/proj"), as: .human)
+        try await until { synced.all.contains(where: self.terminal) }
+        XCTAssertEqual(synced.all.last, .ack(cid: 1))
+        XCTAssertEqual(sync.snapshotted.map(\.path), ["/w/proj", "/w/jsengine"])
+        XCTAssertEqual(ops(), ["sync.tips", "sync.push", "sync.tips", "sync.push", "service.sync"])
+        guard case .serviceSync(_, let ref) = mini.requests.last else { return XCTFail("\(mini.requests)") }
+        XCTAssertEqual(ref.companions.map(\.dest), ["vendor/js"])
+    }
+
+    /// A host that predates `include-repo` would drop the pins and run without the repo; the
+    /// push refuses first. A live link with no capabilities yet (mid-reconnect) is a retry.
+    func testCapabilityRefusal() {
+        let inner = SnapshotRef(repoRoot: "r", wtKey: "k", worktreeName: "js", commit: "c", tree: "t")
+        let plain = SnapshotRef(repoRoot: "r0", wtKey: "k0", worktreeName: "app", commit: "c0", tree: "t0")
+        let pinned = plain.with(companions: [CompanionPin(dest: "../js", ref: inner)])
+        let old: Set<HostCapability> = [.run, .sync, .service, .submodules, .runArgv]
+
+        XCTAssertEqual(DelegationService.pushRefusal(pinned, host: "mini", live: true, capabilities: old)?.code,
+                       "include_repo_unsupported")
+        XCTAssertEqual(DelegationService.pushRefusal(pinned, host: "mini", live: true, capabilities: nil)?.code, "host_unavailable")
+        XCTAssertNil(DelegationService.pushRefusal(pinned, host: "mini", live: true, capabilities: old.union([.includeRepo])))
+        XCTAssertNil(DelegationService.pushRefusal(plain, host: "mini", live: true, capabilities: old))
+        XCTAssertNil(DelegationService.pushRefusal(plain, host: "mini", live: true, capabilities: nil), "nothing to drop")
+        XCTAssertNil(DelegationService.pushRefusal(pinned, host: "mini", live: false, capabilities: nil), "a fake has no helloAck: the host decides")
+    }
+
+    func testHostLinesForCompanionErrors() {
+        XCTAssertEqual(DelegationService.hostLine(code: "include_repo_unsupported", message: "x", host: "mini"),
+                       "mini's Flight Deck predates --include-repo — update Flight Deck on mini, or run it locally")
+        XCTAssertEqual(DelegationService.hostLine(code: "invalid_include_repo", message: "include-repo ../x: bad", host: "mini"),
+                       "mini: include-repo ../x: bad")
+        XCTAssertEqual(DelegationService.hostLine(code: "tree_mismatch", message: "the host's checkout of the include-repo at ../js has tree abc, not the snapshot's def; nothing ran", host: "mini"),
+                       "mini: the host's checkout of the include-repo at ../js has tree abc, not the snapshot's def; nothing ran",
+                       "a mismatch in a companion names it")
     }
 
     func testApplyWithNoResultSaysSo() async throws {

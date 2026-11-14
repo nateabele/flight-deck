@@ -74,7 +74,8 @@ public final class DelegationHost: @unchecked Sendable {
         services = DelegationHostServices(context: DelegationHostContext(
             runner: runner, workspace: workspace, portCheck: portCheck, screen: screen,
             isConnected: { live.contains($0) }))
-        capabilities = [.run, .sync, .service, .submodules, .runArgv] + (screenSupported ? [.screen] : [])
+        capabilities = [.run, .sync, .service, .submodules, .includeRepo, .runArgv]
+            + (workspace is Workspace ? [.seed] : []) + (screenSupported ? [.screen] : [])
     }
 
     /// hostd's wiring: the workspace store and the run spools under the state root, the
@@ -280,6 +281,13 @@ public final class DelegationHost: @unchecked Sendable {
         case .workspacePrune(let repoRoot):
             try await workspace.prune(controller: slot, repoRoot: repoRoot)
             return Routed(reply: .workspacePrune)
+
+        case .syncSeed(let seed):
+            // Advertised only for the concrete store, which is the one that can fetch.
+            guard let store = workspace as? Workspace else {
+                throw DelegationError(code: "not_implemented", message: "sync.seed is not served by this host")
+            }
+            return Routed(reply: .syncSeed(try await store.seed(controller: slot, request: seed)))
 
         case .portCheck, .portOpen, .serviceDown, .serviceSync, .screenStatus:
             let mux = connection.mux

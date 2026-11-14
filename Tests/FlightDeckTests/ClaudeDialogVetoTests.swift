@@ -64,6 +64,10 @@ final class ClaudeDialogVetoTests: XCTestCase {
         "busy-queued-message", "busy-streaming-no-box", "busy-streaming-no-marker",
         // A lone question's answer just committed: the turn resumes with an empty box.
         "question-typed-single-committed", "question-single-committed-no-review",
+        // One idle composer read two ways: as libghostty's whole-area read, which a stale
+        // soft-wrap flag glued to its bottom rule, and as physical rows. Not a dialog either
+        // way. `StaleSoftWrapViewportTests` is about the difference.
+        "idle-stale-softwrap.ghostty-read", "idle-stale-softwrap.rows",
     ]
 
     /// **Every `*.captured.txt` in `Fixtures/Claude` must appear in one of the two lists

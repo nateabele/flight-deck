@@ -85,6 +85,36 @@ final class SQLiteSearchIndex: SearchIndex {
             try createSchema()
             for move in carried { try? insertMove(move) }
         }
+        try? capOverlongNames()
+    }
+
+    /// Trims names stored before `SearchIndexBuilder` cut corpus fallbacks with `fallbackName`.
+    ///
+    /// Only names longer than `AgentTitle.maxLength` are touched: no rename and no claude
+    /// title can be that long, so such a name can only be an uncut first message. In place
+    /// rather than by bumping `schemaVersion`, because a rebuild re-reads every transcript —
+    /// hundreds of megabytes — to fix a handful of rows. Idempotent: once cut, a name is 100
+    /// characters and never selected again, so running on every open costs one indexless
+    /// scan of a table of a few hundred rows.
+    private func capOverlongNames() throws {
+        let select = try prepare(
+            "SELECT conversation_id, name FROM conversation WHERE length(name) > \(AgentTitle.maxLength)"
+        )
+        var overlong: [(id: String, name: String)] = []
+        while sqlite3_step(select) == SQLITE_ROW {
+            overlong.append((text(select, 0), text(select, 1)))
+        }
+        sqlite3_finalize(select)
+
+        for row in overlong {
+            guard let name = Self.fallbackName(row.name) else { continue }
+            let update = try prepare("UPDATE conversation SET name = ? WHERE conversation_id = ?")
+            bind(update, 1, name)
+            bind(update, 2, row.id)
+            let done = sqlite3_step(update) == SQLITE_DONE
+            sqlite3_finalize(update)
+            guard done else { throw failure() }
+        }
     }
 
     deinit { close() }
@@ -304,6 +334,13 @@ final class SQLiteSearchIndex: SearchIndex {
         sqlite3_bind_int(statement, Int32(2 + projects.count), Int32(limit))
 
         let names = try conversationNames()
+        var fallbacks: [String: String?] = [:]
+        func unnamed(_ conversation: String) -> String? {
+            if let known = fallbacks[conversation] { return known }
+            let name = firstUserMessage(inConversation: conversation).flatMap(Self.fallbackName)
+            fallbacks[conversation] = .some(name)
+            return name
+        }
         var hits: [TranscriptHit] = []
         while sqlite3_step(statement) == SQLITE_ROW {
             let conversation = text(statement, 1)
@@ -313,9 +350,13 @@ final class SQLiteSearchIndex: SearchIndex {
                 rowID: sqlite3_column_int64(statement, 0),
                 conversationID: conversation,
                 projectPath: text(statement, 2),
-                // Falls back to the conversation id's leading segment, which is what the
-                // sidebar shows for an unnamed conversation too.
-                conversationName: names[conversation]?.name ?? String(conversation.prefix(8)),
+                // A conversation with no name row yet (a running tab's watcher indexes its
+                // messages, never its name, until the backfill reaches it) is named by what
+                // the user first asked, as the backfill would; the id's leading segment only
+                // when it holds no user message at all.
+                conversationName: names[conversation]?.name
+                    ?? unnamed(conversation)
+                    ?? String(conversation.prefix(8)),
                 snippet: text(statement, 6),
                 timestamp: Date(timeIntervalSince1970: sqlite3_column_double(statement, 3)),
                 offset: Int(sqlite3_column_int64(statement, 4)),
@@ -342,6 +383,27 @@ final class SQLiteSearchIndex: SearchIndex {
             ))
         }
         return hits
+    }
+
+    /// The earliest user message indexed for `id`, or nil.
+    private func firstUserMessage(inConversation id: String) -> String? {
+        guard let statement = try? prepare(
+            "SELECT text FROM message WHERE conversation_id = ? AND role = 'user' "
+            + "ORDER BY timestamp, offset LIMIT 1"
+        ) else { return nil }
+        defer { sqlite3_finalize(statement) }
+        bind(statement, 1, id)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+        return text(statement, 0)
+    }
+
+    /// A first message as a name: its first non-empty line, cut at 100 characters, the cap a
+    /// sidebar title has. nil for a message with no text.
+    static func fallbackName(_ message: String) -> String? {
+        guard let line = message.split(whereSeparator: \.isNewline)
+            .lazy.map({ $0.trimmingCharacters(in: .whitespaces) }).first(where: { !$0.isEmpty })
+        else { return nil }
+        return line.count > 100 ? String(line.prefix(99)) + "…" : line
     }
 
     func conversationNames() throws -> [String: IndexedConversation] {

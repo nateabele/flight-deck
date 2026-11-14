@@ -44,6 +44,74 @@ final class AnswerFrameCodingTests: XCTestCase {
         XCTAssertNil(try object(bare)["agent"])
     }
 
+    /// `voice` shares the flattened object with `PromptAnswer`; both answer shapes are covered
+    /// so a key collision with `.option`'s or `.answers`'s keys would show here.
+    func testVoiceAnswerRoundTrips() throws {
+        let answers: [PromptAnswer] = [.allow, .answers([[AnswerSelection(index: 0, label: "Red")]])]
+        for answer in answers {
+            let sent = ClientFrame.cmd(cid: 3, .answerPrompt(
+                id: session, token: token, call: "toolu_A", answer: answer, voice: true))
+            XCTAssertEqual(try object(sent)["voice"] as? Bool, true)
+            let back = try JSONDecoder().decode(ClientFrame.self, from: JSONEncoder().encode(sent))
+            XCTAssertEqual(back, sent)
+            guard case .cmd(3, .answerPrompt(_, _, _, _, _, let voice)) = back else { return XCTFail("\(back)") }
+            XCTAssertTrue(voice)
+        }
+    }
+
+    func testAnswerWithoutVoiceKeyDecodesFalse() throws {
+        let line = #"{"t":"cmd","cid":3,"op":"prompt.answer","id":"\#(session.uuidString)","token":"\#(token.uuidString)","call":"toolu_A","answer":"allow"}"#
+        let frame = try JSONDecoder().decode(ClientFrame.self, from: Data(line.utf8))
+        guard case .cmd(3, .answerPrompt(_, _, _, .allow, _, let voice)) = frame else { return XCTFail("\(frame)") }
+        XCTAssertFalse(voice)
+    }
+
+    func testNonVoiceAnswerEncodesNoVoiceKey() throws {
+        for answer: PromptAnswer in [.allow, .answers([[AnswerSelection(index: 0, label: "Red")]])] {
+            let json = try object(.cmd(cid: 3, .answerPrompt(
+                id: session, token: token, call: "toolu_A", answer: answer, voice: false)))
+            XCTAssertNil(json["voice"])
+        }
+    }
+
+    func testAnInterruptIsOneFlatCommandThatRoundTrips() throws {
+        let frame = ClientFrame.cmd(cid: 9, .interruptSession(id: session))
+        let json = try object(frame)
+        XCTAssertEqual(json["op"] as? String, "session.interrupt")
+        XCTAssertEqual(Set(json.keys), ["t", "cid", "op", "id"])
+        XCTAssertEqual(try JSONDecoder().decode(ClientFrame.self, from: JSONEncoder().encode(frame)), frame)
+    }
+
+    /// A model and effort ride a new-session frame only when named, so a plain `+` keeps its bytes.
+    func testANewSessionCarriesAModelAndEffortOnlyWhenNamed() throws {
+        let project = UUID()
+        let named = ClientFrame.cmd(cid: 2, .newSession(
+            project: project, agent: "grok", accountIndex: 0, model: "grok-4.7-build-fast", effort: "low"))
+        XCTAssertEqual(try JSONDecoder().decode(ClientFrame.self, from: JSONEncoder().encode(named)), named)
+        XCTAssertEqual(try object(named)["model"] as? String, "grok-4.7-build-fast")
+        XCTAssertEqual(try object(named)["effort"] as? String, "low")
+        let bare = try object(.cmd(cid: 2, .newSession(project: project, agent: "grok", accountIndex: 0)))
+        XCTAssertNil(bare["model"])
+        XCTAssertNil(bare["effort"])
+    }
+
+    /// A worktree and its base ride a new-session frame only when named, and the reply that names
+    /// the worktree's path round-trips.
+    func testANewSessionCarriesAWorktreeOnlyWhenNamed() throws {
+        let project = UUID()
+        let named = ClientFrame.cmd(cid: 2, .newSession(project: project, worktree: "job", base: "origin/main"))
+        XCTAssertEqual(try JSONDecoder().decode(ClientFrame.self, from: JSONEncoder().encode(named)), named)
+        XCTAssertEqual(try object(named)["worktree"] as? String, "job")
+        XCTAssertEqual(try object(named)["base"] as? String, "origin/main")
+        let bare = try object(.cmd(cid: 2, .newSession(project: project)))
+        XCTAssertNil(bare["worktree"])
+        XCTAssertNil(bare["base"])
+
+        let reply = ServerFrame.sessionWorktree(cid: 2, session, path: "/w/a/.claude/worktrees/job")
+        XCTAssertEqual(try JSONDecoder().decode(ServerFrame.self, from: JSONEncoder().encode(reply)), reply)
+        XCTAssertEqual(reply.correlationID, 2)
+    }
+
     /// **Deny carries nothing, and that is the point.** It is delivered as a single Escape on
     /// the Mac with no screen read, so there is nothing for it to name and nothing a client
     /// could get wrong about it.

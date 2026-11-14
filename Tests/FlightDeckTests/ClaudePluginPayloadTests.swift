@@ -184,7 +184,10 @@ final class ClaudePluginPayloadTests: XCTestCase {
         XCTAssertEqual(recorders.count, 7, "the premise: seven wired events, seven recorder commands")
         XCTAssertEqual(orientation, [#""${CLAUDE_PLUGIN_ROOT}/scripts/session-start.sh""#],
                        "one orientation hook, on SessionStart")
-        XCTAssertEqual(recorders.count + orientation.count, commands.count, "no other hook command")
+        let voiceTurn = commands.filter { $0.contains("voice-turn.sh") }
+        XCTAssertEqual(voiceTurn, Array(repeating: #""${CLAUDE_PLUGIN_ROOT}/scripts/voice-turn.sh""#, count: 3),
+                       "one voice-turn hook each on UserPromptSubmit, PostToolUse and Stop")
+        XCTAssertEqual(recorders.count + orientation.count + voiceTurn.count, commands.count, "no other hook command")
 
         for command in orientation {
             let printed = try output(

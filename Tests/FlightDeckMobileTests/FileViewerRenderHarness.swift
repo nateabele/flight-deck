@@ -57,8 +57,11 @@ final class FileViewerRenderHarness: XCTestCase {
         try await peers.send(to: tab, text: "hi")
         ```
         """
-        let swift = (1...80).map { i in i == 42 ? "    let answer = try await connector.requestFile(session: id, path: path)" : "    // line \(i) of the file, with some ordinary code-ish text" }
-            .joined(separator: "\n")
+        // Real source, so the highlighting has keywords, strings, comments and types to colour.
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/FlightDeckMobile/FileViewerModel.swift")
+        let swift = try String(contentsOf: source, encoding: .utf8)
+            .split(separator: "\n", omittingEmptySubsequences: false).prefix(120).joined(separator: "\n")
         let log = (1...60).map { "2026-10-25 12:47:\(String(format: "%02d", $0 % 60)) build step \($0) finished in \($0 * 37) ms; nothing to report." }
             .joined(separator: "\n")
         let image = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 800)).image { ctx in
@@ -68,7 +71,8 @@ final class FileViewerRenderHarness: XCTestCase {
 
         let cases: [(String, String, Reader)] = [
             ("markdown", "skills/SKILL.md", Reader(Data(markdown.utf8))),
-            ("code", "Sources/FleetConnector.swift:42", Reader(Data(swift.utf8))),
+            ("code", "Sources/FileViewerModel.swift:42", Reader(Data(swift.utf8))),
+            ("code-top", "Sources/FileViewerModel.swift", Reader(Data(swift.utf8))),
             ("text", "build.log", Reader(Data(log.utf8))),
             ("image", "assets/photo.jpg", Reader(image, downsampled: true)),
         ]

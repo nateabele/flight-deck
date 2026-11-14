@@ -27,11 +27,13 @@ struct FlightControlSidebarIndicator: View, Equatable {
         case .idle:
             EmptyView()
         case .working:
-            // Pulses while a round runs. With Reduce Motion it is still, and the accent tint
-            // alone says "alive" — the glyph is different from the attention one either way.
-            Image(systemName: "list.bullet.clipboard")
+            // An intake running: its own glyph, in green, used nowhere else in the sidebar, so it
+            // never reads as a tab's status or as a plan needing you (the orange clipboard).
+            // Pulses while a round runs; with Reduce Motion it is still, and green alone says
+            // "running".
+            Image(systemName: Self.workingSymbol)
                 .imageScale(.small)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Self.workingColor)
                 .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
                 .modifier(Described(status: status))
         case .needsYou:
@@ -51,6 +53,10 @@ struct FlightControlSidebarIndicator: View, Equatable {
             .modifier(Described(status: status))
         }
     }
+
+    /// An intake running in this project: Flight Control's own mark, not a tab's.
+    static let workingSymbol = "airplane.departure"
+    static let workingColor = Color.green
 
     /// Hover help and the VoiceOver label; the row is one combined element, so the header adds
     /// the same words to its own label.

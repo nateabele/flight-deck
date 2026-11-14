@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 import IntakeKit
 
@@ -18,7 +19,7 @@ final class ThreadTurnExecutorTests: XCTestCase {
         try FileManager.default.removeItem(at: dir)
         let runner = Spy(CommandResult(stdout: Self.stream("{}"), stderr: "", exitCode: 0))
         do {
-            _ = try await ThreadTurnExecutor(runner: runner, environment: [:], userHome: URL(fileURLWithPath: "/nonexistent-fd-home"))
+            _ = try await ThreadTurnExecutor(runner: runner, environment: [:], userHome: URL(fileURLWithPath: "/nonexistent-fd-home"), sandbox: .disabled)
                 .run(request())
             XCTFail("expected the run to refuse")
         } catch {}
@@ -47,7 +48,7 @@ final class ThreadTurnExecutorTests: XCTestCase {
         let answer = #"{"reply":"Because [cite:cp1.d0].","decision":null,"actions":null}"#
         let runner = Spy(CommandResult(stdout: Self.stream(answer), stderr: "", exitCode: 0))
         let outcome = try await ThreadTurnExecutor(runner: runner, environment: ["PATH": "/usr/bin"],
-                                                   userHome: URL(fileURLWithPath: "/nonexistent-fd-home"))
+                                                   userHome: URL(fileURLWithPath: "/nonexistent-fd-home"), sandbox: .disabled)
             .run(request(resume: "S0"))
 
         XCTAssertEqual(outcome, .answered(ThreadAnswer(reply: "Because [cite:cp1.d0]."), sessionID: "S1"))
@@ -72,7 +73,7 @@ final class ThreadTurnExecutorTests: XCTestCase {
         let runnerToken = "intake-runner:\(UUID().uuidString).abc123"
         let runner = Spy(CommandResult(stdout: Self.stream(#"{"reply":"x","decision":null,"actions":null}"#), stderr: "", exitCode: 0))
         _ = try await ThreadTurnExecutor(runner: runner, environment: ["PATH": "/usr/bin", "FLIGHT_DECK_CALLER": runnerToken],
-                                         userHome: URL(fileURLWithPath: "/nonexistent-fd-home")).run(request())
+                                         userHome: URL(fileURLWithPath: "/nonexistent-fd-home"), sandbox: .disabled).run(request())
         let env = try XCTUnwrap(runner.calls.first?.environment)
         XCTAssertEqual(env["FLIGHT_DECK_CALLER"], ThreadTurnExecutor.agentCaller)
         XCTAssertEqual(ThreadTurnExecutor.agentCaller, "thread-agent:none")
@@ -85,11 +86,48 @@ final class ThreadTurnExecutorTests: XCTestCase {
         let runner = Spy(CommandResult(stdout: Data(), stderr: "", exitCode: 1))
         var r = request()
         r.agent = .opencode
-        _ = try await ThreadTurnExecutor(runner: runner, environment: [:], userHome: URL(fileURLWithPath: "/nonexistent-fd-home"))
+        _ = try await ThreadTurnExecutor(runner: runner, environment: [:], userHome: URL(fileURLWithPath: "/nonexistent-fd-home"), sandbox: .disabled)
             .run(r)
         let config = try XCTUnwrap(runner.calls.first?.environment["OPENCODE_CONFIG_CONTENT"])
         let escaped = r.readable[0].path.replacingOccurrences(of: "/", with: "\\/")
         XCTAssertTrue(config.contains(#""external_directory":{"*":"deny",""# + escaped + #"\/*":"allow"}"#), config)
+    }
+
+    /// Stream C: every turn runs inside the agent sandbox — the CLI found on the turn's PATH, run
+    /// by `sandbox-exec` with the repo and the workspace readable — and the scratch it ran with
+    /// is gone once the turn ends.
+    func testATurnRunsInsideTheAgentSandbox() async throws {
+        let bin = dir.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let cli = bin.appendingPathComponent("claude")
+        try Data("#!/bin/sh\n".utf8).write(to: cli)
+        chmod(cli.path, 0o755)
+        let runner = Spy(CommandResult(stdout: Self.stream(#"{"reply":"x","decision":null,"actions":null}"#), stderr: "", exitCode: 0))
+        let sandbox = AgentSandbox(sandboxExecPath: "/usr/bin/sandbox-exec", userHome: dir.appendingPathComponent("home"),
+                                   tempRoot: dir.appendingPathComponent("tmp"))
+        _ = try await ThreadTurnExecutor(runner: runner, environment: ["PATH": bin.path],
+                                         userHome: URL(fileURLWithPath: "/nonexistent-fd-home"), sandbox: sandbox).run(request())
+        let call = try XCTUnwrap(runner.calls.first)
+        XCTAssertEqual(call.executable, "/usr/bin/sandbox-exec")
+        XCTAssertTrue(call.arguments.contains(cli.path), "the CLI as found on PATH")
+        XCTAssertTrue(call.arguments.contains(HeadlessCommand.claudeThreadReadTools), "its own argv rides along")
+        XCTAssertTrue(call.arguments.contains { $0.hasPrefix("READ_") && $0.hasSuffix("=/repo") }, "\(call.arguments)")
+        XCTAssertTrue(call.arguments.contains { $0.hasPrefix("READ_") && $0.hasSuffix(self.dir.appendingPathComponent("workspace").path) })
+        XCTAssertEqual(call.environment["FLIGHT_DECK_CALLER"], ThreadTurnExecutor.agentCaller)
+        let scratch = try XCTUnwrap(call.environment["TMPDIR"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: scratch), "cleaned up after the turn")
+    }
+
+    /// No `sandbox-exec`, no turn: the agent is refused with the reason, never run unconfined.
+    func testATurnWithoutSandboxExecIsRefused() async throws {
+        let runner = Spy(CommandResult(stdout: Data(), stderr: "", exitCode: 0))
+        let outcome = try await ThreadTurnExecutor(runner: runner, environment: ["PATH": "/bin"],
+                                                   userHome: URL(fileURLWithPath: "/nonexistent-fd-home"),
+                                                   sandbox: AgentSandbox(sandboxExecPath: "/nonexistent/sandbox-exec"))
+            .run(request())
+        guard case .failed(let diagnosis, _) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertTrue(diagnosis.detail.contains("never runs unconfined"), diagnosis.detail)
+        XCTAssertTrue(runner.calls.isEmpty)
     }
 
     /// An answer that isn't a thread answer is the agent's to fix: malformed, with the reason
@@ -127,7 +165,8 @@ final class ThreadTurnExecutorTests: XCTestCase {
                                         earlier: [], workspace: workspace, moved: false, diffs: [])
         XCTAssertTrue(prompt.contains(AgentVocabulary.rule))
         XCTAssertFalse(prompt.lowercased().contains("bead"))
-        XCTAssertTrue(prompt.contains("you have no shell in this thread"), "grok reads files only")
+        XCTAssertTrue(prompt.contains("run reading commands"), "grok has a shell in the sandbox")
+        XCTAssertTrue(prompt.contains("update the plan's `fd-arch` block"), "a diff that changes the code keeps the block current")
         XCTAssertFalse(ThreadPrompts.retry(["x"]).lowercased().contains("bead"))
     }
 }

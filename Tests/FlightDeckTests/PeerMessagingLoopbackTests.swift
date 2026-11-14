@@ -71,6 +71,18 @@ final class PeerMessagingLoopbackTests: XCTestCase {
             return ((try? String(contentsOf: path, encoding: .utf8)) ?? "").contains("host_accepted")
         }
     }
+    func testAnIdenticalResendIsSuppressedAndReportedAsADuplicate() async throws {
+        let address = try XCTUnwrap(peers.endpointAddress(for: second.id))
+        let request = WirePeerRequest(operation: "send", target: address, message: "LOOPBACK_RESEND_ONCE")
+        let original = try await peers.request(request, caller: .session(first.id))
+        XCTAssertFalse(original.contains("duplicate"))
+        let repeated = try await peers.request(request, caller: .session(first.id))
+        XCTAssertTrue(repeated.contains("\"duplicate\":true"))
+        XCTAssertTrue(repeated.contains("firstSentSecondsAgo"))
+        try await waitFor { self.spy.sent.contains(where: { $0.contains("LOOPBACK_RESEND_ONCE") }) }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(spy.sent.filter { $0.contains("LOOPBACK_RESEND_ONCE") }.count, 1)
+    }
     func testAQueuedMessageDoesNotTypeIntoAPermissionDialog() async throws {
         let address = try XCTUnwrap(peers.endpointAddress(for: second.id))
         spy.showOptions(["Allow", "Deny"])

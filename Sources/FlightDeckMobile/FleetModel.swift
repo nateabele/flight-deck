@@ -59,6 +59,45 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
     /// The pending debounced fleet save, if one is scheduled. See `scheduleFleetSave()`.
     @ObservationIgnored private var fleetSave: Task<Void, Never>?
     @ObservationIgnored private var connector: FleetConnector?
+    /// Voice mode's hook on every `.promptTyped`, whether or not the tab has a live timeline
+    /// model. `timelineModels[id]?.promptTyped` only reaches a tab someone has opened, and a
+    /// prompt spoken from the lock screen is exactly one nobody opened.
+    @ObservationIgnored var onPromptTyped: ((_ session: UUID, _ token: UUID) -> Void)?
+    /// Voice mode's hook on the session list. `previous` is `nil` for every update during a
+    /// resync (from `.connected` until the connector is caught up), so the listener treats them
+    /// as a baseline instead of announcing what changed while the phone was away as if it just
+    /// happened. The first update after that window carries the real previous list.
+    @ObservationIgnored var onSessionsChanged: ((_ previous: [WireSession]?, _ next: [WireSession]) -> Void)?
+    /// True from a dial until the connector is caught up: a snapshot applied (`onSnapshot`) or
+    /// the end of a replay (`onCaughtUp`). A whole window rather than "the first update",
+    /// because a resume replays any number of events, all of which happened while away, and
+    /// ends in `caughtUp` without any `onFleet` when nothing changed — so a flag cleared by the
+    /// first update would swallow the first real change after such a reconnect.
+    @ObservationIgnored private var resyncing = true
+    /// Bumped on every resync start so a stale fallback timer cannot end a newer window.
+    @ObservationIgnored private var resyncGeneration = 0
+    /// A snapshot has been applied and its `onFleet` is next: that update is the last baseline.
+    @ObservationIgnored private var snapshotEndsResync = false
+
+    /// Opens the resync window and arms its fallback. A Mac too old to send `caughtUp` answers a
+    /// current resume with nothing at all (see `FleetConnector.apply`), so without a bound the
+    /// window would never close and every change after it would read as baseline.
+    private func beginResync() {
+        resyncing = true
+        snapshotEndsResync = false
+        resyncGeneration += 1
+        let generation = resyncGeneration
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            if self?.resyncGeneration == generation { self?.resyncing = false }
+        }
+    }
+
+    private func endResync() {
+        resyncing = false
+        snapshotEndsResync = false
+        resyncGeneration += 1
+    }
     /// The plan reader's visual fetcher over the shared cache. Lazy because it holds `self`
     /// (weakly) as its fetcher, and not observed: it is a service, not state a view reads.
     @ObservationIgnored private(set) lazy var visualLoader = VisualLoader(fetcher: self)
@@ -70,7 +109,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
     /// into this from inside a `navigationDestination` closure — that is, during a view
     /// update — and an observed mutation there would invalidate the very view that is being
     /// built. Nothing renders this dictionary; the screens observe the models in it.
-    @ObservationIgnored private var timelineModels: [UUID: SessionTimelineModel] = [:]
+    @ObservationIgnored private(set) var timelineModels: [UUID: SessionTimelineModel] = [:]
     /// The tab ids of the open session models in view order, most-recently-viewed last. Bounds
     /// `timelineModels`: everything past the cap that is neither on screen nor holding outstanding
     /// work is dropped and rebuilt on reopen.
@@ -638,7 +677,9 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
     }
 
     /// What the detector needs to know about a session and the link: the fleet's last word on
-    /// the session's activity, and whether the link is up and since when.
+    /// the session's activity, whether it is still in the fleet, and whether the link is up
+    /// and since when. `sessionOpen` read off a stale fleet while offline is harmless: every
+    /// clock it gates is already off without `connectedSince`.
     private func lostMessageContext(for session: UUID) -> LostMessageDetector.Context {
         let wire = fleet.projects.lazy.flatMap(\.sessions).first { $0.id == session }
         var connectedSince: Date?
@@ -646,7 +687,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         return LostMessageDetector.Context(
             session: session, activity: wire?.activity, waitingFor: wire?.waitingFor,
             connection: Self.connectionWord(state), connectedSince: connectedSince,
-            appBuild: Self.appBuild)
+            appBuild: Self.appBuild, sessionOpen: wire != nil)
     }
 
     /// `CFBundleShortVersionString (CFBundleVersion)`, which is what tells the investigating
@@ -774,6 +815,10 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
                               maxPixel: maxPixel, then: completion)
     }
 
+    func projectPath(of session: UUID) -> String? {
+        fleet.projects.first { $0.sessions.contains { $0.id == session } }?.path
+    }
+
     /// Forwarded exactly as `readFile` is; `.disconnected` synchronously with no connector. Only
     /// the visual loader calls this, and only for a plan whose detail says `visuals == true`.
     @discardableResult
@@ -807,6 +852,13 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         }
         guard let connector else { return completion(.failure(.disconnected)) }
         connector.send(command, then: completion)
+    }
+
+    /// Stop the turn a session's agent is running. Forwarded exactly as `sendPrompt` is, minus
+    /// the sent-command memory: an interrupt carries no prompt text to look up later.
+    func interrupt(_ id: UUID, then completion: @escaping (Result<Void, FleetRequestError>) -> Void) {
+        guard let connector else { return completion(.failure(.disconnected)) }
+        connector.send(.interruptSession(id: id), then: completion)
     }
 
     /// Flight Control's commands: forwarded exactly as `sendPrompt` is, and completing
@@ -995,6 +1047,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         // on every event and silently overwriting the pairing this call just wrote.
         connector?.stop()
         let connector = FleetConnector(mac: mac, store: store, deviceName: Self.deviceName)
+        resyncing = true
         // Every dial resumes from what this model holds, not only the first: see `resume`.
         if let resume { connector.restore(fleet: fleet, seq: resume.seq, epoch: resume.epoch) }
         // `MainActor.assumeIsolated`, not `Task { @MainActor in }`. FlightDeckMobile builds in
@@ -1009,7 +1062,10 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         // queue, these must become hops and this comment must go.
         connector.onFleet = { [weak self, weak connector] fleet in
             MainActor.assumeIsolated {
+                let previous = self?.resyncing == true ? nil : self?.fleet.projects.flatMap(\.sessions)
                 self?.fleet = fleet
+                self?.onSessionsChanged?(previous, fleet.projects.flatMap(\.sessions))
+                if self?.snapshotEndsResync == true { self?.endResync() }
                 // Read in the same breath as `fleet`, which is what makes the pair a valid
                 // resume point: the connector's queue is this one, so nothing can land between.
                 if let point = connector?.resumePoint {
@@ -1041,6 +1097,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
                 switch event {
                 case .promptTyped(let id, let token):
                     self?.timelineModels[id]?.promptTyped(token)
+                    self?.onPromptTyped?(id, token)
                 case .promptExpired(let id, let token):
                     self?.timelineModels[id]?.promptExpired(token)
                 case .sessionAdded, .sessionRemoved:
@@ -1072,6 +1129,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
             MainActor.assumeIsolated {
                 self?.state = state
                 if case .connected = state {
+                    self?.beginResync()
                     self?.lastLive = Date()
                     self?.isShowingCache = false
                     // Every model is told, not only the one on screen: `timelineModels` is
@@ -1136,8 +1194,15 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         // every folded event alike, so it cannot say which of the two just happened — and
         // "I threw away my history and took a whole new snapshot" is exactly the fact a
         // stale-card report needs from this end.
+        connector.onCaughtUp = { [weak self] in
+            MainActor.assumeIsolated { self?.endResync() }
+        }
         connector.onSnapshot = { [weak self] seq, reason in
             MainActor.assumeIsolated {
+                // Not `endResync()` yet: the connector fires `onSnapshot` *before* the
+                // `onFleet` for the same snapshot, and that update is still baseline. `onFleet`
+                // ends the window once it has delivered it.
+                self?.snapshotEndsResync = true
                 // A snapshot is the whole fleet, so it is the moment a feed cached for a session
                 // the Mac no longer has can go.
                 if let self {
@@ -1239,7 +1304,7 @@ final class FleetModel: TimelinePaging, PromptSending, PromptAnswering, Presence
         if timelines { timelineModels.values.forEach { $0.persist() } }
     }
 
-    private var isConnected: Bool {
+    var isConnected: Bool {
         if case .connected = state { return true }
         return false
     }

@@ -26,7 +26,18 @@ final class ToolResolverTests: XCTestCase {
     /// launched the tests can never decide a gcloud case.
     func resolver(_ downloader: ToolDownloading = NoDownload(), environment: [String: String] = ["PATH": "/usr/bin:/bin"]) -> ToolResolver {
         ToolResolver(searchPath: [dir.appendingPathComponent("bin")], managedRoot: dir.appendingPathComponent("managed"),
-                     runner: SystemCommandRunner(), downloader: downloader, environment: environment)
+                     runner: SystemCommandRunner(), downloader: downloader, versionTimeout: InfraHarness.processTimeout,
+                     environment: environment)
+    }
+
+    /// A loaded full run starts the fake `tofu` slowly; slower than production's version-check
+    /// limit is still found, not taken for missing.
+    func testASlowFakeToolIsStillFound() async throws {
+        let url = dir.appendingPathComponent("bin/tofu")
+        try "#!/bin/sh\nsleep 5.5\necho 'OpenTofu v1.8.3'\n".write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        let resolved = try await resolver().resolve(.tofu, provision: false)
+        XCTAssertEqual(resolved.source, .path)
     }
 
     func testUsesCompatibleCopyOnPath() async throws {
@@ -119,7 +130,7 @@ final class ToolResolverTests: XCTestCase {
                           assetURL: URL(string: "https://example.invalid/tofu.zip"), sha256: try ToolResolver.sha256(of: zip),
                           versionArgs: ["--version"], managedBinary: "tofu")
         let r = ToolResolver(searchPath: [dir.appendingPathComponent("bin")], managedRoot: dir.appendingPathComponent("managed"),
-                             runner: SystemCommandRunner(), downloader: CopyDownload(file: zip), pins: [.tofu: pin])
+                             runner: SystemCommandRunner(), downloader: CopyDownload(file: zip), pins: [.tofu: pin], versionTimeout: InfraHarness.processTimeout)
         let resolved = try await r.resolve(.tofu, provision: true)
         XCTAssertEqual(resolved.source, .managed)
         XCTAssertEqual(resolved.version, SemVer(major: 1, minor: 8, patch: 11))
@@ -127,7 +138,7 @@ final class ToolResolverTests: XCTestCase {
 
         // Already unpacked: found again without provisioning, and without a downloader.
         let again = try await ToolResolver(searchPath: [], managedRoot: dir.appendingPathComponent("managed"),
-                                           runner: SystemCommandRunner(), downloader: NoDownload(), pins: [.tofu: pin])
+                                           runner: SystemCommandRunner(), downloader: NoDownload(), pins: [.tofu: pin], versionTimeout: InfraHarness.processTimeout)
             .resolve(.tofu, provision: false)
         XCTAssertEqual(again.source, .managed)
     }
@@ -149,7 +160,7 @@ final class ToolResolverTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("bin2"), withIntermediateDirectories: true)
         try fake("tofu", prints: "OpenTofu v1.10.2", in: "bin2")
         let r = ToolResolver(searchPath: [dir.appendingPathComponent("bin"), dir.appendingPathComponent("bin2")],
-                             managedRoot: dir.appendingPathComponent("managed"), runner: SystemCommandRunner(), downloader: NoDownload())
+                             managedRoot: dir.appendingPathComponent("managed"), runner: SystemCommandRunner(), downloader: NoDownload(), versionTimeout: InfraHarness.processTimeout)
         let resolved = try await r.resolve(.tofu, provision: false)
         XCTAssertEqual(resolved.url.path, dir.appendingPathComponent("bin2/tofu").path)
     }
@@ -221,7 +232,7 @@ final class ToolResolverTests: XCTestCase {
     /// has one: the managed aws lives under `~/Library/Caches/dev.flightdeck/tools` instead.
     func testManagedAwsInstallPathHasNoSpaces() throws {
         let r = ToolResolver(searchPath: [], managedRoot: dir.appendingPathComponent("Application Support/tools"),
-                             runner: SystemCommandRunner(), downloader: NoDownload())
+                             runner: SystemCommandRunner(), downloader: NoDownload(), versionTimeout: InfraHarness.processTimeout)
         let aws = try XCTUnwrap(r.managedBinary(for: .aws))
         XCTAssertFalse(aws.path.contains(" "), aws.path)
         XCTAssertTrue(aws.path.hasSuffix("/Library/Caches/dev.flightdeck/tools/aws/2.37.10/aws-cli/aws"), aws.path)
@@ -245,7 +256,7 @@ final class ToolResolverTests: XCTestCase {
         let runner = Recording()
         let r = ToolResolver(searchPath: [], managedRoot: dir.appendingPathComponent("managed"), runner: runner,
                              downloader: CopyDownload(file: pkg), pins: [.aws: pin],
-                             spaceFreeRoot: dir.appendingPathComponent("has space"))
+                             versionTimeout: InfraHarness.processTimeout, spaceFreeRoot: dir.appendingPathComponent("has space"))
         do { _ = try await r.resolve(.aws, provision: true); XCTFail() }
         catch ToolError.downloadFailed(.aws, let why) { XCTAssertTrue(why.contains("space"), why) }
         XCTAssertEqual(runner.calls, [])

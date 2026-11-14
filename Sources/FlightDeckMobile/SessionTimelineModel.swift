@@ -866,7 +866,11 @@ final class SessionTimelineModel {
                 // A refusal is the Mac's own answer; anything else means no answer came.
                 let origin: PromptOutboxEntry.FailureOrigin =
                     if case .server = error { .mac } else if error == .disconnected && !returned { .offline } else { .transport }
-                self.outbox.fail(token, Self.promptMessage(for: error), canRetry: error == .disconnected,
+                // A late `.disconnected` took the frame with it, and the Mac may have it, so it
+                // must not be told "wasn't sent".
+                let message = origin == .transport && error == .disconnected
+                    ? Self.linkDropped : Self.promptMessage(for: error)
+                self.outbox.fail(token, message, canRetry: error == .disconnected,
                                  origin: origin)
             }
         }
@@ -1282,8 +1286,10 @@ final class SessionTimelineModel {
 
     /// The veto, factored out of `blocked` so that method reads as "derive, record, return".
     /// Unchanged in behaviour: `.unreported` defers to this end, `.noPrompt` overrides it, and
-    /// a named call must match the one derived here.
-    private static func shown(derived: OpenPrompt?, call: OpenPromptIdentity) -> OpenPrompt? {
+    /// a named call must match the one derived here. Internal rather than private because voice
+    /// mode reads a dialog aloud from sources this model never saw (`FleetModel.fetchOpenPrompt`),
+    /// and a spoken "Allow?" needs the same veto a drawn one does.
+    static func shown(derived: OpenPrompt?, call: OpenPromptIdentity) -> OpenPrompt? {
         guard let derived else { return nil }
         switch call {
         case .unreported: return derived
@@ -1710,6 +1716,12 @@ final class SessionTimelineModel {
     /// the message twice. See `send(_:)`.
     static let noConfirmation =
         "Your Mac didn't confirm this. Check the conversation before sending it again."
+
+    /// The link died after this was sent and before the Mac answered. The Mac may have it,
+    /// so this says nothing about whether it was sent. Retry is offered and is safe: it
+    /// reuses the token, and the Mac acks a duplicate without typing it.
+    static let linkDropped =
+        "The connection dropped before your Mac confirmed this. Retrying won't send it twice."
 
     /// The Mac accepted this and ran out of time to type it.
     ///

@@ -45,6 +45,89 @@ final class PlanGateServiceTests: XCTestCase {
         XCTAssertEqual(resolveCallCount, 1, "the gate must be resolved exactly once")
     }
 
+    /// A spoken approval leaves a `PostToolUse` voice-turn marker on the plan's call.
+    @MainActor
+    func testVoicePlanApproveWritesMarker() async throws {
+        let (service, _) = makeService(plan: "# A\n\nB.", callID: "toolu_PLAN")
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VoicePlan-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        service.voiceTurns = VoiceTurnWriter(eventDirectory: dir)
+        await service.refresh()
+        let session = service.knownSession
+        let token = UUID()
+
+        let result = await service.resolve(session: session, call: "toolu_PLAN", approve: true,
+                                           feedback: nil, token: token, voice: true)
+
+        XCTAssertNil(result.failureCode)
+        let data = try Data(contentsOf: VoiceTurnMarkers.url(tab: session, eventDirectory: dir))
+        let marker = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        XCTAssertEqual(marker?["event"] as? String, "PostToolUse")
+        XCTAssertEqual(marker?["toolUseID"] as? String, "toolu_PLAN")
+        XCTAssertEqual(marker?["token"] as? String, token.uuidString)
+    }
+
+    /// The marker is on disk before the approval goes out: Plannotator can release
+    /// `ExitPlanMode`, and claude can fire `PostToolUse`, before the POST's reply comes back.
+    @MainActor
+    func testVoicePlanApproveMarkerIsWrittenBeforeTheApprovalIsSent() async throws {
+        let (service, transport) = makeService(plan: "# A\n\nB.", callID: "toolu_PLAN")
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VoicePlan-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        service.voiceTurns = VoiceTurnWriter(eventDirectory: dir)
+        await service.refresh()
+        let session = service.knownSession
+        await transport.probe(VoiceTurnMarkers.url(tab: session, eventDirectory: dir))
+
+        let result = await service.resolve(session: session, call: "toolu_PLAN", approve: true,
+                                           feedback: nil, token: UUID(), voice: true)
+
+        XCTAssertNil(result.failureCode)
+        let existed = await transport.fileExistedAtResolve
+        XCTAssertEqual(existed, true, "the hook may run before the POST returns")
+    }
+
+    /// An approval the gate did not take leaves no marker behind for a later tool call.
+    @MainActor
+    func testFailedVoicePlanApproveRemovesItsMarker() async throws {
+        let (service, transport) = makeService(plan: "# A\n\nB.", callID: "toolu_PLAN")
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VoicePlan-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        service.voiceTurns = VoiceTurnWriter(eventDirectory: dir)
+        await service.refresh()
+        let session = service.knownSession
+        await transport.failNextResolve()
+
+        let result = await service.resolve(session: session, call: "toolu_PLAN", approve: true,
+                                           feedback: nil, token: UUID(), voice: true)
+
+        XCTAssertNotNil(result.failureCode, "the premise: the gate refused it")
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: VoiceTurnMarkers.url(tab: session, eventDirectory: dir).path))
+    }
+
+    /// Sending a plan back asks for changes; it never continues the turn with a spoken reply.
+    @MainActor
+    func testVoicePlanSendBackWritesNoMarker() async throws {
+        let (service, _) = makeService(plan: "# A\n\nB.", callID: "toolu_PLAN")
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("VoicePlan-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        service.voiceTurns = VoiceTurnWriter(eventDirectory: dir)
+        await service.refresh()
+        let session = service.knownSession
+
+        let result = await service.resolve(session: session, call: "toolu_PLAN", approve: false,
+                                           feedback: "split it", token: UUID(), voice: true)
+
+        XCTAssertNil(result.failureCode, "the premise: the send-back went through")
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: VoiceTurnMarkers.url(tab: session, eventDirectory: dir).path))
+    }
+
     /// **The same ruling, for the other verb.** Spec §6 gives `token` to `plan.annotate` as
     /// well as to `plan.resolve` — *"the same idempotency `answeredPromptTokens` gives
     /// `prompt.answer`"* — and this is what makes the parameter real. Nothing retries a command
@@ -427,6 +510,10 @@ private actor RecordingTransport {
     private(set) var lastResolveFeedback: String?
     private(set) var lastResolvePath: String?
     private var shouldFailNextAnnotationsFetch = false
+    private var shouldFailNextResolve = false
+    private var probedFile: URL?
+    /// Whether `probedFile` existed when the last approve/deny POST arrived.
+    private(set) var fileExistedAtResolve: Bool?
 
     private var shouldPauseNextPlanFetch = false
     private var shouldFailNextPlanFetch = false
@@ -454,6 +541,16 @@ private actor RecordingTransport {
     /// `PlanGateClient.annotate` reports as `false`, i.e. the gate did not take it.
     func failNextAnnotation() {
         shouldFailNextAnnotation = true
+    }
+
+    /// Arranges for the *next* approve/deny POST to come back non-2xx.
+    func failNextResolve() {
+        shouldFailNextResolve = true
+    }
+
+    /// Records whether `file` exists at the moment an approve/deny POST arrives.
+    func probe(_ file: URL) {
+        probedFile = file
     }
 
     /// Arranges for the *next* `GET /api/external-annotations` to fail at the transport.
@@ -522,6 +619,13 @@ private actor RecordingTransport {
             }
             return (Data(#"{"ids":["stub"]}"#.utf8), 201)
         case "/api/approve", "/api/deny":
+            if let probedFile {
+                fileExistedAtResolve = FileManager.default.fileExists(atPath: probedFile.path)
+            }
+            if shouldFailNextResolve {
+                shouldFailNextResolve = false
+                return (Data(), 500)
+            }
             resolveCallCount += 1
             lastResolvePath = request.url?.path
             lastResolveFeedback = request.httpBody

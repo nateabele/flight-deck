@@ -25,6 +25,38 @@ if CommandLine.arguments.dropFirst().first == "hook-record" {
     exit(0)
 }
 
+// `scripts/voice-turn.sh` pipes the hook payload here. Hidden from help: no person runs it.
+// It asks `VoiceTurnMarkers.consume` whether a voice marker waits for this event on this tab
+// and, only if so, prints the voice text. The tab is `FLIGHT_DECK_SESSION_ID`, never the
+// payload's `session_id`, which is claude's own id. Prints nothing and exits 0 on every other
+// path (a hook that fails blocks the agent), and reads stdin to its end.
+if CommandLine.arguments.dropFirst().first == "voice-turn" {
+    let payload = FileHandle.standardInput.readDataToEndOfFile()
+    let args = Array(CommandLine.arguments.dropFirst(2))
+    if let flag = args.firstIndex(of: "--text-file"), args.indices.contains(flag + 1),
+       let dir = env["FLIGHT_DECK_EVENT_DIR"], !dir.isEmpty,
+       let tab = env["FLIGHT_DECK_SESSION_ID"], !tab.isEmpty,
+       let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+       let event = object["hook_event_name"] as? String,
+       VoiceTurnMarkers.consume(
+           hookEvent: event, toolUseID: object["tool_use_id"] as? String, tab: tab,
+           eventDirectory: URL(fileURLWithPath: dir, isDirectory: true)),
+       let text = try? String(contentsOfFile: args[flag + 1], encoding: .utf8) {
+        if event == "PostToolUse" {
+            let output: [String: Any] = ["hookSpecificOutput": [
+                "hookEventName": "PostToolUse", "additionalContext": text,
+            ]]
+            if let data = try? JSONSerialization.data(withJSONObject: output) {
+                FileHandle.standardOutput.write(data)
+                FileHandle.standardOutput.write(Data("\n".utf8))
+            }
+        } else {
+            FileHandle.standardOutput.write(Data(text.utf8))
+        }
+    }
+    exit(0)
+}
+
 if CommandLine.arguments.dropFirst().first == "peer" {
     PeerToolEntry.run(Array(CommandLine.arguments.dropFirst(2)), environment: env)
 }
@@ -54,13 +86,23 @@ if case .index(let args) = invocation.command {
 // `provider check` reads a folder and runs a sandboxed sample; it asks Flight Deck nothing, so it
 // is intercepted here, before the socket setup, and works with the app closed. Exit 0 valid,
 // 1 problems, 2 usage error (above).
-if case .providerCheck(let dir, let runSamples) = invocation.command {
+if case .providerCheck(let dir, let runSamples, let sample) = invocation.command {
     let folder = URL(fileURLWithPath: dir, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
     Task {
         let report = await ProviderCheck.run(folder: folder.standardizedFileURL, runSamples: runSamples)
         print(report.text)
+        var code = report.exitCode
+        // `--sample` (spends tokens): one visual per kind, made and checked as planning does.
+        // Only for a provider that passed; a broken one is never partly sampled.
+        if sample, code == 0 {
+            let made = await ProviderSample.run(folder: folder.standardizedFileURL,
+                                                executor: ThreadTurnExecutor(runner: SystemCommandRunner(), environment: env))
+            made.lines.forEach { print($0) }
+            print("samples: \(made.passed) made, \(made.failed) failed")
+            if made.failed > 0 { code = 1 }
+        }
         fflush(stdout)
-        exit(report.exitCode)
+        exit(code)
     }
     dispatchMain()
 }
@@ -72,12 +114,15 @@ if case .providerCheck(let dir, let runSamples) = invocation.command {
 // launching this process (Task 10's job, not this one's).
 if case .intakeRun(let id, let root) = invocation.command {
     let environment = ProcessInfo.processInfo.environment
+    // Rounds read the visual kinds the providers offer (wave 2), to ask for visuals.
+    let providers = ProviderHost.live()
     let runner = IntakeRunner(
         root: URL(fileURLWithPath: root),
         intakeID: id,
         executor: RoundExecutor(
             runner: SystemCommandRunner(),
-            graphReader: GraphReader(runner: SystemCommandRunner(), environment: environment)
+            graphReader: GraphReader(runner: SystemCommandRunner(), environment: environment),
+            visualKinds: { providers.kinds(repo: $0) }
         ),
         environment: environment
     )
@@ -119,15 +164,20 @@ if case .intakeRun(let id, let root) = invocation.command {
 // task, which cancels the running turns: they stay queued for the next runner.
 if case .intakeThreads(let id, let root) = invocation.command {
     let environment = ProcessInfo.processInfo.environment
+    // The visual providers (wave 2): this process links ProviderKit, so ThreadRunner gets the
+    // registry, the trust store and the sandbox through `ProviderHost`. Comps (P2b) are made by
+    // the app's canvas, reached through this same binary's `canvas` verbs over the control socket,
+    // as this intake's runner (its token is in `environment`): for a canvas kind's job and for a
+    // saved comp edit alike.
+    let compMaker = Bundle.main.executableURL.map {
+        CanvasCompMaker(cli: FlightdeckCanvasCLI(executable: $0.resolvingSymlinksInPath(), environment: environment))
+    }
     let runner = ThreadRunner(
         root: URL(fileURLWithPath: root),
         intakeID: id,
         executor: ThreadTurnExecutor(runner: SystemCommandRunner(), environment: environment),
-        // Comps (P2b) are made by the app's canvas, reached through this same binary's `canvas` verbs over the control
-        // socket, as this intake's runner (its token is in `environment`).
-        compMaker: Bundle.main.executableURL.map {
-            CanvasCompMaker(cli: FlightdeckCanvasCLI(executable: $0.resolvingSymlinksInPath(), environment: environment))
-        }
+        visualHost: ProviderHost.live(canvas: compMaker),
+        compMaker: compMaker
     )
     final class TaskBox { var task: Task<Void, Never>? }
     let box = TaskBox()
@@ -177,7 +227,9 @@ let runner = CLIRunner(
     finish: { code in
         // CLIRunner itself never prints for 69 or 77 — the comment on `disconnected(_:)` says
         // the path is main's to supply, so this is the only place either message is printed.
-        if code == 69 {
+        if code == 69, socketPath.utf8.count > FleetSocketError.maxLocalPathBytes {
+            writeStderr("flightdeck: the control socket path is \(socketPath.utf8.count) bytes; macOS allows at most \(FleetSocketError.maxLocalPathBytes)")
+        } else if code == 69 {
             writeStderr("flightdeck: cannot reach Flight Deck at \(socketPath)")
         } else if code == 77 {
             writeStderr("flightdeck: the agent's sandbox blocked the control socket at \(socketPath)")

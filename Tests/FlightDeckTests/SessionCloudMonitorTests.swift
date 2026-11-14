@@ -208,7 +208,7 @@ final class SessionCloudMonitorTests: XCTestCase {
 
         let done = XCTestExpectation(description: "extend answered")
         h.service.handle(.extend(name: "gpu", seconds: 600), cid: 1) { _ in done.fulfill() }
-        await fulfillment(of: [done], timeout: 10)
+        await fulfillment(of: [done], timeout: InfraHarness.waitDeadline)
         await Task.yield()
 
         let after = try XCTUnwrap(store.sessionClouds[session.id])

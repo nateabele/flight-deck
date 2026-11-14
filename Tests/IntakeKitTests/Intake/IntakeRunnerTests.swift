@@ -106,7 +106,7 @@ final class IntakeRunnerTests: XCTestCase {
                             mergeRunner: CommandRunner = SystemCommandRunner(),
                             now: @escaping @Sendable () -> Date = Date.init) -> IntakeRunner {
         IntakeRunner(root: intakes, intakeID: id ?? intake.id,
-                     executor: RoundExecutor(runner: commands, graphReader: GraphReader(runner: commands, environment: [:])),
+                     executor: RoundExecutor(runner: commands, graphReader: GraphReader(runner: commands, environment: [:]), sandbox: .disabled),
                      environment: ["PATH": "/usr/bin:/bin"], pollInterval: poll, now: now, hooks: hooks,
                      mergeRunner: mergeRunner)
     }
@@ -556,7 +556,7 @@ final class IntakeRunnerTests: XCTestCase {
         let started = Date()
         let run = Task {
             await IntakeRunner(root: intakes, intakeID: intake.id,
-                               executor: RoundExecutor(runner: commands, graphReader: GraphReader(runner: commands, environment: [:])),
+                               executor: RoundExecutor(runner: commands, graphReader: GraphReader(runner: commands, environment: [:]), sandbox: .disabled),
                                environment: ["PATH": "/usr/bin:/bin"], pollInterval: .milliseconds(50), now: Date.init,
                                hooks: .init(killGroup: { seen.tape = tapeStore.loadTape(); _ = killpg($0, SIGKILL) })).run()
         }

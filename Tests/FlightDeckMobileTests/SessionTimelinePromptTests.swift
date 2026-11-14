@@ -20,10 +20,10 @@ private final class StubFleet: TimelinePaging, PromptSending, PromptAnswering, P
     var answerCommandBeforeReturning: Result<Void, FleetRequestError>?
 
     var promptTexts: [String] {
-        commands.compactMap { if case .prompt(_, _, let t) = $0 { return t } else { return nil } }
+        commands.compactMap { if case .prompt(_, _, let t, _) = $0 { return t } else { return nil } }
     }
     var promptTokens: [UUID] {
-        commands.compactMap { if case .prompt(_, let t, _) = $0 { return t } else { return nil } }
+        commands.compactMap { if case .prompt(_, let t, _, _) = $0 { return t } else { return nil } }
     }
 
     func timelinePage(
@@ -264,6 +264,23 @@ final class SessionTimelinePromptTests: XCTestCase {
             [.failed("Not connected to your Mac, so this wasn't sent.")],
             "a stale deadline must not overwrite the reason the reader is already looking at"
         )
+    }
+
+    /// **The 2026-11-13 report.** A link that dies AFTER the send returned took the frame with
+    /// it. The Mac may have it (that time it typed it 1.5 s later), so "wasn't sent" is a claim
+    /// the phone cannot make. It still offers Retry, which the Mac's token dedupe makes safe.
+    func testALinkThatDiesWithTheFrameInFlightDoesNotClaimItWasntSent() {
+        let fleet = StubFleet()
+        let model = model(fleet)
+        model.send("ship it")
+        fleet.answerCommand(.failure(.disconnected))
+
+        let entry = try! XCTUnwrap(model.outbox.entries.first)
+        XCTAssertEqual(entry.state, .failed(SessionTimelineModel.linkDropped))
+        XCTAssertNotEqual(SessionTimelineModel.linkDropped,
+                          SessionTimelineModel.promptMessage(for: .disconnected))
+        XCTAssertTrue(entry.canRetry)
+        XCTAssertEqual(entry.failureOrigin, .transport)
     }
 
     func testEachSendCarriesItsOwnToken() {

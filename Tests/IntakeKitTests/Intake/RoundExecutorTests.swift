@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 import IntakeKit
 
@@ -55,8 +56,8 @@ final class RoundExecutorTests: XCTestCase {
 
     /// An empty home by default, so the operator's own `~/.claude/settings.json` never leaks in.
     var home: URL { root.appendingPathComponent("home") }
-    func executor(_ runner: CommandRunner) -> RoundExecutor {
-        RoundExecutor(runner: runner, graphReader: GraphReader(runner: runner, environment: [:]), userHome: home)
+    func executor(_ runner: CommandRunner, sandbox: AgentSandbox = .disabled) -> RoundExecutor {
+        RoundExecutor(runner: runner, graphReader: GraphReader(runner: runner, environment: [:]), userHome: home, sandbox: sandbox)
     }
 
     /// Writes a checkpoint's files the way the runner would, and appends it to `tape`.
@@ -140,6 +141,94 @@ final class RoundExecutorTests: XCTestCase {
             XCTAssertEqual(seat.environment["FLIGHT_DECK_CALLER"], ThreadTurnExecutor.agentCaller, seat.executable)
             XCTAssertFalse(seat.environment.values.contains(runnerToken))
         }
+    }
+
+    /// Re-review C-2: a gemini seat is refused under the default sandbox, with the reason and
+    /// the fix, and neither the sign-in check nor the run is spawned.
+    func testAGeminiSeatIsRefusedWithTheFix() async throws {
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n".utf8).write(to: bin.appendingPathComponent("agy"))
+        chmod(bin.appendingPathComponent("agy").path, 0o755)
+        let runner = ScriptedHarnessRunner { call in ok(call, "s", json(DraftOutput(plan: "# P"))) }
+        var i = inputs(config(drafters: [Slot(ModelChoice(agent: .gemini, model: "gemini-3.8-pro", effort: "high"))]))
+        i.environment["PATH"] = bin.path
+        let sandbox = AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"))
+        let result = try await executor(runner, sandbox: sandbox).run(PlannedRound(stage: .draft, round: 0, major: true), i)
+        XCTAssertTrue("\(result)".contains("reads its own login"), "\(result)")
+        XCTAssertTrue("\(result)".contains("Pick another agent for this slot."), "\(result)")
+        XCTAssertTrue(runner.calls.filter { $0.executable != "br" && $0.executable != "bv" }.isEmpty, "\(runner.calls.map(\.arguments))")
+    }
+
+    /// Re-review N-5: a seat whose account logs in with an API key fails to authenticate inside
+    /// the sandbox (the key is withheld), and its pause names the key and the CLI's own login.
+    func testASeatThatFailsToSignInNamesTheWithheldKey() async throws {
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n".utf8).write(to: bin.appendingPathComponent("claude"))
+        chmod(bin.appendingPathComponent("claude").path, 0o755)
+        let runner = ScriptedHarnessRunner { _ in CommandResult(stdout: Data(), stderr: "Invalid API key · Please run /login", exitCode: 1) }
+        var i = inputs(config(drafters: [Slot(claudeB)]))
+        i.environment["PATH"] = bin.path
+        i.environment["ANTHROPIC_API_KEY"] = "sk-value"
+        let sandbox = AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"))
+        let result = try await executor(runner, sandbox: sandbox).run(PlannedRound(stage: .draft, round: 0, major: true), i)
+        XCTAssertTrue("\(result)".contains("ANTHROPIC_API_KEY"), "\(result)")
+        XCTAssertTrue("\(result)".contains("own login"), "\(result)")
+        XCTAssertFalse("\(result)".contains("sk-value"), "never the value")
+    }
+
+    /// Review C-5: the sign-in check a gemini seat runs first (`agy models`) is a launch of the
+    /// agent's CLI in the repo too, so it runs inside the sandbox, with nothing writable.
+    func testTheSignInPreflightRunsInsideTheSandboxToo() async throws {
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n".utf8).write(to: bin.appendingPathComponent("agy"))
+        chmod(bin.appendingPathComponent("agy").path, 0o755)
+        let runner = ScriptedHarnessRunner { call in ok(call, "s", json(DraftOutput(plan: "# P"))) }
+        var i = inputs(config(drafters: [Slot(ModelChoice(agent: .gemini, model: "gemini-3.8-pro", effort: "high"))]))
+        i.environment["PATH"] = bin.path
+        // agy is refused by default (re-review C-2); this checks the wrap the preflight gets once it is not.
+        let sandbox = AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"), refusedAgents: [])
+        _ = try await executor(runner, sandbox: sandbox).run(PlannedRound(stage: .draft, round: 0, major: true), i)
+        let check = try XCTUnwrap(runner.calls.first { $0.arguments.last == "models" }, "\(runner.calls.map(\.arguments))")
+        XCTAssertEqual(check.executable, "/usr/bin/sandbox-exec")
+        XCTAssertTrue(check.arguments.contains(bin.appendingPathComponent("agy").path), "\(check.arguments)")
+        XCTAssertFalse(check.arguments.contains { $0.hasPrefix("WRITE_") }, "the check writes nothing")
+    }
+
+    /// Stream C: every seat runs inside the agent sandbox, with the repo and its readable folders
+    /// open, and the integrator's work dir writable.
+    func testEverySeatRunsInsideTheAgentSandbox() async throws {
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        for name in ["codex", "claude"] {
+            try Data("#!/bin/sh\n".utf8).write(to: bin.appendingPathComponent(name))
+            chmod(bin.appendingPathComponent(name).path, 0o755)
+        }
+        // The scripted runner sees the wrapped command; it answers by the CLI the wrapper runs.
+        let runner = ScriptedHarnessRunner { call in ok(call, "s", json(DraftOutput(plan: "# P"))) }
+        var i = inputs(config(drafters: [Slot(codexA), Slot(claudeB)]))
+        i.environment["PATH"] = bin.path
+        let sandbox = AgentSandbox(userHome: home, tempRoot: root.appendingPathComponent("tmp"))
+        _ = try await executor(runner, sandbox: sandbox).run(PlannedRound(stage: .draft, round: 0, major: true), i)
+        let seats = runner.calls.filter { $0.executable != "br" && $0.executable != "bv" }
+        XCTAssertEqual(seats.count, 2)
+        for call in seats {
+            XCTAssertEqual(call.executable, "/usr/bin/sandbox-exec")
+            XCTAssertTrue(call.arguments.contains { $0.hasPrefix(bin.path + "/") }, "\(call.arguments)")
+            XCTAssertTrue(call.arguments.contains { $0.hasPrefix("READ_") && $0.hasSuffix(self.project.lastPathComponent) },
+                          "the repo is readable")
+        }
+    }
+
+    /// No `sandbox-exec`: the seat is refused with the reason and the round pauses; nothing runs.
+    func testASeatWithoutSandboxExecPausesTheRound() async throws {
+        let runner = ScriptedHarnessRunner { call in ok(call, "s", json(DraftOutput(plan: "# P"))) }
+        let result = try await executor(runner, sandbox: AgentSandbox(sandboxExecPath: "/nonexistent/sandbox-exec"))
+            .run(PlannedRound(stage: .draft, round: 0, major: true), inputs(config()))
+        XCTAssertTrue("\(result)".contains("never runs unconfined"), "\(result)")
+        XCTAssertTrue(runner.calls.filter { $0.executable != "br" && $0.executable != "bv" }.isEmpty)
     }
 
     /// `--restricted` drops the user settings' `env`; the executor puts it back for

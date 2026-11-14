@@ -41,7 +41,7 @@ final class AskThreadEndToEndTests: XCTestCase {
 
     private func round(_ runner: ScriptedHarnessRunner) async -> RunnerStatus {
         await IntakeRunner(root: intakes, intakeID: intake.id,
-                           executor: RoundExecutor(runner: runner, graphReader: GraphReader(runner: runner, environment: [:])),
+                           executor: RoundExecutor(runner: runner, graphReader: GraphReader(runner: runner, environment: [:]), sandbox: .disabled),
                            environment: ["PATH": "/usr/bin:/bin"], pollInterval: .milliseconds(20)).run()
     }
 

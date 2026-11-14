@@ -815,11 +815,17 @@ page.
     Each pushes a viewer titled with the file name, its full Mac path and size under the title.
     Markdown reads like the plan reader (serif prose, code in monospace, tables as grids) with no
     notes column or passage menu, and front matter shows as a YAML block; a relative link inside
-    it opens the file beside it. A `.txt`/`.log` reads in the body face with open line spacing; a
-    source file in monospace, scrolled to and washing the linked line. A big log draws its first
+    it opens the file beside it. A `.txt`/`.log` reads in the body face with open line spacing; a source file in monospace on the terminal's background, coloured the way the timeline colours a fence
+    in that language (a block comment crossing a chunk boundary stays green on both sides),
+    scrolled to and washing the linked line. A big log draws its first
     screen at once and buffers on as you scroll, stopping at 16 MB with "Showing the first …". A
     large photo or screenshot arrives quickly and the caption reads "6000 × 4000, shown at …";
-    pinch and double-tap zoom. A web link, a directory link (`docs/superpowers/specs`) and a `.zip`
+    pinch and double-tap zoom. An `.html` file renders as a live page, titled with its `<title>`:
+    its stylesheets, scripts, images, fonts and frames load from the Mac, including ones up a
+    level (`../assets/site.css`) and root-absolute ones (`/css/site.css`, read against the
+    project); CDN scripts and fonts load from the web. A link to a sibling page navigates in
+    place (swipe back to return), a link to a `.md` or source file opens the native viewer, and
+    a web link opens Safari. A page outside the session's project reads only its own folder. A web link, a directory link (`docs/superpowers/specs`) and a `.zip`
     keep their old behaviour. Against a Mac from before this the viewer says "Update Flight Deck
     on your Mac to open files from the phone." Wrong: a spinner that never ends, a split character (`�`) mid-file, or the whole file fetched
     before anything draws.
@@ -839,6 +845,20 @@ page.
     back on the sheet with "Flight Control isn't turned on for that project on your Mac." and the
     draft intact. Version skew: this phone against a Mac from before this shows no "New Intake…"
     row anywhere and stays connected.
+
+106. **Bare URLs and bare file paths are taps.** Ask an agent for a reply that holds
+    `http://<this Mac>.local:8731/x.html`, a raw `http://192.168.…:8731/x.html`, one with a
+    `?query#frag`, and one followed by a full stop, a comma and `)`; then `docs/MOBILE.md`,
+    `` `Sources/FlightDeckMobile/FilePathLinks.swift:40` ``, `~/…/some.txt`, a `.png` the agent
+    wrote, and `docs/NOPE.md`. Each URL is tinted and opens Safari on exactly the address, with no
+    stray punctuation. Each real file turns tinted within a second of the row appearing, in a
+    paragraph, in a list item and on the detail screen, and opens the viewer (the `:40` one
+    scrolled to line 40). `docs/NOPE.md`, `Node.js`, a version number, a path inside
+    `` `cat docs/MOBILE.md` `` and anything in a fenced block stay plain. `src/lib.rs` is never
+    linked to the web. Wrong: a link to `x.html%60`, a missing file that links, a row that
+    jumps or re-measures when its paths resolve, or the list stuttering while a long conversation
+    first loads (every distinct path is one zero-byte `file.read`, at most four at a time:
+    `FilePathIndex`).
 
 ## A second checklist: the iOS plumbing
 

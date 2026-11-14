@@ -12,6 +12,20 @@ public enum FailureDiagnosis {
     /// Only stderr and the harness's STRUCTURED error reports are read — never the agent's own
     /// text. A drafter whose plan discusses "401 authentication" and then crashes wrote those
     /// words as content; matching them sent the human off to log in again for a crash.
+    /// Re-review N-5: a planning agent never receives an API key, Bedrock or Vertex variables
+    /// (any process on the Mac could read them: `AgentSandbox.allowListed`), so an account that
+    /// logs in only that way fails inside the sandbox. An `authExpired` diagnosis then names
+    /// what was withheld (`AgentLaunch.withheldLogins`, names only) and points at the CLI's own
+    /// login; anything else is returned unchanged.
+    public static func explainingWithheldLogins(_ diagnosis: Diagnosis, withheld: [String], agent: AgentID) -> Diagnosis {
+        guard diagnosis.category == .authExpired, !withheld.isEmpty else { return diagnosis }
+        let names = withheld.joined(separator: ", ")
+        return Diagnosis(category: .authExpired,
+                         detail: diagnosis.detail + "\nThis environment logs in with \(names), which a planning agent never "
+                             + "receives: any process on this Mac could read it.",
+                         action: "Sign \(agent.displayName) in with \(agent.displayName)'s own login (\(diagnosis.action)), then retry.")
+    }
+
     public static func classify(exitCode: Int32, stdout: Data, stderr: String, parseError: Error?,
                                  agent: AgentID? = nil) -> Diagnosis {
         let events = errorEventJSON(in: stdout)

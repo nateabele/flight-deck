@@ -13,6 +13,11 @@ public enum HeadlessAccess: Sendable, Equatable {
     /// allow-list of command patterns, codex and gemini their existing read-only sandboxes
     /// (whose shells already run reads only), grok and opencode the file tools alone.
     case threadRead
+    /// A thread turn that makes a visual (planning v2 §5, §9): `.threadRead`, plus Write and Edit
+    /// confined to this one draft folder and nowhere else. Only the adapters that can scope a
+    /// write by path get it (`HeadlessCommand.threadConfinesWrites`); `build` refuses the rest
+    /// with `writesNotConfinable`, never a looser grant. Read access is exactly `.threadRead`'s.
+    case threadWrite(URL)
 }
 
 public struct HeadlessRequest: Sendable {
@@ -26,13 +31,17 @@ public struct HeadlessRequest: Sendable {
     /// `environment(base:account:)` (via `HeadlessCommand.environment`) and, for codex, picks
     /// which `config.toml` `service_tier` is carried over from (`build`).
     public var account: AgentAccountRef?
+    /// Folders the agent's sandbox lets it write besides its own scratch (`AgentSandboxPolicy`):
+    /// a thread drafting a visual passes the draft's folder. The integrator's work dir comes
+    /// from `access` and need not be listed. No argv changes with it: the sandbox is the boundary.
+    public var writable: [URL]
     public init(agent: AgentID, model: String, effort: String, cwd: URL, readableDirs: [URL],
                 prompt: String, schemaFile: URL, schemaJSON: String, resumeSessionID: String?,
-                access: HeadlessAccess = .readOnly, account: AgentAccountRef? = nil) {
+                access: HeadlessAccess = .readOnly, account: AgentAccountRef? = nil, writable: [URL] = []) {
         self.agent = agent; self.model = model; self.effort = effort; self.cwd = cwd
         self.readableDirs = readableDirs; self.prompt = prompt; self.schemaFile = schemaFile
         self.schemaJSON = schemaJSON; self.resumeSessionID = resumeSessionID; self.access = access
-        self.account = account
+        self.account = account; self.writable = writable
     }
 }
 
@@ -156,11 +165,47 @@ public enum HeadlessCommand {
         + threadDeniedPatterns.map { "Bash(\($0))" }).joined(separator: " ")
 
     /// Whether a thread turn on `agent` can only read files, never run a reading command — the
-    /// thread header says "reads files only" for it. Grok's shell can't be confined to commands
-    /// by pattern, and OpenCode's bash checks path arguments only for a few commands, so an
-    /// allowed `head` could read outside the workspace (`OpenCodeProfile.threadPermission`);
-    /// neither gets a shell at all.
-    public static func threadReadsFilesOnly(_ agent: AgentID) -> Bool { agent == .grok || agent == .opencode }
+    /// thread header says "reads files only" for it. No agent, since wave 2 stream C: every
+    /// thread agent runs inside `AgentSandbox`, which refuses reads outside the repo and the
+    /// workspace and every write outside its scratch, so grok and OpenCode got the shell R1
+    /// withheld (their shells could not be confined by pattern; the sandbox confines them by path).
+    public static func threadReadsFilesOnly(_ agent: AgentID) -> Bool { false }
+
+    /// Whether a thread turn on `agent` can be given Write confined to one folder by path
+    /// (`HeadlessAccess.threadWrite`, spec §5): claude by an absolute-path `Edit`/`Write` allow
+    /// rule under `dontAsk`, which denies every write no rule allows. Grok's `Edit(<dir>/**)` allow
+    /// was only ever seen holding with the cwd the folder it may write, so a cwd auto-approval
+    /// could not be told apart from the rule (review A1-1); it is off until a live `write.scoped`
+    /// probe shows it. Codex's and gemini's writable sandboxes are rooted at the working
+    /// directory, which for a thread is the user's repo, and OpenCode's edit rule is unprobed
+    /// outside a work dir — so those make no visuals ("this agent can't make visuals").
+    public static func threadConfinesWrites(_ agent: AgentID) -> Bool { agent == .claude }
+
+    /// Claude's allow rules for a draft folder. `//` makes the path absolute in claude's rule
+    /// grammar; a single `/` would be relative to a settings file, and match nothing here.
+    /// Both the path as given and its resolved form when they differ (A1-12): a support folder
+    /// on a linked volume would otherwise match no rule, and every write would fail closed.
+    public static func claudeDraftWriteRules(_ draft: URL) -> [String] {
+        let path = draft.standardizedFileURL.path
+        var paths = [path]
+        if let resolved = realpath(path, nil) {
+            let real = String(cString: resolved)
+            free(resolved)
+            if real != path { paths.append(real) }
+        }
+        return paths.flatMap { ["Write(/\($0)/**)", "Edit(/\($0)/**)"] }
+    }
+
+    /// `-p <prompt> --model <m>` and `--effort <e>` when an effort is set (A1-5): claude refuses
+    /// `--effort ""`, and a model with no effort setting (Haiku) has none to give.
+    static func claudeHead(_ r: HeadlessRequest) -> [String] {
+        ["-p", r.prompt, "--model", r.model] + (r.effort.isEmpty ? [] : ["--effort", r.effort])
+    }
+
+    /// Whether a headless run of `agent` can open a PNG with its read tool (spec §11, `image.read`):
+    /// claude's Read renders images. The other four are unverified headless, so a round gives
+    /// them a visual's source only, and its record says so.
+    public static func readsImages(_ agent: AgentID) -> Bool { agent == .claude }
 
     // MARK: grok (grok 1.0.30, 2026-10-07 — see GrokProfile for where each fact came from)
 
@@ -178,6 +223,14 @@ public enum HeadlessCommand {
     /// them run without an allow rule.
     public static let grokReadOnlyTools = "read_file,grep,list_dir"
 
+    /// A thread turn's: the read-only tools plus grok's shell, `run_terminal_cmd` (`Bash` in its
+    /// rule vocabulary), allowed by `grokThreadDeniedRules` leaving Bash out. Probed on grok
+    /// 1.0.30, 2026-11-03, inside `AgentSandbox`: `head -1 AGENTS.md` ran, `cat ~/.ssh/config`
+    /// was refused "Operation not permitted", and a `touch` in the repo was refused by grok's
+    /// own edit rule before the sandbox had to.
+    public static let grokThreadTools = "read_file,grep,list_dir,run_terminal_cmd"
+    public static let grokThreadDeniedRules = ["Edit", "Write", "WebFetch", "WebSearch", "MCPTool"] + grokMetadataReadRules
+
     /// Deny rules for every tool class that writes, executes or leaves the machine. Tool-class
     /// names are grok's rule vocabulary (`Edit` and `Write` are one class, both named so a
     /// rename of either can't reopen it); `MCPTool` with no pattern matches every MCP tool,
@@ -191,6 +244,17 @@ public enum HeadlessCommand {
     /// `Read(<glob>)` is grok's path rule; it covers `read_file`, `grep` and `list_dir` (probed
     /// on grok 1.0.30, 2026-10-07: a read of `.git/HEAD` came back "Denied by permission policy").
     public static let grokMetadataReadRules = ["Read(**/.git/**)", "Read(**/.beads/**)"]
+
+    /// Re-review C-2, open item 2: grok's own `read_file` read a decoy planted in `GROK_HOME`,
+    /// where its login lives (measured on grok 1.0.30, 2026-11-04), and the agent sandbox cannot
+    /// tell that read from grok's startup read. So every grok launch denies its file tools that
+    /// folder, by absolute path (measured: `Read(/abs/**)` and `Read(**/.grok/**)` refuse the
+    /// decoy; `Read(~/**)` does not), computed as `GrokProfile.environment` does: the account's
+    /// home, else `<home>/.grok`.
+    public static func grokLoginReadRules(_ r: HeadlessRequest, home: URL) -> [String] {
+        let grokHome = r.account?.home.path ?? home.appendingPathComponent(".grok").path
+        return ["Read(**/.grok/**)", "Read(\(grokHome)/**)"]
+    }
 
     /// The flags every grok seat gets. `streaming-messages-json` is the Anthropic stream shape:
     /// tool use streams as it happens (the seat's live row), and the final `result` line carries
@@ -227,6 +291,8 @@ public enum HeadlessCommand {
         case agentNotImplemented(AgentID)
         /// The model is not one of this agent's own models (a Claude model on `agy`).
         case modelOutsideFamily(agent: AgentID, model: String)
+        /// `.threadWrite` on an adapter that can't confine a write to one folder by path.
+        case writesNotConfinable(AgentID)
     }
 
     public static func validate(_ r: HeadlessRequest) -> HeadlessCommandError? {
@@ -245,6 +311,7 @@ public enum HeadlessCommand {
         if case .writeInWork = r.access {
             precondition(validate(r) == nil, "HeadlessCommand.build: invalid write-mode request: \(String(describing: validate(r)))")
         }
+        if case .threadWrite = r.access, !threadConfinesWrites(r.agent) { throw .writesNotConfinable(r.agent) }
         switch r.agent {
         case .codex:
             let effort = ["-m", r.model, "-c", "model_reasoning_effort=\(r.effort)"] + codexIsolation
@@ -259,7 +326,7 @@ public enum HeadlessCommand {
             switch r.access {
             // A thread turn's reads are the read-only sandbox's: its shell runs any reading
             // command, and the sandbox refuses every write.
-            case .readOnly, .threadRead: sandbox = ["-s", "read-only"]
+            case .readOnly, .threadRead, .threadWrite: sandbox = ["-s", "read-only"]
             case .writeInWork: sandbox = ["-s", "workspace-write"] + codexWriteSandbox
             }
             return ("codex", ["exec", "--json"] + effort + sandbox + tail + [r.prompt], [])
@@ -272,7 +339,7 @@ public enum HeadlessCommand {
             var args: [String]
             switch r.access {
             case .readOnly:
-                args = ["-p", r.prompt, "--model", r.model, "--effort", r.effort] + claudeStreaming + [
+                args = claudeHead(r) + claudeStreaming + [
                         "--json-schema", r.schemaJSON, "--permission-mode", "dontAsk",
                         "--tools", claudeReadOnlyBuiltins, "--allowedTools", claudeReadOnlyTools, "--disallowedTools", claudeDeniedTools]
                 for d in r.readableDirs { args += ["--add-dir", d.path] }
@@ -280,17 +347,29 @@ public enum HeadlessCommand {
                 // The read-only seat's shape, with the read commands allowed instead of `br`'s:
                 // a thread reads the graph from its workspace, and the repo through git and rg.
                 // `--add-dir` is safe here as it is for a reviewer: no edit tool exists to use it.
-                args = ["-p", r.prompt, "--model", r.model, "--effort", r.effort] + claudeStreaming + [
+                args = claudeHead(r) + claudeStreaming + [
                         "--json-schema", r.schemaJSON, "--permission-mode", "dontAsk",
                         "--tools", claudeReadOnlyBuiltins, "--allowedTools", claudeThreadReadTools,
                         "--disallowedTools", claudeThreadDeniedTools]
                 for d in r.readableDirs { args += ["--add-dir", d.path] }
+            case .threadWrite(let draft):
+                // `.threadRead` with the two file-writing tools made to exist, and allowed only
+                // under the draft. `dontAsk` denies every write no rule allows, the repo's
+                // included, so `--add-dir` (needed for `--restricted` to let the tools reach the
+                // draft at all) widens nothing: the allow rules are the boundary.
+                args = claudeHead(r) + claudeStreaming + [
+                        "--json-schema", r.schemaJSON, "--permission-mode", "dontAsk",
+                        "--tools", claudeReadOnlyBuiltins + " Write Edit",
+                        "--allowedTools", ([claudeThreadReadTools] + claudeDraftWriteRules(draft)).joined(separator: " "),
+                        "--disallowedTools", claudeThreadDeniedTools + " NotebookEdit WebFetch WebSearch Task"]
+                for d in r.readableDirs { args += ["--add-dir", d.path] }
+                args += ["--add-dir", draft.path]
             case .writeInWork(let dir):
                 // readableDirs is deliberately NOT added here: every `--add-dir` also grants
                 // Edit/Write, not just read access, so adding the intake root (the integrator's
                 // one readableDir) would let it write outside its own work dir — the integrator
                 // only ever needs to read plan.md/changes.json, which already live under `dir`.
-                args = ["-p", r.prompt, "--model", r.model, "--effort", r.effort] + claudeStreaming + [
+                args = claudeHead(r) + claudeStreaming + [
                         "--json-schema", r.schemaJSON, "--permission-mode", "acceptEdits",
                         // `--tools` makes Read/Edit/Write the ONLY tools that exist, not just
                         // the only pre-approved ones (probed: the init event lists exactly
@@ -308,22 +387,38 @@ public enum HeadlessCommand {
             // An empty effort means "the model's own default" — `--reasoning-effort ""` would be
             // rejected as an unknown level, failing the seat over a knob nobody set.
             if !r.effort.isEmpty { args += ["--reasoning-effort", r.effort] }
-            args += ["--cwd", r.cwd.path] + grokCommon + ["--permission-mode", "dontAsk"]
+            // A thread turn's shell runs compound commands (`git log … | head`), which `dontAsk`
+            // cancels as needing approval, ending the turn (probed, grok 1.0.30, 2026-11-03);
+            // `auto` runs them and still honours every deny rule. The sandbox is the boundary.
+            args += ["--cwd", r.cwd.path] + grokCommon + ["--permission-mode", r.access == .threadRead ? "auto" : "dontAsk"]
             switch r.access {
-            // A thread turn reads files only: grok can't confine a shell to reading commands,
-            // so Bash stays denied (`threadReadsFilesOnly`).
-            case .readOnly, .threadRead:
+            // A thread turn gets grok's shell: the agent sandbox, not a command pattern, keeps it
+            // to reading the repo and the workspace (stream C).
+            case .threadRead:
+                args += ["--tools", grokThreadTools, "--allow", "Bash"]
+                for rule in grokThreadDeniedRules { args += ["--deny", rule] }
+            case .readOnly:
                 // `readableDirs` needs no flag: `read_file`/`grep` are not path-confined in
                 // grok, so the intake dir is already readable. Narrowing reads with
                 // `Read(...)` rules would only add a way to lock the seat out of its inputs.
                 args += ["--tools", grokReadOnlyTools]
                 for rule in grokDeniedRules { args += ["--deny", rule] }
+            // The integrator's confinement, on the draft: edits allowed under it only, and
+            // `dontAsk` refuses any other. Still no shell.
+            // From the draft, not the repo (A1-1): a cwd auto-approval and any project-level
+            // config then come from a folder Flight Deck made. Its reads aren't path-confined, so
+            // the repo stays readable by the path the prompt gives.
+            case .threadWrite(let draft):
+                if let i = args.firstIndex(of: "--cwd") { args[i + 1] = draft.path }
+                args += ["--tools", grokWriteTools, "--allow", "Edit(\(draft.path)/**)"]
+                for rule in grokWriteDeniedRules { args += ["--deny", rule] }
             case .writeInWork(let dir):
                 args += ["--tools", grokWriteTools, "--allow", "Edit(\(dir.path)/**)"]
                 for rule in grokWriteDeniedRules { args += ["--deny", rule] }
             }
             // Never a title, never bare `--resume` (= the most recent session in this cwd, which
             // with parallel seats is another seat's): always a UUID, which grok treats as an id.
+            for rule in grokLoginReadRules(r, home: home) { args += ["--deny", rule] }
             if let s = r.resumeSessionID { args += ["--resume", s] } else { args += ["--session-id", mintGrokSessionID()] }
             return ("grok", args, [])
         case .gemini:
@@ -357,7 +452,7 @@ public enum HeadlessCommand {
         switch r.access {
         case .readOnly: agent = OpenCodeProfile.readOnlyAgent
         case .writeInWork: agent = OpenCodeProfile.integratorAgent
-        case .threadRead: agent = OpenCodeProfile.threadAgent
+        case .threadRead, .threadWrite: agent = OpenCodeProfile.threadAgent
         }
         var args = ["run", "--format", "json", "--agent", agent, "--dir", r.cwd.path]
         if !r.model.isEmpty { args += ["-m", r.model] }
@@ -392,7 +487,7 @@ public enum HeadlessCommand {
         switch r.access {
         // A thread turn keeps the planning project's rules: they already allow the reading
         // commands and deny every writer by name.
-        case .readOnly, .threadRead:
+        case .readOnly, .threadRead, .threadWrite:
             // READ-ONLY IS THE PERMISSION SYSTEM, NOT `--mode plan`. Probed: `--mode plan` only
             // changes the agent's workflow — with permissions skipped it wrote NOTES.md and
             // edited README.md. In the default mode every write needs a permission headless

@@ -1,4 +1,5 @@
 import Foundation
+import IntakeKit
 
 /// A short title cut from an intake's intent, which is whatever the user typed — often a whole
 /// paragraph. The detail header shows `title` over the full request (collapsed); the intakes
@@ -31,6 +32,17 @@ struct IntakeTitle: Equatable {
     private static let abbreviations: Set<String> = ["e.g", "i.e", "vs", "cf", "etc", "approx", "incl", "esp", "viz"]
     private static let closers: Set<Character> = ["\"", "'", ")", "]", "”", "’"]
     private static let clauseBreaks = [": ", " — ", " – ", " - ", "; "]
+
+    /// The intake's own title (`Intake.title`, written by a model) when it has one: that names
+    /// it, and the whole request runs on after it as `rest`. Else the cut from the request.
+    init(intake: Intake) {
+        guard let title = intake.title, !title.isEmpty else { self.init(intent: intake.intent); return }
+        self.init(title: title, lead: title, rest: Self.fold(intake.intent.trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+
+    private init(title: String, lead: String, rest: String) {
+        self.title = title; self.lead = lead; self.rest = rest
+    }
 
     init(intent: String) {
         let trimmed = intent.trimmingCharacters(in: .whitespacesAndNewlines)

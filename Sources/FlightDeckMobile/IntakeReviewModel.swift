@@ -97,6 +97,12 @@ final class IntakeReviewModel {
     var confirmingRelease = false
     /// A drop that would take linked items with it, held until the person says yes.
     var confirmingDrop: WireReviewTask?
+    /// Map or List, kept per intake so going into a task and back leaves the choice alone.
+    var taskView: ReviewTaskView = .map
+    /// The wave page the map shows; nil before the first swipe (the first page).
+    private(set) var mapPage: Int?
+    /// The task last opened on the map. A page it is not on opens `ReviewWaveMap.selection`.
+    private(set) var mapFocus: String?
     /// The states the phone reads a review for: the plan in review, and release under way or done.
     static let states = ["review", "releasing", "released", "partiallyReleased"]
     @ObservationIgnored private weak var fetcher: ReviewFetching?
@@ -116,6 +122,41 @@ final class IntakeReviewModel {
     }
 
     func task(_ id: String) -> WireReviewTask? { review?.tasks.first { $0.id == id } }
+
+    // MARK: - Wave map
+
+    /// The page the map shows, held inside the map as it is now.
+    /// The open task's page while it is still in the map, so a new payload that renumbers the
+    /// pages keeps the task in view; else the page last turned to.
+    func shownPage(in map: ReviewWaveMap) -> Int {
+        if let focus = map.item(mapFocus) { return focus.wave }
+        return min(max(mapPage ?? 0, 0), max(map.pageCount - 1, 0))
+    }
+
+    /// The page swiped (or scrolled) to. The open task follows the line from the one open on
+    /// the page left — which may only have been shown, never tapped — so it is the shown one,
+    /// not `mapFocus`, that the swipe starts from.
+    func turn(to page: Int?, in map: ReviewWaveMap) {
+        guard let page else { return }
+        let from = map.selection(on: shownPage(in: map), focus: mapFocus)
+        mapPage = page
+        mapFocus = map.selection(on: page, focus: from)
+    }
+
+    /// A tap on a collapsed row.
+    func select(_ id: String, in map: ReviewWaveMap) {
+        guard let item = map.item(id), item.selectable else { return }
+        mapFocus = id
+        mapPage = item.wave
+    }
+
+    /// A tap on a chip: the chip's page, its task open. The focus moves first, so the page turn
+    /// finds it already there and applies no swipe rule over it.
+    func hop(to id: String, in map: ReviewWaveMap) {
+        guard let hop = map.hop(to: id) else { return }
+        mapFocus = hop.task
+        mapPage = hop.page
+    }
 
     /// The detail moved: read again when its etag (which carries `reviewTag`, so an edit made on
     /// the Mac too) or state differs from the last read asked for. Only a Mac that licenses it.
@@ -163,6 +204,9 @@ final class IntakeReviewModel {
         showingSendBack = false
         confirmingRelease = false
         confirmingDrop = nil
+        taskView = .map
+        mapPage = nil
+        mapFocus = nil
         lastCue = nil
     }
 }

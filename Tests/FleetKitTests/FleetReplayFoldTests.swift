@@ -90,6 +90,35 @@ final class FleetReplayFoldTests: XCTestCase {
         assertFoldPreservesOutcome(events)
     }
 
+    /// The incident this pins (2026-11-13, a phone report of a message `neverDelivered`): the
+    /// reader sent "…and then close this session", locked the phone, and the agent did exactly
+    /// that. The Mac typed the prompt and emitted `promptTyped`; the agent then ran
+    /// `flightdeck close self`. The phone resumed with both events in its gap, and the fold
+    /// treated `promptTyped` like any other event about a doomed session and dropped it. So the
+    /// phone's outbox row stayed `.accepted` for a message the agent had already acted on, the
+    /// transcript fetch that would have retired it could not run against a closed session,
+    /// and the detector filed `neverDelivered` on the first fifteen awake minutes.
+    ///
+    /// A removal supersedes events about the session's *state*. These two are not state: they
+    /// address one screen's outbox, and the fleet outcome check below still holds because the
+    /// snapshot fold ignores them.
+    func testASessionRemovedInTheGapKeepsItsPromptOutcomes() {
+        let typed = UUID(), expired = UUID()
+        let events: [FleetEvent] = [
+            .activityChanged(id: a, activity: "busy", waitingFor: nil, subagentCount: 0,
+                             hasBackgroundWork: false),
+            .promptTyped(id: a, token: typed),
+            .promptExpired(id: a, token: expired),
+            .sessionRemoved(id: a)
+        ]
+        XCTAssertEqual(FleetReplay.fold(events), [
+            .promptTyped(id: a, token: typed),
+            .promptExpired(id: a, token: expired),
+            .sessionRemoved(id: a)
+        ])
+        assertFoldPreservesOutcome(events)
+    }
+
     /// A session that appeared and vanished inside the gap collapses to its removal alone.
     /// The removal survives rather than the pair vanishing: see `survives(_:_:)` — the fold
     /// cannot know whether the client already held this id, and a removal it did not need is

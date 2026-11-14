@@ -179,7 +179,9 @@ enum IntakeDetailProjection {
             // Canvas comps (spec §10, P2b): a comp's stored export is served through the same fetch, so the flag
             // rides on visuals. Final revisions already hold their export and snapshots (§18), so Canvas being off
             // here changes nothing the phone can see.
-            comps: service.visualsAvailable)
+            comps: service.visualsAvailable,
+            // Architecture blocks (plan architecture view §4): drawn from the plan's own text, no fetch.
+            arch: true)
         detail.etag = etag(detail)
         return detail
     }

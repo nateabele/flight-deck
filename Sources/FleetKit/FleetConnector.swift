@@ -54,6 +54,12 @@ public final class FleetConnector: @unchecked Sendable {
     /// Nothing branches on it. A consumer that made a decision here would be deciding on a
     /// signal `onFleet` already covers, one frame later.
     public var onSnapshot: ((_ seq: Int, _ reason: SnapshotReason) -> Void)?
+    /// Fires when the Mac says a resume replay was the whole of it (`ServerFrame.caughtUp`).
+    /// Fires for no other frame, and not at all against a Mac too old to send one. Together
+    /// with `onSnapshot` it marks the end of a resync: a consumer that treats everything
+    /// delivered before it as "happened while I was away" needs both, because a resume ends in
+    /// one or the other and neither calls `onFleet` when the fleet did not change.
+    public var onCaughtUp: (() -> Void)?
     /// Answers a `PhoneRequest` the Mac asked of this phone, or `nil` when nothing is wired.
     ///
     /// **A closure the app supplies rather than something this class does**, because reading
@@ -838,6 +844,8 @@ public final class FleetConnector: @unchecked Sendable {
             // Nothing to fold and no resume point to move. Its whole job is done by arriving:
             // `accept()` installs the winner and reports `.connected` on the first frame a
             // candidate delivers, and for a resume that was already current this is that frame.
+            // Only `onCaughtUp` is told, for a consumer that needs the end of the replay.
+            onCaughtUp?()
             return
         case .event(let seq, let event):
             fleet.apply(event)
@@ -994,9 +1002,10 @@ public final class FleetConnector: @unchecked Sendable {
             return
         case .delegateStarted, .delegateNotice, .delegateOutput, .delegateExit, .delegateRuns,
              .delegatePatch, .delegateApplied, .recipes, .recipeCheck, .hostDisk,
-             .accountSwitched:
-            // Delegated execution's and `account.switch` replies, which answer only requests the
-            // phone never sends (`delegate.*`, `recipe.*`, `account.switch`), and go only to the
+             .accountSwitched, .projectMoved, .sessionWorktree:
+            // Delegated execution's, `account.switch` and worktree `session.new` replies, which
+            // answer only requests the phone never sends (`delegate.*`, `recipe.*`,
+            // `account.switch`, `session.new` with a worktree), and go only to the
             // connection that asked. A
             // stray is dropped like the host replies above: never folded, never moving the
             // resume point. (An installed phone from before these tags cannot decode them at
@@ -1015,7 +1024,7 @@ public final class FleetConnector: @unchecked Sendable {
         case .infraDone(let cid):
             resolveInfra(cid, with: .success(.done))
             return
-        case .infraDoctor, .infraBudget:
+        case .infraDoctor, .infraBudget, .infraSeedKey:
             // Replies to requests the phone never sends: strays, dropped like the delegation
             // replies above.
             return

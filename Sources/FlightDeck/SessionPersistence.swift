@@ -69,6 +69,9 @@ struct SessionSnapshot: Codable, Equatable {
         /// value. Absent for every other tab. Optional for the same load-bearing reason as the
         /// fields above: every existing `sessions.json` still decodes.
         var cloudSessionID: String?
+        /// Mirrors `Session.launchOverrides`. Absent for a tab on its project's settings, and
+        /// optional for the same reason as the fields above.
+        var launchOverrides: LaunchOverrides?
 
         init(
             id: UUID,
@@ -84,7 +87,8 @@ struct SessionSnapshot: Codable, Equatable {
             accountID: UUID? = nil,
             transcriptPath: String? = nil,
             flywheelAgentName: String? = nil,
-            cloudSessionID: String? = nil
+            cloudSessionID: String? = nil,
+            launchOverrides: LaunchOverrides? = nil
         ) {
             self.id = id
             self.title = title
@@ -100,6 +104,7 @@ struct SessionSnapshot: Codable, Equatable {
             self.transcriptPath = transcriptPath
             self.flywheelAgentName = flywheelAgentName
             self.cloudSessionID = cloudSessionID
+            self.launchOverrides = launchOverrides
         }
     }
 

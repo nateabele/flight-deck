@@ -46,7 +46,12 @@ final class SessionTimelineLostMessageTests: XCTestCase {
         super.setUp()
         let clock = self.clock
         model = SessionTimelineModel(sessionID: session, fleet: fleet)
-        model.lostDetector = LostMessageDetector(clock: { clock.now })
+        // The clock jumps between single observations here to stand for an awake phone, so
+        // the detector's suspension rule (`Thresholds.asleepAfter`) is off; its own tests
+        // cover it.
+        var thresholds = LostMessageDetector.Thresholds()
+        thresholds.asleepAfter = .infinity
+        model.lostDetector = LostMessageDetector(thresholds: thresholds, clock: { clock.now })
         model.lostMessageContext = { [session] _ in
             .init(session: session, activity: "idle", waitingFor: nil, connection: "connected",
                   connectedSince: Date(timeIntervalSince1970: 4_000_000), appBuild: "9 (9)")
@@ -58,14 +63,35 @@ final class SessionTimelineLostMessageTests: XCTestCase {
         model.cancelOutstandingWork()
     }
 
-    /// The link died with the frame in flight: the Mac may have it or not, so it is lost.
+    /// The link died with the frame in flight: the Mac may have it or not. Lost only if
+    /// nothing says otherwise within an unanswered send's allowance.
     func testASendThatFailsAtTheTransportIsReportedAsNoAck() {
         model.send("hello there")
         fleet.answer(.failure(.disconnected))
+        XCTAssertTrue(reports.isEmpty, "the Mac may still type it and say so")
+        clock.advance(30)
+        model.observeLostMessages()
         XCTAssertEqual(reports.map(\.stage), ["noAck"])
         XCTAssertEqual(reports.first?.session, session)
         XCTAssertEqual(reports.first?.textPreview, "hello there")
         XCTAssertEqual(reports.first?.appBuild, "9 (9)")
+    }
+
+    /// **The 2026-11-13 report.** The link died ten seconds after the send. The Mac typed the
+    /// prompt 1.5 s later and said so (`promptTyped`), so nothing was lost and nothing is
+    /// reported.
+    func testAnInFlightDropTheMacTypesAnywayIsNotReported() {
+        model.send("hello there")
+        let token = try! XCTUnwrap(model.outbox.entries.first?.id)
+        clock.advance(10)
+        fleet.answer(.failure(.disconnected))
+        clock.advance(2)
+        model.promptTyped(token)
+        model.observeLostMessages()
+        clock.advance(25)
+        model.observeLostMessages()
+        XCTAssertTrue(reports.isEmpty)
+        XCTAssertEqual(model.outbox.entries.first?.state, .delivered)
     }
 
     /// Typed while the phone had no link: the frame never left, the reader is told "wasn't

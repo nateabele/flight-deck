@@ -22,6 +22,8 @@ struct GrokAdapter: AgentAdapter {
     static let conversationTransfer: AgentConversationTransfer? = GrokConversationTransfer()
     static let dialogDriver: AgentDialogDriver? = GrokDialogDriver()
     static let openPromptReader: AgentOpenPromptReader? = GrokOpenPromptReader()
+    /// "Do you trust the contents of this directory?", shown before grok creates its session.
+    static let trustScreen: AgentTrustScreen? = GrokTrustScreen()
     static let searchCorpus: AgentSearchCorpus? = GrokSearchCorpus()
     static let cloudCatalog: AgentCloudCatalog? = nil
 
@@ -57,8 +59,15 @@ struct GrokAdapter: AgentAdapter {
 
     /// Control characters only, the shared half (`AgentTitle.sanitized`): the name is typed into
     /// grok's composer behind the same injection gate claude's is, and a pty is not a shell.
+    ///
+    /// **Capped at 100, grok's own limit, not the sidebar's 120.** Live-probed (1.0.30): `/rename`
+    /// with a 119-character name leaves `summary.json` on the PREVIOUS title, silently, while a
+    /// 100-character one lands. A longer cap here would put a name in the sidebar that grok
+    /// never took, and the two would disagree until the tab was renamed again.
+    nonisolated static let maxTitleLength = 100
+
     nonisolated static func sanitizedTitle(_ raw: String) -> String? {
-        AgentTitle.sanitized(raw, removing: CharacterSet())
+        AgentTitle.sanitized(raw, removing: CharacterSet(), maxLength: maxTitleLength)
     }
 
     /// grok's own title lives in `summary.json` beside the transcript, not in it: the auto
@@ -100,6 +109,13 @@ struct GrokAdapter: AgentAdapter {
     /// only on `grok agent … stdio`.
     var orientation: String?
 
+    /// The file `orientation` was read from. When set, the command passes
+    /// `--rules "$(cat '<file>')"` and the shell reads the text, instead of typing it inline.
+    /// The line is typed while the tty is still in canonical mode, which drops a line past
+    /// 1023 bytes, and the orientation alone grew past that on 2026-11-09 (1231 bytes): every
+    /// grok launch and resume carrying it inline was cut off and never started grok.
+    var orientationFile: URL?
+
     /// Never reached from a new tab (grok mints its own id, so `createSession` skips it). Flight
     /// Deck's skills reach `$GROK_HOME/skills/flightdeck-<name>/` through
     /// `AgentOrientation.installForLaunch` instead.
@@ -131,6 +147,9 @@ struct GrokAdapter: AgentAdapter {
     /// the tab's interactive shell, where a quoted newline would draw continuation prompts.
     /// Single-quoted by `ShellQuote`, which zsh, bash and fish all read the same way.
     var rulesFlag: String {
+        if let orientationFile {
+            return #" --rules "$(cat "# + ClaudeSession.shellQuoted(orientationFile.path) + #")""#
+        }
         guard let orientation else { return "" }
         let line = orientation.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -143,10 +162,17 @@ struct GrokAdapter: AgentAdapter {
     /// makes `grok -r` try a network restore and exit 1 ("Failed to restore session from
     /// remote … 404"), with no fresh session (probed). `grok -s <id>` is then valid precisely
     /// because the failed resume never created a directory for that id.
+    ///
+    /// **The flags are typed once, through `sh -c`, not twice around `||`.** The command is
+    /// typed into the tab's shell the moment the pty opens, while the tty is still in canonical
+    /// mode, and the kernel drops a line past 1023 bytes (measured: 1000 arrives, 1400 never
+    /// completes). The orientation alone is ~650 bytes, so `grok -r … || grok -s …` carried it
+    /// twice, was cut off mid-flag, and the tab sat at a half-typed line forever. `sh -c` reads
+    /// the same in zsh, bash and fish; `"$@"` is the flags.
     func resumeCommand(_ binding: AgentBinding, _ session: Session, _ options: AgentOptions) -> String {
         let id = binding.conversationID.uuidString.lowercased()
-        let tail = flags(options) + rulesFlag
-        return "grok -r \(id)\(tail) || grok -s \(id)\(tail)\n"
+        let script = #"id=$1; shift; grok -r "$id" "$@" || grok -s "$id" "$@""#
+        return "sh -c '\(script)' sh \(id)\(flags(options))\(rulesFlag)\n"
     }
 
     /// The typed `/rename <name>` (`SessionStore.injectPendingRename`, through `textChannel`)

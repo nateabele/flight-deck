@@ -142,6 +142,9 @@ final class LiveHostLink: HostLinking {
         case .syncPush, .runResult, .runArtifacts, .runAttach, .serviceDown, .serviceSync,
              .workspaceUsage, .workspacePrune:
             return bulkReplyTimeout
+        // A fetch from the remote on the host: bounded there (`Workspace.seedTimeout`).
+        case .syncSeed:
+            return LiveStoreSeeder.replyTimeout
         case .syncTips, .runStart, .runSignal, .runCancel, .runAck, .portCheck, .portOpen, .screenStatus:
             return HostLink.requestTimeout
         }

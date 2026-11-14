@@ -39,12 +39,13 @@ final class DelegationControlWireTests: XCTestCase {
     func testRunRequestShapeIsPinned() throws {
         let run = WireDelegateRun(cwd: "/w/app", host: "mini", recipe: nil, command: ["xcodebuild", "test"],
                                   include: [".env"], fetch: ["build/*.xcresult"], env: ["K": "V"],
-                                  ports: ["auto:5432"], pty: true, screen: true, detach: false,
-                                  columns: 120, rows: 40)
+                                  ports: ["auto:5432"], includeRepos: ["../jsengine", "../x:vendor/x"], pty: true,
+                                  screen: true, detach: false, columns: 120, rows: 40)
         XCTAssertEqual(try sorted(FleetRequest.delegate(.run(run))),
                        #"{"op":"delegate.run","run":{"columns":120,"command":["xcodebuild","test"],"cwd":"/w/app","#
                        + #""detach":false,"env":{"K":"V"},"fetch":["build/*.xcresult"],"host":"mini","#
-                       + #""include":[".env"],"ports":["auto:5432"],"pty":true,"rows":40,"screen":true}}"#)
+                       + #""include":[".env"],"includeRepos":["../jsengine","../x:vendor/x"],"#
+                       + #""ports":["auto:5432"],"pty":true,"rows":40,"screen":true}}"#)
     }
 
     /// A CLI that leaves every flag off sends only `cwd`, and that must read as all defaults:
@@ -53,6 +54,9 @@ final class DelegationControlWireTests: XCTestCase {
         let req = try JSONDecoder().decode(FleetRequest.self,
                                            from: Data(#"{"op":"delegate.exec","run":{"cwd":"/w"}}"#.utf8))
         XCTAssertEqual(req, .delegate(.exec(WireDelegateRun(cwd: "/w"))))
+        // And a CLI from before `--include-repo` sends no such key.
+        guard case .delegate(.exec(let run)) = req else { return XCTFail("\(req)") }
+        XCTAssertEqual(run.includeRepos, [])
     }
 
     func testEveryOpIsPinned() throws {

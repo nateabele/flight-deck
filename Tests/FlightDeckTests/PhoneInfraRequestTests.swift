@@ -47,7 +47,7 @@ final class PhoneInfraRequestTests: XCTestCase {
             if !frame.continuesStream { done.fulfill() }
         }
         client.connect(to: .hostPort(host: "127.0.0.1", port: port), lastSeq: 0)
-        await fulfillment(of: [done], timeout: 10)
+        await fulfillment(of: [done], timeout: InfraHarness.waitDeadline)
         return frames
     }
 

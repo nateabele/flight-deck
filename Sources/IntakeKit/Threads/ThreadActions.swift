@@ -24,8 +24,31 @@ public struct ProposedThreadDiff: Codable, Equatable, Sendable {
     }
 }
 
-/// One thing a turn asks to do to the plan. `makeVisual` and `addAlternate` arrive with visual
-/// blocks (P2a).
+/// A visual the agent asks for (spec §9, "Making a visual"): a kind from its workspace's catalogue,
+/// what to show, and optionally the id of a `pending` placeholder it fills. With no id, ThreadRunner
+/// names the visual and puts its `fd-visual … pending` block in the plan at the thread's anchor.
+public struct VisualAsk: Codable, Equatable, Sendable {
+    public var kind: String
+    public var visualID: String?
+    public var brief: String
+    public init(kind: String, visualID: String? = nil, brief: String) {
+        self.kind = kind; self.visualID = visualID; self.brief = brief
+    }
+}
+
+/// Another way to show a visual that already has a primary (spec §8, D12): it lands in the
+/// filmstrip with its reason, never as the primary.
+public struct AlternateAsk: Codable, Equatable, Sendable {
+    public var visualID: String
+    public var kind: String
+    public var brief: String
+    public var reason: String
+    public init(visualID: String, kind: String, brief: String, reason: String) {
+        self.visualID = visualID; self.kind = kind; self.brief = brief; self.reason = reason
+    }
+}
+
+/// One thing a turn asks to do to the plan.
 ///
 /// Custom `Codable` with a flat `{"op", …}` object, the shape `ThreadActions.schemaJSON` asks
 /// the agent for, so the agent's answer and the stored turn read the same. Keys an op doesn't
@@ -34,10 +57,16 @@ public enum ThreadAction: Codable, Equatable, Sendable {
     case proposeDiff(ProposedThreadDiff)
     case addNote(PlanNote)
     case askQuestion(StructuredQuestion)
+    case makeVisual(VisualAsk)
+    case addAlternate(AlternateAsk)
 
-    private enum Op: String, Codable { case proposeDiff, addNote, askQuestion }
+    private enum Op: String, Codable { case proposeDiff, addNote, askQuestion, makeVisual, addAlternate }
+    /// `visualKind`, not `kind`, for the visual ops: `kind` is the note kind, a closed enum the
+    /// strict schema keeps, and a visual kind is open (providers add them). A visual op written in
+    /// the spec's `kind` shape still decodes.
     private enum CodingKeys: String, CodingKey {
         case op, checkpoint, quote, prefix, suffix, section, replacement, id, kind, anchor, note, source, question
+        case visualKind, visualID, brief, reason
     }
 
     public init(from decoder: Decoder) throws {
@@ -65,7 +94,19 @@ public enum ThreadAction: Codable, Equatable, Sendable {
                                      source: (try? c.decodeIfPresent(NoteSource.self, forKey: .source)) ?? nil))
         case .askQuestion:
             self = .askQuestion(try c.decode(StructuredQuestion.self, forKey: .question))
+        case .makeVisual:
+            self = .makeVisual(VisualAsk(kind: try Self.visualKind(c), visualID: try c.decodeIfPresent(String.self, forKey: .visualID),
+                                         brief: try c.decode(String.self, forKey: .brief)))
+        case .addAlternate:
+            self = .addAlternate(AlternateAsk(visualID: try c.decode(String.self, forKey: .visualID), kind: try Self.visualKind(c),
+                                              brief: try c.decode(String.self, forKey: .brief),
+                                              reason: try c.decode(String.self, forKey: .reason)))
         }
+    }
+
+    private static func visualKind(_ c: KeyedDecodingContainer<CodingKeys>) throws -> String {
+        if let kind = try c.decodeIfPresent(String.self, forKey: .visualKind) { return kind }
+        return try c.decode(String.self, forKey: .kind)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -89,6 +130,17 @@ public enum ThreadAction: Codable, Equatable, Sendable {
         case .askQuestion(let q):
             try c.encode(Op.askQuestion, forKey: .op)
             try c.encode(q, forKey: .question)
+        case .makeVisual(let v):
+            try c.encode(Op.makeVisual, forKey: .op)
+            try c.encode(v.kind, forKey: .visualKind)
+            try c.encodeIfPresent(v.visualID, forKey: .visualID)
+            try c.encode(v.brief, forKey: .brief)
+        case .addAlternate(let a):
+            try c.encode(Op.addAlternate, forKey: .op)
+            try c.encode(a.kind, forKey: .visualKind)
+            try c.encode(a.visualID, forKey: .visualID)
+            try c.encode(a.brief, forKey: .brief)
+            try c.encode(a.reason, forKey: .reason)
         }
     }
 }
@@ -126,15 +178,17 @@ public enum ThreadActions {
     /// property is required and an op's unused ones are null, as strict mode demands.
     private static let action = """
     {"type":"object","additionalProperties":false,
-     "required":["op","checkpoint","quote","prefix","suffix","section","replacement","kind","anchor","note","question"],
+     "required":["op","checkpoint","quote","prefix","suffix","section","replacement","kind","anchor","note","question",
+                 "visualKind","visualID","brief","reason"],
      "properties":{
-      "op":{"type":"string","enum":["proposeDiff","addNote","askQuestion"]},
+      "op":{"type":"string","enum":["proposeDiff","addNote","askQuestion","makeVisual","addAlternate"]},
       "checkpoint":{"type":["integer","null"]},
       "quote":\(nullableString),"prefix":\(nullableString),"suffix":\(nullableString),"section":\(nullableString),"replacement":\(nullableString),
       "kind":{"type":["string","null"],"enum":[\(noteKinds),null]},
       "anchor":\(anchor),
       "note":\(nullableString),
-      "question":\(question)}}
+      "question":\(question),
+      "visualKind":\(nullableString),"visualID":\(nullableString),"brief":\(nullableString),"reason":\(nullableString)}}
     """
 
     /// Strict-mode schema for `codex exec --output-schema` and `claude --json-schema` (and the

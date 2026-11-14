@@ -103,6 +103,15 @@ final class LaunchSheetModelTests: XCTestCase {
         XCTAssertNil(model.poolCaps["claude-subs"], "an account pool is bounded by the overall cap")
     }
 
+    /// The per-pool cap is labelled by the pool's name, never its id (`pool-5253225e`).
+    func testAPoolIsNamedByItsLabel() async throws {
+        let (_, _, model, _) = try rig()
+        pools.summaries = [PoolSummary(id: PoolID("codex-subs"), agent: .codex, label: "Codex team")]
+        await model.load()
+        XCTAssertEqual(model.poolLabel("codex-subs"), "Codex team")
+        XCTAssertEqual(model.poolLabel("gone"), "gone", "a pool no longer listed keeps its id")
+    }
+
     func testWithoutRoutingTheSheetSaysSoAndCannotLaunch() async throws {
         let (_, service, model, _) = try rig()
         service.dependencies = nil
@@ -196,6 +205,53 @@ final class LaunchSheetModelTests: XCTestCase {
         let results = await [first, second]
         XCTAssertEqual(results.compactMap { $0 }.count, 1)
         XCTAssertEqual(rig.backend.written.map(\.task), ["fx-valid"])
+    }
+
+    /// larkOS: a swarm paused days ago still owned the project, so Launch returned nil and the
+    /// sheet did nothing. The sheet names that swarm and will not offer Launch over it.
+    func testAnExistingSwarmBlocksLaunchAndSaysWhy() async throws {
+        let (_, service, model, _) = try rig()
+        await model.load()
+        let launched = await model.launch()
+        XCTAssertNotNil(launched)
+        service.pause(project: project)
+        XCTAssertEqual(model.existing?.state, .paused)
+        XCTAssertFalse(model.canLaunch)
+        XCTAssertEqual(model.existingNotice, "p already has a paused swarm. Resume it, or stop it to launch a new one.")
+        XCTAssertTrue(model.canResumeExisting)
+    }
+
+    func testStoppingTheExistingSwarmLetsLaunchRun() async throws {
+        let (_, service, model, _) = try rig()
+        await model.load()
+        let first = await model.launch()
+        model.stopExisting()
+        XCTAssertNil(model.existing)
+        XCTAssertTrue(model.canLaunch)
+        let second = await model.launch()
+        XCTAssertNotNil(second)
+        XCTAssertNotEqual(second?.id, first?.id)
+        XCTAssertEqual(service.record(forProject: project)?.state, .running)
+    }
+
+    func testResumingTheExistingSwarmRunsIt() async throws {
+        let (_, service, model, _) = try rig()
+        await model.load()
+        _ = await model.launch()
+        service.pause(project: project)
+        model.resumeExisting()
+        await service.settle()
+        XCTAssertEqual(service.record(forProject: project)?.state, .running)
+    }
+
+    /// A launch the service refuses says so instead of leaving the sheet open and silent.
+    func testALaunchTheServiceRefusesSetsAnError() async throws {
+        let (_, _, model, _) = try rig()
+        await model.load()
+        _ = await model.launch()
+        let refused = await model.launch()
+        XCTAssertNil(refused)
+        XCTAssertEqual(model.error, "p already has a running swarm. Stop it to launch a new one.")
     }
 
     func testASuccessfulLoadClearsAStaleError() async throws {

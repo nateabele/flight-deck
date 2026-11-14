@@ -167,7 +167,8 @@ final class InfraControlWireTests: XCTestCase {
             frames.append(frame)
             if !frame.continuesStream { done.fulfill() }
         }
-        await fulfillment(of: [done], timeout: 10)
+        // A deadline for a slow `up`, not a measure of a fast one (a loaded full run ran out of 10 s).
+        await fulfillment(of: [done], timeout: InfraHarness.waitDeadline)
         return frames
     }
 
@@ -193,6 +194,18 @@ final class InfraControlWireTests: XCTestCase {
         let lines = frames.dropLast().compactMap { f -> String? in if case .infraProgress(_, let l) = f { return l }; return nil }
         XCTAssertEqual(lines.count, frames.count - 1, "everything before the machine is progress: \(frames)")
         XCTAssertTrue(lines.contains { $0.hasPrefix("cost: gpu · t3.small") }, "\(lines)")
+    }
+
+    /// A loaded full run made `up` take longer than the frames wait (the stream stopped at
+    /// "tofu init"): the wait is a deadline for a slow `up`, not a measure of a fast one.
+    func testASlowUpStillEndsWithTheMachine() async throws {
+        config.config = DelegateConfig(infra: ["gpu": gpu])
+        h.baseEnvironment = { try? await Task.sleep(nanoseconds: 11_000_000_000); return ["PATH": "/usr/bin:/bin"] }
+        h.tofu.outputs = TofuOutputs(address: "198.51.100.7", instanceID: "i-1", hourlyUSD: nil)
+        h.hostComesOnline(after: .applied)
+        let frames = await frames(.up(name: "gpu", cwd: h.repo.path))
+        guard case .infraMachine(_, let m)? = frames.last else { return XCTFail("\(frames)") }
+        XCTAssertEqual(m.state, "ready")
     }
 
     func testUpFromAShellOutsideAnyTabIsRefusedBeforeAnythingIsCreated() async throws {

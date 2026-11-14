@@ -26,6 +26,7 @@ struct ClaudeAdapter: AgentAdapter {
     /// Carries a conversation to another account's home (`AgentID.conversationTransfer`).
     static let conversationTransfer: AgentConversationTransfer? = ClaudeConversationTransfer()
     static let dialogDriver: AgentDialogDriver? = ClaudeDialogDriver()
+    static let trustScreen: AgentTrustScreen? = ClaudeTrustScreen()
 
     /// Claude's own transience predicate, carried on the transcript record — see
     /// `ClaudeTurnRecovery`.

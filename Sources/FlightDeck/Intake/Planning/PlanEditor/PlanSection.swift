@@ -24,6 +24,11 @@ struct PlanSection: View {
     var focus: PlanFocus?
     /// Every checkpoint read-only, the head included — see `readOnly(_:)`.
     var readOnly = false
+    /// The pane's tab, when the pane owns it (from review on, where Tasks is the takeover's) —
+    /// see `tab(_:)`. Nil keeps the tab here.
+    var tab: Binding<ShapingModel.ViewerMode>?
+    /// Fill the room offered rather than sit in a page as tall as its content — see `fills(_:)`.
+    var fills = false
 
     init(intakeID: UUID, tape: Tape, loadFile: @escaping (Int, String) -> Data?, onSend: @escaping (TapeCommand) -> Void,
          selection: Binding<Int?> = .constant(nil), mode: ShapingModel.ViewerMode = .plan, notes: PlanNotesController? = nil) {
@@ -40,7 +45,7 @@ struct PlanSection: View {
         // Keyed on the intake so switching intakes starts a fresh editor, instead of offering
         // the other intake's plan as "a new round landed".
         PlanSectionBody(tape: tape, loadFile: loadFile, onSend: onSend, selection: $selection, mode: initialMode,
-                        hooks: editHooks, notes: notes, churn: churn, focus: focus, readOnly: readOnly)
+                        hooks: editHooks, notes: notes, churn: churn, focus: focus, readOnly: readOnly, tab: tab, fills: fills)
             .id(intakeID)
     }
 
@@ -67,11 +72,26 @@ struct PlanSection: View {
         return view
     }
 
+    /// The pane's tab lives with the pane: picking Tasks there hands the pane to its task views.
+    func tab(_ tab: Binding<ShapingModel.ViewerMode>?) -> PlanSection {
+        var view = self
+        view.tab = tab
+        return view
+    }
+
     /// The final plan (review and after): the head is shown like any other checkpoint, with no
     /// "Viewing … · Go to latest" bar, since it IS the latest and there is nowhere to go.
     func readOnly(_ readOnly: Bool) -> PlanSection {
         var view = self
         view.readOnly = readOnly
+        return view
+    }
+
+    /// Task Changes from review on: the task views fill the pane under its header, as Tasks
+    /// does, instead of sitting in a box inside a scrolling page.
+    func fills(_ fills: Bool) -> PlanSection {
+        var view = self
+        view.fills = fills
         return view
     }
 
@@ -116,7 +136,18 @@ struct PlanSectionBody: View {
     let loadFile: (Int, String) -> Data?
     let onSend: (TapeCommand) -> Void
     @Binding var selection: Int?
-    @State private var mode: ShapingModel.ViewerMode
+    @State private var ownMode: ShapingModel.ViewerMode
+    /// The pane's tab, when the pane keeps it (`PlanSection.tab`); else `ownMode`.
+    let tab: Binding<ShapingModel.ViewerMode>?
+    /// Which of the four tabs shows: one control for the pane, Plan | Diff vs Previous | Tasks |
+    /// Task Changes (`PaneTabPicker`).
+    private var mode: ShapingModel.ViewerMode {
+        get { tab?.wrappedValue ?? ownMode }
+        nonmutating set { if let tab { tab.wrappedValue = newValue } else { ownMode = newValue } }
+    }
+    private var modeBinding: Binding<ShapingModel.ViewerMode> {
+        tab ?? $ownMode
+    }
 
     /// The checkpoint whose plan the editor holds, and whether it may be edited — both fixed
     /// when the text is loaded, so a round landing mid-edit neither retargets the edit nor
@@ -145,6 +176,11 @@ struct PlanSectionBody: View {
     /// previous round that had any.
     @State private var taskGraph: TaskSet?
     @State private var taskChanges: TaskChangesLoaded?
+    /// The newest tasks the plan has, read only while the plan holds an `fd-arch` block: what the
+    /// block's task chips come from (`ArchTaskChips`).
+    @State private var archTasks: TaskSet?
+    /// The tasks a chip click put on the focus (none were showing); taken away when the plan goes.
+    @State private var archInstalled: TaskSet?
     /// The task views' focus when the pane hands none in (renders, tests).
     @State private var ownTaskFocus = TaskFocusModel()
 
@@ -174,6 +210,8 @@ struct PlanSectionBody: View {
     let churn: ChurnLaneInput?
     let focus: PlanFocus?
     let readOnly: Bool
+    /// `PlanSection.fills`: the content takes the height offered, edge to edge.
+    let fills: Bool
 
     struct Loaded: Equatable {
         var checkpoint: Int
@@ -183,15 +221,18 @@ struct PlanSectionBody: View {
 
     init(tape: Tape, loadFile: @escaping (Int, String) -> Data?, onSend: @escaping (TapeCommand) -> Void,
          selection: Binding<Int?>, mode: ShapingModel.ViewerMode, hooks: PlanEditHooks,
-         notes: PlanNotesController? = nil, churn: ChurnLaneInput? = nil, focus: PlanFocus? = nil, readOnly: Bool = false) {
+         notes: PlanNotesController? = nil, churn: ChurnLaneInput? = nil, focus: PlanFocus? = nil, readOnly: Bool = false,
+         tab: Binding<ShapingModel.ViewerMode>? = nil, fills: Bool = false) {
         self.readOnly = readOnly
+        self.tab = tab
+        self.fills = fills
         self.churn = churn
         self.focus = focus
         self.tape = tape
         self.loadFile = loadFile
         self.onSend = onSend
         _selection = selection
-        _mode = State(initialValue: mode)
+        _ownMode = State(initialValue: mode)
         self.hooks = hooks
         self.notes = notes
     }
@@ -200,18 +241,16 @@ struct PlanSectionBody: View {
         let key = ShapingModel.viewerKey(selected: selection, mode: mode, tape: tape, accepted: hooks.acceptedStamp)
         let hunks = userHunks
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Picker("View", selection: $mode) {
-                    Text("Plan").tag(ShapingModel.ViewerMode.plan)
-                    Text("Diff vs Previous").tag(ShapingModel.ViewerMode.diff)
-                    Text("Task Graph").tag(ShapingModel.ViewerMode.taskGraph)
-                    Text("Task Changes").tag(ShapingModel.ViewerMode.taskChanges)
+            // The task tabs carry the tabs in their own toolbar, beside the view style and search,
+            // so the pane never stacks two rows of controls.
+            if !Self.showsTasks(mode, message: message) {
+                HStack(spacing: 10) {
+                    PaneTabPicker(selection: modeBinding)
+                    if mode == .plan, let chip = EditLayer.chip(hunks) { editChip(chip) }
+                    Spacer(minLength: 0)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                if mode == .plan, let chip = EditLayer.chip(hunks) { editChip(chip) }
-                Spacer(minLength: 0)
+                .padding(.horizontal, fills ? Self.fillInset : 0)
+                .padding(.top, fills ? Self.fillInset : 0)
             }
             if mode == .plan, showKeptNote, !hunks.isEmpty { keptNote }
 
@@ -219,15 +258,26 @@ struct PlanSectionBody: View {
                 pastBar(shown.checkpoint)
             }
             if mode == .diff, message == nil, let diff { diffBar(diff) }
-            if mode == .taskChanges, message == nil, let taskChanges { taskChangesBar(taskChanges) }
-            // As tall as what it shows: the plan, the diff and the task tabs are all part of
-            // the page, which does the scrolling (`PlanEditorContainer`).
-            content
-                .frame(minHeight: PlanEditorContainer.minimumTextHeight, alignment: .topLeading)
-                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+            if mode == .taskChanges, message == nil, let taskChanges {
+                taskChangesBar(taskChanges)
+                    .padding(.horizontal, fills ? Self.fillInset : 0)
+                    .padding(.top, fills ? 8 : 0)
+            }
+            if fills {
+                // The room offered, edge to edge, like the Tasks tab: the views pan and scroll
+                // on their own.
+                content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                // As tall as what it shows: the plan, the diff and the task tabs are all part of
+                // the page, which does the scrolling (`PlanEditorContainer`).
+                content
+                    .frame(minHeight: PlanEditorContainer.minimumTextHeight, alignment: .topLeading)
+                    .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+            }
         }
+        .frame(maxHeight: fills ? .infinity : nil, alignment: .top)
         .accessibilityIdentifier("plan-viewer")
-        .onAppear { notes?.showPlan = { [$mode] in $mode.wrappedValue = .plan } }
+        .onAppear { notes?.showPlan = { [modeBinding] in modeBinding.wrappedValue = .plan } }
         .onChange(of: key, initial: true) { _, key in reload(key) }
         .onChange(of: !hunks.isEmpty, initial: true) { _, edited in
             // Once per plan: the first time it carries edits, and never again for this intake.
@@ -246,6 +296,14 @@ struct PlanSectionBody: View {
             pendingFocus = focus
             if mode == .diff { reload(ShapingModel.viewerKey(selected: selection, mode: mode, tape: tape, accepted: hooks.acceptedStamp)) } else { mode = .diff }
         }
+    }
+
+    /// The inset of the rows over filled content, matching the task views' own toolbar.
+    static let fillInset: CGFloat = 8
+
+    /// Whether the task views are on screen (and so hold the tabs in their toolbar).
+    static func showsTasks(_ mode: ShapingModel.ViewerMode, message: String?) -> Bool {
+        message == nil && (mode == .taskGraph || mode == .taskChanges)
     }
 
     // MARK: - Edit layer
@@ -371,10 +429,21 @@ struct PlanSectionBody: View {
                 .folds(hooks.folds)
                 .remembering(hooks.scroll)
                 .links(projectPath: hooks.projectPath)
-                .visuals(hooks.visuals, checkpoint: VisualBlockModel.blocksCheckpoint(shown: shown.checkpoint, editable: shown.editable))
+                // The head shows its visuals as `block.json` has them now (A2-2); an older version
+                // as its checkpoint recorded them.
+                .visuals(hooks.visuals, checkpoint: shown.checkpoint == PlanSection.planHead(tape: tape, loadFile: loadFile)
+                         ? nil : shown.checkpoint)
+                .architecture(chips: ArchTaskChips.chips(archTasks), onSelect: { selectArchTask($0) })
+                .observingText { (hooks.tasks ?? ownTaskFocus).plan(text: $0) }
                 .churnLane(shown.editable ? churn : nil)
                 .annotating(notes)
                 .onChange(of: shown.checkpoint, initial: true) { _, checkpoint in notes?.checkpoint = checkpoint }
+                // The inspector stops reading this editor's text, and a task set a chip put on the focus goes with the plan.
+                .onDisappear {
+                    let focus = hooks.tasks ?? ownTaskFocus
+                    focus.plan(text: nil)
+                    if let installed = archInstalled { focus.clear(ifShowing: installed); archInstalled = nil }
+                }
         } else if mode == .diff, let diff {
             // The plan in its own typography, read-only, with the round's changes drawn by the
             // edit layer over the previous plan: the same marks as the human's edits, only the
@@ -391,11 +460,11 @@ struct PlanSectionBody: View {
                 .onChange(of: diff.checkpoint, initial: true) { _, checkpoint in notes?.checkpoint = checkpoint }
         } else if mode == .taskGraph, let taskGraph {
             TaskViews(set: taskGraph, mode: hooks.taskViewMode(), focus: hooks.tasks ?? ownTaskFocus,
-                      onModeChange: hooks.onTaskViewMode)
+                      onModeChange: hooks.onTaskViewMode, tabs: modeBinding)
         } else if mode == .taskChanges, let taskChanges {
             TaskViews(set: taskChanges.overlay, diff: taskChanges.diff, previous: taskChanges.previousSet,
                       mode: hooks.taskViewMode(), modes: [.graph, .outline], focus: hooks.tasks ?? ownTaskFocus,
-                      onModeChange: hooks.onTaskViewMode)
+                      onModeChange: hooks.onTaskViewMode, tabs: modeBinding)
         }
     }
 
@@ -475,6 +544,18 @@ struct PlanSectionBody: View {
         }
     }
 
+    /// The newest task set at or before `checkpoint`, nil when there is none or it can't be read.
+    private func loadArchTasks(upTo checkpoint: Int) -> TaskSet? {
+        guard let id = TaskSet.latestWithChangeSet(upTo: checkpoint, tape: tape, loadFile: loadFile),
+              case .success(let set)? = TaskSet.load(checkpoint: id, loadFile: loadFile) else { return nil }
+        return set
+    }
+
+    /// A chip on an architecture block selects its task in the inspector, as a click in the task views does.
+    private func selectArchTask(_ id: String) {
+        if let installed = ArchTaskChips.select(id, tasks: archTasks, focus: hooks.tasks ?? ownTaskFocus) { archInstalled = installed }
+    }
+
     /// What the editor loads for `checkpoint`: the newest plan queued for it, whoever queued it —
     /// a hand edit, or a thread's accept that came later and was composed on it (and so supersedes
     /// it) — else the plan on disk. Without the service's queue (renders, tests), the router's own
@@ -527,6 +608,7 @@ struct PlanSectionBody: View {
             return
         }
         message = nil
+        archTasks = plan.contains("fd-arch") ? loadArchTasks(upTo: checkpoint) : nil
         if generated[checkpoint] == nil {
             generated[checkpoint] = ShapingModel.planText(checkpoint: checkpoint, in: tape, loadFile: loadFile)
         }

@@ -562,6 +562,10 @@ build.
   agents get no bash at all** (`permission.bash {"*":"deny"}`; path-argument filtering proved
   unreliable) and read/grep/glob/list only. Grok and OpenCode threads say "reads files only".
   Claude, codex and gemini threads keep round-seat parity for reads outside the repo.
+  *Errata (wave 2, stream C):* superseded. Every headless planning agent now runs inside
+  `AgentSandbox`, so grok (`run_terminal_cmd`) and OpenCode (`bash: allow`) threads have a shell,
+  no thread says "reads files only", and no agent reads outside the repo and its workspace. See
+  "Errata: wave 2 confine".
 - **R2, streaming (§5).** The reply lands when the turn ends; during the turn the card and panel
   show live activity ("reading §3", "running rg …", "thinking").
 - **R3, concurrency.** ThreadRunner's own cap: 2 concurrent turns per intake.
@@ -725,6 +729,414 @@ What was built differs from §9 in these ways. The code and `docs/ARCHITECTURE.m
 - **K-R6, `provider check`.** It is local, intercepted before the transport. `entry` is checked for path safety only, never existence, because the agent writes it in the draft (§9 step 5). A generator runs only with an explicit **`--run-samples`**, and the argv is printed first, against `samples/<kind>/`. It does not make a sample visual with a cheap model (§9, last bullet): that step needs ProviderHost and is deferred. Exit codes are 0 valid, 1 problems, 2 usage.
 - **Deferred from §9:** `ProviderHost` (providers are not called by planning yet), the bundled provider folder and `fd.comp.canvas`.
 
+## Errata: wave 2 confine (2026-11-03)
+
+Stream C: planning agents' reads are confined to the repo and the workspace. The code
+(`Sources/IntakeKit/AgentSandbox.swift`) and `docs/ARCHITECTURE.md` ("Agent confinement") are the truth.
+
+- **C-R1, one sandbox for every planning agent.** Round seats (`RoundExecutor`), thread turns
+  (`ThreadTurnExecutor`) and triage (`SystemHeadlessRunner`'s `confinement:` overload) run their CLI
+  as `sandbox-exec -D … -p <profile> <cli> <argv>`. A missing `sandbox-exec` refuses the agent with
+  the reason (K-R3's rule); it never runs unconfined. The rule compiler and the capability-index
+  refresh are not planning agents and are not wrapped (follow-up).
+- **C-R2, the profile.** `(allow default)`; reads denied in the home folder (from `getpwuid`, never
+  `$HOME`), every folder under `/Users`, shared scratch (`/private/tmp`, the per-user
+  `/var/folders` area, `/private/var/tmp`), `/private/var/run` and `/Volumes`, then allowed back
+  in the policy's readable and writable folders, a linked worktree's common `.git`, the CLI's
+  install, and `rg`/`git`/`br`/`bv` when they live under home (the file, never its folder). The
+  user's git config is never granted (C-R8). Writes denied except the run's private 0700 scratch, the writable
+  folders and the tty/pty/null devices. Network allowed, but no local unix socket except
+  `/private/var/run/mDNSResponder` (C-R10). `lsopen`, `appleevent-send`, the
+  pasteboard and signals outside the sandbox denied. Every path is a `-D` define.
+- **C-R3, the CLI's own state is the CLI's alone.** Its config, credentials and sessions are granted
+  with `process-path` to its resolved binary only (claude also to `/usr/bin/security`, which it
+  runs to read its keychain login), and only the launch may start those binaries (C-R9), so no
+  process the agent starts can reach its login. Files a later,
+  unsandboxed run would execute (codex `config.toml`/`hooks.json`/`rules`/`skills`/`plugins`/
+  `packages`, grok config/skills/plugins/memory/install, agy settings/rules/skills) stay
+  unwritable by anyone. Claude may write only `projects/` (transcripts).
+- **C-R4, nested seatbelts give way.** A seatbelt cannot be applied inside another
+  (`forbidden-sandbox-reinit`, measured), so codex's `-s read-only`/`workspace-write` and its
+  resume's `sandbox_mode` become `danger-full-access` inside the profile, and agy's write-mode
+  `--sandbox` is dropped. `HeadlessCommand.build` is unchanged; the wrapper rewrites.
+- **C-R5, `writable`.** `HeadlessRequest.writable` and `ThreadTurnRequest.writable` (default empty)
+  name folders the agent may write besides its scratch, for stream A's draft visuals. The
+  integrator's work dir comes from `.writeInWork`.
+- **C-R6, R1 superseded.** Grok threads get `run_terminal_cmd` with `--allow Bash`; OpenCode thread
+  agents get `bash: allow`. The sandbox, not a command pattern, keeps them to reading.
+  `HeadlessCommand.threadReadsFilesOnly` is false for every agent, so the Mac and phone headers
+  no longer say "reads files only" and the thread prompt offers the reading commands.
+- **C-R7, triage's caller.** Triage agents carry `FLIGHT_DECK_CALLER = thread-agent:none`, the
+  fail-closed value seats and thread agents carry, and run in their own process group.
+- **Measured cost:** 11–18 ms added per launch (median of 30, `sandbox-exec` profile compile and
+  exec), plus up to 0.8 s on a turn's first `git` call, whose xcrun cache starts cold in the
+  fresh scratch (0.01 s after).
+- **Superseded gap:** `br` read verbs used to fail inside the sandbox (they take `.beads` locks
+  even to read); C-R11 gives each launch a throwaway copy.
+
+### Fix round 1 (security review C, 2026-11-04)
+
+- **C-R8, git reads no user or system config (review C-1).** A repo's committed `.gitattributes`
+  could name a diff driver, textconv or filter from the user's `~/.gitconfig`, so an allowed
+  `git show` would run a configured command on repo bytes. Every launch sets
+  `GIT_CONFIG_NOSYSTEM`, `GIT_ATTR_NOSYSTEM` and `GIT_CONFIG_GLOBAL` (a scratch file holding
+  `safe.directory` alone), drops inherited `GIT_CONFIG_*`, `GIT_EXTERNAL_DIFF`, pager, ssh, askpass
+  and editor variables, and passes `GIT_CONFIG_COUNT` overrides that beat repo config too:
+  `core.fsmonitor=false`, `core.hooksPath`, `core.attributesFile` and `core.excludesFile` set to
+  `/dev/null`, `core.pager=cat`, an empty `diff.external`.
+- **C-R9, only the launch starts the binaries that hold the login (review C-2).** The CLI is
+  exec'd by `sandbox-exec` alone; its helper (claude's `/usr/bin/security`) by the CLI alone. A
+  shell cannot re-run the CLI by path or through a link, nor run `security`; a copy runs with no
+  rights, since `process-path` follows the path; the sandbox refuses to make a hardlink to a
+  guarded binary (all measured). codex applies patches in-process, so the codex process itself
+  writes only `CODEX_HOME` (`cliWritesOwnFoldersOnly`); its shell writes the scratch and the work
+  folder, and an integrator turn still writes its file (measured).
+- **C-R10, no sockets, no inherited secrets (review C-3, C-6).** The environment is an allow-list:
+  `SSH_AUTH_SOCK`, `SSH_AGENT_PID`, `GPG_AGENT_INFO`, every `*_SOCK`/`*_SOCKET`, and every token,
+  API key, secret or password variable are dropped, as is anything not listed. Outbound unix-socket
+  connects are denied except DNS's. `/opt` and `/usr/local` stay readable: measured, they hold only
+  public CA certificates and Homebrew's public signing key.
+- **C-R11, a throwaway task database (review C-4).** Each launch copies the project's `.beads` into
+  its scratch as `.beads` (database snapshotted with `VACUUM INTO` from a read-only open) and sets
+  `BEADS_DIR`/`BEADS_DB` to it. `br` read verbs work; FD stays the only writer of the real one.
+- **C-R12, the sign-in check is confined too (review C-5).** A gemini seat's `agy models` preflight
+  runs inside the sandbox, with nothing writable.
+
+### Fix round 2 (security re-review C, 2026-11-04)
+
+- **C-R13, the task copy follows no link (N-1).** `copyTaskDatabase` opens the readable folder
+  component by component with `O_NOFOLLOW`; `.beads` must be a real folder of regular files
+  (64 MB at most), each opened `O_NOFOLLOW` and checked to be the inode it was listed as;
+  `beads.db` is opened with `SQLITE_OPEN_NOFOLLOW`, its and `.beads`' device and inode checked
+  before and after `VACUUM INTO`. A link, a folder (except `br`'s own `.br_history/`, left
+  behind) or too much data gives the agent no copy, and the reason is logged.
+- **C-R14, no loopback (N-2).** `(deny network-outbound (remote ip "localhost:*"))` covers
+  127.0.0.1, ::1 and `localhost` (measured). SBPL names no other host, so the Mac's own LAN
+  address is left to its firewall (measured unreachable here even from outside). No CLI needed
+  a loopback port (a real turn on all five, measured).
+- **C-R15, no bare repository (C-1).** `safe.bareRepository=explicit` joins the git overrides.
+- **C-R16, no CLI's own file tool reads its login (C-2, open item 2).** Measured with a decoy in
+  each CLI's login folder: agy and grok read it; claude (`--restricted`), opencode
+  (`external_directory`) and codex (no in-process read tool) did not. grok now denies its file
+  tools its home (`Read(<grok home>/**)`, `Read(**/.grok/**)`; `Read(~/**)` does not work).
+  agy has no setting that confines its file tools, so it is refused as a planning agent
+  (`AgentSandboxError.toolsReachLogin`, "Pick another agent for this slot.") until it has one.
+- **C-R17, the CLI's writable home is an allow-list (N-4),** measured per CLI by replaying a
+  real turn with home writes refused until it answered and ran its shell. See
+  ARCHITECTURE.md, "Agent confinement", for the lists.
+- **C-R18, a withheld login is named (N-5).** An `authExpired` pause on a round seat or thread
+  turn names the API key, Bedrock or Vertex variables the allow-list withheld (names only) and
+  says to use the CLI's own login.
+- **N-3 (other processes' environments readable through `KERN_PROCARGS2`)** is waiting on
+  The maintainer's decision; seatbelt cannot close it (the re-review measured every rule).
+
+### Fix round 3 (security re-review 2, 2026-11-04)
+
+The sandbox is now the fallback when no container runtime is present (stream F); it must still
+not leak.
+- **C-R19, loopback by IPv4, no IPv6 (N-2).** `[::ffff:127.0.0.1]` and `[::ffff:<LAN>]` passed
+  `(remote ip "localhost:*")`. The profile now has `(deny network-outbound (remote ip4
+  "localhost:*"))`, which also covers the Mac's own IPv4 addresses (measured by the re-review,
+  correcting C-R14's firewall note), and `(deny network-outbound (remote ip6 "*:*"))`. Every CLI
+  still signs in and answers over IPv4; none needed IPv6. An IPv6-only network would break them.
+- **C-R20, grok's deny rules hold through links and case (C-2).** Measured on grok 1.0.30:
+  `read_file` was refused a decoy in `GROK_HOME` through a link in the turn's writable folder, a
+  committed relative link and the upper-cased `.GROK` path. grok keeps its shell.
+- **C-R21, codex cannot alter another session's shell snapshot (N-4a).** Every snapshot already
+  in `CODEX_HOME/shell_snapshots/` at launch is protected by name; codex may only add its own.
+  codex has no setting for the folder, and with `--disable shell_snapshot` it often offers no
+  shell, so the folder stays writable for new files.
+- **C-R22, the task copy is capped at 2,000 entries (N-1a)** as well as 64 MB.
+
+## Errata: wave 2 container (2026-11-04)
+
+Stream F: planning agents run in Linux containers. This is the maintainer's "containers before shipping"
+for N-3. The code (`Sources/IntakeKit/AgentContainer/`) and `docs/ARCHITECTURE.md` ("Agent
+confinement") are the truth. The spike's numbers are in
+`docs/superpowers/research/2026-11-04-agent-containers.md`.
+
+- **F-R1, containers first.** Round seats, thread turns, triage and the sign-in check call
+  `AgentSandbox.confine`. With `docker` running (OrbStack or Docker Desktop) and the image built,
+  the agent runs in a fresh container. On a Mac with no runtime installed (no `docker` command and
+  no runtime socket), it runs in stream C's sandbox, and the launch records why. **On a Mac with
+  a runtime installed, it never falls back** (the maintainer's ruling on re-review 3, N-2b: the sandbox
+  cannot keep an agent off the runtime's bridge, where an unauthenticated container service was
+  reachable). A runtime that doesn't answer, an image still building or failed, or a login that
+  can't be handed over refuses the agent with the reason
+  (`AgentSandboxError.containerUnavailable`), for example "Docker or OrbStack is installed but
+  not answering: start it, then try again". Apple's `container` CLI is not supported (it is not
+  installed on the Mac this was measured on).
+- **F-R2, the image** is built by Flight Deck from the committed Dockerfile. Every input is pinned.
+  The tag is `flightdeck-agent:<hash>`. The build runs in the background on first use and after
+  any change. Until it is done, agents are refused with the build step in the reason.
+- **F-R3, nothing of the Mac's but the mounts.** The repo and the workspace are read-only (a
+  worktree's main `.git` too). The writable folders (A's draft) and the scratch are read-write.
+  The agent also gets its own persistent home, one per agent, account and project, and the
+  turn's login folder. Each Mac path keeps its path inside, so no path translation exists.
+  Measured: no Mac process (5 visible against 1,668), no secret-named variable (0 against 953),
+  no keychain, ssh-agent, home or `/Volumes`.
+- **F-R4, network to the internet, never to the Mac.** `fd-agent-init` drops private,
+  link-local, carrier-NAT and gateway addresses and the runtime's host names before it gives up
+  root. Measured with beacons on the Mac: `host.docker.internal`, `host.orb.internal`,
+  `0.250.250.254`, the LAN and Tailscale addresses and `opencode serve` were all reached without
+  it and all refused with it. API hosts are still reached.
+- **F-R5, logins.** Each turn gets only its own CLI's login, refresh token removed. It moves off
+  the Mac into root-owned memory in the container as the container starts. Every shell, `rg` and
+  `git` the CLI starts runs under Landlock with no access to it. The CLIs are execute-only, so
+  their `/proc` entries are closed to their own shells. A login that expires within 30 minutes is
+  not handed over, and the agent is refused until its CLI has refreshed it on the Mac.
+- **F-R6, agy stays refused.** Its in-process `view_file` has no confining setting, and the agy
+  process must read its login, so a container does not change C's ruling.
+- **F-R7, records.** `RunRecord` and `ThreadTurn` gain optional `confinement` and
+  `confinementNote`. The Mac thread header shows "in a container" or "sandboxed".
+- **F-R8, lifecycle.** The container is fresh for each turn and removed after it (`--rm`, then
+  `docker rm -f` on cleanup). A stopped turn's container is removed by name. A container whose
+  runner has gone is removed at the next launch. Each CLI runs under a 3-hour ceiling.
+- **N-3** is closed for every agent that runs in a container. It stays open for the sandbox
+  fallback, which now runs only on a Mac with no container runtime installed. N-2b cannot arise
+  there.
+
+### Security round 1 (review F, 2026-11-04)
+
+These supersede F-R3's persistent home and F-R5. Each finding was reproduced with decoys against
+the shipped image first (`scripts/agent-container-review-f.sh`: F-1, F-2, F-3, F-5 and F-6 all
+RED).
+
+- **F-R9, the login never enters the agent's container (F-1).** Each turn has two containers on
+  an `--internal` Docker network. The proxy holds the real token, passes to the CLI's one API host
+  with the auth header set, and logs no request, header or body. The agent holds a placeholder login, is
+  pointed at the proxy by the CLI's own setting, and reaches nothing else. claude, codex and grok
+  answer this way (spike: `scripts/agent-proxy-spike.sh`). codex needs HTTPS, so the proxy makes a
+  per-turn CA that only that turn's agent trusts. opencode reaches its API (its own models only).
+  agy can't and is refused. The Landlock wrapper is gone (F-6): nothing in the agent's container
+  is left for it to guard.
+- **F-R10, a fresh home every turn (F-2).** The home is a tmpfs, seeded with the placeholder and
+  the CLI's session files. After the turn, only the CLI's named session folders come back, file by
+  file: regular files of 64 MB at most, written 0600 into Flight Deck's store. Config, plugins,
+  hooks, `AGENTS*.md` and `bin/` never cross a turn.
+- **F-R11, no link is followed on the Mac (F-3).** The seed, the import and every turn folder's
+  removal are descriptor-relative and no-follow.
+- **F-R12, a reproducible image (F-4).** Debian packages come from snapshot.debian.org at
+  2026-11-01T00:00:00Z. The base image and every download stay pinned by digest.
+- **F-R13, nothing outlives Flight Deck (F-5).** Both containers stop themselves 45 s after
+  Flight Deck's heartbeat stops. Orphaned containers, networks and turn folders (a staged login
+  among them) are removed at the next launch.
+- **F-R14, build progress shows (F-7).** "Preparing the agent image… N%" appears in the thread
+  header while the image builds.
+
+### Security round 2 (re-review F, 2026-11-04)
+
+Each item was reproduced RED with decoys against the shipped image first
+(`scripts/agent-container-rereview-f.sh`).
+
+- **F-R15, only the turn's agent reaches its proxy (NEW-1).** The proxy's way out is a per-turn
+  bridge with inter-container traffic off, never Docker's default bridge. Its firewall accepts
+  connections from the agent's subnet alone and drops the network's gateway, which the runtime
+  routes other containers through.
+- **F-R16, the proxy passes inference paths only (NEW-2).** Each CLI has an allow-list measured
+  from a real turn. Everything else, including codex's `wham/*` (cloud tasks, remote control,
+  credits) and claude's `/v1/code/*`, gets a 403 at the proxy and is logged by path.
+- **F-R18, codex's routing check, by the maintainer's ruling.** Measured on codex 0.166.0: a turn answers
+  only once `GET /backend-api/wham/accounts/check` ("workspace routing discovery") goes through.
+  codex's proxy passes exactly that: GET only, the exact path, no query string, the response
+  unchanged. Every other `wham` path, and POST, HEAD, a query or a suffix on that one, gets a 403
+  at the proxy. Cost if wrong: an agent can read the user's ChatGPT workspace routing information
+  through that GET.
+- **F-R17, the watchdog can't be starved (F-5).** Its loop forks nothing and fails closed. The
+  heartbeat is a counter, so the Mac's and the VM's clocks need not agree. Flight Deck also reaps
+  orphans when it starts.
+
+### Final review (2026-11-04)
+
+These bind over F-R8, F-R10 and F-R13.
+
+- **F-R19, a live turn's folders are never swept (W-1).** Each turn writes `<scratch>-owner`, its
+  runner's `pid:start`, before it makes its folders and removes it after them. A launch's sweep
+  removes a turn's folders only once that runner is gone (the pid is dead, or its start time
+  differs), at any age. A turn with no marker, from an older build, goes once its folders are ten
+  minutes old and its heartbeat has stopped for as long. An unreadable marker keeps the turn.
+- **F-R20, one session in, changed files out (W-2).** A turn's fresh home is seeded with only the
+  session it resumes (`AgentSandboxPolicy.resumeSessionID`; claude's `<id>.jsonl`, codex's rollout
+  ending in the id, grok's `<project>/<id>/` folder) and the files all sessions share (grok's
+  prompt history, opencode's one database). A new session is seeded with none. At teardown only
+  the files that differ from the seed, or are new, go back into the store, under the store's
+  `flock`, and a file the store holds with a later time is kept: the newer write wins. A session the
+  turn didn't touch is never written back. Opencode's one database still races between overlapping
+  turns (`docs/FOLLOWUPS.md`).
+- **F-R21, the store is pruned (W-2).** At startup, sessions no intake names (any `…sessionID` in an
+  intake's JSON files) and older than 30 days are removed; then, over 1 GB, the oldest go,
+  unreferenced before referenced, never one written in the last day. Shared files are never
+  pruned. One log line says what was removed, and says so when nothing was or the age step was
+  skipped because the intakes could not be read.
+- **F-R22, thread turns read the plan's visuals (W-3).** A thread turn on a plan with visuals gets
+  that intake's `visuals/` read-only (a read-only mount in a container, a read folder in the
+  sandbox), as round seats and visual jobs already did, so the sources and snapshots `visuals.md`
+  lists open. No other intake's visuals are reachable.
+
+## Errata: wave 2 A (visuals)
+
+Agents make visuals (P2a-integration and P3-integration). These bind over §5, §7–§9, §11 and §14.
+The code and `docs/ARCHITECTURE.md` ("Visual providers") are the truth.
+
+- **W2A-1, the visual ops (§5).** `makeVisual {visualKind, visualID?, brief}` and `addAlternate
+  {visualID, visualKind, brief, reason}`. The field is `visualKind`, not `kind`: `kind` stays the
+  note kind's closed enum in the strict schema. A stored `makeVisual` in the spec's `kind` shape
+  still decodes. §5's `anchorSection` is dropped: the block goes after the thread's anchored
+  paragraph (the plan's last one for a whole-plan thread), as an auto-accepted thread diff. A
+  visual asked for with no id is named `<kind's last word>-<6 hex>` from (thread, turn, action).
+- **W2A-2, a visual job is its own agent run (§9 step 3).** The turn that asks returns the action;
+  ThreadRunner then resumes the same session once more with the kind's instructions inline and
+  Write confined to `visuals/<id>/draft-<n>/`. A round's request runs on the intake's integrator in
+  a fresh session. Jobs live in `visuals/<id>/jobs.json` (not `visuals/requests.jsonl`), states
+  `suggested | queued | running | done | failed`.
+- **W2A-3, scoped Write (§5).** `HeadlessAccess.threadWrite(draft)`: claude gets `Write`/`Edit`
+  allowed by `Write(//<draft>/**)` rules under `dontAsk`, grok the integrator's `Edit(<draft>/**)`.
+  Codex, gemini and OpenCode are refused by `HeadlessCommand.build` and see every kind as "this
+  agent can't make visuals". Read access is exactly `.threadRead`'s, so stream C's `sandbox-exec`
+  wrapper composes with it. `test-adapters.sh` gains `write.scoped` and `image.read` (cheap tier).
+- **W2A-4, ProviderHost (§9)** is in `Sources/ProviderKit/`, injected into ThreadRunner and
+  `RoundExecutor` by the `flightdeck` process through `VisualProviderHosting`; validation
+  (`VisualDraftValidator`) and finalizing (`VisualRevisionWriter`) are IntakeKit's, shared with
+  `provider check --sample`. Validation also refuses links, hard links, empty files, `.git`, and
+  more than 64 files (§18). "Declared states exist" means: each state `visual.json` names is one
+  the kind lists (when it lists any), and an `html` or `svg` entry has an element with that id.
+  XML namespace URLs are not external references.
+- **W2A-5, alternates live in `block.json`.** A revision never changes, so `BlockState` gains
+  optional `alternates: [VisualAlternate]` (kind, reason, by); readers fall back to the primary
+  manifest's list. Make primary moves the old primary into that list.
+- **W2A-6, snapshots (§8).** The app draws them into `visual-snapshots/<id>/r<n>/` (its own inbox)
+  and appends `ThreadCommand.snapshots`; ThreadRunner checks each PNG and adds it to the revision,
+  listing it in the manifest. That is the one change a final revision takes: no listed file
+  changes. The app looks each tick for the shaping intakes, once per revision per session.
+- **W2A-7, the Mac's live view** loads the phone's content rules (`VisualContentRules`) and fails
+  closed when they can't compile. An `svg`/`png` entry is shown as an `<img>` page; an `html`
+  entry is not drawn on the Mac yet.
+- **W2A-8, rounds (§11).** Offered visuals only when the plan has some or the round's integrator
+  (by rotation) can use a kind; prompts and schemas are byte-identical only when neither holds. With
+  the bundled providers that means every round on a claude integrator gains the visual paragraph;
+  reviewers get the visual schema only when the plan has a visual. The integrator's schema gains
+  `visualRequests` and `alternates` (`RoundSchemas.integrateSchema(clustered:visuals:)`), a
+  reviewer's `ProposedChange.visual {visualID, target}`. `RoundVisualRules` refuses a request for a
+  visual already made or with no `pending` placeholder, and an alternate for a visual not made; a
+  plan that deletes a visual block pauses the round. The record is
+  `checkpoints/<n>/visual-requests.json`, with the seats that read sources only (every adapter but
+  claude, `HeadlessCommand.readsImages`). ThreadRunner reads each checkpoint's record once
+  (`visuals/rounds.cursor`).
+- **W2A-9, approvals and the triage offer (§11, D11).** Triage's question has id `visual-offer`;
+  option ids are kinds (`<kind>#<n>` for a second of one kind). Options get
+  `StructuredQuestion.Option.cost`, and the cost is shown in the option's detail so an older phone
+  sees it. "Scaled by the chosen model's price" is a coarse family factor on seconds and tokens
+  (`VisualOffer.scale`): there is no price table. A "Make it" also approves its kind
+  (`visuals/approved.json`).
+- **W2A-10, `provider check --sample`** uses claude's Haiku (the cheapest model whose Write can be
+  confined) and runs only for a provider that passed.
+- **W2A-11, the bundled providers** are in `Resources/VisualProviders/` (app and test bundles). The
+  CLI finds them through `Bundle.main`, which is the app bundle from `Contents/MacOS`.
+- **W2A-12, fix round 1 (review A1, A2).**
+  - **Made means stored (A2-1).** A block counts as made when it has a block state whose primary
+    loads, whatever its fence says. This supersedes §18's "non-pending" wording for encode's
+    `knownVisuals`, the round catalogue and a thread's `visuals.md`. A thread's visual also loses
+    `pending` from its fence through its own auto-accepted diff; a round's keeps the word.
+  - **The head reads `block.json` (A2-2).** Display, release and rounds read the current block
+    state; a checkpoint's `visuals.json` is only for viewing an older checkpoint.
+  - **A revision is never replaced (A1-3, A1-4, A2-6).** Revision numbers and drafts are chosen
+    under `visuals/<id>/.lock`, as is every `block.json` and manifest read-modify-write. `finalize`
+    throws over an existing `r<n>`; a rerun that finds its revision published finishes the job.
+  - **Unmade placeholders (A2-4).** A round's placeholder with no request kept comes out of its plan.
+    Release refuses unmade placeholders by name and offers "Release without them" or "Keep them as
+    notes". Make it (and Make primary) are taken in review, and the runner runs there.
+  - **Grok makes no visuals (A1-1)** until a live probe proves its write confinement; its job would run
+    with `--cwd <draft>`. Claude is the only agent that makes visuals. Streams C and F have landed
+    and the ruling stands (final review W-4): grok, codex and OpenCode wait on a live `write.scoped`
+    run inside a container, and agy is refused as a planning agent.
+  - **Bookkeeping** is `visuals/.state/` (A1-7). Drafts may not hold Flight Deck's names (A1-6), are
+    scanned whole (A1-9), and are capped while the agent writes (A1-14). A repo provider can't take a
+    bundled kind id (A1-8). The triage estimate names its model and provider (A2-10).
+  - **The prefill** for "＋ Another view…" asks for `addAlternate`, not §8's `makeVisual`: the block's
+    visual already exists.
+- **W2A-13, fix round 2.**
+  - **One allocation rule (NEW-1).** Every new `r<n>` (an agent's job, a human's comp edit) takes
+    `VisualDraft.nextFreeRevision` under the visual's lock: one past every revision, draft, job
+    reservation and queued comp edit. The app saves a comp edit under a staging checkpoint
+    `<visual>-edit-r<parent>-<token>` and sends `compEdited(…, revision: parent, staged:)`;
+    ThreadRunner reserves the number on the queued edit, and the canvas retains the edit as
+    `<visual>-r<n>`, so checkpoint and revision agree. An edited alternate stays an alternate.
+  - **Owning a revision.** A manifest names the job (`VisualManifest.job`) or comp edit that made it;
+    a crash rerun treats `r<n>` as its own only then, and otherwise takes a new number. A publish cut
+    short after the manifest was written into the draft is finished (NEW-2), validated again first
+    (W2A-14, R2-3).
+  - **`pins.json`** is reserved in every draft, and a comp's draft loses any canvas reference,
+    export or snapshot the agent wrote before the canvas runs (NEW-3).
+  - **No thread turns in review or after (NEW-4).** Turns are refused in review, releasing,
+    released, partially released and discarded, and run in every earlier state (triaging, needs
+    answers, awaiting a choice, parked, shaping, failed, interrupted): `ThreadStore.takesTurns`. A
+    queued turn waits for a send-back. Visual jobs, Make it, Make primary and snapshots still run in
+    review and after.
+  - **The head reads `block.json` everywhere (A2-2),** the release review's citation check and a
+    thread's `visuals.md` included.
+- **W2A-14, fix round 3.**
+  - **A retained number names its edit (R2-1).** The canvas retains a staged edit as `<visual>-r<n>`
+    labelled `<visual>-r<n> · <staging id>`. A `<visual>-r<n>` found with any other label is taken
+    (an earlier edit that failed after the canvas kept it gave its number back): the edit takes the
+    next free number, and keeps its own text.
+  - **One writer per canvas head (R2-2).** ThreadRunner runs whatever moves a visual's canvas head
+    one at a time per visual: an agent's comp job, a human edit made into its revision, and the
+    restores both do. A head that moved after a restore (another writer, such as an open editor) is
+    restored again, and a checkpoint is created only at the head the restore made, so no revision
+    mixes two writers' changes.
+  - **A draft's manifest is never trusted (R2-3).** A rerun that finds `manifest.json` in its draft
+    removes it, checks the kind and the maker as for a new job, runs the whole validator on the
+    draft, and publishes only what passes, with a manifest written from the job and the validator.
+  - **An edit published but missing from the block is put in the block on the rerun (R2-4).**
+  - **The block waits for the edit's own revision (R2-5):** one the block names whose manifest
+    names the edit, whatever its number; never the revision it was made from.
+  - **A failed edit shows on its block (R2-6)** as a "Your edit · Try again" tile with its reason.
+    The staging checkpoint stays in the canvas, so Try again sends the same edit again, and the
+    failure clears when it is folded. Each save takes a new staging id.
+- **W2A-15, fix rounds 4 and 5.**
+  - **An agent's comp is an attempt until it validates (R3-1).** Each attempt streams onto its base
+    and is retained as `<visual>-job-<job>-a<k>`; the draft is exported from it and validated. Only a
+    validated attempt is kept: `<visual>-r<n>` is retained there, labelled `<visual>-r<n> · <attempt>`,
+    and the export, snapshots and `canvas.ref.json` are made from it. A retry goes back to the base
+    and streams its new delta; every streamed record id carries the attempt's tag, so the engine never
+    takes a retried record for one it has. `comp.ndjson` may hold only compact records.
+  - **The base is the job's (R3-2, R3-4, W2A-16).** `VisualJob.base` is set when the job is made: the
+    block's primary when it is a comp, else the newest comp in the block (never a non-comp primary,
+    and never an alternate the human did not choose over a comp primary, NEW-8); nil when there is
+    none. A job made before takes it when it runs and keeps it; one whose number another maker
+    published takes it again. The maker gets it as an argument, never from the draft and never as the
+    number before its own.
+  - **The stream names its base (R3-3).** The first record's `at` is the head the base was settled
+    to, so a head moved meanwhile (a human typing in an open editor) refuses the stream; the attempt
+    settles again (three times at most) and then fails. A head that moved after the stream's last
+    record is never retained either.
+  - **A kept number someone else holds in the canvas** (round 4): the job takes the next number free
+    on disk and in the canvas under the visual's lock, as an edit does. The move is recorded on the job
+    before the draft moves, so a stop between the two adopts the draft. After eight numbers it fails
+    saying which were held; an edit does the same.
+  - **A failed edit can be discarded** ("Discard edit", `ThreadCommand.discardEdit`): its tile goes,
+    and its staging checkpoint stays in the canvas.
+- **W2A-16, fix round 6 (NEW-5, NEW-6).** Every agent comp attempt has a restorable base,
+  `VisualJob.baseCheckpoint`, recorded before attempt 1: `<visual>-r<base>`, or with no comp in the
+  block (a visual's first comp, a comp alternate of a Mermaid primary) the job's anchor
+  `<visual>-job-<job>-base`, retained at the canvas head the first time and reused by every later
+  attempt and by a rerun. (Round 7 emptied the root for it with a `del` record; that was dropped
+  with W2A-17, since a `del` tombstones the ids it removes and the atomic stream leaves a failed
+  attempt nothing to empty.) Every attempt, and every settle round within one, goes back to it before it
+  streams, so attempt k never builds on attempt k-1 and a partly committed stream leaves nothing
+  behind. A create refused during keep (the head moved) goes back to the attempt and creates again,
+  three times at most, without running the agent.
+- **W2A-17: agents make no canvas comps until the canvas's atomic stream (NEW-7 ruling).** On the
+  engine a restore and a `del` tombstone node ids, so an agent's retry, a resumed stream or a new job
+  over an earlier job's nodes can't add the same ids again. Until the engine stages a whole delta and
+  commits it only if it validates (a failed attempt then leaves no nodes and no tombstones), every
+  `output = "canvas"` kind is offered as unavailable with "comps from agents arrive with the canvas's
+  atomic stream" (`AgentComps`, read by `ProviderHost`), so the agents' catalogue, the round gates and
+  the triage offer leave it out and a job that asks anyway is refused before anything streams.
+  Diagrams are unaffected, and humans still edit and comment on comps (the P2b path). The attempt,
+  base and keep machinery (W2A-15, W2A-16) stays behind the gate; the TODO naming NEW-7 in
+  `CanvasCompMaker.makeAttempt` is where the atomic stream plugs in. Tests for the tombstone cases skip,
+  naming NEW-7, while they fail.
 
 ## Errata: wave 2 comps (P2b, 2026-11-03)
 
@@ -866,3 +1278,124 @@ not a static page, whenever its revision carries the player. These bind over §8
   above) is not seen by the refusal, and a script-running srcdoc frame in it runs (tested). A frame there still loads no URL: the
   response policy's `frame-src 'none'` stops a frame `src` before it is a navigation, and the navigation rule is behind it. It
   reaches nothing: the rule list and `connect-src` (tested against the beacon).
+
+## Errata: wave 2 H (micro-VMs, 2026-11-04)
+
+Stream H: planning agents run in Apple Containerization micro-VMs, the default runtime on macOS
+26 and later (the maintainer's decision after stream G's spike,
+`docs/superpowers/research/2026-11-04-agent-microvms.md` on `planning-v2-w2-containerization`).
+The code (`Sources/IntakeKit/AgentContainer/AgentMicroVM.swift`, `AgentLoginProxy.swift`,
+`AgentProxyRules.swift`, `AgentVMPins.swift`, `Sources/AgentVMHelper/`) and `docs/ARCHITECTURE.md`
+("Agent confinement") are the truth. These override F-R1 where they differ.
+
+- **H-R1, the runtime choice** (`AgentRuntimeChoice.choose`). The micro-VM when this Mac runs it
+  (macOS 26 or later, Virtualization supported, the helper present, the supply published). Else
+  Docker or OrbStack when one answers, as F. A Docker that is installed but failing refuses, as F
+  (N-2b). On a Mac with neither installed, F-R1's sandbox fallback stands: the turn runs
+  sandboxed, with the reason on the launch. A VM that is this Mac's runtime but not ready (still
+  downloading, a failed or mismatched download, a VZ error) refuses the turn with the reason and
+  its progress. It never falls back to Docker or the sandbox on that turn. (Corrected
+  2026-11-04: an earlier draft of this stream refused a Mac with no runtime; the coordinator
+  confirmed F's rule stands.)
+- **H-R2, no network interface.** The VM has none. Its one way out is a unix socket relayed over
+  vsock into the guest at `/run/fd-proxy.sock`, served by `AgentLoginProxy` inside the process
+  that owns the VM. The proxy ports F's nginx rules (`AgentProxyRules`): one upstream host; the
+  per-CLI allow-list (`ANY`, or `GET` with no query, F-R18); the path checked after nginx's
+  normalisation and that checked path sent upstream (H-1); `Host` and `Authorization` rewritten,
+  other credential headers dropped; `Connection: close` (a WebSocket upgrade passes as one); the
+  body forwarded exactly as framed, never a request pipelined after it; an absolute URI, `CONNECT`
+  or malformed request refused; only refusals logged, by method and path.
+- **H-R3, the guest forwarder.** Guest root runs nginx on `127.0.0.1:8080` (and `:8443` for codex),
+  forwarding to the socket; `fd-proxy` resolves to `127.0.0.1` in `/etc/hosts`, so F's
+  `AgentLogin` settings work unchanged. Codex's listener uses a per-turn CA minted in the helper's
+  memory (P-256, `TurnTLS`): the guest gets the CA certificate (its bundle), and the listener's
+  certificate and key through the setup's environment. The CA key never leaves the helper, and
+  nothing is written on the Mac.
+- **H-R4, the VM's owner is `flightdeck-agent-vm`** (Contents/MacOS), the one executable that links
+  Containerization and holds `com.apple.security.virtualization`. The runner starts it as the
+  turn's process (`AgentLaunch.executable`). A stopped turn stops the VM. The VM dies with the
+  helper (kill -9: gone in 10–15 ms, measured), and the helper ends its turn when its parent dies.
+  There is no watchdog and no heartbeat.
+- **H-R5, shares and root.** The policy's readable folders are shared read-only at their Mac paths,
+  enforced by the host. The writable folders and the scratch are shared read-write, and the seed
+  and session-out folders too. Nothing else is shared. A path named through a link is a link in the
+  guest. The root is an APFS clone of one base ext4 per turn. The home is seeded with the one
+  resumed session (W-2), and only changed transcripts merge back.
+- **H-R6, supply.** The kernel is built in CI from Containerization 0.54.0's `kernel/config-arm64`
+  and published to GHCR beside its source. The agent image is built in CI from F's Dockerfile. The
+  vminit is Apple's, at 0.54.0. All three are pinned (`AgentVMPins`), fetched on first use by the
+  helper's `prepare`, and verified before use. Progress shows in the thread header. Until the
+  workflow has run, the pins are placeholders: the VM counts as not published, and Docker stays
+  the runtime. Debug builds take `FD_AGENT_IMAGE_LOCAL` and `FD_AGENT_KERNEL_LOCAL` instead.
+- **H-R7, the GPL source** for the kernel is linked from the thread header while the VM's first
+  download runs, and from Settings → Agents (`docs/agent-vm-kernel-source.md`). Nothing GPL is in
+  the app bundle.
+- **H-R8, resources.** 8 vCPUs (G: a first `rg` over this repo in 1.3 s, against 4 s with 2) and a
+  2 GiB guest per turn (`AgentMicroVM.cpus`, `memoryMiB`).
+- **Header.** "in a VM", "in a container" or "sandboxed" (a Mac with neither runtime installed).
+
+## Errata: wave 2 I (a local model, 2026-11-05)
+
+Stream I: a confined opencode planning turn reaches the user's local model (Ollama behind
+Headroom) through Flight Deck's own login proxy, chat paths only (the maintainer's decision, 2026-11-05:
+"Proxy chat paths only"). The code (`AgentLocalModel.swift`, `AgentStdioRelay.swift`, and the
+local branches of `AgentLogin`, `AgentProxyRules`, `AgentLoginProxy`, `AgentContainer`,
+`AgentMicroVM` and `AgentSandbox`) and `docs/ARCHITECTURE.md` ("Agent confinement", "A local
+model") are the truth.
+
+- **I-R1, which model.** `-m`, else the config's `model`. A model of the `opencode` provider keeps
+  the Zen path exactly as before. Any other provider is read from the user's opencode config, as
+  opencode 1.18.34 reads it (measured with five stand-in servers): `config.json`, `opencode.json`,
+  `opencode.jsonc` in `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode`, then `OPENCODE_CONFIG`,
+  deep-merged. Read only.
+- **I-R2, the effective base URL is `options.baseURL`.** Measured: with the key spelled
+  `_baseURL` (the maintainer's config on 2026-11-05) opencode has no base URL and fails every turn
+  ("undefined/chat/completions cannot be parsed as a URL"), confined or not. That provider is
+  refused with a reason that names `_baseURL`. `sync-ollama-models.py` writes `baseURL`.
+- **I-R3, loopback only.** `http` or `https` to `localhost`, `127.0.0.1` or `::1`, any port.
+  `localhost` is 127.0.0.1, never DNS's answer. Anything else is refused, naming the URL. Only an
+  `@ai-sdk/openai-compatible` provider is accepted (its chat path is the one the allow-list names).
+- **I-R4, the allow-list.** Exactly `POST <base>/chat/completions` and `GET <base>/models`, no
+  query string, after normalisation; the checked path goes upstream. A `POST` rule exists only in a
+  local plan (nginx knows `ANY` and `GET`).
+- **I-R5, no credential.** The proxy drops `Authorization`, `Proxy-Authorization`, `Cookie`,
+  `Cookie2`, `X-Api-Key` and `Api-Key`, and sets none. The provider's `apiKey` and `headers` never
+  reach the agent. Measured: Ollama 0.31.1 and Headroom answer `/v1/chat/completions` with no key.
+- **I-R6, Docker.** OrbStack 2.2.5 carries no unix socket between the Mac and a container in
+  either direction (measured), so the in-process proxy is reached through a stdio relay
+  (`AgentStdioRelay`): the sidecar is `docker run -i` of the agent image's Perl as uid 1001 with
+  no capability, on the turn's internal network alone, framing each connection to the runner's
+  proxy. No nginx sidecar, no egress network, no `host.docker.internal`, no image change. Docker
+  Desktop is not installed here; the relay does not depend on its socket sharing.
+- **I-R7, sandbox.** The proxy listens on one ephemeral loopback port; the profile allows that
+  port alone after its loopback deny. A provider whose base URL is not on loopback runs as before
+  (direct, the sandbox's network open); one on loopback that is down refuses the turn.
+- **I-R8, idle.** No separate limit: the proxy waits up to 3600 s for the model (`upstreamIdle`).
+  Measured: a cold `qwen3-coder:32k` first token after 18.4 s through Headroom, warm 0.9 s.
+- **I-R10, fix round 1 (review I).** H-1: the local request carries only `Content-Type`,
+  `Accept`, `User-Agent` and its framing header (Headroom obeys `X-Headroom-Base-Url`). The Zen
+  path keeps its headers: its client sends `x-opencode-client`, `-project`, `-request`, `-session`
+  and `-session-id` (recorded with a stand-in), which its server may need. L-1 (coordinator's
+  ruling): in the sandbox too, a non-`opencode/` model whose provider can't be used locally is
+  refused with the reason; it never runs direct (this replaces I-R7's "runs as before"). L-2: each
+  model keeps only `name`, `limit`, `modalities`, `tool_call`, `reasoning`, `attachment`,
+  `temperature`, `cost`. L-3: the loopback listener serves its own `Host` alone; `Origin` and
+  `Sec-Fetch-*` are refused. L-4: a chat body whose `model` isn't a configured one is a 400. M-1:
+  the relay holds back unread bytes (1 MiB a stream, 8 MiB in all, a stalled stream cut at 30 s)
+  and ends an open over 16 before any socket pair. A self-signed local `https` endpoint fails the
+  system trust check.
+- **I-R11, fix round 2 (re-review I).** The L-4 check is a streaming scanner, not
+  `JSONSerialization` (which keeps the first duplicate key where Python and Go keep the last, and
+  accepts a BOM, UTF-16 and trailing commas): strict UTF-8 JSON, exactly one `model` key and none
+  that case-folds to it, nothing after the object, the model compared as bytes; the original bytes
+  go on only after a clean scan. At most two bodies are read and checked at once per proxy
+  (measured: 16 concurrent 32 MiB bodies peaked at 190 MiB resident, against 7,860 MiB before).
+  After a local request the proxy drains the client (Darwin's `SHUT_RD` does not wake a relay
+  writer already blocked), so one stuck stream no longer holds the relay (measured: a legit 2 MiB
+  body under nine stuck streams, 37 s before, 0.0 s after). A model's `id` is kept: opencode
+  1.18.34 sends it as the API name (measured), so it is the name a body may carry. In the sandbox,
+  a turn with no model and no default is refused with why. The optional Zen header drops were not
+  made: F's nginx can drop them only by editing `fd-proxy-init`, which is an image rebuild.
+- **I-R9, failure.** A model that is down refuses the turn before it starts
+  (`localModelUnavailable`), naming its URL; the turn never runs unproxied or unconfined. The
+  header label is unchanged.

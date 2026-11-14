@@ -202,9 +202,9 @@ final class DelegationLoopbackTests: XCTestCase {
     }
 
     private func run(_ command: String, in repo: URL, as tab: UUID? = nil, fetch: [String] = [],
-                     include: [String] = [], screen: Bool = false) async throws -> Frames {
+                     include: [String] = [], includeRepos: [String] = [], screen: Bool = false) async throws -> Frames {
         let frames = send(.run(WireDelegateRun(cwd: repo.path, host: "mini", command: [command], include: include,
-                                               fetch: fetch, screen: screen)), as: tab)
+                                               fetch: fetch, includeRepos: includeRepos, screen: screen)), as: tab)
         try await done(frames)
         return frames
     }
@@ -246,6 +246,63 @@ final class DelegationLoopbackTests: XCTestCase {
 
         let killed = try await run("kill -TERM $$", in: repo, as: tabA)
         XCTAssertEqual(killed.exit, 128 + SIGTERM)
+    }
+
+    /// `--include-repo ../jsengine`: the sibling repo, uncommitted edits and all, is in the host
+    /// checkout's directory beside the worktree, so a command reading `../jsengine` finds it;
+    /// the main tree's patch is unaffected; and a change the run makes inside the companion is
+    /// named in the output instead of vanishing.
+    func testCompanionRepoIsBesideTheCheckoutAndItsChangesAreNamed() async throws {
+        let proj = try repo()
+        let companion = try repo("jsengine")
+        try write("a.txt", "native build output goes here\n", in: companion)
+        try write("main.txt", "main\n", in: proj)
+
+        let read = try await run("cat ../jsengine/a.txt && cat main.txt && ls ..", in: proj, as: tabA, includeRepos: ["../jsengine"])
+        XCTAssertNil(read.error.map { "\($0)" })
+        XCTAssertEqual(read.exit, 0, "\(read.all)")
+        XCTAssertTrue(read.output("stdout").hasPrefix("native build output goes here\nmain\n"), read.output("stdout"))
+        let id = try XCTUnwrap(read.started?.runID)
+        let record = try XCTUnwrap(service.registry.run(id))
+        XCTAssertEqual(record.includeRepos.map(\.dest), ["../jsengine"])
+        XCTAssertEqual(record.snapshot?.companions.count, 1)
+
+        // The companion's change stays on the host and is said so; the main tree's comes back.
+        let edit = try await run("echo changed > ../jsengine/a.txt && echo edited > main.txt", in: proj, as: tabA,
+                                 includeRepos: ["../jsengine"])
+        XCTAssertEqual(edit.exit, 0)
+        XCTAssertTrue(edit.output("stderr").contains("flightdeck: warning: the run changed the include-repo at ../jsengine"),
+                      edit.output("stderr"))
+        let editID = try XCTUnwrap(edit.started?.runID)
+        try await waitUntil { self.service.registry.run(editID)?.resultCommit != nil }
+        let diff = send(.diff(run: editID), as: tabA)
+        try await done(diff)
+        guard case .delegatePatch(_, let patch)? = diff.all.last else { return XCTFail("\(diff.all)") }
+        XCTAssertTrue(patch.patch?.contains("main.txt") == true, patch.patch ?? "nil")
+        XCTAssertFalse(patch.patch?.contains("jsengine") == true || patch.patch?.contains("changed") == true,
+                       "nothing inside a companion comes back: \(patch.patch ?? "nil")")
+    }
+
+    /// `up --include-repo` then `sync`: the service's companion is re-shipped with the tree.
+    func testSyncReshipsTheServicesCompanion() async throws {
+        let proj = try repo()
+        let companion = try repo("jsengine")
+        try write("lib.txt", "v1\n", in: companion)
+        let up = send(.up(WireDelegateRun(cwd: proj.path, host: "mini", command: ["sleep 600"], includeRepos: ["../jsengine"])),
+                      as: tabA)
+        try await waitUntil(timeout: 30) { up.started != nil || up.error != nil }
+        let serviceID = try XCTUnwrap(up.started?.runID, "\(up.all)")
+
+        try write("lib.txt", "v2, edited after up\n", in: companion)
+        let synced = send(.sync(service: serviceID, cwd: proj.path), as: tabA)
+        try await done(synced)
+        XCTAssertEqual(synced.all.last, .ack(cid: 1), "\(synced.all)")
+        let seen = send(.exec(WireDelegateRun(cwd: proj.path, host: "mini", command: ["cat ../jsengine/lib.txt"])), as: tabA)
+        try await done(seen)
+        XCTAssertEqual(seen.output("stdout"), "v2, edited after up\n", "\(seen.all)")
+
+        let down = send(.down(service: serviceID, cwd: proj.path), as: tabA)
+        try await done(down)
     }
 
     /// The run's edits come back as a patch, are applied on request, and the host's copy is

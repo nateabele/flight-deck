@@ -22,10 +22,13 @@ public enum Triage {
     /// carries it (strict mode lists every property); only a `createTask`, in a round given a
     /// visuals catalogue, sets it.
     private static let visualRefs = #"{"type":["array","null"],"items":{"type":"object","additionalProperties":false,"required":["visualID","states"],"properties":{"visualID":{"type":"string"},"states":{"type":"array","items":{"type":"string"}}}}}"#
+    /// `archRefs` (plan architecture view §5): the `fd-arch` entry keys a new task implements. Every
+    /// op carries it (strict mode); only a `createTask` sets it.
+    private static let archRefs = #"{"type":["array","null"],"items":{"type":"string"}}"#
     /// One op's schema — also every op inside a polish-family patch (`RoundSchemas.patch`).
     static let op = """
     {"type":"object","additionalProperties":false,
-     "required":["op","tempId","title","type","priority","description","acceptance","labels","from","to","kind","id","set","pre","delivery","reason","of","taskKind","kindProposal","visualRefs"],
+     "required":["op","tempId","title","type","priority","description","acceptance","labels","from","to","kind","id","set","pre","delivery","reason","of","taskKind","kindProposal","visualRefs","archRefs"],
      "properties":{
       "op":{"type":"string","enum":["createTask","addEdge","editTask","reopen","followUp"]},
       "tempId":\(nullableString),"title":\(nullableString),"type":\(nullableString),
@@ -40,7 +43,7 @@ public enum Triage {
       "delivery":{"type":["object","null"],"additionalProperties":false,"required":["rating","reason"],
                   "properties":{"rating":{"type":"string","enum":["clarifying","scopeChange","invalidating"]},"reason":{"type":"string"}}},
       "reason":\(nullableString),"of":\(nullableString),
-      "taskKind":\(nullableString),"kindProposal":\(kindProposal),"visualRefs":\(visualRefs)}}
+      "taskKind":\(nullableString),"kindProposal":\(kindProposal),"visualRefs":\(visualRefs),"archRefs":\(archRefs)}}
     """
 
     /// The `changeSet` object on its own — a nullable `{graphObservedAt, ops}` shape, `ops`
@@ -249,6 +252,8 @@ public enum Triage {
         - `followUp`: `tempId`, `of`, `title`, `description`, and `pre`.
         - `visualRefs`: null keeps a task's references as they are (a new task then has none);
           `[]` drops them. Set them only as a visuals list below says.
+        - `archRefs`: the same for the plan's architecture entries; set them only as an
+          architecture list below says, otherwise null.
         """ + kindsRulesText(kinds)
     }
 
@@ -285,7 +290,7 @@ public enum Triage {
     /// call at best and a triage that stalls on "where are the instructions?" at worst.
     public static func initialPrompt(
         intent: String, graphFile: String, triageFile: String, agentsFile: String?, readmeFile: String?,
-        observedAt: Date, kinds: [TaskKind] = []
+        observedAt: Date, kinds: [TaskKind] = [], visualKinds: [VisualKindOffer] = []
     ) -> String {
         var files = """
         - Live task graph: \(graphFile)
@@ -323,7 +328,7 @@ public enum Triage {
           short options, and name your pick in `recommended` (option ids) when there is a sensible
           default. Use `toggle`, with exactly one option, for a yes or no about one thing. Use
           `text` only for an answer no list could cover. Number question ids `q1`, `q2` and so on,
-          and give options short slug ids. Leave `recommended` empty when you have no pick.
+          and give options short slug ids. Leave `recommended` empty when you have no pick.\(VisualOffer.triageRule(visualKinds))
 
         Choose one of four fidelity presets:
         - Single task: no drafting or refinement — you encode the change set yourself in one pass.

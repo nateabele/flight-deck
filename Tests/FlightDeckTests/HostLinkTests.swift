@@ -6,9 +6,10 @@ import XCTest
 @testable import FlightDeck
 
 /// Polls `condition` every 50 ms for up to `timeout`. For `@MainActor` tests, which must not
-/// block the main thread in `wait(for:)`.
+/// block the main thread in `wait(for:)`. A deadline, so a generous default costs a passing test
+/// nothing; 10 s ran out for `InfraService` passes on a loaded full run.
 @MainActor
-func waitUntil(timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line,
+func waitUntil(timeout: TimeInterval = 60, file: StaticString = #filePath, line: UInt = #line,
                _ condition: () -> Bool) async throws {
     let deadline = Date().addingTimeInterval(timeout)
     while !condition() {
@@ -221,7 +222,7 @@ final class HostLinkBehaviourTests: XCTestCase {
         link.start()
         dialed(0).onReady?()
         XCTAssertEqual(try HostWire.decode(HostClientFrame.self, from: dialed(0).sent[0]),
-                       .hello(protocolVersion: .current, capabilities: [.hostInfo], controllerName: "test"))
+                       .hello(protocolVersion: .current, capabilities: [.hostInfo, .hostEvent], controllerName: "test"))
     }
 
     func testThreeMissedPongsGoOfflineAndReconnect() {

@@ -160,6 +160,8 @@ struct TimelineItemDetailScreen: View {
 /// standard way a sticky view preference becomes a bug report about a missing feature. There is
 /// nowhere to remember it *per item* in any case: an item is a value on a `NavigationPath`.
 struct TimelineBodyBlock: View {
+    /// Set by the `.opensFileLinks` the detail screen is pushed under; see `FilePathLinks`.
+    @Environment(\.filePathLinking) private var fileLinks
     let title: String
     let item: TimelineItem
     /// Whether the RAW view is monospaced. The tree never is — see `JSONTreeView`.
@@ -233,7 +235,7 @@ struct TimelineBodyBlock: View {
         } else if TimelineStyle.rendersMarkdown(item) {
             // Same rule, same function, as the row: a message cannot be an essay on one screen
             // and a wall of asterisks on the other.
-            Markdown(item.body.text)
+            Markdown(fileLinks?.linking(URLLinkDetection.linkingCodeSpans(item.body.text)) ?? URLLinkDetection.linkingCodeSpans(item.body.text))
                 .markdownTheme(TimelineMarkdown.theme)
                 .font(.body)
                 .textSelection(.enabled)

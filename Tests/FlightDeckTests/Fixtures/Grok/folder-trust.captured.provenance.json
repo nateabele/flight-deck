@@ -1,0 +1,20 @@
+{
+  "files": ["folder-trust.captured.txt"],
+  "isVerbatimCapturedOutput": true,
+  "grokVersion": "1.0.30 [stable]",
+  "capturedOn": "2026-11-04",
+  "method": "A minimal terminal emulator (cursor addressing and erase only, 120x40) over a real `grok` 1.0.30 TUI in a pty, started in a scratch folder with an AGENTS.md and no entry in ~/.grok/trusted_folders.toml. The capture is cut at the last synchronized-update end so no frame is half drawn.",
+  "screens": {
+    "folder-trust.captured.txt": "Folder-trust screen, shown before grok creates its session. Two rows, `Yes, proceed   y` and `No, quit   n`, each with its key hint; NO cursor marker is drawn (both rows carry identical styling in the raw bytes)."
+  },
+  "keyProbes": {
+    "y": "trusted the folder (trusted_folders.toml written), session screen followed",
+    "Return": "trusted the folder (the default is Yes)",
+    "Down, Return": "trusted the folder: an arrow does not move the choice to No",
+    "Down, Up, Return": "trusted the folder",
+    "n": "grok exited, folder not trusted"
+  },
+  "sha256": {
+    "folder-trust.captured.txt": "9cd9dbd905b1f01baba770010f21b5a66fca20158a8c03262dea976f51c7919f"
+  }
+}

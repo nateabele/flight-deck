@@ -60,11 +60,11 @@ final class TimelineLinkTests: XCTestCase {
         XCTAssertEqual(urls, ["https://example.com/runbook"], "one link, not one for the text and one for the URL text")
     }
 
-    /// A URL sitting in an inline code span is code, not a link — the same rule cmark applies to
-    /// MarkdownUI's own autolink extension (it does not autolink inside a code span either).
-    func testAURLInsideAnInlineCodeSpanIsNotLinked() {
+    /// A URL sitting in an inline code span is still a link on the phone (the maintainer's
+    /// call: an address in backticks is one an agent means literally), drawn in the code face.
+    func testAURLInsideAnInlineCodeSpanIsLinked() {
         let attributed = TimelineProseText.attributed("Run `curl https://example.com/api` to check.")
-        XCTAssertTrue(linkURLs(in: attributed).isEmpty, "a URL in code stays code")
+        XCTAssertEqual(linkURLs(in: attributed), ["https://example.com/api"])
     }
 
     /// **Not tested here: a URL inside a fenced block.** `TimelineProseText`'s own doc comment

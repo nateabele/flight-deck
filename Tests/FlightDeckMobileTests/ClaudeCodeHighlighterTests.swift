@@ -63,4 +63,14 @@ final class ClaudeCodeHighlighterTests: XCTestCase {
         XCTAssertEqual(hex(TerminalPalette.light.foreground), "#4d4d4c")
         XCTAssertEqual(hex(TerminalPalette.light.ansi[1]), "#c82829")
     }
+
+    /// A whole file comes back a line per element, a run that spans lines cut at each break.
+    func testAFileSplitsIntoLines() throws {
+        let lines = try XCTUnwrap(engine.lines(for: "let a = 1\n\n/* x\ny */", language: "swift"))
+        XCTAssertEqual(lines.count, 4)
+        XCTAssertEqual(lines[1], [])
+        XCTAssertEqual(lines[2], [run("/* x", 2)])
+        XCTAssertEqual(lines[3], [run("y */", 2)])
+        XCTAssertNil(engine.lines(for: "x", language: nil))
+    }
 }

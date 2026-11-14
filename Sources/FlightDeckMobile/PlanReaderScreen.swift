@@ -38,6 +38,8 @@ struct PlanReaderScreen: View {
     private var notesAllowed: Bool { PlanReaderStyle.notesAllowed(detail: detailModel.detail, checkpoint: checkpoint) }
     /// The gate for every visual op: a Mac that does not say `visuals == true` gets plan text.
     private var visualsAllowed: Bool { PlanReaderStyle.visualsAllowed(detail: detailModel.detail) }
+    /// The gate for architecture blocks: a Mac that does not say `arch == true` gets the plain code block.
+    private var archAllowed: Bool { PlanReaderStyle.archAllowed(detail: detailModel.detail) }
 
     struct AskTarget: Identifiable {
         let id = UUID()
@@ -95,7 +97,7 @@ struct PlanReaderScreen: View {
                                     PhoneDiffBar(count: gutter.bars.count) { openDiff = first }
                                 }
                                 VStack(alignment: .leading, spacing: PlanReaderStyle.segmentSpacing) {
-                                    ForEach(Array(PlanReaderStyle.segments(of: gutter.text, visuals: visualsAllowed).enumerated()), id: \.offset) { _, segment in
+                                    ForEach(Array(PlanReaderStyle.segments(of: gutter.text, visuals: visualsAllowed, arch: archAllowed).enumerated()), id: \.offset) { _, segment in
                                         segmentView(segment, block: block.index, plan: plan)
                                     }
                                 }
@@ -277,7 +279,7 @@ struct PlanReaderScreen: View {
             ProseAction(title: "Ask…", systemImage: "sparkles") { quote in
                 askTarget = AskTarget(block: block, quote: quote, checkpoint: plan.checkpoint)
             },
-        ] : []), intake: intake, visuals: plan.visuals ?? [])
+        ] : []), intake: intake, visuals: plan.visuals ?? [], archTasks: plan.archTasks ?? [:])
     }
 
     @ViewBuilder private func removed(after index: Int?, _ plan: WireIntakePlan, show: Bool) -> some View {
@@ -582,6 +584,8 @@ struct PlanSegmentView: View {
     /// For a `.visual` segment: the intake it belongs to and the Mac's list of that plan's visuals.
     var intake: UUID?
     var visuals: [WireVisualRef] = []
+    /// For an `.arch` segment: the tasks citing each entry, by key, for its chips (`WireIntakePlan.archTasks`).
+    var archTasks: [String: [String]] = [:]
 
     var body: some View {
         switch segment {
@@ -598,6 +602,8 @@ struct PlanSegmentView: View {
             } else {
                 Text(caption).font(.callout).foregroundStyle(.secondary)
             }
+        case .arch(let body):
+            ArchBlockCard(body: body, archTasks: archTasks)
         }
     }
 }
@@ -614,9 +620,13 @@ enum PlanReaderStyle {
     ///
     /// `visuals` is the gate (`visualsAllowed`): closed, an `fd-visual` fence is the plain code
     /// block old plans showed; open, it is a `.visual` segment.
-    static func segments(of blockText: String, visuals: Bool = false) -> [TimelineSegment] {
-        TimelineSegmenter.segments(of: blockText, visuals: visuals)
+    static func segments(of blockText: String, visuals: Bool = false, arch: Bool = false) -> [TimelineSegment] {
+        TimelineSegmenter.segments(of: blockText, visuals: visuals, arch: arch)
     }
+
+    /// Whether the reader draws `fd-arch` fences as the architecture viewer: only a Mac whose detail
+    /// says `arch == true`. An older Mac leaves the fence a code block.
+    static func archAllowed(detail: WireIntakeDetail?) -> Bool { detail?.arch == true }
 
     /// Whether the reader draws visual blocks and fetches their bytes: only a Mac whose detail
     /// says `visuals == true`. An older Mac, or this one until V4, never receives an

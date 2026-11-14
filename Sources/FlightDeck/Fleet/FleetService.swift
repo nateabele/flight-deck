@@ -103,6 +103,8 @@ final class FleetService: ObservableObject {
     /// here answers `hosts_unavailable` rather than an empty list that would claim no host
     /// is paired.
     private let hosts: HostService?
+    /// `host.changed` events for `hosts`; nil without one.
+    private var hostEvents: HostEventRelay?
     /// Answers `delegate.*` and `recipe.*` (spec §5). Set by the app once its host links are
     /// wired (task C8); nil answers `not_implemented`, which is what every fleet test without
     /// one and any build that predates the wiring wants.
@@ -195,6 +197,14 @@ final class FleetService: ObservableObject {
             else { return nil }
             return ClaudeOpenPlanGate.Stamp(of: url)
         }
+        planGates.grokTranscript = { [weak store] session in
+            guard let store, case .file(.grok, let url) = store.timelineSource(of: session) else { return nil }
+            return url
+        }
+        planGates.grokDrive = { [weak store] session, action in
+            guard let injector = store?.planInjector(for: session) else { return .failure("unknown_session") }
+            return await GrokPlanDriver(injector: injector).perform(action)
+        }
         self.planGates = planGates
         self.replicator = FleetReplicator { [weak store] in
             guard let store else { return .empty }
@@ -263,6 +273,9 @@ final class FleetService: ObservableObject {
         // events (a project with Flight Control on) reach the sockets and the replay ring.
         store.startIntakeSummaries()
         store.startSwarmSummaries()
+        if let hosts {
+            hostEvents = HostEventRelay(hosts: hosts) { [weak replicator] in replicator?.record($0) }
+        }
         Self.current = self
     }
 
@@ -699,7 +712,7 @@ final class FleetService: ObservableObject {
         case .list(let orphans): return !orphans
         case .extend: return true
         case .down(_, let orphanID): return orphanID == nil
-        case .up, .doctor, .budget: return false
+        case .up, .doctor, .budget, .seedKey: return false
         }
     }
 
@@ -708,6 +721,7 @@ final class FleetService: ObservableObject {
         if case .projectIntakes = event { return FleetCapability.flightControl }
         if case .projectSwarm = event { return FleetCapability.swarm }
         if case .sessionCloudChanged = event { return FleetCapability.cloud }
+        if case .hostChanged = event { return FleetCapability.hosts }
         return nil
     }
 
@@ -759,6 +773,15 @@ final class FleetService: ObservableObject {
             Task { @MainActor in reply(await self.createSession(command, cid: cid)) }
             return
         }
+        // A reopen builds a terminal, and `apply` can only wake the display by blocking the main
+        // actor, which does not see the wake (`DisplayWaker`). So the wake is awaited first.
+        if case .reopenClosed = command, !store.canCreateTerminal {
+            Task { @MainActor in
+                _ = await self.store.awaitTerminalCreatable()
+                reply(self.apply(command, from: client, cid: cid))
+            }
+            return
+        }
         // `intake.release` answers once the release has STARTED, which waits on a fresh read of the
         // task graph for the gate; the other commands reply in the turn that received them.
         if case .intakeRelease(let id, let token) = command {
@@ -771,7 +794,41 @@ final class FleetService: ObservableObject {
             }
             return
         }
+        // A plan verdict or comment answers once the gate has been driven, so a refusal
+        // (`not_waiting`, a stale call, a screen that could not be read) reaches the caller as
+        // an `err` instead of only the log. A phone ignores the reply, so the wait costs it
+        // nothing; the CLI exits non-zero on it.
+        if case .annotatePlan(let id, let token, let call, let text, let block) = command {
+            Task { @MainActor in
+                let result = await self.planGates.annotate(
+                    session: id, call: call, text: text, block: block, token: token)
+                // A successful annotate bumps `planGates.gates[id]` off the poll cycle; deliver
+                // it now rather than at the next registry tick. A no-op on failure.
+                self.store.deliverPlanGateNotifications()
+                reply(self.planReply(result, cid: cid, verb: "annotate"))
+            }
+            return
+        }
+        if case .resolvePlan(let id, let token, let call, let approve, let feedback, let voice) = command {
+            Task { @MainActor in
+                let result = await self.planGates.resolve(
+                    session: id, call: call, approve: approve, feedback: feedback, token: token,
+                    voice: voice)
+                self.store.deliverPlanGateNotifications()
+                reply(self.planReply(result, cid: cid, verb: "resolve"))
+            }
+            return
+        }
         reply(self.apply(command, from: client, cid: cid))
+    }
+
+    /// The reply to a driven plan command: `ack` when the gate took it, its refusal otherwise.
+    private func planReply(
+        _ result: Result<Void, TimelineErrorCode>, cid: Int, verb: String
+    ) -> ServerFrame {
+        guard case .failure(let code) = result else { return .ack(cid: cid) }
+        Self.logger.error("plan \(verb, privacy: .public) failed: \(code.code, privacy: .public)")
+        return .err(cid: cid, code: code.code)
     }
 
     private func handleRequest(
@@ -1016,9 +1073,7 @@ final class FleetService: ObservableObject {
             // Synchronous: the registry and the link states are both in memory on this
             // actor. Answered with every host offline too — it never dials anything.
             guard let hosts else { return reply(.err(cid: cid, code: "hosts_unavailable")) }
-            reply(.hostList(cid: cid, hosts.registry.hosts.map {
-                HostProjection.row($0, hosts.statuses[$0.slot])
-            }))
+            reply(.hostList(cid: cid, HostProjection.rows(hosts)))
         case .hostInfo(let name):
             guard let hosts else { return reply(.err(cid: cid, code: "hosts_unavailable")) }
             // A `Task`, like `timeline`: the answer is a round trip to the host, bounded by
@@ -1050,6 +1105,10 @@ final class FleetService: ObservableObject {
             // Answered synchronously, and the move starts only after this reply (the store
             // schedules it): the claude process that asked is the one the move kills.
             reply(.accountSwitched(cid: cid, store.requestAccountSwitch(session, target: target)))
+        case .sessionMove(let session, let projectPath):
+            guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
+            // Synchronous for `accountSwitch`'s reason: the move starts after this reply.
+            reply(.projectMoved(cid: cid, store.requestProjectMove(session, toProjectAt: projectPath)))
         case .delegate(let delegate):
             // Local callers only: a run belongs to the tab whose token started it, and a phone
             // has no tab and no token, so nothing it started could ever be owned, listed or
@@ -1405,6 +1464,18 @@ final class FleetService: ObservableObject {
         try await reloadKeys()
     }
 
+    /// Test seam: points the store, the prompt service and the plan gates at one voice-turn
+    /// writer, so a loopback test can read the marker from a temp directory instead of the
+    /// developer's real event directory. No production caller.
+    var voiceTurnsForTesting: VoiceTurnWriter {
+        get { prompts.voiceTurns }
+        set {
+            store.voiceTurns = newValue
+            prompts.voiceTurns = newValue
+            planGates.voiceTurns = newValue
+        }
+    }
+
     /// Test seam, forwarding to `PromptService.tail` — the same seam `PromptServiceTests`
     /// substitutes, reached through here because `prompts` is private and a loopback test has
     /// no other way to put a transcript in front of it. No production caller.
@@ -1502,14 +1573,57 @@ final class FleetService: ObservableObject {
     /// Mac waking its display), then the display, then the menu row re-resolved against today's
     /// menu, falling back to the project's defaults rather than an account nobody chose.
     private func createSession(_ command: FleetCommand, cid: Int) async -> ServerFrame {
-        guard case .newSession(let project, let agent, let accountIndex) = command else {
+        guard case .newSession(let project, let agent, let accountIndex, let model, let effort, let worktree, let base) = command
+        else {
             return .err(cid: cid, code: "unhandled")
         }
         guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
+        // A model or effort is for one agent's flags, so it never falls back to the project's
+        // defaults the way a stale menu row does below: that would open the tab on a model
+        // nobody chose.
+        var overrides: LaunchOverrides?
+        if model != nil || effort != nil {
+            guard let agent, let picked = AgentID(rawValue: agent) else {
+                return .err(cid: cid, code: "needs_agent", message: "--model and --effort need --agent")
+            }
+            guard let capabilities = store.routingCapabilities.capabilities(for: picked) else {
+                return .err(cid: cid, code: "unsupported_override",
+                            message: "\(picked.displayName) takes no model or effort here")
+            }
+            if let effort {
+                guard let levels = capabilities.knobSchema["effort"] else {
+                    return .err(cid: cid, code: "unsupported_override",
+                                message: "\(picked.displayName) has no separate effort; name it in the model")
+                }
+                guard levels.contains(effort) else {
+                    return .err(cid: cid, code: "unsupported_override",
+                                message: "\(picked.displayName) effort is one of: \(levels.joined(separator: ", "))")
+                }
+            }
+            overrides = LaunchOverrides(model: model, knobs: effort.map { ["effort": $0] } ?? [:])
+        }
         if !store.canCreateTerminal, !(await store.awaitTerminalCreatable()) {
             return .err(cid: cid, code: "terminal_unavailable")
         }
         guard store.ensureTerminalCreatable() else { return .err(cid: cid, code: "terminal_unavailable") }
+
+        // Last of the checks, since it is the first thing here that changes anything on disk. The
+        // tab stays filed under the project and runs in the worktree, as a teleport tab does.
+        var worktreePath: String?
+        if let worktree {
+            do {
+                worktreePath = try await Task.detached {
+                    try TabWorktree.create(checkout: path, name: worktree, base: base)
+                }.value
+            } catch let refusal as TabWorktreeError {
+                return .err(cid: cid, code: refusal.code, message: refusal.message)
+            } catch {
+                return .err(cid: cid, code: TabWorktreeError.gitFailed("").code, message: String(describing: error))
+            }
+        }
+        let opened = { (id: UUID) -> ServerFrame in
+            worktreePath.map { .sessionWorktree(cid: cid, id, path: $0) } ?? .session(cid: cid, id)
+        }
 
         if let agent, let accountIndex, let picked = AgentID(rawValue: agent),
            let choice = NewSessionOptionsProjection.account(forAgent: agent, index: accountIndex,
@@ -1519,21 +1633,34 @@ final class FleetService: ObservableObject {
             var account: UUID?
             if case .account(let id) = choice { account = id }
             // `selecting: false`: a client's `+` must not move the desk's selection.
-            switch await store.createSession(agent: picked, in: path, account: account, selecting: false) {
+            switch await store.createSession(agent: picked, in: path, account: account, selecting: false,
+                                             overrides: overrides, transcriptDirectory: worktreePath) {
             case .success(let id) where store.sessionExists(id):
-                return .session(cid: cid, id)
+                return opened(id)
             case .success:
                 return .err(cid: cid, code: "launch_failed")
             case .failure(let error):
                 Self.logger.error("new session from a client failed to launch: \(String(describing: error), privacy: .public)")
-                return .err(cid: cid, code: "launch_failed")
+                return .err(cid: cid, code: "launch_failed",
+                            message: overrides == nil ? nil : String(describing: error))
             }
         }
+        if overrides != nil {
+            return .err(cid: cid, code: "launch_failed", message: "no such agent/account row for this project")
+        }
         // A plain `+`, or a menu row that no longer matches: the project's defaults.
-        guard let session = store.newSession(inProject: project) else { return .err(cid: cid, code: "unknown_project") }
-        // `newSession` returns an unfiled draft when it refuses a launch; that is not a tab.
-        guard store.sessionExists(session.id) else { return .err(cid: cid, code: "launch_failed") }
-        return .session(cid: cid, session.id)
+        switch await store.newSession(inProject: project, transcriptDirectory: worktreePath) {
+        case nil:
+            return .err(cid: cid, code: "unknown_project")
+        case .success(let id) where store.sessionExists(id):
+            return opened(id)
+        case .success:
+            return .err(cid: cid, code: "launch_failed")
+        case .failure(let refusal):
+            // The reason goes in `message`: without it, `flightdeck new` prints only
+            // `launch_failed`, and the cause can only be found by repeating the launch with an override.
+            return .err(cid: cid, code: "launch_failed", message: refusal.error?.errorDescription)
+        }
     }
 
     private func apply(
@@ -1594,7 +1721,7 @@ final class FleetService: ObservableObject {
             // Routed to `createSession(_:cid:)` by `handleCommand` before `apply` is ever reached.
             assertionFailure("session.new is answered by createSession(_:cid:)")
             return .err(cid: cid, code: "unhandled")
-        case .prompt(let id, let token, let text):
+        case .prompt(let id, let token, let text, let voice):
             // Every refusal, "no such tab" included, is the store's to make: it is the only
             // thing that knows the tab's agent, its status and whether it has a surface, and
             // splitting the checks across two files is how they drift. `sessionExists` above
@@ -1603,7 +1730,7 @@ final class FleetService: ObservableObject {
             // No validation is repeated here and none should be added. §5's rule is that a
             // command with no existing store method gets one added to the store rather than a
             // special case in the replicator; this is that method.
-            if let code = store.submitPrompt(text, token: token, to: id).errorCode {
+            if let code = store.submitPrompt(text, token: token, to: id, voice: voice).errorCode {
                 return .err(cid: cid, code: code)
             }
         case .intakeTape(let id, let token, let command, let stage):
@@ -1709,7 +1836,7 @@ final class FleetService: ObservableObject {
             // open, a rate limit) is no business of its own and never a reason to resend.
             // The service dedupes on `token`, so a resend after a lost ack costs nothing.
             lostMessages.handle(token: token, report: report)
-        case .answerPrompt(let id, let token, let call, let answer, let agent):
+        case .answerPrompt(let id, let token, let call, let answer, let agent, let voice):
             // Every refusal is the service's and the store's to make, for the reason `.prompt`
             // states: they are the only things that know the tab's agent, its status, its
             // transcript and its screen, and splitting the checks across two files is how they
@@ -1721,49 +1848,14 @@ final class FleetService: ObservableObject {
             // always answers inline on the way out of `apply`, and `PromptService.answer`'s
             // read is a tail sized for exactly that.
             if case .failure(let code) = prompts.answer(
-                session: id, agent: agent, call: call, answer: answer, token: token
+                session: id, agent: agent, call: call, answer: answer, token: token, voice: voice
             ) {
                 return .err(cid: cid, code: code.code)
             }
-        case .annotatePlan(let id, let token, let call, let text, let block):
-            // Dispatched, not awaited — `onCommand` answers inline and has no reply channel
-            // of its own, the same constraint `.newSession` is under. A refusal here is
-            // logged rather than surfaced: the phone already has its ack, and the next
-            // `plan.*` poll or command against a stale `call` will refuse again with a code
-            // it *can* see, so nothing is silently lost — only slower to notice than a
-            // synchronous `.err` would have been.
-            Task { @MainActor in
-                if case .failure(let code) = await self.planGates.annotate(
-                    session: id, call: call, text: text, block: block, token: token
-                ) {
-                    Self.logger.error(
-                        "plan annotate from phone failed: \(code.code, privacy: .public)"
-                    )
-                }
-                // A successful annotate mutates `planGates.gates[id]` (the annotation count,
-                // a `WirePlanGate` field) directly, off the poll cycle `deliverPlanGateNotifications`
-                // otherwise relies on. Between now and the next `applyRegistry` tick, the
-                // oracle's live read of this gate is ahead of the event-fold mirror — the same
-                // shape of drift `deliverPlanGateNotifications`'s own batching fix closes for
-                // `refresh()`, just reached from the command path instead. Calling it here
-                // closes the window immediately instead of leaving it open for however long
-                // until the next tick happens to run; it is a no-op on the failure branch,
-                // since nothing there changed the gate.
-                self.store.deliverPlanGateNotifications()
-            }
-        case .resolvePlan(let id, let token, let call, let approve, let feedback):
-            Task { @MainActor in
-                if case .failure(let code) = await self.planGates.resolve(
-                    session: id, call: call, approve: approve, feedback: feedback, token: token
-                ) {
-                    Self.logger.error(
-                        "plan resolve from phone failed: \(code.code, privacy: .public)"
-                    )
-                }
-                // Same reasoning as `.annotatePlan` above: a successful resolve clears
-                // `planGates.gates[id]` directly, ahead of the next poll tick.
-                self.store.deliverPlanGateNotifications()
-            }
+        case .annotatePlan, .resolvePlan:
+            // Routed to `handleCommand`'s own arm before `apply` is ever reached.
+            assertionFailure("plan commands are answered by handleCommand")
+            return .err(cid: cid, code: "unhandled")
         case .abortPrompt(let id, let token):
             // Gated here, before the store is touched at all — unlike every other refusal on
             // this path, which is the store's alone to make. `allowsBlockedPromptAbort` is not
@@ -1796,6 +1888,8 @@ final class FleetService: ObservableObject {
             if let code = store.abortPrompt(in: id, token: token).errorCode {
                 return .err(cid: cid, code: code)
             }
+        case .interruptSession(let id):
+            if let code = store.interruptSession(id) { return .err(cid: cid, code: code) }
         }
         // `ack` means dispatched, not done. For the two read marks the observable effect is
         // the northbound `session.unread` event the store call just recorded; for a prompt it

@@ -48,10 +48,11 @@ case "$MODE" in
         # The pairing window `pair` arms inside the container listens on 47411.
         PUBLISH=(-p "127.0.0.1:47411:47411") ;;
   # Delegated execution on the real serve: the app's DelegationService syncs a temp repo, runs
-  # `echo`, then `git status` in the synced checkout, over the NIO transport and Linux router.
+  # `echo`, then `git status` in the synced checkout, over the NIO transport and Linux router;
+  # then a run with `--include-repo ../jsengine`, whose sibling repo a Linux git places beside it.
   run)  ARGS=(serve --port "$PORT" --root /tmp/fdroot --test-controller "$SLOT:$SECRET_HEX")
         CLASS=LinuxHostdRunInteropTests
-        GATE=(testDelegatedRunAgainstLinuxHostd) ;;
+        GATE=(testDelegatedRunAgainstLinuxHostd testDelegatedRunWithACompanionRepoAgainstLinuxHostd) ;;
   *)    echo "unknown mode $MODE" >&2; exit 64 ;;
 esac
 # Refuse up front when a port this mode publishes is already taken. serve and run publish

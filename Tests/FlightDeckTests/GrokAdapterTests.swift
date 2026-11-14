@@ -118,6 +118,22 @@ final class GrokStatusTests: XCTestCase {
         XCTAssertEqual(state.activity, .idle)
     }
 
+    /// The plan-review overlay (`exit_plan_mode`) is auto-allowed too, then waits for a/s/c/q:
+    /// without this the tab read `busy` for as long as the plan sat unreviewed.
+    func testAnOpenPlanReviewIsWaitingAndItsResultClosesIt() {
+        var state = GrokStatusFold()
+        _ = state.apply(eventType: "turn_started", outcome: nil)
+        let opened = #"{"params":{"update":{"sessionUpdate":"tool_call","toolCallId":"call-p","title":"exit_plan_mode","rawInput":{},"_meta":{"x.ai/tool":{"name":"exit_plan_mode"}}}}}"#
+        let closed = #"{"params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"call-p","status":"completed"}}}"#
+        func record(_ line: String) -> [String: Any] {
+            (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]
+        }
+        state.apply(updateRecord: record(opened))
+        XCTAssertEqual(state.activity, .waiting)
+        state.apply(updateRecord: record(closed))
+        XCTAssertEqual(state.activity, .busy)
+    }
+
     func testMidTurnWorkIsBusyEvenWithoutTheTurnStart() {
         var state = GrokStatusFold()
         _ = state.apply(eventType: "mcp_server_connected", outcome: nil)
@@ -152,7 +168,55 @@ final class GrokStatusTests: XCTestCase {
         try GrokFixture.data("summary-manual.synthetic.json").write(to: directory.appendingPathComponent("summary.json"))
         runtime.drainForTesting()
         XCTAssertEqual(events, [.lifecycle(.live), .activity(.idle), .activity(.busy), .activity(.waiting),
-                                .activity(.busy), .activity(.waiting), .title("my renamed session")])
+                                .title("my renamed session")],
+                       "read_file's auto-allowed request/resolve pair is not a card; write's open request is")
+    }
+
+    /// `send --wait` ends on `waiting`, so a card announced for a tool grok auto-allowed ended the
+    /// wait mid-turn, and the phone was notified of a prompt that was never up (live, 2026-11-04).
+    func testAnAutoAllowedToolInOnePassNeverReportsWaiting() throws {
+        let id = UUID()
+        let directory = root.appendingPathComponent("sessions/%2Ftmp%2Fproj/\(id.uuidString.lowercased())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let lines = [
+            #"{"type":"turn_started"}"#, #"{"type":"tool_started","tool_name":"run_terminal_command"}"#,
+            #"{"type":"permission_requested","tool_name":"run_terminal_command"}"#,
+            #"{"type":"permission_resolved","tool_name":"run_terminal_command","decision":"allow","wait_ms":0}"#,
+            #"{"type":"turn_ended","outcome":"completed"}"#,
+        ]
+        let runtime = GrokRuntime()
+        var events: [AgentEvent] = []
+        _ = runtime.attach(AgentBinding(conversationID: id, transcriptURL: directory.appendingPathComponent("updates.jsonl")),
+                           for: UUID()) { events.append($0) }
+        runtime.drainForTesting()
+        // Written after the attach: a file that predates the watcher is read from its end.
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: directory.appendingPathComponent("events.jsonl"))
+        runtime.drainForTesting()
+        XCTAssertTrue(events.contains(.activity(.busy)), "the pass was read: \(events)")
+        XCTAssertFalse(events.contains(.activity(.waiting)), "\(events)")
+    }
+
+    /// The parent's `subagents/<child>/meta.json` is the only place a running child shows; the
+    /// count never reached the sidebar or the phone before (live: a 25 s subagent read 0 throughout).
+    func testRunningSubagentsAreCountedAndTheCountFallsWhenTheyFinish() throws {
+        let id = UUID()
+        let directory = root.appendingPathComponent("sessions/%2Ftmp%2Fproj/\(id.uuidString.lowercased())")
+        let child = directory.appendingPathComponent("subagents/01a1a739-b982-7863-a7d6-369aaf015d47")
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+        let meta = child.appendingPathComponent("meta.json")
+        try Data(#"{"status":"running"}"#.utf8).write(to: meta)
+        try Data(#"{"type":"turn_started"}"#.utf8 + Data("\n".utf8)).write(to: directory.appendingPathComponent("events.jsonl"))
+        let runtime = GrokRuntime()
+        var events: [AgentEvent] = []
+        _ = runtime.attach(AgentBinding(conversationID: id, transcriptURL: directory.appendingPathComponent("updates.jsonl")),
+                           for: UUID()) { events.append($0) }
+        runtime.drainForTesting()
+        XCTAssertTrue(events.contains(.subagentCount(1)), "\(events)")
+        try Data(#"{"status":"completed"}"#.utf8).write(to: meta)
+        runtime.drainForTesting()
+        XCTAssertEqual(events.last, .subagentCount(0))
+        runtime.drainForTesting()
+        XCTAssertEqual(events.filter { if case .subagentCount = $0 { true } else { false } }.count, 2, "on change only")
     }
 
     /// A fresh `grok -s` writes no events line until its first prompt (verified live), so the
@@ -174,6 +238,35 @@ final class GrokStatusTests: XCTestCase {
         try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: registry.path)
         runtime.drainForTesting()
         XCTAssertEqual(events.last, .lifecycle(.absent))
+    }
+
+    /// grok writes its last lines as it quits, in the same poll that sees it leave the registry.
+    /// Measured live (2026-11-04): those lines brought the tab straight back to live and idle.
+    func testLinesWrittenOnTheWayOutDoNotReviveAQuitSession() throws {
+        let id = UUID()
+        let directory = root.appendingPathComponent("sessions/%2Ftmp%2Fproj/\(id.uuidString.lowercased())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let registry = root.appendingPathComponent("active_sessions.json")
+        let events = directory.appendingPathComponent("events.jsonl")
+        let runtime = GrokRuntime()
+        var seen: [AgentEvent] = []
+        _ = runtime.attach(AgentBinding(conversationID: id, transcriptURL: directory.appendingPathComponent("updates.jsonl")),
+                           for: UUID()) { seen.append($0) }
+        let entry = #"[{"session_id":"\#(id.uuidString.lowercased())","pid":1,"cwd":"/tmp/proj","opened_at":"x"}]"#
+        try Data(entry.utf8).write(to: registry)
+        try Data().write(to: events)
+        runtime.drainForTesting()
+        XCTAssertEqual(seen.last, .activity(.idle))
+
+        try Data("[]".utf8).write(to: registry)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: registry.path)
+        try Data(#"{"type":"turn_ended","outcome":"completed"}"#.utf8 + Data("\n".utf8)).write(to: events)
+        let before = seen.count
+        runtime.drainForTesting()
+        let after = Array(seen[before...])
+        XCTAssertEqual(after.first, .lifecycle(.absent))
+        XCTAssertFalse(after.contains(.lifecycle(.live)), "the exit's own lines are not a relaunch")
+        XCTAssertFalse(after.contains { if case .activity = $0 { true } else { false } }, "no status after the exit")
     }
 
     /// `grok -r` reopens a session in the cwd it was born in, so the directory the binding
@@ -220,8 +313,52 @@ final class GrokAdapterTests: XCTestCase {
         XCTAssertEqual(adapter.launchCommand(binding, s, .grok(GrokOptions())),
                        "grok -s 0199c6a0-1111-7aaa-8bbb-000000000001\n")
         XCTAssertEqual(adapter.resumeCommand(binding, s, .grok(GrokOptions(model: "grok-4.7-build-fast", effort: "low"))),
-                       "grok -r 0199c6a0-1111-7aaa-8bbb-000000000001 -m 'grok-4.7-build-fast' --effort 'low'"
-                       + " || grok -s 0199c6a0-1111-7aaa-8bbb-000000000001 -m 'grok-4.7-build-fast' --effort 'low'\n")
+                       Self.resume("0199c6a0-1111-7aaa-8bbb-000000000001", " -m 'grok-4.7-build-fast' --effort 'low'"))
+    }
+
+    private static func resume(_ id: String, _ flags: String) -> String {
+        #"sh -c 'id=$1; shift; grok -r "$id" "$@" || grok -s "$id" "$@"' sh "# + id + flags + "\n"
+    }
+
+    /// A resume is typed into a tty that is still in canonical mode, which drops a line past
+    /// 1023 bytes: with the orientation carried twice the command was cut mid-flag and the
+    /// reopened tab never started grok (measured live, 2026-11-04).
+    func testAResumeWithTheBundledOrientationFitsOneCanonicalTtyLine() throws {
+        let root = try XCTUnwrap(ClaudePluginLocation.directory(bundle: Bundle(for: Self.self)))
+        // Built as `SessionStore.adapter(for:)` builds it.
+        let adapter = GrokAdapter(home: { self.home }, orientation: AgentOrientation.text(root: root),
+                                  orientationFile: AgentOrientation.file(root: root))
+        let s = session()
+        for command in [adapter.resumeCommand(adapter.binding(for: s), s,
+                                              .grok(GrokOptions(model: "grok-4.7-build-fast", effort: "xhigh"))),
+                        adapter.launchCommand(adapter.binding(for: s), s,
+                                              .grok(GrokOptions(model: "grok-4.7-build-fast", effort: "xhigh")))] {
+            XCTAssertLessThan(command.utf8.count, 1023, "\(command.utf8.count) bytes")
+            XCTAssertEqual(command.components(separatedBy: adapter.rulesFlag).count, 2, "the rules ride once")
+        }
+    }
+
+    /// The shell reads the orientation file into `--rules`, so grok gets the whole text even
+    /// though the typed line no longer carries it. A path with a space, as Application Support has.
+    func testTheRulesFileIsReadBackWholeByTheShell() throws {
+        let folder = home.appendingPathComponent("Application Support", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("session-start.md")
+        let text = "You are in `FD`.\n- it's \"here\" $HOME\n"
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        let adapter = GrokAdapter(home: { self.home }, orientation: text, orientationFile: file)
+        let argument = String(adapter.rulesFlag.dropFirst(" --rules ".count))
+        for shell in ["/bin/zsh", "/bin/sh"] {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: shell)
+            process.arguments = ["-c", "printf '%s' \(argument)"]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            try process.run()
+            process.waitUntilExit()
+            let read = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            XCTAssertEqual(read, "You are in `FD`.\n- it's \"here\" $HOME", shell)
+        }
     }
 
     func testTheOrientationRidesOnEveryLaunchAsOneQuotedRulesLine() {
@@ -232,8 +369,7 @@ final class GrokAdapterTests: XCTestCase {
         XCTAssertEqual(adapter.launchCommand(binding, s, .grok(GrokOptions())),
                        "grok -s 0199c6a0-1111-7aaa-8bbb-000000000001\(rules)\n")
         XCTAssertEqual(adapter.resumeCommand(binding, s, .grok(GrokOptions(effort: "low"))),
-                       "grok -r 0199c6a0-1111-7aaa-8bbb-000000000001 --effort 'low'\(rules)"
-                       + " || grok -s 0199c6a0-1111-7aaa-8bbb-000000000001 --effort 'low'\(rules)\n")
+                       Self.resume("0199c6a0-1111-7aaa-8bbb-000000000001", " --effort 'low'\(rules)"))
     }
 
     func testTheBundledOrientationBecomesASingleLineRulesFlag() throws {

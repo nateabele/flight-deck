@@ -16,6 +16,8 @@ struct LocalFileLink: Hashable {
         /// `code`: drawn in the monospace, a line per line. Otherwise the reading face.
         case text(code: Bool)
         case image
+        /// Drawn as a page in a web view, its linked files read from the Mac (`HTMLFileView`).
+        case html
     }
 
     /// As the link wrote it, line suffix removed: the Mac resolves a relative one.
@@ -82,13 +84,44 @@ struct LocalFileLink: Hashable {
         if ext.isEmpty, name.hasPrefix(".") { ext = String(name.dropFirst()).lowercased() }
         if markdown.contains(ext) { return .markdown }
         if images.contains(ext) { return .image }
+        if html.contains(ext) { return .html }
         if prose.contains(ext) { return .text(code: false) }
         if code.contains(ext) || codeNames.contains(name) { return .text(code: true) }
         if proseNames.contains(name.uppercased()) { return .text(code: false) }
         return nil
     }
 
+    /// The highlight.js language a code file is coloured as, or nil for a file drawn in the
+    /// reading face. Mostly the extension itself, which highlight.js knows as an alias
+    /// (`rs`, `py`, `yml`, `zsh`…); the table covers the ones it does not. An extension it
+    /// has no grammar for still gets a language: the highlighter falls back to plain text in
+    /// the terminal's foreground rather than nil's unhighlighted colour.
+    var highlightLanguage: String? {
+        guard kind == .text(code: true) else { return nil }
+        let name = fileName
+        if let byName = Self.languageByName[name] { return byName }
+        var ext = (name as NSString).pathExtension.lowercased()
+        if ext.isEmpty, name.hasPrefix(".") { ext = String(name.dropFirst()).lowercased() }
+        return Self.languageByExtension[ext] ?? ext
+    }
+
+    private static let languageByExtension: [String: String] = [
+        "jsonl": "json", "ndjson": "json", "resolved": "json", "entitlements": "xml", "plist": "xml",
+        "svg": "xml", "vue": "xml", "svelte": "xml", "xcconfig": "ini", "cfg": "ini", "conf": "ini",
+        "env": "bash", "fish": "bash", "tf": "ini", "tfvars": "ini", "hcl": "ini", "gradle": "groovy",
+        "patch": "diff", "strings": "plaintext", "lock": "plaintext", "mod": "plaintext",
+        "sum": "plaintext", "gitignore": "plaintext", "gitattributes": "plaintext",
+        "editorconfig": "ini", "dockerignore": "plaintext", "el": "lisp", "cc": "cpp", "mm": "objectivec",
+        "m": "objectivec", "h": "cpp", "hpp": "cpp",
+    ]
+    private static let languageByName: [String: String] = [
+        "Makefile": "makefile", "Justfile": "makefile", "justfile": "makefile", "Dockerfile": "dockerfile",
+        "Gemfile": "ruby", "Podfile": "ruby", "Rakefile": "ruby", "Vagrantfile": "ruby", "Brewfile": "ruby",
+        "Procfile": "yaml", "CODEOWNERS": "plaintext", "Cargo.lock": "toml", "Package.resolved": "json",
+    ]
+
     private static let markdown: Set<String> = ["md", "markdown", "mdown", "mkd", "mdx"]
+    private static let html: Set<String> = ["html", "htm", "xhtml"]
     private static let images: Set<String> = ["png", "jpg", "jpeg", "gif", "heic", "heif", "webp", "tif", "tiff", "bmp"]
     private static let prose: Set<String> = ["txt", "text", "log", "out", "csv", "tsv", "rst", "adoc", "org"]
     private static let code: Set<String> = [
@@ -96,7 +129,7 @@ struct LocalFileLink: Hashable {
         "jsx", "mjs", "cjs", "ts", "tsx", "vue", "svelte", "java", "kt", "kts", "scala", "dart", "php",
         "lua", "ex", "exs", "erl", "hs", "ml", "clj", "el", "r", "pl", "sh", "bash", "zsh", "fish",
         "sql", "json", "jsonl", "ndjson", "yaml", "yml", "toml", "ini", "cfg", "conf", "env", "xml",
-        "plist", "entitlements", "xcconfig", "strings", "html", "htm", "css", "scss", "svg", "tf",
+        "plist", "entitlements", "xcconfig", "strings", "css", "scss", "svg", "tf",
         "tfvars", "hcl", "proto", "graphql", "gradle", "patch", "diff", "lock", "resolved", "mod", "sum",
         "gitignore", "gitattributes", "editorconfig", "dockerignore",
     ]
@@ -114,6 +147,13 @@ protocol FileReading: AnyObject {
         session: UUID, path: String, offset: Int64, limit: Int, maxPixel: Int?,
         then completion: @escaping (Result<WireFileChunk, FleetRequestError>) -> Void
     )
+    /// The root of the project `session` sits in, as the Mac names it, or nil. An HTML page
+    /// opened inside it may load any file under it (`HTMLFileScope`).
+    func projectPath(of session: UUID) -> String?
+}
+
+extension FileReading {
+    func projectPath(of session: UUID) -> String? { nil }
 }
 
 extension EnvironmentValues {
@@ -142,8 +182,16 @@ struct FileLinkRouting: ViewModifier {
     @State private var route: FileRoute?
     @Environment(\.fileReader) private var reader
 
+    private var linking: FilePathLinking? {
+        guard let session, let reader else { return nil }
+        return FilePathLinking(index: .for(session: session, reader: reader), directory: directory)
+    }
+
     func body(content: Content) -> some View {
         content
+            // Bare paths in this screen's prose link once the Mac confirms them
+            // (`FilePathLinks`); the index is per session, so it outlives the screen.
+            .environment(\.filePathLinking, linking)
             .environment(\.openURL, OpenURLAction { url in
                 guard let session, reader != nil, let link = LocalFileLink(url) else { return .systemAction }
                 route = FileRoute(session: session, link: link.resolved(against: directory))

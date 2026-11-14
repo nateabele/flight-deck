@@ -150,6 +150,33 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(text(second, "a.txt"), "rebuilt\n")
     }
 
+    /// A run's build output can hold a read-only directory (a test fixture, a content-addressed
+    /// bundle cache written 0555 with 0444 files). Deleting a directory's entries needs write
+    /// permission on that directory, so a plain recursive delete removes `.git` and half the
+    /// tree, then fails, and every later run met the leftover in `worktree add` ("already
+    /// exists", exit 128) until someone deleted it by hand. This is that half-deleted slot, as
+    /// found on a Linux host: no `.git`, and the read-only directory still there.
+    func testHalfDeletedSlotWithReadOnlyDirectoryIsRebuilt() async throws {
+        let repo = try makeRepo()
+        let store = Workspace(root: TempRepo.scratch(), poolSize: 1)
+        let first = try await store.checkout(controller: controller, ref: try await push(repo, to: store), pin: false)
+        await store.release(first)
+        let fm = FileManager.default
+        let locked = first.path.appendingPathComponent("build/bundles/dca6")
+        try fm.createDirectory(at: locked, withIntermediateDirectories: true)
+        try Data("fixture".utf8).write(to: locked.appendingPathComponent("a.txt"))
+        try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: locked.appendingPathComponent("a.txt").path)
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+        try fm.removeItem(at: first.path.appendingPathComponent(".git"))
+
+        repo.write("a.txt", "rebuilt past a read-only dir\n")
+        let second = try await store.checkout(controller: controller, ref: try await push(repo, to: store), pin: false)
+        XCTAssertEqual(second.path, first.path)
+        XCTAssertEqual(text(second, "a.txt"), "rebuilt past a read-only dir\n")
+        XCTAssertFalse(exists(second, "build/bundles/dca6"), "the rebuild starts from an empty directory")
+    }
+
     /// Recovery covers the whole apply, not only the checkout: a slot whose admin dir is broken
     /// in a way only the later steps hit (here, writing the excludes file) is rebuilt too.
     func testFailureAfterCheckoutStillRebuildsSlot() async throws {

@@ -32,9 +32,13 @@ public enum CLICommand: Equatable {
     /// `wait`: after the ack, block until the turn this text started has ended — see
     /// `CLIRunner.sendAndWait` for why a bare `wait` after `send` cannot do that.
     case send(session: String, text: String, wait: Bool = false, timeout: TimeInterval? = nil)
-    case new(project: String, agent: String?, account: Int?)
+    /// `worktree`: open the tab in a new git worktree on a new branch of that name, from `base`.
+    case new(project: String, agent: String?, account: Int?, model: String? = nil, effort: String? = nil,
+             worktree: String? = nil, base: String? = nil)
     case close(String)
     case reopen(UUID)
+    /// `flightdeck move S P`: P as typed, resolved by the runner against the fleet's projects.
+    case move(session: String, project: String)
     case rename(String, title: String)
     case read(String)
     case unread(String)
@@ -42,6 +46,7 @@ public enum CLICommand: Equatable {
     case prompt(session: String)
     case answer(session: String, choice: CLIAnswerChoice, call: String?)
     case abort(session: String)
+    case interrupt(session: String)
     case planResolve(session: String, approve: Bool, feedback: String?)
     case planAnnotate(session: String, text: String, block: Int?)
     case timeline(session: String, anchor: TimelineAnchor, limit: Int)
@@ -57,7 +62,8 @@ public enum CLICommand: Equatable {
     /// `provider check DIR`: validates a visual provider's folder. Local like `intakeRun`:
     /// `main.swift` runs it before any transport exists, since it reads files and never asks
     /// Flight Deck anything.
-    case providerCheck(dir: String, runSamples: Bool)
+    /// `sample`: make one sample visual per kind with a cheap model (`--sample`, spends tokens).
+    case providerCheck(dir: String, runSamples: Bool, sample: Bool = false)
     /// `intake threads`: the detached ThreadRunner for one intake's ask threads, intercepted in
     /// `main.swift` exactly as `intakeRun` is.
     case intakeThreads(id: UUID, root: String)
@@ -111,6 +117,11 @@ public enum CLIArguments {
 
     /// - Parameter args: argv with argv[0] already stripped.
     public static func parse(_ args: [String]) throws -> CLIInvocation {
+        try parse(args, input: .live)
+    }
+
+    /// `input` is where `send --file` and a `-` text read from; injectable for tests.
+    static func parse(_ args: [String], input: CLIInputs.MessageSource) throws -> CLIInvocation {
         if args.isEmpty { return CLIInvocation(command: .help()) }
 
         // `index` hands every argument to `fdindex`, so it is decided before the globals pass
@@ -163,14 +174,14 @@ public enum CLIArguments {
 
         let verb = rest[0]
         var body = Cursor(Array(rest.dropFirst()), literalFrom: literalFrom.map { max(0, $0 - 1) })
-        let command = try parseVerb(verb, &body)
+        let command = try parseVerb(verb, &body, input: input)
         // One check for every verb: an operand nothing consumed is refused by name. Dropping
         // it is how `open CONVO --project PATH` once sent the literal "--project" as a path.
         try body.end(verb: verb)
         return CLIInvocation(command: command, json: json, socket: socket)
     }
 
-    private static func parseVerb(_ verb: String, _ c: inout Cursor) throws -> CLICommand {
+    private static func parseVerb(_ verb: String, _ c: inout Cursor, input: CLIInputs.MessageSource) throws -> CLICommand {
         switch verb {
         case "canvas": return .canvas(try CanvasArguments.parse(&c))
         case "ls":
@@ -208,7 +219,7 @@ public enum CLIArguments {
             while let flag = c.nextFlag() {
                 switch flag {
                 case "--for": condition = try c.require(after: flag)
-                case "--timeout": timeout = TimeInterval(try c.int(after: flag))
+                case "--timeout": timeout = TimeInterval(try c.seconds(after: flag))
                 case "--from" where DelegateArguments.isRunID(session): from = Int64(try c.int(after: flag))
                 default: throw Cursor.unknownFlag(flag, in: "wait")
                 }
@@ -228,40 +239,66 @@ public enum CLIArguments {
 
         case "send":
             let session = try c.requirePositional("send: missing session")
-            let text = try c.requirePositional("send: missing text")
+            // With `--file` the text operand is absent (or an error, if both are given).
+            let inline = c.hasFlag("--file") ? c.optionalPositional() : try c.requirePositional("send: missing text")
+            let literalText = c.lastOperandWasLiteral
+            var file: String?
             var wait = false
             var timeout: TimeInterval?
             while let flag = c.nextFlag() {
                 switch flag {
                 case "--wait": wait = true
-                case "--timeout": timeout = TimeInterval(try c.int(after: flag))
+                case "--file": file = try c.require(after: flag)
+                case "--timeout": timeout = TimeInterval(try c.seconds(after: flag))
                 default: throw Cursor.unknownFlag(flag, in: "send")
                 }
             }
             // Refused rather than ignored: without `--wait` there is nothing for it to bound,
             // and a script that set it believes it is waiting.
             if timeout != nil, !wait { throw CLIUsageError("send: --timeout needs --wait") }
+            let text = try input.resolve(inline: inline, literal: literalText, file: file, verb: "send")
             return .send(session: session, text: text, wait: wait, timeout: timeout)
 
         case "new":
             let project = try c.requirePositional("new: missing project")
             var agent: String?
             var account: Int?
+            var model: String?
+            var effort: String?
+            var worktree: String?
+            var base: String?
             while let flag = c.nextFlag() {
                 switch flag {
                 case "--agent": agent = try c.require(after: flag)
                 case "--account": account = try c.int(after: flag)
+                case "--model": model = try c.require(after: flag)
+                case "--effort": effort = try c.require(after: flag)
+                case "--worktree": worktree = try c.require(after: flag)
+                case "--base": base = try c.require(after: flag)
                 default: throw Cursor.unknownFlag(flag, in: "new")
                 }
             }
+            // Refused rather than ignored, like `send --timeout` without `--wait`: the caller
+            // would believe the branch started where they said.
+            if base != nil, worktree == nil { throw CLIUsageError("new: --base needs --worktree") }
             // FleetService reads a nil on either side as a plain `+`, so an account with no
             // agent would silently open the project's default agent instead.
             if account != nil, agent == nil { throw CLIUsageError("new: --account needs --agent") }
+            // A model is one agent's, so it is never applied to whichever agent the project defaults to.
+            if model != nil || effort != nil, agent == nil {
+                throw CLIUsageError("new: --model and --effort need --agent")
+            }
             // An agent alone means its first account — the row a flat menu entry stands for.
-            return .new(project: project, agent: agent, account: agent == nil ? nil : account ?? 0)
+            return .new(project: project, agent: agent, account: agent == nil ? nil : account ?? 0,
+                        model: model, effort: effort, worktree: worktree, base: base)
 
         case "close":
             return .close(try c.requirePositional("close: missing session"))
+
+        case "move":
+            let session = try c.requirePositional("move: missing session")
+            let project = try c.requirePositional("move: missing project")
+            return .move(session: session, project: project)
 
         case "reopen":
             let token = try c.requirePositional("reopen: missing session")
@@ -310,6 +347,9 @@ public enum CLIArguments {
 
         case "abort":
             return .abort(session: try c.requirePositional("abort: missing session"))
+
+        case "interrupt":
+            return .interrupt(session: try c.requirePositional("interrupt: missing session"))
 
         case "plan":
             return try parsePlan(&c)
@@ -479,14 +519,16 @@ public enum CLIArguments {
         case "check":
             let dir = try c.requirePositional("provider check: missing the provider folder")
             var runSamples = false
+            var sample = false
             while let flag = c.nextFlag() {
                 switch flag {
                 case "--run-samples": runSamples = true
+                case "--sample": sample = true
                 default: throw Cursor.unknownFlag(flag, in: "provider check")
                 }
             }
             try c.end(verb: "provider check")
-            return .providerCheck(dir: dir, runSamples: runSamples)
+            return .providerCheck(dir: dir, runSamples: runSamples, sample: sample)
         default:
             throw CLIUsageError("provider: unknown subcommand \"\(sub)\"")
         }
@@ -535,11 +577,11 @@ public enum CLIArguments {
     /// know that `--before -1`'s `-1` is a value, not a flag of its own; a value flag a verb
     /// does not know still reaches that verb's loop and is refused there by name.
     private static let valueFlags: Set<String> = [
-        "--session", "--since", "--for", "--timeout", "--agent", "--account", "--call",
+        "--session", "--since", "--for", "--timeout", "--file", "--agent", "--account", "--call",
         "--before", "--after", "--around", "--limit", "--project", "--feedback", "--block",
-        "--root",
+        "--root", "--model", "--effort", "--worktree", "--base",
         // Delegation (DelegateArguments).
-        "--on", "--include", "--fetch", "--env", "--port", "--host", "--run", "--down", "--apply",
+        "--on", "--include", "--include-repo", "--fetch", "--env", "--port", "--host", "--run", "--down", "--apply",
         "--pool", "--repo", "--from",
         // Cloud machines (InfraArguments).
         "--orphan",
@@ -636,6 +678,15 @@ public enum CLIArguments {
             return value
         }
 
+        /// A duration in whole seconds: `90`, `90s`, `2m`, `1h`, `1m30s`.
+        mutating func seconds(after flag: String) throws -> Int {
+            let raw = try require(after: flag)
+            guard let value = CLIInputs.seconds(raw) else {
+                throw CLIUsageError("\(flag) expects \(CLIInputs.durationForms), got \"\(raw)\"")
+            }
+            return value
+        }
+
         mutating func int(after flag: String) throws -> Int {
             let raw = try require(after: flag)
             guard let value = Int(raw) else { throw CLIUsageError("\(flag) expects a number, got \"\(raw)\"") }
@@ -652,6 +703,12 @@ public enum CLIArguments {
             }
             return value
         }
+
+        /// Whether a flag of this name is among the verb's flags, read or not.
+        func hasFlag(_ name: String) -> Bool { flags.contains(name) }
+
+        /// Whether the operand last taken came after `--`, where `-` is text and not stdin.
+        var lastOperandWasLiteral: Bool { operandIndex > operandsBeforeLiteral }
 
         mutating func optionalPositional() -> String? {
             guard operandIndex < operands.count else { return nil }

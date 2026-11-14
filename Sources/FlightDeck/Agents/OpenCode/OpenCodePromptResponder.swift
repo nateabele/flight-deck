@@ -86,6 +86,25 @@ struct OpenCodePromptResponder: AgentPromptResponder {
         return true
     }
 
+    /// OpenCode's TUI takes Escape twice to stop a turn ("esc again to interrupt"), so a key
+    /// would only arm it. `POST /session/:id/abort` stops the turn the way that second press does.
+    func interruptTurn(for target: AgentTarget) -> Bool {
+        guard let adapter = target.adapter as? OpenCodeAdapter,
+              let root = OpenCodeIdentity.sessionID(fromTranscript: target.location.binding.transcriptURL)
+        else { return false }
+        let directory = target.location.workingDirectory
+        Task { @MainActor in
+            do {
+                try await adapter.client().abort(root, directory: directory)
+            } catch {
+                Self.logger.error(
+                    "interrupt for \(root, privacy: .public) failed: \(String(describing: error), privacy: .public)"
+                )
+            }
+        }
+        return true
+    }
+
     /// Rejects every request pending in this tab's conversation — its own session's and its
     /// subagents', since a child's request is drawn in the parent's TUI (see `OpenCodeSignal`).
     func abort(for target: AgentTarget) {

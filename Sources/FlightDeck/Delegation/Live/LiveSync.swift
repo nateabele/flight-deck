@@ -54,7 +54,9 @@ enum LiveGitFailure {
         case .unsafePath: return "check the run's changes on the host; nothing here was touched"
         case .resultExpired: return "rerun to get the changes again"
         case .artifactTracked: return "drop that fetch glob, then rerun"
-        case .treeMismatch, .bundleLacksSnapshot, .invalidName, .noCheckout, .runActive:
+        // The description names the companion and what is wrong with it.
+        case .includeRepo: return "fix --include-repo / include_repos, then rerun"
+        case .treeMismatch, .companionTreeMismatch, .bundleLacksSnapshot, .invalidName, .noCheckout, .runActive:
             return "rerun; if it repeats, report it"
         }
     }

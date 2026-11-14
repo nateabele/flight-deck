@@ -188,10 +188,8 @@ private struct SessionRow: View {
             if isAccountMismatched {
                 // Small and quiet on purpose — this fires for the rare tab, not the common
                 // one, and must not compete with the conflict marker below for attention.
-                Image(systemName: "person.crop.circle.badge.exclamationmark")
-                    .foregroundStyle(.secondary)
-                    .help("Running as a different account than this project uses")
-                    .accessibilityIdentifier("session-account-mismatch")
+                // Hover names both logins; a click pins it and offers the switch.
+                SessionAccountBadge(store: store, sessionID: session.id)
             }
             if isConflicted {
                 Image(systemName: "person.2.fill")
@@ -461,9 +459,9 @@ struct SessionSidebar: View {
                         .selectionDisabled()
                     }
 
-                case .session(let sessionID, let projectID):
-                    if let repo = store.repos.first(where: { $0.id == projectID }),
-                       let session = repo.sessions.first(where: { $0.id == sessionID }) {
+                case .session(let sessionID, _):
+                    // By id alone: see `SidebarRow.session(_:in:)`.
+                    if let session = SidebarRow.session(sessionID, in: store.repos) {
                         SessionRow(
                             store: store,
                             session: session,

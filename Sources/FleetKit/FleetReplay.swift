@@ -25,8 +25,8 @@ public enum FleetReplay {
         return collapseLastWriteWins(survivors, in: events)
     }
 
-    /// A removal is the only event about a doomed subject that still matters. Everything
-    /// earlier is superseded by it, and everything later cannot exist.
+    /// A removal is the only event about a doomed subject's state that still matters. Every
+    /// earlier state change is superseded by it, and everything later cannot exist.
     ///
     /// The removal is kept unconditionally, even when this window also contains the subject's
     /// creation. An earlier version dropped it in that case, reasoning that a client which
@@ -35,10 +35,20 @@ public enum FleetReplay {
     /// client already holds, and guessing wrong left the client holding a deleted session.
     /// Applying a removal for an unknown id is a silent no-op by contract, so keeping it costs
     /// one inert frame and makes the property hold unconditionally.
+    ///
+    /// **`promptTyped` and `promptExpired` survive a removal too.** They are not session state
+    /// a removal supersedes: they settle one row in a phone's outbox, which outlives the
+    /// session and has no other way to learn its message's fate (the snapshot fold ignores
+    /// them, so the fleet outcome is unchanged). Dropping them is the 2026-11-13 lost-message
+    /// report: a message ending "…and then close this session" was typed, the agent closed
+    /// its own tab while the phone slept, and the phone resumed into `sessionRemoved` alone,
+    /// so its row stayed `.accepted` until the detector called it `neverDelivered`.
     private static func survives(_ event: FleetEvent, _ doomed: Doomed) -> Bool {
         if let id = event.sessionID, doomed.sessions.contains(id) {
-            guard case .sessionRemoved = event else { return false }
-            return true
+            switch event {
+            case .sessionRemoved, .promptTyped, .promptExpired: return true
+            default: return false
+            }
         }
         if let id = event.projectID, doomed.projects.contains(id) {
             guard case .projectRemoved = event else { return false }
@@ -101,7 +111,7 @@ public enum FleetReplay {
     /// exists to absorb is machine-generated status flaps.
     private enum FoldKey: Hashable {
         case activity(UUID), rename(UUID), unread(UUID), collapsed(UUID), planGate(UUID)
-        case apiError(UUID), intakes(UUID), swarm(UUID), cloud(UUID)
+        case apiError(UUID), intakes(UUID), swarm(UUID), cloud(UUID), host(String)
     }
 
     private static func key(_ event: FleetEvent) -> FoldKey? {
@@ -126,6 +136,8 @@ public enum FleetReplay {
         case .projectIntakes(let id, _): return .intakes(id)
         // Same rationale as `.intakes`: only the last swarm summary inside a resume gap is real.
         case .projectSwarm(let id, _): return .swarm(id)
+        // Same rationale as `.activity`: only a host's last row inside a gap is real.
+        case .hostChanged(let host): return .host(host.name)
         default: return nil
         }
     }

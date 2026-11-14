@@ -20,6 +20,10 @@ public struct HostInfo: Codable, Sendable, Equatable {
     /// whose hostd does not track idleness (the macOS hostd today). A controller must read nil
     /// as "do not reap on idle", never as "idle".
     public var idleSince: Date?
+    /// The cloud's notice that it is taking this machine back (`HostInterruption`); nil when
+    /// there is none, on a machine that is not a cloud spot/preemptible one, and from a hostd
+    /// too old to look (absent decodes as nil, as `idleSince` does).
+    public var interruption: HostInterruption?
 
     // Explicit raw values: a Swift rename must not change the wire.
     enum CodingKeys: String, CodingKey {
@@ -32,11 +36,12 @@ public struct HostInfo: Codable, Sendable, Equatable {
         case docker = "docker"
         case diskFreeBytes = "diskFreeBytes"
         case idleSince = "idleSince"
+        case interruption = "interruption"
     }
 
     public init(hostName: String, platform: String, osVersion: String, arch: String,
                 hostdVersion: String, xcode: [String], docker: String?, diskFreeBytes: Int64,
-                idleSince: Date? = nil) {
+                idleSince: Date? = nil, interruption: HostInterruption? = nil) {
         self.hostName = hostName
         self.platform = platform
         self.osVersion = osVersion
@@ -46,5 +51,6 @@ public struct HostInfo: Codable, Sendable, Equatable {
         self.docker = docker
         self.diskFreeBytes = diskFreeBytes
         self.idleSince = idleSince
+        self.interruption = interruption
     }
 }

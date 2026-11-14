@@ -71,6 +71,10 @@ final class SessionSearchModel {
     /// immediately rather than when the replacement arrives, which is what stops a previous
     /// query's evidence surviving under a new one.
     private var transcripts: [TranscriptHit] = []
+    /// Whether the Mac has answered the transcript search for the current query — with hits,
+    /// none, or a refusal. Until then `SearchRanker` withholds diluted name matches, the same
+    /// rule as the desk's `SearchModel`, so they never land above hits that outrank them.
+    private var transcriptsSettled = true
     private var debounceTask: Task<Void, Never>?
 
     init(transport: any TranscriptSearching, macName: String) {
@@ -92,6 +96,7 @@ final class SessionSearchModel {
         // transcript hits of its own would leave the previous query's hits — and its footer
         // — on screen until its own reply lands.
         transcripts = []
+        transcriptsSettled = false
         footer = nil
         rerank()
         scheduleTranscriptSearch()
@@ -102,7 +107,10 @@ final class SessionSearchModel {
         // A query FTS5 cannot match — empty, or whitespace only — has nothing to ask the Mac
         // for. Sending it anyway would cost a round trip for a reply the Mac itself would
         // answer with zero hits (see `FleetService`'s own guard on this same expression).
-        guard FTS5Query.match(for: query) != nil else { return }
+        guard FTS5Query.match(for: query) != nil else {
+            transcriptsSettled = true
+            return
+        }
         let query = self.query
         let limit = SearchLimits.maxHits
 
@@ -135,6 +143,9 @@ final class SessionSearchModel {
     }
 
     private func apply(_ result: Result<WireSearchHits, FleetRequestError>) {
+        // Settled on a refusal too: the diluted names are all the phone can show then.
+        transcriptsSettled = true
+        if case .failure = result { rerank() }
         switch result {
         case .success(let hits):
             transcripts = hits.hits
@@ -156,6 +167,9 @@ final class SessionSearchModel {
     }
 
     private func rerank() {
-        results = SearchRanker.rank(names: candidates, query: query, transcripts: transcripts)
+        results = SearchRanker.rank(
+            names: candidates, query: query, transcripts: transcripts,
+            transcriptsSettled: transcriptsSettled
+        )
     }
 }

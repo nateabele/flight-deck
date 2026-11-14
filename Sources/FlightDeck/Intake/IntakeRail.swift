@@ -35,7 +35,7 @@ struct IntakeRailMark: Equatable {
 
     /// A rail row as VoiceOver reads it: the intake's title, then its state in the pill's words.
     static func accessibilityLabel(for intake: Intake, tape: Tape? = nil) -> String {
-        "\(IntakeTitle(intent: intake.intent).title), \(IntakeStatePill.label(for: intake, tape: tape))"
+        "\(IntakeTitle(intake: intake).title), \(IntakeStatePill.label(for: intake, tape: tape))"
     }
 }
 
@@ -183,7 +183,7 @@ struct IntakeRailCard: View {
     var tape: Tape? = nil
 
     var body: some View {
-        let title = IntakeTitle(intent: intake.intent)
+        let title = IntakeTitle(intake: intake)
         VStack(alignment: .leading, spacing: 7) {
             IntakeStatePill(intake: intake, tape: tape)
             (Text(title.lead).fontWeight(.semibold)

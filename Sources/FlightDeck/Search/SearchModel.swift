@@ -35,6 +35,10 @@ final class SearchModel: ObservableObject {
     /// The transcript hits currently merged in. Cleared whenever the query changes, so a
     /// previous query's evidence can never survive under a new one.
     private var transcripts: [TranscriptHit] = []
+    /// Whether the transcript search for the current query has answered. Until it has,
+    /// `SearchRanker` withholds diluted name matches, which rank below transcript hits and
+    /// would otherwise be drawn first and then pushed down when the hits land.
+    private var transcriptsSettled = true
     private var debounceTask: Task<Void, Never>?
 
     init(index: SearchIndex, projects: @escaping () -> [String]) {
@@ -91,6 +95,7 @@ final class SearchModel: ObservableObject {
         // Dropped immediately, not when the replacement arrives: otherwise a query with no
         // transcript hits leaves the previous query's hits on screen until it returns.
         transcripts = []
+        transcriptsSettled = false
         // A new query is a new list, so the highlight goes back to its top. Held by identity
         // instead, a row that survives the keystroke keeps the highlight while better matches
         // land above it — "In" highlights "Infra Review", "Infra" puts "On-Premise Infra"
@@ -102,7 +107,11 @@ final class SearchModel: ObservableObject {
 
     private func scheduleTranscriptSearch() {
         debounceTask?.cancel()
-        guard let match = FTS5Query.match(for: query) else { return }
+        guard let match = FTS5Query.match(for: query) else {
+            // Nothing to ask the index, so nothing to wait for.
+            transcriptsSettled = true
+            return
+        }
         let projects = self.projects()
         let limit = Self.transcriptLimit
 
@@ -129,12 +138,16 @@ final class SearchModel: ObservableObject {
 
             guard !Task.isCancelled, let self else { return }
             self.transcripts = hits
+            self.transcriptsSettled = true
             self.rerank()
         }
     }
 
     private func rerank() {
-        results = SearchRanker.rank(names: candidates, query: query, transcripts: transcripts)
+        results = SearchRanker.rank(
+            names: candidates, query: query, transcripts: transcripts,
+            transcriptsSettled: transcriptsSettled
+        )
         // Selection is held by identity across reranks, so a late-arriving batch of
         // transcript hits — or a candidate refresh — leaves the highlighted row exactly where
         // it was. It resets when the row it named is gone, and on every query change, which

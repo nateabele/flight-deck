@@ -202,6 +202,13 @@ final class GrokDialogDriverTests: XCTestCase {
         XCTAssertEqual(driver.allowKey(inViewport: screen), "3")
     }
 
+    /// A command card (live, 1.0.30) labels its one-time allow `Yes, proceed` and puts it second;
+    /// matching only "Yes" refused every run_terminal_command card as `unreadable_screen`.
+    func testAllowOnACommandCardIsItsYesProceedKey() throws {
+        let screen = try GrokScreenTests.screen("permission-command.live")
+        XCTAssertEqual(driver.allowKey(inViewport: screen), "2")
+    }
+
     func testAllowRefusesAScreenWithNoPlainYes() throws {
         XCTAssertNil(driver.allowKey(inViewport: try GrokScreenTests.screen("question.synthetic")))
         XCTAssertNil(driver.allowKey(inViewport: try GrokScreenTests.screen("tui-idle.synthetic")))

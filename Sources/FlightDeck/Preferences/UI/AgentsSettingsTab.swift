@@ -14,6 +14,23 @@ struct AgentsSettingsTab: View {
     @State private var selection: AgentID?
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            panes
+            // Stream H: the GPL source offer for the agent VM's kernel, which Flight Deck
+            // downloads on first use and never bundles.
+            HStack(spacing: 4) {
+                Text("Planning agents run in a Linux VM on macOS 26 and later. Its Linux kernel \(AgentVMPins.kernelVersion) is GPL-2.0:")
+                Link("source", destination: AgentVMPins.kernelSource)
+                    .accessibilityIdentifier("settings-kernel-source")
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
+    }
+
+    private var panes: some View {
         HSplitView {
             List(selection: $selection) {
                 ForEach(preferences.preferences.agents, id: \.id) { settings in

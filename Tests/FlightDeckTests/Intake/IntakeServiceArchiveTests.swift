@@ -97,6 +97,23 @@ final class IntakeServiceArchiveTests: XCTestCase {
         XCTAssertFalse(IntakeStore(root: root).isArchived(id: id))
     }
 
+    /// Dismiss on a released intake archived to nowhere: it was discarded, which no list shows,
+    /// while its project's swarm went on running its tasks.
+    func testDismissingAReleasedIntakeArchivesIt() throws {
+        let id = try seed("larkOS", state: .released, at: 1)
+        let review = try seed("still in review", state: .review, at: 2)
+        let svc = makeService()
+        XCTAssertTrue(svc.dismissReleased(id))
+        XCTAssertEqual(svc.intake(id)?.state, .released, "not discarded")
+        XCTAssertTrue(svc.isArchived(id))
+        XCTAssertEqual(svc.intakes(forProject: "/p").map(\.id), [review])
+        svc.setShowsArchived(true, inProject: "/p")
+        XCTAssertEqual(svc.listedIntakes(forProject: "/p").map(\.id), [review, id], "Show Archived finds it")
+        svc.unarchive(id)
+        XCTAssertEqual(svc.intakes(forProject: "/p").map(\.id), [review, id])
+        XCTAssertFalse(svc.dismissReleased(review), "only a released intake is dismissed")
+    }
+
     func testShowArchivedListsArchivedPlansAndPersists() throws {
         let old = try seed("old", at: 1)
         let new = try seed("new", at: 2)

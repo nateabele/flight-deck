@@ -10,10 +10,15 @@ public struct StructuredQuestion: Codable, Equatable, Sendable {
         public var id: String
         public var label: String
         public var detail: String?
-        public init(id: String, label: String, detail: String? = nil) {
+        /// What picking this option costs (spec §11, triage's visual offer): seconds and tokens
+        /// from the provider's manifest, scaled for the model. nil on every other option, and on
+        /// options stored before it existed.
+        public var cost: Cost?
+        public init(id: String, label: String, detail: String? = nil, cost: Cost? = nil) {
             self.id = id
             self.label = label
             self.detail = detail
+            self.cost = cost
         }
     }
 

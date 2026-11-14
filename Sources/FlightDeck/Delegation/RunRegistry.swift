@@ -47,6 +47,9 @@ struct DelegatedRun: Codable, Equatable, Sendable {
     /// so a watcher restarted after a relaunch fetches the same artifacts and hints the same.
     var include: [String] = []
     var fetch: [String] = []
+    /// The companion repos it was started with, resolved (repo top level and dest), so `sync`
+    /// re-ships exactly those after a relaunch, when the command line is long gone.
+    var includeRepos: [CompanionSource] = []
 
     init(id: String, hostRunID: String, host: String, owner: UUID?, kind: Kind, command: String, recipe: String?,
          state: State, status: Int32?, ports: [String], startedAt: Date, worktree: String, snapshot: SnapshotRef?,
@@ -72,10 +75,10 @@ struct DelegatedRun: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, hostRunID, host, owner, kind, command, recipe, state, status, ports, startedAt, worktree
-        case snapshot, applyMode, request, include, fetch, resultCommit, resultBundle, endedAt
+        case snapshot, applyMode, request, include, includeRepos, fetch, resultCommit, resultBundle, endedAt
     }
 
-    /// `include` and `fetch` came after the first file was written: absent reads as none, so
+    /// `include`, `fetch` and `includeRepos` came after the first file was written: absent reads as none, so
     /// an older `delegation.json` still loads rather than being set aside as corrupt.
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -92,6 +95,7 @@ struct DelegatedRun: Codable, Equatable, Sendable {
                   resultBundle: try c.decodeIfPresent(String.self, forKey: .resultBundle))
         include = try c.decodeIfPresent([String].self, forKey: .include) ?? []
         fetch = try c.decodeIfPresent([String].self, forKey: .fetch) ?? []
+        includeRepos = try c.decodeIfPresent([CompanionSource].self, forKey: .includeRepos) ?? []
         endedAt = try c.decodeIfPresent(Date.self, forKey: .endedAt)
     }
     /// The result commit and the bundle holding it, once fetched and until applied. Nil when

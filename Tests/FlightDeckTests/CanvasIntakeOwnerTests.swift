@@ -147,17 +147,17 @@ final class CanvasIntakeOwnerTests: XCTestCase {
         let requests: [FleetRequest] = [.peer(WirePeerRequest(operation: "list")), .peer(WirePeerRequest(operation: "send", target: "x", message: "y")), .peer(WirePeerRequest(operation: "receive")),
             .timeline(session: me, anchor: .latest, limit: 5), .newSessionOptions(project: me), .recentlyClosed, .macEndpoints, .conversations, .search(query: "x", limit: 5), .openConversation(conversationID: "c", projectPath: "/p"),
             .intakeDetail(id: intake, ifNot: nil), .intakePlan(id: intake, checkpoint: nil, changes: false), .hostList, .hostInfo(name: "h"), .delegate(.ps), .delegate(.stop(run: "r")), .infra(.list(orphans: false)),
-            .infra(.up(name: "n", cwd: "/p")), .accountList(session: me), .accountSwitch(session: me, target: "t"), .intakeThreadGet(id: intake, threadID: me, since: nil), .intakeVisualFetch(id: intake, visualID: "v", revision: 1, part: "snapshot", offset: 0, limit: 64), .fileRead(session: me, path: "/etc/hosts", offset: 0, limit: 64), .intakeReview(id: intake)]
+            .infra(.up(name: "n", cwd: "/p")), .accountList(session: me), .accountSwitch(session: me, target: "t"), .sessionMove(session: me, projectPath: "/p"), .intakeThreadGet(id: intake, threadID: me, since: nil), .intakeVisualFetch(id: intake, visualID: "v", revision: 1, part: "snapshot", offset: 0, limit: 64), .fileRead(session: me, path: "/etc/hosts", offset: 0, limit: 64), .intakeReview(id: intake)]
         // A new request kind fails to compile here until it is given a sample, so the matrix cannot fall behind the wire.
         func kind(_ r: FleetRequest) -> String {
             switch r {
             case .peer: return "peer"; case .canvas: return "canvas"; case .timeline: return "timeline"; case .newSessionOptions: return "newSessionOptions"; case .recentlyClosed: return "recentlyClosed"
             case .macEndpoints: return "macEndpoints"; case .conversations: return "conversations"; case .search: return "search"; case .openConversation: return "openConversation"; case .intakeDetail: return "intakeDetail"
-            case .intakePlan: return "intakePlan"; case .hostList: return "hostList"; case .hostInfo: return "hostInfo"; case .delegate: return "delegate"; case .infra: return "infra"; case .accountList: return "accountList"; case .accountSwitch: return "accountSwitch"
+            case .intakePlan: return "intakePlan"; case .hostList: return "hostList"; case .hostInfo: return "hostInfo"; case .delegate: return "delegate"; case .infra: return "infra"; case .accountList: return "accountList"; case .accountSwitch: return "accountSwitch"; case .sessionMove: return "sessionMove"
             case .intakeThreadGet: return "intakeThreadGet"; case .intakeReview: return "intakeReview"; case .intakeVisualFetch: return "intakeVisualFetch"; case .fileRead: return "fileRead"
             }
         }
-        XCTAssertEqual(Set((requests + [.canvas(canvasRead)]).map(kind)).count, 21, "a sample of every request kind")
+        XCTAssertEqual(Set((requests + [.canvas(canvasRead)]).map(kind)).count, 22, "a sample of every request kind")
         for level in ControlScopeLevel.allCases {
             for command in commands { XCTAssertFalse(ControlScope.permits(command, level: level, caller: runner), "\(command) at \(level)") }
             for request in requests { XCTAssertFalse(ControlScope.permits(request, level: level, caller: runner), "\(request) at \(level)") }
@@ -176,7 +176,7 @@ final class CanvasIntakeOwnerTests: XCTestCase {
         let runner = ControlEnvironment.intakeRunnerToken(for: intake, secret: secret), me = UUID()
         let requests: [FleetRequest] = [.peer(WirePeerRequest(operation: "list")), .peer(WirePeerRequest(operation: "send", target: "x", message: "y")), .timeline(session: me, anchor: .latest, limit: 5),
             .recentlyClosed, .macEndpoints, .conversations, .search(query: "x", limit: 5), .openConversation(conversationID: "c", projectPath: "/p"), .intakeDetail(id: intake, ifNot: nil), .hostList, .hostInfo(name: "h"),
-            .delegate(.ps), .delegate(.stop(run: "r")), .infra(.list(orphans: false)), .infra(.up(name: "n", cwd: "/p")), .accountList(session: me), .accountSwitch(session: me, target: "t"), .intakeThreadGet(id: intake, threadID: me, since: nil), .intakeVisualFetch(id: intake, visualID: "v", revision: 1, part: "snapshot", offset: 0, limit: 64), .fileRead(session: me, path: "/etc/hosts", offset: 0, limit: 64), .intakeReview(id: intake)]
+            .delegate(.ps), .delegate(.stop(run: "r")), .infra(.list(orphans: false)), .infra(.up(name: "n", cwd: "/p")), .accountList(session: me), .accountSwitch(session: me, target: "t"), .sessionMove(session: me, projectPath: "/p"), .intakeThreadGet(id: intake, threadID: me, since: nil), .intakeVisualFetch(id: intake, visualID: "v", revision: 1, part: "snapshot", offset: 0, limit: 64), .fileRead(session: me, path: "/etc/hosts", offset: 0, limit: 64), .intakeReview(id: intake)]
         func answer(_ send: @escaping (FleetClient) -> Void) async -> String {
             let client = FleetClient(localCaller: runner), done = expectation(description: "answer")
             var code = "no answer"

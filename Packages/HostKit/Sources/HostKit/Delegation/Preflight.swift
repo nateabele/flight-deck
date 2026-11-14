@@ -242,7 +242,10 @@ public enum Preflight {
         case .service: return "services"
         case .screen: return "screen runs"
         case .submodules: return "submodules"
+        case .includeRepo: return "companion repos"
         case .runArgv: return "positional run arguments"
+        case .hostEvent: return "host events"
+        case .seed: return "store seeding"
         }
     }
 

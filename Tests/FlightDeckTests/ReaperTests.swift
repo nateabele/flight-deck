@@ -118,6 +118,20 @@ final class ReaperTests: XCTestCase {
         XCTAssertTrue(h.tofu.destroyed.contains("gpu"))
     }
 
+    /// The per-machine cap is the current instance's own spend: an earlier machine of the same
+    /// name, long since destroyed, must not count against a fresh one.
+    func testPerMachineCapIgnoresEarlierInstancesOfTheSameName() async throws {
+        h.budget.perMachineCapUSD = 10
+        try h.ledger.open(name: "gpu", hourlyUSD: 1, at: h.now.addingTimeInterval(-20 * 3600))
+        try h.ledger.close(name: "gpu", at: h.now.addingTimeInterval(-5 * 3600))
+        try h.readyMachine("gpu", hourlyUSD: 1, createdAt: h.now.addingTimeInterval(-60))
+        await reaper.tick()
+        XCTAssertTrue(spy.sent.filter { $0.title.contains("budget") }.isEmpty, "\(spy.sent)")
+        h.clock.advance(by: 301); await reaper.tick()
+        XCTAssertFalse(h.tofu.destroyed.contains("gpu"))
+        XCTAssertEqual(h.service.ledger.spent(name: "gpu", since: h.now.addingTimeInterval(-60), now: h.now), 1.0 / 60, accuracy: 1e-9)
+    }
+
     /// Spec §8.2: raising the cap is the one thing that saves a machine over budget.
     func testRaisingTheCapCancelsTheBudgetDestroy() async throws {
         h.budget.perMachineCapUSD = 1
@@ -300,6 +314,20 @@ final class ReaperTests: XCTestCase {
         try await waitUntil { self.h.registry.machine(named: "gpu")?.allowCIDR == "203.0.113.77/32" }
     }
 
+    /// On a loaded full run every tool is seconds slow to start. The re-apply behind a lost link
+    /// runs `tofu`'s version check first; a slow one delays it, and the wait must outlast that.
+    func testLinkLostReappliesThoughTofuIsSlowToStart() async throws {
+        reaper.stop()
+        h = try InfraHarness(tofuProbeDelay: 3)
+        reaper = makeReaper(interval: 3600)
+        let m = try h.readyMachine("gpu", network: .public, allowCIDR: "203.0.113.9/32")
+        h.publicIP = "203.0.113.77"
+        reaper.start()
+        h.dialer.takeDown(m.slot!)
+        h.clock.advance(by: 31)
+        try await waitUntil { self.h.registry.machine(named: "gpu")?.allowCIDR == "203.0.113.77/32" }
+    }
+
     func testLinkBackWithinTheDebounceDoesNothing() async throws {
         let m = try h.readyMachine("gpu", network: .public, allowCIDR: "203.0.113.9/32")
         h.publicIP = "203.0.113.77"
@@ -326,11 +354,15 @@ final class ReaperTests: XCTestCase {
     }
 
     /// Polls the main actor until `condition` holds: a timer-driven pass runs in its own task.
+    /// Until a deadline, not for a count of polls: 200 polls of 10 ms gave a loaded full run
+    /// about 2.5 s for a pass that also starts `tofu`, and it ran out.
     private func waitUntil(_ condition: @escaping @MainActor () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-        for _ in 0..<200 {
+        let deadline = Date().addingTimeInterval(InfraHarness.waitDeadline)
+        while Date() < deadline {
             if condition() { return }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
+        if condition() { return }
         XCTFail("condition never held", file: file, line: line)
     }
 }

@@ -137,6 +137,10 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
     /// shown live. The phone's licence to open a comp's page for the chosen state and size. nil from an
     /// older Mac, and the phone treats a comp like any other visual.
     public var comps: Bool?
+    /// true from a Mac whose plan editor draws `fd-arch` blocks (the plan architecture view): the phone's
+    /// licence to draw one in the plan reader. Needs no fetch, so it is not tied to `visuals`. nil from an
+    /// older Mac, and the phone leaves the fence a code block.
+    public var arch: Bool?
 
     public init(
         etag: String, project: UUID, summary: WireIntakeSummary, intent: String,
@@ -148,7 +152,8 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
         roundsMenu: WireRoundsMenu? = nil, roundsLock: WireRoundsLock? = nil,
         structuredQuestions: Bool? = nil, threads: Bool? = nil,
         visuals: Bool? = nil, halted: WireHalt? = nil, retry: Bool? = nil,
-        review: Bool? = nil, reviewTag: String? = nil, comps: Bool? = nil
+        review: Bool? = nil, reviewTag: String? = nil, comps: Bool? = nil,
+        arch: Bool? = nil
     ) {
         self.etag = etag; self.project = project; self.summary = summary; self.intent = intent
         self.progress = progress; self.board = board; self.agents = agents; self.rounds = rounds
@@ -165,6 +170,7 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
         self.review = review
         self.reviewTag = reviewTag
         self.comps = comps
+        self.arch = arch
     }
 }
 
@@ -762,18 +768,24 @@ public struct WireIntakePlan: Codable, Equatable, Sendable {
     /// The plan's visual blocks, so the reader lays them out before their bytes arrive. nil from
     /// a Mac without visuals.
     public var visuals: [WireVisualRef]?
+    /// The tasks citing each entry of the plan's `fd-arch` blocks: entry key to the tasks' shown ids
+    /// (`T-4`), for the chips the reader draws (they select nothing on the phone). nil from a Mac
+    /// that predates the architecture view, and when no task cites an entry.
+    public var archTasks: [String: [String]]?
 
     public init(
         checkpoint: Int, roundName: String, editsVersion: String, markdown: String,
         outline: [WireSection] = [], notes: [WireNote] = [], added: [Int]? = nil,
         removed: [WireRemovedBlock]? = nil, threads: [WireThreadSummary]? = nil,
-        pendingDiffs: [WirePendingDiff]? = nil, visuals: [WireVisualRef]? = nil
+        pendingDiffs: [WirePendingDiff]? = nil, visuals: [WireVisualRef]? = nil,
+        archTasks: [String: [String]]? = nil
     ) {
         self.checkpoint = checkpoint; self.roundName = roundName; self.editsVersion = editsVersion
         self.markdown = markdown; self.outline = outline; self.notes = notes
         self.added = added; self.removed = removed
         self.threads = threads; self.pendingDiffs = pendingDiffs
         self.visuals = visuals
+        self.archTasks = archTasks
     }
 }
 

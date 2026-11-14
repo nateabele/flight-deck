@@ -142,7 +142,7 @@ public final class DelegationHostServices: @unchecked Sendable {
             return .screenStatus(screenStatus())
         // Listed rather than `default`, so a new op has to be placed on one side or the other.
         case .syncTips, .syncPush, .runStart, .runAttach, .runSignal, .runCancel, .runResult, .runArtifacts, .runAck,
-             .workspaceUsage, .workspacePrune:
+             .workspaceUsage, .workspacePrune, .syncSeed:
             return nil
         }
     }

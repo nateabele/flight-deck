@@ -39,6 +39,19 @@ struct InfraMachine: Codable, Equatable, Identifiable, Sendable {
     /// session's, whoever uses the machine later, and it is destroyed when that session closes.
     /// Nil only for a machine from before ownership was recorded, and the Settings test machine.
     var session: UUID? = nil
+    /// The cloud's notice that it is taking this machine back (EC2 spot interruption, GCE
+    /// preemption), mirrored from its host's (`HostService.interruptions`) so `infra ls` and
+    /// `infra.json` say it is being reclaimed. Nil with none, and in every older record.
+    var interruption: HostInterruption? = nil
+    /// The `on_online` command the recipe named when this machine was created, kept here because a
+    /// relaunch that adopts an enrolled machine has no recipe to read it from. Nil: none.
+    var onOnlineCommand: String? = nil
+    /// The last run of that command (`OnOnlineRun`), written before it starts. Nil: never run.
+    var onOnline: OnOnlineRun? = nil
+    /// The recipe's `seed`, kept for the same reason as `onOnlineCommand`. Nil: never seeded.
+    var seedConfig: InfraConfig.SeedConfig? = nil
+    /// The last seed of this machine's store (`SeedRun`), written before it starts.
+    var seed: SeedRun? = nil
     var id: String { name }
 }
 

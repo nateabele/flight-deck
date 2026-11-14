@@ -5,15 +5,185 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Phone prompts refused by a stale soft-wrap flag (2026-11-13)
+
+"Your Mac stayed busy" losses on 6FC6FEAD, 7D1D9908 and 1386A4CB (2026-11-12). After the
+18:31 relaunch, each surface replayed an fd-abduco log of frames drawn at older widths. Rows
+kept soft-wrap flags, the unwrapped screen read glued the composer to its bottom rule, and
+`hasComposerBox` refused every tick. Fixed in `SurfaceView.cachedVisibleContents`: a read that
+holds a line wider than the grid is re-read one physical row at a time
+(`StaleSoftWrapViewportTests`).
+
+- **The replay still leaves stale flags.** fd-abduco replays history drawn at any width into
+  the new grid. The read is now immune, but `cachedScreenContents` (accessibility, scrollback)
+  still unwraps them. A replay that resets row flags, or drops history from before the last
+  resize, would fix the source.
+- **`busy` was false.** Subagents killed by TaskStop or an interrupt read `running` forever and
+  fold into `activity = busy`. Fixed in `SubagentFiles.state(ofTail:)`: a file that ends on
+  claude's interrupt marker reads as done.
+- **"Your Mac stayed busy" is the only expiry text.** `promptExpired` carries no reason, so a
+  prompt Flight Deck could not type into an idle tab is reported as a busy Mac.
+- **Ref ID's message must be sent again.** "Is anything actively running here?" was never
+  typed. The user has to resend it.
+- **The typing log does not say which gate refused.** `typing stage=inject=false` is the same
+  line for a refused gate, a refused `submit` and a held `injecting` mark. Naming the refusal
+  would have made this an hour's work.
+- **Tests failing on master before this change:**
+  `ClaudeStatusLineTests.testNoRateLimitsWritesNoFile` and
+  `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents`.
+  `AgentLoginProxyTests.testThousandsOfIdleConnectionsAreTurnedAwayOrClosedAtTheHeadDeadline`
+  is flaky under load (1 pass in 3 local runs).
+  `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks` also fails on
+  master on the UI-test Mac. `AgentContainerIntegrationTests.testTheTurnsContainersStopWhenFlightDecksHeartbeatStopsEvenWithThePidsUsedUp`
+  failed once in the logic lane. `InfraControlWireTests` (2) and
+  `InfraServiceTests.testAMachineThatEndsBeforeEnrollingFailsAtOnceAndIsDestroyed` failed in
+  the full sharded run and passed when run alone, on this branch and on master.
+
+## A link that drops with a prompt in flight was reported lost (2026-11-13)
+
+The phone reported "Make sure the skill is installed…" as `noAck`, "Not connected to your Mac,
+so this wasn't sent". The prompt had landed. The phone's link died 10 s after the send, and the
+Mac typed the prompt at 12:42:03Z, 1.5 s after the phone gave up. Fixed on
+master (2026-11-13). A `.transport` failure now gets the noAck allowance on a live
+link before it is reported. A late `.disconnected` gets its own copy (`linkDropped`), so it no
+longer says "wasn't sent".
+
+- **The Mac was unresponsive for about 20 s, cause unknown.** From 06:41:43 to 06:42:03 local,
+  the app wrote no logs of its own. Control-socket clients that connected in that window timed
+  out at 15 s. The display was off, but the system was not asleep. There was no hang report.
+  The phone app was not attached afterwards, so its own log of the drop could not be pulled. A
+  Mac main-thread stall watchdog, like the phone's `perf` "main stalled" sampler, would name
+  the next one.
+- **Why the phone dropped its link at 10 s is unknown.** It was a pull-to-refresh, a
+  foreground return or `RedialOnPathChange`. All three call `reconnect()`, which drains
+  pending acks as `.disconnected`. The phone's log for 12:41–12:42Z would tell which.
+- **Behaviour not yet seen live.** A drop with a message in flight should now show `linkDropped`,
+  and no report if the Mac's `promptTyped` replay arrives within 30 s of the reconnect.
+- **`AgentContainerIntegrationTests.testADecoyLoginNeverEntersTheAgentContainerAndOnlyTranscriptsCrossTurns`
+  is flaky under the full logic lane.** It failed in two full runs, once with "the agent container
+  never started" and once with `hits` returning nil. Each time it passed when run alone. It
+  depends on Docker timing (a `sleep 15` window). `AgentLoginProxyTests`' two load tests
+  (thread bound 40, 2000 idle connections) also failed in one full run, and on master too.
+- **The app-hosted lane fails on master `b73cd6721` without this change.** On the UI-test Mac:
+  `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks`,
+  `ClaudeStatusLineTests.testNoRateLimitsWritesNoFile`,
+  `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents`, and the two
+  codex tests (`FleetServiceTests…NoAccountLaunchesThatAgent`, `FlywheelSpawnTests…BootedIdentity`,
+  which are the known m3-lacks-codex gap). `InfraServiceTests` and `ReaperTests` failed timing
+  asserts in one full run and passed alone, on master and on the branch.
+
+## Lost-message report for a session that closed itself (2026-11-13)
+
+The phone reported "…and then close this session" as `neverDelivered`. It was typed at 19:10:10
+local (`flight-deck-prompt.log`, `inject=true`) and the agent ran `flightdeck close self`. The
+phone was away from 19:08 to 19:17, and the resume fold dropped `promptTyped` because the same
+gap held `sessionRemoved`. Fixed in `f9983fe7b`: the fold
+keeps `promptTyped`/`promptExpired`, and the detector stops at `.delivered` once the session
+has left the fleet.
+
+- **Closing a tab no longer drops its prompt queue (fixed 2026-11-13).** `closeSession` used
+  to remove `promptQueue` with no event, which lost "Everything done here?" when its tab was
+  restarted 18 s after the message queued. The queue and its tokens are now kept across the
+  close. A reopen on the same id types the prompt, and a tab that never comes back ends it
+  with `promptExpired` at the 15-minute window. The phone row still says "Waiting for your
+  Mac to type this" while the tab is closed, which is now true.
+- **Why the composer read non-empty is not known.** At 21:02:56 local the prompt was refused
+  with `composer=boxNonEmpty(vp=17951)`, on a screen about twice the usual size. If that
+  reading was a misread, the refusal itself is a second bug. Not investigated.
+- **What restarted tab 4E3FFEF5 at 21:03:14 is not known.** No log records the close or the
+  reopen. The fix covers every close-and-reopen path.
+- **Shipped 2026-11-13, behaviour not yet seen live.** The Mac Release was swapped in at 12:10
+  and the phone Release was installed on Mobile3 (not relaunched, because the phone was
+  locked). Both were built at `f9983fe7b`. No new report has tested the case yet: a message
+  whose session closes while the phone is away should now clear its row, not raise a report.
+
+## Phone HTML file preview (2026-11-11)
+
+Landed in `071c692b0` (`HTMLFileView.swift`: `HTMLFileScope`, `HTMLFileSchemeHandler`,
+`HTMLFileNavigation`). The Release build succeeded but is **not installed on the handset**:
+`deploy-phone.sh --release` stopped because Mobile3 was `unavailable` (Mobile3.local did not
+resolve).
+
+- **Install it.** Wake the phone on this Wi-Fi or plug in a cable, then run
+  `./scripts/deploy-phone.sh --release --no-build`. If other commits have landed since, drop
+  `--no-build`.
+- **MOBILE.md item 104's HTML part has not been run on the device.** The unit tests load a real
+  page in a simulator web view. Only a person can confirm swipe-back, the Safari hand-off and the
+  title change on the phone.
+- **Each file is read whole before WebKit gets a response.** There is no Range support and no
+  progress, and a single file over `HTMLFileSchemeHandler.maxFileBytes` (48 MB) answers 500. A
+  large video therefore will not play or seek. The fix is a Range-aware response that streams
+  `file.read` chunks as they arrive.
+- **The scope compares paths as text.** The Mac resolves symlinks in the entry's path, but the
+  project path in the snapshot is not resolved. A project under a symlinked folder
+  (`/tmp` → `/private/tmp`) therefore falls back to the page's own folder, and `../` links out of
+  that folder 404. A fix: have the Mac send the resolved project root.
+- **Page script can read the whole project while the network is on.** This was a deliberate
+  choice, because CDN scripts and fonts must load. A hostile `.html` inside a project could send
+  project files to the web. If that matters, add an "offline" mode that uses the visual viewer's
+  content rule list (block everything except `fdfile:`).
+- **Storage does not persist.** The web view uses `.nonPersistent()`, so `localStorage` resets
+  each time the viewer opens.
+
+## Phone link taps: bare URLs, code-span URLs, file paths (2026-11-09)
+
+Landed in `c0d4d3394` and `b5fd8fe7b` (`FilePathLinks`, `URLLinkDetection.linkingCodeSpans`).
+Installed on the handset with `deploy-phone.sh --release`. Not on TestFlight.
+
+- **TestFlight upload is blocked on an Xcode sign-in.** `scripts/release-ios.sh` archives, then
+  the export fails with `Failed to Use Accounts`. The distribution log says: "Failed to find an
+  account with App Store Connect access for team ZM74LQ6QWG". Two archives failed this way:
+  `dist/ios-0.3.3-202611091936` and `…202611092006`. They predate `b5fd8fe7b`, so do not upload
+  them. Fix: sign in under Xcode → Settings → Accounts with an Apple ID that has App Manager or
+  Admin access, then run the script again. It sets a new build number.
+- **MOBILE.md item 106 has not been run on the device.** Unit tests show the links exist. Only a
+  person can confirm that a tap opens Safari or the viewer, and that a row does not move when its
+  paths resolve.
+- **Paths in tool output are not linked.** Path linking runs only on prose (paragraphs, lists,
+  the detail screen). Output from `ls`, `git status` or a build log would send hundreds of probes.
+  If this is wanted, add a per-row probe cap, or link paths only after a tap on the row.
+- **A bare `lib.rs` (no slash) still links to the web.** `NSDataDetector` reads `.rs`, `.md`
+  and some other ccTLDs as domains. A path that resolves on the Mac wins, because it becomes a
+  markdown link first. A path that does not resolve, or one with no `/` in front of it, still
+  goes to the web. A fix: drop scheme-less matches whose extension `LocalFileLink.kind`
+  recognises.
+- **A missing file is retried only when its row is drawn again**, and only after 60 s. A file
+  that the agent creates after its message has been on screen stays plain until the row redraws.
+- **The probe count is not measured live.** The scan cost was measured: about 1.4 ms per
+  2,000-character message on the simulator. The number of probes a real long conversation sends
+  was not measured against a paired Mac. `FilePathIndex.probeCount` is the counter to log.
+
 ## Visual providers (P3 core), deferred
 
 Found during the P3-core build (2026-11-01). Nothing here blocks the core.
 
-- **P3-integration must read `visualProviders.disabled.v2`.** The Settings switch stores entries `<source>:<id>` but nothing reads them yet, so a switched-off provider is still used.
-- **The bundled `VisualProviders` folder does not exist.** The registry's bundled source is empty, so `fd.diagram.mermaid` and `fd.diagram.svg` are not shipped yet.
-- **`ProviderHost` is deferred.** Nothing in ThreadRunner or a round calls a provider or its sandbox.
-- **The sample-per-kind cheap-model step of `provider check` is deferred.** It needs ProviderHost. Today `check` runs generators only (`--run-samples`).
-- **`fd.comp.canvas` ships (P2b)** in `Resources/VisualProviders/fd.comp.canvas/`; it needs the `Resources/VisualProviders` folder reference stream A adds to `project.yml` to reach the app bundle.
+- **Done in wave 2 (stream A):** `ProviderHost` reads `visualProviders.disabled.v2`, the bundled `fd.diagram.mermaid` and `fd.diagram.svg` ship, ThreadRunner and rounds call providers, and `provider check --sample` makes one visual per kind.
+- **`fd.comp.canvas` ships (P2b)** in `Resources/VisualProviders/fd.comp.canvas/`, bundled through the `Resources/VisualProviders` folder reference.
+- **Only claude makes visuals.** Streams C (the sandbox) and F (containers) have landed, and the ruling is unchanged (`HeadlessCommand.threadConfinesWrites`): grok, codex and OpenCode wait on a live `write.scoped` run that shows a job's writes kept to its draft inside a container; gemini (agy) is refused as a planning agent.
+- **Agents make no canvas comps (W2A-17)** until the canvas's atomic stream. The P2b and player checklist sections are blocked on it.
+- **W-5, the player comp's manifest entry (final review).** The player errata says a comp's manifest `entry` is `export/index.html` from a player export; master's `CanvasCompMaker` records the static page. `cc81d86d` (on `integrate/canvas-player`) fixes it and must land in the same merge as the player; that merge's real-player test should check the entry.
+- **Concurrent opencode turns on one store still race** (final review W-2). Its sessions live in one `opencode.db`, so the merge's per-file rule is per database: a later-ending turn that changed the database replaces an earlier one's. Claude, codex and grok merge per session file.
+- **The session prune reads only the default intakes folder** beside the store. A debug instance with its own state folder shares the store, so its sessions count as unreferenced and go after 30 days unused.
+- **Publish the agent VM's supply (stream H).** Run `.github/workflows/agent-image.yml` (on master,
+  or by hand), make the `agent` and `agent-kernel` GHCR packages public, then
+  `scripts/agent-vm-pins.sh <run id>` and commit. Until then the pins are placeholders and macOS 26
+  Macs keep using Docker.
+- **A per-HEAD repo snapshot for micro-VM turns** (stream G's mitigation). The repo is a virtio-fs
+  share, and a first tree walk pays a round trip per stat: `rg` over this repo takes about 1.2 s on
+  8 vCPUs, against 0.3–0.5 s in Docker. A cached read-only ext4 of the tracked files per HEAD
+  measured 0.75 s first and 0.07 s warm, but a per-turn build costs more than it saves (906 MB
+  tracked).
+- **Notarize a build with `flightdeck-agent-vm`.** Developer ID signing with the hardened runtime and
+  the virtualization entitlement was measured to run VMs (G). A notarized build has not been made.
+- **Seccomp in the micro-VM.** Containerization applies it only through an OCI runtime in the guest.
+  The VM is the boundary today.
+- **Session files' times come from the container's copy at exit** (`cp -R` without `-p`), so "newer write wins" orders turns by when they ended. Preserving the CLI's own times needs a Dockerfile change (an image rebuild).
+- **`visuals.md` still lists a provider's `Instructions:` path,** which a confined agent can't read; a visual job inlines the instructions, so it is only noise for a thread turn.
+- **Image reading is claude only.** Codex, grok, gemini and OpenCode reviewers get visual sources; a full-tier `image.read` cell that has each read a known PNG would settle which can see it.
+- **The Mac draws `svg`, `png` and Mermaid revisions only.** An `html` provider's page is not drawn on the Mac yet (the phone runs it); the Mac's content rules are already in place for it.
+- **Triage's cost is time and tokens, not money.** There is no model price table; `VisualOffer.scale` scales a manifest's estimate by model family.
+- **A round-made visual keeps `pending` in its fence.** Every reader counts a block with a stored primary as made, so nothing depends on the word; removing it needs a tape command a round job (no thread) can send.
+- **Snapshots are drawn for shaping and review intakes,** not for one mid-release.
 - **xcrun seed `prepare()` refusals have no tests** (symlink, wrong owner, wrong mode), and neither has a failed warm. Inject a temp `xcrunSeedFolder` to test them.
 - **Cross-process warm race.** Two processes warming the seed at once can leave a partial or cold cache. It is slower, not unsafe.
 - **A failed warm is not retried in-process.** The runs after it use a cold cache until the app restarts.
@@ -307,7 +477,7 @@ reader doesn't re-derive them.
   `SessionStore.rename`, which sends the command text (a paste, via `sendText`) then Return (a
   key event, via `sendReturn`) back to back, and speculated that "a program that debounces
   paste input could in principle still be assembling the paste when the keypress lands."
-  claude has never shown that failure and still calls `settle` once. codex does show it:
+  claude showed it too, later — see the next entry. codex showed it first:
   live-isolated against codex-cli 0.153.4 (`scripts/adapterprobe/ptyscreen.py`'s `submit()`),
   a Return arriving in the same burst as the text before it is folded into that paste and
   inserted as a literal newline instead of submitting — reported by a user as "it types the
@@ -319,6 +489,24 @@ reader doesn't re-derive them.
   `onFinished(Bool)` shape `AgentRenameTyping` uses, and for the same reason. Do **not** "fix"
   a future case like this by putting the terminator back inside the text, which is the bug
   that `TextInjecting.sendReturn()` exists to avoid.
+- **claude folds a same-chunk Return into the paste too — FIXED 2026-11-08, by waiting for the
+  paste on screen rather than for a fixed delay.** `flightdeck send` to a tab opened about ten
+  seconds earlier (session `94CCDAC4`, Robot Summer Camp account) typed the message and left a
+  newline after it instead of a turn, and `send --wait` timed out three times. The prompt log
+  (`~/Library/Logs/flight-deck-prompt.log`) shows the one send typed at 18:54:11.285, while the
+  tab's transcript shows claude only ran the `/rename` typed before it at 18:54:11.600: claude was
+  still catching up on its own startup. Replayed byte for byte against claude 2.1.319 in a pty, a
+  paste and its Return in one write were left unsent in 8 of 10 runs, with or without the
+  `/rename` first; with the Return written 150ms after the paste, 5 of 5 submitted. ghostty
+  writes both from one main-thread tick, so whether claude reads them as one chunk depends on
+  how busy claude is, which is why idle long-running tabs almost never showed it.
+  `ClaudeTextChannel.submit` now holds Return until the composer shows the paste
+  (`pressReturnOnceThePasteShows`), one settle hop at a time, up to `pasteWaitHops` (about 2s),
+  then sends it regardless. A fixed extra hop, as codex has, was rejected: it opens a gap on the
+  wire, but a claude still busy when the hop ends reads both writes as one chunk anyway. Pinned
+  by `ClaudeReturnAfterPasteTests`. **Not covered:** the fixed hops in `CodexTextChannel` and
+  `GrokTextChannel` have the same weakness under load and were left as they are, and
+  `GeminiTextChannel.submit` still sends text and Return in one tick.
 - **`CLAUDE_CODE_CHILD_SESSION` in the inherited environment turns transcript saving off**,
   which silently kills inbound rename sync — the watcher tails a file that is never written.
   Claude Code sets this marker for nested sessions; a `claude` inheriting it prints
@@ -2539,16 +2727,37 @@ flagged as most likely to differ from the tests. The maintainer's to run.
 - moving a note forward onto text that replaced its quote.
 
 **Open, from the P1 reviews and rulings:**
-- **Confine every adapter's reads to the repo and the workspace.** Today codex and gemini shells,
-  round seats included, can read anywhere the user can. Thread agents keep round-seat parity
-  (ruling); OpenCode threads have no bash at all. A thread that reads hostile repo content with
-  an agent that has network can exfiltrate any readable file. A cross-cutting change: round seats
-  too.
+- ~~**Confine every adapter's reads to the repo and the workspace.**~~ **Closed (wave 2, stream
+  C).** Every round seat, thread turn and triage agent runs inside `AgentSandbox`
+  (ARCHITECTURE.md, "Agent confinement"); grok and OpenCode threads got their shells back.
+  The security review's fix round (2026-11-04) closed git config execution, credential re-exec,
+  the ssh-agent and local sockets, `br` reads (a throwaway task database per launch) and the
+  unwrapped `agy models` preflight (spec, "Errata: wave 2 confine", C-R8 to C-R12).
+  Still open beside it: the rule compiler and the capability-index refresh spawn agents
+  unwrapped (not planning agents). Grok's integrator-shaped write turn writes nothing, with or
+  without the sandbox (measured 2026-11-04: it ends "cancelled"), so it predates the sandbox.
+  The re-review's round 2 (2026-11-04) closed the task copy's link following, loopback, bare
+  repositories, in-process login reads and the CLIs' writable homes (spec C-R13 to C-R18).
+  Still open:
+  - **agy is refused as a planning agent** until its file tools can be kept out of `~/.gemini`
+    (measured: they read a decoy there; it has no flag or per-run policy that confines them).
+  - **N-3: any process reads other same-uid processes' environments** (`KERN_PROCARGS2`);
+    seatbelt cannot close it. Waiting on the maintainer: a separate macOS user, or accepted and documented.
+  - **codex's `auth.json` is not writable inside the sandbox,** so a token refresh during a
+    confined turn cannot be saved; if codex rotates its refresh token there, the user's next
+    codex session may have to log in again. Not measured (no token was near expiry).
+  - **codex's `shell_snapshots/`** stays writable for new files (round 3 protects every snapshot
+    already there). A snapshot another session creates during a confined turn is not protected
+    until the next launch. LOW, and closed by the containers (stream F).
+  - **IPv6 egress is denied** (round 3): planning agents on an IPv6-only network cannot reach
+    their APIs.
+  - **Triage's failure message** does not yet name a withheld login (round seats and thread
+    turns do).
 - **`.invalid` callers pass every command at the `.full` scope level**, as a tab does. Accepted:
   `.full` is the user's explicit grant to all callers. A thread agent and a round seat carry
   `thread-agent:none` (`.invalid`), so under `.full` they reach what any tab reaches.
-- **Triage agents carry no `FLIGHT_DECK_CALLER`.** The app spawns them with its own environment,
-  so on the socket they read as the human, unscoped. Give them the fail-closed value too.
+- ~~**Triage agents carry no `FLIGHT_DECK_CALLER`.**~~ **Closed (wave 2, stream C):** triage
+  carries `thread-agent:none` like seats and thread agents (`SystemHeadlessRunner`).
 - **ThreadRunner resolves no accounts.** Turns bill what the round runner's `accounts.json`
   says; an agent the round config does not use runs on its built-in home, and no pool lease is
   held for a turn while no round runner is live.
@@ -3242,6 +3451,34 @@ it still reports there, each diagnosed from the run's `.xcresult` screen recordi
   does not filter by tag, so machine hostnames must be unique per machine and never collide
   with one of the user's own devices.
 
+## Cloud interruption notices (2026-11-09)
+
+Built: the Linux hostd (0.2.0) polls EC2/GCE metadata for a spot interruption or preemption,
+pushes it as a `hostEvent`, and the controller shows it as `host ls` "reclaiming", `host info`
+`interruption`, a `host.changed` tail event and an `infra.json`/`infra ls` mark (ARCHITECTURE.md,
+"Interruption notices"). Not done, deliberately or not yet:
+
+- **A running cloud machine keeps the hostd it booted with.** Cloud-init installs the hostd from
+  the release this app build pins (`hostd-v<MARKETING_VERSION>`, by digest), once, at first boot.
+  Nothing upgrades a live machine: re-running the installer restarts hostd, which cancels its
+  runs and services. Machines made before 0.3.2 (hostd 0.1.0) never report a notice; they get it
+  only by being replaced.
+- **Nothing acts on the notice inside Flight Deck.** `run --on` still sends work to a reclaiming
+  host, and the Reaper does not destroy it or mark it gone early; the consumers (testq, an
+  autoscaler) read "reclaiming" and act themselves. After the cloud terminates the instance, the
+  drift check marks it gone as before.
+- **The macOS hostd never polls.** A Mac host is not a cloud spot machine.
+- **Never seen against a real notice.** Tested against a fake IMDS on loopback and in the Linux
+  container, not on a spot instance that AWS actually interrupted (`aws ec2 send-spot-instance-interruptions`
+  via FIS would be the live check).
+- **Two macOS HostKit tests fail under load and stop `test-hostkit.sh` before its Linux half.**
+  `testSlowHostInfoDoesNotBlockSyncPush` and `testSyncThenRunStreamsOutputAndExitCode` time out
+  on a busy Mac. They fail the same way on master without this work, so they are timing, not this
+  feature; but while they fail, the script never reaches the Linux container suite, and the
+  Linux tests (`InterruptionNoticeTests` among them) have to be run by hand.
+- **The orphan risk from the 0.3.3 swap** is under "An app restart mid-apply strands a live
+  instance" below: check `flightdeck infra ls --orphans` for `i-0d519ef39c9903988`.
+
 ## Cloud infra hosts: as built (2026-10-08)
 
 The [spec's as-built note](superpowers/specs/2026-10-07-cloud-infra-hosts-design.md#15-as-built-2026-10-08)
@@ -3253,8 +3490,19 @@ lists the deliberate departures; this is what is unverified or not built.
   cloud-init and enrollment work together on a real machine. Unit suites, `tofu test` on mock
   providers and the Linux container are all this code has seen.
 - **The GUI checklist is the maintainer's:** Settings → Cloud and the Set up… sheet (sign-ins, Tailscale
-  policy diff and OAuth paste, budget, the Test button), and the four manual checks at the end of
+  Connect, budget, the Test button), and the four manual checks at the end of
   [the plan](superpowers/plans/2026-10-07-cloud-infra-hosts.md#manual-checks-nates).
+- **Tailscale Connect ran live on 2026-11-10 (tailnet `nateabele.github`).** The token revoked
+  itself: Tailscale lists it under Invalidated within seconds. The saved client
+  (`kgV5nAsuwd11CNTRL`) exchanges for scopes `devices:core auth_keys`, and both `GET /devices`
+  and `GET /keys` return 200 with it. Open items:
+  - The earlier hand-made client with the `all` scope is still on Tailscale's Trust
+    credentials page. Connect leaves clients it didn't make in place, so delete it by hand.
+  - The checklist that Connect now shows until Close (commit d39498827) has render tests and
+    unit tests only. Its running state, and a live failure part-way through, haven't been
+    seen in the app.
+  - Minting an auth key and enrolling a real cloud machine with the new client is still the
+    end-to-end check that remains (see the live-cloud items above).
 - **GCP SKU descriptions and the price fixture are unverified against a live catalog.**
   `GCPMachineTypes` maps a machine family to the SKU description stem it expects (`N2D AMD
   Instance`, `Nvidia L4`…), and `Fixtures/prices/gcp-skus-compute.json` is constructed, not
@@ -3287,6 +3535,47 @@ lists the deliberate departures; this is what is unverified or not built.
   controller's real `EnrollmentPayload` through to a hello.
 - **`extend` stops at the creation TTL** (spec deviation 6): to run longer, `down` and `up` again
   with a longer `ttl`.
+
+**An app restart mid-apply strands a live instance (open, 2026-11-09).** The 0.3.3 swap at 14:28
+quit the app 2 minutes into cloudq2's `tofu apply`, after AWS had launched the spot instance
+(`i-0d519ef39c9903988`, profile radify) but before the apply returned outputs. `infra.json` kept the
+machine as `provisioning`, and `resumeAfterLaunch` handles an unexpired `provisioning` machine
+whose instance still exists by doing nothing (`InfraService`, the `.planned, .provisioning` case):
+it never reads the outputs, sets no endpoint and never moves it to `enrolling`, so the machine
+cannot come online and bills until the Reaper's TTL. Fix: on resume, re-read the outputs from the
+state (`tofu output`, no apply) and continue at `enrolling` when the instance is there. Also
+unknown: whether provenance recorded the instance (it is recorded after an apply, and that apply
+was killed); if not, `infra down` refuses to delete it. Until fixed, a swap must wait for every
+apply (AGENT-OPERATIONS rule from the Quarry queue coordinator: no `tofu`/`terraform` child of the
+app, autoscaler not mid-`UP`).
+
+**`host info` reports a hard-coded hostd version (open, 2026-11-09).** `hostdVersion` is a wire
+constant, not the release version: `"0.2.0"` in `HostDaemonLinux/LinuxHostd.swift` and `"0.1.0"`
+(`darwinHostdVersion`) in `HostDaemon/DarwinHostServer.swift`. No release bumps it, so every host
+misreports: cloudq2 ran the hostd-v0.3.3 release and showed `0.2.0`, and the Quarry queue's watchers,
+which keyed on that string, fired falsely. Support for a feature is only provable with a real run
+(a pre-0.3.3 hostd refuses `--include-repo` with `include_repo_unsupported`). Fix: derive the string
+from the build version (the `hostd-vX.Y.Z` tag or `MARKETING_VERSION`, passed in by
+`build-hostd-linux.sh` and the Xcode build), or have the release script bump both constants; keep a
+separate wire/protocol number if peers need one. Consider also listing capabilities in `host info`.
+
+**`on_online` (2026-11-09): what is unverified or left.**
+- **Never run against a real machine or a real app.** The hook is tested through a fake spawner, the
+  real spawner against a shell script, and `InfraService` with fakes; nobody has watched a hook
+  `flightdeck run --on "$FLIGHTDECK_HOST"` against a live cloud machine from a packaged build. That needs
+  `test-infra-live.sh` and the installed app, which are the maintainer's.
+- **A hook that ignores SIGTERM survives a quit.** `down` and the Reaper SIGKILL the group 10 s after
+  the SIGTERM, but the app's `willTerminate` handler cannot wait that long, so a quit sends only the
+  SIGTERM and the delayed SIGKILL dies with the process. The next launch shows the run as
+  `interrupted` and does not run it again.
+- **The log goes with the machine.** `infra/<name>/on-online.log` is in the work directory `down`
+  deletes, so a failure notification's log path stops existing once the machine is destroyed. The
+  record is gone then too; copy the log out first if it matters.
+- **No `recipe check` of the command itself**, by design (it is the user's), and the key is not
+  honoured for hand-paired hosts, `exec`-style one-offs or the Settings test machine.
+- **Control socket path.** The hook's environment carries `FLIGHT_DECK_CONTROL_SOCKET` for this build
+  (a Debug app's socket is not the default one), so it needs a state directory short enough for a Unix
+  socket, as a tab does.
 
 **Not built** (spec §13): Mac instances, SkyPilot, Packer images, remote OpenTofu state, and
 native cloud budgets (AWS Budgets / GCP Budgets) as a backstop to Flight Deck's own caps.
@@ -3967,3 +4256,189 @@ The acceptance report is `.superpowers/sdd/2026-10-24-visual-companion-canvas/ta
   Dividing the old 2 s budget by the 60-node per-event rate gives about 220 events, an **estimate**, not a tested boundary.
 - **Live-model token measurement.** Output tokens at equal rendered quality were not measured; the benchmark is an offline estimate (CANVAS.md,
   "Measured costs").
+
+## Confined opencode on a local model (2026-11-05, wave 2 stream I)
+
+- **A slow sender can hold both body-check slots.** The login proxy checks at most two local chat bodies at once, and each read has only the 120 s idle timeout. A client that sends one byte every 119 s keeps a slot, so two of them make every other chat request wait 120 s and then get a 503. Through the VM or Docker this harms only the agent's own turn; on the sandbox's loopback port any local process with the right `Host` could do it. Fix: one overall deadline for reading a body (for example 60 s plus a size-based allowance). Review: `rereview2-I`, Low 1.
+- **A local `GET /models` with a body forwards that body.** Harmless (no model named, headers filtered, `Connection: close`); refuse it for tidiness.
+- **The Zen path still forwards every agent header.** Dropping `X-Original-URL`, `X-Rewrite-URL`, `X-HTTP-Method-Override`, `Forwarded` and `X-Forwarded-*` is defence in depth only, and needs an agent image rebuild for the Docker nginx.
+- **An orphaned `flightdeck-agent-vm` helper outlives a killed parent for minutes**, holding its VM (seen on master too). The parent-death watch from stream H does not end it promptly.
+- **`OPENCODE_CONFIG` reaches the VM and containers as a Mac path.** Harmless unless that file sits in a readable folder; strip it from the guest environment.
+
+## Launches after a machine crash: PATH, Agent Mail lock, display wake (2026-11-08)
+
+Fixed on master: the login-shell PATH lookup retries, Agent Mail boots take turns and retry on a
+busy lock, `flightdeck new` reports the real launch result, and launches wake a sleeping display
+without blocking the main actor.
+
+- **The non-blocking wake has not been tested against a display that was really asleep.** The
+  display stayed on for the whole 45-minute wait, and nothing forced it off while it was in use.
+  Unit tests cover the path. To check: with the display asleep, run `flightdeck new <project>`.
+  A tab must open, and `pmset -g log` must show "Flight Deck is opening a terminal", then "Display
+  is turned on". The diagnosis rests on two logged wakes (06:45:04 and 06:45:35): WindowServer
+  reported Did Wake 0.26 s after Will Wake, and the app received `kCGSDisplayDidWake` 1.5 s after it.
+- **Other callers still use the blocking wake on the main thread:** `respawnSurface` (Restart
+  Terminal), `openSignInSession`, `newSession(in:)` from ⌘N, `wakeIfAsleep` and the `restore()`
+  wake. Someone is usually at the Mac for the first three, `wakeIfAsleep` retries on its next tick
+  and `restore()` ignores the answer. Any of them can refuse or wait 1.5 s on a display that did wake.
+- **An outside program that holds the Agent Mail lock past the retries still fails the launch**,
+  after about 7 s and with the lock's own reason. It took a non-stop `am` writer to trigger this.
+- **The collision with the app's own startup `start-session` was not reproduced live.** No `am` was
+  running during the final runs. `AgentMailBootLockTests` and `FlywheelSpawnTests` cover it.
+- **Two tests fail on master, before and after these fixes:**
+  `FleetServiceTests/testANewSessionFromThePhoneForAnAgentWithNoAccountLaunchesThatAgent` and
+  `FlywheelSpawnTests/testCodexSessionInAFlywheelProjectIsStampedWithTheBootedIdentity`.
+- **Leftovers to clear by hand:** unused Agent Mail identities from the live tests, including
+  program `lock-test`; the superseded worktree `flight-deck-worktrees/am-boot-lock` with its
+  uncommitted changes; the merged branches `fix/login-path-retry`,
+  `fix/am-boot-lock-and-launch-report` and `fix/wake-display-on-launch`.
+
+## Companion repos, `--include-repo` (2026-11-09)
+
+Landed on `feat/include-repo` (ARCHITECTURE.md, "Companion repos"; spec
+`docs/superpowers/specs/2026-11-09-include-repo-and-on-online-design.md`). What it left:
+
+- **Nothing a run changes inside a companion comes back.** Ruled out of scope, as for submodules:
+  the run's output ends with a `flightdeck: warning:` line per companion whose tracked files it
+  changed, and those edits stay on the host. Scratch files a build writes into a sibling repo are
+  deliberately not reported (the check is `status --untracked-files=no`).
+- **Per-slot copies cost disk.** Each pool slot carries its own companion worktree and the
+  companion's build output; a shared companion pool across worktrees was ruled out (a second lease
+  per run, and runs on different companion commits would serialize). A slot's companion bytes count
+  under the main worktree's row in `host ls --disk`, and the companion's own store is a row of its
+  own, so a large `jsengine` shows up twice by design.
+- **Companion stores are only pruned by their own repo root.** `host prune <main repo>` deletes the
+  slots (and the companion worktrees in them) but not the companion's store; its stale worktree
+  record is pruned by the next placement or hourly `gc`.
+- **`recipe ls` does not show `include_repos`, and `recipe add` over an existing recipe drops it.**
+  `WireRecipe`/`WireRecipeBook` are copies of the recipe shape that predate the key (as for
+  `orphan_timeout`); the file parser, `recipe check` and the writer's round trip handle it.
+- **`path:dest` splits at the last colon**, so a path that itself holds a colon needs an explicit
+  `:dest`.
+- **A CLI newer than its app would drop `--include-repo` silently** (an app that predates the key
+  ignores it). They ship in one bundle, so this needs a stale `flightdeck` on `PATH` in front of the
+  tab's own; the per-tab `FLIGHTDECK_CLI` normally prevents it.
+- **`existingCheckout` (exec after a hostd restart) rediscovers the main worktree only**, so the
+  lease's ref has no companions. Harmless today (exec reports no companion changes), but a feature
+  that reads `lease.ref.companions` on an exec lease would find none.
+- **Unverified live:** a real quarry run against jsengine on jeeves/testq. Sync, placement, results,
+  retention and version skew are covered by tests on both hostds (including a Mac controller
+  against the Linux hostd), but not by that job.
+
+## Wedged checkouts, lost runs and slow `sync.tips` on the test queue (2026-11-09)
+
+Fixed and released in 0.3.3 (ARCHITECTURE.md, after "Checkout retention"): a checkout that held
+read-only build output (a 0555 directory) was half-deleted, because `removeItem` stops at the first
+entry it cannot unlink and the error was ignored. `git worktree add --force` then failed with
+"already exists" (exit 128) on every later run of that worktree. `FileManager.removeTree` now
+makes the tree's directories owner-writable and retries. The CLI's reconnect budget went from 30
+to 120 attempts (about 2 minutes), so an attached run outlasts a release swap. What is still open:
+
+- **jeeves still runs the old Linux hostd.** Its container uses `flightdeck-hostd:lanes-20261108`,
+  built before the fix. Until that image is rebuilt from a hostd at 0.3.3 or later, read-only build
+  output can wedge a checkout again. A wedged slot has no `.git` and a 0555 directory under
+  `server/_build/…/bundles/`. Clear it with `chmod -R u+rwx <slot> && rm -rf <slot>`, then
+  `git worktree prune` in its store. On 2026-11-09, 27 such slots were cleared by hand on jeeves.
+- **`sync.tips` timeouts on m3 under load are not root-caused.** At load 20 the `for-each-ref`
+  behind it takes about 0.00 s, hostd runs at nice 0, `offload` uses `DispatchQueue.global()`, and
+  `tips` takes no store lock. So the 10 s `HostLink.requestTimeout` is spent somewhere between the
+  request and the reply, not in git. Not reproduced at load 40–83, because that saturates a
+  machine the queue depends on. Next step: time each hop (controller send, hostd receive, reply
+  write) on m3 during a real loaded window. Do not raise the timeout without that measurement.
+- **The r23988 drop at 17:57 is not explained.** No swap ran, the app was up from 12:44 to 21:00,
+  and the 17:02 sample shows an idle main thread. r23988 is not in this Mac's run registry, so it
+  may have come from another controller. Check that controller's logs first.
+- **"Lost Flight Deck before the run started" is not retried.** A run submitted while the app is
+  quitting has no run ID yet, so the CLI cannot tell whether the host started it, and a resubmit
+  could run it twice. A fix needs an idempotency key the CLI sends with the submit.
+- **Five app-hosted tests failed on master before this work** (base `2feb8dbb`):
+  `ClaudeStatusLineTests/testNoRateLimitsWritesNoFile`, `PlanLinksTests/testAccessibilityPressOpensTheLink`,
+  a `FleetServiceTests` `session.new`-from-the-phone timeout,
+  `SessionStatusIconLayoutTests/testTrailingCountRendersOnlyForBusyWithSubagents` and
+  `FlywheelSpawnTests/testCodexSessionInAFlywheelProject…`.
+
+## A fresh host gets the whole repo history on its first sync (2026-11-10, Quarry cloudq2)
+
+**Measured.** A freshly launched cloudq2 (m6i.4xlarge, us-east-1) got its first five delegated runs
+from one Quarry worktree. Times are CST:
+- 05:06:33–48: the client (testq) starts the five runs.
+- 05:06 → 05:18:32: about 12 minutes with no run created anywhere. This Mac's delegation records
+  (`delegation/r28719…r28723.out`) were born at 05:18:32–05:19:25, the same moments hostd's
+  `runs/mwakn6we-r1…r5` were born.
+- 05:18:22: the workspace `workspaces/<controller>/<repo>/` appears. Its `store.git` holds
+  1.3 GB, which is the repo's full history (the local pack is 1.09 GiB, 288k objects).
+
+The host-side work after that took 2–5 min per run, so about 12 of each first run's ~15 minutes
+went to this first sync. The split between `git bundle` packing on the Mac and the upload over the
+Mac's Wi-Fi uplink was not measured; five identical first syncs ran at once.
+
+**Cause.** `Workspace.tips` (Delegation/Workspace.swift:150–163) returns the store's tips: every
+`refs/fd/heads/*` and this worktree's snapshot refs. The controller bundles everything not
+reachable from them. An empty store returns no tips, so the bundle is the whole history of the
+snapshot commit.
+
+**Follow-up.** A run needs the snapshot tree and its includes, not the history. Options:
+- a tree-only or shallow sync for a store with no tips: a bundle of the snapshot commit with
+  `--depth 1`-style history cut, or a synthetic parentless commit of the same tree, with history
+  backfilled lazily if a later snapshot needs a merge base;
+- or let the host seed its store from a source near it (see the interim below) before the first
+  `tips`.
+
+Either way, the first sync to a fresh host drops from minutes to roughly the tree size.
+
+**Interim, outside Flight Deck (Quarry side, proposal only).** Seed `store.git` at host boot from
+a git bundle of master kept in same-region S3, and add one ref at master under `refs/fd/heads/`,
+so that `tips` returns it and the controller sends only the commits since the seed. This writes
+into hostd's private ref namespace, which is a hack the follow-up above would retire.
+
+**Built instead of the S3 interim: `[infra.<name>] seed`** (ARCHITECTURE.md, "Seeding a host's repo
+store"). The host fetches the remote's branch itself with a read-only deploy key sent over the
+link (`sync.seed`), and syncs wait for it. The tree-only first sync above is still worth doing: it
+needs no key and helps hosts whose repo is not on GitHub. What `seed` leaves open:
+- **GitHub only.** `SeedRemote` pins github.com's host key; any other remote is skipped. Another
+  host would need its own pinned key, never trust on first use.
+- **A seed needs a hostd that advertises `sync.seed`**, so the first hostd release after 0.3.3.
+  Cloud hosts download hostd from the GitHub release at boot, so nothing seeds until that release
+  is published. An older hostd is skipped with `skipped (… hostd predates seeding)`.
+- **`gh` ties the keys it adds to its own token.** Revoking gh's GitHub authorization deletes
+  them; `infra ls` then shows `failed (… Permission denied (publickey).)` and `seed-key register`
+  adds it again. The by-hand path (Settings → Deploy keys) has no such tie.
+- **Measured live on Quarry cloudq2, 2026-11-10** (m6i.4xlarge spot, us-east-1, local master 704
+  commits ahead of origin/master). Without a seed (20:24 UP): the first sync of quarry-warm sent
+  227,129,418 bytes against 0 tips in 147.3 s, done 156 s after ready. With the seed (23:52 UP):
+  the host fetched origin/master in 14.1 s, the first sync waited for it, then sent 23,167,742
+  bytes against 1 tip in 21.5 s, done 39 s after ready. The `jsengine` companion repo (357 KB)
+  is not seeded.
+- **One unexplained skip.** The 20:24 UP's seed was skipped as "origin is not a github.com remote"
+  for `git@github.com:QuarryApp/quarry.git`, which parses in a shell, in the app's seed-key
+  handler and in an app-hosted test of `LiveStoreSeeder`. It did not recur on the next UP. The
+  skip line now quotes the URL git returned; if it comes back, that line says what git saw.
+- **Companion repos are not seeded.** `--include-repo` / `include_repos` repos (Quarry's
+  `jsengine`, 357 KB) still sync their full history to a fresh host. Small for Quarry; a large
+  companion would want `seed` per companion.
+- **`infra doctor` does not check that the Tailscale OAuth client still works.** On 2026-11-10
+  cloudq2's cloud-init failed with Tailscale "invalid key: API key … not valid" and the machine
+  powered itself off, while doctor reported "tailnet mode on". Doctor checks only that a client is
+  in the Keychain. A cheap validity probe (an API read with the client's token) would surface it
+  before an `up` bills a machine that cannot enroll.
+- **Full history, not shallow or partial.** Either would fetch less, but neither is proven to
+  work with hostd's delta sync (the controller's bundle names the seed as a prerequisite, then
+  `receive` fetches it, checks the tree and checks out), and that proof was the condition for
+  using one. Untested, so not built.
+
+## Infra terraform state is world-readable (2026-11-10, Quarry cloudq2)
+
+`~/Library/Application Support/Flight Deck/infra/cloudq2/module/terraform.tfstate` is mode 0644. Terraform state stores, in plaintext:
+- the rendered `user_data`, which can carry provisioning secrets;
+- every data-source result;
+- any `sensitive` variable value.
+
+`sensitive()` hides values from plan output only, not from state. Any local user or process can read it. Flight Deck creates and manages
+these files.
+
+**Follow-up:**
+- write state, and its `.backup`, with mode 0600 in a 0700 directory;
+- fix the mode of existing state files on upgrade;
+- optionally support an encrypted state backend for infra modules.
+
+Found while designing a cloud store seed. That design was dropped in favour of a hostd-side Repo Seed.

@@ -48,6 +48,13 @@ enum ScreenPromptReader {
         /// Which of `rows` the cursor is on.
         var focused: Int
         var prompt: OpenPrompt
+        /// The key each of `rows` prints, when the agent answers by pressing it rather than by
+        /// moving a cursor (grok: `y` / `n`). nil for claude, whose rows carry none and whose
+        /// answer is arrows and Return.
+        var keys: [Character]? = nil
+        /// Which of `rows` declines, for a screen answered by key: a deny presses that row's
+        /// key. nil with `keys`.
+        var declineRow: Int? = nil
     }
 
     /// claude's folder-trust screen: its rows, its cursor, and the folder it asks about.

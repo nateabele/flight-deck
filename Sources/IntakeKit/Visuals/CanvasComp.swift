@@ -24,6 +24,19 @@ public enum CanvasCompFiles {
     /// The checkpoint id of revision `n` of a visual: `<visualID>-r<n>` (spec §8, agreed with the canvas session).
     public static func checkpointID(visualID: String, revision: Int) -> String { "\(visualID)-r\(revision)" }
 
+    /// Where a human's saved edit is staged (wave 2, NEW-1): `<visualID>-edit-r<parent>-<token>`. The app
+    /// can't know the number the edit will get, so it saves under this id, and ThreadRunner retains
+    /// it as `<visualID>-r<n>` once it gives the edit its number.
+    public static func stagingCheckpointID(visualID: String, parent: Int, token: String) -> String { "\(visualID)-edit-r\(parent)-\(token)" }
+    /// The revision a staging checkpoint of `visualID` was made from; nil for any other id.
+    public static func stagingParent(_ checkpointID: String, visualID: String) -> Int? {
+        let prefix = "\(visualID)-edit-r"
+        guard checkpointID.hasPrefix(prefix) else { return nil }
+        let rest = checkpointID.dropFirst(prefix.count)
+        guard let dash = rest.firstIndex(of: "-"), let parent = Int(rest[..<dash]), parent >= 1, rest.index(after: dash) < rest.endIndex else { return nil }
+        return parent
+    }
+
     /// True for a revision a canvas draws: the comp provider's, or one whose folder carries a canvas reference.
     public static func isCanvas(_ manifest: VisualManifest) -> Bool {
         manifest.provider == provider || manifest.kind.hasPrefix("comp.") || manifest.files.contains { $0.path == ref }
@@ -117,5 +130,16 @@ public struct VisualPins: Codable, Equatable, Sendable {
                              status: a["status"] as? String, replies: replies?.isEmpty == false ? replies : nil)
         }
         return VisualPins(pins: pins)
+    }
+}
+
+extension DiskVisualStore {
+    /// What a comp job builds on: the block's primary when it is a canvas comp (NEW-8), else the newest
+    /// comp in the block (a comp alternate of a Mermaid primary, NEW-6); nil when the block holds no comp.
+    public func compBase(_ id: VisualID) -> Int? {
+        guard let state = blockState(id) else { return nil }
+        let isComp = { (r: Int) in revision(id, r: r).map { CanvasCompFiles.isCanvas($0.manifest) } ?? false }
+        if isComp(state.primary.r) { return state.primary.r }
+        return state.representations.map(\.r).filter(isComp).max()
     }
 }

@@ -36,7 +36,20 @@ Every item is unverified until the maintainer checks it in the GUI.
 - [ ] Unverified. ✓ changes the plan as a human edit; the diff goes away. ✗ leaves the plan as it was.
 - [ ] Unverified. Edit, change the words, Accept edited: the plan keeps your words. Edit then Cancel: the passage is as before. Edit then ⌘Z: the strip goes away.
 - [ ] Unverified. The auto-accept switch applies the next diff without asking.
-- [ ] Unverified. A grok or OpenCode thread's header says "reads files only".
+- [ ] Unverified. A grok or OpenCode thread's header no longer says "reads files only" (wave 2 stream C: every agent has a shell inside the agent sandbox).
+- [ ] Unverified. A grok or OpenCode thread answers a question that needs `git log` (it runs the command in its sandboxed shell).
+- [ ] Unverified. A thread, a round and triage still run end to end on each agent with the agent sandbox on (stream C), and a Mac without `/usr/bin/sandbox-exec` shows the seat or turn refused with "never runs unconfined".
+- [ ] Unverified. On a Mac with OrbStack, the first planning turn after install starts the agent image build (`~/Library/Application Support/Flight Deck/agent-image/build.log` grows), that turn fails with "Flight Deck is building its agent container image … try again when it finishes", the thread header shows "Preparing the agent image… N%" rising, and a turn after the build answers with the thread header saying "in a container" (wave 2 stream F).
+- [ ] Unverified. With OrbStack installed but quit, a thread turn fails with "Docker or OrbStack is installed but not answering: start it, then try again" (it never runs sandboxed). On a Mac with no Docker or OrbStack, a turn answers and its header says "sandboxed".
+- [ ] Unverified. On macOS 26, with the agent VM's pins published, the first planning turn after install starts the agent VM's download: the turn fails with "Preparing the agent VM … Try again when it finishes", the thread header shows "Preparing the agent VM: downloading the Linux kernel… N%" (then the VM's init, the agent image, unpacking) rising, with a "Linux kernel 6.18.5 (GPL-2.0) source" link beside it, and `~/Library/Application Support/Flight Deck/agent-vm/ready.json` appears when it is done (wave 2 stream H).
+- [ ] Unverified. On macOS 26, a thread turn after the VM's download answers and the thread header says "in a VM"; its help says the agent ran in a Linux virtual machine with no network but Flight Deck's login proxy.
+- [ ] Unverified. With Ollama (and Headroom) running and the opencode config's `ollama` provider spelled `baseURL`, an opencode planning turn on a local model (e.g. `ollama/qwen3-coder:32k`) answers, its header saying "in a VM" (or "in a container" / "sandboxed"); with Ollama stopped the turn fails with "OpenCode's local model can't be used: the local model at http://localhost:8787/v1 … is not answering", and with the key still spelled `_baseURL` it fails naming `_baseURL` (wave 2 stream I).
+- [ ] Unverified. The kernel source link in the thread header and the one in Settings → Agents ("Planning agents run in a Linux VM … GPL-2.0: source") both open `docs/agent-vm-kernel-source.md`.
+- [ ] Unverified. On a Mac with neither the agent VM nor Docker or OrbStack, a planning turn answers and the thread header says "sandboxed", its help naming why (no container runtime installed) (stream H keeps F's fallback).
+- [ ] Unverified. Force-quitting Flight Deck during a VM thread turn leaves no `com.apple.Virtualization.VirtualMachine` process, and the next launch removes `agent-vm/turns/fdvm-*.ext4`.
+- [ ] Unverified. Stopping a round while a seat runs leaves no `flightdeck-agent-*` container in `docker ps -a` and no `flightdeck-agent-*-net` in `docker network ls`.
+- [ ] Unverified. Force-quitting Flight Deck during a thread turn: within a minute `docker ps` shows no `flightdeck-agent-*` container (security round 1, F-5).
+- [ ] Unverified. A claude, a codex and a grok thread each answer in a container (through the login proxy; codex with only its `wham/accounts/check` routing check let through, F-R18), and a gemini thread is refused with "can't go through Flight Deck's login proxy".
 - [ ] Unverified. Notes the agent made show "✦ from thread …" and can be withdrawn.
 - [ ] Unverified. Quit Flight Deck mid-turn and relaunch: the reply arrives, and no turn runs twice.
 - [ ] Unverified. After a round lands, the thread shows "Now reading <round>", and a diff whose passage the round rewrote is stale with Re-propose.
@@ -50,7 +63,7 @@ Every item is unverified until the maintainer checks it in the GUI.
 - [ ] Unverified. A stale diff is a tinted card under its passage.
 - [ ] Unverified. An unsent note and an unsent ask both sit full width under their passage.
 - [ ] Unverified. The fleet row shows a "needs you" count for a thread waiting on you.
-- [ ] Unverified. A grok or OpenCode thread says "reads files only".
+- [ ] Unverified. A grok or OpenCode thread no longer says "reads files only" (stream C).
 - [ ] Unverified. Pop the intake screen while answers are "Sending…", let the Mac move on, push it again: it is not stuck on "Sending…".
 - [ ] Unverified. Against a Mac without threads, the reader offers no Ask.
 - [ ] Unverified. ✓ a diff on the phone: the Mac's plan editor shows the new words, and typing there afterwards keeps them.
@@ -92,7 +105,9 @@ alternate files) are merged and listed below with the rest.
 
 ## P2b: canvas comps
 
-Needs a real Mac with Canvas on (Settings → Devices), an intake with a comp made by a thread or a round, and a paired phone.
+Blocked until the canvas's atomic stream: agents make no comps (W2A-17), so no thread or round can make the comp these need. Until then, only the human edit and comment items can be checked, on a comp made before the gate.
+
+Needs a real Mac with Canvas on (Settings → Devices), an intake with a comp, and a paired phone.
 
 ### Mac
 
@@ -105,7 +120,7 @@ Needs a real Mac with Canvas on (Settings → Devices), an intake with a comp ma
 - [ ] Unverified. A comp flow with several screens shows a storyboard strip, one tile per screen in order; a tile shows that screen.
 - [ ] Unverified. With Canvas off, a comp block shows its stored snapshots and never mounts.
 - [ ] Unverified. Release of a plan with a comp commits `visuals/<id>/export/` (open the entry page in a browser), the snapshots and `pins.json`, with the canvas off.
-- [ ] Unverified. A thread making a comp while Flight Deck is closed fails with "open Flight Deck to make comps".
+- [ ] Unverified. A thread asked for a comp says the kind is unavailable: "comps from agents arrive with the canvas's atomic stream" (W2A-17). Its "open Flight Deck to make comps" check returns with the atomic stream.
 
 ### Phone
 
@@ -113,7 +128,7 @@ Needs a real Mac with Canvas on (Settings → Devices), an intake with a comp ma
 
 ### Phone: interactive comps (wave 2 player)
 
-Needs a build that has the canvas player (`flightdeck canvas --help` lists `--player`) and a comp made after it, with at least two screens joined by a `navigate` control.
+Blocked until the canvas's atomic stream (W2A-17: agents make no comps) and the canvas player's merge. Needs a build that has the canvas player (`flightdeck canvas --help` lists `--player`) and a comp made after it, with at least two screens joined by a `navigate` control.
 
 - [ ] Unverified. The comp's card shows the comp at its first screen, live, and a tap on the card opens the viewer (the card's own controls do not respond).
 - [ ] Unverified. In the viewer, tapping a button, list row or segment that names another screen switches to that screen at once, with no reload flash.
@@ -169,4 +184,70 @@ Needs a real Mac. Settings → Flight Control → Providers, a repo with `.fligh
 - [ ] Unverified. `git init` inside the installed folder freezes it.
 - [ ] Unverified. `delegate` and `peer-messaging` still install and work as before.
 - [ ] Unverified. A Claude session loads `visual-provider` from the bundled plugin.
+- [ ] Unverified. A gemini round seat or thread turn shows "can't be a planning agent yet" with "Pick another agent for this slot.", and a gemini triage agent shows the same reason.
+- [ ] Unverified. A seat whose account signs in only with an API key pauses naming the key (never its value) and the CLI's own login.
 
+
+## Wave 2, stream A: agents make visuals
+
+Needs a real Mac with claude signed in, a shaping intake on a repo, and the phone paired. Each item is unverified until checked in the GUI.
+
+### Thread visuals (Mac)
+
+- [ ] Unverified. In an ask thread on a claude agent, "draw the pairing handshake as a sequence diagram" ends the turn with a `makeVisual` row, and a dashed "Generating… · Sequence" block appears in the plan after the anchored paragraph.
+- [ ] Unverified. Within about a minute the block becomes the diagram, with its title, ★ Sequence chip and the source the agent wrote in `visuals/<id>/r1/diagram.mmd`.
+- [ ] Unverified. The same request in a thread on a codex, grok, gemini or OpenCode agent is refused in the thread: "this agent can't make visuals". No block appears.
+- [ ] Unverified. In a thread on a plan that has a diagram, "what does the retry path in this diagram do?" gets an answer that quotes the diagram's source (the agent read `visuals/<id>/r<n>/diagram.mmd`, in a container and, on a Mac with no Docker or OrbStack, in the sandbox; final review W-3).
+- [ ] Unverified. An agent that writes a diagram loading a CDN is told why, retries twice, and then the block says "Couldn't make this visual" in red with the reason.
+- [ ] Unverified. ✦ Ask on a block opens the block's thread (or a new one anchored to the visual).
+- [ ] Unverified. "＋ Another view…" opens the block's thread with "Make another view of the visual <id> (addAlternate), showing " in the composer; sending it adds a dashed "Generating…" tile to the filmstrip, then the new representation.
+- [ ] Unverified. Compare on a block with an alternate, then Make primary: the ★ moves to it after a moment, the old primary stays in the filmstrip, and a relaunch keeps it.
+- [ ] Unverified. A hand-written SVG visual (`diagram.svg`) shows as a picture in the block, and its snapshot appears on the phone.
+- [ ] Unverified. A newly made revision gets `snapshot@default-default.png` within a few seconds while the app is open; quit the app, make one from a round, reopen: the snapshot appears on the first tick.
+
+### Round visuals (Mac)
+
+- [ ] Unverified. Triage on an intent with a flow and a protocol asks "Which visuals should Flight Control make?" with checkboxes, each saying "about N s, N tokens", and an Other… field.
+- [ ] Unverified. A kind ticked in triage, then requested by a round's integrator, is made with no click: the placeholder shows "Generating…" and then the diagram.
+- [ ] Unverified. A kind not ticked shows "Suggested visual · <kind> · about N s · Nk tokens" with Make it; nothing runs until Make it is clicked, and then it is made.
+- [ ] Unverified. A round-proposed alternate appears in the filmstrip with the amber outline and its reason.
+- [ ] Unverified. A round whose integrator removes a visual block pauses with "the integrator removed the visual block <id>; a round may not delete a visual".
+- [ ] Unverified. The round card's note lists any visual request it refused, and "Read the visuals as source only" for a codex reviewer.
+
+### Phone
+
+- [ ] Unverified. A diagram made in a Mac thread shows on the phone's plan reader as its snapshot, and opens full screen.
+
+### `provider check`
+
+- [ ] Unverified. `flightdeck provider check` on `Contents/Resources/VisualProviders/fd.diagram.mermaid` and `fd.diagram.svg` exits 0.
+- [ ] Unverified. `flightdeck provider check DIR --sample` makes one sample per kind with Haiku, prints "sample <kind>: ok, made …" for each and "samples: N made, 0 failed", and exits 0.
+- [ ] Unverified. In review, a plan with a placeholder never made shows the refusal naming it, with "Release without them" and "Keep them as notes"; each releases.
+- [ ] Unverified. Make it in review makes the visual (the block goes to "Generating…", then the diagram) without leaving review.
+- [ ] Unverified. A block on screen turns from "Generating…" to the diagram when its job ends, with no click.
+- [ ] Unverified. Make primary after the last round moves the ★ on the Mac and the phone, and release exports that revision.
+
+## Architecture view
+
+Plan architecture view (`docs/superpowers/specs/2026-11-12-plan-architecture-view-design.md`). Render tests drew the viewer, the inspector section and the phone reader; nothing below was driven by hand.
+
+### Mac, inline in the plan
+
+- [ ] Unverified. A plan with an `fd-arch` block shows the viewer in place of the block's source, packages and modules open and symbols closed, closed rows showing `+3 −2 ●1` counts at the right edge.
+- [ ] Unverified. Clicking a triangle opens or closes a row, ⌥-click opens or closes its whole branch, and a double click on a row toggles it. The plan below the block moves down and up with it, with no gap or overlap.
+- [ ] Unverified. Typing in the Filter field narrows the tree to matches and their ancestors, highlights the matched text, and updates the tally; a nonsense word says `Nothing matches "…"` and "Clear the filter" restores the tree.
+- [ ] Unverified. The Added, Removed, Modified and Moved chips each narrow the tree and combine; ⌥⌘→ and ⌥⌘← expand and collapse everything while the viewer has focus.
+- [ ] Unverified. Putting the caret in the block shows its plain source, which can be edited; leaving it draws the viewer again with the edit. Find in the plan finds text inside the block.
+- [ ] Unverified. A task chip (`T-4`) on a row selects that task in the inspector.
+- [ ] Unverified. The green and red look a touch softer than the rest of the app's, in light and in dark mode.
+
+### Mac, task inspector
+
+- [ ] Unverified. With a task selected in a plan that has a block, the inspector shows "Architecture" after the description with "This task | Whole plan", on "This task" showing only the entries the task cites and their ancestors, all rows open and no "Architecture" title.
+- [ ] Unverified. A task that cites nothing says "This task cites no entries." and "Whole plan" still shows the block. A plan with no block shows no section.
+- [ ] Unverified. In "Whole plan" the task chips show and select their task.
+
+### Phone
+
+- [ ] Unverified. A plan reader on a Mac with this build draws the `fd-arch` block as the viewer: filter, chips, rows open and close by tap, task chips shown under the rows and doing nothing.
+- [ ] Unverified. From a Mac without this build, the same fence shows as the plain code block.

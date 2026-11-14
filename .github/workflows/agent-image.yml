@@ -1,0 +1,127 @@
+# Publishes what Flight Deck's planning-agent micro-VM downloads on first use (planning v2 wave 2,
+# stream H), both public on GHCR and pulled anonymously:
+#   - the agent image, built for linux/arm64 from Sources/IntakeKit/AgentContainer/Dockerfile
+#     (stream F's, the one source of truth for what the agents run), as
+#     ghcr.io/<owner>/flight-deck/agent;
+#   - the guest kernel, built from apple/containerization's own `kernel/` configuration at the
+#     package version project.yml pins, as a one-blob OCI artifact
+#     ghcr.io/<owner>/flight-deck/agent-kernel, the kernel's GPL-2.0 source tarball and
+#     configuration beside it.
+# Each job prints one `FD_PIN` line, in its "Print the digest" step (image) and its "Push the
+# kernel, its source and its configuration" step (kernel). scripts/agent-vm-pins.sh <run id> reads
+# them from those two steps alone, of a successful master run, checks each against GHCR, and
+# copies them into Sources/IntakeKit/AgentContainer/AgentVMPins.swift. The GHCR packages must be public (once, in
+# the package settings) for Flight Deck's anonymous pull.
+name: Agent VM image and kernel
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - Sources/IntakeKit/AgentContainer/Dockerfile
+      - .github/workflows/agent-image.yml
+  workflow_dispatch:
+
+# Review H-4: nothing at the top; each job asks for what it uses.
+permissions: {}
+
+env:
+  # project.yml: Containerization `exactVersion`; AgentVMPins.containerization.
+  CONTAINERIZATION_VERSION: 0.54.0
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    # Review H-4: every third-party action by full commit SHA, its release in the comment.
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Name the image
+        id: name
+        run: |
+          set -euo pipefail
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          # The same tag the Docker runtime uses locally: the Dockerfile's sha256, first 16 hex.
+          tag=$(sha256sum Sources/IntakeKit/AgentContainer/Dockerfile | cut -c1-16)
+          echo "ref=ghcr.io/$owner/flight-deck/agent:$tag" >> "$GITHUB_OUTPUT"
+      - name: Build and push (linux/arm64)
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: Sources/IntakeKit/AgentContainer
+          file: Sources/IntakeKit/AgentContainer/Dockerfile
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.name.outputs.ref }}
+      - name: Print the digest
+        run: |
+          echo "FD_PIN image ${{ steps.build.outputs.digest }}"
+          echo "Agent image: ${{ steps.name.outputs.ref }}@${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+
+  kernel:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    # It checks out a public repository (no contents permission needed) and pushes one artifact.
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          repository: apple/containerization
+          ref: ${{ env.CONTAINERIZATION_VERSION }}
+          path: containerization
+      - name: Build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bc bison flex gcc make libelf-dev libssl-dev xz-utils
+      - name: Fetch the kernel source Containerization names
+        id: source
+        run: |
+          set -euo pipefail
+          url=$(sed -n 's/^KSOURCE ?= //p' containerization/kernel/Makefile)
+          version=$(basename "$url" .tar.xz | sed 's/^linux-//')
+          curl -fsSL --retry 3 -o "linux-$version.tar.xz" "$url"
+          # kernel.org's published checksums for the release.
+          curl -fsSL --retry 3 -o sha256sums.asc "$(dirname "$url")/sha256sums.asc"
+          grep " linux-$version.tar.xz\$" sha256sums.asc | sha256sum -c -
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build (Containerization's config-arm64, as its kernel/build.sh does)
+        run: |
+          set -euo pipefail
+          mkdir kbuild
+          tar -xf "linux-${{ steps.source.outputs.version }}.tar.xz" -C kbuild --strip-components=1
+          cp containerization/kernel/config-arm64 kbuild/.config
+          cd kbuild
+          make ARCH=arm64 olddefconfig
+          make ARCH=arm64 -j"$(nproc)" LOCALVERSION="-cz-${CONTAINERIZATION_VERSION}" Image
+          cp arch/arm64/boot/Image ../vmlinux
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1.2.4
+      - name: Push the kernel, its source and its configuration
+        run: |
+          set -euo pipefail
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          ref=ghcr.io/$owner/flight-deck/agent-kernel:${{ steps.source.outputs.version }}-cz${CONTAINERIZATION_VERSION}
+          cp containerization/kernel/config-arm64 config-arm64
+          echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io -u "${{ github.actor }}" --password-stdin
+          oras push "$ref" --artifact-type application/vnd.flightdeck.agent-kernel.v1 \
+            vmlinux:application/vnd.flightdeck.kernel.arm64 \
+            "linux-${{ steps.source.outputs.version }}.tar.xz:application/x-xz" \
+            config-arm64:text/plain
+          # The kernel's blob digest is its sha256: what Flight Deck pins and fetches.
+          sha=$(sha256sum vmlinux | cut -d' ' -f1)
+          echo "FD_PIN kernel $sha"
+          echo "Kernel: $ref, vmlinux sha256 $sha ($(stat -c %s vmlinux) bytes)" >> "$GITHUB_STEP_SUMMARY"
