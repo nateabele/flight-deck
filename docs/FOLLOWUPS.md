@@ -48,6 +48,15 @@ louder speech, pick a session by name, and the voice bar stacked under the scree
   the tailnet then; a full port scan found nothing. The community bridges (ios-ota,
   iphone-tailnet-bridge) still need the phone on some Wi-Fi first. TestFlight is blocked on
   the Xcode sign-in described under "Phone link taps" below.
+- **Five app-hosted tests fail on master 3a808a0df**, both in `test-unit.sh` and on their own.
+  None touch voice code:
+  - `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks`
+  - `ClaudeStatusLineTests.testNoRateLimitsWritesNoFile`
+  - `FleetServiceTests.testANewSessionFromThePhoneForAnAgentWithNoAccountLaunchesThatAgent`
+  - `FlywheelSpawnTests.testCodexSessionInAFlywheelProjectIsStampedWithTheBootedIdentity`
+  - `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents`
+- **The hostd-linux build is due for release.** `build/hostd-release/` was rebuilt and passed
+  `INSTALL PASS` on 2026-11-14. The `hostd-v<version>` GitHub release is manual (docs/HANDOFF.md).
 
 ## A first message reported `neverApplied` though the agent answered it (2026-11-14)
 
