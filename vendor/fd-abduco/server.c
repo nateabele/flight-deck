@@ -33,6 +33,8 @@ static Client *client_malloc(int socket) {
 static void client_free(Client *c) {
 	if (c && c->socket > 0)
 		close(c->socket);
+	if (c)
+		free(c->out);
 	free(c);
 }
 
@@ -114,6 +116,12 @@ static Client *server_accept_client(void) {
 	Client *c = client_malloc(newfd);
 	if (!c)
 		goto error;
+	/* Flight Deck fork (send queue): a write no larger than this mark is
+	 * all-or-nothing, which keeps every packet whole on the wire -- see
+	 * queue_flush() in abduco.c. macOS's default (2048) already covers a packet;
+	 * this pins it. Best effort: a refusal leaves that default in place. */
+	int lowat = (int)sizeof(Packet);
+	setsockopt(newfd, SOL_SOCKET, SO_SNDLOWAT, &lowat, sizeof lowat);
 	if (!server.clients)
 		server_mark_socket_exec(true, true);
 	c->socket = newfd;
@@ -161,9 +169,50 @@ static bool server_recv_packet(Client *c, Packet *pkt) {
 	return false;
 }
 
+/* Flight Deck fork (send queue): how far behind one client may fall before the
+ * daemon stops reading the pty, so a client that never reads again cannot grow
+ * its queue without bound. Room for a whole replay (the ring plus its packet
+ * headers, 16 bytes per 1024) and then 16 MiB of live output. Stopping the pty
+ * is upstream's behaviour, so past this limit nothing is worse than before; but
+ * the child is not slowed down by a client that is merely draining a replay,
+ * and client input is still forwarded either way. */
+static size_t server_backlog_limit(void) {
+	return server.outlog.budget + server.outlog.budget / 16 + ((size_t)16 << 20);
+}
+
+/* Flight Deck fork (send queue): sends what `c`'s socket takes now (see
+ * queue_flush() in abduco.c). False only when the client is gone, which marks
+ * it STATE_DISCONNECTED; the rest of a backlog waits for the main loop's next
+ * writable select(). */
+static bool server_flush_client(Client *c) {
+	if (queue_flush(c, c->socket))
+		return true;
+	debug("server-flush: FAILED\n");
+	c->state = STATE_DISCONNECTED;
+	return false;
+}
+
+/* Flight Deck fork (send queue): queues `pkt` for `c` and sends what the socket
+ * takes now. Upstream wrote with write_all(), which spins on EAGAIN until the
+ * last byte is out, so one slow client stopped the whole daemon: no client
+ * input reached the pty and the pty was not read. An attach replay is up to
+ * 4 MiB, and a release swap re-attaches every tab at once, so that stop lasted
+ * minutes. A phone prompt typed in that window (Ctrl+U, paste, then Return two
+ * seconds later) reached claude as one chunk when the replay ended, and claude
+ * folded the Return into the text, so nothing was submitted (2026-11-14). And
+ * when the client was itself blocked sending to the daemon, neither side read
+ * again: both spun at full CPU until the tab was torn down.
+ *
+ * Only an idle queue is written to here. A queue with a backlog means the
+ * socket was full a moment ago, so this packet waits behind it for the main
+ * loop's writable select() rather than costing an EAGAIN per packet -- a
+ * replay queues thousands at once. */
 static bool server_send_packet(Client *c, Packet *pkt) {
 	print_packet("server-send:", pkt);
-	if (send_packet(c->socket, pkt))
+	if (c->state == STATE_DISCONNECTED)
+		return false;
+	bool idle = queue_backlog(c) == 0;
+	if (queue_packet(c, pkt) && (!idle || server_flush_client(c)))
 		return true;
 	debug("FAILED\n");
 	c->state = STATE_DISCONNECTED;
@@ -320,8 +369,19 @@ static void server_mainloop(void) {
 				fd_outlog_append(&server.outlog, server_packet.u.msg, server_packet.len);
 		}
 
+		/* Flight Deck fork (send queue): set when some client's queue is past
+		 * server_backlog_limit(), which stops the pty being read below. */
+		bool backlogged = false;
+
 		for (Client **prev_next = &server.clients, *c = server.clients; c;) {
-			if (FD_ISSET(c->socket, &readfds) && server_recv_packet(c, &client_packet)) {
+			/* Flight Deck fork (send queue): first, whatever this client's
+			 * socket will now take. Then its input is read below whether or
+			 * not its queue has emptied: reading input is exactly what the
+			 * upstream daemon stopped doing while it waited on a slow client. */
+			if (FD_ISSET(c->socket, &writefds))
+				server_flush_client(c);
+			if (c->state != STATE_DISCONNECTED &&
+			    FD_ISSET(c->socket, &readfds) && server_recv_packet(c, &client_packet)) {
 				switch (client_packet.type) {
 				case MSG_CONTENT:
 					server_write_pty(&client_packet);
@@ -414,22 +474,36 @@ static void server_mainloop(void) {
 				server_send_packet(c, &server_packet);
 			if (!server.running) {
 				if (server.exit_status != -1) {
-					Packet pkt = {
-						.type = MSG_EXIT,
-						.u.i = server.exit_status,
-						.len = sizeof(pkt.u.i),
-					};
-					if (!server_send_packet(c, &pkt))
-						FD_SET_MAX(c->socket, &new_writefds, new_fdmax);
+					/* Flight Deck fork (send queue): once per client. Upstream
+					 * sent it again on every pass, harmless while each send
+					 * blocked until written; queued, every pass would add
+					 * another copy behind a client that is not reading. */
+					if (!c->exit_queued) {
+						Packet pkt = {
+							.type = MSG_EXIT,
+							.u.i = server.exit_status,
+							.len = sizeof(pkt.u.i),
+						};
+						if (server_send_packet(c, &pkt))
+							c->exit_queued = true;
+						else
+							FD_SET_MAX(c->socket, &new_writefds, new_fdmax);
+					}
 				} else {
 					FD_SET_MAX(c->socket, &new_writefds, new_fdmax);
 				}
 			}
+			/* Flight Deck fork (send queue): a backlog waits for the socket to
+			 * take more, and a large one stops the pty being read. */
+			if (queue_backlog(c) > 0)
+				FD_SET_MAX(c->socket, &new_writefds, new_fdmax);
+			if (queue_backlog(c) > server_backlog_limit())
+				backlogged = true;
 			prev_next = &c->next;
 			c = c->next;
 		}
 
-		if (server.running && server.read_pty)
+		if (server.running && server.read_pty && !backlogged)
 			FD_SET_MAX(server.pty, &new_readfds, new_fdmax);
 	}
 

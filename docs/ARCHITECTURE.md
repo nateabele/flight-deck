@@ -160,8 +160,12 @@ makes those events invisible to a running `claude`/`codex`: the agent's own pid 
   Claude or Codex — it detaches a shell command, not an agent. Surviving a Mac reboot is out
   of scope (daemons live in `/tmp`, which does not survive one); cold-resume remains the
   post-reboot path. See [FOLLOWUPS.md](FOLLOWUPS.md) for carried-forward hardening
-  (replay backpressure, nested-binary code-signing validation) and the debug/release
-  socket-directory sharing caveat.
+  (nested-binary code-signing validation) and the debug/release socket-directory sharing
+  caveat.
+- **A reattach replay never holds input.** The daemon queues what it sends each client and
+  flushes on writability, so keystrokes typed while a slow surface is still drawing the replay
+  reach the agent at once (`vendor/fd-abduco/PROVENANCE.md`, 2026-11-14). The screen a
+  reader sees during that time is the replay, not the agent's present state.
 
 ## Hosts (`HostKit` / `HostDaemon` / `HostDaemonLinux` / `Sources/FlightDeck/Hosts/`)
 

@@ -86,6 +86,16 @@ struct Client {
 		CLIENT_READONLY = 1 << 0,
 		CLIENT_LOWPRIORITY = 1 << 1,
 	} flags;
+	/* Flight Deck fork (send queue): packets bound for this peer that its
+	 * socket has not taken yet -- whole packets, back to back, live from
+	 * `out_off` to `out_len`. `out_pkt_left` is what remains of the packet
+	 * at `out_off` when a write took only part of it (0 between packets).
+	 * See queue_flush() below and server_send_packet() in server.c for why
+	 * the daemon queues instead of writing until done. `exit_queued`: this
+	 * client has been sent MSG_EXIT (server_mainloop()). */
+	char *out;
+	size_t out_len, out_off, out_cap, out_pkt_left;
+	bool exit_queued;
 	Client *next;
 };
 
@@ -187,6 +197,79 @@ static bool recv_packet(int socket, Packet *pkt) {
 		if (len <= 0 || len != pkt->len)
 			return false;
 	}
+	return true;
+}
+
+/* Flight Deck fork (send queue): what the daemon keeps for each client, and the
+ * attach client for the daemon, instead of writing until done. write_all() above
+ * spins on EAGAIN, so a peer that was slow to read stopped the writer entirely:
+ * it read nothing until the last byte was out. See server_send_packet() in
+ * server.c for what that cost. These three are the queue both sides use. */
+
+/* Bytes queued in `c` that its socket has not taken yet. */
+static size_t queue_backlog(const Client *c) {
+	return c->out_len - c->out_off;
+}
+
+/* Appends one packet to `c`'s queue. False only when memory runs out. */
+static bool queue_packet(Client *c, Packet *pkt) {
+	size_t size = packet_size(pkt);
+	if (c->out_len + size > c->out_cap && c->out_off > 0) {
+		memmove(c->out, c->out + c->out_off, queue_backlog(c));
+		c->out_len -= c->out_off;
+		c->out_off = 0;
+	}
+	if (c->out_len + size > c->out_cap) {
+		size_t cap = c->out_cap ? c->out_cap : 65536;
+		while (cap < c->out_len + size)
+			cap *= 2;
+		char *out = realloc(c->out, cap);
+		if (!out)
+			return false;
+		c->out = out;
+		c->out_cap = cap;
+	}
+	memcpy(c->out + c->out_len, pkt, size);
+	c->out_len += size;
+	return true;
+}
+
+/* Writes as much of `c`'s queue to `fd` as it takes now, never waiting. False
+ * only when the peer is gone; a full socket is not an error, the rest waits for
+ * the next writable select().
+ *
+ * **One packet per write(), never more.** The reader takes a packet as a header
+ * and then a body (recv_packet()), and gives up if the body is not all there
+ * yet. A write no larger than the socket's send low-water mark is
+ * all-or-nothing on a non-blocking AF_UNIX stream: it either fits whole or
+ * fails with EAGAIN, so a packet never sits torn on the wire. Measured on
+ * macOS 26: the default SO_SNDLOWAT is 2048, a packet is at most 1040 bytes,
+ * and 1040-byte writes into a draining socket were short 0 times in 7,707,
+ * while 3000-byte writes were short 4,225 times. write_all() sends each packet
+ * in one write too, so this keeps the wire exactly as upstream left it. If a
+ * write is short anyway, `out_pkt_left` keeps the rest of that packet first in
+ * line, so the byte stream is still exactly what was queued. */
+static bool queue_flush(Client *c, int fd) {
+	while (queue_backlog(c) > 0) {
+		if (c->out_pkt_left == 0) {
+			Packet header;
+			memcpy(&header, c->out + c->out_off, packet_header_size());
+			c->out_pkt_left = packet_size(&header);
+		}
+		ssize_t n = write(fd, c->out + c->out_off, c->out_pkt_left);
+		if (n > 0) {
+			c->out_off += (size_t)n;
+			c->out_pkt_left -= (size_t)n;
+			continue;
+		}
+		if (n == -1 && errno == EINTR)
+			continue;
+		if (n == -1 && (errno == EAGAIN || errno == EWOULDBLOCK))
+			break;
+		return false;
+	}
+	if (queue_backlog(c) == 0)
+		c->out_off = c->out_len = 0;
 	return true;
 }
 

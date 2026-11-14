@@ -97,6 +97,37 @@ for an entry filed with no place in the transcript
   under load.** It failed in the full iOS run ("the fixture fleet never arrived", 10.5 s) and
   passed alone. It touches neither the outbox nor the timeline model.
 
+## A phone prompt typed during a reattach replay was never submitted (2026-11-14)
+
+Lost-message report `A0520723` (`neverApplied`) on claude tab F600EB02. The 18:30:21 release
+swap re-attached every tab. At 18:31:01 the Mac typed "Close the codex session and re-open it."
+into an empty-looking composer, the paste never showed, and Return went out after the bound
+(`paste never showed in the composer`, 18:31:39). A second prompt did the same at 18:33:57.
+claude read none of it until 18:37:40, then submitted both as one message joined by a newline:
+the first Return had been folded into the paste. The cause is in the daemon, not the Mac:
+fd-abduco sent each replay with `write_all`, which spins on `EAGAIN` and reads nothing until
+the last byte is out. So for the whole replay no client input reached the pty. The screen the
+Mac read was the replay itself, which is why every read was `boxEmpty` at a different `vp=`
+size. Fixed on `fix/fd-abduco-input-during-replay`: a per-client send queue flushed on
+writability, with client input and the pty serviced throughout
+(`Tests/fd-abduco/run_input_during_replay_test.sh`, which fails on master in both its cases).
+
+- **Only daemons started after the update get the fix.** A daemon outlives every app update,
+  so each tab open today keeps the spinning daemon until it is closed or its agent restarts.
+- **The two-way form is a permanent deadlock, found live.** When the attach client is itself
+  blocked sending to a replaying daemon, neither reads again. Tab 274366EE's pair (daemon
+  1157, client 40464) was in exactly that state 20 minutes after this swap: both 100% inside
+  `write_all`, ~1.5 cores between them, until the tab is torn down. Long-lived daemons carry
+  the sign of it in their CPU time: 498 min, a cluster at ~370 min, many at 10–40 min.
+  Measured on the old daemon: one undrained 2 MB replay burns 2.39 s of CPU per 3 s; the
+  fixed daemon burns 0.
+- **Smart sleep never freezes a claude tab whose agent runs under the tab's shell.**
+  `PosixAgentGroupResolver` returns the daemon's direct child's group, which is the shell
+  (zsh 76297 here), while claude runs in its own job group (76576). `hasLiveDescendants` then
+  counts claude itself as the shell's descendant, so the tab is never eligible; and if it were,
+  SIGSTOP would stop the shell, not claude. The only stopped process on the Mac on
+  2026-11-14 was a bare zsh. Found while ruling sleep out as this loss's cause; not changed here.
+
 ## Phone prompts refused by a stale soft-wrap flag (2026-11-13)
 
 "Your Mac stayed busy" losses on 6FC6FEAD, 7D1D9908 and 1386A4CB (2026-11-12). After the
@@ -1558,10 +1589,15 @@ the feature, and both written up where someone will hit them rather than here:
 ## Detached session persistence (2026-09-07), carried forward from Phase 1
 
 `fd-abduco` (`vendor/fd-abduco/`) is a vendored fork; all four items below were flagged in
-Phase 1's own review and are unreachable from Phase 2's paths, which is why they were deferred
-rather than fixed alongside the daemon wiring.
+Phase 1's own review and were judged unreachable from Phase 2's paths, which is why they were
+deferred rather than fixed alongside the daemon wiring. The first was not unreachable.
 
-- **Replay backpressure: `write_all` busy-spins on `EAGAIN`.** `server.c`'s attach-time replay
+- **Replay backpressure: `write_all` busy-spins on `EAGAIN` — FIXED (2026-11-14).** It was
+  reachable: a release swap re-attaches every tab at once, and a slow surface drains a 4 MiB
+  replay for minutes, during which the daemon forwarded no input. It cost a phone prompt and
+  deadlocked a pair outright; see "A phone prompt typed during a reattach replay was never
+  submitted" at the top of this file. The fix is the one proposed below. The original entry:
+  `server.c`'s attach-time replay
   (the loop that hands a newly-attached client the captured `FdOutlog` history, one packet at a
   time via `server_send_packet`) goes through `abduco.c`'s `write_all`, whose retry loop treats
   `EAGAIN`/`EWOULDBLOCK` exactly like `EINTR` — `continue` with no wait. For a slow or
