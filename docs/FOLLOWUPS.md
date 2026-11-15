@@ -7,6 +7,21 @@ carried forward on trust.
 
 ## Code signing broken on the main Mac; the 7f64619f9 release is owed (2026-11-14)
 
+**Update 2026-11-15:** signing works again. The cause was a stale Apple WWDR G3 intermediate in
+the login keychain, and re-importing it fixed it. The desktop release shipped: master `722a2274e`
+was swapped in at 17:54 from the main checkout's DerivedData. That build has `7f64619f9`, the
+login-resume fix `c1ede1d5f` and the parallel-dialogs fix. Before the Release build, hostd was
+rebuilt for both architectures (`hostd-v0.3.4`, SHA256SUMS digest `fc45c657…`).
+`test-hostd-install.sh` was not run. **Still left:**
+- The phone (`./scripts/deploy-phone.sh --release`). The Prompt Fix session took it.
+- Uploading the `hostd-v0.3.4` assets is the maintainer's step (`--latest=false`).
+- The gate on `c1ede1d5f` failed only the tests listed below. In addition,
+  `CodexPinReconcileTests/testATickInTheGapWhilePassNowIsPendingStartsNothing` failed once and
+  passed on a rerun, and `ProviderSandboxTests/testOpenCannotLaunchAnApp` failed again in a
+  filtered rerun on the UI-test Mac.
+
+The original entry follows.
+
 `7f64619f9` (`/switch-account` for codex and grok, plus the account mismatch guard) is merged and
 NOT shipped. Every `codesign` on this Mac fails with `errSecInternalComponent` ("unable to build
 chain to self-signed root"), for all three identities and from a GUI context too.
