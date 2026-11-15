@@ -5,6 +5,35 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Code signing broken on the main Mac; the 7f64619f9 release is owed (2026-11-14)
+
+`7f64619f9` (`/switch-account` for codex and grok, plus the account mismatch guard) is merged and
+NOT shipped. Every `codesign` on this Mac fails with `errSecInternalComponent` ("unable to build
+chain to self-signed root"), for all three identities and from a GUI context too.
+`security verify-cert` passes, and the login keychain is unlocked. It started after a mirror
+keychain was deleted under a mirrored HOME (see the Gemini entry below), which emptied the real
+search list and default keychain. Both were restored, but signing did not recover.
+
+**Left:**
+- Fix signing: re-unlock the login keychain (`security lock-keychain` then `security
+  unlock-keychain ~/Library/Keychains/login.keychain-db`, which needs the login password), or log
+  out and back in. Check with `codesign --force --sign 3B8A05ACAAC667ED9F71E6A531D8CFB87094E1D8
+  <a copy of /bin/echo>`.
+- Then ship, in profile order: hostd-linux (`./scripts/test-hostd-install.sh`, then
+  `./scripts/build-hostd-linux.sh`; FleetKit changed), the FlightDeck Release swap, and
+  `./scripts/deploy-phone.sh --release` (FleetKit changed).
+- Don't swap an ad-hoc build: `swap-release.sh`'s team check exists because of the 2026-10-10
+  keychain-ACL outage. (The gate for this merge ran ad-hoc through `XCODE_XCCONFIG_FILE`; that is
+  fine for tests only.)
+- Gate failures on the UI-test Mac, none in the merged code:
+  - `ClaudeStatusLineTests/testNoRateLimitsWritesNoFile` and
+    `SessionStatusIconLayoutTests/testTrailingCountRendersOnlyForBusyWithSubagents` also fail on
+    a branch without the change.
+  - The codex cases of `FleetServiceTests` and `FlywheelSpawnTests`, and `CanvasAttachmentGuiTests`,
+    are environmental there.
+  - `ProviderSandboxTests/testOpenCannotLaunchAnApp` ("launched couldn't be removed") passed 41 of
+    41 locally.
+
 ## Gemini (agy) can have more than one account: per-account HOME (2026-11-14)
 
 `GeminiAdapter.conversationTransfer = nil` rests on "agy has exactly one account". That is wrong.
