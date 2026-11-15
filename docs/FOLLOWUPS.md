@@ -19,6 +19,13 @@ rebuilt for both architectures (`hostd-v0.3.4`, SHA256SUMS digest `fc45c657…`)
   `CodexPinReconcileTests/testATickInTheGapWhilePassNowIsPendingStartsNothing` failed once and
   passed on a rerun, and `ProviderSandboxTests/testOpenCannotLaunchAnApp` failed again in a
   filtered rerun on the UI-test Mac.
+- **The relaunched app came up stopped.** After the 17:54 swap, pid 16563 sat in `ps` STAT `T`.
+  It had no children, and its control socket refused connections. It started only after `kill
+  -CONT 16563`, about 3 minutes later. No crash report was written, and nothing was attached to it.
+  At that moment the only other stopped process was Little Snitch's Software Update. Find out what
+  sends the stop: the swap script, LaunchServices, Little Snitch, or Flight Deck's own
+  `kill(-pgid, SIGSTOP)` in `DaemonControl`. Then make `swap-release.sh` check after relaunch that
+  the app is not stopped.
 
 The original entry follows.
 
