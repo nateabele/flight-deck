@@ -10747,6 +10747,39 @@ final class SessionStore: ObservableObject {
         }
     }
 
+    /// One tab's login works again (`AgentEvent.loginRestored`), so every other tab on the
+    /// same login whose last turn died on an expired login gets the resume nudge.
+    ///
+    /// Why a nudge is enough: claude rereads the shared stored credential on its next request,
+    /// so a still-running claude whose turn died on the expired login works as soon as anything
+    /// is typed into it — no `/login` of its own, no restart. Measured on 2026-11-11: tab
+    /// de85e3a3 ran `/login` at 22:38, and tab 4c24007d on the same account, which had failed
+    /// at 20:55 and never ran `/login`, answered "Keep going" at 22:44.
+    ///
+    /// "Same login" is `instance(for:)`, the key every registry is keyed by, so a tab on
+    /// another account of the same agent is never touched. Through `pendingPrompts` for the
+    /// reasons `flushRetryBackoff` gives: it waits for a composer, defers behind a rename, and
+    /// is cancelled the moment the tab starts working on its own. A tab whose claude has
+    /// exited has no composer, so its nudge expires unsent after `resumePromptWindow`.
+    private func resumeTabsStoppedOnLogin(after tabID: UUID) {
+        guard let restored = session(for: tabID) else { return }
+        let login = instance(for: restored)
+        let currentTime = now()
+        for (id, error) in apiErrors where id != tabID && error.isLoginExpired {
+            guard pendingPrompts[id] == nil,
+                  !isAlreadyWorking(id),
+                  let session = session(for: id),
+                  instance(for: session) == login,
+                  !accountIsMissing(for: session),
+                  session.agent.textChannel != nil,
+                  let recovery = turnRecovery(for: session.agent)
+            else { continue }
+            pendingPrompts[id] = DeferredPrompt(
+                text: recovery.resumeText,
+                deadline: currentTime.addingTimeInterval(Self.resumePromptWindow))
+        }
+    }
+
     /// Returns `error` with retry state attached, or with any retry state stripped when this
     /// failure must not be retried.
     ///
@@ -12937,6 +12970,7 @@ final class SessionStore: ObservableObject {
         case .subagents(let tree): applySubagents(tabID, tree)
         case .turnEnded: applyTurnEnded(to: tabID)
         case .turnAborted: applyTurnAborted(to: tabID)
+        case .loginRestored: resumeTabsStoppedOnLogin(after: tabID)
         case .outputSignals(let signals):
             // Contested detection (L3-S §7). Only flywheel tabs count: building the service adds a
             // permanent WatchClock subscriber, which a stray `BLOCKED:` line in an ordinary tab

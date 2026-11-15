@@ -188,10 +188,23 @@ enum ClaudeSession {
         /// loop gave up. One record per dead turn — the retries happen inside the request loop and
         /// never reach the transcript — so this needs no de-duplication.
         case apiError(SessionAPIError)
-        /// The conversation moved past whatever came before. Emitted for any assistant record that
-        /// is not an error and any user record, which is what clears a stale `apiError`.
+        /// The conversation moved past whatever came before. Emitted for any user record and any
+        /// synthetic (CLI-written, not model-written) assistant record that is not an error,
+        /// which is what clears a stale `apiError`.
         case progressed
+        /// The model answered: a non-error assistant record that the API actually produced.
+        /// Clears a stale `apiError` exactly as `.progressed` does, and additionally proves the
+        /// tab's login works — the watcher reads that after an `authentication_failed` turn
+        /// as the login having been refreshed (see `TranscriptWatcher.onLoginRestored`).
+        case replied
+        /// `/login` finished in this tab: claude printed "Login successful" as the command's
+        /// stdout. Always accompanied by `.progressed`, since the record is a user record.
+        case signedIn
     }
+
+    /// The exact content claude writes for a finished `/login` (claude 2.1.319, captured
+    /// 2026-11-11 from a real re-login).
+    static let loginSuccessContent = "<local-command-stdout>Login successful</local-command-stdout>"
 
     /// Parses one JSONL line into zero or more events. A single assistant record can
     /// carry several `tool_use` blocks, hence the array.
@@ -263,15 +276,18 @@ enum ClaudeSession {
                     // carrying it — a rule the profile's shared vocabulary now holds.
                     isTransient: obj["apiErrorIsTransient"] as? Bool == true
                         || ClaudeProfile().isTransient(apiErrorKind: kind))))
-            } else {
+            } else if (obj["message"] as? [String: Any])?["model"] as? String == "<synthetic>" {
+                // Written by the CLI itself, not the API: no evidence about the login.
                 events.append(.progressed)
+            } else {
+                events.append(.replied)
             }
             return events
 
         case "user":
-            if let text = (obj["message"] as? [String: Any])?["content"] as? String,
-               let notified = taskNotification(in: text) {
-                return [notified, .progressed]
+            if let text = (obj["message"] as? [String: Any])?["content"] as? String {
+                if let notified = taskNotification(in: text) { return [notified, .progressed] }
+                if text == loginSuccessContent { return [.signedIn, .progressed] }
             }
             // A background launch's result is the launch, not the end. The marker rides the
             // record rather than the block, so a record carrying it is read as one launch.

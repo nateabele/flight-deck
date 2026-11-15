@@ -48,6 +48,12 @@ public struct SessionAPIError: Equatable, Sendable, Codable {
         self.nextRetryAt = nextRetryAt
     }
 
+    /// The turn died because the login is no longer accepted ("Login reached its time limit ·
+    /// Please run /login", "OAuth access token is invalid"). Claude's kind for every one of them;
+    /// a login refreshed in any tab on the same account fixes it for all of them, because claude
+    /// rereads its stored credentials on the next request.
+    public var isLoginExpired: Bool { kind == "authentication_failed" }
+
     /// The tooltip, the accessibility label, and the phone's VoiceOver string — one function
     /// so the three cannot disagree.
     public var label: String {

@@ -280,15 +280,15 @@ final class ClaudeSessionTests: XCTestCase {
 
     func testOrdinaryAssistantRecordProgresses() {
         let line = #"{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}"#
-        XCTAssertEqual(ClaudeSession.events(inLine: line, sessionID: UUID()), [.progressed])
+        XCTAssertEqual(ClaudeSession.events(inLine: line, sessionID: UUID()), [.replied])
     }
 
-    /// The tool_use scan is unchanged and still runs — `.progressed` is appended to it, not
+    /// The tool_use scan is unchanged and still runs — `.replied` is appended to it, not
     /// substituted for it.
     func testAgentToolUseStillReportsAlongsideProgress() {
         let line = #"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","id":"a1"}]}}"#
         XCTAssertEqual(ClaudeSession.events(inLine: line, sessionID: UUID()),
-                       [.agentStarted("a1"), .progressed])
+                       [.agentStarted("a1"), .replied])
     }
 
     /// The tool_use scan's own comment names the exact cost of depending on error records
