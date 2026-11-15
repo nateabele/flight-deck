@@ -175,25 +175,50 @@ struct AccountList: Equatable, Sendable {
     /// execution blocks name `claude-default`, and making the user's first claude pool delete it
     /// would strand every one of them. An unpooled account is in the default pool, which is
     /// still "at most one pool".
+    ///
+    /// A MISMATCHED account (its folder is signed in as someone other than the login it is
+    /// pinned to) is in none of them: this is what every lease, thaw and pool pick reads, so
+    /// leaving it out is how "pools skip a mismatched account" holds in all of them at once,
+    /// and why no usage is attributed to it while it is somebody else.
     func effectivePools() -> [CapacityPool] {
         var out: [CapacityPool] = []
         let stored = pools
+        let mismatched = Set(accounts.filter(\.isMismatched).map(\.id))
         for agent in AgentID.allCases {
             let unpooled = entries.compactMap { entry -> UUID? in
-                guard case .account(let a) = entry, a.agent == agent, !a.isRemoved else { return nil }
+                guard case .account(let a) = entry, a.agent == agent, !a.isRemoved, !a.isMismatched else { return nil }
                 return a.id
             }
             let id = CapacityPool.defaultID(for: agent)
             if let entry = stored.first(where: { $0.id == id && $0.agent == agent }) {
                 var pool = entry.capacityPool
+                pool.accounts.removeAll { mismatched.contains($0) }
                 pool.accounts += unpooled.filter { !pool.accounts.contains($0) }
                 if !pool.accounts.isEmpty || pool.kind == .local { out.append(pool) }
             } else if !unpooled.isEmpty {
                 out.append(.hosted(id: id, label: "\(agent.displayName) default", agent: agent, accounts: unpooled))
             }
         }
-        for entry in stored where !(entry.isDefault) { out.append(entry.capacityPool) }
+        for entry in stored where !(entry.isDefault) {
+            var pool = entry.capacityPool
+            pool.accounts.removeAll { mismatched.contains($0) }
+            out.append(pool)
+        }
         return out
+    }
+
+    /// Every live account that `effectivePools` would offer `pool` were none mismatched: the
+    /// stored pool's members, plus the unpooled accounts for an agent's default pool. How the
+    /// resolver tells "this pool is empty" from "every member of this pool is signed in as
+    /// someone else", which need different words.
+    func members(ofPool id: PoolID, agent: AgentID) -> [AgentAccount] {
+        let unpooled = entries.compactMap { entry -> AgentAccount? in
+            guard case .account(let a) = entry, a.agent == agent, !a.isRemoved else { return nil }
+            return a
+        }
+        let stored = pool(id)?.members.filter { !$0.isRemoved && $0.agent == agent } ?? []
+        guard id == CapacityPool.defaultID(for: agent) else { return stored }
+        return stored + unpooled.filter { u in !stored.contains { $0.id == u.id } }
     }
 
     // MARK: Editing

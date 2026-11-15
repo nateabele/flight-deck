@@ -104,6 +104,17 @@ struct RootView: View {
                                                 service: store.swarmService, registry: store.routingCapabilities),
                         onClose: { store.swarmLaunchRequest = nil })
         }
+        // `/switch-account` in a codex or grok tab (`account.pick`). Its keys go to the sheet; the
+        // hook that asked has already answered, and the tab behind it is selected.
+        .sheet(item: $store.accountPickRequest, onDismiss: refocusTerminal) { request in
+            AccountPickerSheet(store: store, request: request,
+                               onClose: { store.accountPickRequest = nil })
+        }
+        // A tab refused because its account's folder is signed in as someone else: the fixes,
+        // in place of the alert every other refusal gets (`SessionStore.reportLaunchFailure`).
+        .sheet(item: $store.accountGuardRequest, onDismiss: refocusTerminal) { request in
+            AccountGuardSheet(store: store, request: request, onClose: { store.accountGuardRequest = nil })
+        }
         // Over the whole window, not the detail column: the scrim has to cover the sidebar too,
         // or a click there would change the selection behind an overlay the user is reading.
         .overlay {
@@ -136,6 +147,11 @@ struct RootView: View {
     /// comment on `moveFocus` in `SurfaceConfiguration.swift`.
     private func dismissShortcuts() {
         shortcutGroups = nil
+        refocusTerminal()
+    }
+
+    /// For the same reason as `dismissShortcuts`: a closed sheet leaves nothing holding the keys.
+    private func refocusTerminal() {
         if let id = store.selectedSessionID, let surface = store.surface(for: id) {
             Ghostty.moveFocus(to: surface)
         }

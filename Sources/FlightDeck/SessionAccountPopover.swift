@@ -88,9 +88,13 @@ struct SessionAccountBadge: View {
     @StateObject private var presenter = SessionCloudPresenter()
 
     var body: some View {
+        // A signed-in-as-someone-else folder outranks "not this project's account": it is the
+        // worse fact, and a tab gets one badge. Both fixes are one click from its popover.
+        let loginMismatch = store.mismatchedAccount(forSession: sessionID)
         Button { presenter.click() } label: {
-            Image(systemName: "person.crop.circle.badge.exclamationmark")
-                .foregroundStyle(.secondary)
+            Image(systemName: loginMismatch == nil ? "person.crop.circle.badge.exclamationmark"
+                                                   : "exclamationmark.triangle.fill")
+                .foregroundStyle(loginMismatch == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
         }
         .buttonStyle(.borderless)
         .onHover { presenter.hoverIcon($0) }
@@ -98,13 +102,25 @@ struct SessionAccountBadge: View {
             get: { presenter.isShown },
             set: { if !$0 { presenter.dismiss() } }
         ), arrowEdge: .trailing) {
-            SessionAccountPopover(store: store, sessionID: sessionID, onPin: presenter.pin,
-                                  onDone: presenter.dismiss)
-                .onHover { presenter.hoverPopover($0) }
+            if let loginMismatch {
+                AccountGuardPopover(store: store, accountID: loginMismatch.id, sessionID: sessionID,
+                                    onDone: presenter.dismiss)
+                    .onHover { presenter.hoverPopover($0) }
+            } else {
+                SessionAccountPopover(store: store, sessionID: sessionID, onPin: presenter.pin,
+                                      onDone: presenter.dismiss)
+                    .onHover { presenter.hoverPopover($0) }
+            }
         }
-        .help("Running as a different account than this project uses")
-        .accessibilityLabel("Different account")
-        .accessibilityIdentifier("session-account-mismatch")
+        .help(Self.help(loginMismatch))
+        .accessibilityLabel(loginMismatch == nil ? "Different account" : "Signed in as someone else")
+        .accessibilityIdentifier(loginMismatch == nil ? "session-account-mismatch" : "session-account-login-mismatch")
+    }
+
+    /// The hover text: both logins by name when the folder is signed in as someone else.
+    static func help(_ account: AgentAccount?) -> String {
+        guard let account else { return "Running as a different account than this project uses" }
+        return "“\(account.displayName)” is signed in as \(account.observedIdentity?.email ?? "someone else"); it was set up as \(account.pinnedIdentity?.email ?? "another login")"
     }
 }
 

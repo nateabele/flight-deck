@@ -75,6 +75,12 @@ public enum CLICommand: Equatable {
     case accountList(session: String)
     /// `account switch TARGET`: moves tab `session`'s conversation to another account.
     case accountSwitch(session: String, target: String)
+    /// `account pick`: asks the app to show its account picker over tab `session`.
+    case accountPick(session: String)
+    /// `account prompt-hook --agent codex|grok`: the agent's own UserPromptSubmit hook, which
+    /// reads the hook payload on stdin and answers `/switch-account` itself (`AccountPromptHook`).
+    /// Hidden from help: no person runs it. `main.swift` runs it before the generic setup.
+    case accountPromptHook(agent: AccountPromptHook.Agent)
     /// Every delegated-execution verb (spec §5): `run`, `exec`, `up`, `ps`, `wait <run>`, …
     /// One case rather than fifteen so the verbs' parsing and output live together in
     /// `DelegateArguments.swift`/`DelegateCommands.swift`.
@@ -494,7 +500,22 @@ public enum CLIArguments {
     private static func parseAccount(_ c: inout Cursor) throws -> CLICommand {
         let sub = try c.requirePositional("account: missing subcommand")
         switch sub {
-        case "list", "ls", "switch":
+        case "prompt-hook":
+            var agent: AccountPromptHook.Agent?
+            while let flag = c.nextFlag() {
+                switch flag {
+                case "--agent":
+                    let name = try c.require(after: flag)
+                    guard let known = AccountPromptHook.Agent(rawValue: name) else {
+                        throw CLIUsageError("account prompt-hook: --agent must be codex or grok, not \"\(name)\"")
+                    }
+                    agent = known
+                default: throw Cursor.unknownFlag(flag, in: "account prompt-hook")
+                }
+            }
+            guard let agent else { throw CLIUsageError("account prompt-hook: missing --agent codex|grok") }
+            return .accountPromptHook(agent: agent)
+        case "list", "ls", "switch", "pick":
             var session = "self"
             while let flag = c.nextFlag() {
                 switch flag {
@@ -502,6 +523,7 @@ public enum CLIArguments {
                 default: throw Cursor.unknownFlag(flag, in: "account \(sub)")
                 }
             }
+            if sub == "pick" { return .accountPick(session: session) }
             if sub != "switch" { return .accountList(session: session) }
             // Every remaining word is the target, so `account switch My Work` needs no quotes.
             var words: [String] = []

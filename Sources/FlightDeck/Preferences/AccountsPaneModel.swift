@@ -227,6 +227,41 @@ enum AccountsPaneModel {
 
     static func percent(_ value: Double) -> String { "\(Int((value * 100).rounded()))%" }
 
+    /// What a row says about its account's login, apart from the words under the name.
+    enum LoginState: Equatable {
+        case signedOut
+        case signedIn
+        /// The folder holds `found`, not the pinned `expected` (`AgentAccount.isMismatched`).
+        case mismatched(expected: String, found: String)
+    }
+
+    static func loginState(_ account: AgentAccount) -> LoginState {
+        if account.isMismatched {
+            return .mismatched(expected: account.pinnedIdentity?.email ?? "its original login",
+                               found: account.observedIdentity?.email ?? "someone else")
+        }
+        return account.cachedIdentity == nil ? .signedOut : .signedIn
+    }
+
+    /// The warning line under a mismatched row, naming both logins; nil for any other state.
+    static func mismatchCaption(_ account: AgentAccount) -> String? {
+        guard case .mismatched(let expected, let found) = loginState(account) else { return nil }
+        return "Signed in as \(found), but set up as \(expected)"
+    }
+
+    /// The group footer's note for an agent whose login Flight Deck neither reads nor saves
+    /// (`AccountCredentialLocator`): it cannot tell whose login this is, so it cannot warn when
+    /// it changes, and has nothing to restore. Said, rather than leaving the lack of a warning
+    /// to read as "all is well".
+    static func credentialNote(for agent: AgentID) -> String? {
+        switch agent {
+        case .gemini, .opencode:
+            return "Flight Deck can't tell whose \(agent.displayName) login this is, so it won't warn if it changes, and it doesn't save or restore it."
+        case .claude, .codex, .grok:
+            return nil
+        }
+    }
+
     /// "email · organization" when both are known, whichever is known when one is, and a plain
     /// statement when neither has been read — never a blank line, which reads as loading.
     static func identityCaption(_ account: AgentAccount) -> String {

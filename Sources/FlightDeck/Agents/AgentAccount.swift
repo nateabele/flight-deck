@@ -66,6 +66,25 @@ struct AccountIdentity: Codable, Equatable, Sendable {
         self.organization = organization
         self.readAt = readAt
     }
+
+    /// The email as a comparison key: trimmed and case-folded, nil when there is none. A login
+    /// is "the same person" by this alone — an organization can be renamed under a login, and
+    /// `readAt` is when we looked.
+    var loginKey: String? {
+        let key = email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return key?.isEmpty == false ? key : nil
+    }
+
+    /// Equal in everything but `readAt`, with nil equal only to nil. What "did the read change
+    /// anything" asks: a persisted preference must not be rewritten on every tick just because
+    /// the clock moved.
+    static func sameContent(_ lhs: AccountIdentity?, _ rhs: AccountIdentity?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil): true
+        case (let l?, let r?): l.email == r.email && l.organization == r.organization
+        default: false
+        }
+    }
 }
 
 /// One logged-in identity for one agent.
@@ -79,6 +98,27 @@ struct AgentAccount: Codable, Equatable, Identifiable, Sendable {
     var displayName: String
     var home: URL
     var cachedIdentity: AccountIdentity?
+
+    /// The login this account is EXPECTED to hold: what it was registered with, or first read
+    /// as. `cachedIdentity` is only a label and follows the folder; this is the promise the
+    /// folder is held to (`AccountPinPolicy`). A `/login` as somebody else inside the folder
+    /// used to rewrite the label silently, and the account "Work" then ran as another person
+    /// with its projects, pools and usage following along.
+    ///
+    /// Optional, and absent from every blob written before the guard: it is filled in from
+    /// `cachedIdentity` at load (`Preferences.migrateAccountPinsIfNeeded`), or at the first
+    /// identity read of an account added before its first sign-in.
+    var pinnedIdentity: AccountIdentity?
+
+    /// The login the folder holds NOW when it is not the pinned one, or nil while it is. Its
+    /// presence is the whole "mismatched" state. `cachedIdentity` keeps the last login that
+    /// matched, so every label and `/switch-account` lookup keeps naming the account by who it
+    /// is supposed to be rather than by whoever is signed in this minute.
+    var observedIdentity: AccountIdentity?
+
+    /// The home is signed in as someone other than the pinned login. A signed-out home is not
+    /// this: there is no wrong login in it.
+    var isMismatched: Bool { observedIdentity != nil }
 
     /// When the user removed this account, or nil while it is live.
     ///
@@ -102,7 +142,9 @@ struct AgentAccount: Codable, Equatable, Identifiable, Sendable {
         displayName: String,
         home: URL,
         cachedIdentity: AccountIdentity? = nil,
-        removedAt: Date? = nil
+        removedAt: Date? = nil,
+        pinnedIdentity: AccountIdentity? = nil,
+        observedIdentity: AccountIdentity? = nil
     ) {
         self.id = id
         self.agent = agent
@@ -110,6 +152,8 @@ struct AgentAccount: Codable, Equatable, Identifiable, Sendable {
         self.home = home
         self.cachedIdentity = cachedIdentity
         self.removedAt = removedAt
+        self.pinnedIdentity = pinnedIdentity
+        self.observedIdentity = observedIdentity
     }
 
     /// Computed, never stored. A stored flag would go stale the moment a relocate moved the

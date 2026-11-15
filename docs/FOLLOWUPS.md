@@ -5,6 +5,43 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Gemini (agy) can have more than one account: per-account HOME (2026-11-14)
+
+`GeminiAdapter.conversationTransfer = nil` rests on "agy has exactly one account". That is wrong.
+Probed on agy 1.5.7 and 1.5.8:
+- agy keeps its Google login as ONE keychain item (service `gemini`, account `antigravity`).
+  macOS finds that keychain through `$HOME/Library/Keychains`.
+- A fake `HOME` asks for a fresh sign-in. A fake `HOME` whose `Library` links to the real one
+  finds the real login.
+- A mirrored HOME works: symlinks to every entry of `~`, `Library/` links to every entry of
+  `~/Library` except `Keychains/`, and `Keychains/` holds a new passwordless, no-timeout
+  `login.keychain-db`. Create it with `HOME=<mirror> security create-keychain`; run from the real
+  HOME, it is added to the user's real search list.
+  - Under that HOME, agy saved a real sign-in into the mirror keychain.
+  - A headless `agy -p` then ran with no prompt.
+  - The real keychain item and search list were untouched.
+  - `.gemini` is a symlink, so conversations are shared and a switch is a relaunch with
+    `--conversation <id>`; no transfer is needed.
+- The CLI's only built-in switch is `/logout` and signing in again. Third-party switchers
+  (agy-swap and others) swap one machine-wide token, so only one account is live at a time.
+
+**Left:**
+- Prove two DIFFERENT Google accounts side by side. The probe signed in as the same account
+  twice, so this is still unproven.
+- Build it: per-account mirror homes, kept current at launch (new top-level entries in `~`), a
+  `GeminiAdapter` identity reader (agy logs `OAuth: authenticated successfully as <email>`;
+  its header shows the email), and gemini in `/switch-account` and the account mismatch guard.
+  The guard lists gemini as unsupported today.
+- Caveat: the agent's `$HOME` is the mirror folder, not the real home. A tool that creates a new
+  top-level dotfile writes it into the mirror.
+- **Danger: the keychain search list is shared.** With `Library/Preferences` symlinked to the
+  real one, `security` under the mirror HOME reads and writes the REAL user search list
+  (`com.apple.security.plist`). `HOME=<mirror> security delete-keychain` emptied the user's real
+  search list and default keychain (2026-11-14; restored by hand with `security list-keychains
+  -d user -s ~/Library/Keychains/login.keychain-db` and `security default-keychain -d user -s …`).
+  Fix: give the mirror its own `Library/Preferences/com.apple.security.plist`, or never call
+  `security` list or create or delete commands under a mirror HOME.
+
 ## Sidebar account popover and the full gate: what is left (2026-11-14)
 
 `113ef282d` and `cd38701de` gave the sidebar's different-account badge a popover that names both
@@ -299,6 +336,129 @@ has left the fleet.
   and the phone Release was installed on Mobile3 (not relaunched, because the phone was
   locked). Both were built at `f9983fe7b`. No new report has tested the case yet: a message
   whose session closes while the phone is away should now clear its row, not raise a report.
+
+## Account mismatch guard (2026-11-13) — built and unit-tested, not run on a device
+
+An account is pinned to the login it was registered as; a folder that is signed in as somebody else
+is flagged, refused at launch and resume, and fixable five ways (ARCHITECTURE.md, "An account is
+pinned to the login it was registered as"). Everything below needs a Release build running on a Mac
+with two logins per agent, because the unit suite uses temporary homes and fake keychains and the
+real `security` tool, the real CLIs and the real sheet were not exercised. Do it with throwaway
+accounts, not the real ones: the restore and keep fixes rewrite login files and keychain items.
+
+1. **Re-login as another user in a codex tab.** Open a codex tab on account "A" (signed in as
+   `a@…`, shown in Settings → Accounts). In that tab run `codex login` and sign in as `b@…`. Within a
+   turn (or at once, if Settings → Accounts is open): the tab gets the orange triangle badge, hovering
+   it names both emails, and exactly ONE notification arrives ("“A” is signed in as someone else").
+   The account's row reads "Mismatched: Signed in as b@…, but set up as a@…". Leave it open for a
+   minute: no second notification. The tab keeps running.
+2. **Launch refused.** With "A" mismatched, press ⌘N on a project that uses it (and: restore, by
+   quitting and reopening with a tab on it; and ⌘⇧T on a closed tab of it). No agent starts as `b@…`;
+   the sheet opens naming both logins instead of the OK alert. A restored tab is rebuilt but nothing is
+   typed into it. A pool containing "A" leases its other members and never "A".
+3. **Restore previous login.** In the sheet, Restore. Settings → Accounts reads `a@…` again, the badge and
+   sheet go, the banner is withdrawn, and `codex` in a NEW tab on "A" answers as `a@…` without a
+   sign-in. Check what the bytes can't: if Codex says it must sign in, its refresh token had rotated
+   past the saved copy — the sheet cannot know that — and "Sign back in" is the way out.
+4. **Keep as a new account.** Repeat 1, then "Keep b@… as a new account". A new account appears next
+   to "A" with its own folder (`~/.codex-<name>-b`), signed in as `b@…`, with no conversations in it;
+   "A" is `a@…` again; both rows are healthy. Run codex in each.
+5. **Accept.** Repeat 1, then Accept with a new name: the account is renamed, pinned to `b@…`, the
+   badge goes, and its projects and pools follow `b@…`.
+6. **Sign back in.** Repeat 1, then "Sign back in as a@…": a tab opens running the login. For claude
+   it runs `claude auth login --email a@…` and the browser page should have the address filled in;
+   for codex and grok nothing is pre-filled (neither CLI has an option). Finish it as `a@…`: the badge
+   clears within a few seconds without touching anything.
+7. **Use another account.** From the badge's popover on a running tab: "Use another account…" opens
+   the picker over that tab and the move works (it is the `/switch-account` move).
+8. **claude's keychain.** Repeat 1–3 with a claude account on a non-default home. Confirm in
+   Keychain Access that `Claude Code-credentials-<hash>` is the item Restore rewrites, that Flight
+   Deck never asks for keychain access on any of this (it goes through `/usr/bin/security`, which
+   claude's own items trust), and that Flight Deck's own items appear as `dev.flightdeck.account-login`
+   (one per account). If a prompt does appear, `SecurityToolKeychain` is not trusted for that item.
+9. **Signed out is fine.** Run `codex logout` in "A"'s tab: no badge, no notification, and it still
+   launches (and signing back in as `a@…` shows nothing either).
+10. **No warning for gemini and opencode.** Their Accounts group footers say Flight Deck cannot tell
+    whose login it is. Nothing watches them.
+
+Known limits, not fixed here:
+
+- **A token that rotated is invisible until it is used.** A saved codex login whose refresh token
+  has since been used up looks fine to every check this build can make; Restore reports success and the
+  agent then asks to sign in. The vault only calls a login dead when the bytes lack a refresh token.
+- **Running tabs keep what they have.** A claude tab that started as `a@…` and is still running when
+  the folder is restored may rewrite its keychain item with its own refreshed token later (still `a@…`,
+  so harmless); a tab that started as `b@…` keeps running as `b@…` until restarted. The sheet says so.
+- **Stale until looked at.** With no Accounts pane open, no tab ending a turn, and no launch, a login
+  swapped by hand in a terminal is noticed at the next of those. A `/login` typed inside a claude tab
+  usually ends that tab's turn, which is the case that is covered.
+- **Claude's keychain item is saved and restored whole,** including any MCP OAuth tokens it holds, so a
+  restore also puts those back to their saved state.
+- **Rewriting `.claude.json`.** Restoring `oauthAccount` re-serializes the file (two-space indent,
+  keys sorted) because the file holds the rest of claude's state. No key but
+  `oauthAccount` changes.
+- **A keep-as-new claude home** holds only the login and `oauthAccount`: claude will run its first-run
+  onboarding there once.
+- **Opencode, gemini:** unsupported on purpose (above).
+
+## `/switch-account` in codex and grok tabs (2026-11-12)
+
+Built on a worktree branch and unit-tested; **not run in a real Flight Deck tab**, because that needs
+the app running with this build and the user's own app was not to be restarted. The hook script and
+CLI verb were probed against real grok 1.0.77 and codex-cli 0.167.2 in tmux with throwaway homes
+(see ARCHITECTURE.md, "Agent orientation" and "A third request, `account.pick`"). A manual
+checklist for a Release build on a Mac with two accounts per agent:
+
+1. **grok, bare.** In a grok tab, type `/` and see `/switch-account` in the menu, then submit it bare.
+   The tab shows `Prompt blocked by global/flightdeck: Choose an account in Flight Deck.`, the
+   picker sheet opens over the window with the tab selected, and the model gets no turn (no token
+   spend). Esc closes the sheet and the terminal has the keyboard back.
+2. **grok, card.** Look for a card under the blocked prompt (`┃ /switch-account` over `1 Edit`,
+   `2 Resend`, `3 Discard`). It did **not** appear in the tmux probes of 1.0.77 (the transcript line
+   and a paused-queue toast only), though the task brief saw it. If it appears, it must be gone within
+   about three seconds without anything typed into the composer. If it appears and is not cleared,
+   read `GrokScreen.hookBlockedCardDiscardKey` against the real screen. If a draft was in the
+   composer, it must still be there.
+3. **grok, with an argument.** `/switch-account <email>` moves the tab with no picker, the tab
+   restarts on that account, and the conversation continues. `/switch-account nonsense` blocks with
+   the "no account matches" sentence and moves nothing.
+4. **grok, a pick.** Choose a row in the sheet: the sheet shows the answer, closes, the tab moves.
+5. **codex, trust.** Open a codex tab on a codex home that has never run this build. The TUI must
+   not show "Hooks need review". `$CODEX_HOME/config.toml` gains exactly one
+   `[hooks.state."/<session-flags>/config.toml:user_prompt_submit:0:0"]` table with a `trusted_hash`,
+   and nothing in `hooks.json`. Open a second tab: the file does not change.
+6. **codex, the `$` menu.** Type `$` and see `[Skill] switch-account` (probed: the menu lists the
+   skill by its frontmatter name, so `$flightdeck-switch-account` finds nothing there, though the
+   hook accepts it). Submit it bare: `• Blocked by hook` with
+   `Choose an account in Flight Deck.`, the picker opens on the right tab. Do it with two codex
+   tabs open on the same account, and from the second one: the picker must be for the tab you typed in
+   (the shared daemon's environment names the first tab's token; the hook sends the thread id).
+7. **codex, `/switch-account`.** Typing it is refused by codex itself ("Unrecognized command"), as
+   before; nothing is submitted. Not fixable from here.
+8. **Outside Flight Deck.** Run `grok` and `codex` in an ordinary terminal with the app closed and
+   with it open: `/switch-account`, `$switch-account` and ordinary prompts behave as if no
+   hook were installed (the model, reading the skill, runs `flightdeck account pick`, which fails plainly).
+9. **Restore.** Quit and reopen Flight Deck with a codex tab open. The daemon outlives the app and
+   keeps the thread it loaded, whose config predates this build or carries the old hook path: its
+   hook may be missing until the thread reloads (close and reopen the tab). `$switch-account`
+   still works through the model, which runs `flightdeck account pick`.
+10. **Debug and Release together.** Neither a Debug build nor the tests write the hook files, the
+    skill or the trust. If you run a Debug build next to the release app on one codex home, only the
+    release app's tabs have the hook.
+
+Known limits, not fixed here:
+
+- **No removal.** Nothing deletes `$GROK_HOME/hooks/flightdeck.json`, `commands/switch-account.md` or
+  the codex trust entry when the app is uninstalled. The hook script ignores a prompt outside a
+  Flight Deck tab, so a leftover is inert; a user who wants it gone deletes the two grok files and
+  the `hooks.state` table.
+- **A codex without the shared daemon** (older than 0.163.0) gets no hook, only the skill: its TUI
+  runs its own app-server, where the hook would need a `-c` flag and a trust of its own.
+- **A CLI too old for the verb** exits 2 on the usage error, which both agents read as a block. The
+  script and the CLI ship in one bundle and the hook names the running build's CLI, so this needs a
+  plugin copy newer than the CLI it is pointed at.
+- **Gemini/agy is left out on purpose** (one keyring account, no conversation transfer), and the
+  skill is not copied into its home.
 
 ## Phone HTML file preview (2026-11-11)
 

@@ -1,15 +1,21 @@
 import Foundation
 
-// `account.list` and `account.switch`: the local control socket's two requests for moving a
-// live conversation to another account (`/switch-account`, `flightdeck account …`). Both act on
-// one tab, named by id, and are answered synchronously — `account.switch` answers BEFORE the
-// move starts, because the claude process that asked is the one the move kills.
+// `account.list`, `account.switch` and `account.pick`: the local control socket's requests for
+// moving a live conversation to another account (`/switch-account`, `flightdeck account …`). All
+// act on one tab, named by id, and are answered synchronously — `account.switch` answers BEFORE
+// the move starts, because the agent process that asked is the one the move kills.
 //
 //     op                request                         reply
 //     account.list      {session}                       accountChoices {choices:{WireAccountChoices}}
 //     account.switch    {session, target}               accountSwitched {switched:{WireAccountSwitchResult}}
+//     account.pick      {session}                       accountSwitched {switched:{WireAccountSwitchResult}}
 //
-// `account.switch` is local only, like `delegate.*`: a paired phone has no tab and no token. A
+// `account.pick` asks the app to show its own account picker over the tab (what `/switch-account`
+// does in a codex or grok tab, whose TUIs cannot draw one) and shares `account.switch`'s reply:
+// `ok` means the picker is up, `to` is never set, and the move, if the user chooses one, is a
+// later `account.switch` made inside the app.
+//
+// `account.switch` and `account.pick` are local only, like `delegate.*`: a paired phone has no tab and no token. A
 // phone may send `account.list` (it only reads), and moves a tab by typing `/switch-account
 // <id>` into it, so the move is still asked for by the tab itself.
 

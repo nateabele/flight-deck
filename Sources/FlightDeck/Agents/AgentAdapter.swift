@@ -101,6 +101,14 @@ protocol AgentAdapter {
     /// ship a wrong login command for a future agent. Every conformer states its own.
     func loginInvocation(for account: AgentAccount) -> LoginInvocation
 
+    /// The sign-in for an account that must come back as `email` (`AgentAccount.pinnedIdentity`),
+    /// with that address handed to the CLI wherever the CLI takes one — so the browser page opens
+    /// on the right login instead of on whoever the browser last used. Checked against each CLI's
+    /// own `--help` (2026-11-13): `claude auth login --email <email>` pre-populates the address;
+    /// `codex login` and `grok login` have no such option, so they take the default below and the
+    /// sheet tells the user which address to choose. A nil `email` is `loginInvocation(for:)`.
+    func loginInvocation(for account: AgentAccount, expecting email: String?) -> LoginInvocation
+
     /// **How a message is typed into this agent's live terminal — or `nil`, which IS the
     /// refusal.**
     ///
@@ -791,6 +799,11 @@ extension AgentAdapter {
     static var interruptKey: AgentInterruptKey { .escape }
 
     static var trustScreen: AgentTrustScreen? { nil }
+
+    /// No CLI option for the address: the plain sign-in. See the requirement's own comment.
+    func loginInvocation(for account: AgentAccount, expecting email: String?) -> LoginInvocation {
+        loginInvocation(for: account)
+    }
 
     /// Nothing beyond the account binding, for an agent that reports no lifecycle of its own.
     /// Codex takes this default: its readiness comes from rollout evidence on disk, which

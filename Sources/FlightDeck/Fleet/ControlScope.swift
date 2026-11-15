@@ -141,7 +141,7 @@ enum ControlScope {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
              .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
-             .infra, .accountList, .accountSwitch, .sessionMove:
+             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove:
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
             // process that writes `visuals/` and checkpoints) reads those files from disk itself.
             return false
@@ -187,8 +187,8 @@ enum ControlScope {
         case .accountList:
             // Reads the choices the asking tab's agent has; changes nothing.
             return true
-        case .accountSwitch(let session, _), .sessionMove(let session, _):
-            // Moves one tab's conversation, so it is a write to that tab: `.full` and a human
+        case .accountSwitch(let session, _), .accountPick(let session), .sessionMove(let session, _):
+            // Moves one tab's conversation (or opens the picker that does), so it is a write to that tab: `.full` and a human
             // shell reach any tab, `.ownSession` only the caller's own, `.readOnly` none.
             if level == .full || caller == .human { return true }
             guard case .session(let me) = caller, level == .ownSession else { return false }

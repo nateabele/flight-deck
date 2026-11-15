@@ -63,7 +63,10 @@ final class AccountIdentityRefreshTests: XCTestCase {
         let home = root.appendingPathComponent("work", isDirectory: true)
         try writeClaudeLogin(at: home, email: "e@example.com", organization: "Org")
         let read = AccountIdentity(email: "e@example.com", organization: "Org", readAt: Date(timeIntervalSince1970: 0))
-        let account = AgentAccount(agent: .claude, displayName: "Work", home: home, cachedIdentity: read)
+        // Pinned, as every account is by the time a timer runs: a pin-less account's FIRST read
+        // legitimately writes (it takes its pin), and that is not what this is about.
+        let account = AgentAccount(agent: .claude, displayName: "Work", home: home, cachedIdentity: read,
+                                   pinnedIdentity: read)
         let store = PreferencesStore(persistence: nil)
         store.preferences.accounts = [account]
         let before = store.preferences

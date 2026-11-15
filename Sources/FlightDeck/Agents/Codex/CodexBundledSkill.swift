@@ -42,10 +42,11 @@ struct CodexBundledSkill: Sendable, Equatable {
     static let orchestrate = CodexBundledSkill(name: "orchestrate")
     static let sessionHistory = CodexBundledSkill(name: "session-history")
     static let codeIndex = CodexBundledSkill(name: "code-index")
+    static let switchAccount = CodexBundledSkill(name: "switch-account")
 
     /// Every skill an agent tab gets at launch. `peer-messaging` is not here: it is installed
     /// per tab by `PeerMessagingService`, once the tab can actually be reached.
-    static let launchSet: [CodexBundledSkill] = [.delegate, .visualProvider, .orchestrate, .sessionHistory, .codeIndex]
+    static let launchSet: [CodexBundledSkill] = [.delegate, .visualProvider, .orchestrate, .sessionHistory, .codeIndex, .switchAccount]
 
     /// What one `install` did. Each case names a branch a test pins, because the wrong branch
     /// either clobbers a user's edit or resurrects a file they deleted.

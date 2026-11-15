@@ -81,6 +81,9 @@ private struct SessionRow: View {
     /// today — see `SidebarRow.accountMismatched`. A work session left open in a personal
     /// repo shows up here rather than silently running as the wrong login.
     let isAccountMismatched: Bool
+    /// This tab's account has a folder signed in as someone other than the login it is pinned
+    /// to (`AgentAccount.isMismatched`). Draws the same badge, in its warning form.
+    var isLoginMismatched: Bool = false
     /// A phone currently has this conversation open. Presence, not state — see
     /// `FleetService.phoneActiveSessions`.
     var isPhoneActive: Bool = false
@@ -185,7 +188,7 @@ private struct SessionRow: View {
                 }
             }
             Spacer()
-            if isAccountMismatched {
+            if isAccountMismatched || isLoginMismatched {
                 // Small and quiet on purpose — this fires for the rare tab, not the common
                 // one, and must not compete with the conflict marker below for attention.
                 // Hover names both logins; a click pins it and offers the switch.
@@ -403,6 +406,7 @@ struct SessionSidebar: View {
     var body: some View {
         let conflicted = store.conflictedSessionIDs
         let mismatched = store.accountMismatchedSessionIDs
+        let loginMismatched = store.loginMismatchedSessionIDs
         // The `List`'s one `UUID?` selection routes to either a project or a session — see
         // `SidebarSelection` — but only `SessionRow`'s `.tag(session.id)` reaches it natively.
         // `ProjectHeaderRow` was tagged the same way through Task 2's first pass, and a real
@@ -467,6 +471,7 @@ struct SessionSidebar: View {
                             session: session,
                             isConflicted: conflicted.contains(session.id),
                             isAccountMismatched: mismatched.contains(session.id),
+                            isLoginMismatched: loginMismatched.contains(session.id),
                             isPhoneActive: phoneActiveSessions.contains(session.id),
                             hasBackgroundWork: store.backgroundWorkSessions.contains(session.id),
                             swarm: store.swarmServiceIfBuilt?.annotation(for: session.id)
