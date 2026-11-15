@@ -617,7 +617,8 @@ final class CLIRunner {
             let offered = self.offeredPrompt(current)
             let derived = offered.map { ScreenPromptID.isScreenDerived($0.callID) } == true
                 ? offered
-                : OpenPrompt.find(in: page.items, agent: current.agent, activity: current.activity) ?? offered
+                : OpenPrompt.find(in: page.items, agent: current.agent, activity: current.activity,
+                                  named: current.openPromptCall.callID) ?? offered
             guard let prompt = derived else { return self.fail("no_prompt") }
             then(current, prompt)
         }

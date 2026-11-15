@@ -1293,7 +1293,10 @@ final class SessionTimelineModel {
             // agent's order (transcript first, offer as the fallback) is unchanged.
             derived = offered
         } else {
-            derived = OpenPrompt.find(in: items, agent: agent, activity: activity) ?? offered
+            // `named`: the Mac's call, so a parallel batch's newest call is not mistaken for the
+            // dialog on screen (see `OpenPrompt.find`).
+            derived = OpenPrompt.find(in: items, agent: agent, activity: activity, named: call.callID)
+                ?? offered
         }
         let shown = Self.shown(derived: derived, call: call)
         note(derived: derived, macSays: call, shown: shown)

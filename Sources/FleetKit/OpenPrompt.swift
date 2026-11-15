@@ -243,8 +243,15 @@ public enum OpenPrompt: Equatable, Sendable {
     ///
     /// `agent` is required rather than defaulted, so no caller can derive an open prompt
     /// without saying whose it is.
+    ///
+    /// **`named`, when the Mac has said which call is open.** Without it the open call is the
+    /// NEWEST unanswered one, which is right for one dialog at a time. It is wrong when an
+    /// agent makes several calls in one turn that each need permission: claude draws their
+    /// dialogs oldest first, and the Mac names the one on screen from the hook log (see
+    /// `DialogAttribution`). Then that call is the open one if it is still unanswered, and
+    /// nothing is open otherwise: a newer unanswered call is queued behind it, not on screen.
     public static func find(
-        in items: [TimelineItem], agent: String?, activity: String?
+        in items: [TimelineItem], agent: String?, activity: String?, named: String? = nil
     ) -> OpenPrompt? {
         guard agent == "claude" || agent == "grok" || agent == "opencode" else { return nil }
         guard activity == "waiting" else { return nil }
@@ -259,6 +266,7 @@ public enum OpenPrompt: Equatable, Sendable {
 
         for item in items.reversed() {
             guard let id = item.body.callID, !answered.contains(id) else { continue }
+            if let named, id != named { continue }
             switch item.kind {
             case .prompt:
                 // A body that will not parse is NOT downgraded to a permission card: that

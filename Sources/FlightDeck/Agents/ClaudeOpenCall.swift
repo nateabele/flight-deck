@@ -23,14 +23,16 @@ import IntakeKit
 /// pure, single-window derivation and does not know about retrying.
 enum ClaudeOpenCall {
     /// `sidechain` is true for a subagent's own file; see `ClaudeTimelineMapper.items`.
+    /// `named`: see `OpenPrompt.find`.
     static func find(
-        in lines: [SourceLine], activity: SessionActivity?, sidechain: Bool = false
+        in lines: [SourceLine], activity: SessionActivity?, sidechain: Bool = false,
+        named: String? = nil
     ) -> OpenPrompt? {
         let items = lines.flatMap {
             ClaudeTimelineMapper.items(inLine: $0.text, at: $0.offset, sidechain: sidechain)
         }
         return OpenPrompt.find(
-            in: items, agent: AgentID.claude.rawValue, activity: activity?.rawValue
+            in: items, agent: AgentID.claude.rawValue, activity: activity?.rawValue, named: named
         )
     }
 }
@@ -47,6 +49,14 @@ struct ClaudeOpenPromptReader: AgentOpenPromptReader {
 
     func openPrompt(inSubagentTail lines: [SourceLine]) -> OpenPrompt? {
         ClaudeOpenCall.find(in: lines, activity: .waiting, sidechain: true)
+    }
+
+    func openPrompt(inSubagentTail lines: [SourceLine], named: String) -> OpenPrompt? {
+        ClaudeOpenCall.find(in: lines, activity: .waiting, sidechain: true, named: named)
+    }
+
+    func openPrompt(inTranscriptTail lines: [SourceLine], named: String) -> OpenPrompt? {
+        ClaudeOpenCall.find(in: lines, activity: .waiting, named: named)
     }
 
     /// `~/.claude/projects/<dir>/<conversation>/subagents/`, holding one `agent-<id>.jsonl` per

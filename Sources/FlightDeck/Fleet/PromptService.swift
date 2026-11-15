@@ -71,6 +71,11 @@ final class PromptService {
     /// `maxTailRecords` and the widen loop in `openPrompt(inSession:)`.
     nonisolated static let tailRecords = 8
 
+    /// The window for a call the hook log NAMED, which may not be the newest open call. A
+    /// parallel batch puts every call, then every answered call's result, after the named
+    /// one, so the plain window can hold the batch's tail without its front.
+    nonisolated static let namedTailRecords = 32
+
     /// The hard ceiling the widen loop in `openPrompt(inSession:)` will not read past.
     ///
     /// A stop, not a suggestion: the loop must terminate fast on a hot path (every registry
@@ -218,7 +223,7 @@ final class PromptService {
             switch preflight(session) {
             case .failure(let code): derived = .failure(code)
             case .success:
-                derived = subagentOpenPrompt(session, agent: agent)
+                derived = subagentOpenPrompt(session, agent: agent, named: call)
                     .map { .success($0) } ?? .failure("prompt_changed")
             }
         } else if let attributed = attributedSubagentPrompt(session) {
@@ -230,7 +235,8 @@ final class PromptService {
             // logs the call that IS open.
             derived = .success(attributed.open)
         } else {
-            derived = openPrompt(inSession: session)
+            let own = openPrompt(inSession: session)
+            derived = namingMainAgentFront(session, own) ?? own
         }
         switch derived {
         case .failure(let code):
@@ -256,6 +262,9 @@ final class PromptService {
             // the tap never arrived at the Mac at all.
             record(session, sent: call, open: open.callID, code: outcome.errorCode)
             if let code = outcome.errorCode { return .failure(TimelineErrorCode(code)) }
+            // The dialog is gone from the screen now. With a parallel batch the next call's
+            // dialog is already up, and it must be named before this call's tool finishes.
+            store.dialogAnswered(in: session, callID: open.callID)
             return .success(())
         }
     }
@@ -381,7 +390,7 @@ final class PromptService {
         }
         guard case .failure(let code)? = result, code.code == "prompt_changed" else {
             if case .success(let open)? = result { attributedAgents[session] = owningSubagent(session, open) }
-            return result
+            return namingMainAgentFront(session, result)
         }
         attributedAgents[session] = nil
         let holds = polled ? polledSubagentHoldsOpenCall(session) : subagentHoldsOpenCall(session)
@@ -398,10 +407,29 @@ final class PromptService {
         _ session: UUID, cached: Bool = false
     ) -> (agent: String, open: OpenPrompt)? {
         guard let dialog = pendingDialog(session), let agent = dialog.agentID,
-              let open = subagentOpenPrompt(session, agent: agent, cached: cached),
-              open.callID == dialog.callID
+              let open = subagentOpenPrompt(session, agent: agent, named: dialog.callID, cached: cached)
         else { return nil }
         return (agent, open)
+    }
+
+    /// The main agent's dialog on screen, when the tab's own derivation found a newer call.
+    ///
+    /// The derivation takes the NEWEST open call. When the main agent makes several calls in
+    /// one turn that each need permission, claude draws the oldest first, and the newest is
+    /// queued behind it. The hook log's queue front names the one on screen; if that call is
+    /// still open in the transcript, it wins. Otherwise the derivation stands: the front may be
+    /// answered with its `PostToolUse` not yet read. The tail is read only on a mismatch, which
+    /// a single dialog never has.
+    private func namingMainAgentFront(
+        _ session: UUID, _ result: Result<OpenPrompt, TimelineErrorCode>?
+    ) -> Result<OpenPrompt, TimelineErrorCode>? {
+        guard case .success(let open)? = result, let front = pendingDialog(session),
+              front.agentID == nil, front.callID != open.callID,
+              case .success(let read) = preflight(session),
+              let named = read.reader.openPrompt(
+                  inTranscriptTail: tail(read.url, Self.namedTailRecords).lines, named: front.callID)
+        else { return result }
+        return .success(named)
     }
 
     /// The subagent whose file held the call the last push/poll derivation returned. Written
@@ -425,16 +453,20 @@ final class PromptService {
     /// older stamp and the next tick re-reads. A stamp that cannot be read is never cached.
     /// `answer` passes `false` and always reads: a tap is the one place a stale answer is not
     /// acceptable.
-    private func subagentOpenPrompt(_ session: UUID, agent: String, cached: Bool = false) -> OpenPrompt? {
+    private func subagentOpenPrompt(
+        _ session: UUID, agent: String, named callID: String, cached: Bool = false
+    ) -> OpenPrompt? {
         guard case .success(let read) = preflight(session),
               let file = read.reader.subagentTranscript(for: read.url, agent: agent) else { return nil }
         let stamp = TranscriptStamp(of: file)
         guard cached, let stamp else {
             subagentTails[session] = nil
             if let stamp, let started = agentStartedAt(session), stamp.modified < started { return nil }
-            return read.reader.openPrompt(inSubagentTail: tail(file, Self.tailRecords).lines)
+            return read.reader.openPrompt(inSubagentTail: tail(file, Self.namedTailRecords).lines, named: callID)
         }
-        if let hit = subagentTails[session], hit.url == file, hit.stamp == stamp { return hit.open }
+        if let hit = subagentTails[session], hit.url == file, hit.stamp == stamp, hit.callID == callID {
+            return hit.open
+        }
         // **A file last written before this claude process started holds no live dialog.** A
         // subagent killed mid-call (a quit, a crash) leaves its `tool_use` unresolved forever,
         // and the hook log's attribution now outlives a relaunch of the app (see
@@ -444,11 +476,11 @@ final class PromptService {
         // process. An unknown start time decides nothing and is not cached, the way
         // `scanSubagents` treats it.
         guard let started = agentStartedAt(session) else {
-            return read.reader.openPrompt(inSubagentTail: tail(file, Self.tailRecords).lines)
+            return read.reader.openPrompt(inSubagentTail: tail(file, Self.namedTailRecords).lines, named: callID)
         }
         let open = stamp.modified < started
-            ? nil : read.reader.openPrompt(inSubagentTail: tail(file, Self.tailRecords).lines)
-        subagentTails[session] = SubagentTail(url: file, stamp: stamp, open: open)
+            ? nil : read.reader.openPrompt(inSubagentTail: tail(file, Self.namedTailRecords).lines, named: callID)
+        subagentTails[session] = SubagentTail(url: file, stamp: stamp, callID: callID, open: open)
         return open
     }
 
@@ -460,6 +492,8 @@ final class PromptService {
     private struct SubagentTail {
         let url: URL
         let stamp: TranscriptStamp
+        /// The call asked for: the answer is a function of the file AND the named call.
+        let callID: String
         let open: OpenPrompt?
     }
 
