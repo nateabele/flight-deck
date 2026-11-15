@@ -510,9 +510,27 @@ protocol AgentOpenPromptReader: Sendable {
     /// where a child's next card can appear without the parent's transcript moving) is never
     /// served a superseded call. Nil by default: the transcript is the only input.
     func auxiliaryStamp(forTranscriptAt url: URL) -> String?
+
+    /// The open call `named` in a window of a subagent's file, or nil if that call is answered
+    /// or not in the window. The hook log names the dialog on screen; when a subagent made
+    /// several calls that each need permission, the newest open call is queued behind it and
+    /// not on screen (see `DialogAttribution`). The default accepts the newest open call only
+    /// when it is the named one, which is the reading before this existed.
+    func openPrompt(inSubagentTail lines: [SourceLine], named: String) -> OpenPrompt?
+
+    /// The same, for a window of the tab's own transcript.
+    func openPrompt(inTranscriptTail lines: [SourceLine], named: String) -> OpenPrompt?
 }
 
 extension AgentOpenPromptReader {
+    func openPrompt(inSubagentTail lines: [SourceLine], named: String) -> OpenPrompt? {
+        openPrompt(inSubagentTail: lines).flatMap { $0.callID == named ? $0 : nil }
+    }
+
+    func openPrompt(inTranscriptTail lines: [SourceLine], named: String) -> OpenPrompt? {
+        openPrompt(inTranscriptTail: lines, activity: .waiting).flatMap { $0.callID == named ? $0 : nil }
+    }
+
     func openPrompt(inTranscriptAt url: URL, tail lines: [SourceLine], activity: SessionActivity?) -> OpenPrompt? {
         openPrompt(inTranscriptTail: lines, activity: activity)
     }

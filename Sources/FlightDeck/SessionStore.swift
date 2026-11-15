@@ -11205,7 +11205,8 @@ final class SessionStore: ObservableObject {
             case .cleared(let conversation): pendingDialogs[conversation] = nil
             case .promptSubmitted(let conversation, let at):
                 // A subagent's dialog outlives the parent's next turn — see
-                // `DialogAttribution`'s UserPromptSubmit case.
+                // `DialogAttribution`'s UserPromptSubmit case, which also reports the new
+                // front ahead of this change, so a queued subagent dialog is not dropped here.
                 if pendingDialogs[conversation]?.agentID == nil { pendingDialogs[conversation] = nil }
                 lastPromptSubmits[conversation] = at
             }
@@ -11250,12 +11251,33 @@ final class SessionStore: ObservableObject {
             let conversation = repos[at.repo].sessions[at.session].pinnedConversationID
             if let raised = pendingDialogRaisedAt[conversation],
                now.timeIntervalSince(raised) < Self.dialogRetireGrace { continue }
-            pendingDialogs[conversation] = nil
-            pendingDialogRaisedAt[conversation] = nil
             // The watcher persists its attribution across launches; an ended wait must not
-            // come back as a restored dialog on the next one.
-            hookEventWatcher?.forgetDialog(conversation)
+            // come back as a restored dialog on the next one. Only the dialog on screen is
+            // retired: one queued behind it (a parallel call's) is the next one claude draws.
+            let next = hookEventWatcher?.forgetDialog(conversation) ?? nil
+            pendingDialogs[conversation] = next
+            pendingDialogRaisedAt[conversation] = next == nil ? nil : now
         }
+    }
+
+    /// The Mac typed an answer to `callID`'s dialog in `tab`. Drops that call from the
+    /// conversation's queue so the next queued dialog is named straight away. Without this
+    /// the answered call stays the front until its tool finishes, and for a parallel batch
+    /// the phone would offer Allow for it while claude draws the next call's dialog.
+    func dialogAnswered(in tab: UUID, callID: String) {
+        guard let at = locate(tab) else { return }
+        let conversation = repos[at.repo].sessions[at.session].pinnedConversationID
+        let current = pendingDialogs[conversation]
+        let next: PendingDialog?
+        if let watcher = hookEventWatcher {
+            next = watcher.resolveDialog(conversation, callID: callID)
+        } else {
+            next = current?.callID == callID ? nil : current
+        }
+        guard next != current else { return }
+        pendingDialogs[conversation] = next
+        pendingDialogRaisedAt[conversation] = next == nil ? nil : now()
+        recommitStatuses()
     }
 
     /// See `retireEndedDialogs`: two registry ticks of margin over the hook's ~70ms lead.
