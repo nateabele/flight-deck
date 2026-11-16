@@ -5,6 +5,20 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Parallel permission dialogs: a keyboard answer can leave the next one misnamed (2026-11-15)
+
+`d9549e72c` queues a parallel batch's PermissionRequests and names the oldest, which is the one
+on screen. An answer through Flight Deck (Mac, phone, CLI) removes its call at once.
+**Left:**
+- An answer typed at the terminal keyboard only removes the front when that tool's
+  PostToolUse arrives, or when the waiting edge fires. Until then, for about a second when the
+  tool is fast and longer when it is slow, the phone can name the approved call and not the
+  next one. The phone shows no card while the two disagree, so a wrong approval cannot get
+  through. Fix: retire the front when the transcript records the approval
+  (`tool_result` or a progress record for that call id).
+- The relaunch after the 17:54 swap came up stopped (`ps` STAT `T`, no children). It only ran
+  after Login Fix sent `kill -CONT`. Cause unknown; check `swap-release.sh`'s relaunch path.
+
 ## Code signing broken on the main Mac; the 7f64619f9 release is owed (2026-11-14)
 
 **Update 2026-11-15:** signing works again. The cause was a stale Apple WWDR G3 intermediate in
@@ -13,7 +27,8 @@ was swapped in at 17:54 from the main checkout's DerivedData. That build has `7f
 login-resume fix `c1ede1d5f` and the parallel-dialogs fix. Before the Release build, hostd was
 rebuilt for both architectures (`hostd-v0.3.4`, SHA256SUMS digest `fc45c657…`).
 `test-hostd-install.sh` was not run. **Still left:**
-- The phone (`./scripts/deploy-phone.sh --release`). The Prompt Fix session took it.
+- The phone: done. Prompt Fix installed the 722a2274e Release build at about 18:00. It did not
+  relaunch because the phone was locked, so it starts the next time the app opens.
 - Uploading the `hostd-v0.3.4` assets is the maintainer's step (`--latest=false`).
 - The gate on `c1ede1d5f` failed only the tests listed below. In addition,
   `CodexPinReconcileTests/testATickInTheGapWhilePassNowIsPendingStartsNothing` failed once and
