@@ -328,6 +328,9 @@ final class CLIRunner {
         case .accountSwitch(let token, let target):
             guard let id = sessionID(token) else { return }
             request(.accountSwitch(session: id, target: target))
+        case .accountPick(let token):
+            guard let id = sessionID(token) else { return }
+            request(.accountPick(session: id))
         case .raw:
             raw()
         case .delegate(let command):
@@ -355,8 +358,9 @@ final class CLIRunner {
                                         confirm: SeedKeySteps.confirmOnTerminal, exec: SeedKeySteps.execute))
             infraRunner = runner
             runner.start()
-        case .providerCheck, .index:
-            // Local, like `intakeRun`: main.swift runs them before a transport exists.
+        case .providerCheck, .index, .accountPromptHook:
+            // Local, like `intakeRun`: main.swift runs them before a transport exists (the hook
+            // builds its own runner, for `account pick`/`switch`, once it knows the tab).
             break
         case .intakeRun, .intakeThreads:
             // main.swift intercepts `intake run` and `intake threads` right after the usage check, before a
@@ -613,7 +617,8 @@ final class CLIRunner {
             let offered = self.offeredPrompt(current)
             let derived = offered.map { ScreenPromptID.isScreenDerived($0.callID) } == true
                 ? offered
-                : OpenPrompt.find(in: page.items, agent: current.agent, activity: current.activity) ?? offered
+                : OpenPrompt.find(in: page.items, agent: current.agent, activity: current.activity,
+                                  named: current.openPromptCall.callID) ?? offered
             guard let prompt = derived else { return self.fail("no_prompt") }
             then(current, prompt)
         }

@@ -1105,6 +1105,12 @@ final class FleetService: ObservableObject {
             // Answered synchronously, and the move starts only after this reply (the store
             // schedules it): the claude process that asked is the one the move kills.
             reply(.accountSwitched(cid: cid, store.requestAccountSwitch(session, target: target)))
+        case .accountPick(let session):
+            // Local only, like `accountSwitch`: it puts a window in front of the Mac's user, who
+            // a paired phone is not. Answered at once with the same result shape; choosing a row
+            // is a later `requestAccountSwitch` made by the picker itself.
+            guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
+            reply(.accountSwitched(cid: cid, store.requestAccountPick(session)))
         case .sessionMove(let session, let projectPath):
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             // Synchronous for `accountSwitch`'s reason: the move starts after this reply.

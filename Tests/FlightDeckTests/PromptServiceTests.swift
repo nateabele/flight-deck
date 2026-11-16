@@ -823,6 +823,29 @@ final class PromptServiceTests: XCTestCase {
         XCTAssertEqual(service.openPromptAgent(inSession: id), "a28ad87b")
     }
 
+    /// "Prep" (2026-11-15): a subagent's parallel calls each raised a dialog, and claude draws
+    /// the OLDEST. The hook log names it, and the newer open call in the same file must not
+    /// replace it, or an Allow for the newer call presses Return on the older one's dialog.
+    func testAParallelBatchOffersTheNamedCallNotTheNewestOpenOne() throws {
+        let (service, store, spy, id) = makeService(activity: .waiting)
+        try writeTranscript(for: store, id, [bookkeepingLine()])
+        let lines = [sidechain(bashLine("toolu_1")), sidechain(bashLine("toolu_2")),
+                     sidechain(bashLine("toolu_3")), sidechain(resultLine("toolu_1"))]
+        try writeSubagent(for: store, id, agent: "a28ad87b", lines)
+        service.pendingDialog = { _ in PendingDialog(agentID: "a28ad87b", callID: "toolu_2") }
+        let parent = [SourceLine(offset: 0, text: bookkeepingLine())]
+        let sub = lines.enumerated().map { SourceLine(offset: $0.offset, text: $0.element) }
+        service.tail = { url, _ in (url.path.contains("/subagents/") ? sub : parent, false) }
+        XCTAssertEqual(try service.pushedOpenPrompt(inSession: id).get().callID, "toolu_2")
+
+        spy.showOptions(["Yes", "No"], selected: 0)
+        XCTAssertEqual(code(service.answer(session: id, agent: "a28ad87b", call: "toolu_3",
+                                           answer: .allow, token: UUID())), "prompt_changed",
+                       "the newest call is queued behind the dialog on screen")
+        XCTAssertNil(code(service.answer(session: id, agent: "a28ad87b", call: "toolu_2",
+                                         answer: .allow, token: UUID())))
+    }
+
     /// Review Focus 3.
     func testWithoutAPendingDialogTheRefusalIsSubagentPrompt() throws {
         let (service, store, _, id) = makeService(activity: .waiting)

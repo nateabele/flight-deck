@@ -497,6 +497,15 @@ struct FlightDeckApp: App {
             controlSecret: resetState || !ControlEnvironment.isEnabled() ? nil : ControlEnvironment.secret()
         )
 
+        // The account guard's real keychain and login files, here and nowhere else: a store
+        // built by a test or a reset run keeps `accountVault` nil and never touches a login.
+        // After the initializer, whose `restore()` already re-read every identity and guarded
+        // the tabs; this one pass saves a copy of each login that is still its pin.
+        if !resetState {
+            store.accountVault = .system()
+            store.reconcileAccountIdentities()
+        }
+
         // After `restore()` (inside the initializer above), which is what records the claude
         // tabs adopted from the previous run. Not under a reset: the fingerprint record lives
         // in the real defaults domain, and a reset run has no adopted tabs anyway.

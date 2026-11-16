@@ -5,6 +5,300 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Parallel permission dialogs: a keyboard answer can leave the next one misnamed (2026-11-15)
+
+`d9549e72c` queues a parallel batch's PermissionRequests and names the oldest, which is the one
+on screen. An answer through Flight Deck (Mac, phone, CLI) removes its call at once.
+**Left:**
+- An answer typed at the terminal keyboard only removes the front when that tool's
+  PostToolUse arrives, or when the waiting edge fires. Until then, for about a second when the
+  tool is fast and longer when it is slow, the phone can name the approved call and not the
+  next one. The phone shows no card while the two disagree, so a wrong approval cannot get
+  through. Fix: retire the front when the transcript records the approval
+  (`tool_result` or a progress record for that call id).
+- The relaunch after the 17:54 swap came up stopped (`ps` STAT `T`, no children). It only ran
+  after Login Fix sent `kill -CONT`. Cause unknown; check `swap-release.sh`'s relaunch path.
+
+## Code signing broken on the main Mac; the 7f64619f9 release is owed (2026-11-14)
+
+**Update 2026-11-15:** signing works again. The cause was a stale Apple WWDR G3 intermediate in
+the login keychain, and re-importing it fixed it. The desktop release shipped: master `722a2274e`
+was swapped in at 17:54 from the main checkout's DerivedData. That build has `7f64619f9`, the
+login-resume fix `c1ede1d5f` and the parallel-dialogs fix. Before the Release build, hostd was
+rebuilt for both architectures (`hostd-v0.3.4`, SHA256SUMS digest `fc45c657…`).
+`test-hostd-install.sh` was not run. **Still left:**
+- The phone: done. Prompt Fix installed the 722a2274e Release build at about 18:00. It did not
+  relaunch because the phone was locked, so it starts the next time the app opens.
+- Uploading the `hostd-v0.3.4` assets is the maintainer's step (`--latest=false`).
+- The gate on `c1ede1d5f` failed only the tests listed below. In addition,
+  `CodexPinReconcileTests/testATickInTheGapWhilePassNowIsPendingStartsNothing` failed once and
+  passed on a rerun, and `ProviderSandboxTests/testOpenCannotLaunchAnApp` failed again in a
+  filtered rerun on the UI-test Mac.
+- **The relaunched app came up stopped.** After the 17:54 swap, pid 16563 sat in `ps` STAT `T`.
+  It had no children, and its control socket refused connections. It started only after `kill
+  -CONT 16563`, about 3 minutes later. No crash report was written, and nothing was attached to it.
+  At that moment the only other stopped process was Little Snitch's Software Update. Find out what
+  sends the stop: the swap script, LaunchServices, Little Snitch, or Flight Deck's own
+  `kill(-pgid, SIGSTOP)` in `DaemonControl`. Then make `swap-release.sh` check after relaunch that
+  the app is not stopped.
+
+The original entry follows.
+
+`7f64619f9` (`/switch-account` for codex and grok, plus the account mismatch guard) is merged and
+NOT shipped. Every `codesign` on this Mac fails with `errSecInternalComponent` ("unable to build
+chain to self-signed root"), for all three identities and from a GUI context too.
+`security verify-cert` passes, and the login keychain is unlocked. It started after a mirror
+keychain was deleted under a mirrored HOME (see the Gemini entry below), which emptied the real
+search list and default keychain. Both were restored, but signing did not recover.
+
+**Left:**
+- Fix signing: re-unlock the login keychain (`security lock-keychain` then `security
+  unlock-keychain ~/Library/Keychains/login.keychain-db`, which needs the login password), or log
+  out and back in. Check with `codesign --force --sign 3B8A05ACAAC667ED9F71E6A531D8CFB87094E1D8
+  <a copy of /bin/echo>`.
+- Then ship, in profile order: hostd-linux (`./scripts/test-hostd-install.sh`, then
+  `./scripts/build-hostd-linux.sh`; FleetKit changed), the FlightDeck Release swap, and
+  `./scripts/deploy-phone.sh --release` (FleetKit changed).
+- Don't swap an ad-hoc build: `swap-release.sh`'s team check exists because of the 2026-10-10
+  keychain-ACL outage. (The gate for this merge ran ad-hoc through `XCODE_XCCONFIG_FILE`; that is
+  fine for tests only.)
+- Gate failures on the UI-test Mac, none in the merged code:
+  - `ClaudeStatusLineTests/testNoRateLimitsWritesNoFile` and
+    `SessionStatusIconLayoutTests/testTrailingCountRendersOnlyForBusyWithSubagents` also fail on
+    a branch without the change.
+  - The codex cases of `FleetServiceTests` and `FlywheelSpawnTests`, and `CanvasAttachmentGuiTests`,
+    are environmental there.
+  - `ProviderSandboxTests/testOpenCannotLaunchAnApp` ("launched couldn't be removed") passed 41 of
+    41 locally.
+
+## Gemini (agy) can have more than one account: per-account HOME (2026-11-14)
+
+`GeminiAdapter.conversationTransfer = nil` rests on "agy has exactly one account". That is wrong.
+Probed on agy 1.5.7 and 1.5.8:
+- agy keeps its Google login as ONE keychain item (service `gemini`, account `antigravity`).
+  macOS finds that keychain through `$HOME/Library/Keychains`.
+- A fake `HOME` asks for a fresh sign-in. A fake `HOME` whose `Library` links to the real one
+  finds the real login.
+- A mirrored HOME works: symlinks to every entry of `~`, `Library/` links to every entry of
+  `~/Library` except `Keychains/`, and `Keychains/` holds a new passwordless, no-timeout
+  `login.keychain-db`. Create it with `HOME=<mirror> security create-keychain`; run from the real
+  HOME, it is added to the user's real search list.
+  - Under that HOME, agy saved a real sign-in into the mirror keychain.
+  - A headless `agy -p` then ran with no prompt.
+  - The real keychain item and search list were untouched.
+  - `.gemini` is a symlink, so conversations are shared and a switch is a relaunch with
+    `--conversation <id>`; no transfer is needed.
+- The CLI's only built-in switch is `/logout` and signing in again. Third-party switchers
+  (agy-swap and others) swap one machine-wide token, so only one account is live at a time.
+
+**Left:**
+- Prove two DIFFERENT Google accounts side by side. The probe signed in as the same account
+  twice, so this is still unproven.
+- Build it: per-account mirror homes, kept current at launch (new top-level entries in `~`), a
+  `GeminiAdapter` identity reader (agy logs `OAuth: authenticated successfully as <email>`;
+  its header shows the email), and gemini in `/switch-account` and the account mismatch guard.
+  The guard lists gemini as unsupported today.
+- Caveat: the agent's `$HOME` is the mirror folder, not the real home. A tool that creates a new
+  top-level dotfile writes it into the mirror.
+- **Danger: the keychain search list is shared.** With `Library/Preferences` symlinked to the
+  real one, `security` under the mirror HOME reads and writes the REAL user search list
+  (`com.apple.security.plist`). `HOME=<mirror> security delete-keychain` emptied the user's real
+  search list and default keychain (2026-11-14; restored by hand with `security list-keychains
+  -d user -s ~/Library/Keychains/login.keychain-db` and `security default-keychain -d user -s …`).
+  Fix: give the mirror its own `Library/Preferences/com.apple.security.plist`, or never call
+  `security` list or create or delete commands under a mirror HOME.
+
+## Sidebar account popover and the full gate: what is left (2026-11-14)
+
+`113ef282d` and `cd38701de` gave the sidebar's different-account badge a popover that names both
+logins and switches the tab. Both are in the release swapped in at 11:59.
+
+- **The clipped message is not explained.** The maintainer saw the swarm refusal cut off in the popover.
+  Three probes on the UI-test Mac (a real SwiftUI popover, the old and new layouts, a List row
+  with a trailing arrow) all grew to fit. The new layout shows refusals before any click, so it
+  should not happen again. Get a screenshot if it does.
+- **A swarm agent cannot be moved by hand.** Its swarm leases its account and the hand-off driver
+  moves the task itself. Supporting a manual move means swapping the swarm record's lease and
+  holding off the driver.
+- **Four app-hosted tests fail on master, with no link to the popover.** Each fails alone too:
+  `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents` (`4dd8f9edf`
+  now draws the count while the parent waits; the test still expects nothing),
+  `ClaudeStatusLineTests.testNoRateLimitsWritesNoFile`,
+  `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks`, and
+  `FlywheelSpawnTests.testCodexSessionInAFlywheelProjectIsStampedWithTheBootedIdentity` (codex,
+  like the known m3 `FleetServiceTests` failure, which also failed).
+- **The hostd-v0.3.4 GitHub release is due.** `build/hostd-release/` holds a fresh build that
+  passed `INSTALL PASS`. Publish it by hand (docs/HANDOFF.md, "Releasing the Linux host").
+
+## ⌘K long-name dilution: what is left (2026-11-14)
+
+`8df40e807` caps first-prompt conversation names and ranks a match in a long name below the
+transcript hits (ARCHITECTURE.md, "A long name is diluted"). It is on the Mac and the phone.
+
+- **Not checked in the ⌘K window.** The unit suites and a replay of the rule over the live
+  index's names pass. Nobody has typed a query in the real overlay yet.
+- **A title-length name can still match broadly.** Dilution starts at 60 characters. Under
+  that, the fuzzy tier still matches any in-order subsequence: `history` matches "list the
+  existing codex sessions in this" (40 characters) and ranks it above the transcript hits. A
+  span rule (matched letters spread over many times the query's length) would catch it.
+- **The 60-character line and the quarter ratio are judgement calls.** They come from one
+  index's name lengths: titles under 60, first prompts at 100 to 120 or more. Recheck them if
+  agents start giving longer titles.
+- **Claude's 120-character fallback names are not re-cut.** The cleanup at open trims only
+  names longer than `AgentTitle.maxLength`, so about 40 claude names stay at 120. They are
+  diluted, and new ones are cut to 100.
+
+## Phone voice mode: on-device checks and what is left (2026-11-14)
+
+Voice mode merged in `8c743f727`. The 2026-11-13 fixes are in `89334be08`: tap to send,
+louder speech, pick a session by name, and the voice bar stacked under the screens.
+
+- **On-device checks are owed** (plan Task 13). They need the phone in hand:
+  - the AirPods and EarPods buttons;
+  - the iOS 26 recogniser;
+  - the bar hiding for the keyboard;
+  - the 0.3 s hold;
+  - earcon teardown;
+  - 20-try medians against 100 ms (earcon) and 800 ms (ack).
+- **The follow-up window can close on a slow first partial.** It gives up after
+  `followUpSeconds` if the recogniser has produced no words yet. Speech that starts near the
+  end of the window can be dropped before its first partial arrives. Nothing measures voice
+  activity separately from partials.
+- **`VoiceBarInsetTests` turns voice mode on before it draws.** Turned on after the screen is
+  up, the test window never draws the bar's appearance (a phone does), so the layout could not
+  be measured that way.
+- **`ScrollBodyCostTests.testASessionUpdateTheListDoesNotDrawDoesNotReDiffTheConversation`
+  fails on master** (2 list re-runs, expected 0), with or without the voice changes.
+- **No install over Tailscale while the phone is on cellular.** CoreDevice opens no ports on
+  the tailnet then; a full port scan found nothing. The community bridges (ios-ota,
+  iphone-tailnet-bridge) still need the phone on some Wi-Fi first. TestFlight is blocked on
+  the Xcode sign-in described under "Phone link taps" below.
+- **Five app-hosted tests fail on master 3a808a0df**, both in `test-unit.sh` and on their own.
+  None touch voice code:
+  - `CanvasAttachmentGuiTests.testTheAttachmentViewThroughEveryModeWithRealClicks`
+  - `ClaudeStatusLineTests.testNoRateLimitsWritesNoFile`
+  - `FleetServiceTests.testANewSessionFromThePhoneForAnAgentWithNoAccountLaunchesThatAgent`
+  - `FlywheelSpawnTests.testCodexSessionInAFlywheelProjectIsStampedWithTheBootedIdentity`
+  - `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents`
+- **The hostd-linux build is due for release.** `build/hostd-release/` was rebuilt and passed
+  `INSTALL PASS` on 2026-11-14. The `hostd-v<version>` GitHub release is manual (docs/HANDOFF.md).
+
+## A first message reported `neverApplied` though the agent answered it (2026-11-14)
+
+The "CPU" tab (3F0FB7A8): "Why is fd-abduco pegging my CPU?" was the first message to a tab
+the phone had just opened. The Mac typed it at 19:13:36 and sent `promptTyped`. The turn is in
+the transcript, on line 11, at 19:14:50. The phone held the entry `.delivered` for an hour and
+reported it `neverApplied`. The transcript did not exist when the message was filed, and the
+phone's first successful read was a `.latest` page that started more than a page after the
+turn. `reconcile` sees only the feed, and forward reads never go back. Fixed with
+`PromptOutbox.turnMayBeAbove` and `SessionTimelineModel.olderOwedToOutbox`, which read upwards
+for an entry filed with no place in the transcript
+(`PromptOutboxUnreadAboveTests`, `SessionTimelineDeliveredTests`).
+
+- **The phone's own timeline of that hour was not read.** Phone logs were not pulled: pulling
+  them has killed the app before. Prompt-log resumes at 19:13:51, 19:16:44 and then not until
+  20:04:02 are consistent with iOS suspending the app. Every path ends the same way, because a
+  first read later than about 19:14:55 starts after line 11.
+- **The turn took 74 s to reach the transcript after `promptTyped`.** The Mac's typing log is
+  normal (`inject=false` at 19:13:36.565 is the 2 Hz retry tick during the settle). The likely
+  cause is fd-abduco holding input under load, which `fix/fd-abduco-input-during-replay` is
+  about. Not proven for this tab. With no delay, the delivery chase's first reads would have
+  caught the turn while the file was one page long.
+- **On the phone since 2026-11-14 10:59** (`deploy-phone.sh --release` from master
+  `ed87bef55`). The Mac side is unchanged and needs no release. Not yet seen to retire a real
+  entry: the next first message to a new tab while the phone is suspended is the live check.
+- **The merge-bar run failed only tests already listed here as failing on master.** Logic lane:
+  `AgentLoginProxyTests.testThousandsOfIdleConnections…` (805 connections, not more than 2000;
+  its class passed when run alone, all 20 tests). App-hosted lane on the UI-test Mac: `CanvasAttachmentGuiTests`,
+  `ClaudeStatusLineTests.testNoRateLimitsWritesNoFile`,
+  `SessionStatusIconLayoutTests.testTrailingCountRendersOnlyForBusyWithSubagents` and the two
+  codex tests that host cannot run.
+- **Prepending pages while the reader is at the bottom is not GUI-checked.** The follow logic
+  scrolls only when `newest` moves, and the scrollback runway already prepends right after the
+  opening jump on short sessions, but nobody has watched this read run on a device.
+- **A phone clock more than 5 minutes ahead of the Mac's stops the read short**
+  (`PromptOutbox.clockAllowance`), and the false report comes back.
+- **`CloudWiringTests.testAnErrCarriesItsCodeAndMessageAndAnOlderMacIsRecognised` is flaky
+  under load.** It failed in the full iOS run ("the fixture fleet never arrived", 10.5 s) and
+  passed alone. It touches neither the outbox nor the timeline model.
+
+## A phone prompt typed during a reattach replay was never submitted (2026-11-14)
+
+Lost-message report `A0520723` (`neverApplied`) on claude tab F600EB02. The 18:30:21 release
+swap re-attached every tab. At 18:31:01 the Mac typed "Close the codex session and re-open it."
+into an empty-looking composer, the paste never showed, and Return went out after the bound
+(`paste never showed in the composer`, 18:31:39). A second prompt did the same at 18:33:57.
+claude read none of it until 18:37:40, then submitted both as one message joined by a newline:
+the first Return had been folded into the paste. The cause is in the daemon, not the Mac:
+fd-abduco sent each replay with `write_all`, which spins on `EAGAIN` and reads nothing until
+the last byte is out. So for the whole replay no client input reached the pty. The screen the
+Mac read was the replay itself, which is why every read was `boxEmpty` at a different `vp=`
+size. Fixed on `fix/fd-abduco-input-during-replay`: a per-client send queue flushed on
+writability, with client input and the pty serviced throughout
+(`Tests/fd-abduco/run_input_during_replay_test.sh`, which fails on master in both its cases).
+
+- **Rolled out by hand: a daemon outlives every app update.** Only daemons started after an
+  install get a daemon-side change, so the fix was installed at 10:08 on 2026-11-14 and every
+  open tab was then closed and reopened onto a fresh daemon, one at a time (10:19–11:10). A
+  tab left on an old daemon still holds input during its reattach replay. Any future
+  daemon-side change needs the same cycle; the client side reaches every tab at the next
+  launch.
+- **Merged without the app-hosted test lane.** `./scripts/test-unit.sh` ran its logic lane
+  (2231 passed, 0 failed) and stopped: the UI-test Mac m3 was unreachable (sshd timed out on
+  its Tailscale and LAN addresses; LAN ping lost every packet). The change touches no Swift,
+  `Tests/fd-abduco/run_all.sh` passed, and the one app-hosted test that mentions fd-abduco
+  (`SessionSleepSmokeTests`) runs no real daemon, so the lane could not have exercised it.
+  Merged on the user's call; run the full gate once m3 answers again.
+- **A Release build ships whatever fd-abduco the checkout last built.** The app target copies
+  `vendor/fd-abduco-artifacts/fd-abduco` as is (project.yml, Copy Files), and nothing in the
+  build runs `scripts/build-fd-abduco.sh`: only the `Tests/fd-abduco` scripts do. The main
+  checkout's artifact dated from 2026-10-15, so the first Release built from master after this
+  merge still carried the old, spinning daemon (2.96 s of CPU per 3 s on the probe). It was
+  caught before the swap and rebuilt by hand. The fix is a pre-build script like
+  `build-fdindex.sh`, one that rewrites the artifact only when its bytes change.
+- **The two-way form is a permanent deadlock, found live.** When the attach client is itself
+  blocked sending to a replaying daemon, neither reads again. Tab 274366EE's pair (daemon
+  1157, client 40464) was in exactly that state 20 minutes after this swap: both 100% inside
+  `write_all`, ~1.5 cores between them, until the tab is torn down. The 19:07 swap rebuilt it
+  within a second: new client 94803 sampled inside `client_send_packet` → `write_all`, daemon
+  1157 at 93% CPU. Long-lived daemons carry the sign
+  of it in their CPU time: 498 min, a cluster at ~370 min, many at 10–40 min. Measured on the
+  old daemon: one undrained 2 MB replay burns 2.39 s of CPU per 3 s; the fixed daemon burns 0.
+  The attach client is fixed on the same branch (it now queues its input and always reads), and
+  a client is replaced at every launch, so the next launch breaks this deadlock for old daemons
+  too (`Tests/fd-abduco/run_client_keeps_reading_test.sh`).
+- **A daemon whose child exits with no client attached never exits** (pre-existing, found in
+  review and measured 3 of 3 on both the old and new daemon). The daemon sends `MSG_EXIT`
+  before the replay; the client echoes it and closes; the replay write then fails, so the
+  client is freed before its echo is read, and `exit_packet_delivered` never becomes true
+  (`server.c`, the `MSG_RESIZE` replay and the `!server.running` arm). The new daemon flushes
+  before it reads, which turns upstream's race into a certainty. Each later attach reports the
+  exit and leaves the daemon behind.
+- **One pty chunk can reach a client twice** (pre-existing since the replay work). A chunk read
+  in the same pass as a client's `MSG_RESIZE` is appended to the ring before the client loop,
+  so it is in the replay, and then forwarded live because the client is now attached.
+- **Smart sleep never freezes a claude tab whose agent runs under the tab's shell.**
+  `PosixAgentGroupResolver` returns the daemon's direct child's group, which is the shell
+  (zsh 76297 here), while claude runs in its own job group (76576). `hasLiveDescendants` then
+  counts claude itself as the shell's descendant, so the tab is never eligible; and if it were,
+  SIGSTOP would stop the shell, not claude. The only stopped process on the Mac on
+  2026-11-14 was a bare zsh. Found while ruling sleep out as this loss's cause; not changed here.
+- **A message sent to a codex tab before its resume settles stops the resume.** Found while
+  cycling every tab onto the fixed daemon (2026-11-14). `reopenClosedSession` defers a codex
+  tab's resume (`settleReopen` → `resumeRestoredCodex`), and `flightdeck wait --for idle`
+  answers at once from the thread's status. A `flightdeck send` 5 s after reopen went over the
+  app-server (it landed as a `userTurn`, and codex answered), and the `codex --remote … resume`
+  command was then never typed: the new shell sat at its prompt for good ("Visual Companion",
+  3F5E8C01; zsh history has no codex launch at 10:20:34). Reopened again with nothing sent,
+  `codex --remote` was running 5 s later. The tab looks idle and answers messages, but it has
+  no codex UI.
+- **Smart sleep can freeze a reopened codex tab before its resume runs.** Until the deferred
+  resume types `codex --remote`, the tab is an idle shell with no children, which is exactly
+  what the sleep policy freezes. "Nix" (3AC02FE3) was reopened at 10:52:03, its new zsh was
+  found stopped (`Ts+`) with no codex 3 minutes later, and the surface was torn down, so the
+  resume could not be typed. A second reopen came up in 2 s. Sleep should not count a tab
+  whose codex resume is still pending, or the resume should wake it.
+
 ## Phone prompts refused by a stale soft-wrap flag (2026-11-13)
 
 "Your Mac stayed busy" losses on 6FC6FEAD, 7D1D9908 and 1386A4CB (2026-11-12). After the
@@ -59,6 +353,18 @@ longer says "wasn't sent".
   pending acks as `.disconnected`. The phone's log for 12:41–12:42Z would tell which.
 - **Behaviour not yet seen live.** A drop with a message in flight should now show `linkDropped`,
   and no report if the Mac's `promptTyped` replay arrives within 30 s of the reconnect.
+- **Shipped at `8df40e807`.** The Mac Release swap completed at 18:30:21 on 2026-11-13, and the
+  phone Release was installed and relaunched on Mobile3 at 18:28. Later swaps by other sessions
+  have since replaced the Mac bundle.
+- **`hostd-v0.3.4` is due.** The change touched `Sources/FleetKit`, which the Linux host builds.
+  `test-hostd-install.sh` ended `INSTALL PASS` and `build-hostd-linux.sh` built both
+  architectures. Publishing the GitHub release is the maintainer's step (HANDOFF.md, "Releasing
+  the Linux host").
+- **master could not be pushed.** The pre-push leak hook blocked it on other sessions' unpushed
+  commits. The tool that memory `scrub-unpushed-before-push` names,
+  `~/Backups/flight-deck-scrub/work/cutover-unpushed.sh`, is gone: that `work/` directory no
+  longer exists, and Spotlight finds no copy of it, `scrub-unpushed.sh` or `rules.push.txt`.
+  The unpushed commits need a scrub tool rebuilt, or a decision on each blocked name.
 - **`AgentContainerIntegrationTests.testADecoyLoginNeverEntersTheAgentContainerAndOnlyTranscriptsCrossTurns`
   is flaky under the full logic lane.** It failed in two full runs, once with "the agent container
   never started" and once with `hits` returning nil. Each time it passed when run alone. It
@@ -96,6 +402,129 @@ has left the fleet.
   and the phone Release was installed on Mobile3 (not relaunched, because the phone was
   locked). Both were built at `f9983fe7b`. No new report has tested the case yet: a message
   whose session closes while the phone is away should now clear its row, not raise a report.
+
+## Account mismatch guard (2026-11-13) — built and unit-tested, not run on a device
+
+An account is pinned to the login it was registered as; a folder that is signed in as somebody else
+is flagged, refused at launch and resume, and fixable five ways (ARCHITECTURE.md, "An account is
+pinned to the login it was registered as"). Everything below needs a Release build running on a Mac
+with two logins per agent, because the unit suite uses temporary homes and fake keychains and the
+real `security` tool, the real CLIs and the real sheet were not exercised. Do it with throwaway
+accounts, not the real ones: the restore and keep fixes rewrite login files and keychain items.
+
+1. **Re-login as another user in a codex tab.** Open a codex tab on account "A" (signed in as
+   `a@…`, shown in Settings → Accounts). In that tab run `codex login` and sign in as `b@…`. Within a
+   turn (or at once, if Settings → Accounts is open): the tab gets the orange triangle badge, hovering
+   it names both emails, and exactly ONE notification arrives ("“A” is signed in as someone else").
+   The account's row reads "Mismatched: Signed in as b@…, but set up as a@…". Leave it open for a
+   minute: no second notification. The tab keeps running.
+2. **Launch refused.** With "A" mismatched, press ⌘N on a project that uses it (and: restore, by
+   quitting and reopening with a tab on it; and ⌘⇧T on a closed tab of it). No agent starts as `b@…`;
+   the sheet opens naming both logins instead of the OK alert. A restored tab is rebuilt but nothing is
+   typed into it. A pool containing "A" leases its other members and never "A".
+3. **Restore previous login.** In the sheet, Restore. Settings → Accounts reads `a@…` again, the badge and
+   sheet go, the banner is withdrawn, and `codex` in a NEW tab on "A" answers as `a@…` without a
+   sign-in. Check what the bytes can't: if Codex says it must sign in, its refresh token had rotated
+   past the saved copy — the sheet cannot know that — and "Sign back in" is the way out.
+4. **Keep as a new account.** Repeat 1, then "Keep b@… as a new account". A new account appears next
+   to "A" with its own folder (`~/.codex-<name>-b`), signed in as `b@…`, with no conversations in it;
+   "A" is `a@…` again; both rows are healthy. Run codex in each.
+5. **Accept.** Repeat 1, then Accept with a new name: the account is renamed, pinned to `b@…`, the
+   badge goes, and its projects and pools follow `b@…`.
+6. **Sign back in.** Repeat 1, then "Sign back in as a@…": a tab opens running the login. For claude
+   it runs `claude auth login --email a@…` and the browser page should have the address filled in;
+   for codex and grok nothing is pre-filled (neither CLI has an option). Finish it as `a@…`: the badge
+   clears within a few seconds without touching anything.
+7. **Use another account.** From the badge's popover on a running tab: "Use another account…" opens
+   the picker over that tab and the move works (it is the `/switch-account` move).
+8. **claude's keychain.** Repeat 1–3 with a claude account on a non-default home. Confirm in
+   Keychain Access that `Claude Code-credentials-<hash>` is the item Restore rewrites, that Flight
+   Deck never asks for keychain access on any of this (it goes through `/usr/bin/security`, which
+   claude's own items trust), and that Flight Deck's own items appear as `dev.flightdeck.account-login`
+   (one per account). If a prompt does appear, `SecurityToolKeychain` is not trusted for that item.
+9. **Signed out is fine.** Run `codex logout` in "A"'s tab: no badge, no notification, and it still
+   launches (and signing back in as `a@…` shows nothing either).
+10. **No warning for gemini and opencode.** Their Accounts group footers say Flight Deck cannot tell
+    whose login it is. Nothing watches them.
+
+Known limits, not fixed here:
+
+- **A token that rotated is invisible until it is used.** A saved codex login whose refresh token
+  has since been used up looks fine to every check this build can make; Restore reports success and the
+  agent then asks to sign in. The vault only calls a login dead when the bytes lack a refresh token.
+- **Running tabs keep what they have.** A claude tab that started as `a@…` and is still running when
+  the folder is restored may rewrite its keychain item with its own refreshed token later (still `a@…`,
+  so harmless); a tab that started as `b@…` keeps running as `b@…` until restarted. The sheet says so.
+- **Stale until looked at.** With no Accounts pane open, no tab ending a turn, and no launch, a login
+  swapped by hand in a terminal is noticed at the next of those. A `/login` typed inside a claude tab
+  usually ends that tab's turn, which is the case that is covered.
+- **Claude's keychain item is saved and restored whole,** including any MCP OAuth tokens it holds, so a
+  restore also puts those back to their saved state.
+- **Rewriting `.claude.json`.** Restoring `oauthAccount` re-serializes the file (two-space indent,
+  keys sorted) because the file holds the rest of claude's state. No key but
+  `oauthAccount` changes.
+- **A keep-as-new claude home** holds only the login and `oauthAccount`: claude will run its first-run
+  onboarding there once.
+- **Opencode, gemini:** unsupported on purpose (above).
+
+## `/switch-account` in codex and grok tabs (2026-11-12)
+
+Built on a worktree branch and unit-tested; **not run in a real Flight Deck tab**, because that needs
+the app running with this build and the user's own app was not to be restarted. The hook script and
+CLI verb were probed against real grok 1.0.77 and codex-cli 0.167.2 in tmux with throwaway homes
+(see ARCHITECTURE.md, "Agent orientation" and "A third request, `account.pick`"). A manual
+checklist for a Release build on a Mac with two accounts per agent:
+
+1. **grok, bare.** In a grok tab, type `/` and see `/switch-account` in the menu, then submit it bare.
+   The tab shows `Prompt blocked by global/flightdeck: Choose an account in Flight Deck.`, the
+   picker sheet opens over the window with the tab selected, and the model gets no turn (no token
+   spend). Esc closes the sheet and the terminal has the keyboard back.
+2. **grok, card.** Look for a card under the blocked prompt (`┃ /switch-account` over `1 Edit`,
+   `2 Resend`, `3 Discard`). It did **not** appear in the tmux probes of 1.0.77 (the transcript line
+   and a paused-queue toast only), though the task brief saw it. If it appears, it must be gone within
+   about three seconds without anything typed into the composer. If it appears and is not cleared,
+   read `GrokScreen.hookBlockedCardDiscardKey` against the real screen. If a draft was in the
+   composer, it must still be there.
+3. **grok, with an argument.** `/switch-account <email>` moves the tab with no picker, the tab
+   restarts on that account, and the conversation continues. `/switch-account nonsense` blocks with
+   the "no account matches" sentence and moves nothing.
+4. **grok, a pick.** Choose a row in the sheet: the sheet shows the answer, closes, the tab moves.
+5. **codex, trust.** Open a codex tab on a codex home that has never run this build. The TUI must
+   not show "Hooks need review". `$CODEX_HOME/config.toml` gains exactly one
+   `[hooks.state."/<session-flags>/config.toml:user_prompt_submit:0:0"]` table with a `trusted_hash`,
+   and nothing in `hooks.json`. Open a second tab: the file does not change.
+6. **codex, the `$` menu.** Type `$` and see `[Skill] switch-account` (probed: the menu lists the
+   skill by its frontmatter name, so `$flightdeck-switch-account` finds nothing there, though the
+   hook accepts it). Submit it bare: `• Blocked by hook` with
+   `Choose an account in Flight Deck.`, the picker opens on the right tab. Do it with two codex
+   tabs open on the same account, and from the second one: the picker must be for the tab you typed in
+   (the shared daemon's environment names the first tab's token; the hook sends the thread id).
+7. **codex, `/switch-account`.** Typing it is refused by codex itself ("Unrecognized command"), as
+   before; nothing is submitted. Not fixable from here.
+8. **Outside Flight Deck.** Run `grok` and `codex` in an ordinary terminal with the app closed and
+   with it open: `/switch-account`, `$switch-account` and ordinary prompts behave as if no
+   hook were installed (the model, reading the skill, runs `flightdeck account pick`, which fails plainly).
+9. **Restore.** Quit and reopen Flight Deck with a codex tab open. The daemon outlives the app and
+   keeps the thread it loaded, whose config predates this build or carries the old hook path: its
+   hook may be missing until the thread reloads (close and reopen the tab). `$switch-account`
+   still works through the model, which runs `flightdeck account pick`.
+10. **Debug and Release together.** Neither a Debug build nor the tests write the hook files, the
+    skill or the trust. If you run a Debug build next to the release app on one codex home, only the
+    release app's tabs have the hook.
+
+Known limits, not fixed here:
+
+- **No removal.** Nothing deletes `$GROK_HOME/hooks/flightdeck.json`, `commands/switch-account.md` or
+  the codex trust entry when the app is uninstalled. The hook script ignores a prompt outside a
+  Flight Deck tab, so a leftover is inert; a user who wants it gone deletes the two grok files and
+  the `hooks.state` table.
+- **A codex without the shared daemon** (older than 0.163.0) gets no hook, only the skill: its TUI
+  runs its own app-server, where the hook would need a `-c` flag and a trust of its own.
+- **A CLI too old for the verb** exits 2 on the usage error, which both agents read as a block. The
+  script and the CLI ship in one bundle and the hook names the running build's CLI, so this needs a
+  plugin copy newer than the CLI it is pointed at.
+- **Gemini/agy is left out on purpose** (one keyring account, no conversation transfer), and the
+  skill is not copied into its home.
 
 ## Phone HTML file preview (2026-11-11)
 
@@ -1454,10 +1883,15 @@ the feature, and both written up where someone will hit them rather than here:
 ## Detached session persistence (2026-09-07), carried forward from Phase 1
 
 `fd-abduco` (`vendor/fd-abduco/`) is a vendored fork; all four items below were flagged in
-Phase 1's own review and are unreachable from Phase 2's paths, which is why they were deferred
-rather than fixed alongside the daemon wiring.
+Phase 1's own review and were judged unreachable from Phase 2's paths, which is why they were
+deferred rather than fixed alongside the daemon wiring. The first was not unreachable.
 
-- **Replay backpressure: `write_all` busy-spins on `EAGAIN`.** `server.c`'s attach-time replay
+- **Replay backpressure: `write_all` busy-spins on `EAGAIN` — FIXED (2026-11-14).** It was
+  reachable: a release swap re-attaches every tab at once, and a slow surface drains a 4 MiB
+  replay for minutes, during which the daemon forwarded no input. It cost a phone prompt and
+  deadlocked a pair outright; see "A phone prompt typed during a reattach replay was never
+  submitted" at the top of this file. The fix is the one proposed below. The original entry:
+  `server.c`'s attach-time replay
   (the loop that hands a newly-attached client the captured `FdOutlog` history, one packet at a
   time via `server_send_packet`) goes through `abduco.c`'s `write_all`, whose retry loop treats
   `EAGAIN`/`EWOULDBLOCK` exactly like `EINTR` — `continue` with no wait. For a slow or

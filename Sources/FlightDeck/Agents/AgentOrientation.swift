@@ -19,6 +19,16 @@ import IntakeKit
 /// - grok: skills in `$GROK_HOME/skills`; the orientation as `--rules` on the launch command
 ///   (`GrokAdapter.rulesFlag`).
 ///
+/// `/switch-account` is not a skill but a hook, per agent (the `switch-account` skill is only its
+/// model fallback). Claude draws its own pane from a function hook (`hooks/switch-account.tsx`).
+/// Neither codex nor grok lets a third party draw one, so each runs `scripts/prompt-hook.sh`,
+/// which blocks the prompt and has Flight Deck show its own picker (`AccountPromptHook`):
+/// - codex: a `UserPromptSubmit` hook in the `config` of `thread/start` and `thread/resume`
+///   (`CodexSwitchAccountHook`), trusted through the app-server, so `config.toml` and `hooks.json`
+///   are not edited by hand.
+/// - grok: `$GROK_HOME/commands/switch-account.md` and `$GROK_HOME/hooks/flightdeck.json`
+///   (`GrokHomeFiles`).
+///
 /// The paths are the materialized plugin copy, not the app bundle: that copy keeps one path across
 /// app updates and swaps (`ClaudePluginLocation.materializedDirectory`), which matters to a server
 /// that outlives the app. When the copy has no orientation yet (a first launch with a reset
@@ -34,6 +44,20 @@ enum AgentOrientation {
             return materialized
         }
         return ClaudePluginLocation.directory(bundle: bundle)
+    }
+
+    /// The hook script codex and grok run for `/switch-account`, or nil when no plugin folder has it.
+    /// The materialized copy first, for the path that survives app updates; the bundle's own when
+    /// the copy lacks the script (a first launch, or a copy from before the script shipped, which
+    /// the next startup refresh replaces).
+    static func promptHookScript(bundle: Bundle = .main,
+                                 materialized: URL = ClaudePluginLocation.materializedDirectory) -> URL? {
+        for root in [materialized, ClaudePluginLocation.directory(bundle: bundle)] {
+            guard let script = root?.appendingPathComponent("scripts/prompt-hook.sh"),
+                  FileManager.default.isExecutableFile(atPath: script.path) else { continue }
+            return script
+        }
+        return nil
     }
 
     /// The orientation file itself, or nil when no plugin folder carries a non-empty one.
@@ -58,6 +82,11 @@ enum AgentOrientation {
     /// names a skill those agents do not have, which the in-app smoke test showed.
     static let homeSkills = CodexBundledSkill.launchSet + [.peerMessaging]
 
+    /// What agy gets: `homeSkills` without `switch-account`. agy has one keyring account and no
+    /// conversation transfer (`GeminiAdapter.conversationTransfer` is nil), so a skill that tells
+    /// the model to move the conversation could only ever be refused.
+    static let agySkills = homeSkills.filter { $0 != .switchAccount }
+
     /// Brings Flight Deck's files up to date in `home` for an agent that mints its own
     /// conversation id. `SessionStore.createSession` calls this before such a tab launches,
     /// because that path never reaches `AgentAdapter.prepare`. codex installs from its stack
@@ -69,6 +98,11 @@ enum AgentOrientation {
         case .grok:
             await CodexBundledSkill.installOffMainActor(
                 skills: homeSkills, codexHome: home, bundle: bundle, debugBuild: debugBuild)
+            // The same skip as the skills: the hook names the materialized plugin copy of THIS
+            // build, and a Debug build rewriting it would repoint the release app's tabs.
+            if !debugBuild, let script = promptHookScript(bundle: bundle) {
+                await bounded(seconds: 2) { GrokHomeFiles.install(home: home, script: script) }
+            }
         case .gemini:
             await AgyOrientation.installOffMainActor(home: home, bundle: bundle, debugBuild: debugBuild)
         default:

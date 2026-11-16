@@ -31,6 +31,10 @@ final class TranscriptWatcher {
     private let onTitle: (String) -> Void
     private let onSubagentCount: (Int) -> Void
     private let onAPIError: (SessionAPIError?) -> Void
+    /// This tab's login works again after a turn died on it: `/login` finished here, or the
+    /// model answered after an `authentication_failed` turn. Fired once per such recovery, and
+    /// never from history — an existing transcript is tailed from its end (`TailReader`).
+    private let onLoginRestored: () -> Void
     /// Guard blocks and `BLOCKED:` lines in this pass's records (L3-S contested detection).
     private let onSignals: (([AgentOutputSignal]) -> Void)?
     /// Reports conversation text to the search index. A genuine optional, not a defaulted
@@ -60,6 +64,11 @@ final class TranscriptWatcher {
     /// session's life indistinguishable from the untouched start and silently swallow it.
     private var lastAPIError: SessionAPIError??
 
+    /// A turn died on `authentication_failed` and nothing since has shown the login working.
+    /// Only a model reply clears it — a user record does not, since typing into a tab whose
+    /// login is still dead proves nothing.
+    private var awaitingLogin = false
+
     private var offset: UInt64 = 0
     /// Whether the position to start reading from has been decided yet. See `Scan.read`.
     private var hasChosenStart = false
@@ -79,6 +88,7 @@ final class TranscriptWatcher {
         onTitle: @escaping (String) -> Void,
         onSubagentCount: @escaping (Int) -> Void = { _ in },
         onAPIError: @escaping (SessionAPIError?) -> Void = { _ in },
+        onLoginRestored: @escaping () -> Void = {},
         onSignals: (([AgentOutputSignal]) -> Void)? = nil,
         onMessages: (([IndexedMessage]) -> Void)? = nil
     ) {
@@ -88,6 +98,7 @@ final class TranscriptWatcher {
         self.onTitle = onTitle
         self.onSubagentCount = onSubagentCount
         self.onAPIError = onAPIError
+        self.onLoginRestored = onLoginRestored
         self.onSignals = onSignals
         self.onMessages = onMessages
     }
@@ -165,6 +176,7 @@ final class TranscriptWatcher {
         // means cleared, `.some(error)` means raised. A plain optional cannot tell the first
         // two apart.
         var apiErrorOutcome: SessionAPIError??
+        var loginRestored = false
 
         for event in scan.events {
             switch event {
@@ -190,8 +202,16 @@ final class TranscriptWatcher {
                 if outstandingAgents.count != before { countChanged = true }
             case .apiError(let error):
                 apiErrorOutcome = .some(error)
+                // A failure later in the same pass outranks a recovery earlier in it.
+                if error.isLoginExpired { awaitingLogin = true; loginRestored = false }
             case .progressed:
                 apiErrorOutcome = .some(nil)
+            case .replied:
+                apiErrorOutcome = .some(nil)
+                if awaitingLogin { loginRestored = true; awaitingLogin = false }
+            case .signedIn:
+                loginRestored = true
+                awaitingLogin = false
             }
         }
 
@@ -201,6 +221,9 @@ final class TranscriptWatcher {
             lastAPIError = apiErrorOutcome
             onAPIError(outcome)
         }
+        // After `onAPIError`, so the store has already cleared this tab's own error and does
+        // not count it among the tabs to resume.
+        if loginRestored { onLoginRestored() }
         if !scan.signals.isEmpty { onSignals?(scan.signals) }
         if !scan.messages.isEmpty { onMessages?(scan.messages) }
     }

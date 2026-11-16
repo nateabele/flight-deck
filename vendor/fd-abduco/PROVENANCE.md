@@ -110,6 +110,99 @@ baseline smoke test uses `-n`.
 
 ## Fork-delta log
 
+### 2026-11-14: the daemon never blocks on the pty either (`server.c`, `abduco.c`, `client.c`)
+
+Found in review of the two entries below, and reproduced. Past `server_backlog_limit()` the
+daemon stops reading the pty, so a child like claude, whose tty writes block, stops reading
+its input. The daemon still read client input and wrote it to the pty with `write_all` on a
+blocking master. About 2 KiB filled the child's input queue and the daemon sat in `write()`
+for good: reading the pty, the one thing that could unblock the child, was what it could no
+longer do. It stayed wedged after the stuck client was killed. Upstream never read input while
+it was stuck on a client, so it recovered.
+
+- **The pty master is non-blocking, and client input has its own queue** (`Server.pty_in`,
+  `server_write_pty`, `server_flush_pty`). It is written as the pty takes it, and the main loop
+  waits for the pty to be writable while input is pending. Client sockets are read only while
+  less than 1 MiB is waiting (`SERVER_PTY_INPUT_MAX`), and always once the child has exited, so
+  the `MSG_EXIT` echo gets through. While the pty keeps up, packets that arrive apart are
+  written apart, so a paste and a Return two seconds later still reach the child as two
+  reads. This also removes upstream's own deadlock, in which a child in a long blocking write
+  wedged the daemon as soon as input arrived.
+- **Queues are a `ByteQueue`, and big buffers come from `mmap`.** macOS malloc kept a freed
+  large block dirty: with the queue malloc'd and already freed, a daemon that had sent one 4 MB
+  replay stayed 6 MB larger in `footprint(1)` after the client left (`MALLOC_LARGE (empty)` in
+  `vmmap`), and `malloc_zone_pressure_relief()` did not purge it. Buffers over 64 KiB are
+  mapped and unmapped when they drain: +160 KB after the same replay, against +6 MB. A replay
+  reserves its whole size at once, and the spent prefix is reclaimed only once it is half the
+  buffer, so a queue that sits near capacity is not copied whole on every append.
+- **The client waits for room to send a resize.** Its write set was built before the resize
+  was queued, so a resize that met a full socket waited for the next keystroke or daemon
+  output.
+
+`Tests/fd-abduco/run_backlog_recovery_test.sh` builds the wedge (a client that never reads, a
+child that writes 512-byte blocks and reads stdin only between them, 64 KiB typed by a second
+client), kills the stuck client, and requires every byte at the child and a replay for a new
+attach. The previous commit fails it (8 KiB typed, 0 received, 0 replayed).
+
+### 2026-11-14: the attach client queues its input too (`client.c`, `abduco.c`)
+
+The client sends through the same queue as the daemon (`queue_packet`/`queue_flush`) and
+always reads the daemon's socket, whatever it has waiting to send. It flushes the queue when
+`pselect` reports the socket writable, stops reading stdin while more than 1 MiB is waiting
+(the tty holds the rest), and waits up to about a second for the queue to drain before it
+closes after `MSG_EXIT` or `MSG_DETACH`. `send_packet` is gone; `queue_packet` keeps its guard
+against a packet larger than `Packet`.
+
+This is the half a new build delivers at once. A daemon outlives every app update, so each tab
+open at the update keeps the old daemon, which still writes its replay without reading. With
+upstream's client, input arriving during that replay (a phone prompt, or ghostty answering a
+query in the replayed history) filled both socket buffers. The client then blocked in
+`write_all`, stopped draining the replay, and the pair spun at full CPU for good. Tab
+274366EE's pair did exactly that after the 18:30 swap on 2026-11-14 (both processes sampled
+inside `write_all`) and again after the 19:07 one (the new client sampled there, the daemon at
+93% CPU). With this client the replay drains, and the old daemon reads the
+input when it ends. The input still waits for an old daemon's replay; only the new daemon
+forwards it during one.
+
+`Tests/fd-abduco/run_client_keeps_reading_test.sh` runs the real client against a fake daemon
+that writes replay for 3 s without reading while 64 KiB of input arrives. The previous client
+deadlocks it; this one keeps reading and delivers all of the input.
+
+### 2026-11-14: per-client send queue (`abduco.c`, `server.c`)
+
+The daemon no longer sends to a client with `write_all`. Each `Client` carries a queue of
+whole packets (`queue_packet`), and `queue_flush` writes what the socket takes now and stops at
+`EAGAIN`. The main loop puts a client with a backlog in `writefds` and flushes it when `select`
+says it is writable. Client input and the pty are read on every pass, backlog or not.
+
+Upstream's `write_all` spins on `EAGAIN` and returns only when the last byte is out. So one
+slow client stopped the whole daemon: it did not read client input and did not read the pty.
+That was harmless while replies were small. The attach replay is up to the whole ring, 4 MiB
+by default, and a release swap re-attaches every tab at once, so a slow surface held the daemon
+for minutes. A phone prompt typed in that window (Ctrl+U, paste, and Return two seconds later)
+reached claude as one chunk when the replay ended, and claude folded the Return into the text.
+When the client was blocked sending to the daemon at the same time, neither side read again,
+and both spun at full CPU until the tab was torn down.
+
+Three details keep the change safe:
+
+- **One packet per `write()`.** `recv_packet` gives up on a body that has not fully arrived.
+  A write no larger than `SO_SNDLOWAT` is all-or-nothing on a non-blocking `AF_UNIX` stream,
+  and a packet (at most 1040 bytes) is under macOS's default mark of 2048, so packets stay
+  whole on the wire, as they did when `write_all` wrote each in one call. `server_accept_client`
+  pins the mark at `sizeof(Packet)`.
+- **`MSG_EXIT` is queued once per client** (`exit_queued`). Upstream resent it on every pass,
+  which was harmless only while each send blocked.
+- **A runaway backlog stops the pty, as upstream did.** Past the ring budget plus 1/16 plus
+  16 MiB, the daemon stops reading the pty until the client catches up, so a client that
+  never reads cannot grow its queue without bound. Below that, a client draining a replay
+  does not slow the child down.
+
+`Tests/fd-abduco/run_input_during_replay_test.sh` attaches without reading a 2 MB replay and
+types a line, then 64 KiB. Both fail on the previous daemon (the line never arrives; the bulk
+input stalls after 7168 bytes) and pass here with the replay intact.
+`Tests/fd-abduco/run_exit_test.sh` pins that the real client still hears the child's exit.
+
 ### 2026-09-20: no alternate screen buffer on attach (`client.c`)
 
 `client_setup_terminal` no longer emits `\033[?1049h\033[H`, and

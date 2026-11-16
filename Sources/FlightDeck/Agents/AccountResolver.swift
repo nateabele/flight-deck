@@ -76,11 +76,18 @@ enum AccountResolutionError: Error, Equatable, Sendable {
     /// The project names a pool that no longer exists, belongs to another agent, or has no
     /// live hosted member.
     case poolUnavailable(PoolID, AgentID)
+    /// The login the project resolves to is signed in as someone other than the one it is pinned
+    /// to (`AgentAccount.isMismatched`). Refused for the reason a missing one is: a tab started
+    /// on it would be somebody else, under the right name. For a pool, the first member that is
+    /// mismatched — every member is, or the pool would have leased another.
+    case accountMismatched(AgentAccount)
 
-    /// The tab-launch alert. Both say "choose another in Projects", which is the fix.
+    /// The tab-launch alert. The first two say "choose another in Projects", which is the fix;
+    /// a mismatch has its own sheet (`AccountGuardRequest`) with its own fixes.
     var launchError: AgentLaunchError {
         switch self {
         case .accountMissing(let agent), .poolUnavailable(_, let agent): .accountMissing(agent.displayName)
+        case .accountMismatched(let account): AgentLaunchError.accountMismatched(account)
         }
     }
 }
@@ -153,6 +160,9 @@ final class AccountResolver {
         switch assignment {
         case nil:
             let first = preferences.preferences.accounts.first { $0.agent == agent && !$0.isRemoved }
+            // Refused, not skipped to the next account: "the topmost" is the user's stand-in for
+            // one login, and quietly running as the second one is the wrong-login bug.
+            if let first, first.isMismatched { return .failure(.accountMismatched(first)) }
             return .success(AccountResolution(agent: agent, account: first, source: .unassigned))
         case .account(let id)?:
             // A tombstone is missing, not "fall through to the top account": see
@@ -160,6 +170,7 @@ final class AccountResolver {
             guard let account = preferences.account(id: id), !account.isRemoved, account.agent == agent else {
                 return .failure(.accountMissing(agent))
             }
+            if account.isMismatched { return .failure(.accountMismatched(account)) }
             return .success(AccountResolution(agent: agent, account: account, source: .assigned))
         case .pool(let id)?:
             return resolvePool(id, agent: agent, leasing: leasing)
@@ -169,12 +180,13 @@ final class AccountResolver {
     private func resolvePool(_ id: PoolID, agent: AgentID,
                              leasing: Bool) -> Result<AccountResolution, AccountResolutionError> {
         // The pool as the Accounts list says it is NOW (the ledger may be a hop behind).
-        // `effectivePools` already drops tombstoned members and leaves a local pool memberless.
+        // `effectivePools` already drops tombstoned members and mismatched ones, and leaves a
+        // local pool memberless.
         guard let pool = preferences.effectivePools.first(where: { $0.id == id && $0.agent == agent }) else {
-            return .failure(.poolUnavailable(id, agent))
+            return .failure(unusable(pool: id, agent: agent))
         }
         let live = pool.accounts.compactMap { preferences.account(id: $0) }.filter { !$0.isRemoved }
-        guard let first = live.first else { return .failure(.poolUnavailable(id, agent)) }
+        guard let first = live.first else { return .failure(unusable(pool: id, agent: agent)) }
         func member(_ ref: AccountRef?) -> AgentAccount? { ref?.id.flatMap { rid in live.first { $0.id == rid } } }
         func made(_ account: AgentAccount, lease: AccountLease? = nil, fallback: PoolFallback? = nil,
                   notice: AccountNotice? = nil) -> AccountResolution {
@@ -212,6 +224,14 @@ final class AccountResolver {
             title: "Every account in “\(pool.label)” is over its limit",
             body: "Started on “\(account.displayName)”, the one with the most headroom left. It may stop until a limit resets.")
         return .success(made(account, fallback: .allOverHard, notice: notice))
+    }
+
+    /// Why a pool has no account to lease: nothing is in it, or everything in it is signed in as
+    /// someone else — which needs the mismatch fixes, not "choose another in Projects".
+    private func unusable(pool id: PoolID, agent: AgentID) -> AccountResolutionError {
+        let members = preferences.preferences.accountList.members(ofPool: id, agent: agent)
+        if let blocked = members.first(where: \.isMismatched) { return .accountMismatched(blocked) }
+        return .poolUnavailable(id, agent)
     }
 
     // MARK: The capability index

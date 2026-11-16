@@ -76,6 +76,13 @@ if case .help(let topic) = invocation.command {
     exit(0)
 }
 
+// The codex and grok UserPromptSubmit hook that answers `/switch-account` (see `AccountPromptHook`).
+// Hidden from help, and handled before the generic setup below: it reads its tab from the hook
+// payload, not from `self`, and must exit 0 and print nothing whenever it is not our prompt.
+if case .accountPromptHook(let agent) = invocation.command {
+    AccountPromptHookEntry.run(agent: agent, socket: invocation.socket, environment: env)
+}
+
 // `index` is `fdindex` under flightdeck's name: the code index is its own daemon with its own
 // socket, so this runs before any control-socket setup and works with Flight Deck closed.
 // `exec` replaces this process; it comes back only when there is no `fdindex` to run.
@@ -270,7 +277,7 @@ default:
 // `self` is named, so no other verb pays the round trip.
 let namesSelf: Bool = {
     switch invocation.command {
-    case .accountList(session: "self"), .accountSwitch(session: "self", _): return true
+    case .accountList(session: "self"), .accountSwitch(session: "self", _), .accountPick(session: "self"): return true
     default: return CommandLine.arguments.dropFirst().contains("self")
     }
 }()

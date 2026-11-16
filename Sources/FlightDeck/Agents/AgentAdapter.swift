@@ -101,6 +101,14 @@ protocol AgentAdapter {
     /// ship a wrong login command for a future agent. Every conformer states its own.
     func loginInvocation(for account: AgentAccount) -> LoginInvocation
 
+    /// The sign-in for an account that must come back as `email` (`AgentAccount.pinnedIdentity`),
+    /// with that address handed to the CLI wherever the CLI takes one — so the browser page opens
+    /// on the right login instead of on whoever the browser last used. Checked against each CLI's
+    /// own `--help` (2026-11-13): `claude auth login --email <email>` pre-populates the address;
+    /// `codex login` and `grok login` have no such option, so they take the default below and the
+    /// sheet tells the user which address to choose. A nil `email` is `loginInvocation(for:)`.
+    func loginInvocation(for account: AgentAccount, expecting email: String?) -> LoginInvocation
+
     /// **How a message is typed into this agent's live terminal — or `nil`, which IS the
     /// refusal.**
     ///
@@ -502,9 +510,27 @@ protocol AgentOpenPromptReader: Sendable {
     /// where a child's next card can appear without the parent's transcript moving) is never
     /// served a superseded call. Nil by default: the transcript is the only input.
     func auxiliaryStamp(forTranscriptAt url: URL) -> String?
+
+    /// The open call `named` in a window of a subagent's file, or nil if that call is answered
+    /// or not in the window. The hook log names the dialog on screen; when a subagent made
+    /// several calls that each need permission, the newest open call is queued behind it and
+    /// not on screen (see `DialogAttribution`). The default accepts the newest open call only
+    /// when it is the named one, which is the reading before this existed.
+    func openPrompt(inSubagentTail lines: [SourceLine], named: String) -> OpenPrompt?
+
+    /// The same, for a window of the tab's own transcript.
+    func openPrompt(inTranscriptTail lines: [SourceLine], named: String) -> OpenPrompt?
 }
 
 extension AgentOpenPromptReader {
+    func openPrompt(inSubagentTail lines: [SourceLine], named: String) -> OpenPrompt? {
+        openPrompt(inSubagentTail: lines).flatMap { $0.callID == named ? $0 : nil }
+    }
+
+    func openPrompt(inTranscriptTail lines: [SourceLine], named: String) -> OpenPrompt? {
+        openPrompt(inTranscriptTail: lines, activity: .waiting).flatMap { $0.callID == named ? $0 : nil }
+    }
+
     func openPrompt(inTranscriptAt url: URL, tail lines: [SourceLine], activity: SessionActivity?) -> OpenPrompt? {
         openPrompt(inTranscriptTail: lines, activity: activity)
     }
@@ -791,6 +817,11 @@ extension AgentAdapter {
     static var interruptKey: AgentInterruptKey { .escape }
 
     static var trustScreen: AgentTrustScreen? { nil }
+
+    /// No CLI option for the address: the plain sign-in. See the requirement's own comment.
+    func loginInvocation(for account: AgentAccount, expecting email: String?) -> LoginInvocation {
+        loginInvocation(for: account)
+    }
 
     /// Nothing beyond the account binding, for an agent that reports no lifecycle of its own.
     /// Codex takes this default: its readiness comes from rollout evidence on disk, which

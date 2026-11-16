@@ -55,7 +55,8 @@ extension FleetModel: VoiceFleetPort {
         if let open = wire.openPrompt?.prompt { return completion(vetoed(open, for: session)) }
         latestItems(for: session) { [weak self] result in
             let derived = (try? result.get()).flatMap {
-                OpenPrompt.find(in: $0, agent: wire.agent, activity: wire.activity)
+                OpenPrompt.find(in: $0, agent: wire.agent, activity: wire.activity,
+                                named: wire.openPromptCall.callID)
             }
             completion(self?.vetoed(derived, for: session))
         }

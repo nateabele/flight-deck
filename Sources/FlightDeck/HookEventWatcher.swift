@@ -62,7 +62,7 @@ final class HookEventWatcher {
     /// than from `init`, which runs while `SessionStore` is still wiring this watcher in.
     private var restoredDialogs: [DialogAttribution.Change]
     /// The pending set as last written to `dialogsURL`, so only a change writes.
-    private var persistedDialogs: [UUID: PendingDialog]
+    private var persistedDialogs: [UUID: [PendingDialog]]
     private let dialogsURL: URL
 
     /// How much of the backlog a launch replays into the attribution. The log rotates at
@@ -154,23 +154,31 @@ final class HookEventWatcher {
 
     static let dialogsFileName = "pending-dialogs.json"
 
-    private static func loadDialogs(_ url: URL) -> [UUID: PendingDialog] {
-        guard let data = try? Data(contentsOf: url),
-              let raw = try? JSONDecoder().decode([String: PendingDialog].self, from: data)
-        else { return [:] }
-        var dialogs: [UUID: PendingDialog] = [:]
-        for (key, dialog) in raw {
+    /// Each conversation's queue of raised dialogs, front first (see `DialogAttribution`). A
+    /// file from a build that kept one dialog per conversation is read as a queue of one.
+    private static func loadDialogs(_ url: URL) -> [UUID: [PendingDialog]] {
+        guard let data = try? Data(contentsOf: url) else { return [:] }
+        let raw: [String: [PendingDialog]]
+        if let queues = try? JSONDecoder().decode([String: [PendingDialog]].self, from: data) {
+            raw = queues
+        } else if let single = try? JSONDecoder().decode([String: PendingDialog].self, from: data) {
+            raw = single.mapValues { [$0] }
+        } else {
+            return [:]
+        }
+        var dialogs: [UUID: [PendingDialog]] = [:]
+        for (key, queue) in raw {
             // The agent id reaches a path in `PromptService`; one that fails validation is
             // dropped here the way `HookEventRecord.decode` drops it from a log line.
-            guard let id = UUID(uuidString: key),
-                  dialog.agentID.map(SubagentID.isValid) ?? true else { continue }
-            dialogs[id] = dialog
+            let valid = queue.filter { $0.agentID.map(SubagentID.isValid) ?? true }
+            guard let id = UUID(uuidString: key), !valid.isEmpty else { continue }
+            dialogs[id] = valid
         }
         return dialogs
     }
 
     private func persistDialogsIfChanged() {
-        let current = attribution.pendingDialogs
+        let current = attribution.pendingQueues
         guard current != persistedDialogs else { return }
         if current.isEmpty {
             try? FileManager.default.removeItem(at: dialogsURL)
@@ -199,9 +207,23 @@ final class HookEventWatcher {
     /// Drops a conversation's attributed dialog once `SessionStore` has seen the wait it was
     /// raised for end. The hook log cannot clear one dismissed with Esc (no hook fires), and
     /// without this such an entry would be persisted and restored by every later launch.
-    func forgetDialog(_ sessionID: UUID) {
-        attribution.forget(sessionID)
+    ///
+    /// Only the FRONT of the queue: the wait that ended was for the dialog on screen, and any
+    /// dialog queued behind it is the next one claude draws. Returns that next dialog.
+    @discardableResult
+    func forgetDialog(_ sessionID: UUID) -> PendingDialog? {
+        let next = attribution.retireFront(sessionID)
         persistDialogsIfChanged()
+        return next
+    }
+
+    /// Drops one call the Mac has just answered, so the next queued dialog is named at once
+    /// rather than after the answered call's tool finishes. Returns the new front.
+    @discardableResult
+    func resolveDialog(_ sessionID: UUID, callID: String) -> PendingDialog? {
+        let next = attribution.resolve(sessionID, callID: callID)
+        persistDialogsIfChanged()
+        return next
     }
 
     func start() {
@@ -284,7 +306,7 @@ final class HookEventWatcher {
         restoredDialogs = []
         for line in lines {
             guard let record = HookEventRecord.decode(line) else { continue }
-            if let change = attribution.apply(record) { dialogChanges.append(change) }
+            dialogChanges.append(contentsOf: attribution.apply(record))
             let current = readiness[record.sessionID] ?? .unknown
             let next = ComposerReadiness.applying(record.event, to: current)
             guard next != current else { continue }

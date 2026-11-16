@@ -97,6 +97,8 @@ extension AccountResolutionError {
             "the \(agent.displayName) account chosen for this project no longer exists — choose another in Settings → Projects, or on the role in the Rounds editor"
         case .poolUnavailable(let pool, let agent):
             "the \(agent.displayName) pool chosen for this project (\(pool)) has no account to use — choose another in Settings → Projects, or on the role in the Rounds editor"
+        case .accountMismatched(let account):
+            "“\(account.displayName)” is signed in as \(account.observedIdentity?.email ?? "someone else"), not \(account.pinnedIdentity?.email ?? "the login it was set up with") — fix it in Settings → Accounts, or choose another account in Settings → Projects"
         }
     }
 }
@@ -190,6 +192,8 @@ extension AccountResolver: AccountResolving {
             return AccountBilling(text: Self.name(resolution.account, agent: agent), choice: resolution.account.map { .account($0.id) })
         case .failure(.accountMissing): return AccountBilling(text: "a removed account", problem: true)
         case .failure(.poolUnavailable): return AccountBilling(text: "an unusable pool", problem: true)
+        case .failure(.accountMismatched(let account)):
+            return AccountBilling(text: "“\(account.displayName)”, signed in as someone else", problem: true)
         }
     }
 

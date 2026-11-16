@@ -403,6 +403,17 @@ public enum CLIHelp {
                     options: [("--session S", "the session (default: self)")],
                     examples: ["flightdeck account switch My Work"]
                 ),
+                Page(
+                    name: "account pick", summary: "open Flight Deck's account picker for a session",
+                    usage: ["flightdeck account pick [--session S]"],
+                    about: """
+                    Shows Flight Deck's own account picker over session S's tab, where one click moves
+                    its conversation to another account or pool. Answers at once; the move, if the
+                    user chooses one, happens in the app. What codex and grok tabs run for
+                    /switch-account, since neither lets Flight Deck draw a menu in its screen.
+                    """,
+                    options: [("--session S", "the session (default: self)")]
+                ),
             ]
         ),
         Section(

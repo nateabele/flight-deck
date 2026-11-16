@@ -82,6 +82,9 @@ final class PreferencesStore: ObservableObject {
         // comparison below and reaches disk on the launch that performs it, rather than
         // waiting for the user's next preference edit.
         migrated.purgeRemovedAccounts()
+        // After the purge, so a tombstone is never pinned, and after seeding, which is what
+        // gives a first launch's accounts the cached identity this pins them to.
+        migrated.migrateAccountPinsIfNeeded()
         migrated.migrateProjectSettingsIfNeeded()
         migrated.migrateGlobalFlagsIfNeeded()
         // Probes for an installed terminal, so it is done here rather than in the `tools`
@@ -374,6 +377,12 @@ final class PreferencesStore: ObservableObject {
     /// (gemini has only its built-in account — `AccountList.addRefusal(for:)`) and adds nothing.
     @discardableResult
     func addAccount(_ account: AgentAccount) -> String? {
+        // Added already signed in: it is registered as that login. One added before its first
+        // sign-in has nothing to pin and takes its pin from its first identity read.
+        var account = account
+        if account.pinnedIdentity?.loginKey == nil, account.cachedIdentity?.loginKey != nil {
+            account.pinnedIdentity = account.cachedIdentity
+        }
         do throws(AccountListError) {
             try updateAccountList { list throws(AccountListError) in try list.add(account) }
             return nil
@@ -391,32 +400,54 @@ final class PreferencesStore: ObservableObject {
     func relocateAccount(id: UUID, to home: URL) {
         guard let index = preferences.accounts.firstIndex(where: { $0.id == id }) else { return }
         preferences.accounts[index].home = home
-        preferences.accounts[index].cachedIdentity =
-            AccountDirectory.identity(atHome: home, agent: preferences.accounts[index].agent)
+        // A different folder is a different login by the user's own hand, so this RE-pins
+        // rather than reading the new folder against the old pin and calling it a mismatch.
+        let identity = AccountDirectory.identity(atHome: home, agent: preferences.accounts[index].agent)
+        preferences.accounts[index].cachedIdentity = identity
+        preferences.accounts[index].pinnedIdentity = identity
+        preferences.accounts[index].observedIdentity = nil
     }
 
-    /// Re-reads every live account's identity from its home, and writes only the ones whose
-    /// email or organization changed.
+    /// One account's identity as `refreshAccountIdentities` read it.
+    struct AccountIdentityChange: Equatable {
+        var id: UUID
+        var reading: AccountPinPolicy.Reading
+    }
+
+    /// Re-reads live accounts' identities from their homes and applies each to its pin
+    /// (`AccountPinPolicy`): a login that is not the pinned one is RECORDED as a mismatch
+    /// rather than written over the label. Returns one change per account examined, so the
+    /// caller can notify on a new mismatch and snapshot the credentials of a verified one.
     ///
     /// A login is done by the agent itself, in a tab, and nothing tells Flight Deck when it
-    /// finishes: before this, identity was read only at seed and relocate, so an account added
-    /// before its first sign-in said "Not signed in" under a home that plainly held the login.
-    /// `readAt` is ignored in the comparison because the Accounts pane calls this on a timer
-    /// and every preferences write is persisted — rewriting an unchanged identity would save
-    /// the blob every tick.
-    func refreshAccountIdentities() {
+    /// finishes, so this runs on the Accounts pane's timer, before a tab launches or resumes
+    /// on an account, and when a tab ends a turn. `only` narrows it to those accounts (the
+    /// launch and turn-end callers know which one they care about); nil is every live one.
+    ///
+    /// Writes only what changed: every preferences write is persisted, and `readAt` is ignored
+    /// by the comparison, so an unchanged login does not save the blob every tick.
+    @discardableResult
+    func refreshAccountIdentities(only ids: Set<UUID>? = nil, relabelsSignedOut: Bool = true) -> [AccountIdentityChange] {
         var accounts = preferences.accounts
-        var changed = false
-        for index in accounts.indices where !accounts[index].isRemoved {
+        var changes: [AccountIdentityChange] = []
+        var dirty = false
+        for index in accounts.indices where !accounts[index].isRemoved && ids?.contains(accounts[index].id) != false {
             let read = AccountDirectory.identity(atHome: accounts[index].home, agent: accounts[index].agent)
-            let cached = accounts[index].cachedIdentity
-            guard read?.email != cached?.email || read?.organization != cached?.organization
-                    || (read == nil) != (cached == nil)
-            else { continue }
-            accounts[index].cachedIdentity = read
-            changed = true
+            let reading = AccountPinPolicy.apply(read, to: &accounts[index], relabelsWhenSignedOut: relabelsSignedOut)
+            dirty = dirty || reading.changed
+            changes.append(AccountIdentityChange(id: accounts[index].id, reading: reading))
         }
-        if changed { preferences.accounts = accounts }
+        if dirty { preferences.accounts = accounts }
+        return changes
+    }
+
+    /// Re-pins `id` to the login its folder holds now, optionally renaming it. The "accept" fix.
+    func acceptObservedIdentity(id: UUID, rename name: String? = nil) {
+        guard let index = preferences.accounts.firstIndex(where: { $0.id == id }),
+              preferences.accounts[index].isMismatched else { return }
+        AccountPinPolicy.acceptObserved(&preferences.accounts[index])
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty { preferences.accounts[index].displayName = trimmed }
     }
 
     /// Tombstones the account AND drops every project assignment naming it, so nothing is left

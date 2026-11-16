@@ -10,7 +10,7 @@ import XCTest
 final class AccountSwitchTests: XCTestCase {
     // MARK: Fixture
 
-    private final class Daemons: DaemonControlling {
+    fileprivate final class Daemons: DaemonControlling {
         var terminated: [UUID] = []
         func isLive(_ id: UUID) -> Bool { false }
         func isLive(socketPath: String) -> Bool { false }
@@ -24,21 +24,21 @@ final class AccountSwitchTests: XCTestCase {
         func cont(_ id: UUID) {}
     }
 
-    private final class Notices: Notifying {
+    fileprivate final class Notices: Notifying {
         var posted: [(id: UUID, title: String, body: String)] = []
         func requestAuthorization() {}
         func notify(sessionID: UUID, title: String, subtitle: String, body: String) { posted.append((sessionID, title, body)) }
         func withdraw(sessionID: UUID) {}
     }
 
-    private final class Provider: SurfaceProvider {
+    fileprivate final class Provider: SurfaceProvider {
         var configs: [Ghostty.SurfaceConfiguration] = []
         func makeSurface(_ config: Ghostty.SurfaceConfiguration) -> Ghostty.SurfaceView? { configs.append(config); return nil }
         func tick() {}
         var defaultFontSize: Float { 12 }
     }
 
-    private final class Reporter: AgentLaunchFailureReporting {
+    fileprivate final class Reporter: AgentLaunchFailureReporting {
         func report(_ error: AgentLaunchError) {}
     }
 
@@ -61,6 +61,34 @@ final class AccountSwitchTests: XCTestCase {
         func readViewport() -> String? {
             let rule = String(repeating: "─", count: 40)
             return [rule, row, rule, "  ? for shortcuts"].joined(separator: "\n")
+        }
+    }
+
+    /// What grok draws under a prompt its hook blocked (`GrokScreen.hookBlockedCardDiscardKey`),
+    /// or a bare composer once it is gone. `digitDiscards` models a grok where the digit alone
+    /// discards, so a following Return would go to the composer.
+    private final class GrokBlockedCard: TextInjecting {
+        var showsCard: Bool
+        let digitDiscards: Bool
+        private(set) var keys: [Character] = []
+        private(set) var returns = 0
+        private(set) var reads = 0
+        init(showsCard: Bool, digitDiscards: Bool = false) { self.showsCard = showsCard; self.digitDiscards = digitDiscards }
+        func sendText(_ text: String) {}
+        func sendReturn() { returns += 1; showsCard = false }
+        func sendKillLine() {}
+        func sendYank() {}
+        func sendArrowDown() {}
+        func sendArrowUp() {}
+        func sendTab() {}
+        func sendEscape() {}
+        func sendCharacterKey(_ character: Character) { keys.append(character); if digitDiscards { showsCard = false } }
+        func sendControlKey(_ letter: Character) {}
+        func readViewport() -> String? {
+            reads += 1
+            return showsCard
+                ? ["  ┃ /switch-account work@example.com", "  ┃", "  ┃ 1 Edit", "  ┃ 2 Resend", "  ┃ 3 Discard"].joined(separator: "\n")
+                : "╭──────╮\n│ ❯    │\n╰──────╯"
         }
     }
 
@@ -619,6 +647,100 @@ final class AccountSwitchTests: XCTestCase {
         XCTAssertTrue(rig.notices.posted.last?.title.contains("Could not move") ?? false)
     }
 
+    // MARK: account.pick
+
+    func testAPickSelectsTheTabAndPresentsThePicker() {
+        let rig = rig()
+        let result = rig.store.requestAccountPick(rig.tab.id)
+        XCTAssertTrue(result.ok, result.message)
+        XCTAssertNil(result.to, "nothing moves until the user chooses")
+        XCTAssertEqual(rig.store.accountPickRequest?.session, rig.tab.id)
+        XCTAssertEqual(rig.store.selectedSessionID, rig.tab.id)
+        XCTAssertTrue(rig.store.rollingOver.isEmpty)
+    }
+
+    func testAPickOfATabThatCannotMoveIsRefusedAndOpensNothing() {
+        let rig = rig()
+        XCTAssertFalse(rig.store.requestAccountPick(UUID()).ok)
+        XCTAssertNil(rig.store.accountPickRequest)
+
+        rig.store.injectorOverride = Composer("❯")
+        XCTAssertTrue(rig.store.requestAccountSwitch(rig.tab.id, target: "Second").ok, "a move is under way")
+        let busy = rig.store.requestAccountPick(rig.tab.id)
+        XCTAssertFalse(busy.ok)
+        XCTAssertTrue(busy.message.contains("already moving"), busy.message)
+        XCTAssertNil(rig.store.accountPickRequest)
+
+        let gemini = self.rig(agent: .gemini)
+        let refused = gemini.store.requestAccountPick(gemini.tab.id)
+        XCTAssertFalse(refused.ok)
+        XCTAssertTrue(refused.message.contains("cannot carry a conversation"), refused.message)
+        XCTAssertNil(gemini.store.accountPickRequest)
+    }
+
+    /// The picker's own row calls the same `requestAccountSwitch` the CLI does.
+    func testChoosingInThePickerMovesTheTab() async {
+        let rig = rig()
+        rig.store.injectorOverride = Composer("❯")
+        XCTAssertTrue(rig.store.requestAccountPick(rig.tab.id).ok)
+        let answer = rig.store.requestAccountSwitch(rig.tab.id, target: "Second")
+        XCTAssertEqual(answer.to, "Second")
+        await settle(rig)
+        XCTAssertEqual(session(rig)?.accountID, rig.second.id)
+    }
+
+    private func waitFor(_ what: String, _ condition: () -> Bool) async {
+        for _ in 0..<2000 where !condition() { try? await Task.sleep(nanoseconds: 1_000_000) }
+        XCTAssertTrue(condition(), what)
+    }
+
+    func testAGrokBlockedPromptCardIsDiscardedWithItsKeyThenReturn() async {
+        let rig = rig(agent: .grok)
+        rig.store.grokBlockedCardPoll = .milliseconds(1)
+        let screen = GrokBlockedCard(showsCard: true)
+        rig.store.injectorOverride = screen
+        XCTAssertTrue(rig.store.requestAccountPick(rig.tab.id).ok)
+        await waitFor("the card was discarded") { screen.returns == 1 }
+        XCTAssertEqual(screen.keys, ["3"])
+        XCTAssertFalse(screen.showsCard)
+    }
+
+    /// A digit that already discarded the card must not be followed by a Return: it would go to the
+    /// composer, and submit whatever draft the user had there.
+    func testNoReturnFollowsADigitThatAlreadyDiscardedTheCard() async {
+        let rig = rig(agent: .grok)
+        rig.store.grokBlockedCardPoll = .milliseconds(1)
+        let screen = GrokBlockedCard(showsCard: true, digitDiscards: true)
+        rig.store.injectorOverride = screen
+        XCTAssertTrue(rig.store.requestAccountPick(rig.tab.id).ok)
+        await waitFor("the digit was sent") { !screen.keys.isEmpty }
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(screen.keys, ["3"])
+        XCTAssertEqual(screen.returns, 0)
+    }
+
+    func testNothingIsTypedWhenNoBlockedPromptCardAppears() async {
+        let rig = rig(agent: .grok)
+        rig.store.grokBlockedCardPoll = .milliseconds(1)
+        let screen = GrokBlockedCard(showsCard: false)
+        rig.store.injectorOverride = screen
+        XCTAssertTrue(rig.store.requestAccountSwitch(rig.tab.id, target: "no such account").ok == false)
+        await waitFor("the screen was watched") { screen.reads >= SessionStore.grokBlockedCardAttempts }
+        XCTAssertTrue(screen.keys.isEmpty)
+        XCTAssertEqual(screen.returns, 0)
+    }
+
+    func testOtherAgentsNeverLookForTheCard() async {
+        let rig = rig()
+        rig.store.grokBlockedCardPoll = .milliseconds(1)
+        let screen = GrokBlockedCard(showsCard: true)
+        rig.store.injectorOverride = screen
+        XCTAssertTrue(rig.store.requestAccountPick(rig.tab.id).ok)
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(screen.reads, 0)
+        XCTAssertTrue(screen.keys.isEmpty)
+    }
+
     // MARK: Control scope
 
     func testControlScopeAllowsOnlyOwnTabSwitchesUnderOwnSession() {
@@ -637,16 +759,31 @@ final class AccountSwitchTests: XCTestCase {
                       "listing reads only")
     }
 
+    /// A pick puts a window in front of the user and leads to a move, so it is scoped like a switch.
+    func testControlScopeTreatsAPickLikeASwitch() {
+        let me = UUID(), other = UUID()
+        XCTAssertTrue(ControlScope.permits(.accountPick(session: me), level: .ownSession, caller: .session(me)))
+        XCTAssertFalse(ControlScope.permits(.accountPick(session: other), level: .ownSession, caller: .session(me)))
+        XCTAssertTrue(ControlScope.permits(.accountPick(session: other), level: .full, caller: .session(me)))
+        XCTAssertTrue(ControlScope.permits(.accountPick(session: other), level: .ownSession, caller: .human))
+        XCTAssertFalse(ControlScope.permits(.accountPick(session: me), level: .readOnly, caller: .session(me)))
+        XCTAssertFalse(ControlScope.permits(.accountPick(session: me), level: .ownSession, caller: .invalid))
+        XCTAssertFalse(ControlScope.permits(.accountPick(session: me), level: .full, caller: .intakeRunner(UUID())))
+    }
+
     // MARK: Wire
 
     func testTheAccountRequestsAndRepliesRoundTripTheWire() throws {
         let id = UUID()
-        for request in [FleetRequest.accountList(session: id), .accountSwitch(session: id, target: "a b@c.d")] {
+        for request in [FleetRequest.accountList(session: id), .accountSwitch(session: id, target: "a b@c.d"), .accountPick(session: id)] {
             let data = try JSONEncoder().encode(request)
             XCTAssertEqual(try JSONDecoder().decode(FleetRequest.self, from: data), request)
         }
         let json = try XCTUnwrap(String(data: JSONEncoder().encode(FleetRequest.accountSwitch(session: id, target: "t")), encoding: .utf8))
         XCTAssertTrue(json.contains("\"op\":\"account.switch\""), json)
+        let pick = try XCTUnwrap(String(data: JSONEncoder().encode(FleetRequest.accountPick(session: id)), encoding: .utf8))
+        XCTAssertTrue(pick.contains("\"op\":\"account.pick\""), pick)
+        XCTAssertTrue(pick.contains(id.uuidString), pick)
         let choices = WireAccountChoices(agent: "claude", current: "a", assignedPool: nil, pools: [
             WireAccountPoolChoice(id: "p", label: "P", isAssigned: false, members: [
                 WireAccountChoice(id: "a", displayName: "A", email: nil, state: "unknown", isCurrent: true),
@@ -714,6 +851,217 @@ final class AccountSwitchTests: XCTestCase {
         await settle(rig)
         XCTAssertEqual(session(rig)?.accountID, rig.second.id)
     }
+
+    /// `account.pick` over the real socket: answered with the shared result frame at once, the
+    /// picker is requested in the app, and another tab's token is out of scope.
+    func testPickRoundTripsOverTheLocalControlSocket() async throws {
+        let rig = rig()
+        let harness = FleetTestHarness(store: rig.store)
+        let path = "/tmp/fdpick-\(UUID().uuidString.prefix(8)).sock"
+        try await harness.service.startLocal(at: URL(fileURLWithPath: path))
+        defer { harness.service.stop(); unlink(path) }
+
+        func ask(_ request: FleetRequest, caller: String? = nil) async throws -> ServerFrame {
+            let client = FleetClient(localCaller: caller)
+            defer { client.disconnect() }
+            var cid: Int?
+            var reply: ServerFrame?
+            let ready = XCTestExpectation(description: "snapshot"); ready.assertForOverFulfill = false
+            let answered = XCTestExpectation(description: "reply")
+            client.onFrame = { frame in
+                if case .snapshot = frame { ready.fulfill() }
+                if let cid, frame.correlationID == cid { reply = frame; answered.fulfill() }
+            }
+            client.connect(toLocal: path, lastSeq: 0)
+            await XCTWaiter().fulfillment(of: [ready], timeout: 5)
+            cid = client.send(request)
+            await XCTWaiter().fulfillment(of: [answered], timeout: 5)
+            return try XCTUnwrap(reply)
+        }
+
+        harness.service.scopeLevel = { .ownSession }
+        let stranger = ControlEnvironment.token(for: UUID(), secret: harness.service.controlSecret)
+        guard case .err(_, "out_of_scope", _) = try await ask(.accountPick(session: rig.tab.id), caller: stranger)
+        else { return XCTFail("a tab may not open another tab's picker") }
+        XCTAssertNil(rig.store.accountPickRequest)
+
+        let own = ControlEnvironment.token(for: rig.tab.id, secret: harness.service.controlSecret)
+        guard case .accountSwitched(_, let result) = try await ask(.accountPick(session: rig.tab.id), caller: own)
+        else { return XCTFail("expected the pick result") }
+        XCTAssertTrue(result.ok, result.message)
+        XCTAssertEqual(rig.store.accountPickRequest?.session, rig.tab.id)
+        XCTAssertTrue(rig.store.rollingOver.isEmpty, "a pick moves nothing")
+
+        guard case .accountSwitched(_, let unknown) = try await ask(.accountPick(session: UUID()), caller: nil)
+        else { return XCTFail("expected a refusal") }
+        XCTAssertFalse(unknown.ok)
+    }
+}
+
+// MARK: - The built `flightdeck account prompt-hook`, against a real control socket
+
+/// The hook verb as codex and grok run it: the real `flightdeck` binary from the built app, a
+/// payload on stdin, and a real Flight Deck control socket (`FleetTestHarness`) behind it.
+@MainActor
+final class AccountPromptHookBinaryTests: XCTestCase {
+    private var harness: FleetTestHarness!
+    private var path = ""
+    private var store: SessionStore!
+    private var tab: Session!
+    private var second: AgentAccount!
+
+    private func binary() throws -> URL {
+        var url = Bundle(for: type(of: self)).bundleURL
+        while url.pathExtension != "app" {
+            let parent = url.deletingLastPathComponent()
+            guard parent.path != url.path else { throw XCTSkip("test bundle is not inside a built app") }
+            url = parent
+        }
+        let cli = url.appendingPathComponent("Contents/MacOS/flightdeck")
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: cli.path), "no flightdeck at \(cli.path)")
+        return cli
+    }
+
+    /// Stubs for the daemon, the notifier and the launch-failure alert, as `AccountSwitchTests.rig`
+    /// uses: without them a grok tab that cannot launch here is closed again before the test asks for it.
+    private var retained: [AnyObject] = []
+
+    override func setUp() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hook-bin-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for name in ["first", "second"] {
+            try FileManager.default.createDirectory(at: dir.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let first = AgentAccount(agent: .grok, displayName: "First", home: dir.appendingPathComponent("first"))
+        second = AgentAccount(agent: .grok, displayName: "Second", home: dir.appendingPathComponent("second"),
+                              cachedIdentity: AccountIdentity(email: "second@example.com"))
+        let preferences = PreferencesStore(persistence: nil)
+        preferences.preferences.accountList = AccountList(entries: [.account(first), .account(second)])
+        let provider = AccountSwitchTests.Provider()
+        retained = [provider]
+        store = SessionStore(provider: provider, persistence: nil, preferences: preferences,
+                             daemonControl: AccountSwitchTests.Daemons())
+        store.launchFailureReporter = AccountSwitchTests.Reporter()
+        store.notifier = AccountSwitchTests.Notices()
+        store.sleepProbeQueue = nil
+        store.statusRootOverride = dir.appendingPathComponent("status")
+        store.hookEventDirectoryOverride = dir.appendingPathComponent("hooks")
+        let ledger = CapacityLedger(now: { Date() })
+        ledger.configure(pools: preferences.effectivePools,
+                         accounts: preferences.preferences.accounts.map(CapacityPreferences.accountRef))
+        store.accountResolver = AccountResolver(preferences: preferences, ledger: ledger)
+        store.accountSwitchDelay = .seconds(60)   // the move itself is not under test: it must not start
+        store.grokBlockedCardPoll = .milliseconds(1)
+        let project = dir.appendingPathComponent("project")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        tab = store.newSession(in: project, agent: .grok)
+        store.apply(.activity(.idle), to: tab.id)
+        harness = FleetTestHarness(store: store)
+        path = "/tmp/fdhook-\(UUID().uuidString.prefix(8)).sock"
+        try await harness.service.startLocal(at: URL(fileURLWithPath: path))
+    }
+
+    override func tearDown() async throws {
+        harness.service.stop(); unlink(path)
+    }
+
+    /// The hook as an agent runs it: no PATH to speak of, the socket by `--socket`.
+    private func run(_ agent: String, prompt: String, environment: [String: String], session: String? = nil,
+                     socket: String? = nil) async throws -> (status: Int32, out: String, err: String) {
+        var payload: [String: Any] = ["prompt": prompt, "hook_event_name": "UserPromptSubmit"]
+        if let session { payload["session_id"] = session }
+        let process = Process()
+        process.executableURL = try binary()
+        process.arguments = ["account", "prompt-hook", "--agent", agent, "--socket", socket ?? path]
+        process.environment = ["PATH": "/usr/bin:/bin"].merging(environment) { $1 }
+        let stdin = Pipe(), out = Pipe(), err = Pipe()
+        process.standardInput = stdin; process.standardOutput = out; process.standardError = err
+        try process.run()
+        stdin.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: payload))
+        try stdin.fileHandleForWriting.close()
+        return await Task.detached {
+            let outData = out.fileHandleForReading.readDataToEndOfFile()
+            let errData = err.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return (process.terminationStatus, String(decoding: outData, as: UTF8.self), String(decoding: errData, as: UTF8.self))
+        }.value
+    }
+
+    private func reason(_ out: String) throws -> String {
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any], out)
+        XCTAssertEqual(object["decision"] as? String, "block")
+        return try XCTUnwrap(object["reason"] as? String)
+    }
+
+    func testGrokBareBlocksThePromptAndOpensThePickerOnItsOwnTab() async throws {
+        let result = try await run("grok", prompt: "/switch-account", environment: ["FLIGHT_DECK_SESSION_ID": tab.id.uuidString])
+        XCTAssertEqual(result.status, 0, result.err)
+        XCTAssertEqual(try reason(result.out), "Choose an account in Flight Deck.")
+        XCTAssertEqual(store.accountPickRequest?.session, tab.id)
+        XCTAssertEqual(store.selectedSessionID, tab.id)
+    }
+
+    func testGrokWithAnArgumentSwitchesAndSaysSo() async throws {
+        let result = try await run("grok", prompt: "/switch-account second@example.com",
+                                   environment: ["FLIGHT_DECK_SESSION_ID": tab.id.uuidString])
+        XCTAssertEqual(result.status, 0, result.err)
+        XCTAssertTrue(try reason(result.out).hasPrefix("Moving this conversation to “Second”."), result.out)
+        XCTAssertNil(store.accountPickRequest, "an argument needs no picker")
+        XCTAssertTrue(store.rollingOver.contains(tab.id), "the move is scheduled")
+    }
+
+    func testARefusalIsTheBlockReason() async throws {
+        XCTAssertTrue(store.requestAccountSwitch(tab.id, target: "second@example.com").ok, "a move is under way")
+        let result = try await run("grok", prompt: "/switch-account", environment: ["FLIGHT_DECK_SESSION_ID": tab.id.uuidString])
+        XCTAssertEqual(result.status, 0, result.err)
+        XCTAssertEqual(try reason(result.out), "This conversation is already moving to another account.")
+        XCTAssertNil(store.accountPickRequest)
+        let unknown = try await run("grok", prompt: "/switch-account nobody@example.com",
+                                    environment: ["FLIGHT_DECK_SESSION_ID": tab.id.uuidString])
+        XCTAssertTrue(try reason(unknown.out).contains("already moving"), "the tab is still moving; that refusal comes first")
+    }
+
+    /// Everything that is not an answer is silence and exit 0: the agent is also run outside
+    /// Flight Deck, and a hook that prints or fails there blocks the user's own prompts.
+    func testEveryPathThatIsNotAnAnswerIsSilentAndExitsZero() async throws {
+        let inTab = ["FLIGHT_DECK_SESSION_ID": tab.id.uuidString]
+        for (agent, prompt, environment, session, socket) in [
+            ("grok", "fix the build", inTab, nil, nil),
+            ("grok", "/switch-accounts", inTab, nil, nil),
+            ("codex", "refactor this", [:], tab.pinnedConversationID.uuidString, nil),
+            // Ours, but no tab: grok outside Flight Deck.
+            ("grok", "/switch-account", [:], nil, nil),
+            ("grok", "/switch-account", ["FLIGHT_DECK_SESSION_ID": "not-a-uuid"], nil, nil),
+            // codex: no thread id, and a thread that is no tab's.
+            ("codex", "$flightdeck-switch-account", [:], nil, nil),
+            ("codex", "$flightdeck-switch-account", [:], UUID().uuidString, nil),
+            // The app is not running.
+            ("grok", "/switch-account", inTab, nil, "/tmp/fdhook-nobody-home.sock"),
+            ("codex", "$flightdeck-switch-account", [:], UUID().uuidString, "/tmp/fdhook-nobody-home.sock"),
+        ] as [(String, String, [String: String], String?, String?)] {
+            let result = try await run(agent, prompt: prompt, environment: environment, session: session, socket: socket)
+            XCTAssertEqual(result.status, 0, "\(agent) \(prompt): \(result.err)")
+            XCTAssertEqual(result.out + result.err, "", "\(agent) \(prompt) \(String(describing: socket))")
+        }
+        XCTAssertNil(store.accountPickRequest)
+    }
+
+    /// Garbage on stdin is not ours either.
+    func testUnreadableInputIsAllowed() async throws {
+        let process = Process()
+        process.executableURL = try binary()
+        process.arguments = ["account", "prompt-hook", "--agent", "codex"]
+        process.environment = ["PATH": "/usr/bin:/bin"]
+        let stdin = Pipe(), out = Pipe(), err = Pipe()
+        process.standardInput = stdin; process.standardOutput = out; process.standardError = err
+        try process.run()
+        stdin.fileHandleForWriting.write(Data("not json".utf8))
+        try stdin.fileHandleForWriting.close()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        XCTAssertTrue(out.fileHandleForReading.readDataToEndOfFile().isEmpty)
+        XCTAssertTrue(err.fileHandleForReading.readDataToEndOfFile().isEmpty)
+    }
 }
 
 /// `flightdeck account …`.
@@ -739,6 +1087,39 @@ final class AccountSwitchCLITests: XCTestCase {
     func testADashLedTargetGoesAfterTheLiteralSeparator() throws {
         XCTAssertEqual(try parse("account", "switch", "--", "-odd").command,
                        .accountSwitch(session: "self", target: "-odd"))
+    }
+
+    func testPickTakesAnOptionalSession() throws {
+        XCTAssertEqual(try parse("account", "pick").command, .accountPick(session: "self"))
+        XCTAssertEqual(try parse("account", "pick", "--session", "abcd1234").command, .accountPick(session: "abcd1234"))
+        XCTAssertThrowsError(try parse("account", "pick", "extra"))
+    }
+
+    func testPickPrintsTheAnswerAndARefusalIsExitOne() throws {
+        let tab = UUID()
+        for (reply, expectedCode, expectedOut, expectedErr) in [
+            (WireAccountSwitchResult(ok: true, message: "Choose an account in Flight Deck."), Int32(0),
+             ["Choose an account in Flight Deck."], [String]()),
+            (WireAccountSwitchResult(ok: false, message: "This tab is asleep."), Int32(1), [String](),
+             ["flightdeck: This tab is asleep."]),
+        ] {
+            var out: [String] = [], err: [String] = []
+            var code: Int32?
+            let transport = FakeTransport()
+            let runner = CLIRunner(invocation: try CLIArguments.parse(["account", "pick"]), transport: transport,
+                                   context: CLIContext(selfID: tab, cwd: "/", json: false, isTTY: false),
+                                   out: { out.append($0) }, err: { err.append($0) }, finish: { code = $0 },
+                                   schedule: { _, _ in })
+            runner.run()
+            transport.push(.snapshot(seq: 1, fleet: FleetSnapshot(projects: [
+                WireProject(id: UUID(), name: "p", path: "/p", sessions: [WireSession(id: tab, title: "t", agent: "grok")]),
+            ]), reason: .initial))
+            guard case .req(let cid, .accountPick(tab)) = transport.sent.last else { return XCTFail("\(transport.sent)") }
+            transport.push(.accountSwitched(cid: cid, reply))
+            XCTAssertEqual(code, expectedCode)
+            XCTAssertEqual(out, expectedOut)
+            XCTAssertEqual(err, expectedErr)
+        }
     }
 
     func testMissingPiecesAreUsageErrors() {

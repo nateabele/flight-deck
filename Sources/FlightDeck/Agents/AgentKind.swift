@@ -51,6 +51,12 @@ enum AgentEvent: Equatable, Sendable {
     /// this from its transcript's `isApiErrorMessage`; codex reads it from a `codex_error_info`
     /// field on its rollout's `task_complete` record — different shapes, same event.
     case apiError(SessionAPIError?)
+    /// This tab's login works again after a turn died on it — `/login` finished here, or the
+    /// model answered after an expired-login turn. The store resumes every OTHER tab on the
+    /// same login still stopped on `SessionAPIError.isLoginExpired`: the credential is shared,
+    /// so one refresh fixes them all, but each one's dead turn waits for someone to type.
+    /// Claude only; no other agent reports it.
+    case loginRestored
     /// What this tab's agent lifecycle says about whether its input box is there to type
     /// into. Unlike `.activity`, which reports what the agent is *doing*, this reports
     /// whether there is anything to talk to at all. See `ComposerReadiness`.

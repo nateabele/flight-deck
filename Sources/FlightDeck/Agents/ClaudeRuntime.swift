@@ -99,6 +99,7 @@ final class ClaudeRuntime: AgentRuntime {
                 onTitle: { subscribers.emit(.title($0)) },
                 onSubagentCount: { [weak self] in self?.fold($0, for: id) },
                 onAPIError: { subscribers.emit(.apiError($0)) },
+                onLoginRestored: { subscribers.emit(.loginRestored) },
                 onSignals: { subscribers.emit(.outputSignals($0)) },
                 // `onMessages` is passed unconditionally, never `nil` — so `wantsMessages` (see
                 // `Scan.read`'s doc comment, which the gate was written to serve) is

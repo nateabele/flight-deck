@@ -349,6 +349,15 @@ final class SessionTimelineModel {
     /// fetch computes its own anchor from `feed.newerAnchor` when it finally runs: two owed
     /// reads are the same read.
     @ObservationIgnored private var deferredNewer = false
+    /// An older page owed to the outbox: a message it holds may have become a turn ABOVE the
+    /// oldest page the feed holds, where no forward read can reach it
+    /// (`PromptOutbox.turnMayBeAbove`).
+    ///
+    /// **Set only by a page that landed, and cleared when it is spent.** Each page re-decides
+    /// it, so the read upwards ends by itself at the turn, at the send's time, or at the top.
+    /// A failed read sets nothing, so a Mac that refuses `.before` cannot hold this in a loop.
+    /// The next poll or chase that lands decides again.
+    @ObservationIgnored private var olderOwedToOutbox = false
     /// One deadline per send in flight, keyed by the send's own token.
     ///
     /// A table rather than the single `deadline` a fetch uses, because a person can tap Send
@@ -471,6 +480,10 @@ final class SessionTimelineModel {
         cacheSave?.cancel()
         cacheSave = nil
         cache?.removeTimeline(for: sessionID)
+        // The next read is `.latest`, which can land past a turn the outbox is still waiting
+        // on. See `PromptOutbox.feedDiscarded`. Guarded because a mutation notifies whether or
+        // not it changed anything (see the merge in `fetch`), and the outbox is usually empty.
+        if !outbox.entries.isEmpty { outbox.feedDiscarded() }
         rebuild()
     }
 
@@ -810,7 +823,10 @@ final class SessionTimelineModel {
     func send(_ raw: String) {
         guard let text = PromptText(raw) else { return }
         let token = UUID()
-        outbox.add(id: token, text: text.value, alreadyShowing: feed.items)
+        // Filed against the whole feed, not only its items: a feed that has read nothing yet
+        // (the first message to a new tab, whose transcript does not exist) gives the entry
+        // no place in the transcript, and the outbox has to know. See `olderOwedToOutbox`.
+        outbox.add(id: token, text: text.value, filedOn: feed)
         dispatch(token, text: text.value)
     }
 
@@ -1277,7 +1293,10 @@ final class SessionTimelineModel {
             // agent's order (transcript first, offer as the fallback) is unchanged.
             derived = offered
         } else {
-            derived = OpenPrompt.find(in: items, agent: agent, activity: activity) ?? offered
+            // `named`: the Mac's call, so a parallel batch's newest call is not mistaken for the
+            // dialog on screen (see `OpenPrompt.find`).
+            derived = OpenPrompt.find(in: items, agent: agent, activity: activity, named: call.callID)
+                ?? offered
         }
         let shown = Self.shown(derived: derived, call: call)
         note(derived: derived, macSays: call, shown: shown)
@@ -1547,8 +1566,13 @@ final class SessionTimelineModel {
                 // that holds it can arrive from any fetch: the `loadNewer` an ack triggers,
                 // a reader scrolling, or a return to a screen kept in `FleetModel`.
                 var outbox = outboxBefore
+                // A reset emptied the feed, and the `.latest` below jumps the way a first read
+                // does. Marked on this copy, which is the one assigned back.
+                if page.reset { outbox.feedDiscarded() }
                 outbox.reconcile(with: feed.items)
                 if outbox != outboxBefore { self.outbox = outbox }
+                // Decided again on every page that lands, so the read upwards stops by itself.
+                self.olderOwedToOutbox = outbox.turnMayBeAbove(feed)
                 // Recompute maintained state only when an input to it actually moved: the folded
                 // items, whether there is more history (drives the prefetch id), or the set of
                 // delivered outbox ghosts. A quiet 1.5s poll changes none of these and rebuilds
@@ -1659,12 +1683,23 @@ final class SessionTimelineModel {
     /// runway resumes from `olderAnchor` when that one lands, one page further along than it
     /// would have been.
     ///
+    /// **A page owed to the outbox comes between the two.** It is not the live edge, but it
+    /// is a message the reader sent that the detector will report as lost if nothing reads
+    /// the history above the first page the phone held (`olderOwedToOutbox`). The runway can
+    /// wait for it, and when it does, it has one page less left to fetch.
+    ///
     /// Terminates because every path either clears the flag it acted on or advances
     /// `olderRun`, and `fetch` re-enters here only through a completion.
     private func drain() {
         if deferredNewer {
             deferredNewer = false
             return loadNewer()
+        }
+        if olderOwedToOutbox {
+            olderOwedToOutbox = false
+            if feed.hasOlder, let anchor = feed.olderAnchor {
+                return fetch(anchor: anchor, older: true, quiet: true)
+            }
         }
         guard wantsOlder else { return }
         guard olderRun < Self.prefetchPages, feed.hasOlder, let anchor = feed.olderAnchor

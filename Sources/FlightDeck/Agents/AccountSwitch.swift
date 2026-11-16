@@ -85,6 +85,10 @@ extension AccountResolver {
 
         if let account = accountHits.first {
             if account.id == current?.id { return .stay(account) }
+            // A move there would start the conversation as whoever is signed in over that home.
+            if account.isMismatched {
+                return .refuse("“\(account.displayName)” is signed in as \(account.observedIdentity?.email ?? "someone else"), not \(account.pinnedIdentity?.email ?? "the login it was set up with"), so nothing moves there. Fix it in Settings → Accounts first.")
+            }
             let note = headroomState(of: account) == .overHard
                 ? "“\(account.displayName)” is over its hard limit; moving there anyway because you asked." : nil
             return .move(to: account, note: note)
@@ -134,8 +138,11 @@ extension AccountResolver {
     func choices(agent: AgentID, project: String, current: AgentAccount?) -> WireAccountChoices {
         let list = preferences.preferences.accountList
         let assigned = preferences.effectiveAssignment(for: agent, project: project)?.poolID
+        // A mismatched account is not offered as a place to move to (the tab's own is still
+        // named, as the one it runs on): see `switchDecision`.
+        func offered(_ a: AgentAccount) -> Bool { !a.isRemoved && a.agent == agent && (!a.isMismatched || a.id == current?.id) }
         func poolChoice(id: PoolID, label: String, members: [AgentAccount]) -> WireAccountPoolChoice? {
-            let members = members.filter { !$0.isRemoved && $0.agent == agent }
+            let members = members.filter(offered)
             guard !members.isEmpty else { return nil }
             return WireAccountPoolChoice(id: id.rawValue, label: label, isAssigned: id == assigned,
                                          members: members.map { choice($0, current: current) })
@@ -151,7 +158,7 @@ extension AccountResolver {
             pools = list.pools.filter { $0.agent == agent && $0.kind == .hosted }
                 .compactMap { poolChoice(id: $0.id, label: $0.label, members: $0.members) }
             unpooled = list.entries.compactMap { entry -> AgentAccount? in
-                guard case .account(let a) = entry, a.agent == agent, !a.isRemoved else { return nil }
+                guard case .account(let a) = entry, offered(a) else { return nil }
                 return a
             }
         }

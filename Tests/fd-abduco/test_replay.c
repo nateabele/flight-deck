@@ -23,8 +23,8 @@
 #include <sys/un.h>
 #include "protocol.h"
 
-/* Mirrors abduco.c's send_packet(): header (everything up to `u`) plus the
- * first `len` bytes of the union, as one write. */
+/* Mirrors abduco.c's packet framing (queue_packet()): header (everything up
+ * to `u`) plus the first `len` bytes of the union, as one write. */
 static int send_pkt(int fd, unsigned int type, const void *payload, size_t len) {
 	Packet p;
 	memset(&p, 0, sizeof p);
