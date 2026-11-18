@@ -37,6 +37,13 @@ final class FilePathLinksTests: XCTestCase {
         XCTAssertEqual(paths("Edited `docs/MOBILE.md` and `Foo.swift:7`."), ["docs/MOBILE.md (code)", "Foo.swift:7 (code)"])
     }
 
+    func testAPathThroughADotFolderIsACandidate() {
+        XCTAssertEqual(
+            paths("Open `/Users/me/app/.design-scratch/flow.html`, then .claude/plans/x.md or ~/.config/fish/config.fish"),
+            ["/Users/me/app/.design-scratch/flow.html (code)", ".claude/plans/x.md", "~/.config/fish/config.fish"]
+        )
+    }
+
     func testACodeSpanHoldingACommandIsNot() {
         XCTAssertEqual(paths("Run `cat docs/MOBILE.md` first"), [])
     }

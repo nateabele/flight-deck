@@ -29,11 +29,13 @@ enum FilePathLinks {
     }
 
     /// Path-shaped: optional `/`, `~/`, `./` or `../`, then segments, ending in a name with an
-    /// extension, then an optional `:42`, `:42:7` or `#L42-L50`. The lookarounds keep it from
-    /// starting mid-word, mid-URL (`://`), or mid-path, and from ending inside a longer token.
+    /// extension, then an optional `:42`, `:42:7` or `#L42-L50`. A folder may be a dot folder
+    /// (`.design-scratch/`, `.claude/`, `~/.config/`): agents write scratch files there all the
+    /// time. The lookarounds keep it from starting mid-word, mid-URL (`://`), or mid-path, and
+    /// from ending inside a longer token.
     /// Whether the extension is one the phone can show is `LocalFileLink.kind`'s call, after.
     private static let pathPattern = try! NSRegularExpression(pattern: #"""
-        (?<![\w/.~:@%=+-])(?:~/|\.{1,2}/|/)?(?:[\w@+-][\w.@+-]*/)*[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,10}(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?(?![\w/@+-]|\.[\w])
+        (?<![\w/.~:@%=+-])(?:~/|\.{1,2}/|/)?(?:\.?[\w@+-][\w.@+-]*/)*[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,10}(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?(?![\w/@+-]|\.[\w])
         """#)
     /// A single-line code span; `$2` is its content.
     static let codeSpanPattern = try! NSRegularExpression(pattern: #"(`+)([^`\n]+?)\1(?!`)"#)
