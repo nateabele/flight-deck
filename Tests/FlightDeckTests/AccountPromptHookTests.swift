@@ -458,6 +458,27 @@ final class SwitchAccountSkillTests: XCTestCase {
         XCTAssertTrue(text.hasPrefix("---\nname: switch-account\n"), "codex lists a skill by its frontmatter name")
         XCTAssertTrue(text.contains("flightdeck account pick"))
         XCTAssertTrue(text.contains("flightdeck account switch --"))
+        XCTAssertEqual(source.deletingLastPathComponent().lastPathComponent, "agent-skills")
+    }
+
+    /// claude loads every folder in the plugin's `skills/`, and refuses a function-hook command
+    /// that shares a name with one of them. The refusal threw out the whole `session.start` hook,
+    /// so neither `/switch-account` nor `/budget` registered in any claude tab.
+    func testNoSkillClaudeLoadsSharesANameWithACommandThePluginRegisters() throws {
+        let plugin = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "ClaudePlugin", withExtension: nil))
+        let fm = FileManager.default
+        let skills = Set(try fm.contentsOfDirectory(atPath: plugin.appendingPathComponent("skills").path))
+        let hooks = plugin.appendingPathComponent("hooks")
+        let pattern = try NSRegularExpression(pattern: #"export const command = \{\s*name: '([^']+)'"#)
+        var commands: Set<String> = []
+        for file in try fm.contentsOfDirectory(atPath: hooks.path) where file.hasSuffix(".tsx") {
+            let text = try String(contentsOf: hooks.appendingPathComponent(file), encoding: .utf8)
+            for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                commands.insert(String(text[Range(match.range(at: 1), in: text)!]))
+            }
+        }
+        XCTAssertEqual(commands, ["switch-account", "budget"])
+        XCTAssertTrue(skills.isDisjoint(with: commands), "skills/ shadows a command: \(skills.intersection(commands))")
     }
 
     func testThePluginShipsAnExecutablePromptHookScript() throws {

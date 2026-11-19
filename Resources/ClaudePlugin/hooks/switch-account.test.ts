@@ -29,8 +29,8 @@ const IN_TAB = { FLIGHT_DECK_SESSION_ID: 'tab-1', FLIGHTDECK_CLI: '/fd/flightdec
 type Ran = { argv: readonly string[]; env?: Record<string, string> }
 
 /** Wires the host-side nouns the module calls and returns what it did to them. */
-function host(on: On, cli: (argv: readonly string[]) => { exitCode: number; stdout?: string; stderr?: string }) {
-  const seen = { ran: [] as Ran[], registered: [] as string[], opened: [] as string[], closed: [] as string[], toasts: [] as string[] }
+function host(on: On, cli: (argv: readonly string[]) => { exitCode: number; stdout?: string; stderr?: string }, refuse: string[] = []) {
+  const seen = { ran: [] as Ran[], registered: [] as string[], opened: [] as string[], closed: [] as string[], toasts: [] as string[], logs: [] as string[] }
   on('process.run', (_$, e) => {
     seen.ran.push({ argv: e.argv, env: e.init?.env })
     const out = cli(e.argv)
@@ -40,6 +40,8 @@ function host(on: On, cli: (argv: readonly string[]) => { exitCode: number; stdo
   })
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('command.register', (_$, e) => {
+    // What claude says when a command shares a name with one of the plugin's skills.
+    if (refuse.includes(e.name)) throw new Error(`"/${e.name}" refused: it is the plugin's /flight-deck:${e.name}`)
     seen.registered.push(e.name)
     return { value: { command: e.name } }
   })
@@ -55,7 +57,10 @@ function host(on: On, cli: (argv: readonly string[]) => { exitCode: number; stdo
     seen.toasts.push(e.text)
     return { value: undefined }
   })
-  on('ui.log', () => ({ value: undefined }))
+  on('ui.log', (_$, e) => {
+    seen.logs.push(e.text)
+    return { value: undefined }
+  })
   return seen
 }
 
@@ -75,6 +80,14 @@ test('registers /switch-account and /budget inside a Flight Deck tab only', asyn
   const seen = host(on, () => ({ exitCode: 0 }))
   await startSession($)
   expect(seen.registered).toEqual(['switch-account', 'budget'])
+})
+
+test('a refused command costs only itself: the next still registers and session.start goes through', async ($, on) => {
+  mock.env(on, IN_TAB)
+  const seen = host(on, () => ({ exitCode: 0 }), ['switch-account'])
+  expect(await startSession($)).toEqual({ cwd: '/work' })
+  expect(seen.registered).toEqual(['budget'])
+  expect(seen.logs.some(line => line.includes('/switch-account was not registered'))).toBe(true)
 })
 
 test('registers nothing, and still lets session.start through, outside a Flight Deck tab', async ($, on) => {

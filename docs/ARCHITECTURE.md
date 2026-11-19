@@ -626,7 +626,10 @@ app updates. How each agent receives them, each probed against the installed CLI
 
 `/switch-account` is a hook, not a skill, in every agent; its `switch-account` skill (in the launch
 set, so in codex and grok, not in agy: `AgentOrientation.agySkills`) is only the model's fallback.
-Claude draws a pane from a function hook. Codex's and grok's TUIs draw nothing a third party can
+It ships in the plugin's `agent-skills/`, not `skills/`, so claude never loads it: claude refuses a
+function-hook command that shares a name with one of the same plugin's skills, and that refusal
+once threw out the whole `session.start` hook (`flight-deck.tsx` now registers each command on its
+own and logs a refusal). Claude draws a pane from a function hook. Codex's and grok's TUIs draw nothing a third party can
 fill, so each runs a blocking `UserPromptSubmit` hook, `scripts/prompt-hook.sh`, which hands the
 payload to `flightdeck account prompt-hook --agent codex|grok` (below). grok gets
 `$GROK_HOME/commands/switch-account.md` (its `/` menu lists flat `commands/*.md`) and

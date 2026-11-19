@@ -42,7 +42,11 @@ struct CodexBundledSkill: Sendable, Equatable {
     static let orchestrate = CodexBundledSkill(name: "orchestrate")
     static let sessionHistory = CodexBundledSkill(name: "session-history")
     static let codeIndex = CodexBundledSkill(name: "code-index")
-    static let switchAccount = CodexBundledSkill(name: "switch-account")
+    /// In `agent-skills/`, not `skills/`: claude loads every skill in the plugin's `skills/`, and
+    /// refuses to register a function-hook command whose name is one of the same plugin's skills.
+    /// A `skills/switch-account` made claude throw out the whole `session.start` hook that
+    /// registers `/switch-account` and `/budget`, in every claude tab.
+    static let switchAccount = CodexBundledSkill(name: "switch-account", sourceFolder: AgentOrientation.agentSkillsPath)
 
     /// Every skill an agent tab gets at launch. `peer-messaging` is not here: it is installed
     /// per tab by `PeerMessagingService`, once the tab can actually be reached.
@@ -71,6 +75,9 @@ struct CodexBundledSkill: Sendable, Equatable {
     /// The file whose presence makes the folder a skill (or plugin) rather than an empty or
     /// foreign folder. What `install` and `uninstall` key their ownership rules on.
     var marker = CodexBundledSkill.skillFile
+    /// The plugin folder the skill ships in: `skills` (claude loads it too) or `agent-skills`
+    /// (every agent but claude).
+    var sourceFolder = AgentOrientation.skillsPath
 
     private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "codex")
 
@@ -90,7 +97,7 @@ struct CodexBundledSkill: Sendable, Equatable {
     /// `scripts/test-unit.sh`, `Bundle.main` is the xctest tool, which never does).
     func bundledSource(bundle: Bundle) -> URL? {
         guard let folder = ClaudePluginLocation.directory(bundle: bundle)?
-            .appendingPathComponent("skills/\(name)", isDirectory: true),
+            .appendingPathComponent("\(sourceFolder)/\(name)", isDirectory: true),
               FileManager.default.fileExists(atPath: folder.appendingPathComponent(Self.skillFile).path)
         else { return nil }
         return folder

@@ -46,7 +46,7 @@ final class AgentOrientationTests: XCTestCase {
 
     func testOpenCodeGetsTheSkillsFolderAndTheOrientationFile() throws {
         let object = try decode(AgentOrientation.openCodeConfigContent(existing: nil, root: URL(fileURLWithPath: "/fd/plugin")))
-        XCTAssertEqual((object["skills"] as? [String: Any])?["paths"] as? [String], ["/fd/plugin/skills"])
+        XCTAssertEqual((object["skills"] as? [String: Any])?["paths"] as? [String], ["/fd/plugin/skills", "/fd/plugin/agent-skills"])
         XCTAssertEqual(object["instructions"] as? [String], ["/fd/plugin/context/session-start.md"])
     }
 
@@ -56,7 +56,7 @@ final class AgentOrientationTests: XCTestCase {
         XCTAssertEqual(object["model"] as? String, "ollama/qwen")
         XCTAssertEqual(object["instructions"] as? [String], ["mine.md", "/fd/plugin/context/session-start.md"])
         let skills = try XCTUnwrap(object["skills"] as? [String: Any])
-        XCTAssertEqual(skills["paths"] as? [String], ["/mine", "/fd/plugin/skills"])
+        XCTAssertEqual(skills["paths"] as? [String], ["/mine", "/fd/plugin/skills", "/fd/plugin/agent-skills"])
         XCTAssertEqual(skills["urls"] as? [String], ["https://x"])
     }
 

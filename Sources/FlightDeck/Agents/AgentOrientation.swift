@@ -20,7 +20,9 @@ import IntakeKit
 ///   (`GrokAdapter.rulesFlag`).
 ///
 /// `/switch-account` is not a skill but a hook, per agent (the `switch-account` skill is only its
-/// model fallback). Claude draws its own pane from a function hook (`hooks/switch-account.tsx`).
+/// model fallback, in `agent-skills/` so claude never loads it: claude refuses a plugin command
+/// that shares a name with one of the plugin's own skills). Claude draws its own pane from a
+/// function hook (`hooks/switch-account.tsx`).
 /// Neither codex nor grok lets a third party draw one, so each runs `scripts/prompt-hook.sh`,
 /// which blocks the prompt and has Flight Deck show its own picker (`AccountPromptHook`):
 /// - codex: a `UserPromptSubmit` hook in the `config` of `thread/start` and `thread/resume`
@@ -36,6 +38,8 @@ import IntakeKit
 enum AgentOrientation {
     static let contextPath = "context/session-start.md"
     static let skillsPath = "skills"
+    /// Skills for every agent but claude, which loads only `skills/`.
+    static let agentSkillsPath = "agent-skills"
 
     /// The plugin folder whose `skills/` and `context/` the agents are pointed at.
     static func root(bundle: Bundle = .main,
@@ -141,7 +145,7 @@ enum AgentOrientation {
     // MARK: - OpenCode
 
     /// `OPENCODE_CONFIG_CONTENT` for the server: `existing` (a value the user's environment already
-    /// set) with Flight Deck's skills folder appended to `skills.paths` and the orientation file to
+    /// set) with Flight Deck's two skills folders appended to `skills.paths` and the orientation file to
     /// `instructions`. opencode merges this layer over the user's own config files and joins
     /// `instructions` across layers (probed on 1.18.34), so nothing the user configured is
     /// replaced. An `existing` value that is not a JSON object is returned unchanged: a config we
@@ -154,10 +158,11 @@ enum AgentOrientation {
             }
             object = parsed
         }
-        let skills = root.appendingPathComponent(skillsPath, isDirectory: true).path
         let context = root.appendingPathComponent(contextPath).path
         var skillsTable = object["skills"] as? [String: Any] ?? [:]
-        skillsTable["paths"] = appending(skills, to: skillsTable["paths"])
+        for folder in [skillsPath, agentSkillsPath] {
+            skillsTable["paths"] = appending(root.appendingPathComponent(folder, isDirectory: true).path, to: skillsTable["paths"])
+        }
         object["skills"] = skillsTable
         object["instructions"] = appending(context, to: object["instructions"])
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]) else {
