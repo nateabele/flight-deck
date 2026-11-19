@@ -11,7 +11,7 @@ import Foundation
     func sendPrompt(_ command: FleetCommand, then completion: @escaping (Result<Void, FleetRequestError>) -> Void)
     func answerPrompt(_ command: FleetCommand, then completion: @escaping (Result<Void, FleetRequestError>) -> Void)
     func interrupt(_ id: UUID, then completion: @escaping (Result<Void, FleetRequestError>) -> Void)
-    /// The live timeline model's items when one exists, else one fetched latest page (oldest first).
+    /// One freshly fetched latest page (oldest first), even when a timeline model is open.
     func latestItems(for session: UUID, then completion: @escaping (Result<[TimelineItem], FleetRequestError>) -> Void)
     /// The live timeline model's `blockedPrompt`, else nil.
     func openPrompt(for session: UUID) -> OpenPrompt?
@@ -27,9 +27,10 @@ extension FleetModel: VoiceFleetPort {
         for session: UUID,
         then completion: @escaping (Result<[TimelineItem], FleetRequestError>) -> Void
     ) {
-        if let model = timelineModels[session] {
-            return completion(.success(model.feed.items))
-        }
+        // **Always fetched, never the open timeline model's feed.** Voice asks at busy -> idle,
+        // the same instant the timeline screen's own `loadNewer()` leaves, so that feed holds
+        // the user's turn and not yet the reply: every reply was read as "replied with code".
+        // A model whose screen is closed is staler still and would read an old reply.
         timelinePage(.timeline(session: session, anchor: .latest, limit: TimelineLimits.defaultLimit)) {
             completion($0.map(\.items))
         }

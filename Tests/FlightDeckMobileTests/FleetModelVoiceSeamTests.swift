@@ -176,6 +176,39 @@ final class FleetModelVoiceSeamTests: XCTestCase {
         }
     }
 
+    /// **The "replied with code" bug.** Voice asks for the reply at busy -> idle, the instant the
+    /// open timeline screen's own refresh leaves, so that screen's feed still holds the user's
+    /// turn and not the reply. Reading it found no reply and said "<title> replied with code.
+    /// It's on screen." for every voice turn on a session whose screen had been opened. The
+    /// voice read must ask the Mac, not trust the feed.
+    func testLatestItemsFetchesInsteadOfReadingAnOpenTimelineModelsStaleFeed() async throws {
+        let served = Box<[TimelineItem]>([
+            TimelineItem(id: "10#0", kind: .userTurn, status: .complete, body: .init(text: "Where was geo?")),
+        ])
+        let model = try await connectedModel()
+        server.onRequest = { [sessionID] _, cid, request, reply in
+            guard case .timeline = request else { return }
+            let items = served.current
+            reply(.page(cid: cid, TimelinePage(session: sessionID, items: items, start: 10,
+                                               end: 10 + items.count, hasMore: false, reset: false,
+                                               source: "fixture")))
+        }
+        let timeline = model.timelineModel(for: sessionID)
+        timeline.loadLatest()
+        try await waitUntil { timeline.feed.items.count == 1 }
+        XCTAssertEqual(timeline.feed.items.count, 1, "the open screen never loaded the user's turn")
+
+        // The reply lands on the Mac; the screen has not fetched it yet.
+        served.mutate { $0.append(TimelineItem(id: "11#0", kind: .assistantText, status: .complete,
+                                               body: .init(text: "On the old Launch Details rows."))) }
+
+        var result: Result<[TimelineItem], FleetRequestError>?
+        model.latestItems(for: sessionID) { result = $0 }
+        try await waitUntil { result != nil }
+        let items = try XCTUnwrap(try result?.get())
+        XCTAssertEqual(SpokenText.lastReply(in: items), "On the old Launch Details rows.")
+    }
+
     func testInterruptSendsInterruptSession() async throws {
         let commands = Box<[FleetCommand]>([])
         let model = try await connectedModel(commands: commands)
