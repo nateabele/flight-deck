@@ -1,6 +1,6 @@
 # Flight Control task ETAs and re-estimation — design
 
-Date: 2026-11-19 · Status: draft for review
+Date: 2026-11-19 · Status: approved
 
 ## 1. Why
 
@@ -25,8 +25,11 @@ will take, either before you release or while the swarm runs. The maintainer wan
 - **Caps:** overall `SwarmRecord.cap` (default 3, range 1–16, `LaunchSheet.swift:59,279`),
   per-pool caps (`poolCaps`), and account headroom (`LeasePolicy`). Hand-offs at the 0.95
   threshold restart a task on another account.
+- **Pause:** a swarm pause stops new claims, but running agents keep working
+  (`SwarmController.swift:180`). A swarm restored from disk comes back paused.
 - **`br` has a native estimate field:** `estimated_minutes`, set with `br create -e` and
-  `br update --estimate`. Flight Deck never writes or reads it.
+  `br update --estimate`. It appears in `list`, `ready` and `scheduler` JSON, and it does not
+  affect ranking. Flight Deck never writes or reads it.
 - **Per-task actual durations already exist:** each `swarm-log/<swarm>.jsonl` entry
   (`SwarmLogEntry`, `SwarmRecord.swift:192-205`) has `at`, `kind` (`claim`, `close`, `reopen`,
   `handoff`, `pause`, `resume`, …), `task` and `session`. Claim-to-close time can be rebuilt from
@@ -41,8 +44,8 @@ will take, either before you release or while the swarm runs. The maintainer wan
 
 ## 3. Goals
 
-1. Every task the plan creates has an estimate, in working minutes, from the planning rounds.
-   It is shown in review and written to `br` on release.
+1. Every task the plan creates has an estimate in minutes, from the planning rounds. It is shown
+   in review and written to `br` on release.
 2. A project ETA appears in review, in the launch sheet (for the cap you are choosing), and while
    the swarm runs. It is a duration ("about 2 h 40 m left") and, while running, a clock time
    ("done around 4:40 PM").
@@ -123,6 +126,7 @@ the cap would help.
   - in progress: `max(estimate − elapsed, 10% of estimate, 1 min)`. An overrunning task still
     counts as some work left;
   - not started: estimate + overhead.
+- **Overhead:** the median claim-to-prompt time from the swarm logs, or 1 min with no history.
 - **Event loop:**
   1. At t = 0, the in-progress tasks hold slots.
   2. Fill the free slots from the ready queue, in scheduler order.
@@ -143,8 +147,7 @@ the cap would help.
 ### 7.1 Unit and meaning
 
 - **Unit:** integer **minutes**: wall-clock time for one agent from claim to close.
-  - A swarm pause stops new claims, but running agents keep working
-    (`SwarmController.swift:180`). So a pause does not stop a task's clock.
+  - A swarm pause does not stop a task's clock, because running agents keep working.
   - Time the app was not running also counts *(my call: the agents' sessions keep running)*.
 - **Range:** 1–1440. The validator rejects values outside it.
 
@@ -154,8 +157,8 @@ the cap would help.
   every op. Only `createTask` and `followUp` set it.
 - **Model:** add `estimateMinutes: Int?` to `NewBead` and to the `followUp` op. `editTask`'s
   `set` (`FieldSet`) also gets `estimateMinutes`, so a later intake can re-size an existing task.
-- **Rules:** `Triage.changeSetRulesText` adds a short rule: estimate each new task as working
-  minutes for one coding agent, including tests and verification.
+- **Rules:** `Triage.changeSetRulesText` adds a short rule: estimate each new task as the minutes
+  one coding agent needs from start to close, including tests and verification.
 - **Calibration:** the encode prompt (and the polish, fresh-eyes, dedup and revise prompts) get
   a **calibration block** when this project has history (§7.3): the median actual/estimate ratio
   and the median actual minutes per task kind.
@@ -167,8 +170,7 @@ the cap would help.
 
 ### 7.3 Actuals and history
 
-- **`TaskActuals`** (pure, IntakeKit) rebuilds each task's actual working minutes from the swarm
-  log:
+- **`TaskActuals`** (pure, IntakeKit) rebuilds each task's actual minutes from the swarm log:
   - It measures from `claim` to `close`, in wall-clock time.
   - A `reopen` starts a new attempt. The actual is the sum over attempts.
   - A `handoff` counts, because the restart is real cost.
@@ -378,5 +380,5 @@ the cap would help.
 10. **Task scope:** only the tasks the release created take swarm slots and define waves. Outside
     tasks that block them count as outside work, and an open one with no estimate makes the ETA
     a labelled floor (§6).
-11. **Per-intake storage:** the estimate history and the re-estimated waves are kept on the intake,
-    not the swarm (§7.3, §8.1).
+11. **Per-intake storage:** the estimate history and the re-estimated waves are kept on the
+    intake, not the swarm (§7.3, §8.1).
