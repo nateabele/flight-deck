@@ -482,19 +482,10 @@ struct IntakeDetailView: View {
     /// Reads the released tasks' live status for as long as the Tasks view stays up, then stops.
     private func watchReleasedTasks() async {
         guard let key = releasedWatchKey, let tasks = reviewTasks else { return }
-        let watcher = service.releasedTaskWatcher(project: intake.projectPath, ids: watchedIDs(key, tasks))
+        let ids = ReleasedTaskWatcher.watchedIDs(idMap: key.idMap, tasks: tasks, triage: service.triageGraph(intake.id))
+        let watcher = service.releasedTaskWatcher(project: intake.projectPath, ids: ids)
         // The last read stays up after the watch ends: the bar's gauge still reads true on Plan.
         await watcher.follow { liveTasks = $0 }
-    }
-
-    /// The tasks the release wrote and the existing ones its plan touched, plus what each waits
-    /// on (the plan's own edges and the triage graph's), so "blocked" follows the blockers' live status.
-    private func watchedIDs(_ key: ReleasedWatchKey, _ tasks: TaskSet) -> Set<String> {
-        var ids = Set(key.idMap.values).union(tasks.nodes.map(\.id).filter { !$0.hasPrefix("new:") })
-        ids.formUnion(tasks.edges.flatMap { [$0.from, $0.to] }.filter { !$0.hasPrefix("new:") })
-        let own = ids
-        ids.formUnion((service.triageGraph(intake.id)?.edges ?? []).filter { own.contains($0.dependent) }.map(\.dependency))
-        return ids
     }
 
     /// The change set over the triage graph — the graph its tasks were written against — with the

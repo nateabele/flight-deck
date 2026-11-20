@@ -130,9 +130,11 @@ struct ReviewWaveMap: Equatable {
 
     // MARK: - Words
 
-    /// "P1 · task · blocked", the open card's facts line.
+    /// "P1 · task · in progress · held by PinkPelican", the open card's facts line. A task whose
+    /// agent waits on you is "blocked" here, as on the Mac's cards.
     static func facts(_ item: Item) -> String {
-        [item.task?.priority.map { "P\($0)" }, item.task?.type, statusWord(item.status)]
+        let status = item.task?.blocker != nil ? "blocked" : statusWord(item.status)
+        return [item.task?.priority.map { "P\($0)" }, item.task?.type, status, item.task?.holder.map { "held by \($0)" }]
             .compactMap { $0 }.joined(separator: " · ")
     }
 

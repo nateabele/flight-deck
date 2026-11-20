@@ -8,7 +8,8 @@ import Foundation
 /// throwing and ending its socket.
 public struct WireReleaseReview: Codable, Equatable, Sendable {
     /// `IntakeState` raw value when this was read: `review`, or `releasing` / `released` /
-    /// `partiallyReleased` with `tasks` empty and `result` set once there is one.
+    /// `partiallyReleased` with `result` set once there is one. `releasing` has no `tasks`; a
+    /// released plan's are read-only and carry their live status (an older Mac sent none).
     public var state: String
     /// What release will write, counted: "3 new tasks · 2 edits · 1 dependency".
     public var summary: String
@@ -35,18 +36,22 @@ public struct WireReleaseReview: Codable, Equatable, Sendable {
     /// op, nothing to decide, but the phone's wave map needs them as endpoints for its lines.
     /// nil from a Mac that predates the map.
     public var contextTasks: [WireContextTask]?
+    /// Released only: where the released tasks stand, as the Mac's released bar words its gauge
+    /// ("Released: 3 ready · 1 in progress · 2 done"). nil until the Mac has read the live graph,
+    /// and from a Mac that predates live tasks on the phone.
+    public var progress: String?
 
     public init(
         state: String, summary: String, droppedLine: String? = nil, canRelease: Bool, releaseHelp: String? = nil,
         releaseButton: String, confirmation: String, exportRefusal: String? = nil, visualWarnings: [String] = [],
         canSendBack: Bool = true, tasks: [WireReviewTask] = [], result: WireReleaseResult? = nil,
-        contextTasks: [WireContextTask]? = nil
+        contextTasks: [WireContextTask]? = nil, progress: String? = nil
     ) {
         self.state = state; self.summary = summary; self.droppedLine = droppedLine
         self.canRelease = canRelease; self.releaseHelp = releaseHelp; self.releaseButton = releaseButton
         self.confirmation = confirmation; self.exportRefusal = exportRefusal
         self.visualWarnings = visualWarnings; self.canSendBack = canSendBack; self.tasks = tasks
-        self.result = result; self.contextTasks = contextTasks
+        self.result = result; self.contextTasks = contextTasks; self.progress = progress
     }
 }
 
@@ -96,6 +101,12 @@ public struct WireReviewTask: Codable, Equatable, Sendable, Identifiable {
     /// `TaskSet.Status` raw value: `ready`, `blocked`, `inProgress`, `done`, `deferred`,
     /// `notReleased`. A string so a newer Mac's status degrades instead of throwing.
     public var status: String?
+    /// Released only: who holds the task in the live graph (its assignee); nil while nobody does.
+    public var holder: String?
+    /// Released only: the task's swarm agent said BLOCKED: and waits on a person. Drawn as
+    /// Blocked over `status`, which still says what the graph says. nil while it is not, and from
+    /// an older Mac.
+    public var blocker: WireTaskBlocker?
 
     public init(
         op: Int, id: String, title: String, origin: String, type: String? = nil, priority: Int? = nil,
@@ -103,7 +114,7 @@ public struct WireReviewTask: Codable, Equatable, Sendable, Identifiable {
         undoOp: Int? = nil, alsoDrops: Int = 0, drift: WireTaskDrift? = nil, revised: Bool = false,
         reviewEdited: Bool = false, waitsForRelease: Bool = false, dependsOn: [String] = [], neededBy: [String] = [],
         shownID: String? = nil, wave: Int? = nil, dependsOnIDs: [String]? = nil, neededByIDs: [String]? = nil,
-        status: String? = nil
+        status: String? = nil, holder: String? = nil, blocker: WireTaskBlocker? = nil
     ) {
         self.op = op; self.id = id; self.title = title; self.origin = origin; self.type = type
         self.priority = priority; self.labels = labels; self.description = description
@@ -112,6 +123,41 @@ public struct WireReviewTask: Codable, Equatable, Sendable, Identifiable {
         self.reviewEdited = reviewEdited; self.waitsForRelease = waitsForRelease
         self.dependsOn = dependsOn; self.neededBy = neededBy; self.shownID = shownID
         self.wave = wave; self.dependsOnIDs = dependsOnIDs; self.neededByIDs = neededByIDs; self.status = status
+        self.holder = holder; self.blocker = blocker
+    }
+}
+
+/// What a blocked swarm agent asked of a person (the Mac's `TaskBlocker`): who, what it said after
+/// `BLOCKED:`, and the fields it wants answered. The phone answers it with `intake.blockerReply`;
+/// the Mac words the reply (`BlockerReply`), so the phone only collects answers.
+public struct WireTaskBlocker: Codable, Equatable, Sendable {
+    /// Which block this is (the agent's session and what it said, hashed): sent back with the
+    /// reply so an answer to a block that has since changed is refused, not typed into a tab
+    /// asking something else.
+    public var key: String
+    public var agentName: String
+    public var summary: String
+    /// When the block was seen; nil when the Mac does not know.
+    public var since: Date?
+    /// nil when the agent asked in words only: the phone offers a free-text reply.
+    public var fields: [WireBlockerField]?
+
+    public init(key: String, agentName: String, summary: String, since: Date? = nil, fields: [WireBlockerField]? = nil) {
+        self.key = key; self.agentName = agentName; self.summary = summary; self.since = since; self.fields = fields
+    }
+}
+
+/// One question of a blocker's form (`BlockerField`).
+public struct WireBlockerField: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var label: String
+    /// "choice" (one of `options`) | "multi" (any of them) | "check" (one box) | "text" |
+    /// "longText". A string so a newer kind degrades to a text field instead of throwing.
+    public var kind: String
+    public var options: [String]
+
+    public init(id: String, label: String, kind: String, options: [String] = []) {
+        self.id = id; self.label = label; self.kind = kind; self.options = options
     }
 }
 

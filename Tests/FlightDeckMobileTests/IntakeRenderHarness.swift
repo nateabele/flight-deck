@@ -719,6 +719,42 @@ final class IntakeRenderHarness: XCTestCase {
         }
     }
 
+    /// A released plan's live tasks: the map with the blocked store task open, the list, and the
+    /// task's screen with the agent's questions half answered.
+    func testDrawReleasedLiveTasks() throws {
+        try begin()
+        var detail = Fixture.reviewing("released")
+        detail.blockerReply = true
+        let map = try XCTUnwrap(ReviewWaveMap(WaveMapFixture.released))
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let name = Self.styleName(style)
+            for (view, focus) in [(ReviewTaskView.map, WaveMapFixture.store), (.map, WaveMapFixture.migrate), (.list, WaveMapFixture.store)] {
+                try drawReview(detail, WaveMapFixture.released, style: style,
+                               to: "released-\(view.rawValue.lowercased())-\(focus.split(separator: ":").last!)-\(name).png",
+                               height: 1500) { model in
+                    model.taskView = view
+                    model.hop(to: focus, in: map)
+                }
+            }
+            let fetcher = stub(detail)
+            let flightControl = FlightControlModel(fetcher: fetcher)
+            let model = flightControl.reviewModel(for: detail.summary.id)
+            model.load(WaveMapFixture.released)
+            let fields = WaveMapFixture.storeBlocker.fields!
+            var draft = model.blockerDraft(WaveMapFixture.store, for: WaveMapFixture.storeBlocker)
+            draft.choose(fields[0].options[0], in: fields[0])
+            draft.check(true, fields[1])
+            draft.note = "Keep the old global value as the fallback."
+            model.setBlockerDraft(draft, for: WaveMapFixture.store)
+            flightControl.detailModel(for: detail.summary.id).refresh()
+            let screen = NavigationStack {
+                ReviewTaskScreen(intake: detail.summary.id, taskID: WaveMapFixture.store,
+                                 model: flightControl.detailModel(for: detail.summary.id), review: model, flightControl: flightControl)
+            }
+            try write(screenImage(of: screen, style: style, size: nil, height: 1500), to: "released-task-blocked-\(name).png")
+        }
+    }
+
     // MARK: - Drawing
 
     private func drawReview(_ detail: WireIntakeDetail, _ review: WireReleaseReview, style: UIUserInterfaceStyle,

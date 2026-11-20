@@ -1392,6 +1392,29 @@ final class IntakeService: ObservableObject {
     var phoneTokens: [UUID: [UUID]] = [:]
     static let maxRememberedPhoneTokens = 16
 
+    /// Released intakes a phone is looking at, each with the watcher keeping its tasks live
+    /// (`IntakeService+PhoneLiveTasks`). Stored here because an extension cannot hold state.
+    var phoneWatches: [UUID: PhoneReleasedWatch] = [:]
+    /// Each released intake's last live read, kept when its lease ends: a phone back after that
+    /// sees it until the new watcher's first read lands, not every task Ready.
+    var phoneLastLive: [UUID: [String: BeadSnapshot]] = [:]
+    /// Each released intake's triage graph, read once: it never changes after release, so the
+    /// detail poll that starts a lease reads it at most once per intake rather than on every
+    /// lease and review fetch. A missing graph is cached too (`.some(nil)`).
+    var phoneTriageGraphs: [UUID: GraphSnapshot?] = [:]
+    /// The leases' sweep on `watchClock`, which keys subscribers by object identity — this
+    /// service already ticks there as itself (`pollTapes`), and registering it again would
+    /// replace that.
+    let phoneWatchSweeper = PhoneWatchSweeper()
+    /// The swarm's blocked tasks in a project, by task id (`SwarmService.blockers(project:)`),
+    /// and the send that types a reply into a blocked agent's tab (`sendBlockerReply`: nil once
+    /// sent, else why not). Handed in by `SessionStore`, which owns the swarm; a service with no
+    /// swarm knows of no block and sends nothing.
+    var phoneBlockers: (_ project: String) -> [String: TaskBlocker] = { _ in [:] }
+    var phoneSendBlockerReply: (_ text: String, _ session: UUID) -> String? = { _, _ in "No swarm is running on this Mac." }
+    /// Read by the phone extensions, which cannot see the private `watchClock`.
+    var phoneWatchClock: WatchClock? { watchClock }
+
     /// Whether `token` was already accepted for `id`. Checked BEFORE validating: a retry after
     /// a lost ack meets the state its first delivery changed — the note it removed is gone, the
     /// tape it paused is paused — and validating that would refuse a command that in fact landed.

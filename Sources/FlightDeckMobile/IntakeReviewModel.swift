@@ -34,9 +34,27 @@ struct ReviewLayout: Equatable {
         task.alsoDrops > 0 ? "Also drops \(task.alsoDrops) linked \(task.alsoDrops == 1 ? "item" : "items")" : nil
     }
 
-    /// "task · P2", the row's second line.
+    /// "task · P2 · held by PinkPelican", the row's second line. A holder only once released.
     static func facts(_ task: WireReviewTask) -> String {
-        [task.type, task.priority.map { "P\($0)" }].compactMap { $0 }.joined(separator: " · ")
+        [task.type, task.priority.map { "P\($0)" }, task.holder.map { "held by \($0)" }].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Only a plan in review is edited from the phone. Released, its tasks are the swarm's: no
+    /// Drop, Undo or Send Back, only what they are doing.
+    static func isEditable(_ review: WireReleaseReview) -> Bool { review.state == "review" }
+
+    /// What a row or card offers, in order: Undo on a dropped one, else Drop and (for a plan with
+    /// rounds) Send Back…; nothing once released.
+    static func actions(_ task: WireReviewTask, in review: WireReleaseReview) -> [ReviewRowAction] {
+        guard isEditable(review) else { return [] }
+        if task.isDropped { return [.undo] }
+        return review.canSendBack ? [.drop, .sendBack] : [.drop]
+    }
+
+    /// "2 tasks blocked, waiting on you" over a released plan's tasks; nil while no agent waits.
+    static func blockedLine(_ review: WireReleaseReview) -> String? {
+        let n = review.tasks.filter { $0.blocker != nil }.count
+        return n == 0 ? nil : "\(n) \(n == 1 ? "task" : "tasks") blocked, waiting on you"
     }
 
     /// The small badges under a row's title, in reading order.
@@ -46,6 +64,77 @@ struct ReviewLayout: Equatable {
         if task.reviewEdited { out.append("Edited on Mac") }
         if task.waitsForRelease { out.append("Waits for release") }
         return out
+    }
+}
+
+enum ReviewRowAction: Hashable { case drop, undo, sendBack }
+
+/// A task's status as the Mac's task views draw it: the word and its colour, with an agent
+/// waiting on a person drawn as Blocked in red over whatever the graph says.
+struct TaskStatusStyle: Equatable {
+    enum Tint: Equatable { case green, orange, blue, gray, secondary, red }
+    let word: String
+    let tint: Tint
+
+    /// nil for a review from a Mac that sends no status.
+    static func make(_ task: WireReviewTask) -> TaskStatusStyle? {
+        if task.blocker != nil { return TaskStatusStyle(word: "Blocked", tint: .red) }
+        return make(status: task.status)
+    }
+
+    static func make(status: String?) -> TaskStatusStyle? {
+        guard let word = ReviewWaveMap.statusWord(status) else { return nil }
+        let tint: Tint = switch status {
+        case "ready": .green
+        case "blocked": .orange
+        case "inProgress": .blue
+        case "done": .gray
+        default: .secondary
+        }
+        return TaskStatusStyle(word: word, tint: tint)
+    }
+}
+
+/// The answers to one blocked agent's form and the note, as the wire carries them
+/// (`FleetCommand.intakeBlockerReply`): a choice's option, a multi's options in the form's
+/// order, a check's `"true"`, a text's value. Kept on the review model per task, so a refresh
+/// (every 1.5 s while the task moves) never wipes what is being typed; a new block on the task
+/// (`key`) starts afresh. The Mac words the reply; this only collects it.
+struct BlockerDraft: Equatable {
+    let key: String
+    var answers: [String: [String]] = [:]
+    var note = ""
+
+    func choice(_ field: WireBlockerField) -> String? { answers[field.id]?.first }
+    mutating func choose(_ option: String?, in field: WireBlockerField) { answers[field.id] = option.map { [$0] } ?? [] }
+
+    func picked(_ option: String, in field: WireBlockerField) -> Bool { answers[field.id]?.contains(option) ?? false }
+    mutating func pick(_ option: String, _ on: Bool, in field: WireBlockerField) {
+        var set = Set(answers[field.id] ?? [])
+        if on { set.insert(option) } else { set.remove(option) }
+        answers[field.id] = field.options.filter(set.contains)
+    }
+
+    func checked(_ field: WireBlockerField) -> Bool { answers[field.id] == ["true"] }
+    mutating func check(_ on: Bool, _ field: WireBlockerField) { answers[field.id] = on ? ["true"] : [] }
+
+    func text(_ field: WireBlockerField) -> String { answers[field.id]?.first ?? "" }
+    mutating func setText(_ text: String, _ field: WireBlockerField) { answers[field.id] = [text] }
+
+    /// What is sent: the form's fields that have an answer, nothing else.
+    func wire(_ fields: [WireBlockerField]) -> [String: [String]] {
+        var out: [String: [String]] = [:]
+        for field in fields {
+            guard let values = answers[field.id], !values.isEmpty else { continue }
+            if values.count == 1, values[0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+            out[field.id] = values
+        }
+        return out
+    }
+
+    /// The Mac refuses an empty reply in words; this only keeps Send from offering one.
+    func canSend(_ fields: [WireBlockerField]) -> Bool {
+        !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !wire(fields).isEmpty
     }
 }
 
@@ -103,6 +192,8 @@ final class IntakeReviewModel {
     private(set) var mapPage: Int?
     /// The task last opened on the map. A page it is not on opens `ReviewWaveMap.selection`.
     private(set) var mapFocus: String?
+    /// Answers to blocked agents being written, by task (node id).
+    private(set) var blockerDrafts: [String: BlockerDraft] = [:]
     /// The states the phone reads a review for: the plan in review, and release under way or done.
     static let states = ["review", "releasing", "released", "partiallyReleased"]
     @ObservationIgnored private weak var fetcher: ReviewFetching?
@@ -122,6 +213,20 @@ final class IntakeReviewModel {
     }
 
     func task(_ id: String) -> WireReviewTask? { review?.tasks.first { $0.id == id } }
+
+    // MARK: - Blocked agents
+
+    /// The draft for `task`'s block: the one being written, unless the block it was written for
+    /// has been replaced by another.
+    func blockerDraft(_ task: String, for blocker: WireTaskBlocker) -> BlockerDraft {
+        if let draft = blockerDrafts[task], draft.key == blocker.key { return draft }
+        return BlockerDraft(key: blocker.key)
+    }
+
+    func setBlockerDraft(_ draft: BlockerDraft, for task: String) { blockerDrafts[task] = draft }
+
+    /// Sent: the answers went to the agent.
+    func clearBlockerDraft(_ task: String) { blockerDrafts[task] = nil }
 
     // MARK: - Wave map
 
@@ -207,6 +312,7 @@ final class IntakeReviewModel {
         taskView = .map
         mapPage = nil
         mapFocus = nil
+        blockerDrafts = [:]
         lastCue = nil
     }
 }

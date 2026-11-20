@@ -11,7 +11,8 @@ import IntakeKit
 /// so a change costs the same two spawns every other graph read does.
 ///
 /// The view starts one while a released intake's Tasks view is on screen and stops it when it
-/// leaves (`IntakeDetailView`); nothing polls a released intake nobody is looking at.
+/// leaves (`IntakeDetailView`), and a phone's lease does the same while a phone looks
+/// (`IntakeService+PhoneLiveTasks`); nothing polls a released intake nobody is looking at.
 @MainActor
 final class ReleasedTaskWatcher: ObservableObject {
     /// The files `br` writes a change to, by backend: the SQLite store and its write-ahead log,
@@ -23,6 +24,8 @@ final class ReleasedTaskWatcher: ObservableObject {
 
     /// The snapshots of the released tasks and of what they wait on, by task id. Empty until the first read lands.
     @Published private(set) var live: [String: BeadSnapshot] = [:]
+    /// `live` once a read has landed, else nil: "not read yet" is not "none of them".
+    var snapshots: [String: BeadSnapshot]? { loaded ? live : nil }
 
     private let watchPaths: [URL]
     private let ids: Set<String>
@@ -71,6 +74,18 @@ final class ReleasedTaskWatcher: ObservableObject {
     func stop() {
         stopped = true
         clock?.remove(self)
+    }
+
+    /// What a released intake's watcher reads: the tasks the release wrote and the existing ones
+    /// its plan touched, plus what each waits on (the plan's own edges and the triage graph's), so
+    /// "blocked" follows the blockers' live status. One rule for the Mac's Tasks view and the
+    /// phone's, so the two cannot disagree about which tasks are live.
+    static func watchedIDs(idMap: [String: String], tasks: TaskSet, triage: GraphSnapshot?) -> Set<String> {
+        var ids = Set(idMap.values).union(tasks.nodes.map(\.id).filter { !$0.hasPrefix("new:") })
+        ids.formUnion(tasks.edges.flatMap { [$0.from, $0.to] }.filter { !$0.hasPrefix("new:") })
+        let own = ids
+        ids.formUnion((triage?.edges ?? []).filter { own.contains($0.dependent) }.map(\.dependency))
+        return ids
     }
 
     /// `URL` caches resource values, so a stored URL would answer with the mtime of its first

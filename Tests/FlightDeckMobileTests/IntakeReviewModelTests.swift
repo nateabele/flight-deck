@@ -221,6 +221,23 @@ final class IntakeReviewModelTests: XCTestCase {
         XCTAssertEqual(commands.message, "This intake has moved on.")
     }
 
+    /// A token kept after a reply timed out is for that block: the same answers to a new block on
+    /// the task are a new press, or the Mac would ack them as the old one and type nothing.
+    func testTheSameAnswersToANewBlockAreANewPress() async {
+        let commander = Commander()
+        let commands = IntakeCommandModel(intake: intake, commander: commander, timeout: .milliseconds(20))
+        let old = WireTaskBlocker(key: "k1", agentName: "A", summary: "s"), new = WireTaskBlocker(key: "k2", agentName: "A", summary: "s")
+        commands.blockerReply(task: "new:t1", blocker: old, answers: [:], note: "Go ahead") {}
+        try? await Task.sleep(for: .milliseconds(80))
+        commands.blockerReply(task: "new:t1", blocker: new, answers: [:], note: "Go ahead") {}
+        commands.blockerReply(task: "new:t1", blocker: old, answers: [:], note: "Go ahead") {}
+        guard commander.commands.count == 3, case .intakeBlockerReply(_, let first, _, "k1", _, _) = commander.commands[0],
+              case .intakeBlockerReply(_, let second, _, "k2", _, _) = commander.commands[1],
+              case .intakeBlockerReply(_, let retry, _, "k1", _, _) = commander.commands[2] else { return XCTFail("\(commander.commands)") }
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(first, retry, "a repeat to the same block carries its kept token")
+    }
+
     func testAnUndoIsANewPressNotTheKeptTokenOfADropThatTimedOut() async {
         let commander = Commander()
         let commands = IntakeCommandModel(intake: intake, commander: commander, timeout: .milliseconds(20))
@@ -233,5 +250,142 @@ final class IntakeReviewModelTests: XCTestCase {
               case .intakeReviewOp(_, let retry, _, "drop") = commander.commands[2] else { return XCTFail() }
         XCTAssertNotEqual(first, undo)
         XCTAssertEqual(first, retry, "a repeat of the timed-out press carries its token, which the Mac dedupes")
+    }
+
+    // MARK: released, live
+
+    private static let fields = [
+        WireBlockerField(id: "retention", label: "Audit log retention", kind: "choice", options: ["1 year", "7 years"]),
+        WireBlockerField(id: "stores", label: "Stores", kind: "multi", options: ["S3", "SQLite", "Postgres"]),
+        WireBlockerField(id: "keySet", label: "I set the key", kind: "check"),
+        WireBlockerField(id: "region", label: "Region", kind: "text"),
+        WireBlockerField(id: "notes", label: "Notes", kind: "longText"),
+    ]
+    private static func blocker(_ key: String = "k1", fields: [WireBlockerField]? = fields) -> WireTaskBlocker {
+        WireTaskBlocker(key: key, agentName: "PinkPelican", summary: "Need the audit retention period",
+                        since: Date(timeIntervalSince1970: 1_800_000_000), fields: fields)
+    }
+    private static func live(_ op: Int, status: String, holder: String? = nil, blocker: WireTaskBlocker? = nil,
+                             dropped: Bool = false) -> WireReviewTask {
+        var t = task(op, "T\(op)", dropped: dropped)
+        t.status = status; t.holder = holder; t.blocker = blocker
+        return t
+    }
+
+    /// Released, the plan's tasks are the swarm's: the same rows, and nothing on them sends.
+    func testAReleasedReviewOffersNoDropUndoOrSendBack() {
+        var released = Self.review([Self.live(1, status: "inProgress"), Self.live(2, status: "ready", dropped: true)],
+                                   canRelease: false, state: "released")
+        released.canSendBack = true
+        XCTAssertFalse(ReviewLayout.isEditable(released))
+        XCTAssertEqual(ReviewLayout.actions(released.tasks[0], in: released), [])
+        XCTAssertEqual(ReviewLayout.actions(released.tasks[1], in: released), [], "a dropped ghost has no Undo either")
+        released.state = "partiallyReleased"
+        XCTAssertEqual(ReviewLayout.actions(released.tasks[0], in: released), [])
+        XCTAssertEqual(ReviewLayout(released).tasks.map(\.op), [1, 2], "every row still shows")
+
+        var inReview = Self.review([Self.task(1, "A"), Self.task(2, "B", dropped: true)])
+        inReview.canSendBack = false
+        XCTAssertTrue(ReviewLayout.isEditable(inReview))
+        XCTAssertEqual(ReviewLayout.actions(inReview.tasks[0], in: inReview), [.drop])
+        XCTAssertEqual(ReviewLayout.actions(inReview.tasks[1], in: inReview), [.undo])
+        inReview.canSendBack = true
+        XCTAssertEqual(ReviewLayout.actions(inReview.tasks[0], in: inReview), [.drop, .sendBack])
+    }
+
+    /// The Mac's statuses and colours, with an agent waiting on you drawn as Blocked in red.
+    func testStatusesDrawAsTheMacsAndABlockedAgentReadsBlockedInRed() {
+        XCTAssertEqual(TaskStatusStyle.make(Self.live(1, status: "inProgress", blocker: Self.blocker())),
+                       TaskStatusStyle(word: "Blocked", tint: .red))
+        XCTAssertEqual(TaskStatusStyle.make(status: "ready"), TaskStatusStyle(word: "ready", tint: .green))
+        XCTAssertEqual(TaskStatusStyle.make(status: "blocked"), TaskStatusStyle(word: "blocked", tint: .orange))
+        XCTAssertEqual(TaskStatusStyle.make(status: "inProgress"), TaskStatusStyle(word: "in progress", tint: .blue))
+        XCTAssertEqual(TaskStatusStyle.make(status: "done"), TaskStatusStyle(word: "done", tint: .gray))
+        XCTAssertEqual(TaskStatusStyle.make(status: "deferred"), TaskStatusStyle(word: "deferred", tint: .secondary))
+        XCTAssertEqual(TaskStatusStyle.make(status: "notReleased"), TaskStatusStyle(word: "not released", tint: .secondary))
+        XCTAssertNil(TaskStatusStyle.make(status: nil))
+
+        let held = Self.live(1, status: "inProgress", holder: "PinkPelican")
+        XCTAssertEqual(ReviewLayout.facts(held), "task · P2 · held by PinkPelican")
+        let review = Self.review([held, Self.live(2, status: "ready", blocker: Self.blocker()),
+                                  Self.live(3, status: "inProgress", blocker: Self.blocker("k3"))], state: "released")
+        XCTAssertEqual(ReviewLayout.blockedLine(review), "2 tasks blocked, waiting on you")
+        XCTAssertEqual(ReviewLayout.blockedLine(Self.review([held], state: "released")), nil)
+        XCTAssertEqual(ReviewLayout.blockedLine(Self.review([review.tasks[1]], state: "released")), "1 task blocked, waiting on you")
+        XCTAssertEqual(BlockedTaskSection.byline(Self.blocker(fields: nil), now: Date(timeIntervalSince1970: 1_800_000_000 + 2 * 86_400)),
+                       "PinkPelican · 2 days ago")
+        XCTAssertEqual(BlockedTaskSection.noteTitle([]), "Reply")
+        XCTAssertEqual(BlockedTaskSection.noteTitle(Self.fields), "Anything else")
+    }
+
+    /// Each kind of answer as the wire carries it; the Mac maps it back by the field's kind.
+    func testAnswersGoOnTheWireByFieldKind() {
+        let f = Self.fields
+        var draft = BlockerDraft(key: "k1")
+        XCTAssertFalse(draft.canSend(f))
+        draft.choose("7 years", in: f[0])
+        draft.pick("Postgres", true, in: f[1])
+        draft.pick("S3", true, in: f[1])
+        draft.pick("SQLite", true, in: f[1])
+        draft.pick("SQLite", false, in: f[1])
+        draft.check(true, f[2])
+        draft.setText("eu-west-1", f[3])
+        draft.setText("   ", f[4])
+        XCTAssertEqual(draft.wire(f), ["retention": ["7 years"], "stores": ["S3", "Postgres"], "keySet": ["true"],
+                                       "region": ["eu-west-1"]], "options in the form's order; a blank text is no answer")
+        XCTAssertTrue(draft.canSend(f))
+
+        draft.check(false, f[2])
+        XCTAssertNil(draft.wire(f)["keySet"], "an unticked box is no answer")
+        draft.choose(nil, in: f[0])
+        XCTAssertNil(draft.wire(f)["retention"])
+
+        var words = BlockerDraft(key: "k2")
+        XCTAssertFalse(words.canSend([]))
+        words.note = "  "
+        XCTAssertFalse(words.canSend([]), "a blank note is no reply")
+        words.note = "Use the EU bucket."
+        XCTAssertTrue(words.canSend([]))
+    }
+
+    /// The 1.5 s refresh replaces the read, never the answers being written; a new block on the
+    /// task starts afresh, and a sent reply clears them.
+    func testABlockerDraftSurvivesARefreshAndClearsWhenSent() {
+        let stub = ReviewStub()
+        let model = IntakeReviewModel(id: intake, fetcher: stub)
+        let blocked = Self.live(1, status: "inProgress", blocker: Self.blocker())
+        model.load(Self.review([blocked], state: "released"))
+        var draft = model.blockerDraft(blocked.id, for: Self.blocker())
+        draft.choose("1 year", in: Self.fields[0])
+        draft.note = "half typed"
+        model.setBlockerDraft(draft, for: blocked.id)
+
+        model.refresh()
+        stub.answer(.success(Self.review([Self.live(1, status: "inProgress", holder: "PinkPelican", blocker: Self.blocker())],
+                                         state: "released")))
+        XCTAssertEqual(model.task(blocked.id)?.holder, "PinkPelican", "the read moved")
+        XCTAssertEqual(model.blockerDraft(blocked.id, for: Self.blocker()), draft, "the answers did not")
+
+        XCTAssertEqual(model.blockerDraft(blocked.id, for: Self.blocker("k2")), BlockerDraft(key: "k2"),
+                       "answers to a block that was replaced are not offered for the new one")
+
+        let commander = Commander()
+        let commands = IntakeCommandModel(intake: intake, commander: commander)
+        commands.blockerReply(task: blocked.id, blocker: Self.blocker(), answers: draft.wire(Self.fields), note: draft.note) {
+            model.clearBlockerDraft(blocked.id)
+        }
+        guard case .intakeBlockerReply(let id, _, "new:t1", "k1", let answers, "half typed") = commander.commands.first
+        else { return XCTFail("\(commander.commands)") }
+        XCTAssertEqual(id, intake)
+        XCTAssertEqual(answers, ["retention": ["1 year"]])
+        commander.answer(.success(()))
+        XCTAssertEqual(model.blockerDraft(blocked.id, for: Self.blocker()), BlockerDraft(key: "k1"), "sent: cleared")
+
+        commands.blockerReply(task: blocked.id, blocker: Self.blocker(), answers: [:], note: "x") {}
+        commander.answer(.failure(.server(code: "not_blocked")))
+        XCTAssertEqual(commands.message, "This task isn't waiting on that any more.")
+        commands.blockerReply(task: blocked.id, blocker: Self.blocker(), answers: [:], note: "x") {}
+        commander.answer(.failure(.server(code: RoundsRefusal.prefix + "The agent's tab is closed.")))
+        XCTAssertEqual(commands.message, "The agent's tab is closed.", "the Mac's words")
     }
 }

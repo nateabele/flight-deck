@@ -60,19 +60,21 @@ final class IntakePhoneReviewTests: XCTestCase {
                      "br create": (#"{"id":"b9"}"#, 0), "br sync": ("", 0), "br dep": ("", 0), "br update": ("", 0)])
     }
     /// Built AFTER the intakes it is to know: a service loads what is on disk when it is made.
-    private func service(_ br: ReplyRunner) -> IntakeService {
+    private func service(_ br: ReplyRunner, clock: WatchClock? = nil, now: @escaping () -> Date = Date.init) -> IntakeService {
         let controller = FakeRunnerController()
         controller.socketDirectory = root
         return IntakeService(store: IntakeStore(root: root), headless: NoHeadless(), processRunner: br,
-                             triageSettings: TriageSettings(agent: .codex, model: "m1", effort: "high"),
-                             runner: controller, inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
+                             triageSettings: TriageSettings(agent: .codex, model: "m1", effort: "high"), clock: clock,
+                             runner: controller, inject: { _, _, _, _ in true }, hasSession: { _, _ in false }, now: now)
     }
 
     /// 0 create n1, 1 create n2, 2 n2 depends on n1, 3 edit b1, 4 create n3, 5 n3 waits on nothing new.
     /// `extra` ops go after those five.
-    private func reviewIntake(state: IntakeState = .review, preset: Preset = .bead, extra: [ChangeOp] = []) throws -> UUID {
-        var i = Intake(projectPath: "/p", intent: "Do things")
+    private func reviewIntake(state: IntakeState = .review, preset: Preset = .bead, extra: [ChangeOp] = [],
+                              project: String = "/p", release: ReleaseRecord? = nil) throws -> UUID {
+        var i = Intake(projectPath: project, intent: "Do things")
         i.state = state
+        i.release = release
         i.recommended = preset
         i.chosenPreset = preset
         if preset != .bead { i.roundConfig = PresetExpansion.config(for: preset, available: .defaults) }
@@ -277,7 +279,7 @@ final class IntakePhoneReviewTests: XCTestCase {
         let released = try await read(svc, done)
         XCTAssertEqual(released.state, "released")
         XCTAssertEqual(released.result?.taskCount, 3)
-        XCTAssertTrue(released.tasks.isEmpty)
+        XCTAssertFalse(released.tasks.isEmpty, "a released plan shows its tasks, read-only")
         XCTAssertFalse(released.canRelease)
     }
 

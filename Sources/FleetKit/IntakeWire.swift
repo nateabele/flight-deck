@@ -130,7 +130,8 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
     public var review: Bool?
     /// Moves with every review edit made on the Mac (a drop, a confirm, a field), which `etag`
     /// would otherwise miss while the phone shows the review: a changed tag is the phone's cue to
-    /// read `intake.review` again. nil outside review.
+    /// read `intake.review` again. Once released it moves with the tasks' live status and their
+    /// agents' blocks instead. nil in every other state.
     public var reviewTag: String?
     /// true from a Mac that stores canvas comps (P2b): a comp revision's `export/` pages, one per state
     /// (`<screen>@<viewport>.html`), are fetched through `intake.visualFetch` like any revision file and
@@ -141,6 +142,11 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
     /// licence to draw one in the plan reader. Needs no fetch, so it is not tied to `visuals`. nil from an
     /// older Mac, and the phone leaves the fence a code block.
     public var arch: Bool?
+    /// true from a Mac that accepts `intake.blockerReply` — the phone's licence to answer a
+    /// released task's blocked agent. Separate for the same reason `choose` is: an older Mac
+    /// drops the socket on an op it does not know. nil from such a Mac, and the phone shows the
+    /// block without a form.
+    public var blockerReply: Bool?
 
     public init(
         etag: String, project: UUID, summary: WireIntakeSummary, intent: String,
@@ -153,7 +159,7 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
         structuredQuestions: Bool? = nil, threads: Bool? = nil,
         visuals: Bool? = nil, halted: WireHalt? = nil, retry: Bool? = nil,
         review: Bool? = nil, reviewTag: String? = nil, comps: Bool? = nil,
-        arch: Bool? = nil
+        arch: Bool? = nil, blockerReply: Bool? = nil
     ) {
         self.etag = etag; self.project = project; self.summary = summary; self.intent = intent
         self.progress = progress; self.board = board; self.agents = agents; self.rounds = rounds
@@ -171,6 +177,7 @@ public struct WireIntakeDetail: Codable, Equatable, Sendable {
         self.reviewTag = reviewTag
         self.comps = comps
         self.arch = arch
+        self.blockerReply = blockerReply
     }
 }
 
