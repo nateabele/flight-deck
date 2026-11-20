@@ -235,6 +235,26 @@ final class RoundPromptsTests: XCTestCase {
         XCTAssertFalse(RoundPrompts.dedup(context(), changeSetFile: "/i/cs.json").contains("The human steering this plan says:"))
     }
 
+    private let calibration = EstimateCalibration(sampleCount: 7, ratio: 1.5, medianByKind: ["ui": 40])
+
+    func testEncodeCarriesTheCalibrationBlockWhenThereIsOne() {
+        var c = context()
+        c.calibration = calibration
+        for p in [RoundPrompts.encode(c, planFile: "/i/plan.md"),
+                  RoundPrompts.polish(c, planFile: "/i/plan.md", changeSetFile: "/i/cs.json", round: 1)] {
+            XCTAssertTrue(p.contains(calibration.promptBlock), p)
+        }
+    }
+
+    func testNoCalibrationAddsNothing() {
+        var c = context()
+        let plain = RoundPrompts.encode(c, planFile: "/i/plan.md")
+        XCTAssertFalse(plain.contains("Estimate calibration"))
+        c.calibration = calibration
+        let with = RoundPrompts.encode(c, planFile: "/i/plan.md")
+        XCTAssertEqual(with.replacingOccurrences(of: "\n\n" + calibration.promptBlock, with: ""), plain)
+    }
+
     // MARK: - Thread decisions (spec §11)
 
     /// Every stage that takes steering also takes what the human decided in ask threads since the

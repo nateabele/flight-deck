@@ -284,11 +284,16 @@ public struct RoundContext: Sendable {
     /// The entry keys of the plan's `fd-arch` block(s), a task may cite in `archRefs`, for encode
     /// and the change-set rounds. Empty for a plan with no block.
     public var archKeys: [String]
+    /// How this project's real task durations compare with its estimates, for the change-set
+    /// rounds; nil until it has enough finished tasks.
+    public var calibration: EstimateCalibration?
     public init(intent: String, qa: [TriageExchange], graphFile: String, agentsFile: String?,
                 readmeFile: String?, notes: [PlanNote] = [], noteVersions: [UUID: String] = [:], humanEdits: String? = nil,
                 observedAt: Date, kinds: [TaskKind] = [], threadDecisions: [ThreadDecision] = [],
-                visuals: [VisualCatalogueEntry] = [], archKeys: [String] = []) {
+                visuals: [VisualCatalogueEntry] = [], archKeys: [String] = [],
+                calibration: EstimateCalibration? = nil) {
         self.archKeys = archKeys
+        self.calibration = calibration
         self.intent = intent
         self.qa = qa
         self.graphFile = graphFile
@@ -676,10 +681,17 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals))\(archCatalogue(c.archKeys))\(steering(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals))\(archCatalogue(c.archKeys))\(steering(c))\(calibrationBlock(c))
 
         Return only JSON matching the provided schema: `{"changeSet": {...}, "summary": "..."}`.
         """)
+    }
+
+    /// The project's estimate calibration, for the rounds that write estimates. Empty without one,
+    /// so such a prompt is what it always was.
+    static func calibrationBlock(_ c: RoundContext) -> String {
+        guard let calibration = c.calibration else { return "" }
+        return "\n\n" + calibration.promptBlock
     }
 
     /// The visuals catalogue encode reads (spec §12): each visual a task may cite, with the files
@@ -779,7 +791,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))\(calibrationBlock(c))
 
         \(patchReturn)
         """)
@@ -799,7 +811,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))\(calibrationBlock(c))
 
         \(patchReturn)
         """)
@@ -815,7 +827,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))\(calibrationBlock(c))
 
         \(patchReturn)
         """)
@@ -864,7 +876,7 @@ public enum RoundPrompts {
 
         \(changeSetInputs(c))
 
-        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))
+        \(Triage.changeSetRulesText(observedAt: c.observedAt, kinds: c.kinds))\(visualsCatalogue(c.visuals, patch: true))\(archCatalogue(c.archKeys, patch: true))\(steering(c))\(calibrationBlock(c))
 
         \(patchReturn)
         """)

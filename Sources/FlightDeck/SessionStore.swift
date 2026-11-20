@@ -2960,6 +2960,12 @@ final class SessionStore: ObservableObject {
             self?.swarmServiceIfBuilt?.sendBlockerReply(text, to: session) ?? "No swarm is running on this Mac."
         }
         service.accountResolver = accounts
+        // Each swarm's log lives in the swarm store; read per call, like `phoneBlockers`.
+        service.swarmLogs = { [weak self] ids in
+            guard let self else { return [] }
+            let swarms = SwarmStore(root: self.resolvedSwarmsRoot)
+            return ids.map { swarms.log(swarm: $0) }
+        }
         // Triage's visual offer lists the kinds the person's providers can make (wave 2). Only
         // the app names a state directory, so a store a test builds offers none.
         if intakesRoot != nil {

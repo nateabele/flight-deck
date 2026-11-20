@@ -480,6 +480,9 @@ final class IntakeService: ObservableObject {
     /// The visual kinds the providers offer a project (triage's visual offer). None until the app
     /// binds `ProviderHost` (`SessionStore`), so a service a test builds offers none.
     var visualKinds: (URL) -> [VisualKindOffer] = { _ in [] }
+    /// The swarm logs of the given swarms, one list each, for `calibration(project:)`. None until
+    /// the app binds the swarm store (`SessionStore`), so a service a test builds reads none.
+    var swarmLogs: ([UUID]) -> [[SwarmLogEntry]] = { _ in [] }
     /// `tape.json`'s modification date at the last read, per intake, so an idle tick costs one
     /// stat per shaping intake rather than a decode.
     private var tapeDates: [UUID: Date] = [:]
@@ -2254,6 +2257,8 @@ final class IntakeService: ObservableObject {
         guard let runner else { return fail(id, "This build cannot run planning rounds (no runner).") }
         // The runner is wanted again (a retry); collecting it later would kill that one.
         pendingReaps.remove(id)
+        // The round runner reads this at each round; written here so it is this project's latest.
+        if let project = intake(id)?.projectPath { writeCalibration(id, project: project) }
         // `.notReady` isn't a refusal: the tick retries it, since the queued command (or the
         // tape's unfinished work) still reads as work to `resumeIfStalled`.
         if case .failure(let error) = runner.ensureRunning(id), error != .notReady {

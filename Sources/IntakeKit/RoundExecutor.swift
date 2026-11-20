@@ -1040,7 +1040,7 @@ public struct RoundExecutor: Sendable {
             let path = inputs.project.appendingPathComponent(name).path
             return FileManager.default.fileExists(atPath: path) ? path : nil
         }
-        return RoundContext(intent: inputs.intake.intent, qa: inputs.intake.exchanges, graphFile: graphFile.path,
+        var context = RoundContext(intent: inputs.intake.intent, qa: inputs.intake.exchanges, graphFile: graphFile.path,
                             agentsFile: existing("AGENTS.md"), readmeFile: existing("README.md"),
                             notes: inputs.tape.pendingNotes, noteVersions: noteVersions(inputs),
                             humanEdits: userEdits(inputs).map { PlanLayers.promptDiff(generated: $0.generated, edited: $0.edited) },
@@ -1049,6 +1049,10 @@ public struct RoundExecutor: Sendable {
                             // by another intake is offered to this one's next round.
                             kinds: KindRegistryStore.promptKinds(project: inputs.project),
                             threadDecisions: threadDecisions(inputs))
+        // Written by Flight Deck at launch; missing or unreadable just means no calibration.
+        context.calibration = (try? Data(contentsOf: inputs.store.intakeDirectory.appendingPathComponent("calibration.json")))
+            .flatMap { try? IntakeJSON.decoder.decode(EstimateCalibration.self, from: $0) }
+        return context
     }
 
     /// The ask threads' decisions since the last round STARTED (spec §11; ruling A-I2), read
