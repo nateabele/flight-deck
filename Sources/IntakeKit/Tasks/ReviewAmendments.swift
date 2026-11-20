@@ -155,7 +155,7 @@ public struct ReviewAmendments: Equatable, Sendable {
     public mutating func set(_ field: TaskSet.Field, to value: String?, at index: Int) throws(ReviewEditError) {
         guard base.ops.indices.contains(index), !patch.remove.contains(index) else { throw .notEditable }
         var op = current(index)
-        try Self.assign(field, value, to: &op)
+        try Self.assign(field, value, to: &op, at: index)
         store(op, at: index)
     }
 
@@ -229,10 +229,20 @@ public struct ReviewAmendments: Equatable, Sendable {
         return value ?? ""
     }
 
-    private static func assign(_ field: TaskSet.Field, _ value: String?, to op: inout ChangeOp) throws(ReviewEditError) {
+    private static func assign(_ field: TaskSet.Field, _ value: String?, to op: inout ChangeOp, at index: Int) throws(ReviewEditError) {
         func priority() throws(ReviewEditError) -> Int {
             guard let value, let p = Int(value.trimmingCharacters(in: .whitespaces)) else { throw .notEditable }
             return p
+        }
+        /// Whole minutes in `ChangeSetValidator.estimateRange`; empty is none.
+        func estimate() throws(ReviewEditError) -> Int? {
+            let text = value?.trimmingCharacters(in: .whitespaces) ?? ""
+            if text.isEmpty { return nil }
+            guard let minutes = Int(text) else { throw .notEditable }
+            guard ChangeSetValidator.estimateRange.contains(minutes) else {
+                throw .invalid(.estimateOutOfRange(op: index, minutes: minutes))
+            }
+            return minutes
         }
         switch op {
         case .createBead(var b):
@@ -244,12 +254,14 @@ public struct ReviewAmendments: Equatable, Sendable {
             case .labels:
                 b.labels = (value ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             case .type: b.type = value ?? ""
+            case .estimate: b.estimateMinutes = try estimate()
             }
             op = .createBead(b)
-        case .followUp(let tempId, let of, var title, var description, let pre, let estimateMinutes):
+        case .followUp(let tempId, let of, var title, var description, let pre, var estimateMinutes):
             switch field {
             case .title: title = try Self.title(value)
             case .description: description = value ?? ""
+            case .estimate: estimateMinutes = try estimate()
             default: throw .notEditable
             }
             op = .followUp(tempId: tempId, of: of, title: title, description: description, pre: pre, estimateMinutes: estimateMinutes)
@@ -259,6 +271,7 @@ public struct ReviewAmendments: Equatable, Sendable {
             case .description: set.description = value
             case .acceptance: set.acceptance = value
             case .priority: set.priority = value == nil ? nil : try priority()
+            case .estimate: set.estimateMinutes = try estimate()
             case .labels, .type: throw .notEditable
             }
             op = .editBead(id: id, set: set, pre: pre, delivery: delivery)
@@ -278,12 +291,14 @@ public struct ReviewAmendments: Equatable, Sendable {
             case .priority: d.priority = s.priority
             case .labels: d.labels = s.labels
             case .type: d.type = s.type
+            case .estimate: d.estimateMinutes = s.estimateMinutes
             }
             return .createBead(d)
-        case (.followUp(_, _, let sTitle, let sDescription, _, _), .followUp(let tempId, let of, var title, var description, let pre, let estimateMinutes)):
+        case (.followUp(_, _, let sTitle, let sDescription, _, let sEstimate), .followUp(let tempId, let of, var title, var description, let pre, var estimateMinutes)):
             switch field {
             case .title: title = sTitle
             case .description: description = sDescription
+            case .estimate: estimateMinutes = sEstimate
             default: break
             }
             return .followUp(tempId: tempId, of: of, title: title, description: description, pre: pre, estimateMinutes: estimateMinutes)
@@ -293,6 +308,7 @@ public struct ReviewAmendments: Equatable, Sendable {
             case .description: d.description = s.description
             case .acceptance: d.acceptance = s.acceptance
             case .priority: d.priority = s.priority
+            case .estimate: d.estimateMinutes = s.estimateMinutes
             case .labels, .type: break
             }
             return .editBead(id: id, set: d, pre: pre, delivery: delivery)

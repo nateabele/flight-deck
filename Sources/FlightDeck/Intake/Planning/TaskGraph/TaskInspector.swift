@@ -261,8 +261,8 @@ struct TaskInspector: View {
     static func editableFields(_ node: TaskSet.Node) -> [TaskSet.Field] {
         switch node.origin {
         case .new: TaskSet.Field.allCases
-        case .followUp: [.title, .description]
-        case .edit: [.title, .description, .acceptance, .priority]
+        case .followUp: [.title, .description, .estimate]
+        case .edit: [.title, .description, .acceptance, .priority, .estimate]
         case .reopen, .existing: []
         }
     }
@@ -276,6 +276,7 @@ struct TaskInspector: View {
             case .description: node.edits?.description
             case .acceptance: node.edits?.acceptance
             case .priority: node.edits?.priority.map(String.init)
+            case .estimate: node.edits?.estimateMinutes.map(String.init)
             case .labels, .type: nil
             }
         }
@@ -284,6 +285,7 @@ struct TaskInspector: View {
         case .description: node.description
         case .acceptance: node.acceptance
         case .priority: node.priority.map(String.init)
+        case .estimate: node.estimateMinutes.map(String.init)
         case .labels: node.labels.joined(separator: ", ")
         case .type: node.type
         }
@@ -293,7 +295,7 @@ struct TaskInspector: View {
     /// (nil), and an empty acceptance is none.
     static func committed(_ draft: String?, _ field: TaskSet.Field, origin: TaskSet.Origin) -> String? {
         guard let draft else { return nil }
-        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, origin == .edit || field == .acceptance { return nil }
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, origin == .edit || field == .acceptance || field == .estimate { return nil }
         return draft
     }
 
@@ -807,6 +809,17 @@ private struct TaskFieldEditor: View {
             .fixedSize()
             .controlSize(.small)
             .accessibilityIdentifier("task-field-priority")
+        case .estimate:
+            HStack(spacing: 6) {
+                TextField(optional ? "Unchanged" : "Minutes", text: $draft.text)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.callout)
+                    .frame(width: 90)
+                    .focused($focused)
+                    .onSubmit { save() }
+                    .accessibilityIdentifier("task-field-estimate")
+                Text("min").font(.caption).foregroundStyle(.secondary)
+            }
         case .description, .acceptance:
             if preview {
                 Text(TaskInspector.markdown(draft.text)).font(.callout)

@@ -48,6 +48,15 @@ final class TaskSetDiffTests: XCTestCase {
         XCTAssertEqual(entries(diff, .removed).first?.title, "Gone", "a removed task keeps what it was")
     }
 
+    func testAChangedEstimateShowsInTheDiff() {
+        func estimated(_ minutes: Int?) -> TaskSet {
+            plan([.createBead(NewBead(tempId: "t1", title: "One", priority: 2, description: "d", acceptance: "a",
+                                      labels: [], estimateMinutes: minutes))])
+        }
+        let diff = TaskSetDiff(from: estimated(25), to: estimated(40))
+        XCTAssertEqual(entries(diff, .changed).first?.fields, [.init(field: "Estimate", old: "25 min", new: "40 min")])
+    }
+
     func testTheFirstGraphIsAllAddedAndExistingTasksAreNeverAddedOrRemoved() {
         let new = plan([task("t1", "One"), .addEdge(from: .new("t1"), to: .existing("fd-12"), kind: .blocks)])
         let first = TaskSetDiff(from: plan([]), to: new)

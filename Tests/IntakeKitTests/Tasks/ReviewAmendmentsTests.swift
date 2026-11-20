@@ -41,6 +41,36 @@ final class ReviewAmendmentsTests: XCTestCase {
         XCTAssertEqual(r.cascade(dropping: 4), [4])
     }
 
+    func testAReviewerCanEditAnEstimate() throws {
+        var r = ReviewAmendments(base: base, patch: nil)
+        try r.set(.estimate, to: "45", at: 0)
+        guard case .createBead(let b) = r.amended.ops[0] else { return XCTFail("not a create") }
+        XCTAssertEqual(b.estimateMinutes, 45)
+        XCTAssertEqual(r.editedFields[0], [.estimate])
+        try r.set(.estimate, to: "20", at: 6)
+        guard case .followUp(_, _, _, _, _, let followUp) = r.amended.ops[6] else { return XCTFail("not a follow-up") }
+        XCTAssertEqual(followUp, 20)
+        try r.set(.estimate, to: "15", at: 7)
+        guard case .editBead(_, let set, _, _) = r.amended.ops[7] else { return XCTFail("not an edit") }
+        XCTAssertEqual(set.estimateMinutes, 15)
+        try r.set(.estimate, to: "", at: 0)
+        guard case .createBead(let cleared) = r.amended.ops[0] else { return XCTFail("not a create") }
+        XCTAssertNil(cleared.estimateMinutes)
+        r.revert(.estimate, at: 6)
+        XCTAssertNil(r.editedFields[6])
+    }
+
+    func testAnEstimateEditOutsideTheRangeIsRefused() {
+        var r = ReviewAmendments(base: base, patch: nil)
+        for bad in ["0", "1441", "abc"] {
+            XCTAssertThrowsError(try r.set(.estimate, to: bad, at: 0), bad)
+        }
+        XCTAssertThrowsError(try r.set(.estimate, to: "0", at: 0)) {
+            XCTAssertEqual($0 as? ReviewEditError, .invalid(.estimateOutOfRange(op: 0, minutes: 0)))
+        }
+        XCTAssertEqual(r.patch, ChangeSetPatch(), "a refused edit leaves the patch alone")
+    }
+
     func testDropTaskCascadesToItsFollowUps() {
         let cs = ChangeSet(graphObservedAt: at, ops: [
             task("a"), .followUp(tempId: "fu", of: "new:a", title: "L", description: "d", pre: open, estimateMinutes: nil),

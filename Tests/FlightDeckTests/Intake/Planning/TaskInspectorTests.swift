@@ -195,8 +195,8 @@ final class TaskInspectorTests: XCTestCase {
 
     func testEditableFieldsByOrigin() {
         XCTAssertEqual(TaskInspector.editableFields(node(.new)), TaskSet.Field.allCases)
-        XCTAssertEqual(TaskInspector.editableFields(node(.followUp(of: "fd-3"))), [.title, .description])
-        XCTAssertEqual(TaskInspector.editableFields(node(.edit)), [.title, .description, .acceptance, .priority])
+        XCTAssertEqual(TaskInspector.editableFields(node(.followUp(of: "fd-3"))), [.title, .description, .estimate])
+        XCTAssertEqual(TaskInspector.editableFields(node(.edit)), [.title, .description, .acceptance, .priority, .estimate])
         XCTAssertEqual(TaskInspector.editableFields(node(.reopen)), [])
         XCTAssertEqual(TaskInspector.editableFields(node(.existing)), [])
     }
@@ -210,8 +210,12 @@ final class TaskInspectorTests: XCTestCase {
         XCTAssertEqual(TaskInspector.value(.priority, of: n), "2")
         XCTAssertEqual(TaskInspector.value(.labels, of: n), "ui, prefs")
         XCTAssertEqual(TaskInspector.value(.acceptance, of: n), "a")
+        XCTAssertNil(TaskInspector.value(.estimate, of: n))
+        n.estimateMinutes = 25
+        XCTAssertEqual(TaskInspector.value(.estimate, of: n), "25")
         n.origin = .edit
-        n.edits = FieldSet(title: "Renamed", priority: 1)
+        n.edits = FieldSet(title: "Renamed", priority: 1, estimateMinutes: 30)
+        XCTAssertEqual(TaskInspector.value(.estimate, of: n), "30")
         XCTAssertEqual(TaskInspector.value(.title, of: n), "Renamed")
         XCTAssertEqual(TaskInspector.value(.priority, of: n), "1")
         XCTAssertNil(TaskInspector.value(.description, of: n))
@@ -222,6 +226,8 @@ final class TaskInspectorTests: XCTestCase {
         XCTAssertNil(TaskInspector.committed("", .acceptance, origin: .new), "no acceptance")
         XCTAssertEqual(TaskInspector.committed("", .title, origin: .new), "", "a new task's title is the validator's to refuse")
         XCTAssertEqual(TaskInspector.committed("x", .description, origin: .edit), "x")
+        XCTAssertNil(TaskInspector.committed("", .estimate, origin: .new), "no estimate")
+        XCTAssertEqual(TaskInspector.committed("45", .estimate, origin: .new), "45")
     }
 
     func testCascadeLine() {

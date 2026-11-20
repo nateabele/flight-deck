@@ -143,6 +143,28 @@ final class TaskSetTests: XCTestCase {
         XCTAssertEqual(tasks.upstream(of: "fd-12"), [])
     }
 
+    private func estimated(_ minutes: Int?) -> ChangeOp {
+        .createBead(NewBead(tempId: "t1", title: "T", priority: 2, description: "d", acceptance: "a",
+                            labels: [], estimateMinutes: minutes))
+    }
+
+    func testANodeCarriesItsPlannedEstimate() {
+        let tasks = TaskSet(changeSet: set([estimated(25)]), graph: graph)
+        XCTAssertEqual(tasks.node("new:t1")?.estimateMinutes, 25)
+        XCTAssertNil(TaskSet(changeSet: set([estimated(nil)]), graph: graph).node("new:t1")?.estimateMinutes)
+    }
+
+    func testALiveEstimateWinsOverThePlannedOne() {
+        let tasks = TaskSet(changeSet: set([estimated(25)]), graph: graph,
+                            live: ["fd-50": BeadSnapshot(id: "fd-50", title: "T", status: "open", estimatedMinutes: 40)],
+                            idMap: ["t1": "fd-50"])
+        XCTAssertEqual(tasks.node("new:t1")?.estimateMinutes, 40)
+        let unestimated = TaskSet(changeSet: set([estimated(25)]), graph: graph,
+                                  live: ["fd-50": BeadSnapshot(id: "fd-50", title: "T", status: "open")],
+                                  idMap: ["t1": "fd-50"])
+        XCTAssertEqual(unestimated.node("new:t1")?.estimateMinutes, 25)
+    }
+
     func testLiveStatusViaIdMap() {
         let tasks = TaskSet(changeSet: set(chain), graph: graph,
                             live: ["fd-40": BeadSnapshot(id: "fd-40", title: "Store", status: "closed", assignee: "bo"),
