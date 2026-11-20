@@ -68,6 +68,19 @@ final class SwarmService: ObservableObject {
     /// Nil when there is no projection to read (Observe off, or not read yet) — not `[]`: a
     /// hand-off prompt told "none" would let the new agent skip re-reserving files it needs.
     var reservationsLookup: (String) -> [HeldReservation]? = { _ in nil }
+    /// Types a blocked task card's reply into a tab, the way a typed prompt goes; returns why it
+    /// could not, or nil once it is sent or queued. Wired by `SessionStore.useSwarmService`.
+    var sendText: (_ text: String, _ session: UUID) -> String? = { _, _ in "Flight Deck can't type into that tab." }
+    /// The tab's transcript, read once after a relaunch for the block its agent last declared
+    /// (the watchers start at a transcript's end). Wired by `SessionStore.useSwarmService`.
+    var transcriptURL: (UUID) -> URL? = { _ in nil }
+    /// Brings a tab forward (a blocked card's Open Tab). Wired by `SessionStore.useSwarmService`.
+    var openSession: (UUID) -> Void = { _ in }
+    /// Sessions whose transcript has been read for a block, or is being read.
+    private var seeded: Set<UUID> = []
+    /// Bumped whenever a session's block is set or cleared, so a transcript read that finishes
+    /// after a live change does not write over it.
+    private var blockEpoch: [UUID: Int] = [:]
 
     let store: SwarmStore
     let backend: SwarmBackend
@@ -301,12 +314,87 @@ extension SwarmService {
         for signal in new {
             switch signal {
             case .guardBlock(let block): current.guardBlock = block; current.guardBlockAt = now()
-            case .blocked(let text): current.blocked = text; current.blockedAt = now()
+            case .blocked(let text):
+                current.blocked = text; current.blockedAt = now(); current.blockerForm = nil
+                blockEpoch[session, default: 0] += 1
+            case .blockerForm(let form): current.blockerForm = form
             }
         }
         signals[session] = current
-        objectWillChange.send()
-        onChange?()
+        publish()
+    }
+
+    /// A new turn in the tab: whatever the agent said it was blocked on, it is working again.
+    func agentStartedTurn(_ session: UUID) {
+        guard signals[session]?.blocked != nil else { return }
+        clearBlock(session)
+    }
+
+    private func clearBlock(_ session: UUID) {
+        signals[session]?.blocked = nil
+        signals[session]?.blockedAt = nil
+        signals[session]?.blockerForm = nil
+        blockEpoch[session, default: 0] += 1
+        publish()
+    }
+
+    /// Task id → its blocked agent, for every task in the project's swarm whose agent said
+    /// BLOCKED: and sits idle in an open tab since. Starts the one-time transcript read for any
+    /// agent not read yet; its result lands as a publish.
+    func blockers(project: String) -> [String: TaskBlocker] {
+        guard let record = record(forProject: project) else { return [:] }
+        var out: [String: TaskBlocker] = [:]
+        for agent in record.agents {
+            guard let task = agent.task, host?.sessionExists(agent.session) == true else { continue }
+            seedBlock(agent.session)
+            guard let signal = signals[agent.session], let summary = signal.blocked,
+                  host?.isAgentIdle(agent.session) == true else { continue }
+            out[task] = TaskBlocker(task: task, session: agent.session, agentName: agent.agentName, summary: summary,
+                                    form: signal.blockerForm, since: signal.blockedAt)
+        }
+        return out
+    }
+
+    /// Sends a card's reply to the blocked agent; the block clears once it is on its way.
+    /// Returns why it could not be sent.
+    func sendBlockerReply(_ text: String, to session: UUID) -> String? {
+        if let error = sendText(text, session) { return error }
+        if signals[session]?.blocked != nil { clearBlock(session) }
+        return nil
+    }
+
+    /// Reads the end of the tab's transcript once, off the main actor.
+    private func seedBlock(_ session: UUID) {
+        guard !seeded.contains(session) else { return }
+        seeded.insert(session)
+        guard let url = transcriptURL(session) else { return }
+        let epoch = blockEpoch[session, default: 0]
+        track { [weak self] in
+            let found = await Task.detached(priority: .utility) { Self.lastBlock(in: url) }.value
+            guard let self, let found, self.blockEpoch[session, default: 0] == epoch,
+                  self.signals[session]?.blocked == nil else { return }
+            var current = self.signals[session] ?? SessionSignals()
+            current.blocked = found.text; current.blockedAt = found.at; current.blockerForm = found.form
+            self.signals[session] = current
+            self.blockEpoch[session, default: 0] += 1
+            self.publish()
+        }
+    }
+
+    /// How much of a transcript's end the seed reads: a blocked agent's last message is near it.
+    nonisolated static let seedTailBytes = 512 * 1024
+
+    nonisolated static func lastBlock(in url: URL) -> (text: String, form: BlockerForm?, at: Date?)? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        let start = size > UInt64(seedTailBytes) ? size - UInt64(seedTailBytes) : 0
+        guard (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd() else { return nil }
+        var lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+        if start > 0, !lines.isEmpty { lines.removeFirst() }  // cut mid-line
+        guard let found = AgentOutputScan.lastBlock(inLines: lines) else { return nil }
+        let at = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        return (found.text, found.form, at)
     }
 
     func contest(for session: UUID) -> Contest? {

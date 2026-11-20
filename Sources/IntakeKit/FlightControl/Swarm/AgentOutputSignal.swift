@@ -18,6 +18,9 @@ public enum AgentOutputSignal: Equatable, Sendable {
     case guardBlock(GuardBlock)
     /// The text after `BLOCKED:` in a line the agent wrote (the task prompt asks for exactly that).
     case blocked(String)
+    /// The `fd-blocked` form in the same message as a `BLOCKED:` line; always right after its
+    /// `.blocked`, which clears any earlier form.
+    case blockerForm(BlockerForm)
 }
 
 /// Scans one transcript/rollout record for the two things contested detection needs. A cheap
@@ -35,7 +38,9 @@ public enum AgentOutputScan {
         }
         if line.contains(blockedMarker) {
             for text in assistantTexts(in: record) {
-                for blocked in blockedLines(in: text) where !out.contains(.blocked(blocked)) { out.append(.blocked(blocked)) }
+                let lines = blockedLines(in: text)
+                for blocked in lines where !out.contains(.blocked(blocked)) { out.append(.blocked(blocked)) }
+                if !lines.isEmpty, let form = BlockerForm.parse(in: text), !out.contains(.blockerForm(form)) { out.append(.blockerForm(form)) }
             }
         }
         return out
@@ -60,6 +65,22 @@ public enum AgentOutputScan {
             let rest = trimmed.dropFirst(blockedMarker.count).trimmingCharacters(in: .whitespaces)
             return rest.isEmpty ? nil : rest
         }
+    }
+
+    /// The block the agent's LAST words declare, from a transcript's tail (oldest line first): the
+    /// last assistant text decides, so a block the agent has since spoken past is not one. Nil
+    /// when that text has no `BLOCKED:` line. What a relaunch seeds from, since the watchers
+    /// start at a transcript's end.
+    public static func lastBlock(inLines lines: [String]) -> (text: String, form: BlockerForm?)? {
+        for line in lines.reversed() {
+            guard let data = line.data(using: .utf8),
+                  let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            let texts = assistantTexts(in: record).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            guard let text = texts.last else { continue }
+            guard let blocked = blockedLines(in: text).last else { return nil }
+            return (blocked, BlockerForm.parse(in: text))
+        }
+        return nil
     }
 
     /// Every string leaf, so the guard message is found in whatever field a harness puts tool

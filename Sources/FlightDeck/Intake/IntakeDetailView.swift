@@ -1,3 +1,4 @@
+import Combine
 import IntakeKit
 import SwiftUI
 
@@ -140,6 +141,8 @@ struct IntakeDetailView: View {
     /// From review on, the tasks the task views draw: the change set over the triage graph, with
     /// drift and drops (`TaskSet.review`). Rebuilt when one of those changes, not per redraw.
     @State private var reviewTasks: TaskSet?
+    /// Released only: task id → its swarm agent's block (`SwarmService.blockers(project:)`).
+    @State private var blockers: [String: TaskBlocker] = [:]
     /// Once released, the released tasks' live snapshots while the Tasks view is on screen
     /// (`ReleasedTaskWatcher`); nil until the first read lands. Kept when the view leaves.
     @State private var liveTasks: [String: BeadSnapshot]?
@@ -258,6 +261,9 @@ struct IntakeDetailView: View {
         // Another intake's snapshots must not colour this one's tasks.
         .onChange(of: intake.id) { liveTasks = nil }
         .onChange(of: reviewTasksKey, initial: true) { refreshReviewTasks() }
+        // Swarm agents that said BLOCKED: — the badge on their cards and the inspector's form.
+        .onReceive(swarm?.$revision.map { _ in () }.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) { refreshBlockers() }
+        .onChange(of: intake.state) { refreshBlockers() }
         // Review is over (released, discarded, sent back): its undo steps go from the menu. A
         // release refused before writing lands back in review, so `.releasing` keeps them.
         .onChange(of: intake.state) { old, new in
@@ -455,7 +461,15 @@ struct IntakeDetailView: View {
         // only read as trouble that is no longer there.
         let drift = intake.state == .review ? review?.drift ?? [:] : [:]
         return ReviewTasksKey(id: intake.id, amendments: amendments, drift: drift, live: liveTasks,
-                              idMap: intake.release?.idMap ?? [:], partial: intake.state == .partiallyReleased)
+                              idMap: intake.release?.idMap ?? [:], partial: intake.state == .partiallyReleased,
+                              blocked: Set(blockers.keys))
+    }
+
+    /// Reads the project's blocked swarm tasks; a released intake's only, since only those run.
+    private func refreshBlockers() {
+        let next = (intake.state == .released || intake.state == .partiallyReleased)
+            ? swarm?.blockers(project: intake.projectPath) ?? [:] : [:]
+        if next != blockers { blockers = next }
     }
 
     /// Which released intake's Tasks view is on screen, or nil in any other state. `.task(id:)`
@@ -493,7 +507,8 @@ struct IntakeDetailView: View {
         }
         let set = TaskSet.review(amendments: key.amendments, graph: service.triageGraph(intake.id), drift: key.drift,
                                  live: key.live, idMap: key.idMap, partial: key.partial)
-        reviewTasks = service.reviseDiff(intake.id).map { IntakeService.markingRevised(set, by: $0) } ?? set
+        let marked = key.blocked.isEmpty ? set : set.markingAgentBlocked(key.blocked)
+        reviewTasks = service.reviseDiff(intake.id).map { IntakeService.markingRevised(marked, by: $0) } ?? marked
     }
 
     /// The review's read of the live graph, again whenever a confirm or an edit changes the answer.
@@ -1286,8 +1301,17 @@ struct IntakeDetailView: View {
                           // The review bar's sheet takes it from here; a single task has no rounds to go back to.
                           onSendBack: taskFocus.editable && DetailLayout.showsPlanToggle(preset: intake.chosenPreset)
                               ? { [taskFocus] id, note in taskFocus.sendBack = SendBackRequest(chosen: [id], note: note) } : nil,
-                          archBody: archBody)
+                          archBody: archBody,
+                          blocked: blockedSection)
         }
+    }
+
+    /// The inspector's Blocked section for a task whose swarm agent waits on a person; nil with no swarm.
+    private var blockedSection: BlockedTaskContext? {
+        guard let swarm, !blockers.isEmpty else { return nil }
+        return BlockedTaskContext(blocker: { [blockers] node in node.isAgentBlocked ? blockers[node.taskID] : nil },
+                                  send: { [weak swarm] text, session in swarm?.sendBlockerReply(text, to: session) ?? "The swarm is gone." },
+                                  open: { [weak swarm] session in swarm?.openSession(session) })
     }
 
     /// The `fd-arch` blocks for the inspector's Architecture section; nil when the plan has none.
@@ -1787,6 +1811,8 @@ private struct ReviewTasksKey: Equatable {
     let live: [String: BeadSnapshot]?
     let idMap: [String: String]
     let partial: Bool
+    /// Tasks whose swarm agent waits on a person.
+    let blocked: Set<String>
 }
 
 private struct ReleasedWatchKey: Equatable {

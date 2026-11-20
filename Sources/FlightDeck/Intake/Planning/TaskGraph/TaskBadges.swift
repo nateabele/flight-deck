@@ -45,10 +45,10 @@ enum TaskItemStyle {
 }
 
 struct StatusDot: View {
-    let status: TaskSet.Status
+    let node: TaskSet.Node
 
     var body: some View {
-        Circle().fill(TaskGraphCanvas.statusColor(status)).frame(width: 8, height: 8)
+        Circle().fill(TaskGraphCanvas.dotColor(node)).frame(width: 8, height: 8)
     }
 }
 

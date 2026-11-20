@@ -92,6 +92,37 @@ final class TaskInspectorTests: XCTestCase {
                        ["Ready", "Blocked", "In progress", "Done", "Deferred", "Not released"])
     }
 
+    /// A task whose swarm agent waits on a person: a red Blocked badge before the status, a red
+    /// dot, "blocked" on the card's line; a done task is never marked.
+    func testAnAgentBlockedTaskSaysSoOnEveryCard() {
+        var released = set([create("a", "A")])
+        released.nodes[0].releasedID = "fd-1"
+        released.nodes[0].status = .inProgress
+        let marked = released.markingAgentBlocked(["fd-1"])
+        let n = marked.nodes[0]
+        XCTAssertTrue(n.isAgentBlocked)
+        XCTAssertEqual(words(TaskInspector.badges(n, in: marked)), ["New", "Blocked", "In progress"])
+        XCTAssertEqual(TaskGraphCanvas.cardBadges(n).last?.text, "Blocked")
+        XCTAssertEqual(TaskGraphCanvas.dotColor(n), BlockedSection.tint)
+        XCTAssertTrue(TaskGraphCanvas.subline(n).contains("blocked"))
+        XCTAssertFalse(TaskGraphCanvas.subline(n).contains("in progress"))
+        XCTAssertTrue(TaskGraphCanvas.accessibilityLabel(n).contains("blocked, waiting on you"))
+
+        released.nodes[0].status = .done
+        XCTAssertFalse(released.markingAgentBlocked(["fd-1"]).nodes[0].isAgentBlocked, "done is done")
+        XCTAssertFalse(released.markingAgentBlocked(["new:a"]).nodes[0].isAgentBlocked, "by br's id, not the temp id")
+    }
+
+    func testTheBylineSaysWhoAndHowLongAgo() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let blocker = TaskBlocker(task: "fd-1", session: UUID(), agentName: "PinkPelican", summary: "s", form: nil, since: nil)
+        XCTAssertEqual(BlockedSection.byline(blocker, now: now), "PinkPelican")
+        let dated = TaskBlocker(task: "fd-1", session: UUID(), agentName: "PinkPelican", summary: "s", form: nil,
+                                since: now - 2 * 86_400)
+        XCTAssertTrue(BlockedSection.byline(dated, now: now).hasPrefix("PinkPelican · "))
+        XCTAssertTrue(BlockedSection.byline(dated, now: now).contains("2"))
+    }
+
     func testBadgesAreOriginThenMarksThenStatus() {
         var n = node()
         n.status = .ready
