@@ -151,7 +151,7 @@ final class ETACoordinator: ObservableObject {
         Self.signposter.endInterval("simulate", signpost)
         let spent = started.duration(to: .now).components
         let millis = Double(spent.seconds) * 1000 + Double(spent.attoseconds) / 1e15
-        Self.logger.info("simulate \(set.nodes.count, privacy: .public) tasks in \(millis, format: .fixed(precision: 2), privacy: .public) ms")
+        Self.logger.notice("simulate \(set.nodes.count, privacy: .public) tasks in \(millis, format: .fixed(precision: 2), privacy: .public) ms")
         let progress = WaveProgress.of(set)
 
         // Marked before the run starts, so a relaunch mid-run never fires the wave again.

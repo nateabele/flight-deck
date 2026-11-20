@@ -17,7 +17,8 @@ phone wire, wave re-estimates). Left:
   - after wave 1 closes the swarm log has a `.reestimate` entry, `br show <id> --json` has the
     new `estimated_minutes`, and the inspector history says "after wave 1";
   - read the `eta` category's `simulate N tasks in X ms` lines with
-    `log show --predicate 'subsystem == "dev.flightdeck.FlightDeck" AND category == "eta"'`
+    `log show --last 1h --predicate 'subsystem == "dev.flightdeck.FlightDeck" AND category == "eta" AND eventMessage BEGINSWITH "simulate"'`
+    (the line is logged at notice, so no `--info` is needed)
     (under 5 ms expected);
   - count `project.swarm` pushes against closes, claims, re-estimates and pause/resume events
     (no per-tick pushes);
