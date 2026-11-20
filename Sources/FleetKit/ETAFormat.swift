@@ -37,9 +37,10 @@ public enum ETAFormat {
         return Badge(text: est ?? "", overrun: false)
     }
 
-    /// "Wave 2 · ~40m"; `span` nil → "Wave 2". `wave` is 1-based.
-    public static func waveLabel(_ wave: Int, span: Double?) -> String {
-        span.map { "Wave \(wave) · \(duration($0))" } ?? "Wave \(wave)"
+    /// "Wave 2 · ~40m"; `span` nil → "Wave 2"; with `total`, "Wave 2 of 3 · ~40m". `wave` is 1-based.
+    public static func waveLabel(_ wave: Int, of total: Int? = nil, span: Double?) -> String {
+        let label = total.map { "Wave \(wave) of \($0)" } ?? "Wave \(wave)"
+        return span.map { "\(label) · \(duration($0))" } ?? label
     }
 
     /// "4:40 PM" in the given locale and time zone (DateFormatter, timeStyle .short).

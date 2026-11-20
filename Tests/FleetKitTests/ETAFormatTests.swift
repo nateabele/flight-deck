@@ -42,6 +42,8 @@ final class ETAFormatTests: XCTestCase {
     func testWaveLabel() {
         XCTAssertEqual(ETAFormat.waveLabel(2, span: 38), "Wave 2 · ~40m")
         XCTAssertEqual(ETAFormat.waveLabel(2, span: nil), "Wave 2")
+        XCTAssertEqual(ETAFormat.waveLabel(2, of: 3, span: 38), "Wave 2 of 3 · ~40m")
+        XCTAssertEqual(ETAFormat.waveLabel(2, of: 3, span: nil), "Wave 2 of 3")
     }
 
     func testClock() {

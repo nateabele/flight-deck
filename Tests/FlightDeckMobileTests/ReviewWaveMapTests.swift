@@ -34,6 +34,22 @@ final class ReviewWaveMapTests: XCTestCase {
         XCTAssertEqual(try self.map(F.review).title(page: 1), "Wave 2 of 3", "no spans: the title as before")
     }
 
+    func testPagesAreLabelledByTheirPlannedWaveNotTheirPage() throws {
+        var review = F.review
+        review.tasks = [F.task(0, "new:a", "A", wave: 0, status: "ready", neededBy: ["new:b"]),
+                        F.task(1, "new:b", "B", wave: 3, status: "blocked", dependsOn: ["new:a"])]
+        review.contextTasks = []
+        review.waveSpans = [WireWaveSpan(wave: 0, minutes: 15), WireWaveSpan(wave: 3, minutes: 40)]
+        let map = try map(review)
+        XCTAssertEqual(map.pageCount, 2)
+        XCTAssertEqual(map.title(page: 1), "Wave 4 of 4 · ~40m")
+        XCTAssertEqual(map.title(page: 0), "Wave 1 of 4 · ~15m")
+        XCTAssertEqual(map.neighbour(of: 0, by: 1), "Wave 4")
+        XCTAssertEqual(map.neighbour(of: 1, by: -1), "Wave 1")
+        review.projectETA = WireProjectETA(minutes: 60, floorMinutes: 55, cap: 3, unestimated: 0, waitingOutside: 0, waveCount: 5)
+        XCTAssertEqual(try self.map(review).title(page: 1), "Wave 4 of 5 · ~40m", "the Mac's wave count wins")
+    }
+
     func testTheEtaLineReadsAtTheCap() throws {
         XCTAssertEqual(try map(F.reviewWithETA).etaLine, "~2h 15m at 3 agents")
         XCTAssertNil(try map(F.review).etaLine)

@@ -54,6 +54,8 @@ struct ReviewWaveMap: Equatable {
     private let spans: [Int: Int]
     /// "~2h 45m at 3 agents", for a plan still in review; released, the progress line says it.
     let etaLine: String?
+    /// The plan's waves: the Mac's count when it sent one, else the last wave any task is in.
+    private let waveCount: Int
 
     init?(_ review: WireReleaseReview) {
         guard !review.tasks.isEmpty, review.tasks.allSatisfy({ $0.wave != nil && $0.dependsOnIDs != nil && $0.neededByIDs != nil })
@@ -81,6 +83,7 @@ struct ReviewWaveMap: Equatable {
         }
         self.pages = pages
         self.byID = byID
+        waveCount = review.projectETA?.waveCount ?? (raw.map(\.wave).max() ?? 0) + 1
         spans = Dictionary((review.waveSpans ?? []).map { ($0.wave, $0.minutes) }, uniquingKeysWith: { a, _ in a })
         etaLine = review.state == "review"
             ? review.projectETA.map { ETAFormat.reviewLine(minutes: Double($0.minutes), cap: $0.cap) } : nil
@@ -90,16 +93,17 @@ struct ReviewWaveMap: Equatable {
 
     func item(_ id: String?) -> Item? { id.flatMap { byID[$0] } }
 
-    /// "Wave 2 of 3", with the wave's span when the Mac sent it: "Wave 2 of 3 · ~40m".
+    /// "Wave 2 of 3", with the wave's span when the Mac sent it: "Wave 2 of 3 · ~40m". Pages are
+    /// named by their planned wave, as the Mac and the released "wave n of N" line count them, so
+    /// a squeezed-out wave leaves a gap in the numbers rather than renumbering the rest.
     func title(page: Int) -> String {
-        let span = pages.indices.contains(page) ? pages[page].first.flatMap { spans[$0.macWave] } : nil
-        let of = "Wave \(page + 1) of \(pageCount)"
-        return span.map { "\(of) · \(ETAFormat.duration(Double($0)))" } ?? of
+        guard let wave = pages.indices.contains(page) ? pages[page].first?.macWave : nil else { return "" }
+        return ETAFormat.waveLabel(wave + 1, of: waveCount, span: spans[wave].map(Double.init))
     }
 
     /// The neighbour's name for the header's side buttons; nil past either end.
     func neighbour(of page: Int, by step: Int) -> String? {
-        pages.indices.contains(page + step) ? "Wave \(page + step + 1)" : nil
+        pages.indices.contains(page + step) ? pages[page + step].first.map { "Wave \($0.macWave + 1)" } : nil
     }
 
     // MARK: - Selection

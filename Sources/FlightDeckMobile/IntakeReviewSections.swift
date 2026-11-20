@@ -291,6 +291,7 @@ struct TaskETABadge: View {
         if task.elapsedMinutes != nil {
             TimelineView(.periodic(from: .now, by: 60)) { context in badge(context.date) }
         } else {
+            // Not running: nothing to count up, so no timeline.
             badge(receivedAt)
         }
     }
