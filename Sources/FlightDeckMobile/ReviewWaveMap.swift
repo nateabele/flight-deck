@@ -85,8 +85,9 @@ struct ReviewWaveMap: Equatable {
         self.byID = byID
         waveCount = review.projectETA?.waveCount ?? (raw.map(\.wave).max() ?? 0) + 1
         spans = Dictionary((review.waveSpans ?? []).map { ($0.wave, $0.minutes) }, uniquingKeysWith: { a, _ in a })
+        // Nothing left to run is no ETA, not "~5m".
         etaLine = review.state == "review"
-            ? review.projectETA.map { ETAFormat.reviewLine(minutes: Double($0.minutes), cap: $0.cap) } : nil
+            ? review.projectETA.flatMap { $0.minutes > 0 ? ETAFormat.reviewLine(minutes: Double($0.minutes), cap: $0.cap) : nil } : nil
     }
 
     var pageCount: Int { pages.count }

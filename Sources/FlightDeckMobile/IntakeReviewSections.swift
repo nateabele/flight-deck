@@ -245,6 +245,8 @@ struct IntakeReviewSections: View {
             case "partiallyReleased":
                 Text(Self.releasedLine(review.result, partial: true)).font(.subheadline.weight(.semibold))
                 if let error = review.result?.error { Text(error).font(.subheadline).foregroundStyle(.red) }
+                // What was released runs like any released plan's tasks.
+                releasedProgress(review)
             default:
                 Text(Self.releasedLine(review.result, partial: false)).font(.subheadline.weight(.semibold))
                 releasedProgress(review)

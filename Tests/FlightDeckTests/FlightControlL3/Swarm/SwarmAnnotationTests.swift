@@ -74,6 +74,8 @@ final class SwarmAnnotationTests: XCTestCase {
         let header = SwarmAnnotations.header(record, contested: 0, eta: TaskGaugeTests.snapshot(paused: false))
         XCTAssertEqual(header.text, "swarm 1/3 · ~1h 45m left · wave 2 of 4")
         XCTAssertEqual(SwarmAnnotations.header(record, contested: 0).text, "swarm 1/3", "no snapshot, no clause")
+        let done = SwarmAnnotations.header(record, contested: 0, eta: TaskGaugeTests.snapshot(paused: false, allDone: true))
+        XCTAssertFalse(done.text.contains("left"), "nothing left is no time left: \(done.text)")
     }
 
     func testTheServiceLooksTheSnapshotUpThroughTheIntakeFilter() {

@@ -38,10 +38,12 @@ struct TaskGauge: View {
                 .accessibilityHidden(true)
                 if let eta {
                     TimelineView(.everyMinute) { context in
-                        Text(eta.progressLine(now: context.date))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .accessibilityIdentifier("task-eta-line")
+                        if let line = eta.progressLine(now: context.date) {
+                            Text(line)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("task-eta-line")
+                        }
                     }
                 }
             }

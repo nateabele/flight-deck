@@ -23,11 +23,11 @@ struct ReviewBarModel {
     let export: PlanExportPreview?
     /// Why release would refuse to export the plan (`ReleaseReview.exportRefusal`).
     let exportRefusal: String?
-    /// The review's tasks simulated at `etaCap` agents (`IntakeService.reviewETA`); nil when none has an estimate.
+    /// The review's tasks simulated at `ProjectETA.defaultCap` agents (`IntakeService.reviewETA`);
+    /// nil when none has an estimate.
     let eta: ETAResult?
     /// What this project's finished tasks say about its estimates (`IntakeService.cachedCalibration`).
     let calibration: EstimateCalibration?
-    static let etaCap = 3
 
     init(ops: [ChangeOp], drift: [Int: OpDrift], dropped: Set<Int>, confirmed: Set<Int> = [], titles: [String: String],
          export: PlanExportPreview? = nil, exportRefusal: String? = nil, eta: ETAResult? = nil,
@@ -63,12 +63,15 @@ struct ReviewBarModel {
 
     var releaseButton: String { UIText.releaseButton(counts) }
 
+    /// `eta` with work left in it: a plan with nothing left to run has no ETA, not "~5m".
+    private var workLeft: ETAResult? { eta.flatMap { $0.makespan > 0 ? $0 : nil } }
+
     /// "~2h 45m at 3 agents": how long the plan's tasks take, nothing started; nil with no estimate.
-    var etaLine: String? { eta.map { ETAFormat.reviewLine(minutes: $0.makespan, cap: Self.etaCap) } }
+    var etaLine: String? { workLeft.map { ETAFormat.reviewLine(minutes: $0.makespan, cap: ProjectETA.defaultCap) } }
 
     /// The ETA popover's lines: the critical path, the tasks the number guesses at, and what it is calibrated on.
     var etaDetails: [String] {
-        guard let eta else { return [] }
+        guard let eta = workLeft else { return [] }
         var lines = ["fastest possible: \(ETAFormat.duration(eta.floor))"]
         if eta.unestimated > 0 {
             lines.append("\(eta.unestimated) task\(eta.unestimated == 1 ? "" : "s") without an estimate")

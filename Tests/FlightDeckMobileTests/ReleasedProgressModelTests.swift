@@ -53,6 +53,21 @@ final class ReleasedProgressModelTests: XCTestCase {
         XCTAssertNil(progress(F.reviewWithETA), "in review the map's header carries the ETA")
     }
 
+    /// A plan released partway runs its released tasks like any other: the line shows for it too.
+    func testAPartlyReleasedPlanHasTheLine() throws {
+        var review = F.releasedWithETA
+        review.state = "partiallyReleased"
+        let model = try XCTUnwrap(progress(review))
+        XCTAssertTrue(model.line.hasPrefix("~1h 30m left · done ≈ "), model.line)
+    }
+
+    /// Every task done: nothing is left, so there is no line, not "~5m left".
+    func testNothingLeftBuildsNothing() {
+        var review = F.releasedWithETA
+        review.projectETA?.minutes = 0
+        XCTAssertNil(progress(review))
+    }
+
     func testBadgesFollowTheTaskThroughItsLife() {
         XCTAssertEqual(ReleasedProgressModel.badge(task(F.menu), receivedAt: now, now: now)?.text, "~25m")
         XCTAssertEqual(ReleasedProgressModel.badge(task(F.surface), receivedAt: now, now: now)?.text, "12m / ~20m")

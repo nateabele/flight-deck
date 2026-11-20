@@ -11,10 +11,12 @@ struct ReleasedProgressModel: Equatable {
     /// "wave 2 of 4"; nil while the Mac has not said which wave is in progress.
     let waveLine: String?
 
-    /// nil unless the plan is released and the Mac sent its live ETA (from a Mac that predates task
-    /// ETAs, or before the swarm has one, the section says only that it is released).
+    /// nil unless the plan is released (whole or partway) and the Mac sent its live ETA (from a Mac
+    /// that predates task ETAs, or before the swarm has one, the section says only that it is
+    /// released), and nil once no work is left: every task done is no "~5m left".
     init?(review: WireReleaseReview, now: Date) {
-        guard review.state == "released", let eta = review.projectETA else { return nil }
+        guard review.state == "released" || review.state == "partiallyReleased", let eta = review.projectETA,
+              eta.minutes > 0 else { return nil }
         let paused = eta.paused ?? false
         // Paused, the clock is stopped: the work left, not a time that keeps moving away.
         let remaining = paused ? Double(eta.minutes) : eta.etaAt.map { max(0, $0.timeIntervalSince(now) / 60) } ?? Double(eta.minutes)

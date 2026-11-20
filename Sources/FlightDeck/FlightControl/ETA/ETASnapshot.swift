@@ -26,7 +26,7 @@ struct ETASnapshot: Equatable {
     /// Moves only on a spec §5 event: a task's status or estimate, a re-estimate, a pause or resume.
     private(set) var tag: String
 
-    init(result: ETAResult, cap: Int = 3, computedAt: Date, etaAt: Date?, paused: Bool, progress: WaveProgress,
+    init(result: ETAResult, cap: Int = ProjectETA.defaultCap, computedAt: Date, etaAt: Date?, paused: Bool, progress: WaveProgress,
          reestimatedAfterWave: Int?, reestimating: Bool, actuals: TaskActuals, set: TaskSet, fallbacks: Set<String>) {
         self.result = result; self.cap = cap; self.computedAt = computedAt; self.etaAt = etaAt; self.paused = paused
         self.progress = progress; self.reestimatedAfterWave = reestimatedAfterWave; self.reestimating = reestimating
@@ -53,8 +53,10 @@ struct ETASnapshot: Equatable {
     }
 
     /// The released bar's and swarm popover's line (spec §9.1): the time left (counting down from
-    /// `etaAt`; the work left while paused), when it lands, and the re-estimate state.
-    func progressLine(now: Date) -> String {
+    /// `etaAt`; the work left while paused), when it lands, and the re-estimate state. Nil once no
+    /// work is left: every swarm task is done, and "~5m left" would be wrong.
+    func progressLine(now: Date) -> String? {
+        guard result.makespan > 0 else { return nil }
         let remaining = paused ? result.makespan : max(0, etaAt.map { $0.timeIntervalSince(now) / 60 } ?? result.makespan)
         return ETAFormat.progressLine(remaining: remaining, etaAt: etaAt, paused: paused,
                                       reestimatedAfterWave: reestimatedAfterWave, reestimating: reestimating,

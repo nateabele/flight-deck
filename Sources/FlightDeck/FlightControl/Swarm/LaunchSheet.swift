@@ -57,8 +57,8 @@ final class LaunchSheetModel: ObservableObject {
     @Published private(set) var agents: [AgentID] = []
     @Published private(set) var loading = false
     @Published private(set) var error: String?
-    @Published var cap: Int = 3 { didSet { if cap != oldValue { refreshETA() } } }
-    @Published var poolCaps: [String: Int] = [:]
+    @Published var cap: Int = ProjectETA.defaultCap { didSet { if cap != oldValue { refreshETA() } } }
+    @Published var poolCaps: [String: Int] = [:] { didSet { if poolCaps != oldValue { refreshETA() } } }
 
     let request: SwarmLaunchRequest
     private let backend: SwarmBackend
@@ -85,16 +85,22 @@ final class LaunchSheetModel: ObservableObject {
         serviceChanges = service.$revision.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
-    /// "~2h 45m": the intake's tasks at the chosen cap, which moves it; nil when there is nothing to
-    /// estimate. Set by `refreshETA` (the first `load`, then each cap), never by a view's body.
+    /// "~2h 45m": the intake's tasks at the cap the swarm will fill (the chosen cap, bounded by the
+    /// pools' caps, `ProjectETA.effectiveCap`), which moves it; nil when there is nothing to
+    /// estimate or nothing left to run. Set by `refreshETA` (the first `load`, then each cap or pool
+    /// cap), never by a view's body.
     @Published private(set) var etaLine: String?
+    /// By effective cap.
     private var etaByCap: [Int: String?] = [:]
     private var etaLoaded = false
 
     private func refreshETA() {
         guard etaLoaded, let eta else { return }
-        if etaByCap[cap] == nil { etaByCap[cap] = .some(eta(cap).map { ETAFormat.duration($0.makespan) }) }
-        etaLine = etaByCap[cap] ?? nil
+        let effective = ProjectETA.effectiveCap(cap: cap, poolCaps: poolCaps)
+        if etaByCap[effective] == nil {
+            etaByCap[effective] = .some(eta(effective).flatMap { $0.makespan > 0 ? ETAFormat.duration($0.makespan) : nil })
+        }
+        etaLine = etaByCap[effective] ?? nil
     }
 
     /// The project's swarm that is not stopped. The service runs one swarm per project, so while

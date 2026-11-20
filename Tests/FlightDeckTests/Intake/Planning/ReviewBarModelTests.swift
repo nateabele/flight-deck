@@ -36,6 +36,10 @@ final class ReviewBarModelTests: XCTestCase {
         let withETA = ReviewBarModel(ops: ops, drift: [:], dropped: [], titles: titles, eta: result)
         XCTAssertEqual(withETA.etaLine, "~1h 45m at 3 agents")
         XCTAssertNil(model().etaLine, "no estimates, no line")
+        let nothingLeft = ReviewBarModel(ops: ops, drift: [:], dropped: [], titles: titles,
+                                         eta: TaskGaugeTests.snapshot(paused: false, allDone: true).result)
+        XCTAssertNil(nothingLeft.etaLine, "no work left is no ETA, not ~5m")
+        XCTAssertEqual(nothingLeft.etaDetails, [])
     }
 
     func testEtaDetails() {

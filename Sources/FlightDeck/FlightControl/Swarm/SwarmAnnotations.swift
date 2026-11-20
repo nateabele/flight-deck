@@ -62,7 +62,8 @@ enum SwarmAnnotations {
         if !record.waiting.isEmpty { parts.append("\(record.waiting.count) waiting") }
         if contested > 0 { parts.append("\(contested) contested") }
         if let eta {
-            parts.append("\(ETAFormat.duration(eta.result.makespan)) left")
+            // Every task done is no time left, not "~5m left".
+            if eta.result.makespan > 0 { parts.append("\(ETAFormat.duration(eta.result.makespan)) left") }
             if let wave = eta.progress.displayIndex { parts.append("wave \(wave) of \(eta.progress.displayCount)") }
         }
         return SwarmHeaderSummary(text: parts.joined(separator: " · "), banner: record.banner, state: record.state)
@@ -182,8 +183,10 @@ struct SwarmPopover: View {
             if let banner = summary.banner { Text(banner).foregroundStyle(.orange) }
             if let eta {
                 TimelineView(.everyMinute) { context in
-                    Text(eta.progressLine(now: context.date)).font(.caption).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("swarm-eta-line")
+                    if let line = eta.progressLine(now: context.date) {
+                        Text(line).font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("swarm-eta-line")
+                    }
                 }
             }
             let models = pools(usage.ledger, Date())

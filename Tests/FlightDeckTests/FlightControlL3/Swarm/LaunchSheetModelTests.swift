@@ -76,6 +76,37 @@ final class LaunchSheetModelTests: XCTestCase {
         XCTAssertNil(allReady.etaLine, "every ready task has no estimate to give")
     }
 
+    /// Every launched task done (or none launched): no ETA, not "~5m".
+    func testNoEtaLineWhenNothingIsLeftToRun() async throws {
+        let (rig, service, _, _) = try rig()
+        let done = TaskGaugeTests.snapshot(paused: false, allDone: true).result
+        let model = LaunchSheetModel(request: SwarmLaunchRequest(project: project, filter: .intake(id: UUID(), tasks: ["fx-pinned"]), title: "p"),
+                                     backend: rig.backend, service: service, registry: service.registry, now: { rig.now },
+                                     eta: { _ in done })
+        await model.load()
+        XCTAssertNil(model.etaLine)
+    }
+
+    /// The pools' caps bound the swarm as they will once it runs (`ProjectETA.effectiveCap`): the
+    /// sheet simulates that cap, again when a pool's cap moves, and remembers each one it ran.
+    func testTheEtaFollowsThePoolCaps() async throws {
+        let (rig, service, _, _) = try rig()
+        let base = TaskGaugeTests.snapshot(paused: false).result
+        var calls: [Int] = []
+        let model = LaunchSheetModel(request: SwarmLaunchRequest(project: project, filter: .intake(id: UUID(), tasks: ["fx-pinned"]), title: "p"),
+                                     backend: rig.backend, service: service, registry: service.registry, now: { rig.now },
+                                     eta: { cap in calls.append(cap); var result = base; result.makespan = Double(420 / cap); return result })
+        XCTAssertEqual(model.cap, ProjectETA.defaultCap)
+        await model.load()
+        model.cap = 6
+        XCTAssertEqual(model.etaLine, "~1h 15m")
+        model.poolCaps["codex-subs"] = 2
+        XCTAssertEqual(model.etaLine, "~3h 30m", "two at once in the only pool")
+        model.cap = 4
+        XCTAssertEqual(model.etaLine, "~3h 30m")
+        XCTAssertEqual(calls, [3, 6, 2], "keyed by the cap the swarm can fill")
+    }
+
     /// The view reads `etaLine` on every body evaluation: the simulation runs on load and on a
     /// new cap, once each, however often it is read.
     func testTheEtaIsNotRecomputedByReads() async throws {

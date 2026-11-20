@@ -54,6 +54,9 @@ final class ReviewWaveMapTests: XCTestCase {
         XCTAssertEqual(try map(F.reviewWithETA).etaLine, "~2h 15m at 3 agents")
         XCTAssertNil(try map(F.review).etaLine)
         XCTAssertNil(try map(F.releasedWithETA).etaLine, "released: the progress line says it")
+        var nothingLeft = F.reviewWithETA
+        nothingLeft.projectETA?.minutes = 0
+        XCTAssertNil(try map(nothingLeft).etaLine, "no work left is no ETA, not ~5m")
     }
 
     func testAWaveNothingSitsInIsSqueezedOut() throws {
