@@ -11,8 +11,10 @@ public struct WaveProgress: Equatable, Sendable {
     public var unfinished: Int
     /// The lowest wave not completed.
     public var current: Int?
-    /// The 1-based position of `current` in `waves`.
+    /// `current` as a person counts it: the planned wave, 1-based (what the bands label).
     public var displayIndex: Int?
+    /// The planned wave count, "wave n of N": the last swarm wave, 1-based.
+    public var displayCount: Int { (waves.max() ?? -1) + 1 }
 
     public static func of(_ set: TaskSet) -> WaveProgress {
         let swarm = set.swarmNodes(released: true)
@@ -22,7 +24,7 @@ public struct WaveProgress: Equatable, Sendable {
         let current = waves.first(where: open.contains)
         return WaveProgress(waves: waves, completed: Set(waves).subtracting(open),
                             unfinished: swarm.filter { !isFinished($0) }.count,
-                            current: current, displayIndex: current.flatMap(waves.firstIndex(of:)).map { $0 + 1 })
+                            current: current, displayIndex: current.map { $0 + 1 })
     }
 
     /// Waves to fire now: completed − already, empty when unfinished == 0.

@@ -404,13 +404,13 @@ final class TaskInspectorTests: XCTestCase {
         let history = [EstimateChange(task: "fd-1", from: nil, to: 25, source: "plan", at: t0),
                        EstimateChange(task: "fd-2", from: nil, to: 5, source: "plan", at: t0),
                        EstimateChange(task: "fd-1", from: 25, to: 40, source: "reestimate:2", reason: "bigger", at: t0)]
-        let eta = TaskETA(set: snapshot.set, snapshot: snapshot, history: history, now: t0)
+        let eta = TaskETA(snapshot: snapshot, history: history, now: t0)
         XCTAssertEqual(TaskInspector.historyRows(node, eta: eta), ["planned · ~25m", "after wave 2 · ~40m · bigger"])
     }
 
     func testEstimateLinesGiveTheProjectedClockTimes() {
         let queued = released(25, status: .ready)
-        let eta = TaskETA(set: queued.snapshot.set, snapshot: queued.snapshot, now: t0)
+        let eta = TaskETA(snapshot: queued.snapshot, now: t0)
         let lines = TaskInspector.estimateLines(queued.node, eta: eta, estimateIsEditable: false)
         XCTAssertEqual(lines.map(\.label), ["Estimate", "Starts", "Finishes"])
         XCTAssertEqual(lines[0].value, "~25m")
@@ -419,7 +419,7 @@ final class TaskInspectorTests: XCTestCase {
         XCTAssertEqual(TaskInspector.estimateLines(queued.node, eta: eta, estimateIsEditable: true).map(\.label), ["Starts", "Finishes"],
                        "the review's own field editor holds the estimate")
         let running = released(25, status: .inProgress, elapsed: 18)
-        let runningETA = TaskETA(set: running.snapshot.set, snapshot: running.snapshot, now: t0)
+        let runningETA = TaskETA(snapshot: running.snapshot, now: t0)
         XCTAssertEqual(TaskInspector.estimateLines(running.node, eta: runningETA, estimateIsEditable: false).map(\.label),
                        ["Estimate", "Elapsed", "Finishes"], "a running task has started: only its finish is projected")
     }

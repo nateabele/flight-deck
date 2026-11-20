@@ -346,9 +346,9 @@ final class ETACoordinatorTests: XCTestCase {
         XCTAssertEqual(world.runs, [1])
     }
 
-    /// An outside blocker takes raw wave 0, so the swarm's first wave is raw wave 1: the label
-    /// the run writes and the one the snapshot shows are both its place, 1.
-    func testTheLabelIsTheWavesPlaceAsAPersonCountsIt() async throws {
+    /// An outside blocker takes raw wave 0, so the swarm's first wave is raw wave 1: a person counts
+    /// it as the plan does, "Wave 2", and the run's label, the snapshot and the planned count say so.
+    func testTheLabelIsThePlannedWaveNumberEvenAfterAnOutsideBlocker() async throws {
         let world = world(["a": 20, "b": 10], chain: ["a", "b"], outside: true)
         let coordinator = ETACoordinator(deps: world.deps(project: dir))
         coordinator.sync(records: [record(world)])
@@ -356,9 +356,10 @@ final class ETACoordinatorTests: XCTestCase {
         let snapshot = try XCTUnwrap(coordinator.snapshots[world.intake.id])
         XCTAssertEqual(snapshot.progress.waves, [1, 2])
         XCTAssertEqual(world.runs, [1], "the prompt names the plan's own wave")
-        XCTAssertEqual(world.labels, [1])
-        XCTAssertEqual(snapshot.reestimatedAfterWave, 1)
-        XCTAssertEqual(snapshot.progress.displayIndex, 2, "wave 2 of 2, after wave 1")
+        XCTAssertEqual(world.labels, [2])
+        XCTAssertEqual(snapshot.reestimatedAfterWave, 2)
+        XCTAssertEqual(snapshot.progress.displayIndex, 3, "wave 3 of 3, after wave 2")
+        XCTAssertEqual(snapshot.progress.displayCount, 3)
     }
 
     func testOnlyAnAppliedRunSetsTheLabel() async throws {

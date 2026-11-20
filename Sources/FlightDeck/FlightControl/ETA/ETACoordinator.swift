@@ -10,7 +10,7 @@ import IntakeKit
 @MainActor
 final class ETACoordinator: ObservableObject {
     /// One re-estimate: the `TaskSet` wave the prompt names, and `label`, the same wave as a
-    /// person counts it (its 1-based place in `WaveProgress.waves`), for the history and the log.
+    /// person counts it (the planned wave, `wave + 1`, as the bands label it), for the history and the log.
     struct Request {
         var intake: UUID
         /// The record the run's log lines go to.
@@ -163,7 +163,7 @@ final class ETACoordinator: ObservableObject {
     /// task left unfinished there is nothing to re-estimate (§8.1): the request is dropped.
     private func pump(_ id: UUID) {
         guard let watch = watches[id], runs[id] == nil, let wave = pending[id], let snapshot = snapshots[id] else { return }
-        guard snapshot.progress.unfinished > 0, let index = snapshot.progress.waves.firstIndex(of: wave) else {
+        guard snapshot.progress.unfinished > 0, snapshot.progress.waves.contains(wave) else {
             pending[id] = nil
             retryAt[id] = nil
             return
@@ -173,7 +173,7 @@ final class ETACoordinator: ObservableObject {
         pending[id] = nil
         let token = UUID()
         runs[id] = Run(token: token)
-        let request = Request(intake: id, swarm: watch.record.id, wave: wave, label: index + 1,
+        let request = Request(intake: id, swarm: watch.record.id, wave: wave, label: wave + 1,
                               set: snapshot.set, actuals: snapshot.actuals)
         Task { [weak self, deps] in
             let outcome = await deps.reestimate(request, { [weak self] in self?.started(id, token: token) },

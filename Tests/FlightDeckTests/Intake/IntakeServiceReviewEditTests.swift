@@ -327,17 +327,32 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         ])
         let svc = service(runner())
         XCTAssertNil(svc.setField(id, op: 1, .estimate, "35"))
-        let eta = try XCTUnwrap(svc.reviewETA(id))
+        let set = TaskSet.review(amendments: try XCTUnwrap(svc.amendments(id)), graph: svc.triageGraph(id))
+        let eta = try XCTUnwrap(IntakeService.reviewETA(set))
         XCTAssertEqual(eta.makespan, 62, accuracy: 0.001)
         XCTAssertEqual(eta.waveSpans[0] ?? 0, 26, accuracy: 0.001)
         XCTAssertEqual(eta.waveSpans[1] ?? 0, 36, accuracy: 0.001)
-        XCTAssertEqual(try XCTUnwrap(svc.reviewETA(id, cap: 1)).makespan, 62, accuracy: 0.001, "a chain gains nothing from more agents")
+        XCTAssertEqual(try XCTUnwrap(IntakeService.reviewETA(set, cap: 1)).makespan, 62, accuracy: 0.001, "a chain gains nothing from more agents")
+    }
+
+    /// Spec: the simulation runs on the main thread, under 5 ms for 150 tasks.
+    func testReviewETAOn150TasksTakesUnderFiveMilliseconds() {
+        let sample = TaskSet.sample(nodes: 150, edges: 300, seed: 7)
+        var set = TaskSet(changeSet: sample.changeSet, graph: sample.graph)
+        for i in set.nodes.indices { set.nodes[i].estimateMinutes = 10 + i % 40 }
+        XCTAssertNotNil(IntakeService.reviewETA(set))
+        let runs = 50
+        let clock = ContinuousClock()
+        let elapsed = clock.measure { for _ in 0..<runs { _ = IntakeService.reviewETA(set) } }
+        let perRun = elapsed / runs
+        print("reviewETA 150 tasks: \(perRun)")
+        XCTAssertLessThan(perRun, .milliseconds(5))
     }
 
     func testReviewETAIsNilWithNoEstimateAndHistoryReadsBack() throws {
         let id = try reviewIntake()
         let svc = service(runner())
-        XCTAssertNil(svc.reviewETA(id))
+        XCTAssertNil(IntakeService.reviewETA(TaskSet.review(amendments: try XCTUnwrap(svc.amendments(id)), graph: svc.triageGraph(id))))
         XCTAssertEqual(svc.estimateHistory(id), [])
         let change = EstimateChange(task: "b1", from: nil, to: 25, source: "plan", at: Date(timeIntervalSince1970: 1_800_000_000))
         try EstimateHistory(intakeDirectory: IntakeStore(root: root).directory(for: id)).append([change])

@@ -9,7 +9,7 @@ extension IntakeService {
 
     /// Runs one estimator turn (plus at most one repair turn), then applies the result. `wave` is
     /// the `TaskSet` wave the prompt names; `label` is the same wave as a person counts it (its
-    /// 1-based place in `WaveProgress.waves`), which the history and the log show. `onStart` is
+    /// planned wave, `wave + 1`), which the history and the log show. `onStart` is
     /// called once a seat and a lease are in hand, just before the first turn: a deferred run
     /// never started. `isOpen` reads the coordinator's latest live status when the answer arrives.
     func reestimate(_ id: UUID, wave: Int, label: Int, set: TaskSet, actuals: TaskActuals, now: Date,

@@ -507,7 +507,7 @@ final class TaskGraphRenderTests: XCTestCase {
         let history = [EstimateChange(task: id, from: nil, to: 20, source: "plan", reason: "one table and a migration", at: etaNow),
                        EstimateChange(task: id, from: 20, to: 25, source: "review", at: etaNow),
                        EstimateChange(task: id, from: 25, to: 30, source: "reestimate:1", reason: "the settings pane reads it too", at: etaNow)]
-        return (set, TaskETA(set: set, snapshot: snapshot, history: history, now: etaNow))
+        return (set, TaskETA(snapshot: snapshot, history: history, now: etaNow))
     }
 
     func testGraphRendersEstimates() throws {

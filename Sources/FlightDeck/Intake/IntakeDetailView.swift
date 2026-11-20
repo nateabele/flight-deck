@@ -153,8 +153,8 @@ struct IntakeDetailView: View {
     @State private var etaSnapshot: ETASnapshot?
     /// Before release: the review's tasks simulated at the default cap (`IntakeService.reviewETA`).
     @State private var reviewETA: ETAResult?
-    /// Every estimate change the intake's plans made, read when the tasks or the snapshot change.
-    @State private var estimateHistory: [EstimateChange] = []
+    /// The estimate history the inspector shows, read once per snapshot (`estimateHistory()`).
+    @State private var historyCache = EstimateHistoryCache()
     /// The pane tab the human last chose here from review on, as `IntakeService` keeps it.
     @State private var paneTabChoice: ShapingModel.ViewerMode?
     /// The Tasks tab's header at its full height, measured, so its box is exactly as tall as it
@@ -270,9 +270,9 @@ struct IntakeDetailView: View {
                             patch: intake.reviewPatch, retry: reviewRetry)) { await loadReview() }
         // Another intake's snapshots must not colour this one's tasks.
         .onChange(of: intake.id) { liveTasks = nil }
-        .onChange(of: reviewTasksKey, initial: true) { refreshReviewTasks(); refreshEstimates() }
+        .onChange(of: reviewTasksKey, initial: true) { refreshReviewTasks(); refreshReviewETA() }
         .onReceive(etaCoordinator?.$snapshots.map { $0[intake.id] }.removeDuplicates().eraseToAnyPublisher()
-                   ?? Empty().eraseToAnyPublisher()) { etaSnapshot = $0; refreshEstimates() }
+                   ?? Empty().eraseToAnyPublisher()) { etaSnapshot = $0 }
         // Swarm agents that said BLOCKED: — the badge on their cards and the inspector's form.
         .onReceive(swarm?.$revision.map { _ in () }.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) { refreshBlockers() }
         .onChange(of: intake.state) { refreshBlockers() }
@@ -453,11 +453,14 @@ struct IntakeDetailView: View {
                     // The final round's task changes, in the same room as Tasks.
                     planSection(fills: true)
                 } else if let reviewTasks, !reviewTasks.nodes.isEmpty {
-                    TaskViews(set: reviewTasks, mode: service.taskViewMode(intake.id) ?? TaskViewState.defaultMode(for: intake.state),
-                              focus: taskFocus, editing: editActions, eta: taskETA,
-                              onModeChange: { [service, id = intake.id] in service.setTaskViewMode($0, for: id) },
-                              tabs: paneTabs)
-                        .task(id: releasedWatchKey) { await watchReleasedTasks() }
+                    // A running task's elapsed time (and its turning orange) moves a minute at a time.
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        TaskViews(set: reviewTasks, mode: service.taskViewMode(intake.id) ?? TaskViewState.defaultMode(for: intake.state),
+                                  focus: taskFocus, editing: editActions, eta: taskETA(now: context.date),
+                                  onModeChange: { [service, id = intake.id] in service.setTaskViewMode($0, for: id) },
+                                  tabs: paneTabs)
+                    }
+                    .task(id: releasedWatchKey) { await watchReleasedTasks() }
                 } else {
                     InspectorPlaceholder(title: "No Tasks", message: "This change set writes no tasks.")
                 }
@@ -520,14 +523,27 @@ struct IntakeDetailView: View {
 
     /// What the task views and the inspector show of the ETA: the snapshot once released, else
     /// the review's simulation; a task's own estimate when neither is there.
-    private var taskETA: TaskETA? {
-        reviewTasks.map { TaskETA(set: $0, snapshot: etaSnapshot, review: reviewETA, history: estimateHistory, now: Date()) }
+    private func taskETA(now: Date, history: [EstimateChange] = []) -> TaskETA? {
+        reviewTasks == nil ? nil : TaskETA(snapshot: etaSnapshot, review: reviewETA, history: history, now: now)
     }
 
-    private func refreshEstimates() {
-        let released = intake.state == .released || intake.state == .partiallyReleased
-        reviewETA = reviewTasks == nil || released ? nil : service.reviewETA(intake.id)
-        estimateHistory = reviewTasks == nil ? [] : service.estimateHistory(intake.id)
+    private var isReleased: Bool { intake.state == .released || intake.state == .partiallyReleased }
+
+    /// The review's tasks as the views show them (drift and drops in), simulated at the default cap.
+    private func refreshReviewETA() {
+        reviewETA = reviewTasks.flatMap { isReleased ? nil : IntakeService.reviewETA($0) }
+    }
+
+    /// Every estimate change the plans made, for the inspector's task; only a released intake has any
+    /// beyond its plan's, and it is read again only when the snapshot (a re-estimate) moves.
+    private func estimateHistory() -> [EstimateChange] {
+        guard isReleased else { return [] }
+        let key = etaSnapshot?.tag ?? "-"
+        if historyCache.key != key {
+            historyCache.key = key
+            historyCache.rows = service.estimateHistory(intake.id)
+        }
+        return historyCache.rows
     }
 
     /// The review's read of the live graph, again whenever a confirm or an edit changes the answer.
@@ -1309,20 +1325,25 @@ struct IntakeDetailView: View {
     @ViewBuilder
     private var taskInspector: some View {
         if let set = taskFocus.tasks {
-            TaskInspector(set: set, id: taskFocus.focus,
-                          diff: taskFocus.focus.flatMap { id in taskFocus.diff?.entries.first { $0.id == id } },
-                          previous: taskFocus.previous,
-                          // Only the review's own tasks (the takeover's task views say so); the plan
-                          // area's task views show a round's, read-only.
-                          editing: taskFocus.editable ? editActions : nil,
-                          onFieldFocus: { [taskFocus] in taskFocus.fieldFocus($0, $1 != nil, commit: $1) },
-                          onSelect: { [taskFocus] in taskFocus.focus = $0 },
-                          // The review bar's sheet takes it from here; a single task has no rounds to go back to.
-                          onSendBack: taskFocus.editable && DetailLayout.showsPlanToggle(preset: intake.chosenPreset)
-                              ? { [taskFocus] id, note in taskFocus.sendBack = SendBackRequest(chosen: [id], note: note) } : nil,
-                          archBody: archBody,
-                          blocked: blockedSection,
-                          eta: taskETA)
+            // Only the review's own tasks carry its ETA; a round's task changes show none.
+            let ownTasks = set == reviewTasks
+            let history = ownTasks && taskFocus.focus != nil ? estimateHistory() : []
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                TaskInspector(set: set, id: taskFocus.focus,
+                              diff: taskFocus.focus.flatMap { id in taskFocus.diff?.entries.first { $0.id == id } },
+                              previous: taskFocus.previous,
+                              // Only the review's own tasks (the takeover's task views say so); the plan
+                              // area's task views show a round's, read-only.
+                              editing: taskFocus.editable ? editActions : nil,
+                              onFieldFocus: { [taskFocus] in taskFocus.fieldFocus($0, $1 != nil, commit: $1) },
+                              onSelect: { [taskFocus] in taskFocus.focus = $0 },
+                              // The review bar's sheet takes it from here; a single task has no rounds to go back to.
+                              onSendBack: taskFocus.editable && DetailLayout.showsPlanToggle(preset: intake.chosenPreset)
+                                  ? { [taskFocus] id, note in taskFocus.sendBack = SendBackRequest(chosen: [id], note: note) } : nil,
+                              archBody: archBody,
+                              blocked: blockedSection,
+                              eta: ownTasks ? taskETA(now: context.date, history: history) : nil)
+            }
         }
     }
 
@@ -1823,6 +1844,12 @@ private struct ReviewKey: Equatable {
 }
 
 /// What the review's task set is built from (`IntakeDetailView.refreshReviewTasks`).
+/// The estimate history as last read, with the snapshot tag it was read at.
+private final class EstimateHistoryCache {
+    var key: String?
+    var rows: [EstimateChange] = []
+}
+
 private struct ReviewTasksKey: Equatable {
     let id: UUID
     let amendments: ReviewAmendments

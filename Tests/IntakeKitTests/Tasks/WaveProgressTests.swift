@@ -50,7 +50,18 @@ final class WaveProgressTests: XCTestCase {
         let progress = WaveProgress.of(set)
         XCTAssertEqual(progress.waves, [1])
         XCTAssertEqual(progress.current, 1)
-        XCTAssertEqual(progress.displayIndex, 1)
+        XCTAssertEqual(progress.displayIndex, 2, "the planned wave, the outside blocker's wave 1 included")
+        XCTAssertEqual(progress.displayCount, 2)
+    }
+
+    func testDisplayNumbersArePlannedWavesWhateverTheSwarmsPlace() {
+        let graph = GraphSnapshot(beads: ["fd-9": snap("fd-9", "open")])
+        let set = released([create("a"), create("b"), blocks("a", on: .existing("fd-9")), blocks("b", on: .new("a"))],
+                           ["a": "open", "b": "open"], graph: graph)
+        let progress = WaveProgress.of(set)
+        XCTAssertEqual(progress.waves, [1, 2])
+        XCTAssertEqual(progress.displayIndex, 2)
+        XCTAssertEqual(progress.displayCount, 3)
     }
 
     func testNothingFiresOnceNothingIsLeft() {
