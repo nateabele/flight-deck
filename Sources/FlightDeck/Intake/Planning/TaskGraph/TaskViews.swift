@@ -97,6 +97,8 @@ struct TaskViews: View {
     @ObservedObject var focus: TaskFocusModel
     /// Review only: what makes the views editable. Every other state passes none and stays read-only.
     var editing: TaskEditActions?
+    /// The plan's ETA, for the estimate badges and the wave spans; nil draws neither.
+    var eta: TaskETA?
     var onModeChange: (TaskViewMode) -> Void = { _ in }
     /// The pane's tabs (Plan | Diff vs Previous | Tasks | Task Changes), drawn first in this
     /// row so the pane has one row of controls; nil for none (a single task, renders).
@@ -110,7 +112,7 @@ struct TaskViews: View {
 
     init(set: TaskSet, diff: TaskSetDiff? = nil, previous: TaskSet? = nil, mode: TaskViewMode,
          modes: [TaskViewMode] = TaskViewMode.allCases, focus: TaskFocusModel = TaskFocusModel(),
-         editing: TaskEditActions? = nil, onModeChange: @escaping (TaskViewMode) -> Void = { _ in },
+         editing: TaskEditActions? = nil, eta: TaskETA? = nil, onModeChange: @escaping (TaskViewMode) -> Void = { _ in },
          tabs: Binding<ShapingModel.ViewerMode>? = nil) {
         self.set = set
         self.tabs = tabs
@@ -119,6 +121,7 @@ struct TaskViews: View {
         self.modes = modes
         self.focus = focus
         self.editing = editing
+        self.eta = eta
         self.onModeChange = onModeChange
         let start = modes.contains(mode) ? mode : (modes.first ?? .graph)
         _state = State(initialValue: TaskViewState(mode: start))
@@ -131,9 +134,9 @@ struct TaskViews: View {
             Group {
                 switch state.mode {
                 case .graph:
-                    if let layout { TaskGraphCanvas(set: set, layout: layout, state: $state, fitRequest: fitRequest, editing: editing) }
-                case .board: TaskBoardView(set: set, state: $state)
-                case .outline: TaskOutlineView(set: set, state: $state, editing: editing)
+                    if let layout { TaskGraphCanvas(set: set, layout: layout, state: $state, fitRequest: fitRequest, editing: editing, eta: eta) }
+                case .board: TaskBoardView(set: set, state: $state, eta: eta)
+                case .outline: TaskOutlineView(set: set, state: $state, editing: editing, eta: eta)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -1,4 +1,5 @@
 import AppKit
+import FleetKit
 import IntakeKit
 import SwiftUI
 
@@ -36,13 +37,15 @@ struct TaskGraphCanvas: View {
     var fitRequest = 0
     /// Review only.
     var editing: TaskEditActions? = nil
+    /// The plan's ETA: each card's estimate badge and each band's wave span.
+    var eta: TaskETA? = nil
 
     /// Below this scale a card shows its title only.
     static let titleOnlyBelow: CGFloat = 0.55
     static let scaleRange: ClosedRange<CGFloat> = 0.04...4
     private static let minimapSize = CGSize(width: 160, height: 100)
-    /// Room above the bands for their "Wave n" labels.
-    private static let labelHeight: CGFloat = 26
+    /// Room above the bands for their "Wave n" labels, over the estimate capsules on the cards' top edge.
+    private static let labelHeight: CGFloat = 34
     /// How near a click must land to a line to pick it, and to a handle to grab it, in screen points.
     static let edgeTolerance: CGFloat = 6
     static let handleRadius: CGFloat = 9
@@ -97,7 +100,7 @@ struct TaskGraphCanvas: View {
                 Canvas { context, size in
                     RenderProbe.hit("taskCanvasDraw")
                     TaskViews.signposter.withIntervalSignpost("TaskGraphCanvas.draw") {
-                        Self.draw(set: set, layout: layout, state: state, derived: derived,
+                        Self.draw(set: set, layout: layout, state: state, derived: derived, eta: eta,
                                   handles: editing != nil, camera: live, in: &context, size: size)
                     }
                 }
@@ -521,13 +524,25 @@ struct TaskGraphCanvas: View {
         }
     }
 
-    /// The capsules on a full-size card's top edge (spec §6.1): its origin, then its drift.
-    static func cardBadges(_ node: TaskSet.Node) -> [(text: String, color: Color)] {
+    /// The capsules on a full-size card's top edge (spec §6.1): its origin, then its drift, then
+    /// its estimate, orange once the task has run past it.
+    static func cardBadges(_ node: TaskSet.Node, eta: ETAFormat.Badge? = nil) -> [(text: String, color: Color)] {
         var out: [(text: String, color: Color)] = []
         if let origin = originWord(node.origin) { out.append((origin, outlineColor(node) ?? .secondary)) }
         if let drift = driftBadge(node.drift) { out.append(drift) }
         if node.isAgentBlocked { out.append(("Blocked", BlockedSection.tint)) }
+        if let eta { out.append(etaBadge(eta)) }
         return out
+    }
+
+    /// An estimate's capsule: orange when overrun, else as quiet as the Board's.
+    static func etaBadge(_ badge: ETAFormat.Badge) -> (text: String, color: Color) {
+        (badge.text, badge.overrun ? .orange : .secondary)
+    }
+
+    /// A band's label: "Wave 2 · ~40m" with an ETA, else "Wave 2". `wave` is the raw `TaskSet` wave.
+    static func bandLabel(_ wave: Int, eta: TaskETA?) -> String {
+        eta?.waveLabel(wave) ?? "Wave \(wave + 1)"
     }
 
     /// The status dot: red while the task's agent waits on a person, else the status's colour.
@@ -573,7 +588,7 @@ struct TaskGraphCanvas: View {
         }
     }
 
-    private static func draw(set: TaskSet, layout: TaskGraphLayout, state: TaskViewState, derived: Derived,
+    private static func draw(set: TaskSet, layout: TaskGraphLayout, state: TaskViewState, derived: Derived, eta: TaskETA?,
                              handles: Bool, camera: DAGCamera, in context: inout GraphicsContext, size: CGSize) {
         let dimmed = derived.dimmed, critical = derived.critical, chain = derived.chain
         let scale = camera.scale
@@ -585,8 +600,8 @@ struct TaskGraphCanvas: View {
         for (index, band) in layout.bands.enumerated() {
             if index.isMultiple(of: 2) { context.fill(Path(band.rect), with: .color(.primary.opacity(0.045))) }
             // Kept readable when zoomed out: the label grows as the graph shrinks.
-            let label = Text("Wave \(band.wave + 1)").font(.system(size: max(13, 11 * px), weight: .semibold)).foregroundStyle(.secondary)
-            context.draw(label, at: CGPoint(x: band.rect.midX, y: band.rect.minY - 4), anchor: .bottom)
+            let label = Text(bandLabel(band.wave, eta: eta)).font(.system(size: max(13, 11 * px), weight: .semibold)).foregroundStyle(.secondary)
+            context.draw(label, at: CGPoint(x: band.rect.midX, y: band.rect.minY - 12), anchor: .bottom)
         }
 
         // Edges, drawn as a subway map's lines: thick and coloured, a station dot where each
@@ -644,7 +659,7 @@ struct TaskGraphCanvas: View {
         for node in set.nodes {
             guard let rect = layout.positions[node.id], rect.intersects(visible) else { continue }
             drawNode(node, rect: rect, titleOnly: titleOnly, px: px, selected: state.selection.contains(node.id),
-                     focused: state.focus == node.id, dimmed: dimmed.contains(node.id), in: &context)
+                     focused: state.focus == node.id, dimmed: dimmed.contains(node.id), estimate: eta?.badge(node), in: &context)
         }
 
         // Stations, over the cards' edges: one per card side the lines meet, in the brightest
@@ -706,7 +721,7 @@ struct TaskGraphCanvas: View {
     }
 
     private static func drawNode(_ node: TaskSet.Node, rect: CGRect, titleOnly: Bool, px: CGFloat, selected: Bool,
-                                 focused: Bool, dimmed: Bool, in context: inout GraphicsContext) {
+                                 focused: Bool, dimmed: Bool, estimate: ETAFormat.Badge?, in context: inout GraphicsContext) {
         var opacity = node.origin == .existing ? 0.45 : 1.0
         if node.isDropped || node.tone == .removed { opacity = min(opacity, 0.6) }
         if dimmed { opacity *= 0.25 }
@@ -738,7 +753,7 @@ struct TaskGraphCanvas: View {
                 let sub = Text(subline(node)).font(.system(size: 10)).foregroundStyle(.secondary)
                 layer.draw(layer.resolve(sub), in: CGRect(x: rect.minX + 10, y: rect.maxY - 18, width: rect.width - 20, height: 14))
                 if struck { strike(CGRect(x: rect.minX + 22, y: rect.minY, width: rect.width - 30, height: 0), y: rect.minY + 14, px: px, in: &layer) }
-                drawBadges(cardBadges(node), rightOf: rect, in: &layer)
+                drawBadges(cardBadges(node, eta: estimate), rightOf: rect, in: &layer)
             }
         }
         if opacity == 1 { paint(&context) } else { context.drawLayer { layer in layer.opacity = opacity; paint(&layer) } }

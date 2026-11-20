@@ -51,6 +51,24 @@ extension IntakeService {
 
     static let calibrationFile = "calibration.json"
 
+    // MARK: - The review's ETA
+
+    /// The review's tasks simulated at `cap` agents, nothing started and no ranking (spec §9.1);
+    /// nil without a change set, or when no task the plan creates has an estimate. Its waves are
+    /// the tasks' own, as the Graph's bands read them.
+    func reviewETA(_ id: UUID, cap: Int = 3) -> ETAResult? {
+        guard let am = amendments(id) else { return nil }
+        let set = TaskSet.review(amendments: am, graph: triageGraph(id))
+        guard let input = ProjectETA.input(set: set, released: false, cap: cap, ranking: [], overhead: 1,
+                                           elapsed: { _ in nil }) else { return nil }
+        return ProjectETA.simulate(input, waves: Dictionary(set.nodes.map { ($0.id, $0.wave) }, uniquingKeysWith: { first, _ in first }))
+    }
+
+    /// Every change to a task's estimate this intake's plans made, in the order they were made.
+    func estimateHistory(_ id: UUID) -> [EstimateChange] {
+        EstimateHistory(intakeDirectory: directory(id)).read()
+    }
+
     // MARK: - The released task set
 
     /// The released plan's tasks: the change set over `graph` (the triage graph) with no drift (it

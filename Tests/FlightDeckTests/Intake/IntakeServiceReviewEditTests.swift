@@ -315,4 +315,32 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         XCTAssertEqual(release.warnings.count, 1)
         XCTAssertTrue(release.warnings[0].hasPrefix("Couldn't save the tasks' estimate history"), release.warnings[0])
     }
+
+    // MARK: - The review's ETA
+
+    /// n2 (edited in review to 35) waits on n1 (25); each takes a minute of overhead before it runs.
+    func testReviewETASimulatesTheReviewsTasksWithTheirEdits() throws {
+        let id = try reviewIntake(ops: [
+            .createBead(NewBead(tempId: "n1", title: "First", description: "d", estimateMinutes: 25)),
+            .createBead(NewBead(tempId: "n2", title: "Second", description: "d", estimateMinutes: 20)),
+            .addEdge(from: .new("n2"), to: .new("n1"), kind: .blocks),
+        ])
+        let svc = service(runner())
+        XCTAssertNil(svc.setField(id, op: 1, .estimate, "35"))
+        let eta = try XCTUnwrap(svc.reviewETA(id))
+        XCTAssertEqual(eta.makespan, 62, accuracy: 0.001)
+        XCTAssertEqual(eta.waveSpans[0] ?? 0, 26, accuracy: 0.001)
+        XCTAssertEqual(eta.waveSpans[1] ?? 0, 36, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(svc.reviewETA(id, cap: 1)).makespan, 62, accuracy: 0.001, "a chain gains nothing from more agents")
+    }
+
+    func testReviewETAIsNilWithNoEstimateAndHistoryReadsBack() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        XCTAssertNil(svc.reviewETA(id))
+        XCTAssertEqual(svc.estimateHistory(id), [])
+        let change = EstimateChange(task: "b1", from: nil, to: 25, source: "plan", at: Date(timeIntervalSince1970: 1_800_000_000))
+        try EstimateHistory(intakeDirectory: IntakeStore(root: root).directory(for: id)).append([change])
+        XCTAssertEqual(svc.estimateHistory(id), [change])
+    }
 }

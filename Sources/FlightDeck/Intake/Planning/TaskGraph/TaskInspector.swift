@@ -1,3 +1,4 @@
+import FleetKit
 import IntakeKit
 import SwiftUI
 
@@ -29,6 +30,8 @@ struct TaskInspector: View {
     var archBody: String?
     /// Released only: a task whose swarm agent waits on a person gets a Blocked section first.
     var blocked: BlockedTaskContext?
+    /// What the plan's ETA says of the task (spec §9.1); nil with no estimates to show.
+    var eta: TaskETA?
 
     /// The link group whose "+" picker is open.
     @State private var picking: LinkGroup?
@@ -41,11 +44,12 @@ struct TaskInspector: View {
     init(set: TaskSet, id: String?, diff: TaskSetDiff.Entry? = nil, previous: TaskSet? = nil,
          editing: TaskEditActions? = nil, onFieldFocus: @escaping (_ editor: String, _ commit: (() -> Bool)?) -> Void = { _, _ in },
          onSelect: @escaping (String) -> Void, onSendBack: ((_ id: String, _ note: String) -> Void)? = nil,
-         archBody: String? = nil, blocked: BlockedTaskContext? = nil) {
+         archBody: String? = nil, blocked: BlockedTaskContext? = nil, eta: TaskETA? = nil) {
         self.set = set; self.id = id; self.diff = diff; self.previous = previous
         self.editing = editing; self.onFieldFocus = onFieldFocus; self.onSelect = onSelect; self.onSendBack = onSendBack
         self.archBody = archBody
         self.blocked = blocked
+        self.eta = eta
     }
 
     var body: some View {
@@ -53,6 +57,20 @@ struct TaskInspector: View {
             let fields = editing == nil || node.isDropped || node.opIndex == nil ? [] : Self.editableFields(node)
             VStack(alignment: .leading, spacing: 10) {
                 header(node)
+                if let eta {
+                    let lines = Self.estimateLines(node, eta: eta, estimateIsEditable: !fields.isEmpty)
+                    let history = Self.historyRows(node, eta: eta)
+                    if !lines.isEmpty || !history.isEmpty {
+                        section("Estimate") {
+                            VStack(alignment: .leading, spacing: 3) {
+                                ForEach(lines, id: \.label) { fieldLine($0.label, $0.value) }
+                                ForEach(Array(history.enumerated()), id: \.offset) { _, row in
+                                    Text(row).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    }
+                }
                 if let blocked, let blocker = blocked.blocker(node) {
                     // A new block (or another task's) is a fresh form, not the last one's drafts.
                     BlockedSection(blocker: blocker, send: blocked.send, open: blocked.open)
@@ -572,6 +590,49 @@ struct TaskInspector: View {
         }
         out.append((statusWord(node.status), .secondary))
         return out
+    }
+
+    // MARK: - Estimate
+
+    /// The estimate badge (spec §9.1). Released, the snapshot's (its elapsed and actual too);
+    /// before release, the task's own estimate, a stand-in ("~?") when the review simulated one.
+    static func etaBadge(_ node: TaskSet.Node, snapshot: ETASnapshot?, review: ETAResult?, now: Date) -> ETAFormat.Badge? {
+        if let snapshot { return snapshot.badge(node, now: now) }
+        guard !node.isDropped else { return nil }
+        let badge = estimateBadge(node, isFallback: node.estimateMinutes == nil && review?.start[node.id] != nil)
+        return badge.text.isEmpty ? nil : badge
+    }
+
+    /// A fallback reads "~?" whatever its number, so any stands in for the one it lacks.
+    private static func estimateBadge(_ node: TaskSet.Node, isFallback: Bool) -> ETAFormat.Badge {
+        ETAFormat.badge(estimate: node.estimateMinutes ?? (isFallback ? 0 : nil), isFallback: isFallback, elapsed: nil, actual: nil)
+    }
+
+    /// The Estimate section's label and value lines: the estimate (unless the review's field editor
+    /// already holds it), elapsed, actual, and the projected start and finish as clock times.
+    static func estimateLines(_ node: TaskSet.Node, eta: TaskETA, estimateIsEditable: Bool) -> [(label: String, value: String)] {
+        var out: [(label: String, value: String)] = []
+        if !estimateIsEditable, !node.isDropped {
+            let isFallback = eta.snapshot?.fallbacks.contains(node.id) ?? (node.estimateMinutes == nil && eta.review?.start[node.id] != nil)
+            let text = estimateBadge(node, isFallback: isFallback).text
+            if !text.isEmpty { out.append(("Estimate", text)) }
+        }
+        if let actuals = eta.snapshot?.actuals {
+            if node.status == .inProgress, let elapsed = actuals.elapsed(node.taskID, now: eta.now) { out.append(("Elapsed", "\(Int(elapsed))m")) }
+            if node.status == .done, let actual = actuals.actual(node.taskID) { out.append(("Actual", "\(Int(actual))m")) }
+        }
+        if let result = eta.result, node.status != .done {
+            func clock(_ minutes: Double) -> String { ETAFormat.clock(eta.origin.addingTimeInterval(minutes * 60)) }
+            // A running task has started; only when it will finish is projected.
+            if node.status != .inProgress, let start = result.start[node.id] { out.append(("Starts", "≈ \(clock(start))")) }
+            if let finish = result.finish[node.id] { out.append(("Finishes", "≈ \(clock(finish))")) }
+        }
+        return out
+    }
+
+    /// The task's estimate history, oldest first, one row per change.
+    static func historyRows(_ node: TaskSet.Node, eta: TaskETA) -> [String] {
+        eta.history.filter { $0.task == node.taskID }.map(TaskETA.historyRow)
     }
 
     /// `title` names a task by id: a follow-up's reads "Follow-up on Font menu", never an id.

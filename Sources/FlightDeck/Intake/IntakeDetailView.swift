@@ -26,6 +26,9 @@ struct IntakeDetailView: View {
     /// The project's swarm, whose state and controls a released intake's header carries. nil
     /// (Flight Control not built yet, a test) leaves Run Tasks… alone there.
     var swarm: SwarmService? = nil
+    /// Flight Control's live ETAs, whose snapshot for this intake the task views show once it is
+    /// released. nil (a test) shows each task's own estimate only.
+    var etaCoordinator: ETACoordinator? = nil
     /// Per project, held by `IntakeService` (`inspectorShown(forProject:)`); `ProjectView`'s
     /// toolbar button (⌥⌘I) toggles it, and Edit in Inspector and the notes open it.
     @Binding var showsInspector: Bool
@@ -146,6 +149,12 @@ struct IntakeDetailView: View {
     /// Once released, the released tasks' live snapshots while the Tasks view is on screen
     /// (`ReleasedTaskWatcher`); nil until the first read lands. Kept when the view leaves.
     @State private var liveTasks: [String: BeadSnapshot]?
+    /// Released only: this intake's project ETA as its swarm runs (`ETACoordinator.snapshots`).
+    @State private var etaSnapshot: ETASnapshot?
+    /// Before release: the review's tasks simulated at the default cap (`IntakeService.reviewETA`).
+    @State private var reviewETA: ETAResult?
+    /// Every estimate change the intake's plans made, read when the tasks or the snapshot change.
+    @State private var estimateHistory: [EstimateChange] = []
     /// The pane tab the human last chose here from review on, as `IntakeService` keeps it.
     @State private var paneTabChoice: ShapingModel.ViewerMode?
     /// The Tasks tab's header at its full height, measured, so its box is exactly as tall as it
@@ -162,7 +171,7 @@ struct IntakeDetailView: View {
     /// render's `RunLoop.run(until:)` pumping never redelivers the hop back, so the bar would
     /// otherwise draw its "checking" state. `reviewExpanded` opens the review bar's details.
     init(service: IntakeService, intake: Intake,
-         onRunTasks: (([String]) -> Void)? = nil, swarm: SwarmService? = nil,
+         onRunTasks: (([String]) -> Void)? = nil, swarm: SwarmService? = nil, etaCoordinator: ETACoordinator? = nil,
          showsInspector: Binding<Bool> = .constant(false), expandedRounds: Set<Int> = [], requestExpanded: Bool = false,
          selectedSeat: String? = nil,
          heatmap: HeatmapFocus? = nil, opensConvergenceCard: Bool = false,
@@ -174,6 +183,7 @@ struct IntakeDetailView: View {
         self.intake = intake
         self.onRunTasks = onRunTasks
         self.swarm = swarm
+        self.etaCoordinator = etaCoordinator
         _review = State(initialValue: review)
         _liveTasks = State(initialValue: liveTasks)
         _taskFocus = State(initialValue: taskFocus)
@@ -260,7 +270,9 @@ struct IntakeDetailView: View {
                             patch: intake.reviewPatch, retry: reviewRetry)) { await loadReview() }
         // Another intake's snapshots must not colour this one's tasks.
         .onChange(of: intake.id) { liveTasks = nil }
-        .onChange(of: reviewTasksKey, initial: true) { refreshReviewTasks() }
+        .onChange(of: reviewTasksKey, initial: true) { refreshReviewTasks(); refreshEstimates() }
+        .onReceive(etaCoordinator?.$snapshots.map { $0[intake.id] }.removeDuplicates().eraseToAnyPublisher()
+                   ?? Empty().eraseToAnyPublisher()) { etaSnapshot = $0; refreshEstimates() }
         // Swarm agents that said BLOCKED: — the badge on their cards and the inspector's form.
         .onReceive(swarm?.$revision.map { _ in () }.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) { refreshBlockers() }
         .onChange(of: intake.state) { refreshBlockers() }
@@ -442,7 +454,7 @@ struct IntakeDetailView: View {
                     planSection(fills: true)
                 } else if let reviewTasks, !reviewTasks.nodes.isEmpty {
                     TaskViews(set: reviewTasks, mode: service.taskViewMode(intake.id) ?? TaskViewState.defaultMode(for: intake.state),
-                              focus: taskFocus, editing: editActions,
+                              focus: taskFocus, editing: editActions, eta: taskETA,
                               onModeChange: { [service, id = intake.id] in service.setTaskViewMode($0, for: id) },
                               tabs: paneTabs)
                         .task(id: releasedWatchKey) { await watchReleasedTasks() }
@@ -504,6 +516,18 @@ struct IntakeDetailView: View {
                                  live: key.live, idMap: key.idMap, partial: key.partial)
         let marked = key.blocked.isEmpty ? set : set.markingAgentBlocked(key.blocked)
         reviewTasks = service.reviseDiff(intake.id).map { IntakeService.markingRevised(marked, by: $0) } ?? marked
+    }
+
+    /// What the task views and the inspector show of the ETA: the snapshot once released, else
+    /// the review's simulation; a task's own estimate when neither is there.
+    private var taskETA: TaskETA? {
+        reviewTasks.map { TaskETA(set: $0, snapshot: etaSnapshot, review: reviewETA, history: estimateHistory, now: Date()) }
+    }
+
+    private func refreshEstimates() {
+        let released = intake.state == .released || intake.state == .partiallyReleased
+        reviewETA = reviewTasks == nil || released ? nil : service.reviewETA(intake.id)
+        estimateHistory = reviewTasks == nil ? [] : service.estimateHistory(intake.id)
     }
 
     /// The review's read of the live graph, again whenever a confirm or an edit changes the answer.
@@ -1297,7 +1321,8 @@ struct IntakeDetailView: View {
                           onSendBack: taskFocus.editable && DetailLayout.showsPlanToggle(preset: intake.chosenPreset)
                               ? { [taskFocus] id, note in taskFocus.sendBack = SendBackRequest(chosen: [id], note: note) } : nil,
                           archBody: archBody,
-                          blocked: blockedSection)
+                          blocked: blockedSection,
+                          eta: taskETA)
         }
     }
 

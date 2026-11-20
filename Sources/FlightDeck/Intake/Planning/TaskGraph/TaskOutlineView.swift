@@ -9,6 +9,7 @@ struct TaskOutlineView: View {
     @Binding var state: TaskViewState
     /// Review only.
     var editing: TaskEditActions? = nil
+    var eta: TaskETA? = nil
 
     var body: some View {
         let dimmed = state.dimmed(set)
@@ -59,7 +60,11 @@ struct TaskOutlineView: View {
             ForEach(Array(TaskInspector.badges(node, in: set).dropLast().enumerated()), id: \.offset) { _, badge in
                 TaskBadge(text: badge.text, color: badge.color)
             }
-            Text("Wave \(node.wave + 1)").font(.caption).foregroundStyle(.secondary)
+            if let estimate = eta?.badge(node) {
+                let badge = TaskGraphCanvas.etaBadge(estimate)
+                TaskBadge(text: badge.text, color: badge.color)
+            }
+            Text(TaskGraphCanvas.bandLabel(node.wave, eta: eta)).font(.caption).foregroundStyle(.secondary)
             Text("⇠ \(set.dependsOn(node.id).count) / ⇢ \(set.neededBy(node.id).count)")
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }

@@ -1,4 +1,5 @@
 import AppKit
+import FleetKit
 import IntakeKit
 import SwiftUI
 import XCTest
@@ -183,6 +184,44 @@ final class TaskGraphCanvasTests: XCTestCase {
         set.nodes[i].origin = .existing
         set.nodes[i].drift = .holds
         XCTAssertEqual(TaskGraphCanvas.cardBadges(set.nodes[i]).map(\.text), [])
+    }
+
+    func testCardBadgesIncludeTheEstimate() throws {
+        let set = mixed
+        let queued = ETAFormat.Badge(text: "~25m", overrun: false)
+        let cards = TaskGraphCanvas.cardBadges(try node(set, "new:t1"), eta: queued)
+        XCTAssertEqual(cards.map(\.text), ["New", "~25m"], "after the origin and drift")
+        XCTAssertEqual(cards.last?.color, .secondary)
+        let late = TaskGraphCanvas.cardBadges(try node(set, "new:t1"), eta: ETAFormat.Badge(text: "31m / ~25m", overrun: true))
+        XCTAssertEqual(late.last?.color, .orange)
+        XCTAssertEqual(TaskGraphCanvas.cardBadges(try node(set, "new:t1"), eta: nil).map(\.text), ["New"])
+    }
+
+    /// Wave 1 holds an outside blocker only, so the swarm's first wave is raw wave 1, and is "Wave 1".
+    func testBandLabelCarriesTheWaveSpan() throws {
+        let set = TaskSet(changeSet: ChangeSet(graphObservedAt: .distantPast, ops: [
+            .createBead(NewBead(tempId: "a", title: "A", description: "d", estimateMinutes: 30)),
+            .createBead(NewBead(tempId: "b", title: "B", description: "d", estimateMinutes: 10)),
+            .addEdge(from: .new("a"), to: .existing("fd-9"), kind: .blocks),
+            .addEdge(from: .new("b"), to: .new("a"), kind: .blocks),
+        ]), graph: GraphSnapshot(beads: ["fd-9": BeadSnapshot(id: "fd-9", title: "Font", status: "open")]))
+        let a = try node(set, "new:a"), b = try node(set, "new:b")
+        XCTAssertEqual([try node(set, "fd-9").wave, a.wave, b.wave], [0, 1, 2])
+        let input = ETAInput(tasks: [.init(id: a.id, state: .queued(work: 30)), .init(id: b.id, dependsOn: [a.id], state: .queued(work: 10))], cap: 3)
+        let review = ProjectETA.simulate(input, waves: [a.id: a.wave, b.id: b.wave])
+        let eta = TaskETA(set: set, review: review, now: Date(timeIntervalSince1970: 0))
+        XCTAssertEqual(eta.waves, [1, 2])
+        XCTAssertEqual(TaskGraphCanvas.bandLabel(0, eta: eta), "Wave 1", "an outside blocker's band: plain, no span")
+        XCTAssertEqual(TaskGraphCanvas.bandLabel(1, eta: eta), "Wave 1 · ~30m")
+        XCTAssertEqual(TaskGraphCanvas.bandLabel(2, eta: eta), "Wave 2 · ~10m")
+        XCTAssertEqual(TaskGraphCanvas.bandLabel(2, eta: nil), "Wave 3", "no ETA: the band's own number, as before")
+    }
+
+    func testDisplayIndexIsThePositionAmongTheSwarmsWaves() {
+        XCTAssertEqual(TaskETA.displayIndex(of: 1, in: [1, 3, 4]), 1)
+        XCTAssertEqual(TaskETA.displayIndex(of: 4, in: [1, 3, 4]), 3)
+        XCTAssertNil(TaskETA.displayIndex(of: 0, in: [1, 3, 4]), "a band of outside blockers only")
+        XCTAssertNil(TaskETA.displayIndex(of: 2, in: []))
     }
 
     // MARK: - D10: search dimming follows a rename

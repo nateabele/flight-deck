@@ -1,3 +1,4 @@
+import FleetKit
 import IntakeKit
 import SwiftUI
 import XCTest
@@ -339,5 +340,87 @@ final class TaskInspectorTests: XCTestCase {
         XCTAssertEqual(summary.perWave, [1])
         XCTAssertTrue(summary.criticalPath.isEmpty)
         XCTAssertTrue(TaskSetSummary(set([])).perWave.isEmpty)
+    }
+
+    // MARK: - Estimates
+
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    /// One released task, `status`, estimated at `minutes`, in a snapshot whose log says it has run
+    /// `elapsed` minutes (`closed` of them in attempts that ended; `isClosed` marks it done).
+    private func released(_ minutes: Int?, status: TaskSet.Status, elapsed: Double? = nil, isClosed: Bool = false)
+        -> (node: TaskSet.Node, snapshot: ETASnapshot) {
+        var s = set([create("a", "A")])
+        s.nodes[0].estimateMinutes = minutes
+        s.nodes[0].releasedID = "fd-1"
+        s.nodes[0].status = status
+        let actuals = TaskActuals(byTask: elapsed.map { ["fd-1": .init(closedMinutes: $0, isClosed: isClosed)] } ?? [:])
+        let state: ETAInput.State = status == .inProgress ? .running(remaining: max(Double(minutes ?? 10) - (elapsed ?? 0), 1))
+            : .queued(work: Double(minutes ?? 10))
+        let input = ETAInput(tasks: [.init(id: "new:a", state: state, isFallback: minutes == nil)], cap: 1)
+        let snapshot = ETASnapshot(result: ProjectETA.simulate(input), computedAt: t0, etaAt: nil, paused: false,
+                                   progress: WaveProgress.of(s), reestimatedAfterWave: nil, reestimating: false,
+                                   actuals: actuals, set: s, fallbacks: minutes == nil ? ["new:a"] : [])
+        return (s.nodes[0], snapshot)
+    }
+
+    func testEtaBadgeBeforeRelease() {
+        var n = node()
+        n.estimateMinutes = 25
+        XCTAssertEqual(TaskInspector.etaBadge(n, snapshot: nil, review: nil, now: t0), ETAFormat.Badge(text: "~25m", overrun: false))
+        n.estimateMinutes = nil
+        XCTAssertNil(TaskInspector.etaBadge(n, snapshot: nil, review: nil, now: t0), "no estimate, nothing simulated: nothing to say")
+        let input = ETAInput(tasks: [.init(id: n.id, state: .queued(work: 11), isFallback: true)], cap: 3)
+        XCTAssertEqual(TaskInspector.etaBadge(n, snapshot: nil, review: ProjectETA.simulate(input), now: t0)?.text, "~?",
+                       "a task the review gave a median stand-in")
+        n.estimateMinutes = 25
+        n.isDropped = true
+        XCTAssertNil(TaskInspector.etaBadge(n, snapshot: nil, review: nil, now: t0))
+    }
+
+    func testEtaBadgeRunningAndOverrun() {
+        let running = released(25, status: .inProgress, elapsed: 18)
+        XCTAssertEqual(TaskInspector.etaBadge(running.node, snapshot: running.snapshot, review: nil, now: t0),
+                       ETAFormat.Badge(text: "18m / ~25m", overrun: false))
+        let late = released(25, status: .inProgress, elapsed: 31)
+        XCTAssertEqual(TaskInspector.etaBadge(late.node, snapshot: late.snapshot, review: nil, now: t0),
+                       ETAFormat.Badge(text: "31m / ~25m", overrun: true))
+        let done = released(25, status: .done, elapsed: 32, isClosed: true)
+        XCTAssertEqual(TaskInspector.etaBadge(done.node, snapshot: done.snapshot, review: nil, now: t0)?.text, "32m (est ~25m)")
+    }
+
+    func testHistoryRowLabelsReestimatesByWave() {
+        func row(_ source: String, _ to: Int, _ reason: String?) -> String {
+            TaskETA.historyRow(EstimateChange(task: "fd-1", from: nil, to: to, source: source, reason: reason, at: t0))
+        }
+        XCTAssertEqual(row("reestimate:3", 40, "the store was bigger"), "after wave 3 · ~40m · the store was bigger")
+        XCTAssertEqual(row("plan", 25, "a small change"), "planned · ~25m · a small change")
+        XCTAssertEqual(row("review", 30, nil), "edited in review · ~30m", "no reason leaves no trailing separator")
+        XCTAssertEqual(row("intake:7C0F1F6E-0000-0000-0000-000000000000", 20, nil), "a later plan · ~20m")
+    }
+
+    func testHistoryRowsAreTheTasksOwn() {
+        let (node, snapshot) = released(25, status: .ready)
+        let history = [EstimateChange(task: "fd-1", from: nil, to: 25, source: "plan", at: t0),
+                       EstimateChange(task: "fd-2", from: nil, to: 5, source: "plan", at: t0),
+                       EstimateChange(task: "fd-1", from: 25, to: 40, source: "reestimate:2", reason: "bigger", at: t0)]
+        let eta = TaskETA(set: snapshot.set, snapshot: snapshot, history: history, now: t0)
+        XCTAssertEqual(TaskInspector.historyRows(node, eta: eta), ["planned · ~25m", "after wave 2 · ~40m · bigger"])
+    }
+
+    func testEstimateLinesGiveTheProjectedClockTimes() {
+        let queued = released(25, status: .ready)
+        let eta = TaskETA(set: queued.snapshot.set, snapshot: queued.snapshot, now: t0)
+        let lines = TaskInspector.estimateLines(queued.node, eta: eta, estimateIsEditable: false)
+        XCTAssertEqual(lines.map(\.label), ["Estimate", "Starts", "Finishes"])
+        XCTAssertEqual(lines[0].value, "~25m")
+        XCTAssertEqual(lines[1].value, "≈ \(ETAFormat.clock(t0))")
+        XCTAssertEqual(lines[2].value, "≈ \(ETAFormat.clock(t0.addingTimeInterval(25 * 60)))")
+        XCTAssertEqual(TaskInspector.estimateLines(queued.node, eta: eta, estimateIsEditable: true).map(\.label), ["Starts", "Finishes"],
+                       "the review's own field editor holds the estimate")
+        let running = released(25, status: .inProgress, elapsed: 18)
+        let runningETA = TaskETA(set: running.snapshot.set, snapshot: running.snapshot, now: t0)
+        XCTAssertEqual(TaskInspector.estimateLines(running.node, eta: runningETA, estimateIsEditable: false).map(\.label),
+                       ["Estimate", "Elapsed", "Finishes"], "a running task has started: only its finish is projected")
     }
 }
