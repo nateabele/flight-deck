@@ -29,6 +29,8 @@ final class ETACoordinatorTests: XCTestCase {
         /// What the intake had marked when each run began.
         private(set) var markedAtRun: [Set<Int>] = []
         private(set) var openAtRun: [[String: Bool]] = []
+        /// The swarm ids each actuals read asked for.
+        private(set) var askedLogs: [[UUID]] = []
         private(set) var watchers: [ReleasedTaskWatcher] = []
         private(set) var watcherProjects: [String] = []
 
@@ -57,7 +59,10 @@ final class ETACoordinatorTests: XCTestCase {
                     watchers.append(watcher)
                     return watcher
                 },
-                logs: { [unowned self] _ in [logs] },
+                logs: { [unowned self] ids in
+                    askedLogs.append(ids)
+                    return [logs]
+                },
                 reestimate: { [unowned self] request, onStart, isOpen in
                     runs.append(request.wave)
                     labels.append(request.label)
@@ -118,9 +123,9 @@ final class ETACoordinatorTests: XCTestCase {
         return world
     }
 
-    private func graph(_ statuses: [String: String]) -> GraphSnapshot {
+    private func graph(_ statuses: [String: String], assignees: [String: String] = [:]) -> GraphSnapshot {
         GraphSnapshot(beads: Dictionary(uniqueKeysWithValues: statuses.map {
-            ("fd-\($0.key)", BeadSnapshot(id: "fd-\($0.key)", title: $0.key, status: $0.value))
+            ("fd-\($0.key)", BeadSnapshot(id: "fd-\($0.key)", title: $0.key, status: $0.value, assignee: assignees[$0.key]))
         }))
     }
 
@@ -132,8 +137,8 @@ final class ETACoordinatorTests: XCTestCase {
     }
 
     /// The tracker moves to `statuses` and the watcher reads it.
-    private func change(_ world: World, _ statuses: [String: String]) async throws {
-        world.graph = graph(statuses)
+    private func change(_ world: World, _ statuses: [String: String], assignees: [String: String] = [:]) async throws {
+        world.graph = graph(statuses, assignees: assignees)
         try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(.random(in: 5...50))],
                                               ofItemAtPath: db.path)
         await world.watchers.last?.drain()
@@ -181,6 +186,40 @@ final class ETACoordinatorTests: XCTestCase {
         world.now = t0.addingTimeInterval(120)
         coordinator.sync(records: [record(world)])
         XCTAssertEqual(coordinator.snapshots[world.intake.id], snapshot)
+    }
+
+    /// A live change that moves no status, estimate, result or cap (a new holder, an `updated_at`)
+    /// publishes nothing: no view redraws and no swarm summary is pushed. The kept snapshot keeps its `etaAt`.
+    func testAnAssigneeOnlyLiveChangePublishesNothing() async throws {
+        let world = world(["a": 20, "b": 10], chain: ["a", "b"])
+        let coordinator = ETACoordinator(deps: world.deps(project: dir))
+        coordinator.sync(records: [record(world)])
+        try await change(world, ["a": "open", "b": "open"])
+        let before = try XCTUnwrap(coordinator.snapshots[world.intake.id])
+
+        var published = 0
+        let sink = coordinator.$snapshots.dropFirst().sink { _ in published += 1 }
+        try await change(world, ["a": "open", "b": "open"], assignees: ["a": "BlueOtter"])
+        XCTAssertEqual(published, 0)
+        XCTAssertEqual(coordinator.snapshots[world.intake.id], before)
+
+        try await change(world, ["a": "in_progress", "b": "open"], assignees: ["a": "BlueOtter"])
+        XCTAssertEqual(published, 1, "a claim is news")
+        sink.cancel()
+    }
+
+    /// The swarm being watched counts even before the intake has noted it (`noteSwarmLaunched`).
+    func testActualsReadTheWatchedSwarmsLogToo() async throws {
+        let world = world(["a": 20], chain: ["a"])
+        let earlier = UUID()
+        world.intake.swarmIDs = [earlier]
+        let coordinator = ETACoordinator(deps: world.deps(project: dir))
+        coordinator.sync(records: [record(world)])
+        try await change(world, ["a": "open"])
+        XCTAssertEqual(world.askedLogs.last, [earlier, swarmID])
+        world.intake.swarmIDs = [earlier, swarmID]
+        try await change(world, ["a": "in_progress"])
+        XCTAssertEqual(world.askedLogs.last, [earlier, swarmID], "once noted, read once")
     }
 
     func testAPausedSwarmHasNoClockETA() async throws {

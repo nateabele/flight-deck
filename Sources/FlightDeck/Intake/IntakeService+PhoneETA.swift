@@ -5,9 +5,6 @@ import IntakeKit
 /// Task ETAs on the phone's review (spec §9.2): the Mac's numbers as whole minutes, nothing worded
 /// or rounded to steps here (the phone does that, as `ETAFormat` does on the Mac).
 extension IntakeService {
-    /// The agents the review's simulation runs at (`reviewETA`'s default, as the Mac's review bar reads it).
-    static let reviewETACap = 3
-
     /// `result` as the card shows it. `snapshot` adds the released swarm's own: when it lands, the
     /// wave in progress (1-based, as a person counts) and the re-estimate state.
     static func wireProjectETA(_ result: ETAResult, cap: Int, snapshot: ETASnapshot? = nil) -> WireProjectETA {
@@ -24,17 +21,22 @@ extension IntakeService {
     }
 
     /// The row's estimate, and once released what it has taken: the snapshot's badge numbers
-    /// (`ETASnapshot.badge`), elapsed floored and actual rounded. Nothing for a dropped task.
-    func setETA(_ task: inout WireReviewTask, _ node: TaskSet.Node, review: ETAResult?, snapshot: ETASnapshot?) {
+    /// (`ETASnapshot.badge`), elapsed and actual floored to whole minutes as the Mac's badge shows
+    /// them. With no swarm running (no `snapshot`), a done task's actual from its swarms' logs
+    /// (`loggedActuals`). Nothing for a dropped task.
+    func setETA(_ task: inout WireReviewTask, _ node: TaskSet.Node, review: ETAResult?, snapshot: ETASnapshot?,
+                actuals logged: TaskActuals? = nil) {
         guard !node.isDropped else { return }
         task.estimateMinutes = node.estimateMinutes
+        task.estimateIsFallback = TaskETA.isFallback(node, snapshot: snapshot, review: review) ? true : nil
         if let snapshot {
-            task.estimateIsFallback = snapshot.fallbacks.contains(node.id) ? true : nil
-            if node.status == .inProgress { task.elapsedMinutes = snapshot.actuals.elapsed(node.taskID, now: now()).map { Int($0) } }
-            if node.status == .done { task.actualMinutes = snapshot.actuals.actual(node.taskID).map { Int($0.rounded()) } }
+            if node.status == .inProgress {
+                task.elapsedMinutes = snapshot.actuals.elapsed(node.taskID, now: now()).flatMap(ETAFormat.wholeMinutes)
+            }
+            if node.status == .done { task.actualMinutes = snapshot.actuals.actual(node.taskID).flatMap(ETAFormat.wholeMinutes) }
             task.overrun = snapshot.badge(node, now: now())?.overrun == true ? true : nil
-        } else {
-            task.estimateIsFallback = node.estimateMinutes == nil && review?.start[node.id] != nil ? true : nil
+        } else if node.status == .done {
+            task.actualMinutes = logged?.actual(node.taskID).flatMap(ETAFormat.wholeMinutes)
         }
     }
 }

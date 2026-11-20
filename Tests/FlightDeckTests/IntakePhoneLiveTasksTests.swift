@@ -170,8 +170,9 @@ final class IntakePhoneLiveTasksTests: XCTestCase {
         XCTAssertFalse(review.canSendBack)
     }
 
-    /// The released review carries each row's estimate and what it has taken (elapsed floored, actual
-    /// rounded), and the swarm's ETA with its wave in display numbers; a Mac with no snapshot sends none.
+    /// The released review carries each row's estimate and what it has taken (elapsed and actual
+    /// floored, as the Mac's badge shows them), and the swarm's ETA with its wave in display
+    /// numbers; a Mac with no snapshot sends none.
     func testTheReleasedReviewCarriesEstimatesElapsedActualAndTheProjectEta() async throws {
         let id = try releasedIntake()
         let svc = service(GraphRunner(Self.closedAndRunning), now: { Self.etaNow })
@@ -187,7 +188,7 @@ final class IntakePhoneLiveTasksTests: XCTestCase {
         let n1 = try XCTUnwrap(review.tasks.first { $0.op == 0 })
         XCTAssertEqual(n1.status, "done")
         XCTAssertEqual(n1.estimateMinutes, 25)
-        XCTAssertEqual(n1.actualMinutes, 32, "rounded")
+        XCTAssertEqual(n1.actualMinutes, 31, "floored, as the Mac's badge")
         XCTAssertNil(n1.elapsedMinutes)
         XCTAssertNil(n1.overrun)
         let n2 = try XCTUnwrap(review.tasks.first { $0.op == 1 })
@@ -209,6 +210,32 @@ final class IntakePhoneLiveTasksTests: XCTestCase {
         XCTAssertEqual(eta.reestimatedAfterWave, 1)
         XCTAssertEqual(eta.reestimating, false)
         XCTAssertEqual(review.waveSpans?.map(\.wave), snapshot.result.waveSpans.keys.sorted(), "0-based")
+    }
+
+    /// Once the swarm stops the coordinator drops its snapshot: a done task's actual still comes from
+    /// the swarm's log, so the phone keeps "31m (est ~25m)". A running task has no swarm to count it.
+    func testADoneTaskKeepsItsActualOnceTheSwarmStops() async throws {
+        let id = try releasedIntake()
+        let swarm = UUID()
+        let svc = service(GraphRunner(Self.closedAndRunning), now: { Self.etaNow })
+        svc.noteSwarmLaunched(id, swarm: swarm)
+        let claim = Self.etaNow.addingTimeInterval(-3600)
+        svc.swarmLogs = { ids in
+            ids.map { $0 == swarm ? [SwarmLogEntry(at: claim, kind: .claim, task: "fd-1", session: UUID()),
+                                     SwarmLogEntry(at: claim.addingTimeInterval(31.6 * 60), kind: .close, task: "fd-1"),
+                                     SwarmLogEntry(at: claim.addingTimeInterval(32 * 60), kind: .claim, task: "fd-2", session: UUID())] : [] }
+        }
+        _ = try await read(svc, id)
+        await svc.phoneWatches[id]?.watcher.drain()
+        let review = try await read(svc, id)
+        XCTAssertNil(review.projectETA, "no swarm, no project ETA")
+        let n1 = try XCTUnwrap(review.tasks.first { $0.op == 0 })
+        XCTAssertEqual(n1.status, "done")
+        XCTAssertEqual(n1.actualMinutes, 31)
+        XCTAssertEqual(n1.estimateMinutes, 25)
+        let n2 = try XCTUnwrap(review.tasks.first { $0.op == 1 })
+        XCTAssertNil(n2.elapsedMinutes)
+        XCTAssertNil(n2.actualMinutes)
     }
 
     func testTheReleasedEtagMovesWhenTheEtaChanges() async throws {

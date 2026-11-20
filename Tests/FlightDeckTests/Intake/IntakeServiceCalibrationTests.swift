@@ -67,6 +67,24 @@ final class IntakeServiceCalibrationTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(calibration.medianByKind["ui"]), 20, accuracy: 0.001)
     }
 
+    /// A task the review added (`reviewPatch.add`) was released and run like any other: it counts.
+    func testATaskAddedInReviewIsASample() throws {
+        let store = IntakeStore(root: root)
+        var (a, log) = try releasedIntake(project: "/p", prefix: "a", count: 4, store: store)
+        a.reviewPatch = ChangeSetPatch(add: [.createBead(NewBead(tempId: "x1", title: "Added", description: "d", taskKind: "ui"))])
+        a.release?.idMap["x1"] = "a-x1"
+        try store.save(a)
+        try EstimateHistory(intakeDirectory: store.directory(for: a.id))
+            .append([EstimateChange(task: "a-x1", from: nil, to: 10, source: "review", at: t0)])
+        let claim = t0.addingTimeInterval(9 * 3600)
+        log += [SwarmLogEntry(at: claim, kind: .claim, task: "a-x1", session: UUID()),
+                SwarmLogEntry(at: claim.addingTimeInterval(20 * 60), kind: .close, task: "a-x1")]
+
+        let calibration = try XCTUnwrap(service(store, logs: [a.swarmIDs[0]: log]).calibration(project: "/p"),
+                                        "four planned and one added make the five calibration needs")
+        XCTAssertEqual(calibration.sampleCount, 5)
+    }
+
     func testTooFewFinishedTasksIsNoCalibration() throws {
         let store = IntakeStore(root: root)
         let (a, logA) = try releasedIntake(project: "/p", prefix: "a", count: 3, store: store)

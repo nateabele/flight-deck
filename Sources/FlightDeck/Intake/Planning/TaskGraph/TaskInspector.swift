@@ -594,18 +594,21 @@ struct TaskInspector: View {
 
     // MARK: - Estimate
 
-    /// The estimate badge (spec §9.1). Released, the snapshot's (its elapsed and actual too);
-    /// before release, the task's own estimate, a stand-in ("~?") when the review simulated one.
-    static func etaBadge(_ node: TaskSet.Node, snapshot: ETASnapshot?, review: ETAResult?, now: Date) -> ETAFormat.Badge? {
+    /// The estimate badge (spec §9.1). Released with a swarm running, the snapshot's (its elapsed and
+    /// actual too); with none, the task's own estimate and, once done, the actual its swarms logged
+    /// (`actuals`); before release, the task's own, a stand-in ("~?") when the review simulated one.
+    static func etaBadge(_ node: TaskSet.Node, snapshot: ETASnapshot?, review: ETAResult?, actuals: TaskActuals? = nil,
+                         now: Date) -> ETAFormat.Badge? {
         if let snapshot { return snapshot.badge(node, now: now) }
         guard !node.isDropped else { return nil }
-        let badge = estimateBadge(node, isFallback: node.estimateMinutes == nil && review?.start[node.id] != nil)
+        let actual = node.status == .done ? actuals?.actual(node.taskID) : nil
+        let badge = estimateBadge(node, isFallback: TaskETA.isFallback(node, snapshot: nil, review: review), actual: actual)
         return badge.text.isEmpty ? nil : badge
     }
 
     /// A fallback reads "~?" whatever its number, so any stands in for the one it lacks.
-    private static func estimateBadge(_ node: TaskSet.Node, isFallback: Bool) -> ETAFormat.Badge {
-        ETAFormat.badge(estimate: node.estimateMinutes ?? (isFallback ? 0 : nil), isFallback: isFallback, elapsed: nil, actual: nil)
+    private static func estimateBadge(_ node: TaskSet.Node, isFallback: Bool, actual: Double? = nil) -> ETAFormat.Badge {
+        ETAFormat.badge(estimate: node.estimateMinutes ?? (isFallback ? 0 : nil), isFallback: isFallback, elapsed: nil, actual: actual)
     }
 
     /// The Estimate section's label and value lines: the estimate (unless the review's field editor
@@ -613,13 +616,17 @@ struct TaskInspector: View {
     static func estimateLines(_ node: TaskSet.Node, eta: TaskETA, estimateIsEditable: Bool) -> [(label: String, value: String)] {
         var out: [(label: String, value: String)] = []
         if !estimateIsEditable, !node.isDropped {
-            let isFallback = eta.snapshot?.fallbacks.contains(node.id) ?? (node.estimateMinutes == nil && eta.review?.start[node.id] != nil)
-            let text = estimateBadge(node, isFallback: isFallback).text
+            let text = estimateBadge(node, isFallback: TaskETA.isFallback(node, snapshot: eta.snapshot, review: eta.review)).text
             if !text.isEmpty { out.append(("Estimate", text)) }
         }
-        if let actuals = eta.snapshot?.actuals {
-            if node.status == .inProgress, let elapsed = actuals.elapsed(node.taskID, now: eta.now) { out.append(("Elapsed", "\(Int(elapsed))m")) }
-            if node.status == .done, let actual = actuals.actual(node.taskID) { out.append(("Actual", "\(Int(actual))m")) }
+        // Elapsed only while a swarm runs the task; the actual from its logs after that too.
+        if node.status == .inProgress, let elapsed = eta.snapshot?.actuals.elapsed(node.taskID, now: eta.now)
+            .flatMap(ETAFormat.wholeMinutes) {
+            out.append(("Elapsed", "\(elapsed)m"))
+        }
+        if node.status == .done, let actual = (eta.snapshot?.actuals ?? eta.actuals)?.actual(node.taskID)
+            .flatMap(ETAFormat.wholeMinutes) {
+            out.append(("Actual", "\(actual)m"))
         }
         if let result = eta.result, node.status != .done {
             func clock(_ minutes: Double) -> String { ETAFormat.clock(eta.origin.addingTimeInterval(minutes * 60)) }

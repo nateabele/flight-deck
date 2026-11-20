@@ -397,6 +397,41 @@ final class TaskInspectorTests: XCTestCase {
         XCTAssertEqual(row("plan", 25, "a small change"), "planned · ~25m · a small change")
         XCTAssertEqual(row("review", 30, nil), "edited in review · ~30m", "no reason leaves no trailing separator")
         XCTAssertEqual(row("intake:7C0F1F6E-0000-0000-0000-000000000000", 20, nil), "a later plan · ~20m")
+        XCTAssertEqual(row("plan", 23, nil), "planned · ~25m", "rounded as every ETA is")
+        XCTAssertEqual(row("reestimate:2", 90, nil), "after wave 2 · ~1h 30m")
+    }
+
+    /// Once the swarm stops there is no snapshot: a done task still shows what it took, from the
+    /// swarm logs, and the inspector its Actual. A running one has no swarm to count it.
+    func testWithoutASnapshotADoneTaskShowsItsLoggedActual() {
+        var (done, _) = released(25, status: .done)
+        let logged = TaskActuals(byTask: ["fd-1": .init(closedMinutes: 32.7, isClosed: true)])
+        XCTAssertEqual(TaskInspector.etaBadge(done, snapshot: nil, review: nil, actuals: logged, now: t0)?.text, "32m (est ~25m)")
+        let lines = TaskInspector.estimateLines(done, eta: TaskETA(actuals: logged, now: t0), estimateIsEditable: false)
+        XCTAssertEqual(lines.map(\.label), ["Estimate", "Actual"])
+        XCTAssertEqual(lines.last?.value, "32m")
+        XCTAssertEqual(TaskETA(actuals: logged, now: t0).badge(done)?.text, "32m (est ~25m)")
+
+        done.status = .inProgress
+        XCTAssertEqual(TaskInspector.etaBadge(done, snapshot: nil, review: nil, actuals: logged, now: t0)?.text, "~25m")
+        XCTAssertEqual(TaskInspector.estimateLines(done, eta: TaskETA(actuals: logged, now: t0), estimateIsEditable: false)
+            .map(\.label), ["Estimate"])
+    }
+
+    /// One rule for "~?": the swarm's own fallbacks once released, else a review task with no
+    /// estimate of its own that the review simulated.
+    func testTheFallbackRuleIsShared() {
+        let fallback = released(nil, status: .ready)
+        XCTAssertTrue(TaskETA.isFallback(fallback.node, snapshot: fallback.snapshot, review: nil))
+        XCTAssertFalse(TaskETA.isFallback(released(25, status: .ready).node, snapshot: released(25, status: .ready).snapshot,
+                                          review: nil))
+        var n = node()
+        n.estimateMinutes = nil
+        let review = ProjectETA.simulate(ETAInput(tasks: [.init(id: n.id, state: .queued(work: 11), isFallback: true)], cap: 3))
+        XCTAssertTrue(TaskETA.isFallback(n, snapshot: nil, review: review))
+        XCTAssertFalse(TaskETA.isFallback(n, snapshot: nil, review: nil))
+        n.estimateMinutes = 25
+        XCTAssertFalse(TaskETA.isFallback(n, snapshot: nil, review: review))
     }
 
     func testHistoryRowsAreTheTasksOwn() {

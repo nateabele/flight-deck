@@ -44,7 +44,7 @@ extension IntakeService {
         let model = reviewBar(i, review)
         let set = TaskSet.review(amendments: am, graph: triageGraph(id), drift: review.drift)
         let tasks = reviseDiff(id).map { Self.markingRevised(set, by: $0) } ?? set
-        let eta = Self.reviewETA(tasks, cap: Self.reviewETACap)
+        let eta = Self.reviewETA(tasks)
         return .success(WireReleaseReview(
             state: i.state.rawValue, summary: model.countsLine, droppedLine: model.droppedLine,
             canRelease: model.canRelease, releaseHelp: model.releaseHelp, releaseButton: model.releaseButton,
@@ -53,7 +53,7 @@ extension IntakeService {
             canSendBack: Self.canSendBack(i),
             tasks: tasks.nodes.compactMap { wireTask($0, in: tasks, intake: i, amendments: am, review: eta) },
             contextTasks: tasks.nodes.filter { $0.opIndex == nil && !$0.isDropped && $0.droppedOp == nil }.map { Self.contextTask($0, in: tasks) },
-            projectETA: eta.map { Self.wireProjectETA($0, cap: Self.reviewETACap) }, waveSpans: eta.map(Self.wireWaveSpans)))
+            projectETA: eta.map { Self.wireProjectETA($0, cap: ProjectETA.defaultCap) }, waveSpans: eta.map(Self.wireWaveSpans)))
     }
 
     /// A task only a kept edge names, as the phone's wave map draws it: faded, an end for its lines
@@ -93,11 +93,11 @@ extension IntakeService {
             releaseButton: model.releaseButton, confirmation: "", canSendBack: false, result: result)
     }
 
-    /// A released plan's tasks, built the way `IntakeDetailView` builds its released Tasks view:
-    /// the change set over the triage graph with no drift (it is answered once released), the live
-    /// snapshots and the release's ids, the agent-blocked tasks marked. Before the phone's watcher
-    /// has read the graph the tasks go without live status rather than wait for it: the tag moves
-    /// when the read lands, and the phone reads again.
+    /// A released plan's tasks from `releasedTaskSet`, the one builder the Mac's released Tasks view
+    /// uses too (the live snapshots and the release's ids, the agent-blocked tasks marked), with
+    /// the ETA fields of the swarm's snapshot or, with no swarm running, its logged actuals. Before
+    /// the phone's watcher has read the graph the tasks go without live status rather than wait for
+    /// it: the tag moves when the read lands, and the phone reads again.
     private func liveReview(_ i: Intake) -> WireReleaseReview {
         var review = releasedReview(i)
         guard let am = amendments(i.id), i.release != nil else { return review }
@@ -105,9 +105,11 @@ extension IntakeService {
         let blockers = phoneBlockers(i.projectPath)
         guard let tasks = releasedTaskSet(i.id, graph: phoneTriageGraph(i.id), live: live, blocked: Set(blockers.keys)) else { return review }
         let snapshot = etaSnapshot(i.id)
+        // No swarm running it: the done tasks' actuals come from the logs of the swarms that ran them.
+        let logged = snapshot == nil ? loggedActuals(i.id) : nil
         review.tasks = tasks.nodes.compactMap {
             wireTask($0, in: tasks, intake: i, amendments: am, blocker: $0.isAgentBlocked ? blockers[$0.taskID] : nil,
-                     snapshot: snapshot)
+                     snapshot: snapshot, actuals: logged)
         }
         review.projectETA = snapshot.map { Self.wireProjectETA($0.result, cap: $0.cap, snapshot: $0) }
         review.waveSpans = snapshot.map { Self.wireWaveSpans($0.result) }
@@ -150,9 +152,11 @@ extension IntakeService {
     private static func canSendBack(_ i: Intake) -> Bool { i.chosenPreset != .bead && i.roundConfig != nil }
 
     /// One row, or nil for a task only an edge names (it is no op of the review's).
-    /// `review` is the review's simulation, `snapshot` the released swarm's: each gives the row its ETA fields.
+    /// `review` is the review's simulation, `snapshot` the released swarm's, `actuals` a stopped
+    /// swarm's logged times: each gives the row its ETA fields.
     private func wireTask(_ node: TaskSet.Node, in set: TaskSet, intake i: Intake, amendments am: ReviewAmendments,
-                          blocker: TaskBlocker? = nil, review: ETAResult? = nil, snapshot: ETASnapshot? = nil) -> WireReviewTask? {
+                          blocker: TaskBlocker? = nil, review: ETAResult? = nil, snapshot: ETASnapshot? = nil,
+                          actuals: TaskActuals? = nil) -> WireReviewTask? {
         guard let op = node.opIndex else { return nil }
         let drift: WireTaskDrift? = switch node.drift {
         case .drifted(let reason, _)?: WireTaskDrift(kind: "drifted", reason: reason, confirmed: i.confirmedDrift.contains(op))
@@ -184,7 +188,7 @@ extension IntakeService {
             shownID: TaskItemStyle.shownID(node), wave: Self.shownWave(node, in: set),
             dependsOnIDs: set.dependsOn(node.id).map(\.id), neededByIDs: set.neededBy(node.id).map(\.id),
             status: node.status.rawValue, holder: node.holder, blocker: blocker.map(Self.wireBlocker))
-        setETA(&task, node, review: review, snapshot: snapshot)
+        setETA(&task, node, review: review, snapshot: snapshot, actuals: actuals)
         return task
     }
 

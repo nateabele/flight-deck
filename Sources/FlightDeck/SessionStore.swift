@@ -2811,6 +2811,10 @@ final class SessionStore: ObservableObject {
         ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("FlightDeck-swarms-\(UUID().uuidString)", isDirectory: true)
 
+    /// Every swarm log as decoded, shared by the ETA coordinator, calibration and a stopped swarm's
+    /// actuals, so an unchanged log is decoded once.
+    private(set) lazy var swarmLogCache = SwarmLogCache(store: SwarmStore(root: resolvedSwarmsRoot))
+
     private var swarmServiceStorage: SwarmService?
     private var swarmChangeForward: AnyCancellable?
     private var etaChangeForward: AnyCancellable?
@@ -2907,7 +2911,7 @@ final class SessionStore: ObservableObject {
             taskSet: { [weak self] id, live in self?.intakeService.releasedTaskSet(id, graph: triageGraph(id), live: live) },
             watchIDs: { [weak self] id in self?.intakeService.releasedWatchIDs(id, graph: triageGraph(id)) ?? [] },
             watcher: { [weak self] project, ids in self?.intakeService.releasedTaskWatcher(project: project, ids: ids) },
-            logs: { [weak self] ids in self?.intakeService.swarmLogs(ids) ?? [] },
+            logs: { [weak self] ids in self?.swarmLogCache.logs(ids) ?? [] },
             reestimate: { [weak self] request, onStart, isOpen in
                 guard let self, let service = self.swarmServiceStorage else { return .deferred("no swarm") }
                 // The run's log lines go to the intake's current swarm.
@@ -3011,12 +3015,9 @@ final class SessionStore: ObservableObject {
             self?.swarmServiceIfBuilt?.sendBlockerReply(text, to: session) ?? "No swarm is running on this Mac."
         }
         service.accountResolver = accounts
-        // Each swarm's log lives in the swarm store; read per call, like `phoneBlockers`.
-        service.swarmLogs = { [weak self] ids in
-            guard let self else { return [] }
-            let swarms = SwarmStore(root: self.resolvedSwarmsRoot)
-            return ids.map { swarms.log(swarm: $0) }
-        }
+        // Each swarm's log lives in the swarm store, decoded again only once its file moves.
+        service.swarmLogs = { [weak self] ids in self?.swarmLogCache.logs(ids) ?? [] }
+        service.cachedSwarmActuals = { [weak self] ids in self?.swarmLogCache.actuals(ids) ?? TaskActuals() }
         // Triage's visual offer lists the kinds the person's providers can make (wave 2). Only
         // the app names a state directory, so a store a test builds offers none.
         if intakesRoot != nil {

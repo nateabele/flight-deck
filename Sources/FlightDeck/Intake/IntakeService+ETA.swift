@@ -58,7 +58,8 @@ extension IntakeService {
     /// waves are the tasks' own, as the Graph's bands read them.
     /// `released` reads a released set (only the tasks the release created run); `only` limits it to
     /// those task ids (`Node.taskID`) and what they wait on.
-    nonisolated static func reviewETA(_ set: TaskSet, cap: Int = 3, released: Bool = false, only: Set<String>? = nil) -> ETAResult? {
+    nonisolated static func reviewETA(_ set: TaskSet, cap: Int = ProjectETA.defaultCap, released: Bool = false,
+                                      only: Set<String>? = nil) -> ETAResult? {
         guard var input = ProjectETA.input(set: set, released: released, cap: cap, ranking: [], overhead: 1,
                                            elapsed: { _ in nil }) else { return nil }
         if let only { input = input.restricted(to: Set(set.nodes.filter { only.contains($0.taskID) }.map(\.id))) }
@@ -86,6 +87,22 @@ extension IntakeService {
     /// Every change to a task's estimate this intake's plans made, in the order they were made.
     func estimateHistory(_ id: UUID) -> [EstimateChange] {
         EstimateHistory(intakeDirectory: directory(id)).read()
+    }
+
+    // MARK: - Actual task times
+
+    /// What the given swarms' logs say each task took (`TaskActuals`), from the log cache when the
+    /// app has one.
+    func swarmActuals(_ ids: [UUID]) -> TaskActuals {
+        cachedSwarmActuals?(ids) ?? TaskActuals.build(swarmLogs(ids))
+    }
+
+    /// What the intake's tasks took, from every swarm that ran them, for when no swarm runs it now
+    /// (a running swarm's ETA snapshot has its own): a done task keeps its actual after its swarm
+    /// stops, and after a relaunch. Nil for an intake no swarm ran.
+    func loggedActuals(_ id: UUID) -> TaskActuals? {
+        guard let ids = intake(id)?.swarmIDs, !ids.isEmpty else { return nil }
+        return swarmActuals(ids)
     }
 
     // MARK: - The released task set
@@ -116,12 +133,12 @@ extension IntakeService {
     }
 
     /// One sample per task the intake created that a swarm claimed and closed, and that has an
-    /// estimate as of its first claim.
+    /// estimate as of its first claim. The tasks are the amended plan's, so one the review added counts.
     private func calibrationSamples(_ intake: Intake) -> [EstimateCalibration.Sample] {
-        guard let release = intake.release, let changeSet = intake.changeSet else { return [] }
-        let actuals = TaskActuals.build(swarmLogs(intake.swarmIDs))
+        guard let release = intake.release, let amended = amendments(intake.id)?.amended else { return [] }
+        let actuals = swarmActuals(intake.swarmIDs)
         let history = EstimateHistory(intakeDirectory: directory(intake.id)).read()
-        return TaskSet(changeSet: changeSet, graph: nil).nodes.compactMap { node in
+        return TaskSet(changeSet: amended, graph: nil).nodes.compactMap { node in
             guard node.id.hasPrefix("new:"),
                   let task = release.idMap[String(node.id.dropFirst("new:".count))],
                   let claim = actuals.byTask[task]?.firstClaim,

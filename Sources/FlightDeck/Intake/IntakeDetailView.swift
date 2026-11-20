@@ -151,6 +151,9 @@ struct IntakeDetailView: View {
     @State private var liveTasks: [String: BeadSnapshot]?
     /// Released only: this intake's project ETA as its swarm runs (`ETACoordinator.snapshots`).
     @State private var etaSnapshot: ETASnapshot?
+    /// Released with no swarm running it: what its swarms' logs say the tasks took
+    /// (`IntakeService.loggedActuals`), so a done task keeps its actual once the swarm stops.
+    @State private var loggedActuals: TaskActuals?
     /// Before release: the review's tasks simulated at the default cap (`IntakeService.reviewETA`).
     @State private var reviewETA: ETAResult?
     /// The estimate history the inspector shows, read once per snapshot (`estimateHistory()`).
@@ -270,9 +273,9 @@ struct IntakeDetailView: View {
                             patch: intake.reviewPatch, retry: reviewRetry)) { await loadReview() }
         // Another intake's snapshots must not colour this one's tasks.
         .onChange(of: intake.id) { liveTasks = nil }
-        .onChange(of: reviewTasksKey, initial: true) { refreshReviewTasks(); refreshReviewETA() }
+        .onChange(of: reviewTasksKey, initial: true) { refreshReviewTasks(); refreshReviewETA(); refreshLoggedActuals() }
         .onReceive(etaCoordinator?.$snapshots.map { $0[intake.id] }.removeDuplicates().eraseToAnyPublisher()
-                   ?? Empty().eraseToAnyPublisher()) { etaSnapshot = $0 }
+                   ?? Empty().eraseToAnyPublisher()) { etaSnapshot = $0; refreshLoggedActuals() }
         // Swarm agents that said BLOCKED: — the badge on their cards and the inspector's form.
         .onReceive(swarm?.$revision.map { _ in () }.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) { refreshBlockers() }
         .onChange(of: intake.state) { refreshBlockers() }
@@ -522,9 +525,16 @@ struct IntakeDetailView: View {
     }
 
     /// What the task views and the inspector show of the ETA: the snapshot once released, else
-    /// the review's simulation; a task's own estimate when neither is there.
+    /// the review's simulation; a task's own estimate when neither is there, with a stopped
+    /// swarm's logged actuals.
     private func taskETA(now: Date, history: [EstimateChange] = []) -> TaskETA? {
-        reviewTasks == nil ? nil : TaskETA(snapshot: etaSnapshot, review: reviewETA, history: history, now: now)
+        reviewTasks == nil ? nil : TaskETA(snapshot: etaSnapshot, review: reviewETA, actuals: loggedActuals,
+                                           history: history, now: now)
+    }
+
+    /// Read when the tasks or the snapshot move (a cache hit unless a log file did), never per body.
+    private func refreshLoggedActuals() {
+        loggedActuals = isReleased && etaSnapshot == nil ? service.loggedActuals(intake.id) : nil
     }
 
     private var isReleased: Bool { intake.state == .released || intake.state == .partiallyReleased }

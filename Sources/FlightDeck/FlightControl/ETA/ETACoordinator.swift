@@ -126,32 +126,40 @@ final class ETACoordinator: ObservableObject {
     }
 
     /// Rebuilds the intake's snapshot from the last read, and asks for a re-estimate of the
-    /// highest wave that newly completed. No estimates on any swarm task: no snapshot, no run.
+    /// highest wave that newly completed. No estimates on any swarm task: no snapshot, no run. A
+    /// rebuild that moves nothing (`moved(from:to:)`: a new holder, an `updated_at`) keeps the
+    /// snapshot it had, its `etaAt` too, and publishes nothing: no view redraws, no swarm push.
     private func refresh(_ id: UUID) {
+        // Timed whole: the log read and decode, the task set build and the simulation.
+        let started = ContinuousClock.now
+        let signpost = Self.signposter.beginInterval("refresh")
+        var taskCount = 0
+        defer {
+            Self.signposter.endInterval("refresh", signpost)
+            let spent = started.duration(to: .now).components
+            let millis = Double(spent.seconds) * 1000 + Double(spent.attoseconds) / 1e15
+            Self.logger.notice("refresh \(taskCount, privacy: .public) tasks in \(millis, format: .fixed(precision: 2), privacy: .public) ms")
+        }
         guard let watch = watches[id], let live = watch.live, let intake = deps.intake(id),
               let set = deps.taskSet(id, live) else {
             if snapshots[id] != nil { snapshots[id] = nil }
             return
         }
+        taskCount = set.nodes.count
         let now = deps.now()
-        let actuals = TaskActuals.build(deps.logs(intake.swarmIDs))
         let record = watch.record
+        // The watched swarm's own log counts before the intake has noted the swarm.
+        let swarms = intake.swarmIDs.contains(record.id) ? intake.swarmIDs : intake.swarmIDs + [record.id]
+        let actuals = TaskActuals.build(deps.logs(swarms))
         let cap = ProjectETA.effectiveCap(cap: record.cap, poolCaps: record.poolCaps)
-        let started = ContinuousClock.now
-        let signpost = Self.signposter.beginInterval("simulate")
         guard let input = ProjectETA.input(set: set, released: true, cap: cap,
                                            ranking: record.ranking, overhead: actuals.overheadMinutes ?? 1,
                                            elapsed: { actuals.elapsed($0, now: now) }) else {
-            Self.signposter.endInterval("simulate", signpost)
             if snapshots[id] != nil { snapshots[id] = nil }
             return
         }
         let result = ProjectETA.simulate(input, waves: Dictionary(set.nodes.map { ($0.id, $0.wave) },
                                                                   uniquingKeysWith: { first, _ in first }))
-        Self.signposter.endInterval("simulate", signpost)
-        let spent = started.duration(to: .now).components
-        let millis = Double(spent.seconds) * 1000 + Double(spent.attoseconds) / 1e15
-        Self.logger.notice("simulate \(set.nodes.count, privacy: .public) tasks in \(millis, format: .fixed(precision: 2), privacy: .public) ms")
         let progress = WaveProgress.of(set)
 
         // Marked before the run starts, so a relaunch mid-run never fires the wave again.
@@ -162,12 +170,20 @@ final class ETACoordinator: ObservableObject {
         }
 
         let paused = record.state == .paused
-        snapshots[id] = ETASnapshot(
+        let next = ETASnapshot(
             result: result, cap: cap, computedAt: now, etaAt: paused ? nil : now.addingTimeInterval(result.makespan * 60),
             paused: paused, progress: progress, reestimatedAfterWave: intake.lastReestimatedWave,
             reestimating: runs[id]?.started == true, actuals: actuals, set: set,
             fallbacks: Set(input.tasks.filter(\.isFallback).map(\.id)))
+        if snapshots[id].map({ Self.moved(from: $0, to: next) }) ?? true { snapshots[id] = next }
         pump(id)
+    }
+
+    /// Whether `next` says anything `previous` does not: a status, an estimate, a re-estimate or a
+    /// pause (its tag), the simulated result (the makespan and each finish), or the cap.
+    static func moved(from previous: ETASnapshot, to next: ETASnapshot) -> Bool {
+        previous.tag != next.tag || previous.cap != next.cap
+            || previous.result.makespan != next.result.makespan || previous.result.finish != next.result.finish
     }
 
     /// Starts the pending run when none is out, over the latest snapshot's tasks. With no swarm

@@ -85,10 +85,13 @@ final class SwarmStore {
         }
     }
 
+    /// `swarm-log/<swarm id>.jsonl`.
+    func logURL(swarm: UUID) -> URL { logDirectory.appendingPathComponent("\(swarm.uuidString).jsonl") }
+
     func append(_ entry: SwarmLogEntry, swarm: UUID) {
         guard var line = try? Self.encoder.encode(entry) else { return }
         line.append(0x0A)
-        let url = logDirectory.appendingPathComponent("\(swarm.uuidString).jsonl")
+        let url = logURL(swarm: swarm)
         do {
             try FileManager.default.createDirectory(at: logDirectory, withIntermediateDirectories: true)
             if let handle = try? FileHandle(forWritingTo: url) {
@@ -104,8 +107,7 @@ final class SwarmStore {
     }
 
     func log(swarm: UUID) -> [SwarmLogEntry] {
-        let url = logDirectory.appendingPathComponent("\(swarm.uuidString).jsonl")
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        guard let text = try? String(contentsOf: logURL(swarm: swarm), encoding: .utf8) else { return [] }
         return text.split(separator: "\n").compactMap { try? Self.decoder.decode(SwarmLogEntry.self, from: Data($0.utf8)) }
     }
 }
