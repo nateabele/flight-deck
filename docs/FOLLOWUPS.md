@@ -48,6 +48,19 @@ phone wire, wave re-estimates). Left:
 - **A "no estimator agent" deferral is retried every 60 s for good.** An intake with no encoder
   seat can never run a re-estimate, but `ETACoordinator` treats it like a missing lease and asks
   again each minute while the swarm runs. That deferral should be terminal for the intake.
+- **A done task's actual can lag behind its status.** `ETACoordinator.moved` does not compare
+  `actuals`. If the coordinator reads a task as done before the swarm log has its `.close`, a later
+  holder-only read keeps the old actuals. Until the next status change, the badge shows "~25m"
+  instead of "32m (est ~25m)". The fix is to add `|| previous.actuals != next.actuals` to `moved`.
+- **"Publish only on a real change" rarely holds while a task runs.** `moved` compares the
+  relative `result.finish` and `makespan`, which shift with `now` for every running task. So a
+  holder-only change still publishes and pushes. Compare absolute finish times instead
+  (`computedAt + finish`, rounded to the second). A kept snapshot also keeps a stale holder, which
+  only the re-estimate prompt reads.
+- **An empty `git log` is cached for the session.** `changedFiles` caches `[]` on success, so a task
+  closed before its commit lists no files in every later re-estimate. Cache only a non-empty answer.
+- **A mid-swarm cap change does not refresh the ETA.** `sync` refreshes only on a pause flip, so a
+  new `cap` or `poolCaps` waits for the next live read.
 
 ## Parallel permission dialogs: a keyboard answer can leave the next one misnamed (2026-11-15)
 
