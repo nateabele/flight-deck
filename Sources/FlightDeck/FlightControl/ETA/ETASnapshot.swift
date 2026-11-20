@@ -7,6 +7,8 @@ import IntakeKit
 /// `ETACoordinator` on the events that may move it (spec §5), never per tick.
 struct ETASnapshot: Equatable {
     var result: ETAResult
+    /// The cap `result` was simulated at (the swarm's, limited to what its pools can run together).
+    var cap: Int
     var computedAt: Date
     /// `computedAt` + the makespan; nil while paused (the work left still shows).
     var etaAt: Date?
@@ -24,9 +26,9 @@ struct ETASnapshot: Equatable {
     /// Moves only on a spec §5 event: a task's status or estimate, a re-estimate, a pause or resume.
     private(set) var tag: String
 
-    init(result: ETAResult, computedAt: Date, etaAt: Date?, paused: Bool, progress: WaveProgress,
+    init(result: ETAResult, cap: Int = 3, computedAt: Date, etaAt: Date?, paused: Bool, progress: WaveProgress,
          reestimatedAfterWave: Int?, reestimating: Bool, actuals: TaskActuals, set: TaskSet, fallbacks: Set<String>) {
-        self.result = result; self.computedAt = computedAt; self.etaAt = etaAt; self.paused = paused
+        self.result = result; self.cap = cap; self.computedAt = computedAt; self.etaAt = etaAt; self.paused = paused
         self.progress = progress; self.reestimatedAfterWave = reestimatedAfterWave; self.reestimating = reestimating
         self.actuals = actuals; self.set = set; self.fallbacks = fallbacks
         tag = Self.tag(set: set, reestimatedAfterWave: reestimatedAfterWave, reestimating: reestimating, paused: paused)
@@ -34,7 +36,7 @@ struct ETASnapshot: Equatable {
 
     /// The same snapshot with a run starting or ending.
     func with(reestimating: Bool, reestimatedAfterWave: Int?) -> ETASnapshot {
-        ETASnapshot(result: result, computedAt: computedAt, etaAt: etaAt, paused: paused, progress: progress,
+        ETASnapshot(result: result, cap: cap, computedAt: computedAt, etaAt: etaAt, paused: paused, progress: progress,
                     reestimatedAfterWave: reestimatedAfterWave, reestimating: reestimating, actuals: actuals,
                     set: set, fallbacks: fallbacks)
     }

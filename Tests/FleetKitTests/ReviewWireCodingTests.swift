@@ -151,6 +151,47 @@ final class ReviewWireCodingTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(WireReleaseReview.self, from: JSONEncoder().encode(newer)), newer)
     }
 
+    /// The ETA fields are additive: a review from a Mac that predates them decodes with them nil, and
+    /// a newer one round-trips them (dates as the blocker's `since` travels).
+    func testEtaFieldsAreOptionalSoAnOlderMacStaysReadable() throws {
+        let older = Data(#"""
+        {"state":"released","summary":"1 new task","canRelease":false,"releaseButton":"Release 1 New Task",
+         "confirmation":"","visualWarnings":[],"canSendBack":false,
+         "tasks":[{"op":0,"id":"new:t1","title":"First","origin":"new","labels":[],"isDropped":false,
+                   "alsoDrops":0,"revised":false,"reviewEdited":false,"waitsForRelease":false,
+                   "dependsOn":[],"neededBy":[]}]}
+        """#.utf8)
+        let decoded = try JSONDecoder().decode(WireReleaseReview.self, from: older)
+        XCTAssertNil(decoded.projectETA)
+        XCTAssertNil(decoded.waveSpans)
+        let task = try XCTUnwrap(decoded.tasks.first)
+        XCTAssertNil(task.estimateMinutes)
+        XCTAssertNil(task.estimateIsFallback)
+        XCTAssertNil(task.elapsedMinutes)
+        XCTAssertNil(task.actualMinutes)
+        XCTAssertNil(task.overrun)
+
+        var newer = Self.review
+        newer.state = "released"
+        newer.tasks[0].estimateMinutes = 25
+        newer.tasks[0].elapsedMinutes = 18
+        newer.tasks[0].overrun = false
+        newer.tasks[1].estimateIsFallback = true
+        newer.tasks[2].actualMinutes = 32
+        newer.waveSpans = [WireWaveSpan(wave: 0, minutes: 25), WireWaveSpan(wave: 1, minutes: 40)]
+        newer.projectETA = WireProjectETA(
+            minutes: 65, floorMinutes: 50, cap: 3, unestimated: 1, waitingOutside: 0,
+            etaAt: Date(timeIntervalSince1970: 1_800_003_900), paused: false, currentWave: 2, waveCount: 3,
+            reestimatedAfterWave: 1, reestimating: true)
+        XCTAssertEqual(try JSONDecoder().decode(WireReleaseReview.self, from: JSONEncoder().encode(newer)), newer)
+        XCTAssertNil(try object(newer.tasks[2])["estimateMinutes"], "no estimate, no key")
+
+        let review = WireProjectETA(minutes: 30, floorMinutes: 30, cap: 3, unestimated: 0, waitingOutside: 0)
+        let json = try object(review)
+        XCTAssertEqual(Set(json.keys), ["minutes", "floorMinutes", "cap", "unestimated", "waitingOutside"],
+                       "a review's ETA carries none of the released tail")
+    }
+
     static let review = WireReleaseReview(
         state: "review", summary: "3 new tasks · 1 edit", droppedLine: "1 dropped", canRelease: false,
         releaseHelp: "Release is blocked: 1 task changed since triage. Confirm or drop it first.",

@@ -2882,7 +2882,11 @@ final class SessionStore: ObservableObject {
         // A restored swarm announces no change, so its ETAs start here.
         syncETAs()
         // The header chip shows the ETA: it redraws when a snapshot moves (an event, never a tick).
-        etaChangeForward = etaCoordinator.$snapshots.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
+        // The phone's swarm card shows it too, so the swarm summaries refresh with it.
+        etaChangeForward = etaCoordinator.$snapshots.dropFirst().sink { [weak self] _ in
+            self?.objectWillChange.send()
+            self?.scheduleSwarmRefresh()
+        }
     }
 
     /// Flight Control's live ETAs and wave trigger (spec §8.1), synced from the swarm's changes.
@@ -3002,6 +3006,7 @@ final class SessionStore: ObservableObject {
         // Resolved at each call, like `encodeRouting`: the swarm is lazy too, and wiring these from
         // `useSwarmService` instead would build this service on every Mac that runs a swarm.
         service.phoneBlockers = { [weak self] project in self?.swarmServiceIfBuilt?.blockers(project: project) ?? [:] }
+        service.etaSnapshot = { [weak self] id in self?.etaCoordinator.snapshots[id] }
         service.phoneSendBlockerReply = { [weak self] text, session in
             self?.swarmServiceIfBuilt?.sendBlockerReply(text, to: session) ?? "No swarm is running on this Mac."
         }
@@ -3183,7 +3188,9 @@ final class SessionStore: ObservableObject {
         var next: [Repo.ID: WireSwarm?] = [:]
         for repo in repos {
             next[repo.id] = swarmServiceStorage.flatMap { service in
-                service.record(forProject: repo.url.path).flatMap { SwarmWireProjection.wire($0, service: service) }
+                service.record(forProject: repo.url.path).flatMap {
+                    SwarmWireProjection.wire($0, service: service, eta: { self.etaCoordinator.snapshots[$0] })
+                }
             }
         }
         let events = SwarmWireProjection.changes(from: swarmSummaries, to: next)

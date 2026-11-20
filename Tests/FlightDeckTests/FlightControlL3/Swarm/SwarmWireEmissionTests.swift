@@ -34,6 +34,59 @@ final class SwarmWireEmissionTests: XCTestCase {
         XCTAssertEqual(replicator.snapshot().fleet, FleetProjection.snapshot(of: store))
     }
 
+    /// An intake swarm's record, saved before the service is built, and the ETA snapshot its intake has.
+    private func intakeSwarm(_ rig: SwarmRig) -> (SwarmRecord, UUID) {
+        let intake = UUID()
+        let record = rig.record(filter: .intake(id: intake, tasks: []))
+        rig.store.save([record])
+        return (record, intake)
+    }
+
+    func testAnEtaChangeEmitsOneProjectSwarm() {
+        let rig = SwarmRig()
+        let (record, intake) = intakeSwarm(rig)
+        let (_, service, repo) = setUp(rig)
+        let before = TaskGaugeTests.snapshot(paused: false)
+        let after = before.with(reestimating: true, reestimatedAfterWave: 1)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let old = SwarmWireProjection.wire(record, service: service, now: now, eta: { $0 == intake ? before : nil })
+        XCTAssertEqual(old?.etaMinutes, Int(before.result.makespan.rounded()))
+        XCTAssertEqual(old?.etaAt, before.etaAt)
+        XCTAssertEqual(old?.currentWave, 2, "the planned wave, 1-based")
+        XCTAssertEqual(old?.waveCount, 4)
+        XCTAssertEqual(old?.reestimating, false)
+        XCTAssertEqual(old?.waitingOutside, 0)
+
+        let next = SwarmWireProjection.wire(record, service: service, now: now, eta: { $0 == intake ? after : nil })
+        XCTAssertEqual(next?.reestimating, true)
+        XCTAssertEqual(next?.reestimatedAfterWave, 1)
+        let events = SwarmWireProjection.changes(from: [repo: old], to: [repo: next])
+        XCTAssertEqual(events, [.projectSwarm(project: repo, swarm: next)])
+    }
+
+    func testAClockTickAloneEmitsNothing() {
+        let rig = SwarmRig()
+        let (record, intake) = intakeSwarm(rig)
+        let (_, service, repo) = setUp(rig)
+        let snapshot = TaskGaugeTests.snapshot(paused: false)
+        let eta: (UUID) -> ETASnapshot? = { $0 == intake ? snapshot : nil }
+        let old = SwarmWireProjection.wire(record, service: service, now: Date(timeIntervalSince1970: 1_800_000_000), eta: eta)
+        let later = SwarmWireProjection.wire(record, service: service, now: Date(timeIntervalSince1970: 1_800_000_600), eta: eta)
+        XCTAssertNotNil(old?.etaMinutes)
+        XCTAssertTrue(SwarmWireProjection.changes(from: [repo: old], to: [repo: later]).isEmpty)
+    }
+
+    func testAnotherSwarmCarriesNoEta() {
+        let rig = SwarmRig()
+        rig.store.save([rig.record()])
+        let (_, service, _) = setUp(rig)
+        let snapshot = TaskGaugeTests.snapshot(paused: false)
+        let wire = SwarmWireProjection.wire(rig.record(), service: service, eta: { _ in snapshot })
+        XCTAssertNotNil(wire)
+        XCTAssertNil(wire?.etaMinutes, "only an intake swarm has an ETA")
+    }
+
     func testTheAccountNameTravelsButNeverItsID() async throws {
         let rig = SwarmRig()
         let accountID = UUID()

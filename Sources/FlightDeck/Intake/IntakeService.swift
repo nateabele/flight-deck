@@ -1418,6 +1418,9 @@ final class IntakeService: ObservableObject {
     /// swarm knows of no block and sends nothing.
     var phoneBlockers: (_ project: String) -> [String: TaskBlocker] = { _ in [:] }
     var phoneSendBlockerReply: (_ text: String, _ session: UUID) -> String? = { _, _ in "No swarm is running on this Mac." }
+    /// The ETA coordinator's snapshot for a released intake (`ETACoordinator.snapshots`), handed in by
+    /// `SessionStore`, which owns the coordinator; a service with none knows of no ETA.
+    var etaSnapshot: (UUID) -> ETASnapshot? = { _ in nil }
     /// Read by the phone extensions, which cannot see the private `watchClock`.
     var phoneWatchClock: WatchClock? { watchClock }
 

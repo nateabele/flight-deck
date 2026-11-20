@@ -92,7 +92,7 @@ extension IntakeService {
     /// each watched task's status and holder, and the blocks on them (who, what was said, what is
     /// asked: `blockerKey`). "-" only for an intake never read, so the first read landing moves the
     /// tag; a new lease shows the last read until its own lands, so a phone back after a while is
-    /// not sent for a view with every task Ready.
+    /// not sent for a view with every task Ready. The ETA snapshot's tag is folded in.
     func releasedPhoneTag(_ i: Intake) -> String? {
         guard let watch = phoneWatch(i) else { return nil }
         let rows = liveSnapshots(watch, i.id).map { live in
@@ -101,7 +101,10 @@ extension IntakeService {
         let blocks = phoneBlockers(i.projectPath).filter { watch.ids.contains($0.key) }.sorted { $0.key < $1.key }.map {
             "\($0.key)|\(Self.blockerKey($0.value))"
         }
-        return IntakeDetailProjection.hash(Data("\(rows)|\(blocks)".utf8))
+        // The ETA snapshot's own tag: a status, an estimate, a re-estimate or a pause moving brings the
+        // phone back for the released review, which carries the ETA.
+        let eta = etaSnapshot(i.id)?.tag ?? "-"
+        return IntakeDetailProjection.hash(Data("\(rows)|\(blocks)|\(eta)".utf8))
     }
 
     // MARK: - Blocker wire

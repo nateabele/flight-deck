@@ -132,8 +132,8 @@ final class ETACoordinator: ObservableObject {
         let now = deps.now()
         let actuals = TaskActuals.build(deps.logs(intake.swarmIDs))
         let record = watch.record
-        guard let input = ProjectETA.input(set: set, released: true,
-                                           cap: ProjectETA.effectiveCap(cap: record.cap, poolCaps: record.poolCaps),
+        let cap = ProjectETA.effectiveCap(cap: record.cap, poolCaps: record.poolCaps)
+        guard let input = ProjectETA.input(set: set, released: true, cap: cap,
                                            ranking: record.ranking, overhead: actuals.overheadMinutes ?? 1,
                                            elapsed: { actuals.elapsed($0, now: now) }) else {
             if snapshots[id] != nil { snapshots[id] = nil }
@@ -152,7 +152,7 @@ final class ETACoordinator: ObservableObject {
 
         let paused = record.state == .paused
         snapshots[id] = ETASnapshot(
-            result: result, computedAt: now, etaAt: paused ? nil : now.addingTimeInterval(result.makespan * 60),
+            result: result, cap: cap, computedAt: now, etaAt: paused ? nil : now.addingTimeInterval(result.makespan * 60),
             paused: paused, progress: progress, reestimatedAfterWave: intake.lastReestimatedWave,
             reestimating: runs[id]?.started == true, actuals: actuals, set: set,
             fallbacks: Set(input.tasks.filter(\.isFallback).map(\.id)))

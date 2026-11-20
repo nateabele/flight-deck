@@ -44,14 +44,16 @@ extension IntakeService {
         let model = reviewBar(i, review)
         let set = TaskSet.review(amendments: am, graph: triageGraph(id), drift: review.drift)
         let tasks = reviseDiff(id).map { Self.markingRevised(set, by: $0) } ?? set
+        let eta = Self.reviewETA(tasks, cap: Self.reviewETACap)
         return .success(WireReleaseReview(
             state: i.state.rawValue, summary: model.countsLine, droppedLine: model.droppedLine,
             canRelease: model.canRelease, releaseHelp: model.releaseHelp, releaseButton: model.releaseButton,
             confirmation: "Writes " + releaseSentence(i, review, model: model) + ".",
             exportRefusal: review.exportRefusal, visualWarnings: review.visualWarnings,
             canSendBack: Self.canSendBack(i),
-            tasks: tasks.nodes.compactMap { wireTask($0, in: tasks, intake: i, amendments: am) },
-            contextTasks: tasks.nodes.filter { $0.opIndex == nil && !$0.isDropped && $0.droppedOp == nil }.map { Self.contextTask($0, in: tasks) }))
+            tasks: tasks.nodes.compactMap { wireTask($0, in: tasks, intake: i, amendments: am, review: eta) },
+            contextTasks: tasks.nodes.filter { $0.opIndex == nil && !$0.isDropped && $0.droppedOp == nil }.map { Self.contextTask($0, in: tasks) },
+            projectETA: eta.map { Self.wireProjectETA($0, cap: Self.reviewETACap) }, waveSpans: eta.map(Self.wireWaveSpans)))
     }
 
     /// A task only a kept edge names, as the phone's wave map draws it: faded, an end for its lines
@@ -102,9 +104,13 @@ extension IntakeService {
         let live = phoneLiveTasks(i)
         let blockers = phoneBlockers(i.projectPath)
         guard let tasks = releasedTaskSet(i.id, graph: phoneTriageGraph(i.id), live: live, blocked: Set(blockers.keys)) else { return review }
+        let snapshot = etaSnapshot(i.id)
         review.tasks = tasks.nodes.compactMap {
-            wireTask($0, in: tasks, intake: i, amendments: am, blocker: $0.isAgentBlocked ? blockers[$0.taskID] : nil)
+            wireTask($0, in: tasks, intake: i, amendments: am, blocker: $0.isAgentBlocked ? blockers[$0.taskID] : nil,
+                     snapshot: snapshot)
         }
+        review.projectETA = snapshot.map { Self.wireProjectETA($0.result, cap: $0.cap, snapshot: $0) }
+        review.waveSpans = snapshot.map { Self.wireWaveSpans($0.result) }
         // Never read: a created task's status would be TaskSet's planned guess (ready), so none is
         // sent; the phone draws no word rather than a wrong one.
         if live == nil {
@@ -144,8 +150,9 @@ extension IntakeService {
     private static func canSendBack(_ i: Intake) -> Bool { i.chosenPreset != .bead && i.roundConfig != nil }
 
     /// One row, or nil for a task only an edge names (it is no op of the review's).
+    /// `review` is the review's simulation, `snapshot` the released swarm's: each gives the row its ETA fields.
     private func wireTask(_ node: TaskSet.Node, in set: TaskSet, intake i: Intake, amendments am: ReviewAmendments,
-                          blocker: TaskBlocker? = nil) -> WireReviewTask? {
+                          blocker: TaskBlocker? = nil, review: ETAResult? = nil, snapshot: ETASnapshot? = nil) -> WireReviewTask? {
         guard let op = node.opIndex else { return nil }
         let drift: WireTaskDrift? = switch node.drift {
         case .drifted(let reason, _)?: WireTaskDrift(kind: "drifted", reason: reason, confirmed: i.confirmedDrift.contains(op))
@@ -166,7 +173,7 @@ extension IntakeService {
         let isDropped = node.isDropped || node.droppedOp != nil
         let undoOp = node.droppedOp
             ?? (node.isDropped ? am.drops.filter { $0.value.removedBase.contains(op) }.keys.min() ?? op : nil)
-        return WireReviewTask(
+        var task = WireReviewTask(
             op: op, id: node.id, title: node.title, origin: origin, type: node.type, priority: node.priority,
             labels: node.labels, description: node.description, acceptance: node.acceptance,
             isDropped: isDropped, undoOp: undoOp,
@@ -177,6 +184,8 @@ extension IntakeService {
             shownID: TaskItemStyle.shownID(node), wave: Self.shownWave(node, in: set),
             dependsOnIDs: set.dependsOn(node.id).map(\.id), neededByIDs: set.neededBy(node.id).map(\.id),
             status: node.status.rawValue, holder: node.holder, blocker: blocker.map(Self.wireBlocker))
+        setETA(&task, node, review: review, snapshot: snapshot)
+        return task
     }
 
     /// Moves with every review edit, so a phone showing the review hears about one made on the Mac

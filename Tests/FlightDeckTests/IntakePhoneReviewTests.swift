@@ -79,8 +79,8 @@ final class IntakePhoneReviewTests: XCTestCase {
         i.chosenPreset = preset
         if preset != .bead { i.roundConfig = PresetExpansion.config(for: preset, available: .defaults) }
         i.changeSet = ChangeSet(graphObservedAt: Date(timeIntervalSince1970: 1_800_000_000), ops: [
-            .createBead(NewBead(tempId: "n1", title: "First", description: "d")),
-            .createBead(NewBead(tempId: "n2", title: "Second", description: "d")),
+            .createBead(NewBead(tempId: "n1", title: "First", description: "d", estimateMinutes: 25)),
+            .createBead(NewBead(tempId: "n2", title: "Second", description: "d", estimateMinutes: 40)),
             .addEdge(from: .new("n2"), to: .new("n1"), kind: .blocks),
             .editBead(id: "b1", set: FieldSet(title: "Edited b1"), pre: Precondition(status: "open", assignee: nil), delivery: nil),
             .createBead(NewBead(tempId: "n3", title: "Third", description: "d")),
@@ -116,6 +116,35 @@ final class IntakePhoneReviewTests: XCTestCase {
     }
 
     // MARK: - read
+
+    /// n1 (~25m) then n2 (~40m), and n3 with no estimate (a median stand-in, ~25m): one more minute
+    /// each for the agent's start, so the chain is 26 + 41 and the first wave 26.
+    func testTheReviewCarriesEstimatesAndTheProjectEta() async throws {
+        let id = try reviewIntake()
+        let review = try await read(service(runner()), id)
+
+        let n1 = try XCTUnwrap(review.tasks.first { $0.op == 0 })
+        XCTAssertEqual(n1.estimateMinutes, 25)
+        XCTAssertNil(n1.estimateIsFallback)
+        let n3 = try XCTUnwrap(review.tasks.first { $0.op == 4 })
+        XCTAssertNil(n3.estimateMinutes)
+        XCTAssertEqual(n3.estimateIsFallback, true, "its time in the total is a stand-in")
+        for task in review.tasks {
+            XCTAssertNil(task.elapsedMinutes)
+            XCTAssertNil(task.actualMinutes)
+            XCTAssertNil(task.overrun)
+        }
+        let eta = try XCTUnwrap(review.projectETA)
+        XCTAssertEqual(eta.minutes, 67)
+        XCTAssertEqual(eta.floorMinutes, 67)
+        XCTAssertEqual(eta.cap, 3)
+        XCTAssertEqual(eta.unestimated, 1)
+        XCTAssertEqual(eta.waitingOutside, 0)
+        XCTAssertNil(eta.etaAt)
+        XCTAssertNil(eta.currentWave)
+        XCTAssertEqual(review.waveSpans, [WireWaveSpan(wave: 0, minutes: 26), WireWaveSpan(wave: 1, minutes: 41)],
+                       "0-based, as the rows' wave")
+    }
 
     func testTheReadCarriesTheMacsWordsGateAndRowsUnderStableIndices() async throws {
         let id = try reviewIntake()

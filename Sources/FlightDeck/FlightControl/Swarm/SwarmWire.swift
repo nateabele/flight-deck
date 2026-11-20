@@ -7,7 +7,8 @@ import IntakeKit
 /// exactly what was last recorded.
 enum SwarmWireProjection {
     @MainActor
-    static func wire(_ record: SwarmRecord, service: SwarmService, now: Date = Date()) -> WireSwarm? {
+    static func wire(_ record: SwarmRecord, service: SwarmService, now: Date = Date(),
+                     eta: (UUID) -> ETASnapshot? = { _ in nil }) -> WireSwarm? {
         guard record.state != .stopped, let summary = service.summary(forProject: record.project) else { return nil }
         let pending = service.handoffDecisions?.pendingHandoffs ?? []
         let agents = record.agents.filter { $0.state != .done }.map { agent in
@@ -21,8 +22,20 @@ enum SwarmWireProjection {
         let meters = service.meters(forProject: record.project).map {
             WireSwarmMeter(pool: $0.pool, accountName: $0.label, utilization: $0.value, state: $0.state.rawValue)
         }
-        return WireSwarm(state: record.state.rawValue, summary: summary.text, banner: record.banner,
-                         agents: agents, meters: meters, waiting: record.waiting.count)
+        var wire = WireSwarm(state: record.state.rawValue, summary: summary.text, banner: record.banner,
+                             agents: agents, meters: meters, waiting: record.waiting.count)
+        // Only an intake swarm has an ETA. Its numbers are the snapshot's own (`etaAt` is when it was
+        // built, not `now`), so a clock tick alone changes nothing and sends nothing.
+        if case .intake(let id, _) = record.filter, let snapshot = eta(id) {
+            wire.etaMinutes = Int(snapshot.result.makespan.rounded())
+            wire.etaAt = snapshot.etaAt
+            wire.currentWave = snapshot.progress.displayIndex
+            wire.waveCount = snapshot.progress.displayCount
+            wire.reestimatedAfterWave = snapshot.reestimatedAfterWave
+            wire.reestimating = snapshot.reestimating
+            wire.waitingOutside = snapshot.result.waitingOutside
+        }
+        return wire
     }
 
     /// One `projectSwarm` per project whose summary changed, sorted by uuid string for tests —

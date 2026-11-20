@@ -27,6 +27,26 @@ final class SwarmWireTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(WireProject.self, from: Data(json.utf8)).swarm)
     }
 
+    func testAnOlderSwarmDecodesWithoutEta() throws {
+        let older = #"{"state":"running","summary":"swarm 2/3","agents":[],"meters":[],"waiting":0}"#
+        let decoded = try JSONDecoder().decode(WireSwarm.self, from: Data(older.utf8))
+        XCTAssertNil(decoded.etaMinutes)
+        XCTAssertNil(decoded.etaAt)
+        XCTAssertNil(decoded.currentWave)
+        XCTAssertNil(decoded.waveCount)
+        XCTAssertNil(decoded.reestimatedAfterWave)
+        XCTAssertNil(decoded.reestimating)
+        XCTAssertNil(decoded.waitingOutside)
+        XCTAssertEqual(Set(try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(decoded)) as? [String: Any]).keys),
+                       ["state", "summary", "agents", "meters", "waiting"], "no ETA, no keys")
+
+        var newer = swarm
+        newer.etaMinutes = 108; newer.etaAt = Date(timeIntervalSince1970: 1_800_006_480)
+        newer.currentWave = 2; newer.waveCount = 4; newer.reestimatedAfterWave = 1
+        newer.reestimating = false; newer.waitingOutside = 1
+        XCTAssertEqual(try JSONDecoder().decode(WireSwarm.self, from: JSONEncoder().encode(newer)), newer)
+    }
+
     func testTheCommandsHaveTheirWireSpellings() throws {
         let project = UUID(), session = UUID()
         let cases: [(FleetCommand, String)] = [(.swarmPause(project: project), "swarm.pause"),

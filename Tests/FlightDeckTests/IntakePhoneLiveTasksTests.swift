@@ -67,8 +67,8 @@ final class IntakePhoneLiveTasksTests: XCTestCase {
         i.recommended = .bead
         i.chosenPreset = .bead
         i.changeSet = ChangeSet(graphObservedAt: Date(timeIntervalSince1970: 1_800_000_000), ops: [
-            .createBead(NewBead(tempId: "n1", title: "First", description: "d")),
-            .createBead(NewBead(tempId: "n2", title: "Second", description: "d")),
+            .createBead(NewBead(tempId: "n1", title: "First", description: "d", estimateMinutes: 25)),
+            .createBead(NewBead(tempId: "n2", title: "Second", description: "d", estimateMinutes: 15)),
             .addEdge(from: .new("n2"), to: .new("n1"), kind: .blocks),
             .editBead(id: "b1", set: FieldSet(title: "Edited b1"), pre: Precondition(status: "open", assignee: nil), delivery: nil),
         ])
@@ -97,6 +97,29 @@ final class IntakePhoneLiveTasksTests: XCTestCase {
     }
 
     private func tag(_ svc: IntakeService, _ id: UUID) -> String? { svc.phoneReviewTag(svc.intake(id)!) }
+
+    private static let etaNow = Date(timeIntervalSince1970: 1_800_001_000)
+
+    /// fd-1 done after 31.6 minutes and fd-2 in progress for 18.9 (past its ~15m), as the coordinator
+    /// would have simulated them at `cap` 2.
+    private static let closedAndRunning = #"{"issues":[{"id":"fd-1","title":"First","status":"closed"},"#
+        + #"{"id":"fd-2","title":"Second","status":"in_progress","assignee":"BlueOtter"},{"id":"b1","title":"T b1","status":"open"}]}"#
+
+    private func etaSnapshot(_ svc: IntakeService, _ id: UUID) throws -> ETASnapshot {
+        let live = ["fd-1": BeadSnapshot(id: "fd-1", title: "First", status: "closed"),
+                    "fd-2": BeadSnapshot(id: "fd-2", title: "Second", status: "in_progress", assignee: "BlueOtter")]
+        let set = try XCTUnwrap(svc.releasedTaskSet(id, graph: svc.phoneTriageGraph(id), live: live))
+        let actuals = TaskActuals(byTask: [
+            "fd-1": .init(closedMinutes: 31.6, isClosed: true),
+            "fd-2": .init(closedMinutes: 0, runningSince: Self.etaNow.addingTimeInterval(-18.9 * 60)),
+        ])
+        let input = try XCTUnwrap(ProjectETA.input(set: set, released: true, cap: 2, ranking: [], overhead: 1,
+                                                   elapsed: { actuals.elapsed($0, now: Self.etaNow) }))
+        let result = ProjectETA.simulate(input, waves: Dictionary(uniqueKeysWithValues: set.nodes.map { ($0.id, $0.wave) }))
+        return ETASnapshot(result: result, cap: 2, computedAt: Self.etaNow, etaAt: Self.etaNow.addingTimeInterval(result.makespan * 60),
+                           paused: false, progress: WaveProgress.of(set), reestimatedAfterWave: 1, reestimating: false,
+                           actuals: actuals, set: set, fallbacks: [])
+    }
 
     private static let session = UUID()
     private static let form = BlockerForm(fields: [
@@ -145,6 +168,73 @@ final class IntakePhoneLiveTasksTests: XCTestCase {
         XCTAssertEqual(review.progress, "Released: 1 ready · 1 in progress · 1 blocked", "the released bar's words")
         XCTAssertFalse(review.canRelease)
         XCTAssertFalse(review.canSendBack)
+    }
+
+    /// The released review carries each row's estimate and what it has taken (elapsed floored, actual
+    /// rounded), and the swarm's ETA with its wave in display numbers; a Mac with no snapshot sends none.
+    func testTheReleasedReviewCarriesEstimatesElapsedActualAndTheProjectEta() async throws {
+        let id = try releasedIntake()
+        let svc = service(GraphRunner(Self.closedAndRunning), now: { Self.etaNow })
+        let none = try await read(svc, id)
+        XCTAssertNil(none.projectETA)
+        XCTAssertNil(none.waveSpans)
+
+        let snapshot = try etaSnapshot(svc, id)
+        svc.etaSnapshot = { $0 == id ? snapshot : nil }
+        await svc.phoneWatches[id]?.watcher.drain()
+        let review = try await read(svc, id)
+
+        let n1 = try XCTUnwrap(review.tasks.first { $0.op == 0 })
+        XCTAssertEqual(n1.status, "done")
+        XCTAssertEqual(n1.estimateMinutes, 25)
+        XCTAssertEqual(n1.actualMinutes, 32, "rounded")
+        XCTAssertNil(n1.elapsedMinutes)
+        XCTAssertNil(n1.overrun)
+        let n2 = try XCTUnwrap(review.tasks.first { $0.op == 1 })
+        XCTAssertEqual(n2.status, "inProgress")
+        XCTAssertEqual(n2.estimateMinutes, 15)
+        XCTAssertEqual(n2.elapsedMinutes, 18, "floored")
+        XCTAssertEqual(n2.overrun, true)
+        XCTAssertNil(n2.actualMinutes)
+        let edit = try XCTUnwrap(review.tasks.first { $0.op == 3 })
+        XCTAssertNil(edit.estimateMinutes, "an edit the plan makes is no swarm task")
+
+        let eta = try XCTUnwrap(review.projectETA)
+        XCTAssertEqual(eta.minutes, Int(snapshot.result.makespan.rounded()))
+        XCTAssertEqual(eta.cap, 2)
+        XCTAssertEqual(eta.etaAt, snapshot.etaAt)
+        XCTAssertEqual(eta.paused, false)
+        XCTAssertEqual(eta.currentWave, 2, "the planned wave, 1-based")
+        XCTAssertEqual(eta.waveCount, 2)
+        XCTAssertEqual(eta.reestimatedAfterWave, 1)
+        XCTAssertEqual(eta.reestimating, false)
+        XCTAssertEqual(review.waveSpans?.map(\.wave), snapshot.result.waveSpans.keys.sorted(), "0-based")
+    }
+
+    func testTheReleasedEtagMovesWhenTheEtaChanges() async throws {
+        let id = try releasedIntake()
+        let svc = service(GraphRunner(Self.closedAndRunning), now: { Self.etaNow })
+        var snapshot: ETASnapshot?
+        svc.etaSnapshot = { _ in snapshot }
+        _ = tag(svc, id)
+        await svc.phoneWatches[id]?.watcher.drain()
+        let none = try XCTUnwrap(tag(svc, id))
+
+        let first = try etaSnapshot(svc, id)
+        snapshot = first
+        let withEta = try XCTUnwrap(tag(svc, id))
+        XCTAssertNotEqual(withEta, none, "an ETA appearing is news")
+
+        var later = first
+        later.computedAt = first.computedAt.addingTimeInterval(600)
+        snapshot = later
+        XCTAssertEqual(tag(svc, id), withEta, "a clock tick alone moves nothing")
+
+        snapshot = first.with(reestimating: true, reestimatedAfterWave: 1)
+        let running = try XCTUnwrap(tag(svc, id))
+        XCTAssertNotEqual(running, withEta, "a re-estimate starting is news")
+        snapshot = nil
+        XCTAssertEqual(tag(svc, id), none)
     }
 
     func testTheReleasedTagMovesWithALiveStatusOrABlockAndNotOtherwise() async throws {

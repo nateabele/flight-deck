@@ -40,19 +40,66 @@ public struct WireReleaseReview: Codable, Equatable, Sendable {
     /// ("Released: 3 ready · 1 in progress · 2 done"). nil until the Mac has read the live graph,
     /// and from a Mac that predates live tasks on the phone.
     public var progress: String?
+    /// The plan's project ETA: the review's own simulation in review, the swarm's live one once
+    /// released (nil until it has one). nil from a Mac that predates task ETAs.
+    public var projectETA: WireProjectETA?
+    /// Each wave's span in minutes, over the waves the simulation ran. nil as `projectETA`.
+    public var waveSpans: [WireWaveSpan]?
 
     public init(
         state: String, summary: String, droppedLine: String? = nil, canRelease: Bool, releaseHelp: String? = nil,
         releaseButton: String, confirmation: String, exportRefusal: String? = nil, visualWarnings: [String] = [],
         canSendBack: Bool = true, tasks: [WireReviewTask] = [], result: WireReleaseResult? = nil,
-        contextTasks: [WireContextTask]? = nil, progress: String? = nil
+        contextTasks: [WireContextTask]? = nil, progress: String? = nil,
+        projectETA: WireProjectETA? = nil, waveSpans: [WireWaveSpan]? = nil
     ) {
         self.state = state; self.summary = summary; self.droppedLine = droppedLine
         self.canRelease = canRelease; self.releaseHelp = releaseHelp; self.releaseButton = releaseButton
         self.confirmation = confirmation; self.exportRefusal = exportRefusal
         self.visualWarnings = visualWarnings; self.canSendBack = canSendBack; self.tasks = tasks
         self.result = result; self.contextTasks = contextTasks; self.progress = progress
+        self.projectETA = projectETA; self.waveSpans = waveSpans
     }
+}
+
+/// How long the plan takes (`ETAResult`), in whole minutes: the makespan at `cap` agents, the
+/// critical path no cap can beat, and what the number leans on. The phone words them; the optional
+/// tail is the released swarm's.
+public struct WireProjectETA: Codable, Equatable, Sendable {
+    public var minutes: Int
+    /// The longest chain of time left, as if the cap were unlimited.
+    public var floorMinutes: Int
+    public var cap: Int
+    /// Tasks whose time is a median stand-in.
+    public var unestimated: Int
+    /// Open tasks outside the plan with no estimate, counted as finishing now.
+    public var waitingOutside: Int
+    /// Released only: when it lands (from when the Mac built it); nil while paused.
+    public var etaAt: Date?
+    public var paused: Bool?
+    /// Released only: the planned wave in progress and the wave count, 1-based, as a person counts.
+    public var currentWave: Int?
+    public var waveCount: Int?
+    /// Released only: the wave after which the last re-estimate was applied (1-based), and whether one is running.
+    public var reestimatedAfterWave: Int?
+    public var reestimating: Bool?
+
+    public init(minutes: Int, floorMinutes: Int, cap: Int, unestimated: Int, waitingOutside: Int, etaAt: Date? = nil,
+                paused: Bool? = nil, currentWave: Int? = nil, waveCount: Int? = nil,
+                reestimatedAfterWave: Int? = nil, reestimating: Bool? = nil) {
+        self.minutes = minutes; self.floorMinutes = floorMinutes; self.cap = cap; self.unestimated = unestimated
+        self.waitingOutside = waitingOutside; self.etaAt = etaAt; self.paused = paused
+        self.currentWave = currentWave; self.waveCount = waveCount
+        self.reestimatedAfterWave = reestimatedAfterWave; self.reestimating = reestimating
+    }
+}
+
+/// One wave's span: its last finish minus its first start. `wave` is 0-based, as `WireReviewTask.wave`.
+public struct WireWaveSpan: Codable, Equatable, Sendable {
+    public var wave: Int
+    public var minutes: Int
+
+    public init(wave: Int, minutes: Int) { self.wave = wave; self.minutes = minutes }
 }
 
 /// One task the review shows. `op` is the op's STABLE index (the base change set's op `i` keeps
@@ -107,6 +154,17 @@ public struct WireReviewTask: Codable, Equatable, Sendable, Identifiable {
     /// Blocked over `status`, which still says what the graph says. nil while it is not, and from
     /// an older Mac.
     public var blocker: WireTaskBlocker?
+    /// The task's estimate in minutes; nil with none (or for a dropped task, and from a Mac that
+    /// predates task ETAs). The phone words it ("~25m").
+    public var estimateMinutes: Int?
+    /// The estimate is a median stand-in ("~?"); nil when it is the task's own.
+    public var estimateIsFallback: Bool?
+    /// Released only: whole minutes a task in progress has run (floored).
+    public var elapsedMinutes: Int?
+    /// Released only: whole minutes a finished task took (rounded).
+    public var actualMinutes: Int?
+    /// Released only: a task in progress has run past its estimate.
+    public var overrun: Bool?
 
     public init(
         op: Int, id: String, title: String, origin: String, type: String? = nil, priority: Int? = nil,
@@ -114,7 +172,9 @@ public struct WireReviewTask: Codable, Equatable, Sendable, Identifiable {
         undoOp: Int? = nil, alsoDrops: Int = 0, drift: WireTaskDrift? = nil, revised: Bool = false,
         reviewEdited: Bool = false, waitsForRelease: Bool = false, dependsOn: [String] = [], neededBy: [String] = [],
         shownID: String? = nil, wave: Int? = nil, dependsOnIDs: [String]? = nil, neededByIDs: [String]? = nil,
-        status: String? = nil, holder: String? = nil, blocker: WireTaskBlocker? = nil
+        status: String? = nil, holder: String? = nil, blocker: WireTaskBlocker? = nil,
+        estimateMinutes: Int? = nil, estimateIsFallback: Bool? = nil, elapsedMinutes: Int? = nil,
+        actualMinutes: Int? = nil, overrun: Bool? = nil
     ) {
         self.op = op; self.id = id; self.title = title; self.origin = origin; self.type = type
         self.priority = priority; self.labels = labels; self.description = description
@@ -124,6 +184,8 @@ public struct WireReviewTask: Codable, Equatable, Sendable, Identifiable {
         self.dependsOn = dependsOn; self.neededBy = neededBy; self.shownID = shownID
         self.wave = wave; self.dependsOnIDs = dependsOnIDs; self.neededByIDs = neededByIDs; self.status = status
         self.holder = holder; self.blocker = blocker
+        self.estimateMinutes = estimateMinutes; self.estimateIsFallback = estimateIsFallback
+        self.elapsedMinutes = elapsedMinutes; self.actualMinutes = actualMinutes; self.overrun = overrun
     }
 }
 
