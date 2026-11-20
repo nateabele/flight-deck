@@ -86,7 +86,7 @@ final class ReleaseSummaryTests: XCTestCase {
     func testFollowUpCountsAsANewTask() {
         let ops: [ChangeOp] = [
             .createBead(NewBead(tempId: "n1", title: "n", description: "d")),
-            .followUp(tempId: "n2", of: "b1", title: "f", description: "d", pre: openPre),
+            .followUp(tempId: "n2", of: "b1", title: "f", description: "d", pre: openPre, estimateMinutes: nil),
             .reopen(id: "b2", reason: "r", pre: openPre),
         ]
         let text = ReleaseSummary.text(ops, drift: [.holds, .holds, .holds], dropped: [],

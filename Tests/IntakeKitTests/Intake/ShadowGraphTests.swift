@@ -96,6 +96,32 @@ final class ShadowGraphTests: XCTestCase {
         XCTAssertEqual(subcommands, ["create", "create", "update", "dep"])
     }
 
+    func testShadowCreateCarriesTheEstimate() async throws {
+        let project = try makeProject()
+        let dir = root.appendingPathComponent("work/shadow", isDirectory: true)
+        let recorder = ShadowGraphRunnerSpy(reply: fakeReply)
+        let changeSet = ChangeSet(graphObservedAt: Date(), ops: [
+            .createBead(NewBead(tempId: "n1", title: "New A", description: "d", estimateMinutes: 25)),
+        ])
+        _ = try await ShadowGraph(runner: recorder, environment: [:]).build(project: project, changeSet: changeSet, in: dir)
+        let create = try XCTUnwrap(recorder.calls.first { $0.arguments.count > 2 && $0.arguments[2] == "create" }).arguments
+        let flag = try XCTUnwrap(create.firstIndex(of: "-e"))
+        XCTAssertEqual(create[flag + 1], "25")
+    }
+
+    func testShadowUpdateCarriesAnEstimateOnlyEdit() async throws {
+        let project = try makeProject()
+        let dir = root.appendingPathComponent("work/shadow", isDirectory: true)
+        let recorder = ShadowGraphRunnerSpy(reply: fakeReply)
+        let changeSet = ChangeSet(graphObservedAt: Date(), ops: [
+            .editBead(id: "b2", set: FieldSet(estimateMinutes: 40),
+                      pre: Precondition(status: "open", assignee: nil), delivery: nil),
+        ])
+        _ = try await ShadowGraph(runner: recorder, environment: [:]).build(project: project, changeSet: changeSet, in: dir)
+        let update = try XCTUnwrap(recorder.calls.first { $0.arguments.count > 2 && $0.arguments[2] == "update" }).arguments
+        XCTAssertEqual(Array(update.dropFirst(2)), ["update", "b2", "--estimate", "40", "--actor", "flightdeck-intake:shadow"])
+    }
+
     func testUnvalidatableChangeSetThrowsRatherThanWritingAnything() async throws {
         let project = try makeProject()
         let dir = root.appendingPathComponent("work/shadow", isDirectory: true)

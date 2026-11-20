@@ -1,3 +1,4 @@
+import FleetKit
 import IntakeKit
 import SwiftUI
 
@@ -54,11 +55,17 @@ enum SwarmAnnotations {
             lastActive: activeAgo(lastActive, now: now))
     }
 
-    static func header(_ record: SwarmRecord, contested: Int) -> SwarmHeaderSummary {
+    /// `eta` is the intake swarm's snapshot (`ETACoordinator.snapshots`), when it has one.
+    static func header(_ record: SwarmRecord, contested: Int, eta: ETASnapshot? = nil) -> SwarmHeaderSummary {
         let counts = "\(record.activeCount)/\(record.cap)"
         var parts = [record.state == .running ? "swarm \(counts)" : "swarm \(record.state.rawValue) · \(counts)"]
         if !record.waiting.isEmpty { parts.append("\(record.waiting.count) waiting") }
         if contested > 0 { parts.append("\(contested) contested") }
+        if let eta {
+            // Every task done is no time left, not "~5m left".
+            if eta.result.makespan > 0 { parts.append("\(ETAFormat.duration(eta.result.makespan)) left") }
+            if let wave = eta.progress.displayIndex { parts.append("wave \(wave) of \(eta.progress.displayCount)") }
+        }
         return SwarmHeaderSummary(text: parts.joined(separator: " · "), banner: record.banner, state: record.state)
     }
 }
@@ -80,11 +87,14 @@ extension SwarmService {
                                         lastActive: lastActiveAt(for: session), now: now)
     }
 
-    func summary(forProject path: String) -> SwarmHeaderSummary? {
+    /// `eta` looks up an intake's snapshot; only an intake swarm asks it.
+    func summary(forProject path: String, eta: (UUID) -> ETASnapshot? = { _ in nil }) -> SwarmHeaderSummary? {
         guard let record = record(forProject: path) else { return nil }
+        var snapshot: ETASnapshot?
+        if case .intake(let id, _) = record.filter { snapshot = eta(id) }
         let contested = record.agents.filter { $0.state == .working || $0.state == .idle }
             .filter { isContested($0.session) }.count
-        return SwarmAnnotations.header(record, contested: contested)
+        return SwarmAnnotations.header(record, contested: contested, eta: snapshot)
     }
 }
 
@@ -158,6 +168,8 @@ struct SwarmPopover: View {
     let pools: (CapacityLedger, Date) -> [PoolMeterModel]
     @ObservedObject var usage: UsageService = .shared
     let summary: SwarmHeaderSummary
+    /// The intake swarm's ETA, for its progress line.
+    var eta: ETASnapshot?
     let onPause: () -> Void
     let onResume: () -> Void
 
@@ -169,6 +181,14 @@ struct SwarmPopover: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(summary.text).font(.headline)
             if let banner = summary.banner { Text(banner).foregroundStyle(.orange) }
+            if let eta {
+                TimelineView(.everyMinute) { context in
+                    if let line = eta.progressLine(now: context.date) {
+                        Text(line).font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("swarm-eta-line")
+                    }
+                }
+            }
             let models = pools(usage.ledger, Date())
             if !models.isEmpty { PoolMeterList(pools: models) }
             let waiting = Self.lines(for: record)

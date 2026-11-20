@@ -222,6 +222,7 @@ struct ProjectView: View {
                                                                   title: repo.displayName)
                                      },
                                      swarm: store.swarmServiceIfBuilt,
+                                     etaCoordinator: store.etaCoordinator,
                                      showsInspector: inspectorBinding)
                         .id(intake.id)
                 } else {

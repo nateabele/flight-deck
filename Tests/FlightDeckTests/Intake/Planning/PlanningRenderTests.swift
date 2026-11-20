@@ -196,7 +196,7 @@ final class PlanningRenderTests: XCTestCase {
             .createBead(NewBead(tempId: "t1", title: "Technician skills", description: "Skill tags with an expiry date.")),
             .createBead(NewBead(tempId: "t2", title: "Offline check-in", description: "Queue check-ins while offline.")),
             .followUp(tempId: "t3", of: dispatchBoard, title: "Add a v2 auto-assignment mode",
-                     description: "Dispatchers asked for this after the pilot.", pre: pre),
+                     description: "Dispatchers asked for this after the pilot.", pre: pre, estimateMinutes: nil),
             .editBead(id: skillMatch, set: FieldSet(description: "Skill match is soft; a dispatcher may override it with a reason."),
                      pre: pre, delivery: Delivery(rating: .clarifying, reason: "wording only")),
             .reopen(id: dispatchBoard, reason: "Needs one more pass after the dispatch-scoring change.", pre: pre),

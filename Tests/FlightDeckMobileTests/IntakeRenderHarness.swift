@@ -755,6 +755,31 @@ final class IntakeRenderHarness: XCTestCase {
         }
     }
 
+    /// A released plan with its ETA: the progress line and wave line under Release, the live
+    /// badges on the map's rows (store running over its estimate) and the list's, and the wave
+    /// span in the page title; then the plan in review with the ETA line over its map.
+    func testDrawReleasedProgress() throws {
+        try begin()
+        var detail = Fixture.reviewing("released")
+        detail.blockerReply = true
+        var released = WaveMapFixture.releasedWithETA
+        released.projectETA?.etaAt = Date().addingTimeInterval(95 * 60)
+        let releasedMap = try XCTUnwrap(ReviewWaveMap(released))
+        let reviewMap = try XCTUnwrap(ReviewWaveMap(WaveMapFixture.reviewWithETA))
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let name = Self.styleName(style)
+            for (view, focus) in [(ReviewTaskView.map, WaveMapFixture.surface), (.list, WaveMapFixture.store)] {
+                try drawReview(detail, released, style: style, to: "released-progress-\(view.rawValue.lowercased())-\(name).png",
+                               height: 1500) { model in
+                    model.taskView = view
+                    model.hop(to: focus, in: releasedMap)
+                }
+            }
+            try drawReview(Fixture.reviewDetail, WaveMapFixture.reviewWithETA, style: style, to: "review-eta-map-\(name).png",
+                           scrolledBy: 160) { $0.hop(to: WaveMapFixture.store, in: reviewMap) }
+        }
+    }
+
     // MARK: - Drawing
 
     private func drawReview(_ detail: WireIntakeDetail, _ review: WireReleaseReview, style: UIUserInterfaceStyle,

@@ -48,6 +48,29 @@ final class TaskSetDiffTests: XCTestCase {
         XCTAssertEqual(entries(diff, .removed).first?.title, "Gone", "a removed task keeps what it was")
     }
 
+    func testAChangedEstimateShowsInTheDiff() {
+        func estimated(_ minutes: Int?) -> TaskSet {
+            plan([.createBead(NewBead(tempId: "t1", title: "One", priority: 2, description: "d", acceptance: "a",
+                                      labels: [], estimateMinutes: minutes))])
+        }
+        let diff = TaskSetDiff(from: estimated(25), to: estimated(40))
+        XCTAssertEqual(entries(diff, .changed).first?.fields, [.init(field: "Estimate", old: "25 min", new: "40 min")])
+    }
+
+    /// An edit that changes only its estimate is one line, "New estimate", not that and "Estimate"
+    /// too, whether or not the task already had an estimate.
+    func testAnEditsEstimateChangeIsOneLine() {
+        let open = Precondition(status: "open", assignee: nil)
+        func edit(_ minutes: Int?) -> ChangeOp {
+            .editBead(id: "fd-9", set: FieldSet(title: "Font", estimateMinutes: minutes), pre: open, delivery: nil)
+        }
+        for graph in [self.graph, GraphSnapshot(beads: ["fd-9": BeadSnapshot(id: "fd-9", title: "Font", status: "open",
+                                                                             estimatedMinutes: 30)])] {
+            let diff = TaskSetDiff(from: plan([edit(nil)], graph: graph), to: plan([edit(45)], graph: graph))
+            XCTAssertEqual(entries(diff, .changed).first?.fields, [.init(field: "New estimate", old: nil, new: "45 min")])
+        }
+    }
+
     func testTheFirstGraphIsAllAddedAndExistingTasksAreNeverAddedOrRemoved() {
         let new = plan([task("t1", "One"), .addEdge(from: .new("t1"), to: .existing("fd-12"), kind: .blocks)])
         let first = TaskSetDiff(from: plan([]), to: new)
@@ -129,7 +152,7 @@ final class TaskSetDiffTests: XCTestCase {
 
     func testAChangedKindOfChangeIsAFieldChange() {
         let old = plan([task("t1", "One")])
-        let new = plan([.followUp(tempId: "t1", of: "fd-4", title: "One", description: "d", pre: Precondition(status: "closed", assignee: nil))])
+        let new = plan([.followUp(tempId: "t1", of: "fd-4", title: "One", description: "d", pre: Precondition(status: "closed", assignee: nil), estimateMinutes: nil)])
         let change = TaskSetDiff(from: old, to: new).entries.first?.fields.first { $0.field == "Kind of change" }
         XCTAssertEqual(change, .init(field: "Kind of change", old: "New task", new: "Follow-up on fd-4"))
     }

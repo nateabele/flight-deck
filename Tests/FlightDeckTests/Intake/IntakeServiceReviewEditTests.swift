@@ -12,10 +12,18 @@ private final class ReplyRunner: FlywheelProcessRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var _calls: [[String]] = []
     var replies: [String: (String, Int32)]
+    /// Ids handed out, in order, to successive `br create` calls; once spent, `replies` answers.
+    private var createIDs: [String] = []
+    func queueCreates(_ ids: [String]) { lock.withLock { createIDs = ids } }
     init(_ replies: [String: (String, Int32)]) { self.replies = replies }
     var calls: [[String]] { lock.withLock { _calls } }
     func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
-        lock.withLock { _calls.append([exe] + args) }
+        let key = ([exe] + args.prefix(1)).joined(separator: " ")
+        let queued: String? = lock.withLock {
+            _calls.append([exe] + args)
+            return key == "br create" && !createIDs.isEmpty ? createIDs.removeFirst() : nil
+        }
+        if let queued { return (#"{"id":"\#(queued)"}"#, 0) }
         return replies[([exe] + args.prefix(1)).joined(separator: " ")] ?? ("", 127)
     }
 }
@@ -136,6 +144,31 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         XCTAssertTrue(intake(svc, id).ratingOverrides.isEmpty)
     }
 
+    func testNoteSwarmLaunchedRecordsEachSwarmOnceAndSurvivesRelaunch() throws {
+        let id = try reviewIntake(state: .released)
+        let svc = service(runner())
+        let first = UUID(), second = UUID()
+        svc.noteSwarmLaunched(id, swarm: first)
+        svc.noteSwarmLaunched(id, swarm: first)
+        svc.noteSwarmLaunched(id, swarm: second)
+        svc.noteSwarmLaunched(UUID(), swarm: UUID())   // an unknown intake is a no-op
+        XCTAssertEqual(intake(svc, id).swarmIDs, [first, second])
+        XCTAssertEqual(service(runner()).intake(id)?.swarmIDs, [first, second])
+    }
+
+    func testMarkReestimatedAddsWavesAndSurvivesRelaunch() throws {
+        let id = try reviewIntake(state: .released)
+        let svc = service(runner())
+        svc.markReestimated(id, waves: [0])
+        svc.markReestimated(id, waves: [0, 2])
+        svc.markReestimated(UUID(), waves: [1])   // an unknown intake is a no-op
+        XCTAssertEqual(intake(svc, id).reestimatedWaves, [0, 2])
+        XCTAssertEqual(service(runner()).intake(id)?.reestimatedWaves, [0, 2])
+        XCTAssertNil(intake(svc, id).lastReestimatedWave, "firing a wave is not applying one")
+        svc.noteReestimateApplied(id, wave: 2)
+        XCTAssertEqual(service(runner()).intake(id)?.lastReestimatedWave, 2)
+    }
+
     func testMutatorsNoOpOutsideReview() throws {
         let id = try reviewIntake(state: .released)
         let svc = service(runner())
@@ -237,5 +270,137 @@ final class IntakeServiceReviewEditTests: XCTestCase {
 
         XCTAssertFalse(svc.restoreReviewState(released, round: intake(svc, released).changeSet!, patch: nil, drops: [:],
                                               confirmed: [], ratings: [:]))
+    }
+
+    // MARK: - Estimate history
+
+    /// 0 create n1 (plan estimate 25), 1 create n2 (plan estimate 20, edited to 35 in review),
+    /// 2 edit b1's estimate to 40 (b1 is estimated at 30 in the live graph).
+    private func estimateRelease(_ br: ReplyRunner) throws -> (IntakeService, UUID) {
+        let id = try reviewIntake(ops: [
+            .createBead(NewBead(tempId: "n1", title: "First", description: "d", estimateMinutes: 25)),
+            .createBead(NewBead(tempId: "n2", title: "Second", description: "d", estimateMinutes: 20)),
+            .editBead(id: "b1", set: FieldSet(estimateMinutes: 40), pre: Precondition(status: "open", assignee: nil), delivery: nil),
+        ])
+        br.replies["br list"] = (#"{"issues":[{"id":"b1","title":"T b1","status":"open","estimated_minutes":30},{"id":"b2","title":"T b2","status":"open"}]}"#, 0)
+        br.replies["br show"] = (#"[{"id":"b1","title":"T b1","status":"open"}]"#, 0)
+        br.replies["br update"] = ("", 0)
+        br.queueCreates(["b7", "b8"])
+        let svc = service(br)
+        XCTAssertNil(svc.setField(id, op: 1, .estimate, "35"))
+        return (svc, id)
+    }
+
+    func testReleaseRecordsEachEstimateInTheHistory() async throws {
+        let (svc, id) = try estimateRelease(runner())
+        await svc.release(id)
+        XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).release?.error ?? intake(svc, id).failure ?? "")
+        let recorded = EstimateHistory(intakeDirectory: IntakeStore(root: root).directory(for: id)).read()
+        XCTAssertEqual(recorded.sorted { $0.task < $1.task }.map { "\($0.task) \($0.from.map(String.init) ?? "nil")>\($0.to) \($0.source)" },
+                       ["b1 30>40 intake:\(id.uuidString)", "b7 nil>25 plan", "b8 nil>35 review"])
+        XCTAssertEqual(intake(svc, id).release?.warnings, [])
+    }
+
+    /// b1 was created by an earlier intake of the project: this release's change to its estimate is
+    /// that intake's history (its calibration and inspector read it), not the releasing one's. A
+    /// task no intake created (b1 above) stays with the release that changed it.
+    func testALaterIntakesEstimateChangeGoesToTheTasksOwner() async throws {
+        var owner = Intake(projectPath: "/p", intent: "Made b1")
+        owner.state = .released
+        owner.release = ReleaseRecord(releasedAt: Date(timeIntervalSince1970: 1_700_000_000), appliedSteps: 1, idMap: ["t1": "b1"])
+        try IntakeStore(root: root).save(owner)
+        var elsewhere = Intake(projectPath: "/other", intent: "Another project's b1")
+        elsewhere.state = .released
+        elsewhere.release = ReleaseRecord(releasedAt: Date(timeIntervalSince1970: 1_700_000_000), appliedSteps: 1, idMap: ["t1": "b1"])
+        try IntakeStore(root: root).save(elsewhere)
+
+        let (svc, id) = try estimateRelease(runner())
+        await svc.release(id)
+        XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).release?.error ?? intake(svc, id).failure ?? "")
+        func lines(_ intake: UUID) -> [String] {
+            EstimateHistory(intakeDirectory: IntakeStore(root: root).directory(for: intake)).read()
+                .sorted { $0.task < $1.task }.map { "\($0.task) \($0.from.map(String.init) ?? "nil")>\($0.to) \($0.source)" }
+        }
+        XCTAssertEqual(lines(owner.id), ["b1 30>40 intake:\(id.uuidString)"])
+        XCTAssertEqual(lines(id), ["b7 nil>25 plan", "b8 nil>35 review"])
+        XCTAssertEqual(lines(elsewhere.id), [], "the same id in another project is another task")
+    }
+
+    func testAFailedHistoryWriteIsAReleaseWarningNotAFailure() async throws {
+        let (svc, id) = try estimateRelease(runner())
+        // A directory where the history file belongs makes the append fail.
+        try FileManager.default.createDirectory(
+            at: IntakeStore(root: root).directory(for: id).appendingPathComponent("estimate-history.jsonl"),
+            withIntermediateDirectories: true)
+        await svc.release(id)
+        let release = try XCTUnwrap(intake(svc, id).release)
+        XCTAssertEqual(intake(svc, id).state, .released)
+        XCTAssertNil(release.error)
+        XCTAssertEqual(release.idMap.count, 2)
+        XCTAssertEqual(release.warnings.count, 1)
+        XCTAssertTrue(release.warnings[0].hasPrefix("Couldn't save the tasks' estimate history"), release.warnings[0])
+    }
+
+    // MARK: - The review's ETA
+
+    /// n2 (edited in review to 35) waits on n1 (25); each takes a minute of overhead before it runs.
+    func testReviewETASimulatesTheReviewsTasksWithTheirEdits() throws {
+        let id = try reviewIntake(ops: [
+            .createBead(NewBead(tempId: "n1", title: "First", description: "d", estimateMinutes: 25)),
+            .createBead(NewBead(tempId: "n2", title: "Second", description: "d", estimateMinutes: 20)),
+            .addEdge(from: .new("n2"), to: .new("n1"), kind: .blocks),
+        ])
+        let svc = service(runner())
+        XCTAssertNil(svc.setField(id, op: 1, .estimate, "35"))
+        let set = TaskSet.review(amendments: try XCTUnwrap(svc.amendments(id)), graph: svc.triageGraph(id))
+        let eta = try XCTUnwrap(IntakeService.reviewETA(set))
+        XCTAssertEqual(eta.makespan, 62, accuracy: 0.001)
+        XCTAssertEqual(eta.waveSpans[0] ?? 0, 26, accuracy: 0.001)
+        XCTAssertEqual(eta.waveSpans[1] ?? 0, 36, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(IntakeService.reviewETA(set, cap: 1)).makespan, 62, accuracy: 0.001, "a chain gains nothing from more agents")
+    }
+
+    /// Spec: the simulation runs on the main thread, under 5 ms for 150 tasks.
+    func testReviewETAOn150TasksTakesUnderFiveMilliseconds() {
+        let sample = TaskSet.sample(nodes: 150, edges: 300, seed: 7)
+        var set = TaskSet(changeSet: sample.changeSet, graph: sample.graph)
+        for i in set.nodes.indices { set.nodes[i].estimateMinutes = 10 + i % 40 }
+        XCTAssertNotNil(IntakeService.reviewETA(set))
+        let runs = 50
+        let clock = ContinuousClock()
+        let elapsed = clock.measure { for _ in 0..<runs { _ = IntakeService.reviewETA(set) } }
+        let perRun = elapsed / runs
+        print("reviewETA 150 tasks: \(perRun)")
+        XCTAssertLessThan(perRun, .milliseconds(5))
+    }
+
+    /// The launch sheet's ETA: the live set when there is one (done work is not left), only the tasks
+    /// launched (others wait as outside work), and the set built once however many caps are asked.
+    func testLaunchETAUsesTheLiveSetAndTheSubsetAndBuildsOnce() throws {
+        let svc = service(runner())
+        let set = TaskGaugeTests.snapshot(paused: false).set   // a (done) <- b 45 <- c 30 <- d 30
+        let ids = set.nodes.reduce(into: [String: String]()) { $0[$1.id] = $1.taskID }
+        var builds = 0
+        let all = svc.launchETA(UUID(), only: Set(ids.values), known: { builds += 1; return set })
+        XCTAssertEqual(try XCTUnwrap(all(3)).makespan, 108, accuracy: 0.001, "b, c and d with a minute each of overhead; the done task takes none")
+        XCTAssertEqual(try XCTUnwrap(all(1)).makespan, 108, accuracy: 0.001)
+        XCTAssertEqual(builds, 1)
+
+        let tail = svc.launchETA(UUID(), only: [ids["new:c"]!, ids["new:d"]!], known: { set })
+        let result = try XCTUnwrap(tail(3))
+        XCTAssertEqual(result.makespan, 62, accuracy: 0.001, "b is not launched: it is somebody else's, counted not timed")
+        XCTAssertEqual(result.waitingOutside, 1)
+
+        XCTAssertNil(svc.launchETA(UUID(), only: [], known: { nil })(3), "no set known for an unknown intake")
+    }
+
+    func testReviewETAIsNilWithNoEstimateAndHistoryReadsBack() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        XCTAssertNil(IntakeService.reviewETA(TaskSet.review(amendments: try XCTUnwrap(svc.amendments(id)), graph: svc.triageGraph(id))))
+        XCTAssertEqual(svc.estimateHistory(id), [])
+        let change = EstimateChange(task: "b1", from: nil, to: 25, source: "plan", at: Date(timeIntervalSince1970: 1_800_000_000))
+        try EstimateHistory(intakeDirectory: IntakeStore(root: root).directory(for: id)).append([change])
+        XCTAssertEqual(svc.estimateHistory(id), [change])
     }
 }

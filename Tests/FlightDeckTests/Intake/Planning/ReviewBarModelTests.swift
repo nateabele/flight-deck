@@ -13,7 +13,7 @@ final class ReviewBarModelTests: XCTestCase {
         [
             .createBead(NewBead(tempId: "t1", title: "Technician skills", description: "")),
             .createBead(NewBead(tempId: "t2", title: "Offline check-in", description: "")),
-            .followUp(tempId: "t3", of: "fd-9-dsp", title: "Auto-assignment mode", description: "", pre: pre),
+            .followUp(tempId: "t3", of: "fd-9-dsp", title: "Auto-assignment mode", description: "", pre: pre, estimateMinutes: nil),
             .editBead(id: "fd-9-sfr", set: FieldSet(description: "soft"), pre: pre, delivery: nil),
             .reopen(id: "fd-9-dsp", reason: "one more pass", pre: pre),
             .addEdge(from: .new("t2"), to: .new("t1"), kind: .blocks),
@@ -29,6 +29,29 @@ final class ReviewBarModelTests: XCTestCase {
                        exportRefusal: String? = nil) -> ReviewBarModel {
         ReviewBarModel(ops: ops, drift: drift, dropped: dropped, confirmed: confirmed, titles: titles ?? self.titles,
                        export: export, exportRefusal: exportRefusal)
+    }
+
+    func testEtaLineAtTheDefaultCap() {
+        let result = TaskGaugeTests.snapshot(paused: false).result
+        let withETA = ReviewBarModel(ops: ops, drift: [:], dropped: [], titles: titles, eta: result)
+        XCTAssertEqual(withETA.etaLine, "~1h 45m at 3 agents")
+        XCTAssertNil(model().etaLine, "no estimates, no line")
+        let nothingLeft = ReviewBarModel(ops: ops, drift: [:], dropped: [], titles: titles,
+                                         eta: TaskGaugeTests.snapshot(paused: false, allDone: true).result)
+        XCTAssertNil(nothingLeft.etaLine, "no work left is no ETA, not ~5m")
+        XCTAssertEqual(nothingLeft.etaDetails, [])
+    }
+
+    func testEtaDetails() {
+        var result = TaskGaugeTests.snapshot(paused: false).result
+        result.unestimated = 2
+        let none = ReviewBarModel(ops: ops, drift: [:], dropped: [], titles: titles, eta: result)
+        XCTAssertEqual(none.etaDetails, ["fastest possible: ~1h 45m", "2 tasks without an estimate", "no history yet"])
+        result.unestimated = 1
+        let calibrated = ReviewBarModel(ops: ops, drift: [:], dropped: [], titles: titles, eta: result,
+                                        calibration: EstimateCalibration(sampleCount: 12, ratio: 1.3))
+        XCTAssertEqual(calibrated.etaDetails, ["fastest possible: ~1h 45m", "1 task without an estimate",
+                                               "calibrated on 12 tasks (1.3×)"])
     }
 
     /// The button, the summary line, the counts line and the dropped caption tie together: the

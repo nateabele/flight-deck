@@ -14,6 +14,18 @@ final class GraphSnapshotTests: XCTestCase {
         XCTAssertEqual(g.beads["t-5mi"]?.labels, ["x", "y"])
         XCTAssertEqual(g.edges, [DepEdge(dependent: "t-5mi", dependency: "t-lqw")])
     }
+    func testListDecodesEstimateAndCloseReason() throws {
+        let graph = Data(#"{"components":[]}"#.utf8)
+        let with = try GraphSnapshot.decode(
+            list: Data(#"{"issues":[{"id":"t-1","title":"T","status":"closed","estimated_minutes":30,"close_reason":"done"}]}"#.utf8),
+            graph: graph)
+        XCTAssertEqual(with.beads["t-1"]?.estimatedMinutes, 30)
+        XCTAssertEqual(with.beads["t-1"]?.closeReason, "done")
+        let without = try GraphSnapshot.decode(
+            list: Data(#"{"issues":[{"id":"t-2","title":"T","status":"open"}]}"#.utf8), graph: graph)
+        XCTAssertNil(without.beads["t-2"]?.estimatedMinutes)
+        XCTAssertNil(without.beads["t-2"]?.closeReason)
+    }
     func testEmptyGraphHasNoComponents() throws {
         let g = try GraphSnapshot.decode(list: Data(#"{"issues":[]}"#.utf8),
                                          graph: Data(#"{"components":[]}"#.utf8))

@@ -1,4 +1,5 @@
 import AppKit
+import IntakeKit
 import SwiftUI
 
 /// A project's row in the sidebar: disclosure chevron, name, and — when collapsed — how
@@ -319,6 +320,7 @@ struct ProjectHeaderRow: View {
                 SwarmPopover(record: record,
                              pools: { ledger, now in service.meterPools(forProject: record.project, ledger: ledger, now: now) },
                              summary: summary,
+                             eta: swarmETA(record),
                              onPause: { service.pause(project: record.project) },
                              onResume: { service.resume(project: record.project) })
             }
@@ -367,7 +369,14 @@ struct ProjectHeaderRow: View {
     }
 
     private var swarmSummary: SwarmHeaderSummary? {
-        store.swarmServiceIfBuilt?.summary(forProject: repo.url.standardizedFileURL.path)
+        store.swarmServiceIfBuilt?.summary(forProject: repo.url.standardizedFileURL.path,
+                                           eta: { store.etaCoordinator.snapshots[$0] })
+    }
+
+    /// The ETA of the intake the swarm runs for; nil for any other swarm.
+    private func swarmETA(_ record: SwarmRecord) -> ETASnapshot? {
+        guard case .intake(let id, _) = record.filter else { return nil }
+        return store.etaCoordinator.snapshots[id]
     }
 
     /// The summary and banner as VoiceOver words — the only route, since this row is one

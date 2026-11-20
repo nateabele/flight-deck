@@ -1,3 +1,4 @@
+import IntakeKit
 import SwiftUI
 
 /// Root of the window: a split view pairing the repo-grouped session sidebar with the
@@ -101,7 +102,13 @@ struct RootView: View {
         }
         .sheet(item: $store.swarmLaunchRequest) { request in
             LaunchSheet(model: LaunchSheetModel(request: request, backend: store.swarmService.backend,
-                                                service: store.swarmService, registry: store.routingCapabilities),
+                                                service: store.swarmService, registry: store.routingCapabilities,
+                                                onLaunched: { record in
+                                                    if case .intake(let intakeID, _) = request.filter {
+                                                        store.intakeService.noteSwarmLaunched(intakeID, swarm: record.id)
+                                                    }
+                                                },
+                                                eta: launchETA(for: request)),
                         onClose: { store.swarmLaunchRequest = nil })
         }
         // `/switch-account` in a codex or grok tab (`account.pick`). Its keys go to the sheet; the
@@ -148,6 +155,12 @@ struct RootView: View {
     private func dismissShortcuts() {
         shortcutGroups = nil
         refocusTerminal()
+    }
+
+    /// The launch sheet's ETA for an intake launch: its tasks, at a cap; none for every ready task.
+    private func launchETA(for request: SwarmLaunchRequest) -> ((Int) -> ETAResult?)? {
+        guard case .intake(let id, let tasks) = request.filter else { return nil }
+        return store.intakeService.launchETA(id, only: Set(tasks), known: { store.etaCoordinator.snapshots[id]?.set })
     }
 
     /// For the same reason as `dismissShortcuts`: a closed sheet leaves nothing holding the keys.

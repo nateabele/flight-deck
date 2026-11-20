@@ -8,6 +8,8 @@ struct ReleasedBar: View {
     let record: ReleaseRecord?
     /// Where the released tasks stand (`TaskSet.statusCounts`); empty hides the gauge.
     var counts: [TaskSet.Status: Int] = [:]
+    /// The swarm's ETA, drawn under the gauge (`ETACoordinator.snapshots`).
+    var eta: ETASnapshot?
     /// How the keyboard reaches Dismiss (`DetailLayout.primaryKey`): none for a partial release,
     /// so a stray Return can't put a half-written release out of sight.
     let primaryKey: DetailLayout.PrimaryKey
@@ -45,7 +47,7 @@ struct ReleasedBar: View {
                     .accessibilityIdentifier("released-bar-error")
             }
             if counts.values.contains(where: { $0 > 0 }) {
-                TaskGauge(counts: counts)
+                TaskGauge(counts: counts, eta: eta)
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
             }

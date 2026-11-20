@@ -1,4 +1,5 @@
 import AppKit
+import FleetKit
 import IntakeKit
 import SwiftUI
 import XCTest
@@ -183,6 +184,51 @@ final class TaskGraphCanvasTests: XCTestCase {
         set.nodes[i].origin = .existing
         set.nodes[i].drift = .holds
         XCTAssertEqual(TaskGraphCanvas.cardBadges(set.nodes[i]).map(\.text), [])
+    }
+
+    func testCardBadgesIncludeTheEstimate() throws {
+        let set = mixed
+        let queued = ETAFormat.Badge(text: "~25m", overrun: false)
+        let cards = TaskGraphCanvas.cardBadges(try node(set, "new:t1"), eta: queued)
+        XCTAssertEqual(cards.map(\.text), ["New", "~25m"], "after the origin and drift")
+        XCTAssertEqual(cards.last?.color, .secondary)
+        let late = TaskGraphCanvas.cardBadges(try node(set, "new:t1"), eta: ETAFormat.Badge(text: "31m / ~25m", overrun: true))
+        XCTAssertEqual(late.last?.color, .orange)
+        XCTAssertEqual(TaskGraphCanvas.cardBadges(try node(set, "new:t1"), eta: nil).map(\.text), ["New"])
+    }
+
+    /// Wave 1 holds an outside blocker only; the swarm's first wave is "Wave 2". Every label is unique.
+    func testBandLabelCarriesTheWaveSpan() throws {
+        let set = TaskSet(changeSet: ChangeSet(graphObservedAt: .distantPast, ops: [
+            .createBead(NewBead(tempId: "a", title: "A", description: "d", estimateMinutes: 30)),
+            .createBead(NewBead(tempId: "b", title: "B", description: "d", estimateMinutes: 10)),
+            .addEdge(from: .new("a"), to: .existing("fd-9"), kind: .blocks),
+            .addEdge(from: .new("b"), to: .new("a"), kind: .blocks),
+        ]), graph: GraphSnapshot(beads: ["fd-9": BeadSnapshot(id: "fd-9", title: "Font", status: "open")]))
+        let a = try node(set, "new:a"), b = try node(set, "new:b")
+        XCTAssertEqual([try node(set, "fd-9").wave, a.wave, b.wave], [0, 1, 2])
+        let input = ETAInput(tasks: [.init(id: a.id, state: .queued(work: 30)), .init(id: b.id, dependsOn: [a.id], state: .queued(work: 10))], cap: 3)
+        let review = ProjectETA.simulate(input, waves: [a.id: a.wave, b.id: b.wave])
+        let eta = TaskETA(review: review, now: Date(timeIntervalSince1970: 0))
+        let labels = (0...2).map { TaskGraphCanvas.bandLabel($0, eta: eta) }
+        XCTAssertEqual(labels, ["Wave 1", "Wave 2 · ~30m", "Wave 3 · ~10m"], "the blocker's band: plain, no span")
+        XCTAssertEqual(Set(labels).count, labels.count)
+    }
+
+    /// With no estimates there is no ETA, and the bands are numbered exactly as before the feature.
+    func testBandLabelsAreUnchangedWithNoEstimates() throws {
+        let set = TaskSet(changeSet: ChangeSet(graphObservedAt: .distantPast, ops: [
+            .createBead(NewBead(tempId: "a", title: "A", description: "d")),
+            .createBead(NewBead(tempId: "b", title: "B", description: "d")),
+            .addEdge(from: .new("a"), to: .existing("fd-9"), kind: .blocks),
+            .addEdge(from: .new("b"), to: .new("a"), kind: .blocks),
+        ]), graph: GraphSnapshot(beads: ["fd-9": BeadSnapshot(id: "fd-9", title: "Font", status: "open")]))
+        XCTAssertNil(IntakeService.reviewETA(set), "nothing estimated, nothing simulated")
+        let eta = TaskETA(review: IntakeService.reviewETA(set), now: Date(timeIntervalSince1970: 0))
+        XCTAssertEqual((0...2).map { TaskGraphCanvas.bandLabel($0, eta: eta) }, ["Wave 1", "Wave 2", "Wave 3"])
+        XCTAssertEqual((0...2).map { TaskGraphCanvas.bandLabel($0, eta: nil) }, ["Wave 1", "Wave 2", "Wave 3"])
+        XCTAssertEqual(set.nodes.map { TaskGraphCanvas.bandLabel($0.wave, eta: eta) }.sorted(), ["Wave 1", "Wave 2", "Wave 3"],
+                       "the Outline's rows read the same label")
     }
 
     // MARK: - D10: search dimming follows a rename

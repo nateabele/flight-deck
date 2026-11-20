@@ -315,26 +315,28 @@ final class TaskGraphRenderTests: XCTestCase {
         let set: TaskSet
         let showRelated: Bool
         var editing: TaskEditActions?
+        var eta: TaskETA?
         @State var state: TaskViewState
-        init(set: TaskSet, state: TaskViewState, showRelated: Bool = true, editing: TaskEditActions? = nil) {
+        init(set: TaskSet, state: TaskViewState, showRelated: Bool = true, editing: TaskEditActions? = nil, eta: TaskETA? = nil) {
             self.set = set
             self.showRelated = showRelated
             self.editing = editing
+            self.eta = eta
             _state = State(initialValue: state)
         }
         var body: some View {
             let layout = TaskGraphLayout.make(set, showRelated: state.showRelated, showDropped: state.showDropped)
-            TaskGraphCanvas(set: set, layout: layout, state: $state, editing: editing)
+            TaskGraphCanvas(set: set, layout: layout, state: $state, editing: editing, eta: eta)
         }
     }
 
-    private func renderGraph(_ set: TaskSet, state: TaskViewState, size: NSSize, name: String) throws {
+    private func renderGraph(_ set: TaskSet, state: TaskViewState, size: NSSize, name: String, eta: TaskETA? = nil) throws {
         guard let dir = ProcessInfo.processInfo.environment["FD_PLANNING_RENDER_DIR"] else {
             throw XCTSkip("set FD_PLANNING_RENDER_DIR to render the planning PNGs")
         }
         let out = URL(fileURLWithPath: dir)
         for (appearance, suffix) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
-            try PlanningRender.write(CanvasHost(set: set, state: state), size: size,
+            try PlanningRender.write(CanvasHost(set: set, state: state, eta: eta), size: size,
                                      to: out.appendingPathComponent("\(name)-\(suffix).png"), appearance: appearance)
         }
     }
@@ -347,7 +349,7 @@ final class TaskGraphRenderTests: XCTestCase {
             task("menu", "Font size menu items", "View menu.", "Each item works."),
             task("migrate", "Migrate the global font size", "Copy once.", "Projects get it."),
             task("polish", "Polish the settings pane", "Spacing.", "Looks right."),
-            .followUp(tempId: "fu", of: "fd-12", title: "Follow up on the settings window", description: "Later.", pre: pre),
+            .followUp(tempId: "fu", of: "fd-12", title: "Follow up on the settings window", description: "Later.", pre: pre, estimateMinutes: nil),
             .editBead(id: "fd-9", set: FieldSet(title: "Resolve font at surface init"), pre: pre, delivery: nil),
             .reopen(id: "fd-3", reason: "Regressed", pre: pre),
             .addEdge(from: .new("apply"), to: .new("store"), kind: .blocks),
@@ -426,25 +428,27 @@ final class TaskGraphRenderTests: XCTestCase {
     private struct ListHost: View {
         let set: TaskSet
         let outline: Bool
+        var eta: TaskETA?
         @State var state: TaskViewState
-        init(set: TaskSet, state: TaskViewState, outline: Bool) {
+        init(set: TaskSet, state: TaskViewState, outline: Bool, eta: TaskETA? = nil) {
             self.set = set
             self.outline = outline
+            self.eta = eta
             _state = State(initialValue: state)
         }
         var body: some View {
-            if outline { TaskOutlineView(set: set, state: $state) } else { TaskBoardView(set: set, state: $state) }
+            if outline { TaskOutlineView(set: set, state: $state, eta: eta) } else { TaskBoardView(set: set, state: $state, eta: eta) }
         }
     }
 
-    private func renderList(_ set: TaskSet, state: TaskViewState, outline: Bool, size: NSSize, name: String) throws {
+    private func renderList(_ set: TaskSet, state: TaskViewState, outline: Bool, size: NSSize, name: String, eta: TaskETA? = nil) throws {
         guard let dir = ProcessInfo.processInfo.environment["FD_PLANNING_RENDER_DIR"] else {
             throw XCTSkip("set FD_PLANNING_RENDER_DIR to render the planning PNGs")
         }
         let out = URL(fileURLWithPath: dir)
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         for (appearance, suffix) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
-            try PlanningRender.write(ListHost(set: set, state: state, outline: outline), size: size,
+            try PlanningRender.write(ListHost(set: set, state: state, outline: outline, eta: eta), size: size,
                                      to: out.appendingPathComponent("\(name)-\(suffix).png"), appearance: appearance)
         }
     }
@@ -472,6 +476,69 @@ final class TaskGraphRenderTests: XCTestCase {
             .addEdge(from: .new("menu"), to: .new("store"), kind: .blocks),
         ])
         return TaskSet(changeSet: changes, graph: nil)
+    }
+
+    // MARK: - Estimates
+
+    private let etaNow = Date(timeIntervalSince1970: 1_800_000_000)
+
+    /// The kitchen sink released at two agents: every task estimated, "Store font size" claimed 35 minutes
+    /// ago against 30 (overrun), the follow-up with none (a median stand-in); its snapshot, the
+    /// estimate history, and the release's own ids.
+    private var releasedETA: (set: TaskSet, eta: TaskETA) {
+        var set = kitchenSink
+        let estimates = ["new:store": 30, "new:apply": 20, "new:menu": 15, "new:migrate": 10, "new:polish": 5]
+        for i in set.nodes.indices where set.nodes[i].id.hasPrefix("new:") {
+            set.nodes[i].estimateMinutes = estimates[set.nodes[i].id]
+            set.nodes[i].releasedID = "fd-\(100 + i)"
+            set.nodes[i].isDropped = false
+        }
+        let store = set.nodes.firstIndex { $0.id == "new:store" }!
+        set.nodes[store].status = .inProgress
+        let actuals = TaskActuals(byTask: [set.nodes[store].taskID: .init(closedMinutes: 0, runningSince: etaNow.addingTimeInterval(-35 * 60),
+                                                                          firstClaim: etaNow.addingTimeInterval(-35 * 60))])
+        let input = ProjectETA.input(set: set, released: true, cap: 2, ranking: [], overhead: 1,
+                                     elapsed: { actuals.elapsed($0, now: self.etaNow) })!
+        let result = ProjectETA.simulate(input, waves: Dictionary(uniqueKeysWithValues: set.nodes.map { ($0.id, $0.wave) }))
+        let snapshot = ETASnapshot(result: result, computedAt: etaNow, etaAt: etaNow.addingTimeInterval(result.makespan * 60), paused: false,
+                                   progress: WaveProgress.of(set), reestimatedAfterWave: 1, reestimating: false, actuals: actuals,
+                                   set: set, fallbacks: Set(input.tasks.filter(\.isFallback).map(\.id)))
+        let id = set.nodes[store].taskID
+        let history = [EstimateChange(task: id, from: nil, to: 20, source: "plan", reason: "one table and a migration", at: etaNow),
+                       EstimateChange(task: id, from: 20, to: 25, source: "review", at: etaNow),
+                       EstimateChange(task: id, from: 25, to: 30, source: "reestimate:1", reason: "the settings pane reads it too", at: etaNow)]
+        return (set, TaskETA(snapshot: snapshot, history: history, now: etaNow))
+    }
+
+    func testGraphRendersEstimates() throws {
+        let (set, eta) = releasedETA
+        var state = TaskViewState(mode: .graph)
+        state.showRelated = true
+        try renderGraph(set, state: state, size: NSSize(width: 1100, height: 560), name: "graph-eta", eta: eta)
+    }
+
+    func testBoardAndOutlineRenderEstimates() throws {
+        let (set, eta) = releasedETA
+        try renderList(set, state: TaskViewState(mode: .board), outline: false, size: NSSize(width: 1100, height: 520), name: "task-board-eta", eta: eta)
+        try renderList(set, state: TaskViewState(mode: .outline), outline: true, size: NSSize(width: 1100, height: 460), name: "task-outline-eta", eta: eta)
+    }
+
+    func testInspectorRendersTheEstimateSection() throws {
+        guard let dir = ProcessInfo.processInfo.environment["FD_PLANNING_RENDER_DIR"] else {
+            throw XCTSkip("set FD_PLANNING_RENDER_DIR to render the planning PNGs")
+        }
+        let out = URL(fileURLWithPath: dir)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let (set, eta) = releasedETA
+        for (appearance, suffix) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
+            for id in ["new:store", "new:menu"] {
+                try PlanningRender.write(
+                    ScrollView { TaskInspector(set: set, id: id, onSelect: { _ in }, eta: eta).padding(16) }
+                        .background(Color(nsColor: .windowBackgroundColor)),
+                    size: NSSize(width: 340, height: 520),
+                    to: out.appendingPathComponent("task-inspector-eta-\(id.dropFirst(4))-\(suffix).png"), appearance: appearance)
+            }
+        }
     }
 
     func testOutlineRenders() throws {

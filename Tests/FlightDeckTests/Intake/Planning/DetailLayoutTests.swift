@@ -262,7 +262,7 @@ final class DetailLayoutTests: XCTestCase {
         let ops: [ChangeOp] = [
             .createBead(NewBead(tempId: "a", title: "A", description: "")),
             .createBead(NewBead(tempId: "b", title: "B", description: "")),
-            .followUp(tempId: "c", of: "fd-1", title: "C", description: "", pre: pre),
+            .followUp(tempId: "c", of: "fd-1", title: "C", description: "", pre: pre, estimateMinutes: nil),
             .editBead(id: "fd-2", set: FieldSet(title: "x"), pre: pre, delivery: nil),
             .reopen(id: "fd-3", reason: "r", pre: pre),
             .addEdge(from: .new("a"), to: .new("b"), kind: .blocks),

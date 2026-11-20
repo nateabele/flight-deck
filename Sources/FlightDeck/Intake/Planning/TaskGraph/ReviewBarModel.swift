@@ -1,3 +1,4 @@
+import FleetKit
 import IntakeKit
 
 /// The review bar's words, apart from its layout (spec §7.1): what its counts line, dropped
@@ -22,9 +23,17 @@ struct ReviewBarModel {
     let export: PlanExportPreview?
     /// Why release would refuse to export the plan (`ReleaseReview.exportRefusal`).
     let exportRefusal: String?
+    /// The review's tasks simulated at `ProjectETA.defaultCap` agents (`IntakeService.reviewETA`);
+    /// nil when none has an estimate.
+    let eta: ETAResult?
+    /// What this project's finished tasks say about its estimates (`IntakeService.cachedCalibration`).
+    let calibration: EstimateCalibration?
 
     init(ops: [ChangeOp], drift: [Int: OpDrift], dropped: Set<Int>, confirmed: Set<Int> = [], titles: [String: String],
-         export: PlanExportPreview? = nil, exportRefusal: String? = nil) {
+         export: PlanExportPreview? = nil, exportRefusal: String? = nil, eta: ETAResult? = nil,
+         calibration: EstimateCalibration? = nil) {
+        self.eta = eta
+        self.calibration = calibration
         self.ops = ops
         self.drift = drift
         self.dropped = dropped
@@ -53,6 +62,24 @@ struct ReviewBarModel {
     var countsLine: String { DetailLayout.reviewCounts(kept) }
 
     var releaseButton: String { UIText.releaseButton(counts) }
+
+    /// `eta` with work left in it: a plan with nothing left to run has no ETA, not "~5m".
+    private var workLeft: ETAResult? { eta.flatMap { $0.makespan > 0 ? $0 : nil } }
+
+    /// "~2h 45m at 3 agents": how long the plan's tasks take, nothing started; nil with no estimate.
+    var etaLine: String? { workLeft.map { ETAFormat.reviewLine(minutes: $0.makespan, cap: ProjectETA.defaultCap) } }
+
+    /// The ETA popover's lines: the critical path, the tasks the number guesses at, and what it is calibrated on.
+    var etaDetails: [String] {
+        guard let eta = workLeft else { return [] }
+        var lines = ["fastest possible: \(ETAFormat.duration(eta.floor))"]
+        if eta.unestimated > 0 {
+            lines.append("\(eta.unestimated) task\(eta.unestimated == 1 ? "" : "s") without an estimate")
+        }
+        lines.append(calibration.map { "calibrated on \($0.sampleCount) tasks (\(String(format: "%.1f", $0.ratio))×)" }
+                     ?? "no history yet")
+        return lines
+    }
 
     private var kept: [ChangeOp] { ops.indices.filter { !skipped.contains($0) }.map { ops[$0] } }
 
@@ -130,7 +157,7 @@ struct ReviewBarModel {
         switch op {
         case .createBead(let task):
             return Line(text: task.title, help: "New task")
-        case .followUp(_, let of, let title, _, _):
+        case .followUp(_, let of, let title, _, _, _):
             return Line(text: "\(title) · follow-up to \(name(.existing(of)))", help: "\(title) · \(of)")
         case .editBead(let id, _, _, _):
             return Line(text: name(.existing(id)), help: id)
@@ -164,7 +191,7 @@ struct ReviewBarModel {
             for op in ops {
                 switch op {
                 case .createBead(let task) where task.tempId == tempId: return task.title
-                case .followUp(let t, _, let title, _, _) where t == tempId: return title
+                case .followUp(let t, _, let title, _, _, _) where t == tempId: return title
                 default: continue
                 }
             }

@@ -36,7 +36,7 @@ final class TaskSetTests: XCTestCase {
             .addEdge(from: .new("t2"), to: .new("t1"), kind: .blocks),
             .addEdge(from: .new("t1"), to: .existing("fd-12"), kind: .blocks),
             .editBead(id: "fd-9", set: FieldSet(title: "Resolve font at surface init"), pre: open, delivery: nil),
-            .followUp(tempId: "t3", of: "fd-4", title: "Migrate prefs", description: "Move v1 keys.", pre: closed),
+            .followUp(tempId: "t3", of: "fd-4", title: "Migrate prefs", description: "Move v1 keys.", pre: closed, estimateMinutes: nil),
         ]), graph: graph)
         let t1 = try XCTUnwrap(tasks.node("new:t1"))
         XCTAssertEqual(t1.description, "Per project.")
@@ -141,6 +141,42 @@ final class TaskSetTests: XCTestCase {
         XCTAssertEqual(tasks.upstream(of: "new:menu"), ["new:apply", "new:store", "fd-12"])
         XCTAssertEqual(tasks.downstream(of: "new:store"), ["new:apply", "new:menu"])
         XCTAssertEqual(tasks.upstream(of: "fd-12"), [])
+    }
+
+    private func estimated(_ minutes: Int?) -> ChangeOp {
+        .createBead(NewBead(tempId: "t1", title: "T", priority: 2, description: "d", acceptance: "a",
+                            labels: [], estimateMinutes: minutes))
+    }
+
+    func testANodeCarriesItsPlannedEstimate() {
+        let tasks = TaskSet(changeSet: set([estimated(25)]), graph: graph)
+        XCTAssertEqual(tasks.node("new:t1")?.estimateMinutes, 25)
+        XCTAssertNil(TaskSet(changeSet: set([estimated(nil)]), graph: graph).node("new:t1")?.estimateMinutes)
+    }
+
+    func testALiveEstimateWinsOverThePlannedOne() {
+        let tasks = TaskSet(changeSet: set([estimated(25)]), graph: graph,
+                            live: ["fd-50": BeadSnapshot(id: "fd-50", title: "T", status: "open", estimatedMinutes: 40)],
+                            idMap: ["t1": "fd-50"])
+        XCTAssertEqual(tasks.node("new:t1")?.estimateMinutes, 40)
+        let unestimated = TaskSet(changeSet: set([estimated(25)]), graph: graph,
+                                  live: ["fd-50": BeadSnapshot(id: "fd-50", title: "T", status: "open")],
+                                  idMap: ["t1": "fd-50"])
+        XCTAssertEqual(unestimated.node("new:t1")?.estimateMinutes, 25)
+    }
+
+    /// In review an edit's planned estimate is what the card shows, not the one the triage graph
+    /// read; once released the live tracker's value is the truth again.
+    func testAnEditsPlannedEstimateWinsOverTheGraphsInReview() {
+        let estimated = GraphSnapshot(beads: ["fd-9": BeadSnapshot(id: "fd-9", title: "Font", status: "open", estimatedMinutes: 30)])
+        let edit = ChangeOp.editBead(id: "fd-9", set: FieldSet(estimateMinutes: 45), pre: open, delivery: nil)
+        XCTAssertEqual(TaskSet(changeSet: set([edit]), graph: estimated).node("fd-9")?.estimateMinutes, 45)
+        let untouched = ChangeOp.editBead(id: "fd-9", set: FieldSet(title: "Font"), pre: open, delivery: nil)
+        XCTAssertEqual(TaskSet(changeSet: set([untouched]), graph: estimated).node("fd-9")?.estimateMinutes, 30,
+                       "an edit that leaves the estimate shows the task's own")
+        let released = TaskSet(changeSet: set([edit]), graph: estimated,
+                               live: ["fd-9": BeadSnapshot(id: "fd-9", title: "Font", status: "open", estimatedMinutes: 60)])
+        XCTAssertEqual(released.node("fd-9")?.estimateMinutes, 60, "released, the live value wins")
     }
 
     func testLiveStatusViaIdMap() {
@@ -273,7 +309,7 @@ final class TaskSetTests: XCTestCase {
     }
 
     func testDroppedFollowUpLeavesItsTargetAGhost() {
-        let fu = ChangeOp.followUp(tempId: "fu", of: "fd-9", title: "L", description: "d", pre: open)
+        let fu = ChangeOp.followUp(tempId: "fu", of: "fd-9", title: "L", description: "d", pre: open, estimateMinutes: nil)
         let tasks = TaskSet(changeSet: set([]), graph: graph, dropped: .init(ops: [0: fu]))
         XCTAssertEqual(tasks.node("fd-9")?.isDropped, true)
     }

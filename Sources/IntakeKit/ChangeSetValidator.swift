@@ -3,6 +3,8 @@ import Foundation
 public enum ValidationError: Equatable, Sendable {
     case unknownBead(String), undefinedTempId(String), duplicateTempId(String)
     case selfEdge(String), cycle, missingDelivery(String), preconditionMismatch(String)
+    /// An op's `estimateMinutes` is outside `ChangeSetValidator.estimateRange`. `op` is the op's index.
+    case estimateOutOfRange(op: Int, minutes: Int)
 }
 public struct ValidationErrors: Error, Equatable, Sendable { public let errors: [ValidationError] }
 
@@ -19,6 +21,8 @@ extension ValidationError {
         case .cycle: "the blocking edges, together with the graph's existing edges, form a cycle"
         case .missingDelivery(let id): "`\(id)` is in_progress, so its editTask needs a `delivery` rating"
         case .preconditionMismatch(let id): "the `pre` for `\(id)` does not match its current status and assignee in the graph"
+        case .estimateOutOfRange(let op, let minutes):
+            "op \(op) has estimateMinutes \(minutes), which is outside \(ChangeSetValidator.estimateRange.lowerBound) to \(ChangeSetValidator.estimateRange.upperBound); give whole minutes in that range, or null"
         }
     }
     /// The same failure for the human, when the corrected change set fails too (spec §11): in
@@ -33,6 +37,7 @@ extension ValidationError {
         case .cycle: "the new dependencies, with the graph's own, go round in a circle"
         case .missingDelivery(let id): "\(id) is in progress, so its edit needs a rating for how to tell its holder"
         case .preconditionMismatch(let id): "\(id)'s status or holder doesn't match the task graph"
+        case .estimateOutOfRange(_, let minutes): "a task's time estimate of \(minutes) minutes is out of range"
         }
     }
 }
@@ -48,6 +53,9 @@ public struct ValidatedChangeSet: Equatable, Sendable {
 }
 
 public enum ChangeSetValidator {
+    /// Whole minutes one agent needs from claim to close: a minute to a day.
+    public static let estimateRange = 1...1440
+
     /// `knownVisuals`: the ids of the visuals the plan has. nil skips the visual check, which is
     /// right for every caller that predates visuals. `Set()` is different: it means the plan
     /// has no visuals, so every `visualRefs` entry is dropped. `visualStates` names each known
@@ -60,7 +68,7 @@ public enum ChangeSetValidator {
         var errors: [ValidationError] = []
         var temps = Set<String>()
         for op in cs.ops {
-            let t: String? = switch op { case .createBead(let b): b.tempId; case .followUp(let t, _, _, _, _): t; default: nil }
+            let t: String? = switch op { case .createBead(let b): b.tempId; case .followUp(let t, _, _, _, _, _): t; default: nil }
             if let t { if !temps.insert(t).inserted { errors.append(.duplicateTempId(t)) } }
         }
         func check(_ ref: BeadRef) {
@@ -73,9 +81,13 @@ public enum ChangeSetValidator {
         var ops = cs.ops
         var warnings: [String] = []
         var blocking: [(String, String)] = graph.edges.map { ($0.dependent, $0.dependency) }
+        func checkEstimate(_ minutes: Int?, op i: Int) {
+            if let minutes, !estimateRange.contains(minutes) { errors.append(.estimateOutOfRange(op: i, minutes: minutes)) }
+        }
         for (i, op) in cs.ops.enumerated() {
             switch op {
             case .createBead(var bead):
+                checkEstimate(bead.estimateMinutes, op: i)
                 // A ref to a visual the plan no longer has, or to a state its visual lacks, is
                 // dropped with a warning, never a failure (V4 final review, A-I2, A-M5): a block
                 // removed after encode must not block release or pause polish.
@@ -112,8 +124,9 @@ public enum ChangeSetValidator {
                 if from == to { errors.append(.selfEdge(from.wireValue)) }
                 if case .existing = from, case .new = to { held.insert(i) }
                 if kind != .related { blocking.append((from.wireValue, to.wireValue)) }
-            case .editBead(let id, _, let pre, let delivery):
+            case .editBead(let id, let set, let pre, let delivery):
                 check(.existing(id))
+                checkEstimate(set.estimateMinutes, op: i)
                 if let bead = graph.beads[id] {
                     if pre != bead.precondition { errors.append(.preconditionMismatch(id)) }
                     if bead.status == "in_progress", delivery == nil { errors.append(.missingDelivery(id)) }
@@ -121,8 +134,9 @@ public enum ChangeSetValidator {
             case .reopen(let id, _, let pre):
                 check(.existing(id))
                 if let bead = graph.beads[id], pre != bead.precondition { errors.append(.preconditionMismatch(id)) }
-            case .followUp(_, let of, _, _, let pre):
+            case .followUp(_, let of, _, _, let pre, let minutes):
                 check(.existing(of))
+                checkEstimate(minutes, op: i)
                 if let bead = graph.beads[of], pre != bead.precondition { errors.append(.preconditionMismatch(of)) }
             }
         }

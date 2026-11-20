@@ -1,4 +1,5 @@
 import Combine
+import FleetKit
 import IntakeKit
 import SwiftUI
 
@@ -56,8 +57,8 @@ final class LaunchSheetModel: ObservableObject {
     @Published private(set) var agents: [AgentID] = []
     @Published private(set) var loading = false
     @Published private(set) var error: String?
-    @Published var cap: Int = 3
-    @Published var poolCaps: [String: Int] = [:]
+    @Published var cap: Int = ProjectETA.defaultCap { didSet { if cap != oldValue { refreshETA() } } }
+    @Published var poolCaps: [String: Int] = [:] { didSet { if poolCaps != oldValue { refreshETA() } } }
 
     let request: SwarmLaunchRequest
     private let backend: SwarmBackend
@@ -69,12 +70,37 @@ final class LaunchSheetModel: ObservableObject {
     private let now: () -> Date
     private var projectURL: URL { URL(fileURLWithPath: request.project, isDirectory: true) }
     private var serviceChanges: AnyCancellable?
+    /// Called with the record once `launch()` started a swarm, so the intake it ran for can remember it.
+    private let onLaunched: (SwarmRecord) -> Void
+    /// The intake's tasks simulated at a cap (`IntakeService.launchETA`); nil for every ready task.
+    var eta: ((Int) -> ETAResult?)?
 
     init(request: SwarmLaunchRequest, backend: SwarmBackend, service: SwarmService,
-         registry: RoutingCapabilityRegistry, now: @escaping () -> Date = Date.init) {
+         registry: RoutingCapabilityRegistry, now: @escaping () -> Date = Date.init,
+         onLaunched: @escaping (SwarmRecord) -> Void = { _ in }, eta: ((Int) -> ETAResult?)? = nil) {
+        self.eta = eta
         self.request = request; self.backend = backend; self.service = service; self.registry = registry; self.now = now
+        self.onLaunched = onLaunched
         // The project's swarm can pause, resume or stop while the sheet is open.
         serviceChanges = service.$revision.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
+    }
+
+    /// "~2h 45m": the intake's tasks at the cap the swarm will fill (the chosen cap, bounded by the
+    /// pools' caps, `ProjectETA.effectiveCap`), which moves it; nil when there is nothing to
+    /// estimate or nothing left to run. Set by `refreshETA` (the first `load`, then each cap or pool
+    /// cap), never by a view's body.
+    @Published private(set) var etaLine: String?
+    /// By effective cap.
+    private var etaByCap: [Int: String?] = [:]
+    private var etaLoaded = false
+
+    private func refreshETA() {
+        guard etaLoaded, let eta else { return }
+        let effective = ProjectETA.effectiveCap(cap: cap, poolCaps: poolCaps)
+        if etaByCap[effective] == nil {
+            etaByCap[effective] = .some(eta(effective).flatMap { $0.makespan > 0 ? ETAFormat.duration($0.makespan) : nil })
+        }
+        etaLine = etaByCap[effective] ?? nil
     }
 
     /// The project's swarm that is not stopped. The service runs one swarm per project, so while
@@ -121,6 +147,8 @@ final class LaunchSheetModel: ObservableObject {
     }
 
     func load() async {
+        etaLoaded = true
+        refreshETA()
         loading = true
         defer { loading = false }
         guard let deps = service.dependencies else { error = "Flight Control routing is not connected yet."; return }
@@ -221,6 +249,7 @@ final class LaunchSheetModel: ObservableObject {
             error = notice ?? "Flight Control could not start the swarm."
             return nil
         }
+        onLaunched(record)
         return record
     }
 
@@ -278,6 +307,11 @@ struct LaunchSheet: View {
             HStack {
                 Stepper("Agents at once: \(model.cap)", value: $model.cap, in: 1...16)
                     .accessibilityIdentifier("launch-cap")
+                if let line = model.etaLine {
+                    Text(line)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("launch-eta")
+                }
                 ForEach(model.pools, id: \.self) { pool in
                     // How many of this pool's agents may run at once, under the overall cap.
                     Stepper("\(model.poolLabel(pool)): \(model.poolCaps[pool].map(String.init) ?? "—") at once",

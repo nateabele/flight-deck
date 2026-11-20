@@ -7,10 +7,14 @@ public struct BeadSnapshot: Codable, Equatable, Sendable {
     public var assignee: String?
     public var updatedAt: String?
     public var labels: [String]
+    public var estimatedMinutes: Int?
+    public var closeReason: String?
     public init(id: String, title: String, status: String, assignee: String? = nil,
-                updatedAt: String? = nil, labels: [String] = []) {
+                updatedAt: String? = nil, labels: [String] = [],
+                estimatedMinutes: Int? = nil, closeReason: String? = nil) {
         self.id = id; self.title = title; self.status = status
         self.assignee = assignee; self.updatedAt = updatedAt; self.labels = labels
+        self.estimatedMinutes = estimatedMinutes; self.closeReason = closeReason
     }
     public var precondition: Precondition { Precondition(status: status, assignee: assignee) }
 }
@@ -50,6 +54,7 @@ public struct GraphSnapshot: Codable, Equatable, Sendable {
         struct Issue: Decodable {
             let id: String; let title: String; let status: String
             let assignee: String?; let updated_at: String?; let labels: [String]?
+            let estimated_minutes: Int?; let close_reason: String?
         }
         let issues: [Issue]
     }
@@ -74,7 +79,8 @@ public struct GraphSnapshot: Codable, Equatable, Sendable {
         var beads: [String: BeadSnapshot] = [:]
         for i in issues {
             beads[i.id] = BeadSnapshot(id: i.id, title: i.title, status: i.status,
-                                       assignee: i.assignee, updatedAt: i.updated_at, labels: i.labels ?? [])
+                                       assignee: i.assignee, updatedAt: i.updated_at, labels: i.labels ?? [],
+                                       estimatedMinutes: i.estimated_minutes, closeReason: i.close_reason)
         }
         return GraphSnapshot(beads: beads, edges: edges)
     }

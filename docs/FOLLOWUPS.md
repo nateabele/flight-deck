@@ -5,6 +5,63 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Task ETAs: what is left (2026-11-20)
+
+The task-ETA feature is on `feat/task-etas` (review bar, launch sheet, released bar, swarm chip,
+phone wire, wave re-estimates). Left:
+- **The live end-to-end check is owed** (plan Task 16, Steps 2 to 4). It needs a Release build,
+  a real swarm and the paired phone, so it waits for the closeout swap:
+  - plan a small intake (about 6 tasks over 3 waves) in a scratch project, release it, and
+    launch with cap 2;
+  - the review bar and launch sheet show an ETA, and the released bar shows "left · done ≈";
+  - after wave 1 closes the swarm log has a `.reestimate` entry, `br show <id> --json` has the
+    new `estimated_minutes`, and the inspector history says "after wave 1";
+  - read the `eta` category's `refresh N tasks in X ms` lines (the whole recompute: log read
+    and decode, task set build, simulation) with
+    `log show --last 1h --predicate 'subsystem == "dev.flightdeck.FlightDeck" AND category == "eta" AND eventMessage BEGINSWITH "refresh"'`
+    (the line is logged at notice, so no `--info` is needed)
+    (under 5 ms expected);
+  - count `project.swarm` pushes against closes, claims, re-estimates and pause/resume events
+    (no per-tick pushes);
+  - on the phone, the released card shows the ETA, the wave line and the per-task badges, and
+    the line counts down.
+- **Critical-path-first dispatch.** `ProjectETA` simulates the ready queue in the swarm's rank
+  order, so the ETA is only as good as that order. Dispatching the longest remaining chain first
+  would shorten the real makespan; it needs the simulator and the launcher to share one ordering.
+- **Account headroom is not modelled.** `ProjectETA` takes the cap (and per-pool caps) as the
+  parallelism. It does not know an account's usage limit will pause a lane, so an ETA on a nearly
+  spent account is too early. Feed it the headroom the hand-off driver already reads.
+- **No estimate-accuracy report.** `estimate-history.jsonl` holds every change to a task's estimate
+  (plan, review, re-estimate). Joined to the actual minutes in the swarm log, a report of
+  estimate against actual (per agent, per wave, per re-estimate source) would show whether the
+  calibration and the re-estimates are earning their keep.
+- **Three watchers per running intake swarm.** While the swarm runs, `ETACoordinator` keeps a
+  `ReleasedTaskWatcher` on the intake's tasks, and the Mac's Tasks view and a phone lease each
+  start their own over the same ids, so one `br` change is read up to three times. The detail view
+  and the phone should take the coordinator's live read while it has one.
+- **The swarm wire's ETA fields are unused on the phone.** `WireSwarm` carries `etaMinutes`,
+  `etaAt`, `currentWave`, `waveCount`, `reestimatedAfterWave` and `reestimating`, but the phone's
+  swarm card does not show them yet (the released review's card does). Show them on the swarm card.
+- **The launch sheet has no ETA after a relaunch.** With no swarm running there is no coordinator
+  snapshot, and `phoneLastLive` is empty after a relaunch, so `launchETA` knows no live set for an
+  intake a swarm already ran and shows none. The sheet should read the live graph once itself.
+- **A "no estimator agent" deferral is retried every 60 s for good.** An intake with no encoder
+  seat can never run a re-estimate, but `ETACoordinator` treats it like a missing lease and asks
+  again each minute while the swarm runs. That deferral should be terminal for the intake.
+- **A done task's actual can lag behind its status.** `ETACoordinator.moved` does not compare
+  `actuals`. If the coordinator reads a task as done before the swarm log has its `.close`, a later
+  holder-only read keeps the old actuals. Until the next status change, the badge shows "~25m"
+  instead of "32m (est ~25m)". The fix is to add `|| previous.actuals != next.actuals` to `moved`.
+- **"Publish only on a real change" rarely holds while a task runs.** `moved` compares the
+  relative `result.finish` and `makespan`, which shift with `now` for every running task. So a
+  holder-only change still publishes and pushes. Compare absolute finish times instead
+  (`computedAt + finish`, rounded to the second). A kept snapshot also keeps a stale holder, which
+  only the re-estimate prompt reads.
+- **An empty `git log` is cached for the session.** `changedFiles` caches `[]` on success, so a task
+  closed before its commit lists no files in every later re-estimate. Cache only a non-empty answer.
+- **A mid-swarm cap change does not refresh the ETA.** `sync` refreshes only on a pause flip, so a
+  new `cap` or `poolCaps` waits for the next live read.
+
 ## Parallel permission dialogs: a keyboard answer can leave the next one misnamed (2026-11-15)
 
 `d9549e72c` queues a parallel batch's PermissionRequests and names the oldest, which is the one

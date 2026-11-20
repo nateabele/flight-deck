@@ -16,6 +16,8 @@ struct ReviewWaveMap: Equatable {
         let shownID: String?
         /// The page: 0-based, with any wave nothing sits in squeezed out.
         let wave: Int
+        /// The Mac's wave (`WireReviewTask.wave`), which `WireWaveSpan` is keyed by.
+        let macWave: Int
         let status: String?
         /// Ids on earlier pages, in the Mac's order; an edge to a task the map does not hold, or
         /// one that does not run backwards (a cycle validation refuses), draws no line.
@@ -48,6 +50,12 @@ struct ReviewWaveMap: Equatable {
     /// Pages in wave order; each page's items in the Mac's order (dependency order).
     let pages: [[Item]]
     private let byID: [String: Item]
+    /// Each wave's span in minutes by the Mac's wave; empty from a Mac that predates task ETAs.
+    private let spans: [Int: Int]
+    /// "~2h 45m at 3 agents", for a plan still in review; released, the progress line says it.
+    let etaLine: String?
+    /// The plan's waves: the Mac's count when it sent one, else the last wave any task is in.
+    private let waveCount: Int
 
     init?(_ review: WireReleaseReview) {
         guard !review.tasks.isEmpty, review.tasks.allSatisfy({ $0.wave != nil && $0.dependsOnIDs != nil && $0.neededByIDs != nil })
@@ -67,7 +75,7 @@ struct ReviewWaveMap: Equatable {
         var byID: [String: Item] = [:]
         for r in raw where byID[r.id] == nil {
             let w = waveOf[r.id]!
-            let item = Item(id: r.id, title: r.title, shownID: r.shownID, wave: w, status: r.status,
+            let item = Item(id: r.id, title: r.title, shownID: r.shownID, wave: w, macWave: r.wave, status: r.status,
                             dependsOn: r.dependsOn.filter { waveOf[$0].map { $0 < w } ?? false },
                             neededBy: r.neededBy.filter { waveOf[$0].map { $0 > w } ?? false }, task: r.task)
             pages[w].append(item)
@@ -75,18 +83,28 @@ struct ReviewWaveMap: Equatable {
         }
         self.pages = pages
         self.byID = byID
+        waveCount = review.projectETA?.waveCount ?? (raw.map(\.wave).max() ?? 0) + 1
+        spans = Dictionary((review.waveSpans ?? []).map { ($0.wave, $0.minutes) }, uniquingKeysWith: { a, _ in a })
+        // Nothing left to run is no ETA, not "~5m".
+        etaLine = review.state == "review"
+            ? review.projectETA.flatMap { $0.minutes > 0 ? ETAFormat.reviewLine(minutes: Double($0.minutes), cap: $0.cap) : nil } : nil
     }
 
     var pageCount: Int { pages.count }
 
     func item(_ id: String?) -> Item? { id.flatMap { byID[$0] } }
 
-    /// "Wave 2 of 3".
-    func title(page: Int) -> String { "Wave \(page + 1) of \(pageCount)" }
+    /// "Wave 2 of 3", with the wave's span when the Mac sent it: "Wave 2 of 3 · ~40m". Pages are
+    /// named by their planned wave, as the Mac and the released "wave n of N" line count them, so
+    /// a squeezed-out wave leaves a gap in the numbers rather than renumbering the rest.
+    func title(page: Int) -> String {
+        guard let wave = pages.indices.contains(page) ? pages[page].first?.macWave : nil else { return "" }
+        return ETAFormat.waveLabel(wave + 1, of: waveCount, span: spans[wave].map(Double.init))
+    }
 
     /// The neighbour's name for the header's side buttons; nil past either end.
     func neighbour(of page: Int, by step: Int) -> String? {
-        pages.indices.contains(page + step) ? "Wave \(page + step + 1)" : nil
+        pages.indices.contains(page + step) ? pages[page + step].first.map { "Wave \($0.macWave + 1)" } : nil
     }
 
     // MARK: - Selection

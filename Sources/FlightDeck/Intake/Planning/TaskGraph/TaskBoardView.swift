@@ -5,6 +5,7 @@ import SwiftUI
 struct TaskBoardView: View {
     let set: TaskSet
     @Binding var state: TaskViewState
+    var eta: TaskETA? = nil
 
     private static let columnWidth: CGFloat = 250
 
@@ -69,6 +70,10 @@ struct TaskBoardView: View {
             Text(TaskItemStyle.summary(node)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             HStack(spacing: 4) {
                 ForEach(Array(TaskInspector.badges(node, in: set).dropLast().enumerated()), id: \.offset) { _, badge in
+                    TaskBadge(text: badge.text, color: badge.color)
+                }
+                if let estimate = eta?.badge(node) {
+                    let badge = TaskGraphCanvas.etaBadge(estimate)
                     TaskBadge(text: badge.text, color: badge.color)
                 }
             }

@@ -137,6 +137,15 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
     public var reviewDrops: [Int: ReviewDrop]
     /// Stable indices of ops whose drift the human confirmed.
     public var confirmedDrift: Set<Int>
+    /// The swarms launched for this intake's tasks, oldest first.
+    public var swarmIDs: [UUID]
+    /// The waves a re-estimate has fired for, so a relaunch never fires one twice: raw `TaskSet`
+    /// waves (0-based), where `lastReestimatedWave` holds the label a person reads.
+    public var reestimatedWaves: Set<Int>
+    /// The wave after which the last re-estimate was applied, as a person counts it: the planned
+    /// wave number (the raw `TaskSet` wave + 1), as the graph's bands and "wave n of N" number it.
+    /// Nil until one is applied.
+    public var lastReestimatedWave: Int?
 
     /// Base indices the review dropped: a view over `reviewPatch.remove`. Setting it rewrites
     /// `remove`, and clears the patch when nothing else is in it. Never encoded on its own.
@@ -188,6 +197,9 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         self.reviewPatch = nil
         self.reviewDrops = [:]
         self.confirmedDrift = Set<Int>()
+        self.swarmIDs = []
+        self.reestimatedWaves = Set<Int>()
+        self.lastReestimatedWave = nil
     }
 
     enum CodingKeys: String, CodingKey {
@@ -195,6 +207,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         case chosenPreset, roundConfig
         case triage, exchanges, changeSet, failure, rawFailureOutput, release
         case ratingOverrides, reviewPatch, reviewDrops, droppedOps, confirmedDrift
+        case swarmIDs, reestimatedWaves, lastReestimatedWave
     }
 
     public init(from decoder: Decoder) throws {
@@ -222,6 +235,9 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         reviewDrops = try container.decodeIfPresent([Int: ReviewDrop].self, forKey: .reviewDrops) ?? [:]
         let confirmedDriftArray = try container.decodeIfPresent([Int].self, forKey: .confirmedDrift) ?? []
         confirmedDrift = Set(confirmedDriftArray)
+        swarmIDs = try container.decodeIfPresent([UUID].self, forKey: .swarmIDs) ?? []
+        reestimatedWaves = Set(try container.decodeIfPresent([Int].self, forKey: .reestimatedWaves) ?? [])
+        lastReestimatedWave = try container.decodeIfPresent(Int.self, forKey: .lastReestimatedWave)
         // Written before the review patch: the dropped indices are the patch's `remove`.
         let legacyDropped = try container.decodeIfPresent([Int].self, forKey: .droppedOps) ?? []
         if let changeSet, !legacyDropped.isEmpty {
@@ -264,5 +280,8 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         if !confirmedDriftArray.isEmpty {
             try container.encode(confirmedDriftArray, forKey: .confirmedDrift)
         }
+        if !swarmIDs.isEmpty { try container.encode(swarmIDs, forKey: .swarmIDs) }
+        if !reestimatedWaves.isEmpty { try container.encode(reestimatedWaves.sorted(), forKey: .reestimatedWaves) }
+        try container.encodeIfPresent(lastReestimatedWave, forKey: .lastReestimatedWave)
     }
 }

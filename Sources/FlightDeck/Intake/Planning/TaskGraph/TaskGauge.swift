@@ -6,6 +6,8 @@ import SwiftUI
 /// It counts what the release wrote or touched; the Board also shows tasks only an edge names.
 struct TaskGauge: View {
     let counts: [TaskSet.Status: Int]
+    /// Its progress line shows under the bar, counting down by the minute.
+    var eta: ETASnapshot?
 
     /// Left to right: the work still ahead, then under way, then finished.
     static let order: [TaskSet.Status] = [.ready, .inProgress, .blocked, .done, .deferred, .notReleased]
@@ -34,6 +36,16 @@ struct TaskGauge: View {
                 }
                 .frame(height: 6)
                 .accessibilityHidden(true)
+                if let eta {
+                    TimelineView(.everyMinute) { context in
+                        if let line = eta.progressLine(now: context.date) {
+                            Text(line)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("task-eta-line")
+                        }
+                    }
+                }
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("task-gauge")

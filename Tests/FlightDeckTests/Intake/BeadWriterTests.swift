@@ -28,6 +28,39 @@ final class BeadWriterTests: XCTestCase {
         XCTAssertNil(out.error); XCTAssertEqual(out.applied, 2); XCTAssertEqual(out.idMap, ["n1": "b9"])
         XCTAssertEqual(r.calls[1], ["br", "dep", "add", "b9", "b1", "--type", "blocks", "--actor", "flightdeck-intake:X"])
     }
+    func testACreateWithAnEstimatePassesDashE() async {
+        let r = RecordingRunner(replies: ["br create": (#"{"id":"b9"}"#, 0), "br sync": ("", 0)])
+        let w = BeadWriter(runner: r, brPath: "br", actor: "a")
+        let out = await w.apply([.create(NewBead(tempId: "n1", title: "T", description: "d", estimateMinutes: 25))], project: "/p")
+        XCTAssertNil(out.error)
+        let args = r.calls[0]
+        let flag = args.firstIndex(of: "-e")
+        XCTAssertNotNil(flag)
+        XCTAssertEqual(flag.map { args[$0 + 1] }, "25")
+    }
+    func testACreateWithoutAnEstimateOmitsDashE() async {
+        let r = RecordingRunner(replies: ["br create": (#"{"id":"b9"}"#, 0), "br sync": ("", 0)])
+        let w = BeadWriter(runner: r, brPath: "br", actor: "a")
+        _ = await w.apply([.create(NewBead(tempId: "n1", title: "T", description: "d"))], project: "/p")
+        XCTAssertFalse(r.calls[0].contains("-e"))
+    }
+    func testAnUpdateWithAnEstimatePassesEstimate() async {
+        let r = RecordingRunner(replies: ["br update": ("", 0), "br sync": ("", 0)])
+        let w = BeadWriter(runner: r, brPath: "br", actor: "a")
+        let out = await w.apply([.update(id: "b1", set: FieldSet(title: "x", estimateMinutes: 40))], project: "/p")
+        XCTAssertNil(out.error)
+        let args = r.calls[0]
+        let flag = args.firstIndex(of: "--estimate")
+        XCTAssertNotNil(flag)
+        XCTAssertEqual(flag.map { args[$0 + 1] }, "40")
+    }
+    func testAnEstimateOnlyUpdateIsNotABareActorUpdate() async {
+        let r = RecordingRunner(replies: ["br update": ("", 0), "br sync": ("", 0)])
+        let w = BeadWriter(runner: r, brPath: "br", actor: "a")
+        let out = await w.apply([.update(id: "b1", set: FieldSet(estimateMinutes: 40))], project: "/p")
+        XCTAssertNil(out.error)
+        XCTAssertEqual(r.calls[0], ["br", "update", "b1", "--estimate", "40", "--actor", "a"])
+    }
     func testFailureMidwayRecordsPartial() async {
         let r = RecordingRunner(replies: ["br create": (#"{"id":"b9"}"#, 0), "br dep": ("database is locked", 1)])
         let w = BeadWriter(runner: r, brPath: "br", actor: "a")

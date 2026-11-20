@@ -20,7 +20,7 @@ public struct TaskSet: Equatable, Sendable {
 
     public enum Status: String, Sendable { case ready, blocked, inProgress, done, deferred, notReleased }
     public enum Tone: Equatable, Sendable { case none, added, removed, changed, revised }
-    public enum Field: String, Sendable, CaseIterable { case title, description, acceptance, priority, labels, type }
+    public enum Field: String, Sendable, CaseIterable { case title, description, acceptance, priority, labels, type, estimate }
 
     public struct Node: Equatable, Identifiable, Sendable {
         /// `new:<tempId>` for a task this plan creates, the graph's id for an existing one.
@@ -31,6 +31,8 @@ public struct TaskSet: Equatable, Sendable {
         public var title: String
         public var type: String?
         public var priority: Int?
+        /// Wall-clock minutes for one agent, claim to close: the plan's, or the live task's once released.
+        public var estimateMinutes: Int? = nil
         public var labels: [String]
         public var taskKind: String?
         public var description: String?
@@ -43,6 +45,8 @@ public struct TaskSet: Equatable, Sendable {
         /// The task's status string in the live graph (or the graph the plan was checked against).
         public var rawStatus: String?
         public var holder: String?
+        /// The live task's `close_reason`, once it is closed.
+        public var closeReason: String? = nil
         /// Planned (what the plan implies) or live (what the graph says).
         public var status: Status
         /// 0-based; the longest path over `blocks` edges to it.
@@ -145,7 +149,7 @@ public struct TaskSet: Equatable, Sendable {
             }
             let target: String? = switch op {
             case .createBead(let b): "new:\(b.tempId)"
-            case .followUp(let tempId, _, _, _, _): "new:\(tempId)"
+            case .followUp(let tempId, _, _, _, _, _): "new:\(tempId)"
             case .editBead(let id, _, _, _), .reopen(let id, _, _): id
             case .addEdge: nil
             }
@@ -159,21 +163,24 @@ public struct TaskSet: Equatable, Sendable {
                 upsert("new:\(b.tempId)", {
                     var n = blank("new:\(b.tempId)", .new, title: b.title)
                     n.type = b.type; n.priority = b.priority; n.labels = b.labels
+                    n.estimateMinutes = b.estimateMinutes
                     n.taskKind = b.kindProposal?.name ?? b.taskKind?.rawValue
                     n.description = b.description; n.acceptance = b.acceptance
                     n.archRefs = b.archRefs ?? []
                     return n
                 }, claim)
-            case .followUp(let tempId, let of, let title, let description, _):
+            case .followUp(let tempId, let of, let title, let description, _, let estimateMinutes):
                 upsert("new:\(tempId)", {
                     var n = blank("new:\(tempId)", .followUp(of: of), title: title)
                     n.description = description
+                    n.estimateMinutes = estimateMinutes
                     return n
                 }, claim)
             case .editBead(let id, let set, _, let delivery):
                 upsert(id, { existing(id) }) {
                     if $0.origin == .existing { $0.origin = .edit }
                     $0.edits = set
+                    if let minutes = set.estimateMinutes { $0.estimateMinutes = minutes }
                     $0.delivery = delivery
                     claim(&$0)
                 }
@@ -233,6 +240,12 @@ public struct TaskSet: Equatable, Sendable {
             let snapshot = (live != nil ? beadID.flatMap { live?[$0] } : nil) ?? (isCreate ? nil : graph?.beads[id])
             node.rawStatus = snapshot?.status
             node.holder = snapshot?.assignee
+            // Released, the live value is the truth; in review an edit's planned estimate is what
+            // the plan says, over the one the triage graph read.
+            if live != nil || node.edits?.estimateMinutes == nil {
+                node.estimateMinutes = snapshot?.estimatedMinutes ?? node.estimateMinutes
+            }
+            node.closeReason = snapshot?.closeReason
             if isCreate { node.releasedID = beadID }
 
             if isCreate, let applied, !(node.opIndex.map(applied.contains) ?? false) {

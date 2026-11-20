@@ -198,6 +198,7 @@ public struct ShadowGraph: Sendable {
         // against `br 0.6.0 --help create`/`--help update`.
         if let acceptance = bead.acceptance { args += ["--acceptance", acceptance] }
         if !bead.labels.isEmpty { args += ["-l", bead.labels.joined(separator: ",")] }
+        if let minutes = bead.estimateMinutes { args += ["-e", "\(minutes)"] }
         args += ["--actor", Self.actor, "--json"]
         let stdout = try await run(args, dbPath: dbPath, cwd: cwd, label: "create \(bead.tempId)")
         struct Reply: Decodable { let id: String }
@@ -218,6 +219,7 @@ public struct ShadowGraph: Sendable {
         if let value = set.description { args += ["--description", value] }
         if let acceptance = set.acceptance { args += ["--acceptance-criteria", acceptance] }
         if let priority = set.priority { args += ["-p", String(priority)] }
+        if let minutes = set.estimateMinutes { args += ["--estimate", "\(minutes)"] }
         args += ["--actor", Self.actor]
         _ = try await run(args, dbPath: dbPath, cwd: cwd, label: "update \(id)")
     }

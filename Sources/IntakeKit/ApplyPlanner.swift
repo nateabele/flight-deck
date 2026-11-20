@@ -18,7 +18,7 @@ public enum ApplyPlanner {
             if skipping.contains(i) {
                 switch op {
                 case .createBead(let b): skippedTempIds.insert(b.tempId)
-                case .followUp(let t, _, _, _, _): skippedTempIds.insert(t)
+                case .followUp(let t, _, _, _, _, _): skippedTempIds.insert(t)
                 default: break
                 }
             }
@@ -45,8 +45,8 @@ public enum ApplyPlanner {
         for (i, op) in ops {
             switch op {
             case .createBead(let b): creates.append(.create(b))
-            case .followUp(let t, let of, let title, let d, _):
-                creates.append(.create(NewBead(tempId: t, title: title, description: d)))
+            case .followUp(let t, let of, let title, let d, _, let minutes):
+                creates.append(.create(NewBead(tempId: t, title: title, description: d, estimateMinutes: minutes)))
                 edges.append(.depend(dependent: .new(t), dependency: .existing(of), kind: .related))
             case .addEdge(let from, let to, let kind):
                 // Skip edges that reference skipped tempIds

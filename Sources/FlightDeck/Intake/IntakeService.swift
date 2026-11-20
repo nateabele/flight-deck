@@ -207,7 +207,7 @@ struct ReleaseReview {
         if let live = livePre[i] { return live }
         guard let ops = intake.changeSet?.ops, i < ops.count else { return nil }
         return switch ops[i] {
-        case .editBead(_, _, let p, _), .reopen(_, _, let p), .followUp(_, _, _, _, let p): p
+        case .editBead(_, _, let p, _), .reopen(_, _, let p), .followUp(_, _, _, _, let p, _): p
         default: nil
         }
     }
@@ -384,8 +384,8 @@ final class IntakeService: ObservableObject {
     private(set) var latestTapes: [UUID: Tape] = [:]
 
     private let store: IntakeStore
-    private let headless: HeadlessRunner
-    private let processRunner: FlywheelProcessRunner
+    let headless: HeadlessRunner
+    let processRunner: FlywheelProcessRunner
     private let brPath: String, bvPath: String, amPath: String
     /// The shared beat the released tasks' watcher registers on.
     private let watchClock: WatchClock?
@@ -480,6 +480,18 @@ final class IntakeService: ObservableObject {
     /// The visual kinds the providers offer a project (triage's visual offer). None until the app
     /// binds `ProviderHost` (`SessionStore`), so a service a test builds offers none.
     var visualKinds: (URL) -> [VisualKindOffer] = { _ in [] }
+    /// The swarm logs of the given swarms, one list each, for `calibration(project:)`. None until
+    /// the app binds the swarm store (`SessionStore`), so a service a test builds reads none.
+    var swarmLogs: ([UUID]) -> [[SwarmLogEntry]] = { _ in [] }
+    /// The actual task times over the given swarms' logs, cached by their files (`SwarmLogCache`);
+    /// nil builds them from `swarmLogs` on every ask (`swarmActuals(_:)`).
+    var cachedSwarmActuals: (([UUID]) -> TaskActuals)?
+    /// The files the commits citing a done task changed, by project and task id, for the
+    /// re-estimate prompt: `git log` runs once per task while the app runs.
+    var changedFilesCache: [String: [String]] = [:]
+    /// `calibration(project:)`'s last answer per `projectKey`, so a runner restarted on every tick
+    /// does not re-read every swarm log.
+    var calibrationCache: [String: (value: EstimateCalibration?, computedAt: Date)] = [:]
     /// `tape.json`'s modification date at the last read, per intake, so an idle tick costs one
     /// stat per shaping intake rather than a decode.
     private var tapeDates: [UUID: Date] = [:]
@@ -1383,7 +1395,7 @@ final class IntakeService: ObservableObject {
 
     /// The phone's refusals land in the fleet log beside `FleetService`'s own `check=` lines, so
     /// one `log stream --predicate 'category == "fleet"'` shows a whole phone exchange.
-    private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "fleet")
+    static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "fleet")
 
     /// Phone command tokens already accepted, per intake — a repeat is acked without being
     /// applied twice (a retry after a lost ack must not queue a second Step). Last 16 kept.
@@ -1412,6 +1424,9 @@ final class IntakeService: ObservableObject {
     /// swarm knows of no block and sends nothing.
     var phoneBlockers: (_ project: String) -> [String: TaskBlocker] = { _ in [:] }
     var phoneSendBlockerReply: (_ text: String, _ session: UUID) -> String? = { _, _ in "No swarm is running on this Mac." }
+    /// The ETA coordinator's snapshot for a released intake (`ETACoordinator.snapshots`), handed in by
+    /// `SessionStore`, which owns the coordinator; a service with none knows of no ETA.
+    var etaSnapshot: (UUID) -> ETASnapshot? = { _ in nil }
     /// Read by the phone extensions, which cannot see the private `watchClock`.
     var phoneWatchClock: WatchClock? { watchClock }
 
@@ -2254,6 +2269,8 @@ final class IntakeService: ObservableObject {
         guard let runner else { return fail(id, "This build cannot run planning rounds (no runner).") }
         // The runner is wanted again (a retry); collecting it later would kill that one.
         pendingReaps.remove(id)
+        // The round runner reads this at each round; written here so it is this project's latest.
+        if let project = intake(id)?.projectPath { writeCalibration(id, project: project) }
         // `.notReady` isn't a refusal: the tick retries it, since the queued command (or the
         // tape's unfinished work) still reads as work to `resumeIfStalled`.
         if case .failure(let error) = runner.ensureRunning(id), error != .notReady {
@@ -2331,6 +2348,21 @@ final class IntakeService: ObservableObject {
     }
     func confirmDrift(_ id: UUID, op: Int) {
         mutate(id) { $0.confirmedDrift.insert(op) }
+    }
+
+    /// Remembers a swarm launched for this intake's tasks (Flight Control task ETAs read them).
+    func noteSwarmLaunched(_ intakeID: UUID, swarm: UUID) {
+        mutate(intakeID) { if !$0.swarmIDs.contains(swarm) { $0.swarmIDs.append(swarm) } }
+    }
+
+    /// Records the waves a re-estimate has fired for, so a relaunch never fires one twice.
+    func markReestimated(_ intakeID: UUID, waves: Set<Int>) {
+        mutate(intakeID) { $0.reestimatedWaves.formUnion(waves) }
+    }
+
+    /// Records the wave (as a person counts it) after which a re-estimate was applied.
+    func noteReestimateApplied(_ intakeID: UUID, wave label: Int) {
+        mutate(intakeID) { $0.lastReestimatedWave = label }
     }
 
     // MARK: - Review edits
@@ -2689,6 +2721,20 @@ final class IntakeService: ObservableObject {
         let outcome = await BeadWriter(runner: processRunner, brPath: brPath, actor: actor, planSlug: planSlug)
             .apply(steps, project: i.projectPath, agentContexts: contexts)
 
+        // What landed is recorded even when the release stopped partway. A failed history write
+        // must not fail a release whose tasks are already written; it is a release warning instead.
+        let changes = Self.estimateChanges(steps: steps, applied: outcome.applied, idMap: outcome.idMap,
+                                           ops: validated.changeSet.ops, stable: kept.map { stable[$0] },
+                                           reviewEdited: am.editedFields, live: current, intake: id, at: now())
+        var historyWarning: String?
+        for (owner, lines) in historyOwners(changes, releasing: id, project: i.projectPath) {
+            do { try EstimateHistory(intakeDirectory: directory(owner)).append(lines) }
+            catch {
+                Self.logger.error("check=estimate_history_failed intake=\(owner, privacy: .public) error=\(String(describing: error), privacy: .public)")
+                historyWarning = historyWarning ?? "Couldn't save the tasks' estimate history: \(error)"
+            }
+        }
+
         // The plan is ordered and BeadWriter stops at the first failure, so exactly
         // `steps[..<applied]` landed. A notice says "this bead changed", so it goes only to
         // holders of edits whose `update` step is in that prefix; the holder of an edit that
@@ -2700,7 +2746,7 @@ final class IntakeService: ObservableObject {
         let project = i.projectPath
         let planned = DeliveryPlanner.plan(validated.changeSet, ratings: ratings,
                                            hasSession: { [hasSession] in hasSession(project, $0) })
-        var warnings: [String] = validated.warnings + exportWarnings
+        var warnings: [String] = validated.warnings + exportWarnings + [historyWarning].compactMap { $0 }
         var unnotified = Set<String>()
         for action in planned {
             guard case .mail(let to, let bead, _, _) = action, !landed.contains(bead) else { continue }
@@ -2737,7 +2783,7 @@ final class IntakeService: ObservableObject {
             if d == nil, live.status == "in_progress" { d = Delivery(rating: rating ?? .scopeChange, reason: reason) }
             return .editBead(id: id, set: set, pre: live, delivery: d)
         case .reopen(let id, let r, _): return .reopen(id: id, reason: r, pre: live)
-        case .followUp(let t, let of, let title, let d, _): return .followUp(tempId: t, of: of, title: title, description: d, pre: live)
+        case .followUp(let t, let of, let title, let d, _, let minutes): return .followUp(tempId: t, of: of, title: title, description: d, pre: live, estimateMinutes: minutes)
         default: return op
         }
     }
@@ -2750,7 +2796,7 @@ final class IntakeService: ObservableObject {
         for n in skipping where n < ops.count {
             switch ops[n] {
             case .createBead(let b): goneTemps.insert(b.tempId)
-            case .followUp(let t, _, _, _, _): goneTemps.insert(t)
+            case .followUp(let t, _, _, _, _, _): goneTemps.insert(t)
             default: break
             }
         }
@@ -2769,7 +2815,7 @@ final class IntakeService: ObservableObject {
         case .addEdge(let from, let to, _):
             [from, to].compactMap { if case .existing(let id) = $0 { id } else { nil } }
         case .editBead(let id, _, _, _), .reopen(let id, _, _): [id]
-        case .followUp(_, let of, _, _, _): [of]
+        case .followUp(_, let of, _, _, _, _): [of]
         }
     }
 

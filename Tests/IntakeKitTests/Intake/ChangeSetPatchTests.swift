@@ -19,6 +19,17 @@ final class ChangeSetPatchTests: XCTestCase {
         XCTAssertEqual(out.graphObservedAt, at)
     }
 
+    func testAReplaceWithoutEstimateKeepsTheOldOne() throws {
+        let b = base([.createBead(NewBead(tempId: "a", title: "A", description: "d", estimateMinutes: 30)),
+                      .createBead(NewBead(tempId: "b", title: "B", description: "d", estimateMinutes: 20))])
+        let patch = ChangeSetPatch(replace: [
+            .init(index: 0, op: .createBead(NewBead(tempId: "a", title: "A2", description: "d"))),
+            .init(index: 1, op: .createBead(NewBead(tempId: "b", title: "B2", description: "d", estimateMinutes: 45)))])
+        let out = try patch.apply(to: b).get()
+        XCTAssertEqual(out.ops, [.createBead(NewBead(tempId: "a", title: "A2", description: "d", estimateMinutes: 30)),
+                                 .createBead(NewBead(tempId: "b", title: "B2", description: "d", estimateMinutes: 45))])
+    }
+
     func testAnEmptyPatchChangesNothing() throws {
         let b = base([task("a"), edge("new:a", "fd-1")])
         XCTAssertEqual(try ChangeSetPatch().apply(to: b).get(), b)

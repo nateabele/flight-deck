@@ -105,6 +105,10 @@ public struct TaskSetDiff: Equatable, Sendable {
         check("Kind of change", origin(a.origin), origin(b.origin))
         check("Type", a.type, b.type)
         check("Priority", a.priority.map { "P\($0)" }, b.priority.map { "P\($0)" })
+        // An edit's new estimate is its "New estimate" line; the same change is not said twice.
+        if a.edits?.estimateMinutes == b.edits?.estimateMinutes {
+            check("Estimate", a.estimateMinutes.map { "\($0) min" }, b.estimateMinutes.map { "\($0) min" })
+        }
         check("Labels", a.labels.joined(separator: ", "), b.labels.joined(separator: ", "))
         check("Task kind", a.taskKind, b.taskKind)
         check("Description", a.description, b.description)
@@ -113,6 +117,7 @@ public struct TaskSetDiff: Equatable, Sendable {
         check("New description", a.edits?.description, b.edits?.description)
         check("New acceptance", a.edits?.acceptance, b.edits?.acceptance)
         check("New priority", a.edits?.priority.map { "P\($0)" }, b.edits?.priority.map { "P\($0)" })
+        check("New estimate", a.edits?.estimateMinutes.map { "\($0) min" }, b.edits?.estimateMinutes.map { "\($0) min" })
         check("Delivery", a.delivery.map(delivery), b.delivery.map(delivery))
         check("Reopen reason", a.reason, b.reason)
         return out

@@ -14,6 +14,8 @@ protocol SwarmBackend: AnyObject {
     func returnToOpen(_ id: String, project: URL) async -> Bool
     func writeBlock(_ block: ExecutionBlock, task: String, existingContext: String?, project: URL) async -> Bool
     func releaseReservations(agent: String, project: URL) async -> Bool
+    /// Minutes of wall-clock work for one agent, from claim to close (`br update --estimate`).
+    func setEstimate(_ id: String, minutes: Int, project: URL) async -> Bool
 }
 
 /// `br`/`am` through the same `FlywheelProcessRunner` seam Observe and release use. Every call
@@ -84,5 +86,9 @@ final class BrSwarmBackend: SwarmBackend {
 
     func releaseReservations(agent: String, project: URL) async -> Bool {
         await run(amPath, ["file_reservations", "release", project.path, agent], project)?.exitCode == 0
+    }
+
+    func setEstimate(_ id: String, minutes: Int, project: URL) async -> Bool {
+        await run(brPath, ["update", id, "--estimate", "\(minutes)"], project)?.exitCode == 0
     }
 }

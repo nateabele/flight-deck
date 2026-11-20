@@ -235,6 +235,41 @@ final class RoundPromptsTests: XCTestCase {
         XCTAssertFalse(RoundPrompts.dedup(context(), changeSetFile: "/i/cs.json").contains("The human steering this plan says:"))
     }
 
+    private let calibration = EstimateCalibration(sampleCount: 7, ratio: 1.5, medianByKind: ["ui": 40])
+
+    /// The five prompts that write estimates, by stage name.
+    private func calibrationPrompts(_ c: RoundContext) -> [(String, String)] {
+        let revision = Revision(number: 1, note: "n", chosen: [], locked: [], droppedSignatures: [])
+        return [
+            ("encode", RoundPrompts.encode(c, planFile: "/i/plan.md")),
+            ("polish", RoundPrompts.polish(c, planFile: "/i/plan.md", changeSetFile: "/i/cs.json", round: 1)),
+            ("freshEyes", RoundPrompts.freshEyes(c, planFile: "/i/plan.md", changeSetFile: "/i/cs.json")),
+            ("dedup", RoundPrompts.dedup(c, changeSetFile: "/i/cs.json")),
+            ("revise", RoundPrompts.revise(c, planFile: "/i/plan.md", changeSetFile: "/i/cs.json", revision: revision,
+                                           base: ChangeSet(graphObservedAt: observedAt, ops: []), graph: nil)),
+        ]
+    }
+
+    func testEncodeCarriesTheCalibrationBlockWhenThereIsOne() {
+        var c = context()
+        c.calibration = calibration
+        for (stage, p) in calibrationPrompts(c) {
+            XCTAssertTrue(p.contains(calibration.promptBlock), "\(stage): \(p)")
+        }
+    }
+
+    /// The block follows the steering text directly, and a prompt with no calibration has none.
+    func testNoCalibrationAddsNothing() {
+        var c = context(annotations: ["Keep it Mac-only"])
+        for (stage, p) in calibrationPrompts(c) {
+            XCTAssertFalse(p.contains("Estimate calibration"), stage)
+        }
+        c.calibration = calibration
+        for (stage, p) in calibrationPrompts(c) {
+            XCTAssertTrue(p.contains("- Keep it Mac-only\n\n" + calibration.promptBlock), "\(stage): \(p)")
+        }
+    }
+
     // MARK: - Thread decisions (spec §11)
 
     /// Every stage that takes steering also takes what the human decided in ask threads since the

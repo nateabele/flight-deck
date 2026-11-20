@@ -22,7 +22,7 @@ public enum DriftClassifier {
             guard let id = op.existingTarget else { return .holds }
             guard let now = current.beads[id] else { return .impossible(reason: "\(id) no longer exists") }
             let pre: Precondition? = switch op {
-                case .editBead(_, _, let p, _), .reopen(_, _, let p), .followUp(_, _, _, _, let p): p
+                case .editBead(_, _, let p, _), .reopen(_, _, let p), .followUp(_, _, _, _, let p, _): p
                 default: nil }
             guard let pre, pre != now.precondition else { return .holds }
             let who = now.assignee.map { " by \($0)" } ?? ""

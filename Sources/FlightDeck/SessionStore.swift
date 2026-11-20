@@ -2811,8 +2811,13 @@ final class SessionStore: ObservableObject {
         ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("FlightDeck-swarms-\(UUID().uuidString)", isDirectory: true)
 
+    /// Every swarm log as decoded, shared by the ETA coordinator, calibration and a stopped swarm's
+    /// actuals, so an unchanged log is decoded once.
+    private(set) lazy var swarmLogCache = SwarmLogCache(store: SwarmStore(root: resolvedSwarmsRoot))
+
     private var swarmServiceStorage: SwarmService?
     private var swarmChangeForward: AnyCancellable?
+    private var etaChangeForward: AnyCancellable?
 
     /// The routing/capacity conformers (L3-R/L3-U), set by the integration branch or the Debug
     /// fixture backend. Forwarded to the service whenever it changes.
@@ -2853,7 +2858,10 @@ final class SessionStore: ObservableObject {
                 HeldReservation(pattern: $0.file, holder: $0.holder, since: $0.since == .distantPast ? nil : $0.since)
             }
         }
-        service.onChange = { [weak self] in self?.scheduleSwarmRefresh() }
+        service.onChange = { [weak self] in
+            self?.scheduleSwarmRefresh()
+            self?.syncETAs()
+        }
         service.sendText = { [weak self] text, session in
             guard let self else { return "Flight Deck is shutting down." }
             return Self.blockerReplyError(self.submitPrompt(text, token: UUID(), to: session))
@@ -2875,6 +2883,52 @@ final class SessionStore: ObservableObject {
         // The service is lazy and usually built after the graph is installed (first launch,
         // restore, or the sidebar), so the hand-off half of the graph attaches here.
         flightControlGraph?.attach(swarm: service)
+        // A restored swarm announces no change, so its ETAs start here.
+        syncETAs()
+        // The header chip shows the ETA: it redraws when a snapshot moves (an event, never a tick).
+        // The phone's swarm card shows it too, so the swarm summaries refresh with it.
+        etaChangeForward = etaCoordinator.$snapshots.dropFirst().sink { [weak self] _ in
+            self?.objectWillChange.send()
+            self?.scheduleSwarmRefresh()
+        }
+    }
+
+    /// Flight Control's live ETAs and wave trigger (spec §8.1), synced from the swarm's changes.
+    /// Every closure resolves through `self` at call time, and the coordinator asks only about
+    /// intake swarms, so a Mac that never runs one never builds `intakeService` for it.
+    private(set) lazy var etaCoordinator: ETACoordinator = {
+        // The triage graph a released intake's tasks were written against, read once per intake.
+        // A read that found none is not kept: the next ask reads again.
+        var graphs: [UUID: GraphSnapshot] = [:]
+        let triageGraph: (UUID) -> GraphSnapshot? = { [weak self] id in
+            if let cached = graphs[id] { return cached }
+            let graph = self?.intakeService.triageGraph(id)
+            graphs[id] = graph
+            return graph
+        }
+        return ETACoordinator(deps: ETACoordinator.Deps(
+            intake: { [weak self] id in self?.intakeService.intake(id) },
+            taskSet: { [weak self] id, live in self?.intakeService.releasedTaskSet(id, graph: triageGraph(id), live: live) },
+            watchIDs: { [weak self] id in self?.intakeService.releasedWatchIDs(id, graph: triageGraph(id)) ?? [] },
+            watcher: { [weak self] project, ids in self?.intakeService.releasedTaskWatcher(project: project, ids: ids) },
+            logs: { [weak self] ids in self?.swarmLogCache.logs(ids) ?? [] },
+            reestimate: { [weak self] request, onStart, isOpen in
+                guard let self, let service = self.swarmServiceStorage else { return .deferred("no swarm") }
+                // The run's log lines go to the intake's current swarm.
+                let swarms = service.store
+                return await self.intakeService.reestimate(request.intake, wave: request.wave, label: request.label,
+                                                           set: request.set, actuals: request.actuals, now: self.now(),
+                                                           backend: service.backend, onStart: onStart, isOpen: isOpen,
+                                                           log: { swarms.append($0, swarm: request.swarm) })
+            },
+            markReestimated: { [weak self] id, waves in self?.intakeService.markReestimated(id, waves: waves) },
+            noteApplied: { [weak self] id, label in self?.intakeService.noteReestimateApplied(id, wave: label) },
+            now: { [weak self] in self?.now() ?? Date() }))
+    }()
+
+    private func syncETAs() {
+        guard let service = swarmServiceStorage else { return }
+        etaCoordinator.sync(records: service.allRecords)
     }
 
     /// What a blocked task card says when its reply did not go; nil when it went or was queued.
@@ -2956,10 +3010,14 @@ final class SessionStore: ObservableObject {
         // Resolved at each call, like `encodeRouting`: the swarm is lazy too, and wiring these from
         // `useSwarmService` instead would build this service on every Mac that runs a swarm.
         service.phoneBlockers = { [weak self] project in self?.swarmServiceIfBuilt?.blockers(project: project) ?? [:] }
+        service.etaSnapshot = { [weak self] id in self?.etaCoordinator.snapshots[id] }
         service.phoneSendBlockerReply = { [weak self] text, session in
             self?.swarmServiceIfBuilt?.sendBlockerReply(text, to: session) ?? "No swarm is running on this Mac."
         }
         service.accountResolver = accounts
+        // Each swarm's log lives in the swarm store, decoded again only once its file moves.
+        service.swarmLogs = { [weak self] ids in self?.swarmLogCache.logs(ids) ?? [] }
+        service.cachedSwarmActuals = { [weak self] ids in self?.swarmLogCache.actuals(ids) ?? TaskActuals() }
         // Triage's visual offer lists the kinds the person's providers can make (wave 2). Only
         // the app names a state directory, so a store a test builds offers none.
         if intakesRoot != nil {
@@ -3131,7 +3189,9 @@ final class SessionStore: ObservableObject {
         var next: [Repo.ID: WireSwarm?] = [:]
         for repo in repos {
             next[repo.id] = swarmServiceStorage.flatMap { service in
-                service.record(forProject: repo.url.path).flatMap { SwarmWireProjection.wire($0, service: service) }
+                service.record(forProject: repo.url.path).flatMap {
+                    SwarmWireProjection.wire($0, service: service, eta: { self.etaCoordinator.snapshots[$0] })
+                }
             }
         }
         let events = SwarmWireProjection.changes(from: swarmSummaries, to: next)

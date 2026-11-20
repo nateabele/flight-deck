@@ -1,3 +1,4 @@
+import FleetKit
 import IntakeKit
 import SwiftUI
 
@@ -20,15 +21,18 @@ struct ReviewBar: View {
     /// The drift count was clicked: select the next drifted task.
     var onNextDrifted: () -> Void = {}
     var onRetry: () -> Void = {}
+    /// The review's tasks simulated at the default cap (`IntakeService.reviewETA`); nil with no estimate.
+    var eta: ETAResult?
     /// Whose inspector field has the keyboard, when one does: ⌘↩ commits that field instead.
     @ObservedObject var tasks: TaskFocusModel
 
     @State private var releasing = false
+    @State private var showsETA = false
     @State private var expanded: Bool
 
     init(service: IntakeService, intake: Intake, review: ReleaseReview?, loadFailed: Bool = false,
          expanded: Bool = false, onDiscard: (() -> Void)? = nil, onNextDrifted: @escaping () -> Void = {},
-         onRetry: @escaping () -> Void = {}, tasks: TaskFocusModel = TaskFocusModel()) {
+         onRetry: @escaping () -> Void = {}, eta: ETAResult? = nil, tasks: TaskFocusModel = TaskFocusModel()) {
         self.service = service
         self.intake = intake
         self.review = review
@@ -36,6 +40,7 @@ struct ReviewBar: View {
         self.onDiscard = onDiscard
         self.onNextDrifted = onNextDrifted
         self.onRetry = onRetry
+        self.eta = eta
         self.tasks = tasks
         _expanded = State(initialValue: expanded)
     }
@@ -47,7 +52,8 @@ struct ReviewBar: View {
     /// and export off the last read.
     private var model: ReviewBarModel {
         ReviewBarModel(ops: ops, drift: review?.drift ?? [:], dropped: intake.droppedOps, confirmed: intake.confirmedDrift,
-                       titles: review?.titles ?? [:], export: review?.export, exportRefusal: review?.exportRefusal)
+                       titles: review?.titles ?? [:], export: review?.export, exportRefusal: review?.exportRefusal,
+                       eta: eta, calibration: service.cachedCalibration(project: intake.projectPath))
     }
 
     private var busy: Bool { releasing || intake.state == .releasing }
@@ -134,6 +140,20 @@ struct ReviewBar: View {
             if let dropped = model.droppedLine {
                 Text("·").foregroundStyle(.tertiary)
                 Text(dropped).foregroundStyle(.secondary)
+            }
+            if let line = model.etaLine {
+                Text("·").foregroundStyle(.tertiary)
+                Button(line) { showsETA.toggle() }
+                    .buttonStyle(.link)
+                    .foregroundStyle(.secondary)
+                    .popover(isPresented: $showsETA, arrowEdge: .top) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(model.etaDetails, id: \.self) { Text($0).font(.callout) }
+                        }
+                        .padding(12)
+                        .accessibilityIdentifier("review-bar-eta-details")
+                    }
+                    .accessibilityIdentifier("review-bar-eta")
             }
             if let drift = model.driftCount {
                 Text("·").foregroundStyle(.tertiary)
