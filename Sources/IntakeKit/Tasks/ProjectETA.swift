@@ -95,6 +95,10 @@ extension TaskSet {
 /// to the cap in scheduler order, so it neither waits on a wave's unrelated long task nor runs
 /// a wave wider than the cap at once. Pure and deterministic.
 public enum ProjectETA {
+    /// The agents a plan is simulated at before a swarm picks its own: the review bar, the phone's
+    /// review, and the launch sheet's cap until it is moved.
+    public static let defaultCap = 3
+
     public static func simulate(_ input: ETAInput, waves: [String: Int] = [:]) -> ETAResult {
         // A NaN or negative time would stall or rewind the clock: every time is cleaned first.
         let tasks = input.tasks.map { task in

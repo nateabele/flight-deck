@@ -165,6 +165,20 @@ final class TaskSetTests: XCTestCase {
         XCTAssertEqual(unestimated.node("new:t1")?.estimateMinutes, 25)
     }
 
+    /// In review an edit's planned estimate is what the card shows, not the one the triage graph
+    /// read; once released the live tracker's value is the truth again.
+    func testAnEditsPlannedEstimateWinsOverTheGraphsInReview() {
+        let estimated = GraphSnapshot(beads: ["fd-9": BeadSnapshot(id: "fd-9", title: "Font", status: "open", estimatedMinutes: 30)])
+        let edit = ChangeOp.editBead(id: "fd-9", set: FieldSet(estimateMinutes: 45), pre: open, delivery: nil)
+        XCTAssertEqual(TaskSet(changeSet: set([edit]), graph: estimated).node("fd-9")?.estimateMinutes, 45)
+        let untouched = ChangeOp.editBead(id: "fd-9", set: FieldSet(title: "Font"), pre: open, delivery: nil)
+        XCTAssertEqual(TaskSet(changeSet: set([untouched]), graph: estimated).node("fd-9")?.estimateMinutes, 30,
+                       "an edit that leaves the estimate shows the task's own")
+        let released = TaskSet(changeSet: set([edit]), graph: estimated,
+                               live: ["fd-9": BeadSnapshot(id: "fd-9", title: "Font", status: "open", estimatedMinutes: 60)])
+        XCTAssertEqual(released.node("fd-9")?.estimateMinutes, 60, "released, the live value wins")
+    }
+
     func testLiveStatusViaIdMap() {
         let tasks = TaskSet(changeSet: set(chain), graph: graph,
                             live: ["fd-40": BeadSnapshot(id: "fd-40", title: "Store", status: "closed", assignee: "bo"),

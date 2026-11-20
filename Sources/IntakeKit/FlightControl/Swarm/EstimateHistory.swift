@@ -54,9 +54,13 @@ public struct EstimateHistory: Sendable {
         return LockedAppend.lines(of: data).compactMap { try? Self.decoder.decode(EstimateChange.self, from: $0) }
     }
 
-    /// The latest `to` at or before `date` for `task`.
+    /// The latest `to` at or before `date` for `task`; of changes at the same instant, the last
+    /// one in file order.
     public static func estimate(of task: String, at date: Date, in changes: [EstimateChange]) -> Int? {
-        // `<=` so that of two changes at the same instant the later one in file order wins.
-        changes.filter { $0.task == task && $0.at <= date }.max { $0.at <= $1.at }?.to
+        var latest: EstimateChange?
+        for change in changes where change.task == task && change.at <= date {
+            if latest.map({ change.at >= $0.at }) ?? true { latest = change }
+        }
+        return latest?.to
     }
 }

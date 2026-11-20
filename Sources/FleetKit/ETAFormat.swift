@@ -3,7 +3,9 @@ import Foundation
 /// The ETA text shared by the Mac released bar and the phone cards.
 public enum ETAFormat {
     /// "~25m", "~1h", "~2h 45m". Rounds to 5 under 60, to 15 at 60 and above; never below "~5m".
+    /// A non-finite value counts as 0.
     public static func duration(_ minutes: Double) -> String {
+        let minutes = minutes.isFinite ? minutes : 0
         let step = minutes >= 60 ? 15.0 : 5.0
         let rounded = max(5, Int((minutes / step).rounded(.toNearestOrAwayFromZero) * step))
         if rounded < 60 { return "~\(rounded)m" }
@@ -22,19 +24,26 @@ public enum ETAFormat {
     }
 
     /// Queued: "~25m" (fallback estimate: "~?"). Running: "18m / ~25m" (elapsed floored to
-    /// whole minutes, unrounded). Done: "32m (est ~25m)", or "32m" with no estimate.
+    /// whole minutes, unrounded). Done: "32m (est ~25m)", or "32m" with no estimate. The estimate
+    /// is rounded as `duration` rounds it. A non-finite elapsed or actual is not available.
     public static func badge(estimate: Int?, isFallback: Bool, elapsed: Double?, actual: Double?) -> Badge {
-        let est = estimate.map { isFallback ? "~?" : "~\($0)m" }
-        if let actual {
-            let done = "\(Int(actual))m"
+        let est = estimate.map { isFallback ? "~?" : duration(Double($0)) }
+        if let actual = actual.flatMap(wholeMinutes) {
+            let done = "\(actual)m"
             return Badge(text: est.map { "\(done) (est \($0))" } ?? done, overrun: false)
         }
-        if let elapsed {
-            let running = "\(Int(elapsed))m"
-            let overrun = !isFallback && estimate.map { elapsed > Double($0) } == true
+        if let elapsed = elapsed.flatMap(wholeMinutes) {
+            let running = "\(elapsed)m"
+            // Judged on the minutes shown: "25m / ~25m" is not over.
+            let overrun = !isFallback && estimate.map { elapsed > $0 } == true
             return Badge(text: est.map { "\(running) / \($0)" } ?? running, overrun: overrun)
         }
         return Badge(text: est ?? "", overrun: false)
+    }
+
+    /// A time taken, as whole minutes: floored, a negative one 0; nil when it is not finite.
+    public static func wholeMinutes(_ minutes: Double) -> Int? {
+        minutes.isFinite ? Int(max(minutes, 0).rounded(.down)) : nil
     }
 
     /// "Wave 2 · ~40m"; `span` nil → "Wave 2"; with `total`, "Wave 2 of 3 · ~40m". `wave` is 1-based.

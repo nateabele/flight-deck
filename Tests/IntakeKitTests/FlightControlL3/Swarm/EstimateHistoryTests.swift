@@ -45,6 +45,19 @@ final class EstimateHistoryTests: XCTestCase {
         XCTAssertEqual(EstimateHistory.estimate(of: "b1", at: t0, in: changes.reversed()), 20)
     }
 
+    /// The latest date wins wherever it sits in the file; of equal dates, the last one written.
+    func testTheLatestChangeWinsWhateverTheFileOrder() {
+        let t1 = t0.addingTimeInterval(10)
+        let changes = [
+            EstimateChange(task: "b1", from: nil, to: 20, source: "plan", reason: nil, at: t1),
+            EstimateChange(task: "b1", from: 20, to: 35, source: "review", reason: nil, at: t0),
+            EstimateChange(task: "b1", from: 35, to: 40, source: "review", reason: nil, at: t1),
+            EstimateChange(task: "b1", from: 40, to: 45, source: "review", reason: nil, at: t0),
+        ]
+        XCTAssertEqual(EstimateHistory.estimate(of: "b1", at: t1, in: changes), 40)
+        XCTAssertEqual(EstimateHistory.estimate(of: "b1", at: t0, in: changes), 45)
+    }
+
     func testAGarbageLineIsSkipped() throws {
         let history = EstimateHistory(intakeDirectory: directory)
         let change = EstimateChange(task: "b1", from: nil, to: 20, source: "plan", reason: nil, at: t0)

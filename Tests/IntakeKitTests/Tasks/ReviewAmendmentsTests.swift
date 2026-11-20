@@ -71,6 +71,20 @@ final class ReviewAmendmentsTests: XCTestCase {
         XCTAssertEqual(r.patch, ChangeSetPatch(), "a refused edit leaves the patch alone")
     }
 
+    /// Words, not "can't be edited here": the field is editable, the text is not minutes.
+    func testANonNumericEstimateAsksForWholeMinutes() {
+        var r = ReviewAmendments(base: base, patch: nil)
+        for bad in ["abc", "2.5", "20m"] {
+            XCTAssertThrowsError(try r.set(.estimate, to: bad, at: 0), bad) {
+                XCTAssertEqual($0 as? ReviewEditError, .estimateNotWholeMinutes)
+                XCTAssertEqual(($0 as? ReviewEditError)?.message, "Enter the estimate in whole minutes.")
+            }
+        }
+        XCTAssertThrowsError(try r.set(.priority, to: "high", at: 0)) {
+            XCTAssertEqual($0 as? ReviewEditError, .notEditable, "priority keeps its own refusal")
+        }
+    }
+
     func testDropTaskCascadesToItsFollowUps() {
         let cs = ChangeSet(graphObservedAt: at, ops: [
             task("a"), .followUp(tempId: "fu", of: "new:a", title: "L", description: "d", pre: open, estimateMinutes: nil),

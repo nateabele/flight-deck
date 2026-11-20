@@ -57,6 +57,20 @@ final class TaskSetDiffTests: XCTestCase {
         XCTAssertEqual(entries(diff, .changed).first?.fields, [.init(field: "Estimate", old: "25 min", new: "40 min")])
     }
 
+    /// An edit that changes only its estimate is one line, "New estimate", not that and "Estimate"
+    /// too, whether or not the task already had an estimate.
+    func testAnEditsEstimateChangeIsOneLine() {
+        let open = Precondition(status: "open", assignee: nil)
+        func edit(_ minutes: Int?) -> ChangeOp {
+            .editBead(id: "fd-9", set: FieldSet(title: "Font", estimateMinutes: minutes), pre: open, delivery: nil)
+        }
+        for graph in [self.graph, GraphSnapshot(beads: ["fd-9": BeadSnapshot(id: "fd-9", title: "Font", status: "open",
+                                                                             estimatedMinutes: 30)])] {
+            let diff = TaskSetDiff(from: plan([edit(nil)], graph: graph), to: plan([edit(45)], graph: graph))
+            XCTAssertEqual(entries(diff, .changed).first?.fields, [.init(field: "New estimate", old: nil, new: "45 min")])
+        }
+    }
+
     func testTheFirstGraphIsAllAddedAndExistingTasksAreNeverAddedOrRemoved() {
         let new = plan([task("t1", "One"), .addEdge(from: .new("t1"), to: .existing("fd-12"), kind: .blocks)])
         let first = TaskSetDiff(from: plan([]), to: new)

@@ -240,7 +240,11 @@ public struct TaskSet: Equatable, Sendable {
             let snapshot = (live != nil ? beadID.flatMap { live?[$0] } : nil) ?? (isCreate ? nil : graph?.beads[id])
             node.rawStatus = snapshot?.status
             node.holder = snapshot?.assignee
-            node.estimateMinutes = snapshot?.estimatedMinutes ?? node.estimateMinutes
+            // Released, the live value is the truth; in review an edit's planned estimate is what
+            // the plan says, over the one the triage graph read.
+            if live != nil || node.edits?.estimateMinutes == nil {
+                node.estimateMinutes = snapshot?.estimatedMinutes ?? node.estimateMinutes
+            }
             node.closeReason = snapshot?.closeReason
             if isCreate { node.releasedID = beadID }
 

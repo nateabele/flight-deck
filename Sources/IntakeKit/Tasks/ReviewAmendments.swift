@@ -238,7 +238,7 @@ public struct ReviewAmendments: Equatable, Sendable {
         func estimate() throws(ReviewEditError) -> Int? {
             let text = value?.trimmingCharacters(in: .whitespaces) ?? ""
             if text.isEmpty { return nil }
-            guard let minutes = Int(text) else { throw .notEditable }
+            guard let minutes = Int(text) else { throw .estimateNotWholeMinutes }
             guard ChangeSetValidator.estimateRange.contains(minutes) else {
                 throw .invalid(.estimateOutOfRange(op: index, minutes: minutes))
             }
@@ -325,6 +325,8 @@ public enum ReviewEditError: Error, Equatable, Sendable {
     case notEditable
     case duplicateEdge
     case emptyTitle
+    /// An estimate that is not a whole number.
+    case estimateNotWholeMinutes
 
     public var message: String {
         switch self {
@@ -332,6 +334,7 @@ public enum ReviewEditError: Error, Equatable, Sendable {
         case .notEditable: "that can't be edited here"
         case .duplicateEdge: "that dependency is already in the plan"
         case .emptyTitle: "a task needs a title"
+        case .estimateNotWholeMinutes: "Enter the estimate in whole minutes."
         }
     }
 }

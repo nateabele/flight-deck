@@ -39,6 +39,36 @@ final class ETAFormatTests: XCTestCase {
         XCTAssertEqual(ETAFormat.badge(estimate: nil, isFallback: false, elapsed: nil, actual: 32).text, "32m")
     }
 
+    /// A badge's estimate is rounded like every other ETA (spec §5), in all three states.
+    func testBadgeEstimatesAreRounded() {
+        for (minutes, shown) in [(23, "~25m"), (90, "~1h 30m"), (240, "~4h")] {
+            XCTAssertEqual(ETAFormat.badge(estimate: minutes, isFallback: false, elapsed: nil, actual: nil).text, shown)
+            XCTAssertEqual(ETAFormat.badge(estimate: minutes, isFallback: false, elapsed: 10, actual: nil).text, "10m / \(shown)")
+            XCTAssertEqual(ETAFormat.badge(estimate: minutes, isFallback: false, elapsed: nil, actual: 32).text, "32m (est \(shown))")
+        }
+    }
+
+    func testNonFiniteAndNegativeTimesNeverTrap() {
+        XCTAssertEqual(ETAFormat.duration(.nan), "~5m")
+        XCTAssertEqual(ETAFormat.duration(.infinity), "~5m")
+        XCTAssertEqual(ETAFormat.duration(-.infinity), "~5m")
+        XCTAssertEqual(ETAFormat.badge(estimate: 25, isFallback: false, elapsed: .nan, actual: nil),
+                       .init(text: "~25m", overrun: false), "a non-finite elapsed is not available")
+        XCTAssertEqual(ETAFormat.badge(estimate: 25, isFallback: false, elapsed: 12, actual: .infinity).text, "12m / ~25m",
+                       "a non-finite actual is not available")
+        XCTAssertEqual(ETAFormat.badge(estimate: 25, isFallback: false, elapsed: -3, actual: nil).text, "0m / ~25m")
+        XCTAssertEqual(ETAFormat.badge(estimate: 25, isFallback: false, elapsed: nil, actual: -1).text, "0m (est ~25m)")
+        XCTAssertNil(ETAFormat.wholeMinutes(.nan))
+        XCTAssertEqual(ETAFormat.wholeMinutes(-2), 0)
+        XCTAssertEqual(ETAFormat.wholeMinutes(18.9), 18)
+    }
+
+    /// The badge shows whole minutes, so overrun is judged on them: 25.5 against 25 reads "25m".
+    func testOverrunIsJudgedOnTheFlooredElapsed() {
+        XCTAssertFalse(ETAFormat.badge(estimate: 25, isFallback: false, elapsed: 25.5, actual: nil).overrun)
+        XCTAssertTrue(ETAFormat.badge(estimate: 25, isFallback: false, elapsed: 26, actual: nil).overrun)
+    }
+
     func testWaveLabel() {
         XCTAssertEqual(ETAFormat.waveLabel(2, span: 38), "Wave 2 · ~40m")
         XCTAssertEqual(ETAFormat.waveLabel(2, span: nil), "Wave 2")
