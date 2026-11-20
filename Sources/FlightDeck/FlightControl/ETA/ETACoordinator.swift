@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import IntakeKit
+import os
 
 /// Flight Control's live ETAs and the wave trigger (spec §8.1). It owns one `ReleasedTaskWatcher`
 /// per intake swarm that is running, paused or draining, so neither depends on a view being on
@@ -59,6 +60,9 @@ final class ETACoordinator: ObservableObject {
         /// `onStart` came: the snapshot shows it.
         var started = false
     }
+
+    private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "eta")
+    private static let signposter = OSSignposter(logger: logger)
 
     private let deps: Deps
     private var watches: [UUID: Watch] = [:]
@@ -133,14 +137,21 @@ final class ETACoordinator: ObservableObject {
         let actuals = TaskActuals.build(deps.logs(intake.swarmIDs))
         let record = watch.record
         let cap = ProjectETA.effectiveCap(cap: record.cap, poolCaps: record.poolCaps)
+        let started = ContinuousClock.now
+        let signpost = Self.signposter.beginInterval("simulate")
         guard let input = ProjectETA.input(set: set, released: true, cap: cap,
                                            ranking: record.ranking, overhead: actuals.overheadMinutes ?? 1,
                                            elapsed: { actuals.elapsed($0, now: now) }) else {
+            Self.signposter.endInterval("simulate", signpost)
             if snapshots[id] != nil { snapshots[id] = nil }
             return
         }
         let result = ProjectETA.simulate(input, waves: Dictionary(set.nodes.map { ($0.id, $0.wave) },
                                                                   uniquingKeysWith: { first, _ in first }))
+        Self.signposter.endInterval("simulate", signpost)
+        let spent = started.duration(to: .now).components
+        let millis = Double(spent.seconds) * 1000 + Double(spent.attoseconds) / 1e15
+        Self.logger.info("simulate \(set.nodes.count, privacy: .public) tasks in \(millis, format: .fixed(precision: 2), privacy: .public) ms")
         let progress = WaveProgress.of(set)
 
         // Marked before the run starts, so a relaunch mid-run never fires the wave again.

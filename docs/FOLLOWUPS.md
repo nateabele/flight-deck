@@ -5,6 +5,35 @@ as work lands. Last audited against the tree on **2026-08-11** (master, post ses
 and menu-key-equivalent merges) — every entry below was re-checked against the code, not
 carried forward on trust.
 
+## Task ETAs: what is left (2026-11-20)
+
+The task-ETA feature is on `feat/task-etas` (review bar, launch sheet, released bar, swarm chip,
+phone wire, wave re-estimates). Left:
+- **The live end-to-end check is owed** (plan Task 16, Steps 2 to 4). It needs a Release build,
+  a real swarm and the paired phone, so it waits for the closeout swap:
+  - plan a small intake (about 6 tasks over 3 waves) in a scratch project, release it, and
+    launch with cap 2;
+  - the review bar and launch sheet show an ETA, and the released bar shows "left · done ≈";
+  - after wave 1 closes the swarm log has a `.reestimate` entry, `br show <id> --json` has the
+    new `estimated_minutes`, and the inspector history says "after wave 1";
+  - read the `eta` category's `simulate N tasks in X ms` lines with
+    `log show --predicate 'subsystem == "dev.flightdeck.FlightDeck" AND category == "eta"'`
+    (under 5 ms expected);
+  - count `project.swarm` pushes against closes, claims, re-estimates and pause/resume events
+    (no per-tick pushes);
+  - on the phone, the released card shows the ETA, the wave line and the per-task badges, and
+    the line counts down.
+- **Critical-path-first dispatch.** `ProjectETA` simulates the ready queue in the swarm's rank
+  order, so the ETA is only as good as that order. Dispatching the longest remaining chain first
+  would shorten the real makespan; it needs the simulator and the launcher to share one ordering.
+- **Account headroom is not modelled.** `ProjectETA` takes the cap (and per-pool caps) as the
+  parallelism. It does not know an account's usage limit will pause a lane, so an ETA on a nearly
+  spent account is too early. Feed it the headroom the hand-off driver already reads.
+- **No estimate-accuracy report.** `estimate-history.jsonl` holds every change to a task's estimate
+  (plan, review, re-estimate). Joined to the actual minutes in the swarm log, a report of
+  estimate against actual (per agent, per wave, per re-estimate source) would show whether the
+  calibration and the re-estimates are earning their keep.
+
 ## Parallel permission dialogs: a keyboard answer can leave the next one misnamed (2026-11-15)
 
 `d9549e72c` queues a parallel batch's PermissionRequests and names the oldest, which is the one
