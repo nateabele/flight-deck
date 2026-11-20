@@ -55,10 +55,21 @@ public struct ETAResult: Equatable, Sendable {
 /// a wave wider than the cap at once. Pure and deterministic.
 public enum ProjectETA {
     public static func simulate(_ input: ETAInput, waves: [String: Int] = [:]) -> ETAResult {
-        let tasks = input.tasks
+        // A NaN or negative time would stall or rewind the clock: every time is cleaned first.
+        let tasks = input.tasks.map { task in
+            var task = task
+            switch task.state {
+            case .done: break
+            case .running(let remaining): task.state = .running(remaining: minutes(remaining))
+            case .queued(let work): task.state = .queued(work: minutes(work))
+            case .outside(let finish): task.state = .outside(finish: finish.map(minutes))
+            }
+            return task
+        }
         let cap = max(input.cap, 1)
         let index = Dictionary(tasks.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let deps = tasks.map { Set($0.dependsOn.compactMap { index[$0] }) }
+        // Sorted, so the floor's walk (and its cycle cut) is the same on every run.
+        let deps = tasks.map { Set($0.dependsOn.compactMap { index[$0] }).sorted() }
 
         var finishesAt = [Double](repeating: 0, count: tasks.count)
         var holdsSlot = [Bool](repeating: false, count: tasks.count)
@@ -145,7 +156,7 @@ public enum ProjectETA {
     /// The longest `dependsOn` chain of time left ending at a running or queued task, with no
     /// cap. A running task and an outside one start their chain (one is under way, the other's
     /// finish is a time from now); a done task adds nothing. A cycle's edge back adds nothing.
-    private static func longestChain(_ tasks: [ETAInput.Task], deps: [Set<Int>]) -> Double {
+    private static func longestChain(_ tasks: [ETAInput.Task], deps: [[Int]]) -> Double {
         var memo = [Double?](repeating: nil, count: tasks.count)
         var visiting = [Bool](repeating: false, count: tasks.count)
         func chain(_ i: Int) -> Double {
@@ -206,11 +217,10 @@ public enum ProjectETA {
             if node.status == .done || node.status == .deferred {
                 return ETAInput.Task(id: node.id, dependsOn: deps, state: .done)
             }
-            let minutes = node.estimateMinutes ?? node.taskKind.flatMap { byKind[$0] }.flatMap(lowerMedian) ?? setMedian
-            let estimate = Double(minutes)
+            let estimate = Double(node.estimateMinutes ?? node.taskKind.flatMap { byKind[$0] }.flatMap(lowerMedian) ?? setMedian)
             let state: ETAInput.State = node.status == .inProgress
-                ? .running(remaining: max(estimate - (elapsed(node.taskID) ?? 0), 0.1 * estimate, 1))
-                : .queued(work: estimate + overhead)
+                ? .running(remaining: max(estimate - minutes(elapsed(node.taskID) ?? 0), 0.1 * estimate, 1))
+                : .queued(work: estimate + minutes(overhead))
             return ETAInput.Task(id: node.id, dependsOn: deps, state: state, isFallback: node.estimateMinutes == nil)
         }
 
@@ -228,6 +238,9 @@ public enum ProjectETA {
     public static func effectiveCap(cap: Int, poolCaps: [String: Int]) -> Int {
         max(1, poolCaps.isEmpty ? cap : min(cap, poolCaps.values.reduce(0, +)))
     }
+
+    /// A time the simulation can trust: finite and not negative; anything else counts as 0.
+    private static func minutes(_ value: Double) -> Double { value.isFinite ? max(value, 0) : 0 }
 
     /// The lower median, for an even count; nil for none.
     private static func lowerMedian(_ values: [Int]) -> Int? {

@@ -92,6 +92,37 @@ final class ProjectETATests: XCTestCase {
         XCTAssertEqual(reordered.start, ["b": 0, "a": 20])
     }
 
+    func testADeadlockWaitsForAPendingOutsideTask() {
+        let input = ETAInput(tasks: [ETAInput.Task(id: "fd-9", state: .outside(finish: 30)),
+                                     queued("a", 10, after: ["b"]), queued("b", 20, after: ["a"])], cap: 1)
+        let result = ProjectETA.simulate(input)
+        // The cycle is only forced once nothing else (here the outside task) can still finish.
+        XCTAssertEqual(result.start, ["a": 30, "b": 40])
+        XCTAssertEqual(result.makespan, 60)
+    }
+
+    /// a(1) waits on b and c, which wait on each other; e(1000) waits on b.
+    private var tangle: ETAInput {
+        ETAInput(tasks: [queued("a", 1, after: ["b", "c"]), queued("b", 10, after: ["c"]),
+                         queued("c", 100, after: ["b"]), queued("e", 1000, after: ["b"])], cap: 3)
+    }
+
+    func testTheFloorOfACycleIsTheSameOnEveryRun() {
+        // Walked from a, then its dependencies in `tasks` order: b → c, cut at c → b.
+        XCTAssertEqual(ProjectETA.simulate(tangle).floor, 1110)
+    }
+
+    func testABadTimeNeverStallsTheClock() {
+        let bad = ETAInput(tasks: [ETAInput.Task(id: "r", state: .running(remaining: -.infinity)),
+                                   queued("a", .nan), queued("b", -5, after: ["a"]), queued("c", 10, after: ["b"]),
+                                   ETAInput.Task(id: "fd-9", state: .outside(finish: .nan)), queued("d", 5, after: ["fd-9"])],
+                           cap: 1)
+        let result = ProjectETA.simulate(bad)
+        XCTAssertEqual(result.makespan, 15)
+        XCTAssertEqual(result.start, ["r": 0, "a": 0, "b": 0, "c": 0, "d": 10])
+        XCTAssertEqual(result.floor, 10)
+    }
+
     func testWaveSpansAreFirstStartToLastFinish() {
         let input = ETAInput(tasks: [ETAInput.Task(id: "gone", state: .done), queued("a", 10), queued("b", 60),
                                      queued("c", 10, after: ["a"])], cap: 3)
@@ -147,6 +178,36 @@ final class ProjectETATests: XCTestCase {
         XCTAssertEqual(eta.order, ["new:b", "new:a", "new:c"])
         let result = ProjectETA.simulate(eta)
         XCTAssertEqual(result.start, ["new:b": 0, "new:a": 10, "new:c": 20])
+    }
+
+    func testAMissingPriorityGoesLast() throws {
+        // A follow-up carries no priority; the create after it, even at P4, dispatches first.
+        let followUp = ChangeOp.followUp(tempId: "f", of: "fd-1", title: "F", description: "d",
+                                         pre: Precondition(status: "closed", assignee: nil), estimateMinutes: 10)
+        let set = tasks([followUp, create("a", minutes: 10, priority: 4)])
+        XCTAssertNil(set.node("new:f")?.priority)
+        XCTAssertEqual(try XCTUnwrap(input(set)).order, ["new:a", "new:f"])
+    }
+
+    func testADeferredTaskIsDone() {
+        let set = tasks([create("a", minutes: 10), create("b", minutes: 20)],
+                        live: ["fd-a": BeadSnapshot(id: "fd-a", title: "A", status: "deferred")],
+                        idMap: ["a": "fd-a", "b": "fd-b"])
+        XCTAssertEqual(state("new:a", in: input(set, released: true)), .done)
+        XCTAssertEqual(state("new:b", in: input(set, released: true)), .queued(work: 20))
+    }
+
+    func testANaNOverheadAndElapsedStillFinish() throws {
+        let working = BeadSnapshot(id: "fd-a", title: "A", status: "in_progress")
+        let set = tasks([create("a", minutes: 20), create("b", minutes: 10), blocks("b", on: .new("a"))],
+                        live: ["fd-a": working], idMap: ["a": "fd-a", "b": "fd-b"])
+        let eta = try XCTUnwrap(ProjectETA.input(set: set, released: true, cap: 1, ranking: [], overhead: .nan,
+                                                 elapsed: { _ in .nan }))
+        XCTAssertEqual(state("new:a", in: eta), .running(remaining: 20))
+        XCTAssertEqual(state("new:b", in: eta), .queued(work: 10))
+        let result = ProjectETA.simulate(eta)
+        XCTAssertTrue(result.makespan.isFinite)
+        XCTAssertEqual(result.makespan, 30)
     }
 
     func testReleasedCountsOnlyTheTasksTheReleaseCreated() {
@@ -206,6 +267,7 @@ final class ProjectETATests: XCTestCase {
         XCTAssertEqual(first, second)
         let waves = Dictionary(uniqueKeysWithValues: set.nodes.map { ($0.id, $0.wave) })
         XCTAssertEqual(ProjectETA.simulate(first, waves: waves), ProjectETA.simulate(second, waves: waves))
+        XCTAssertEqual(ProjectETA.simulate(tangle), ProjectETA.simulate(tangle))
     }
 
     func testPerfOn150Tasks() throws {
