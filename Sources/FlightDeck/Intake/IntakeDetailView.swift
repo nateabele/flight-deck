@@ -481,8 +481,8 @@ struct IntakeDetailView: View {
 
     /// Reads the released tasks' live status for as long as the Tasks view stays up, then stops.
     private func watchReleasedTasks() async {
-        guard let key = releasedWatchKey, let tasks = reviewTasks else { return }
-        let ids = ReleasedTaskWatcher.watchedIDs(idMap: key.idMap, tasks: tasks, triage: service.triageGraph(intake.id))
+        guard releasedWatchKey != nil, reviewTasks != nil else { return }
+        let ids = service.releasedWatchIDs(intake.id, graph: service.triageGraph(intake.id))
         let watcher = service.releasedTaskWatcher(project: intake.projectPath, ids: ids)
         // The last read stays up after the watch ends: the bar's gauge still reads true on Plan.
         await watcher.follow { liveTasks = $0 }
@@ -494,6 +494,10 @@ struct IntakeDetailView: View {
     private func refreshReviewTasks() {
         guard let key = reviewTasksKey else {
             reviewTasks = nil
+            return
+        }
+        if intake.state == .released || intake.state == .partiallyReleased {
+            reviewTasks = service.releasedTaskSet(intake.id, graph: service.triageGraph(intake.id), live: key.live, blocked: key.blocked)
             return
         }
         let set = TaskSet.review(amendments: key.amendments, graph: service.triageGraph(intake.id), drift: key.drift,

@@ -50,6 +50,18 @@ public struct ETAResult: Equatable, Sendable {
     public var unestimated: Int
 }
 
+extension TaskSet {
+    /// The tasks the swarm runs for this plan: the non-dropped ones it creates or follows up (once
+    /// `released`, only those the release created). The one rule the project ETA and the wave
+    /// progress share.
+    public func swarmNodes(released: Bool) -> [Node] {
+        nodes.filter { node in
+            let isCreate = switch node.origin { case .new, .followUp: true; case .edit, .reopen, .existing: false }
+            return isCreate && !node.isDropped && (!released || node.releasedID != nil)
+        }
+    }
+}
+
 /// The project ETA (spec §6): the swarm simulated as list scheduling, the ready queue filled up
 /// to the cap in scheduler order, so it neither waits on a wave's unrelated long task nor runs
 /// a wave wider than the cap at once. Pure and deterministic.
@@ -184,10 +196,7 @@ public enum ProjectETA {
     /// `Node.taskID`. Nil when no swarm task has an estimate.
     public static func input(set: TaskSet, released: Bool, cap: Int, ranking: [String],
                              overhead: Double, elapsed: (String) -> Double?) -> ETAInput? {
-        let swarm = set.nodes.filter { node in
-            let isCreate = switch node.origin { case .new, .followUp: true; case .edit, .reopen, .existing: false }
-            return isCreate && !node.isDropped && (!released || node.releasedID != nil)
-        }
+        let swarm = set.swarmNodes(released: released)
         guard let setMedian = lowerMedian(swarm.compactMap(\.estimateMinutes)) else { return nil }
         var byKind: [String: [Int]] = [:]
         for node in swarm {

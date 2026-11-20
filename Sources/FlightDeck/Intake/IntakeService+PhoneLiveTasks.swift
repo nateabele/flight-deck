@@ -66,10 +66,8 @@ extension IntakeService {
             return watch
         }
         endPhoneWatch(i.id)
-        guard let am = amendments(i.id) else { return nil }
-        let graph = phoneTriageGraph(i.id)
-        let tasks = TaskSet.review(amendments: am, graph: graph, idMap: release.idMap, partial: i.state == .partiallyReleased)
-        let ids = ReleasedTaskWatcher.watchedIDs(idMap: release.idMap, tasks: tasks, triage: graph)
+        guard amendments(i.id) != nil else { return nil }
+        let ids = releasedWatchIDs(i.id, graph: phoneTriageGraph(i.id))
         let watch = PhoneReleasedWatch(watcher: releasedTaskWatcher(project: i.projectPath, ids: ids), ids: ids,
                                        idMap: release.idMap, lastAsked: at)
         phoneWatches[i.id] = watch

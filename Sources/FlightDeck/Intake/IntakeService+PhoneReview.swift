@@ -98,13 +98,10 @@ extension IntakeService {
     /// when the read lands, and the phone reads again.
     private func liveReview(_ i: Intake) -> WireReleaseReview {
         var review = releasedReview(i)
-        guard let am = amendments(i.id), let release = i.release else { return review }
+        guard let am = amendments(i.id), i.release != nil else { return review }
         let live = phoneLiveTasks(i)
         let blockers = phoneBlockers(i.projectPath)
-        let set = TaskSet.review(amendments: am, graph: phoneTriageGraph(i.id), live: live, idMap: release.idMap,
-                                 partial: i.state == .partiallyReleased)
-        let marked = blockers.isEmpty ? set : set.markingAgentBlocked(Set(blockers.keys))
-        let tasks = reviseDiff(i.id).map { Self.markingRevised(marked, by: $0) } ?? marked
+        guard let tasks = releasedTaskSet(i.id, graph: phoneTriageGraph(i.id), live: live, blocked: Set(blockers.keys)) else { return review }
         review.tasks = tasks.nodes.compactMap {
             wireTask($0, in: tasks, intake: i, amendments: am, blocker: $0.isAgentBlocked ? blockers[$0.taskID] : nil)
         }

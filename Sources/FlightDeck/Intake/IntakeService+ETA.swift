@@ -51,6 +51,33 @@ extension IntakeService {
 
     static let calibrationFile = "calibration.json"
 
+    // MARK: - The released task set
+
+    /// The released plan's tasks: the change set over `graph` (the triage graph) with no drift (it
+    /// is answered once released), the live snapshots and the release's ids, the agent-blocked
+    /// tasks marked, and, after a send-back, what its Revise round changed marked revised. The one
+    /// builder for the Mac's Tasks view and the phone's. Nil unless the intake is released (whole
+    /// or partway) and has amendments.
+    func releasedTaskSet(_ id: UUID, graph: GraphSnapshot?, live: [String: BeadSnapshot]?,
+                         blocked: Set<String> = []) -> TaskSet? {
+        guard let set = releasedBaseSet(id, graph: graph, live: live) else { return nil }
+        let marked = blocked.isEmpty ? set : set.markingAgentBlocked(blocked)
+        return reviseDiff(id).map { Self.markingRevised(marked, by: $0) } ?? marked
+    }
+
+    /// What a released intake's watcher reads (`ReleasedTaskWatcher.watchedIDs`) over the same set.
+    func releasedWatchIDs(_ id: UUID, graph: GraphSnapshot?) -> Set<String> {
+        guard let release = intake(id)?.release, let set = releasedBaseSet(id, graph: graph, live: nil) else { return [] }
+        return ReleasedTaskWatcher.watchedIDs(idMap: release.idMap, tasks: set, triage: graph)
+    }
+
+    private func releasedBaseSet(_ id: UUID, graph: GraphSnapshot?, live: [String: BeadSnapshot]?) -> TaskSet? {
+        guard let i = intake(id), i.state == .released || i.state == .partiallyReleased,
+              let release = i.release, let am = amendments(id) else { return nil }
+        return TaskSet.review(amendments: am, graph: graph, live: live, idMap: release.idMap,
+                              partial: i.state == .partiallyReleased)
+    }
+
     /// One sample per task the intake created that a swarm claimed and closed, and that has an
     /// estimate as of its first claim.
     private func calibrationSamples(_ intake: Intake) -> [EstimateCalibration.Sample] {
