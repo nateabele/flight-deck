@@ -1,0 +1,61 @@
+import Foundation
+
+/// One change to a task's estimate: what it was, what it became, and who changed it.
+public struct EstimateChange: Codable, Equatable, Sendable {
+    /// The bead id.
+    public var task: String
+    public var from: Int?
+    public var to: Int
+    /// `plan`, `review`, `intake:<uuid>` or `reestimate:<wave>`.
+    public var source: String
+    public var reason: String?
+    public var at: Date
+
+    public init(task: String, from: Int?, to: Int, source: String, reason: String? = nil, at: Date) {
+        self.task = task; self.from = from; self.to = to
+        self.source = source; self.reason = reason; self.at = at
+    }
+}
+
+/// The append-only record of every estimate a plan set or changed, one JSON object per line in
+/// `<intake directory>/estimate-history.jsonl`. It lets a later view ask what a task's estimate
+/// was at any moment, not just what it is now.
+public struct EstimateHistory: Sendable {
+    public let fileURL: URL
+
+    public init(intakeDirectory: URL) {
+        fileURL = intakeDirectory.appendingPathComponent("estimate-history.jsonl")
+    }
+
+    // ISO-8601 dates, as `SwarmStore` writes its log.
+    private static let encoder: JSONEncoder = {
+        let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.sortedKeys]; return e
+    }()
+    private static let decoder: JSONDecoder = {
+        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d
+    }()
+
+    public func append(_ changes: [EstimateChange]) throws {
+        guard !changes.isEmpty else { return }
+        var out = Data()
+        for change in changes {
+            out.append(try Self.encoder.encode(change))
+            out.append(0x0A)
+        }
+        try LockedAppend.withLockedFile(fileURL) { handle, _ in
+            try handle.seekToEnd()
+            try handle.write(contentsOf: out)
+        }
+    }
+
+    /// Every change in file order; a line that does not decode is skipped.
+    public func read() -> [EstimateChange] {
+        guard let data = try? Data(contentsOf: fileURL) else { return [] }
+        return LockedAppend.lines(of: data).compactMap { try? Self.decoder.decode(EstimateChange.self, from: $0) }
+    }
+
+    /// The latest `to` at or before `date` for `task`.
+    public static func estimate(of task: String, at date: Date, in changes: [EstimateChange]) -> Int? {
+        changes.filter { $0.task == task && $0.at <= date }.max { $0.at < $1.at }?.to
+    }
+}

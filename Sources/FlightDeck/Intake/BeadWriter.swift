@@ -86,6 +86,7 @@ struct BeadWriter {
             catch let error as ExecutionBlockError { return .failed("\(description): \(error.message)") }
             catch { return .failed("\(description): \(error)") }
             if let context { args += ["--agent-context", context] }
+            if let minutes = bead.estimateMinutes { args += ["-e", "\(minutes)"] }
             args += ["--actor", actor, "--json"]
             switch await exec(args, description: description, project: project) {
             case .failure(let error): return .failed(error.message)
@@ -117,6 +118,7 @@ struct BeadWriter {
             if let value = set.description { args += ["--description", value] }
             if let acceptance = set.acceptance { args += ["--acceptance-criteria", acceptance] }
             if let priority = set.priority { args += ["-p", String(priority)] }
+            if let minutes = set.estimateMinutes { args += ["--estimate", "\(minutes)"] }
             args += ["--actor", actor]
             switch await exec(args, description: description, project: project) {
             case .failure(let error): return .failed(error.message)

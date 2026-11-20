@@ -2689,6 +2689,13 @@ final class IntakeService: ObservableObject {
         let outcome = await BeadWriter(runner: processRunner, brPath: brPath, actor: actor, planSlug: planSlug)
             .apply(steps, project: i.projectPath, agentContexts: contexts)
 
+        // What landed is recorded even when the release stopped partway. A failed history write
+        // must not fail a release whose tasks are already written.
+        let changes = Self.estimateChanges(steps: steps, applied: outcome.applied, idMap: outcome.idMap,
+                                           ops: validated.changeSet.ops, stable: kept.map { stable[$0] },
+                                           reviewEdited: am.editedFields, live: current, intake: id, at: now())
+        try? EstimateHistory(intakeDirectory: directory(id)).append(changes)
+
         // The plan is ordered and BeadWriter stops at the first failure, so exactly
         // `steps[..<applied]` landed. A notice says "this bead changed", so it goes only to
         // holders of edits whose `update` step is in that prefix; the holder of an edit that
