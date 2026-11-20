@@ -56,19 +56,31 @@ extension IntakeService {
     /// `set` (the review's tasks, as the task views show them) simulated at `cap` agents, nothing
     /// started and no ranking (spec §9.1); nil when no task the plan creates has an estimate. Its
     /// waves are the tasks' own, as the Graph's bands read them.
-    nonisolated static func reviewETA(_ set: TaskSet, cap: Int = 3) -> ETAResult? {
-        guard let input = ProjectETA.input(set: set, released: false, cap: cap, ranking: [], overhead: 1,
+    /// `released` reads a released set (only the tasks the release created run); `only` limits it to
+    /// those task ids (`Node.taskID`) and what they wait on.
+    nonisolated static func reviewETA(_ set: TaskSet, cap: Int = 3, released: Bool = false, only: Set<String>? = nil) -> ETAResult? {
+        guard var input = ProjectETA.input(set: set, released: released, cap: cap, ranking: [], overhead: 1,
                                            elapsed: { _ in nil }) else { return nil }
+        if let only { input = input.restricted(to: Set(set.nodes.filter { only.contains($0.taskID) }.map(\.id))) }
         return ProjectETA.simulate(input, waves: Dictionary(set.nodes.map { ($0.id, $0.wave) }, uniquingKeysWith: { first, _ in first }))
     }
 
-    /// The intake's tasks, as a launch would run them, simulated at `cap` agents; nil when none has an
-    /// estimate. A released intake's tasks are its released set, else the review's.
-    func launchETA(_ id: UUID, cap: Int) -> ETAResult? {
-        let graph = triageGraph(id)
-        let set = releasedTaskSet(id, graph: graph, live: nil)
-            ?? amendments(id).map { TaskSet.review(amendments: $0, graph: graph) }
-        return set.flatMap { Self.reviewETA($0, cap: cap) }
+    /// The launch sheet's ETA for the released tasks `only`, at a cap. The task set is built once, on
+    /// the first ask: `known` (the ETA coordinator's last set, live statuses in) when it has one, else
+    /// the released set over the last live read. With no live read, only an intake no swarm has run is
+    /// known to be untouched; any other has nothing to say, and the closure answers nil.
+    func launchETA(_ id: UUID, only: Set<String>, known: @escaping () -> TaskSet?) -> (Int) -> ETAResult? {
+        final class Built { var set: TaskSet?? }
+        let built = Built()
+        return { [weak self] cap in
+            if built.set == nil { built.set = .some(known() ?? self?.untrackedLaunchSet(id)) }
+            return (built.set ?? nil).flatMap { Self.reviewETA($0, cap: cap, released: true, only: only) }
+        }
+    }
+
+    private func untrackedLaunchSet(_ id: UUID) -> TaskSet? {
+        guard let intake = intake(id), intake.swarmIDs.isEmpty || phoneLastLive[id] != nil else { return nil }
+        return releasedTaskSet(id, graph: triageGraph(id), live: phoneLastLive[id])
     }
 
     /// Every change to a task's estimate this intake's plans made, in the order they were made.

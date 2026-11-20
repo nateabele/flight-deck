@@ -34,6 +34,35 @@ public struct ETAInput: Equatable, Sendable {
     }
 }
 
+extension ETAInput {
+    /// Only `ids` and what they wait on (a launch of some of a swarm's tasks). A task outside `ids`
+    /// that is not done is somebody else's work: it takes no slot, finishing when it would have
+    /// (a running one) or counted as unestimated (a queued one).
+    public func restricted(to ids: Set<String>) -> ETAInput {
+        let byID = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var keep = Set<String>()
+        var stack = ids.filter { byID[$0] != nil }.sorted()
+        while let id = stack.popLast() {
+            guard keep.insert(id).inserted, let task = byID[id] else { continue }
+            stack += task.dependsOn
+        }
+        let kept = tasks.filter { keep.contains($0.id) }.map { task -> Task in
+            var task = task
+            task.dependsOn = task.dependsOn.filter(keep.contains)
+            if !ids.contains(task.id) {
+                switch task.state {
+                case .running(let remaining): task.state = .outside(finish: remaining)
+                case .queued: task.state = .outside(finish: nil)
+                case .done, .outside: break
+                }
+                task.isFallback = false
+            }
+            return task
+        }
+        return ETAInput(tasks: kept, cap: cap, order: order.filter(ids.contains))
+    }
+}
+
 public struct ETAResult: Equatable, Sendable {
     /// Minutes from now until the last running or queued task finishes.
     public var makespan: Double

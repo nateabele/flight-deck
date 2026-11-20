@@ -349,6 +349,26 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         XCTAssertLessThan(perRun, .milliseconds(5))
     }
 
+    /// The launch sheet's ETA: the live set when there is one (done work is not left), only the tasks
+    /// launched (others wait as outside work), and the set built once however many caps are asked.
+    func testLaunchETAUsesTheLiveSetAndTheSubsetAndBuildsOnce() throws {
+        let svc = service(runner())
+        let set = TaskGaugeTests.snapshot(paused: false).set   // a (done) <- b 45 <- c 30 <- d 30
+        let ids = set.nodes.reduce(into: [String: String]()) { $0[$1.id] = $1.taskID }
+        var builds = 0
+        let all = svc.launchETA(UUID(), only: Set(ids.values), known: { builds += 1; return set })
+        XCTAssertEqual(try XCTUnwrap(all(3)).makespan, 108, accuracy: 0.001, "b, c and d with a minute each of overhead; the done task takes none")
+        XCTAssertEqual(try XCTUnwrap(all(1)).makespan, 108, accuracy: 0.001)
+        XCTAssertEqual(builds, 1)
+
+        let tail = svc.launchETA(UUID(), only: [ids["new:c"]!, ids["new:d"]!], known: { set })
+        let result = try XCTUnwrap(tail(3))
+        XCTAssertEqual(result.makespan, 62, accuracy: 0.001, "b is not launched: it is somebody else's, counted not timed")
+        XCTAssertEqual(result.waitingOutside, 1)
+
+        XCTAssertNil(svc.launchETA(UUID(), only: [], known: { nil })(3), "no set known for an unknown intake")
+    }
+
     func testReviewETAIsNilWithNoEstimateAndHistoryReadsBack() throws {
         let id = try reviewIntake()
         let svc = service(runner())

@@ -41,6 +41,22 @@ final class ProjectETATests: XCTestCase {
         XCTAssertEqual(result.floor, 60)
     }
 
+    func testRestrictedKeepsTheSubsetAndWhatItWaitsOn() {
+        var running = queued("r", 0)
+        running.state = .running(remaining: 8)
+        let input = ETAInput(tasks: [queued("a", 10), queued("b", 20, after: ["a"]), running, queued("x", 40)],
+                             cap: 3, order: ["a", "b", "x"])
+        let subset = input.restricted(to: ["b"])
+        XCTAssertEqual(subset.tasks.map(\.id), ["a", "b"], "the unrelated tasks drop")
+        XCTAssertEqual(subset.tasks[0].state, .outside(finish: nil), "a queued dependency outside the subset is somebody else's")
+        XCTAssertEqual(subset.order, ["b"])
+        let result = ProjectETA.simulate(subset)
+        XCTAssertEqual(result.makespan, 20)
+        XCTAssertEqual(result.waitingOutside, 1)
+        XCTAssertEqual(ProjectETA.simulate(input.restricted(to: ["a", "b"])).makespan, 30, "in the subset, it runs")
+        XCTAssertEqual(input.restricted(to: ["r"]).tasks.first?.state, .running(remaining: 8))
+    }
+
     func testAWaveWiderThanTheCapSerializes() {
         let result = ProjectETA.simulate(ETAInput(tasks: (1...6).map { queued("t\($0)", 10) }, cap: 3))
         XCTAssertEqual(result.makespan, 20)

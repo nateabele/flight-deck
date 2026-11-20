@@ -61,17 +61,39 @@ final class LaunchSheetModelTests: XCTestCase {
         XCTAssertNil(reason("fx-valid"))
     }
 
-    func testTheEtaFollowsTheCap() throws {
+    func testTheEtaFollowsTheCap() async throws {
         let (rig, service, allReady, _) = try rig()
         let base = TaskGaugeTests.snapshot(paused: false).result
         let model = LaunchSheetModel(request: SwarmLaunchRequest(project: project, filter: .intake(id: UUID(), tasks: ["fx-pinned"]), title: "p"),
                                      backend: rig.backend, service: service, registry: service.registry, now: { rig.now },
                                      eta: { cap in var result = base; result.makespan = Double(420 / cap); return result })
+        await model.load()
         model.cap = 1
         XCTAssertEqual(model.etaLine, "~7h")
         model.cap = 6
         XCTAssertEqual(model.etaLine, "~1h 15m")
-        XCTAssertNil(allReady.etaLine,"every ready task has no estimate to give")
+        await allReady.load()
+        XCTAssertNil(allReady.etaLine, "every ready task has no estimate to give")
+    }
+
+    /// The view reads `etaLine` on every body evaluation: the simulation runs on load and on a
+    /// new cap, once each, however often it is read.
+    func testTheEtaIsNotRecomputedByReads() async throws {
+        let (rig, service, _, _) = try rig()
+        let base = TaskGaugeTests.snapshot(paused: false).result
+        var calls: [Int] = []
+        let model = LaunchSheetModel(request: SwarmLaunchRequest(project: project, filter: .intake(id: UUID(), tasks: ["fx-pinned"]), title: "p"),
+                                     backend: rig.backend, service: service, registry: service.registry, now: { rig.now },
+                                     eta: { cap in calls.append(cap); return base })
+        XCTAssertNil(model.etaLine)
+        XCTAssertEqual(calls, [], "nothing runs before load")
+        await model.load()
+        for _ in 0..<50 { _ = model.etaLine }
+        XCTAssertEqual(calls, [3])
+        model.cap = 4
+        for _ in 0..<50 { _ = model.etaLine }
+        model.cap = 3
+        XCTAssertEqual(calls, [3, 4], "a cap seen before is remembered")
     }
 
     func testTheIntakeFilterLimitsTheRows() async throws {

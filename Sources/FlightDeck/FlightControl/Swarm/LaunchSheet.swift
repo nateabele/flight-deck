@@ -57,7 +57,7 @@ final class LaunchSheetModel: ObservableObject {
     @Published private(set) var agents: [AgentID] = []
     @Published private(set) var loading = false
     @Published private(set) var error: String?
-    @Published var cap: Int = 3
+    @Published var cap: Int = 3 { didSet { if cap != oldValue { refreshETA() } } }
     @Published var poolCaps: [String: Int] = [:]
 
     let request: SwarmLaunchRequest
@@ -85,8 +85,17 @@ final class LaunchSheetModel: ObservableObject {
         serviceChanges = service.$revision.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
-    /// "~2h 45m": the intake's tasks at the chosen cap, which moves it; nil when there is nothing to estimate.
-    var etaLine: String? { eta?(cap).map { ETAFormat.duration($0.makespan) } }
+    /// "~2h 45m": the intake's tasks at the chosen cap, which moves it; nil when there is nothing to
+    /// estimate. Set by `refreshETA` (the first `load`, then each cap), never by a view's body.
+    @Published private(set) var etaLine: String?
+    private var etaByCap: [Int: String?] = [:]
+    private var etaLoaded = false
+
+    private func refreshETA() {
+        guard etaLoaded, let eta else { return }
+        if etaByCap[cap] == nil { etaByCap[cap] = .some(eta(cap).map { ETAFormat.duration($0.makespan) }) }
+        etaLine = etaByCap[cap] ?? nil
+    }
 
     /// The project's swarm that is not stopped. The service runs one swarm per project, so while
     /// it exists Launch cannot start another: the sheet says so instead of doing nothing.
@@ -132,6 +141,8 @@ final class LaunchSheetModel: ObservableObject {
     }
 
     func load() async {
+        etaLoaded = true
+        refreshETA()
         loading = true
         defer { loading = false }
         guard let deps = service.dependencies else { error = "Flight Control routing is not connected yet."; return }
