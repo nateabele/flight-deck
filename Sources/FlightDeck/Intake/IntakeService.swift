@@ -384,8 +384,8 @@ final class IntakeService: ObservableObject {
     private(set) var latestTapes: [UUID: Tape] = [:]
 
     private let store: IntakeStore
-    private let headless: HeadlessRunner
-    private let processRunner: FlywheelProcessRunner
+    let headless: HeadlessRunner
+    let processRunner: FlywheelProcessRunner
     private let brPath: String, bvPath: String, amPath: String
     /// The shared beat the released tasks' watcher registers on.
     private let watchClock: WatchClock?

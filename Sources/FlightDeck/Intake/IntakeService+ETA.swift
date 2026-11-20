@@ -19,7 +19,7 @@ extension IntakeService {
     static let calibrationTTL: TimeInterval = 5 * 60
 
     /// `calibration(project:)`, reused for `calibrationTTL`.
-    private func cachedCalibration(project: String) -> EstimateCalibration? {
+    func cachedCalibration(project: String) -> EstimateCalibration? {
         let key = Self.projectKey(project)
         if let hit = calibrationCache[key], now().timeIntervalSince(hit.computedAt) < Self.calibrationTTL {
             return hit.value
