@@ -251,3 +251,12 @@ Plan architecture view (`docs/superpowers/specs/2026-11-12-plan-architecture-vie
 
 - [ ] Unverified. A plan reader on a Mac with this build draws the `fd-arch` block as the viewer: filter, chips, rows open and close by tap, task chips shown under the rows and doing nothing.
 - [ ] Unverified. From a Mac without this build, the same fence shows as the plain code block.
+
+## Blocked swarm tasks
+
+Unit tests cover the form, the scan, the service and the badges; nothing below was driven by hand.
+
+- [ ] Unverified. On the larkOS released intake, the tasks whose agents said BLOCKED: (`larkos-lg6`, `larkos-1r1`, `larkos-4jz`) show a red Blocked badge and red dot on the graph, board and outline after a relaunch.
+- [ ] Unverified. Selecting one shows the Blocked section first in the inspector: the agent's line, a Reply box, Open Tab and Send.
+- [ ] Unverified. Send types the reply into the agent's tab; the badge goes when the agent starts working and comes back if it blocks again.
+- [ ] Unverified. A block with an `fd-blocked` form shows radio buttons, checkboxes and labelled fields; the sent prompt lists every field in order.

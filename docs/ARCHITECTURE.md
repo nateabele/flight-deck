@@ -3903,6 +3903,30 @@ appearance and applies `ArchTone` (brightness and saturation times 0.9, in HSB);
 - *Phone.* `WireIntakeDetail.arch` gates it (set by `IntakeDetailProjection`); `TimelineSegmenter.clamp(arch:)` makes `.arch(body:)`
   segments, drawn by `ArchBlockCard`. `WireIntakePlan.archTasks` (entry key to shown task ids) carries the chips, which select nothing.
 
+### Blocked swarm tasks (`BlockerForm`, `SwarmService.blockers(project:)`, `BlockedSection`)
+
+A swarm agent that cannot go on writes one `BLOCKED: <reason>` line and stops (`TaskPrompt`). When a person can unblock it
+with answers, it puts an `fd-blocked` fence right after that line: JSON `{"fields":[{id, label, kind, options}]}` with kinds
+`choice` (radio buttons), `multi` (checkboxes), `check` (one checkbox), `text` and `longText`. `BlockerForm.parse` drops
+fields it cannot show (no label, unknown kind, a choice with fewer than two options) and caps a form at 12 fields of 10 options.
+The prompt tells agents never to ask for a secret value as a field.
+
+- `AgentOutputScan` emits `.blocked(text)` then `.blockerForm(form)` from the same assistant text; `SwarmService.recordSignals`
+  keeps them per session in `SessionSignals`, a new `.blocked` dropping the old form.
+- A block ends when the tab starts a new turn: `SessionStore`'s status writer calls `SwarmService.agentStartedTurn` on every
+  edge to `.busy`. A sent reply clears it at once.
+- The transcript watchers start at a file's end, so after a relaunch the service reads the last 512 KB of each swarm agent's
+  transcript once (`seedBlock`, off the main actor) and takes the block the agent's last assistant text declares
+  (`AgentOutputScan.lastBlock`). `blockEpoch` stops a read that lands after a live change from writing over it.
+- `blockers(project:)` returns task id → `TaskBlocker` for agents that hold a task, have an open tab, said BLOCKED: and sit idle.
+  `IntakeDetailView` (released intakes) re-reads it on the service's `revision`, marks the task set
+  (`TaskSet.markingAgentBlocked`, by `Node.taskID`; never a done task) and hands `TaskInspector` a `BlockedTaskContext`.
+- Cards: a red "Blocked" badge and red status dot on the graph, board and outline; "blocked" on the graph card's line. The
+  dependency-wait status keeps its orange "blocked".
+- The inspector's Blocked section shows the agent's line, the fields, a free-text note ("Reply" when there is no form), Open
+  Tab and Send (⌘↩). Send types `BlockerReply.text` into the agent's tab through `submitPrompt`; an unanswered field reads
+  "(no answer)", so a skipped question is never read as a no.
+
 ## Visual providers (`Packages/HostKit/.../Providers/`, `Sources/ProviderKit/`)
 
 A provider is a folder with `provider.toml`. P3 core is the loader, trust, sandbox, checker and
