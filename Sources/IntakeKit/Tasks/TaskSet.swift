@@ -61,6 +61,11 @@ public struct TaskSet: Equatable, Sendable {
         /// The `fd-arch` entry keys the task cites (`NewBead.archRefs`); empty for a task that
         /// cites nothing, and for any task but a created one. What the inspector scopes by.
         public var archRefs: [String] = []
+        /// The swarm agent working on it said BLOCKED: and waits on a person
+        /// (`markingAgentBlocked`). Set from the swarm, never by `TaskSet.init`.
+        public var isAgentBlocked = false
+        /// The id br knows the task by: the released id of a created task, else its own.
+        public var taskID: String { releasedID ?? id }
     }
 
     public struct Edge: Hashable, Sendable {
@@ -273,6 +278,18 @@ public struct TaskSet: Equatable, Sendable {
     }
 
     public func node(_ id: String) -> Node? { position[id].map { nodes[$0] } }
+
+    /// Marks the tasks (by `Node.taskID`) whose swarm agent waits on a person. A task that is
+    /// done stays unmarked: its block is over, whatever the agent said last.
+    public func markingAgentBlocked(_ taskIDs: Set<String>) -> TaskSet {
+        var out = self
+        out.nodes = nodes.map { node in
+            var node = node
+            node.isAgentBlocked = node.status != .done && taskIDs.contains(node.taskID)
+            return node
+        }
+        return out
+    }
 
     private func resolve(_ ids: [String]?) -> [Node] {
         Set((ids ?? []).compactMap { position[$0] }).sorted().map { nodes[$0] }

@@ -497,7 +497,7 @@ struct TaskGraphCanvas: View {
     /// created, and no origin for an existing task.
     static func accessibilityLabel(_ node: TaskSet.Node) -> String {
         let origin = originWord(node.origin)?.lowercased()
-        return ([node.title, TaskItemStyle.shownID(node), origin, statusWord(node.status), "wave \(node.wave + 1)", driftBadge(node.drift)?.text.lowercased()]
+        return ([node.title, TaskItemStyle.shownID(node), origin, node.isAgentBlocked ? "blocked, waiting on you" : statusWord(node.status), "wave \(node.wave + 1)", driftBadge(node.drift)?.text.lowercased()]
             .compactMap { $0 }).joined(separator: ", ")
     }
 
@@ -526,7 +526,13 @@ struct TaskGraphCanvas: View {
         var out: [(text: String, color: Color)] = []
         if let origin = originWord(node.origin) { out.append((origin, outlineColor(node) ?? .secondary)) }
         if let drift = driftBadge(node.drift) { out.append(drift) }
+        if node.isAgentBlocked { out.append(("Blocked", BlockedSection.tint)) }
         return out
+    }
+
+    /// The status dot: red while the task's agent waits on a person, else the status's colour.
+    static func dotColor(_ node: TaskSet.Node) -> Color {
+        node.isAgentBlocked ? BlockedSection.tint : statusColor(node.status)
     }
 
     static func statusWord(_ status: TaskSet.Status) -> String {
@@ -719,14 +725,14 @@ struct TaskGraphCanvas: View {
                 layer.draw(layer.resolve(title), in: rect.insetBy(dx: 10, dy: 6))
                 if struck { strike(rect.insetBy(dx: 10, dy: 0), y: rect.midY, px: px, in: &layer) }
                 // Too small for the badges: a dot on the corner, a fixed size on screen, says it drifted.
-                if let drift = driftBadge(node.drift) {
+                if let drift = node.isAgentBlocked ? (text: "Blocked", color: BlockedSection.tint) : driftBadge(node.drift) {
                     let dot = CGRect(x: rect.maxX - 6 * px, y: rect.minY - 6 * px, width: 12 * px, height: 12 * px)
                     layer.fill(Path(ellipseIn: dot), with: .color(drift.color))
                     layer.stroke(Path(ellipseIn: dot), with: .color(Color(nsColor: .controlBackgroundColor)), lineWidth: 1.5 * px)
                 }
             } else {
                 layer.fill(Path(ellipseIn: CGRect(x: rect.minX + 9, y: rect.minY + 11, width: 8, height: 8)),
-                           with: .color(statusColor(node.status)))
+                           with: .color(dotColor(node)))
                 let title = Text(node.title).font(.system(size: 12, weight: .medium)).foregroundStyle(.primary)
                 layer.draw(layer.resolve(title), in: CGRect(x: rect.minX + 22, y: rect.minY + 6, width: rect.width - 30, height: 30))
                 let sub = Text(subline(node)).font(.system(size: 10)).foregroundStyle(.secondary)
@@ -746,7 +752,8 @@ struct TaskGraphCanvas: View {
     /// one line. No id for a task not yet created: its "New" badge says what it is.
     static func subline(_ node: TaskSet.Node) -> String {
         let holder = node.holder.map { $0.count > 14 ? String($0.prefix(13)) + "…" : $0 }
-        return [TaskItemStyle.shownID(node), node.priority.map { "P\($0)" }, node.type, statusWord(node.status), holder]
+        return [TaskItemStyle.shownID(node), node.priority.map { "P\($0)" }, node.type,
+                node.isAgentBlocked ? "blocked" : statusWord(node.status), holder]
             .compactMap { $0 }.joined(separator: " · ")
     }
 

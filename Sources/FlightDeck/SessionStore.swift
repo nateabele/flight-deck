@@ -2854,6 +2854,17 @@ final class SessionStore: ObservableObject {
             }
         }
         service.onChange = { [weak self] in self?.scheduleSwarmRefresh() }
+        service.sendText = { [weak self] text, session in
+            guard let self else { return "Flight Deck is shutting down." }
+            return Self.blockerReplyError(self.submitPrompt(text, token: UUID(), to: session))
+        }
+        service.openSession = { [weak self] session in self?.selectSession(session) }
+        service.transcriptURL = { [weak self] session in
+            guard let name = self?.session(for: session)?.flywheelIdentity?.agentName,
+                  case .path(let path)? = UsageService.shared.transcriptPointer(for: SessionRef(id: session, agentName: name))?.locator
+            else { return nil }
+            return URL(fileURLWithPath: path)
+        }
         // The hand-off spawn claims through the same backend the swarm does. Captured by value:
         // the service owns the spawner, so capturing the service here would be a retain cycle.
         if let spawner = service.spawner as? StoreSwarmSpawner, spawner.claim == nil {
@@ -2864,6 +2875,19 @@ final class SessionStore: ObservableObject {
         // The service is lazy and usually built after the graph is installed (first launch,
         // restore, or the sidebar), so the hand-off half of the graph attaches here.
         flightControlGraph?.attach(swarm: service)
+    }
+
+    /// What a blocked task card says when its reply did not go; nil when it went or was queued.
+    static func blockerReplyError(_ dispatch: PromptDispatch) -> String? {
+        switch dispatch {
+        case .sent, .queued, .duplicate: nil
+        case .rejected(.empty): "There is nothing to send."
+        case .rejected(.tooLong): "The reply is longer than \(PromptText.maxCharacters) characters. Shorten it."
+        case .rejected(.controlCharacters): "The reply has control characters in it."
+        case .unknownSession: "The agent's tab is closed."
+        case .unsupportedAgent: "Flight Deck can't type into this agent's tab."
+        case .notRunning: "The agent's tab isn't running. Open it, then send again."
+        }
     }
 
     /// A swarm on disk shows its "paused after restart" banner at launch, so the service is built
@@ -12014,6 +12038,9 @@ final class SessionStore: ObservableObject {
             // Flight Deck's own `/reload-plugins` is not activity the row should report.
             if pluginReload.masks(id, from: previous[id]?.activity, to: status.activity, now: stamp) { continue }
             lastActiveAtByID[id] = stamp
+            // A swarm agent's block ends with a new turn, and its card shows once it is idle. Not on
+            // the store's first commit, where a restored tab's first status is no turn at all.
+            if !previous.isEmpty { swarmServiceStorage?.agentActivityChanged(id, busy: status.activity == .busy) }
         }
         let previousOpenPromptAgents = openPromptAgents
         let previousOpenPromptOffers = openPromptOffers

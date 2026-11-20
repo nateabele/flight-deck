@@ -27,6 +27,8 @@ struct TaskInspector: View {
     /// The body of the plan's `fd-arch` blocks (`ArchInspectorSection.body(of:)`); nil when the plan
     /// has none, and the "Architecture" section does not show.
     var archBody: String?
+    /// Released only: a task whose swarm agent waits on a person gets a Blocked section first.
+    var blocked: BlockedTaskContext?
 
     /// The link group whose "+" picker is open.
     @State private var picking: LinkGroup?
@@ -39,10 +41,11 @@ struct TaskInspector: View {
     init(set: TaskSet, id: String?, diff: TaskSetDiff.Entry? = nil, previous: TaskSet? = nil,
          editing: TaskEditActions? = nil, onFieldFocus: @escaping (_ editor: String, _ commit: (() -> Bool)?) -> Void = { _, _ in },
          onSelect: @escaping (String) -> Void, onSendBack: ((_ id: String, _ note: String) -> Void)? = nil,
-         archBody: String? = nil) {
+         archBody: String? = nil, blocked: BlockedTaskContext? = nil) {
         self.set = set; self.id = id; self.diff = diff; self.previous = previous
         self.editing = editing; self.onFieldFocus = onFieldFocus; self.onSelect = onSelect; self.onSendBack = onSendBack
         self.archBody = archBody
+        self.blocked = blocked
     }
 
     var body: some View {
@@ -50,6 +53,11 @@ struct TaskInspector: View {
             let fields = editing == nil || node.isDropped || node.opIndex == nil ? [] : Self.editableFields(node)
             VStack(alignment: .leading, spacing: 10) {
                 header(node)
+                if let blocked, let blocker = blocked.blocker(node) {
+                    // A new block (or another task's) is a fresh form, not the last one's drafts.
+                    BlockedSection(blocker: blocker, send: blocked.send, open: blocked.open)
+                        .id("\(blocker.session)|\(blocker.summary)|\(blocker.form?.fields.map(\.id) ?? [])")
+                }
                 if let editing, let dropped = Self.droppedChange(node, ops: editing.service.reviewOps(editing.intakeID)) {
                     droppedChange(dropped, editing)
                 }
@@ -554,6 +562,7 @@ struct TaskInspector: View {
         case .revised: out.append(("Revised", .purple))
         }
         if node.isDropped { out.append(("Dropped in review", .red)) }
+        if node.isAgentBlocked { out.append(("Blocked", BlockedSection.tint)) }
         switch node.drift {
         case nil, .holds?: break
         case .drifted?: out.append(("Drifted", .orange))

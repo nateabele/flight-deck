@@ -52,7 +52,7 @@ struct TaskOutlineView: View {
                 }
             }
             .frame(width: 14)
-            StatusDot(status: node.status)
+            StatusDot(node: node)
             TaskTitleText(node: node).frame(maxWidth: .infinity, alignment: .leading)
             Text(TaskInspector.statusWord(node.status)).font(.caption2).foregroundStyle(.secondary)
             Text(TaskItemStyle.summary(node)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)

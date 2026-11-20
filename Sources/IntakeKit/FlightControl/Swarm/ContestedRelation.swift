@@ -18,8 +18,12 @@ public struct SessionSignals: Equatable, Sendable {
     public var guardBlockAt: Date?
     public var blocked: String?
     public var blockedAt: Date?
-    public init(guardBlock: GuardBlock? = nil, guardBlockAt: Date? = nil, blocked: String? = nil, blockedAt: Date? = nil) {
+    /// The `fd-blocked` form that came with `blocked`; nil when its message had none.
+    public var blockerForm: BlockerForm?
+    public init(guardBlock: GuardBlock? = nil, guardBlockAt: Date? = nil, blocked: String? = nil, blockedAt: Date? = nil,
+                blockerForm: BlockerForm? = nil) {
         self.guardBlock = guardBlock; self.guardBlockAt = guardBlockAt; self.blocked = blocked; self.blockedAt = blockedAt
+        self.blockerForm = blockerForm
     }
 }
 

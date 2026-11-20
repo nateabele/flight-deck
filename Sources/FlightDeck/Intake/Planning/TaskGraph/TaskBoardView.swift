@@ -63,7 +63,7 @@ struct TaskBoardView: View {
         let selected = state.selection.contains(node.id)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 6) {
-                StatusDot(status: node.status).padding(.top, 4)
+                StatusDot(node: node).padding(.top, 4)
                 TaskTitleText(node: node).frame(maxWidth: .infinity, alignment: .leading)
             }
             Text(TaskItemStyle.summary(node)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)

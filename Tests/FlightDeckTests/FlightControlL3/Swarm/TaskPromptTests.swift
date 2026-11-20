@@ -22,7 +22,21 @@ final class TaskPromptTests: XCTestCase {
             Reserve the files you will edit with Agent Mail before you edit them.
             When the acceptance criteria hold and your work is committed, run `br close fd-3x9`.
             If you are blocked, say so in one line that starts with BLOCKED:, then stop.
-            """)
+            """ + "\n" + TaskPrompt.blockerFormRules)
+    }
+
+    /// The card's form (`BlockerForm`) parses exactly the shape the rules show the agent.
+    func testTheBlockerRulesExampleParsesAsAForm() throws {
+        let rules = TaskPrompt.blockerFormRules
+        XCTAssertFalse(rules.contains("\n"), "one paragraph")
+        let start = try XCTUnwrap(rules.range(of: "{\"fields\""))
+        let end = try XCTUnwrap(rules.range(of: "]}]}"))
+        let json = String(rules[start.lowerBound..<end.upperBound])
+        let form = try XCTUnwrap(BlockerForm.parse(in: "```fd-blocked\n\(json)\n```"))
+        XCTAssertEqual(form.fields, [BlockerField(id: "retention", label: "Audit log retention", kind: .choice,
+                                                  options: ["1 year", "7 years"])])
+        for kind in ["choice", "multi", "check", "text", "longText"] { XCTAssertTrue(rules.contains(kind), kind) }
+        XCTAssertTrue(rules.contains("Never ask for a password, API key or token"))
     }
 
     func testEmptySectionsAreOmitted() {
@@ -47,6 +61,6 @@ final class TaskPromptTests: XCTestCase {
         XCTAssertLessThanOrEqual(text.count, TaskPrompt.budget)
         XCTAssertNil(PromptText.rejection(for: text))
         XCTAssertTrue(text.contains("run `br show fd-1` for the rest"))
-        XCTAssertTrue(text.hasSuffix("If you are blocked, say so in one line that starts with BLOCKED:, then stop."))
+        XCTAssertTrue(text.hasSuffix("If you are blocked, say so in one line that starts with BLOCKED:, then stop.\n" + TaskPrompt.blockerFormRules))
     }
 }
