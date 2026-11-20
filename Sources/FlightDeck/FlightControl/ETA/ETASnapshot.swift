@@ -1,0 +1,58 @@
+import FleetKit
+import Foundation
+import IntakeKit
+
+/// One intake's project ETA as its swarm runs (spec §6, §9): the simulation over the live task
+/// set, the clock time it lands at, the wave progress and the re-estimate state. Built by
+/// `ETACoordinator` on the events that may move it (spec §5), never per tick.
+struct ETASnapshot: Equatable {
+    var result: ETAResult
+    var computedAt: Date
+    /// `computedAt` + the makespan; nil while paused (the work left still shows).
+    var etaAt: Date?
+    var paused: Bool
+    var progress: WaveProgress
+    /// The highest wave re-estimated after, 1-based as "wave n of N" counts (`progress.waves`).
+    var reestimatedAfterWave: Int?
+    var reestimating: Bool
+    var actuals: TaskActuals
+    var set: TaskSet
+    /// Node ids whose time is a median stand-in (`ETAInput.Task.isFallback`).
+    var fallbacks: Set<String>
+    /// Moves only on a spec §5 event: a task's status or estimate, a re-estimate, a pause or resume.
+    private(set) var tag: String
+
+    init(result: ETAResult, computedAt: Date, etaAt: Date?, paused: Bool, progress: WaveProgress,
+         reestimatedAfterWave: Int?, reestimating: Bool, actuals: TaskActuals, set: TaskSet, fallbacks: Set<String>) {
+        self.result = result; self.computedAt = computedAt; self.etaAt = etaAt; self.paused = paused
+        self.progress = progress; self.reestimatedAfterWave = reestimatedAfterWave; self.reestimating = reestimating
+        self.actuals = actuals; self.set = set; self.fallbacks = fallbacks
+        tag = Self.tag(set: set, reestimatedAfterWave: reestimatedAfterWave, reestimating: reestimating, paused: paused)
+    }
+
+    /// The same snapshot with a run starting or ending.
+    func reestimating(_ running: Bool) -> ETASnapshot {
+        ETASnapshot(result: result, computedAt: computedAt, etaAt: etaAt, paused: paused, progress: progress,
+                    reestimatedAfterWave: reestimatedAfterWave, reestimating: running, actuals: actuals,
+                    set: set, fallbacks: fallbacks)
+    }
+
+    /// The node's estimate badge (spec §9.1); nil for a dropped task, or one with nothing to show.
+    func badge(_ node: TaskSet.Node, now: Date) -> ETAFormat.Badge? {
+        guard !node.isDropped else { return nil }
+        let isFallback = fallbacks.contains(node.id)
+        // A fallback reads "~?" whatever its number, so any stands in for the one it lacks.
+        let badge = ETAFormat.badge(estimate: node.estimateMinutes ?? (isFallback ? 0 : nil), isFallback: isFallback,
+                                    elapsed: node.status == .inProgress ? actuals.elapsed(node.taskID, now: now) : nil,
+                                    actual: node.status == .done ? actuals.actual(node.taskID) : nil)
+        return badge.text.isEmpty ? nil : badge
+    }
+
+    /// A digest of each node's status and estimate, in id order, and the run and pause state.
+    static func tag(set: TaskSet, reestimatedAfterWave: Int?, reestimating: Bool, paused: Bool) -> String {
+        let nodes = set.nodes.sorted { $0.id < $1.id }
+            .map { "\($0.id)=\($0.status.rawValue)/\($0.estimateMinutes.map(String.init) ?? "-")" }
+        let text = nodes.joined(separator: ",") + "|\(reestimatedAfterWave.map(String.init) ?? "-")|\(reestimating)|\(paused)"
+        return IntakeDetailProjection.hash(Data(text.utf8))
+    }
+}

@@ -2346,6 +2346,11 @@ final class IntakeService: ObservableObject {
         mutate(intakeID) { if !$0.swarmIDs.contains(swarm) { $0.swarmIDs.append(swarm) } }
     }
 
+    /// Records the waves a re-estimate has fired for, so a relaunch never fires one twice.
+    func markReestimated(_ intakeID: UUID, waves: Set<Int>) {
+        mutate(intakeID) { $0.reestimatedWaves.formUnion(waves) }
+    }
+
     // MARK: - Review edits
 
     /// The change set with the human's review edits over it, or nil without one. Every op has a

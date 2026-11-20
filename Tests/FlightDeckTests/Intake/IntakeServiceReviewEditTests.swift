@@ -156,6 +156,16 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         XCTAssertEqual(service(runner()).intake(id)?.swarmIDs, [first, second])
     }
 
+    func testMarkReestimatedAddsWavesAndSurvivesRelaunch() throws {
+        let id = try reviewIntake(state: .released)
+        let svc = service(runner())
+        svc.markReestimated(id, waves: [0])
+        svc.markReestimated(id, waves: [0, 2])
+        svc.markReestimated(UUID(), waves: [1])   // an unknown intake is a no-op
+        XCTAssertEqual(intake(svc, id).reestimatedWaves, [0, 2])
+        XCTAssertEqual(service(runner()).intake(id)?.reestimatedWaves, [0, 2])
+    }
+
     func testMutatorsNoOpOutsideReview() throws {
         let id = try reviewIntake(state: .released)
         let svc = service(runner())
