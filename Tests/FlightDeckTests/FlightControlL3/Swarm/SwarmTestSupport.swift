@@ -31,6 +31,8 @@ final class FakeSwarmBackend: SwarmBackend {
     /// Tasks whose `returnToOpen` fails (leaving the status untouched) until the test clears them.
     var returnToOpenFails: Set<String> = []
     var details: [String: TaskDetail] = [:]
+    /// Tasks whose `setEstimate` fails (and records nothing).
+    var estimateFails: Set<String> = []
     struct ClaimCall: Equatable { let task: String; let actor: String }
     struct WriteCall: Equatable { let task: String; let block: ExecutionBlock }
     private(set) var readyCalls = 0
@@ -75,6 +77,7 @@ final class FakeSwarmBackend: SwarmBackend {
         released.append(agent); log.add("release \(agent)"); onReleaseReservations?(); return true
     }
     func setEstimate(_ id: String, minutes: Int, project: URL) async -> Bool {
+        if estimateFails.contains(id) { return false }
         estimates.append((id, minutes)); return true
     }
 }

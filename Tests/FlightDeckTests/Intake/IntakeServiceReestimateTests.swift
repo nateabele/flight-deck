@@ -78,7 +78,8 @@ final class IntakeServiceReestimateTests: XCTestCase {
             EstimateChange(task: "fd-3", from: nil, to: 30, source: "plan", at: t0),
         ])
         let live = [
-            "fd-1": BeadSnapshot(id: "fd-1", title: "Task 1", status: "closed", estimatedMinutes: 25),
+            "fd-1": BeadSnapshot(id: "fd-1", title: "Task 1", status: "closed", estimatedMinutes: 25,
+                                 closeReason: "Shipped with the editor"),
             "fd-2": BeadSnapshot(id: "fd-2", title: "Task 2", status: "in_progress", assignee: "Agent2", estimatedMinutes: 25),
             "fd-3": BeadSnapshot(id: "fd-3", title: "Task 3", status: "open", estimatedMinutes: 30),
         ]
@@ -125,9 +126,27 @@ final class IntakeServiceReestimateTests: XCTestCase {
         let prompt = try XCTUnwrap(headless.commands.first?.last)
         XCTAssertTrue(prompt.contains("took 32 min (estimate 25)"), prompt)
         XCTAssertTrue(prompt.contains("Sources/A.swift, Sources/B.swift"), "the done task's files, unique")
+        XCTAssertTrue(prompt.contains("Close reason: Shipped with the editor."))
         XCTAssertFalse(headless.commands[0].contains("resume"))
-        XCTAssertEqual(git.calls, [["git", "log", "--all", "--name-only", "--format=", "--grep=fd-1"]],
-                       "git runs for the done task only")
+        XCTAssertEqual(git.calls, [["git", "log", "--all", "--name-only", "--format=", "-E",
+                                    "--grep=" + Reestimate.commitGrepPattern("fd-1")]],
+                       "git runs for the done task only, matching its whole id")
+    }
+
+    func testAFailedEstimateWriteSkipsThatTaskAndLogsAnError() async throws {
+        let headless = ScriptedHeadless([#"{"estimates":[{"id":"fd-2","minutes":40,"reason":"r"},{"id":"fd-3","minutes":45,"reason":"r"}]}"#])
+        let (service, id, set, actuals) = try rig(headless: headless)
+        let backend = FakeSwarmBackend(log: SwarmCallLog())
+        backend.estimateFails = ["fd-2"]
+
+        let outcome = await run(service, id, set, actuals, backend: backend)
+
+        XCTAssertEqual(outcome, .applied(changed: 1))
+        XCTAssertEqual(backend.estimates.map(\.0), ["fd-3"])
+        XCTAssertEqual(history(service, id).filter { $0.source == "reestimate:1" }.map(\.task), ["fd-3"])
+        XCTAssertEqual(logged.map(\.kind), [.error, .reestimate])
+        XCTAssertEqual(logged.first?.task, "fd-2")
+        XCTAssertEqual(logged.last?.detail, "wave 1: 1 changed")
     }
 
     func testATaskThatClosedDuringTheRunKeepsItsEstimate() async throws {
@@ -215,5 +234,40 @@ final class IntakeServiceReestimateTests: XCTestCase {
         let applied = await run(service, id, set, actuals, backend: backend)
         XCTAssertEqual(applied, .applied(changed: 1))
         XCTAssertEqual(leasing.released, [lease])
+    }
+
+    /// Every member over its hard limit and nothing leased: the estimate waits.
+    func testAnOverLimitAccountWithNoLeaseDefers() async throws {
+        let headless = ScriptedHeadless([Self.valid])
+        let (service, id, set, actuals) = try rig(headless: headless)
+        let backend = FakeSwarmBackend(log: SwarmCallLog())
+        service.accountResolver = LeaseResolver(.success(ResolvedAccount(
+            agent: .codex, account: nil, lease: nil, label: "Work pool",
+            notice: AccountNotice(title: "Over the limit", body: "Every account is over its hard limit."))))
+
+        let outcome = await run(service, id, set, actuals, backend: backend)
+
+        XCTAssertEqual(outcome, .deferred("no capacity"))
+        XCTAssertTrue(headless.commands.isEmpty)
+        XCTAssertTrue(backend.estimates.isEmpty)
+    }
+
+    /// The failure path hands the lease back too, and its log line is short: the decoder's words
+    /// went to the repair turn only.
+    func testTheLeaseIsReleasedWhenTheAnswerIsRejectedTwice() async throws {
+        let headless = ScriptedHeadless([#"{"estimates":"soon"}"#, #"{"estimates":"later"}"#])
+        let (service, id, set, actuals) = try rig(headless: headless)
+        let backend = FakeSwarmBackend(log: SwarmCallLog())
+        let lease = SwarmFixtures.lease("codex-subs", "Acct 1")
+        let leasing = LeaseResolver(.success(ResolvedAccount(agent: .codex, account: nil, lease: lease, label: "Acct 1")))
+        service.accountResolver = leasing
+
+        let outcome = await run(service, id, set, actuals, backend: backend)
+
+        XCTAssertEqual(outcome, .failed("the estimator's answer could not be read"))
+        XCTAssertEqual(leasing.released, [lease])
+        XCTAssertEqual(logged.map(\.detail), ["re-estimate: the estimator's answer could not be read"])
+        XCTAssertTrue(headless.commands[1].last?.contains("could not be read as the JSON the schema asks for (") ?? false,
+                      "the repair turn carries the decoder's words")
     }
 }

@@ -51,7 +51,7 @@ final class ReestimateTests: XCTestCase {
         XCTAssertTrue(prompt.contains("fd-3"))
         XCTAssertTrue(prompt.contains("took 32 min (estimate 25)"), prompt)
         XCTAssertTrue(prompt.contains(calibration.promptBlock))
-        XCTAssertTrue(prompt.contains("total minutes"))
+        XCTAssertTrue(prompt.contains("In progress for 18 min so far: give its total minutes"))
         XCTAssertTrue(prompt.contains("Build it."))
         XCTAssertTrue(prompt.contains("Sources/A.swift"))
         XCTAssertTrue(prompt.contains("shipped"))
@@ -60,7 +60,8 @@ final class ReestimateTests: XCTestCase {
         // The finished task is evidence, not a task to re-estimate.
         let toReestimate = prompt.components(separatedBy: "## Tasks to re-estimate").last ?? ""
         XCTAssertFalse(toReestimate.contains("fd-1"))
-        XCTAssertTrue(toReestimate.contains("fd-2"))
+        XCTAssertTrue(toReestimate.contains("### fd-2"))
+        XCTAssertTrue(toReestimate.contains("### fd-3"))
     }
 
     func testThePromptWithoutCalibrationOrRatioSaysNothingOfThem() {
@@ -89,6 +90,51 @@ final class ReestimateTests: XCTestCase {
         let text = Reestimate.correction(.outOfRange("fd-2", 0))
         XCTAssertTrue(text.contains(Reestimate.Problem.outOfRange("fd-2", 0).message))
         XCTAssertTrue(text.contains("fd-2"))
+    }
+
+    /// The decoder's words go to the repair turn only; the message, which reaches the log, is short.
+    func testAnUnreadableReplyKeepsTheDecoderTextForTheRepairTurn() {
+        let problem = Reestimate.Problem.unreadable("typeMismatch at estimates")
+        XCTAssertEqual(problem.message, "the estimator's answer could not be read")
+        XCTAssertTrue(Reestimate.correction(problem).contains("typeMismatch at estimates"))
+    }
+
+    func testTheCommitPatternEscapesTheID() {
+        XCTAssertEqual(Reestimate.commitGrepPattern("a.b+c"), #"(^|[^[:alnum:]._-])a\.b\+c([^[:alnum:]._-]|$)"#)
+    }
+
+    /// Against real `git log -E --grep`: `fd-1` is cited only by the whole id.
+    func testTheCommitPatternMatchesTheWholeIDOnly() throws {
+        let repo = FileManager.default.temporaryDirectory.appendingPathComponent("ReestimateGrep-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: repo) }
+        try git(["init", "-q"], in: repo)
+        let commits = [("tens.txt", "fixes fd-10"), ("dotted.txt", "fd-1.2 split out"),
+                       ("colon.txt", "fd-1: x"), ("paren.txt", "close the gap (fd-1)")]
+        for (file, message) in commits {
+            try Data(file.utf8).write(to: repo.appendingPathComponent(file))
+            try git(["add", file], in: repo)
+            try git(["commit", "-q", "-m", message], in: repo)
+        }
+        let out = try git(["log", "--all", "--name-only", "--format=", "-E", "--grep=" + Reestimate.commitGrepPattern("fd-1")], in: repo)
+        XCTAssertEqual(Set(out.split(separator: "\n").map(String.init)), ["colon.txt", "paren.txt"])
+    }
+
+    @discardableResult
+    private func git(_ args: [String], in repo: URL) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        // A throwaway identity, and none of the operator's hooks or signing.
+        process.arguments = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                             "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"] + args
+        process.currentDirectoryURL = repo
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, "git \(args.joined(separator: " "))")
+        return String(decoding: data, as: UTF8.self)
     }
 
     func testTheSwarmRatioNeedsTwoClosedTasks() {

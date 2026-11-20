@@ -51,6 +51,7 @@ extension IntakeService {
             try FileManager.default.createDirectory(at: directory(id), withIntermediateDirectories: true)
             try Data(Reestimate.schemaJSON.utf8).write(to: schema, options: .atomic)
         } catch {
+            Self.logger.error("check=reestimate_schema_write_failed intake=\(id, privacy: .public) error=\(String(describing: error), privacy: .public)")
             return fail("the answer's schema could not be written")
         }
         let turn = EstimatorTurn(seat: seat, project: project, schema: schema, account: billing?.ref, open: open)
@@ -111,15 +112,16 @@ extension IntakeService {
             original: own.first { $0.source == "plan" || $0.source == "review" }?.to,
             current: node.estimateMinutes, history: own, actual: actuals.actual(task),
             estimateAtClaim: actuals.byTask[task]?.firstClaim.flatMap { EstimateHistory.estimate(of: task, at: $0, in: changes) },
-            files: files, elapsed: node.status == .inProgress ? actuals.elapsed(task, now: now) : nil,
+            closeReason: node.closeReason, files: files,
+            elapsed: node.status == .inProgress ? actuals.elapsed(task, now: now) : nil,
             holder: node.holder)
     }
 
-    /// The files the commits citing `task` changed, unique, at most 30. Flight Deck runs `git`:
-    /// the estimator cannot. None when git fails.
+    /// The files the commits citing `task` (the whole id) changed, unique, at most 30. Flight Deck
+    /// runs `git`: the estimator cannot. None when git fails.
     private func changedFiles(_ task: String, project: URL) async -> [String] {
-        guard let out = try? await processRunner.run("git", ["log", "--all", "--name-only", "--format=", "--grep=\(task)"],
-                                                     cwd: project.path),
+        let args = ["log", "--all", "--name-only", "--format=", "-E", "--grep=" + Reestimate.commitGrepPattern(task)]
+        guard let out = try? await processRunner.run("git", args, cwd: project.path),
               out.exitCode == 0 else { return [] }
         var seen = Set<String>()
         return Array(out.stdout.split(separator: "\n").map(String.init).filter { seen.insert($0).inserted }.prefix(30))
@@ -147,7 +149,8 @@ extension IntakeService {
             out = try await headless.run(HeadlessCommand.build(request), cwd: turn.project, account: request.account,
                                          confinement: AgentSandboxPolicy(request), onStdout: nil)
         } catch {
-            return .failure(EstimatorFailure(message: "could not run \(seat.agent.displayName): \(error)"))
+            Self.logger.error("check=reestimate_run_failed agent=\(seat.agent.displayName, privacy: .public) error=\(String(describing: error), privacy: .public)")
+            return .failure(EstimatorFailure(message: "could not run \(seat.agent.displayName)"))
         }
         guard out.exitCode == 0 else {
             let stdout = String(decoding: out.stdout, as: UTF8.self)

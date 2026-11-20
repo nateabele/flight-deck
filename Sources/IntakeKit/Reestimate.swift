@@ -150,7 +150,7 @@ public enum Reestimate {
 
     public enum Problem: Error, Equatable {
         case unknownTask(String), outOfRange(String, Int), duplicate(String)
-        /// The reply did not decode as `Output`.
+        /// The reply did not decode as `Output`; the decoder's own words, for the repair turn only.
         case unreadable(String)
 
         public var message: String {
@@ -160,7 +160,7 @@ public enum Reestimate {
             case .outOfRange(let id, let minutes):
                 "`\(id)` has \(minutes) minutes, outside \(range.lowerBound) to \(range.upperBound)"
             case .duplicate(let id): "`\(id)` is estimated more than once"
-            case .unreadable(let why): "the reply was not the expected JSON (\(why))"
+            case .unreadable: "the estimator's answer could not be read"
             }
         }
     }
@@ -181,10 +181,19 @@ public enum Reestimate {
     /// The repair turn's prompt, on the same session.
     public static func correction(_ problem: Problem) -> String {
         let range = ChangeSetValidator.estimateRange
+        var why = problem.message
+        if case .unreadable(let detail) = problem { why += " as the JSON the schema asks for (\(detail))" }
         return """
-        Your estimates failed validation: \(problem.message). Reply again with the whole JSON \
+        Your estimates failed validation: \(why). Reply again with the whole JSON \
         {"estimates": [...]}, corrected: only ids under "Tasks to re-estimate", each at most once, \
         with whole minutes from \(range.lowerBound) to \(range.upperBound).
         """
+    }
+
+    /// The `git log -E --grep` pattern for the commits that cite `id`: the whole id only, so
+    /// `fd-1` matches "fd-1: x" and "(fd-1)" but not "fd-10" or "fd-1.2".
+    public static func commitGrepPattern(_ id: String) -> String {
+        let escaped = id.map { #"\^$.[]|()*+?{}"#.contains($0) ? "\\\($0)" : String($0) }.joined()
+        return "(^|[^[:alnum:]._-])\(escaped)([^[:alnum:]._-]|$)"
     }
 }

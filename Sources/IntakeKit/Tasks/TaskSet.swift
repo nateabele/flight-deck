@@ -45,6 +45,8 @@ public struct TaskSet: Equatable, Sendable {
         /// The task's status string in the live graph (or the graph the plan was checked against).
         public var rawStatus: String?
         public var holder: String?
+        /// The live task's `close_reason`, once it is closed.
+        public var closeReason: String? = nil
         /// Planned (what the plan implies) or live (what the graph says).
         public var status: Status
         /// 0-based; the longest path over `blocks` edges to it.
@@ -239,6 +241,7 @@ public struct TaskSet: Equatable, Sendable {
             node.rawStatus = snapshot?.status
             node.holder = snapshot?.assignee
             node.estimateMinutes = snapshot?.estimatedMinutes ?? node.estimateMinutes
+            node.closeReason = snapshot?.closeReason
             if isCreate { node.releasedID = beadID }
 
             if isCreate, let applied, !(node.opIndex.map(applied.contains) ?? false) {
