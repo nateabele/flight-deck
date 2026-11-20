@@ -9,21 +9,39 @@ import IntakeKit
 /// ticks never wait for it.
 @MainActor
 final class ETACoordinator: ObservableObject {
+    /// One re-estimate: the `TaskSet` wave the prompt names, and `label`, the same wave as a
+    /// person counts it (its 1-based place in `WaveProgress.waves`), for the history and the log.
+    struct Request {
+        var intake: UUID
+        /// The record the run's log lines go to.
+        var swarm: UUID
+        var wave: Int
+        var label: Int
+        var set: TaskSet
+        var actuals: TaskActuals
+    }
+
     struct Deps {
         var intake: (UUID) -> Intake?
         /// The released task set over the live snapshots; nil unless released.
         var taskSet: (UUID, [String: BeadSnapshot]) -> TaskSet?
         var watchIDs: (UUID) -> Set<String>
         /// A watcher for (project path, task ids), already on its clock.
-        var watcher: (String, Set<String>) -> ReleasedTaskWatcher
+        var watcher: (String, Set<String>) -> ReleasedTaskWatcher?
         var logs: ([UUID]) -> [[SwarmLogEntry]]
-        /// (intake, swarm, wave, set, actuals, isOpen): the swarm is the record the run logs to.
-        var reestimate: @MainActor (UUID, UUID, Int, TaskSet, TaskActuals, @MainActor (String) -> Bool) async
+        /// Runs one re-estimate. `onStart` is called once the run is really underway (it has its
+        /// estimator and a lease); `isOpen` reads the latest live status.
+        var reestimate: @MainActor (Request, _ onStart: @MainActor () -> Void, _ isOpen: @MainActor (String) -> Bool) async
             -> IntakeService.ReestimateOutcome
         /// Persists `Intake.reestimatedWaves`.
         var markReestimated: (UUID, Set<Int>) -> Void
+        /// Persists `Intake.lastReestimatedWave` (a request's label) once its run applied.
+        var noteApplied: (UUID, Int) -> Void
         var now: () -> Date
     }
+
+    /// How long a deferred run (no estimator, no capacity) waits before it is asked again.
+    static let deferredRetry: TimeInterval = 60
 
     /// By intake id.
     @Published private(set) var snapshots: [UUID: ETASnapshot] = [:]
@@ -34,60 +52,72 @@ final class ETACoordinator: ObservableObject {
         var subscription: AnyCancellable?
         /// The last read; nil until one lands.
         var live: [String: BeadSnapshot]?
-        /// The run that is out, if any: a run that ends after its watch was replaced changes nothing.
-        var run: UUID?
-        var running: Bool { run != nil }
-        /// The wave to run next: the highest asked for while one ran, or one that was deferred.
-        var pending: Int?
+    }
+
+    private struct Run {
+        let token: UUID
+        /// `onStart` came: the snapshot shows it.
+        var started = false
     }
 
     private let deps: Deps
     private var watches: [UUID: Watch] = [:]
+    // By intake, apart from `watches`: a run and its follow-up outlive a stop and relaunch, so a
+    // relaunched swarm never has two runs out.
+    private var runs: [UUID: Run] = [:]
+    /// The wave to run next: the highest asked for while one ran, or one that was deferred.
+    private var pending: [UUID: Int] = [:]
+    /// No run before this, after a deferral.
+    private var retryAt: [UUID: Date] = [:]
+    /// The record and intake a watch could not start for: asked again only once either changes.
+    private var failedStarts: [UUID: (record: UUID, intake: Intake?)] = [:]
 
     init(deps: Deps) { self.deps = deps }
 
     /// Watches every intake swarm that is running, paused or draining, and drops the rest. A
-    /// pause or resume recomputes from the last read; any sync retries a deferred run.
+    /// pause or resume recomputes from the last read; any sync may start a waiting run.
     func sync(records: [SwarmRecord]) {
         var wanted: [UUID: SwarmRecord] = [:]
         for record in records where record.state != .stopped {
             if case .intake(let id, _) = record.filter { wanted[id] = record }
         }
         for id in watches.keys where wanted[id] == nil { drop(id) }
+        failedStarts = failedStarts.filter { wanted[$0.key] != nil }
         for (id, record) in wanted {
             guard let watch = watches[id] else {
                 start(id, record)
                 continue
             }
-            let moved = watch.record.state != record.state || watch.record.id != record.id
+            let pauseFlipped = (watch.record.state == .paused) != (record.state == .paused)
             watches[id]?.record = record
-            if moved { refresh(id) } else { pump(id) }
+            if pauseFlipped { refresh(id) } else { pump(id) }
         }
     }
 
     private func start(_ id: UUID, _ record: SwarmRecord) {
-        guard deps.intake(id) != nil else { return }
-        let ids = deps.watchIDs(id)
-        guard !ids.isEmpty else { return }
-        let watcher = deps.watcher(record.project, ids)
+        let intake = deps.intake(id)
+        if let failed = failedStarts[id], failed.record == record.id, failed.intake == intake { return }
+        let ids = intake == nil ? [] : deps.watchIDs(id)
+        guard !ids.isEmpty, let watcher = deps.watcher(record.project, ids) else {
+            failedStarts[id] = (record.id, intake)
+            return
+        }
+        failedStarts[id] = nil
         watches[id] = Watch(record: record, watcher: watcher)
-        // Past the empty value it starts with: only a read that landed is news.
+        // Past the empty value it starts with: only a read that landed is news. The watcher is
+        // main-actor and publishes there.
         watches[id]?.subscription = watcher.$live.dropFirst().sink { [weak self] live in
-            self?.watches[id]?.live = live
-            self?.refresh(id)
+            MainActor.assumeIsolated {
+                self?.watches[id]?.live = live
+                self?.refresh(id)
+            }
         }
     }
 
-    /// A run still out finishes, but nothing follows it.
     private func drop(_ id: UUID) {
         guard let watch = watches.removeValue(forKey: id) else { return }
         watch.subscription?.cancel()
         watch.watcher.stop()
-        clear(id)
-    }
-
-    /// Publishes only when there was a snapshot to take away.
-    private func clear(_ id: UUID) {
         if snapshots[id] != nil { snapshots[id] = nil }
     }
 
@@ -96,7 +126,7 @@ final class ETACoordinator: ObservableObject {
     private func refresh(_ id: UUID) {
         guard let watch = watches[id], let live = watch.live, let intake = deps.intake(id),
               let set = deps.taskSet(id, live) else {
-            clear(id)
+            if snapshots[id] != nil { snapshots[id] = nil }
             return
         }
         let now = deps.now()
@@ -106,7 +136,7 @@ final class ETACoordinator: ObservableObject {
                                            cap: ProjectETA.effectiveCap(cap: record.cap, poolCaps: record.poolCaps),
                                            ranking: record.ranking, overhead: actuals.overheadMinutes ?? 1,
                                            elapsed: { actuals.elapsed($0, now: now) }) else {
-            clear(id)
+            if snapshots[id] != nil { snapshots[id] = nil }
             return
         }
         let result = ProjectETA.simulate(input, waves: Dictionary(set.nodes.map { ($0.id, $0.wave) },
@@ -114,50 +144,73 @@ final class ETACoordinator: ObservableObject {
         let progress = WaveProgress.of(set)
 
         // Marked before the run starts, so a relaunch mid-run never fires the wave again.
-        var fired = intake.reestimatedWaves
-        let newly = progress.newlyCompleted(since: fired)
+        let newly = progress.newlyCompleted(since: intake.reestimatedWaves)
         if let wave = newly.max() {
-            fired.formUnion(newly)
-            deps.markReestimated(id, fired)
-            watches[id]?.pending = max(watch.pending ?? wave, wave)
+            deps.markReestimated(id, intake.reestimatedWaves.union(newly))
+            pending[id] = max(pending[id] ?? wave, wave)
         }
 
         let paused = record.state == .paused
         snapshots[id] = ETASnapshot(
             result: result, computedAt: now, etaAt: paused ? nil : now.addingTimeInterval(result.makespan * 60),
-            paused: paused, progress: progress,
-            reestimatedAfterWave: fired.max().map { wave in progress.waves.firstIndex(of: wave).map { $0 + 1 } ?? wave + 1 },
-            reestimating: watch.running, actuals: actuals, set: set,
+            paused: paused, progress: progress, reestimatedAfterWave: intake.lastReestimatedWave,
+            reestimating: runs[id]?.started == true, actuals: actuals, set: set,
             fallbacks: Set(input.tasks.filter(\.isFallback).map(\.id)))
         pump(id)
     }
 
-    /// Starts the pending run when none is out. It runs over the latest snapshot's tasks.
+    /// Starts the pending run when none is out, over the latest snapshot's tasks. With no swarm
+    /// task left unfinished there is nothing to re-estimate (§8.1): the request is dropped.
     private func pump(_ id: UUID) {
-        guard let watch = watches[id], !watch.running, let wave = watch.pending, let snapshot = snapshots[id] else { return }
-        let run = UUID()
-        watches[id]?.run = run
-        watches[id]?.pending = nil
-        snapshots[id] = snapshot.reestimating(true)
-        let swarm = watch.record.id
+        guard let watch = watches[id], runs[id] == nil, let wave = pending[id], let snapshot = snapshots[id] else { return }
+        guard snapshot.progress.unfinished > 0, let index = snapshot.progress.waves.firstIndex(of: wave) else {
+            pending[id] = nil
+            retryAt[id] = nil
+            return
+        }
+        if let at = retryAt[id], deps.now() < at { return }
+        retryAt[id] = nil
+        pending[id] = nil
+        let token = UUID()
+        runs[id] = Run(token: token)
+        let request = Request(intake: id, swarm: watch.record.id, wave: wave, label: index + 1,
+                              set: snapshot.set, actuals: snapshot.actuals)
         Task { [weak self, deps] in
-            let outcome = await deps.reestimate(id, swarm, wave, snapshot.set, snapshot.actuals) { [weak self] task in
-                self?.isOpen(task, intake: id) ?? false
-            }
-            self?.finished(id, run: run, wave: wave, outcome)
+            let outcome = await deps.reestimate(request, { [weak self] in self?.started(id, token: token) },
+                                                { [weak self] task in self?.isOpen(task, intake: id) ?? false })
+            self?.finished(request, token: token, outcome)
         }
     }
 
-    /// A deferred wave waits for the next read or sync; otherwise a request that came in meanwhile runs now.
-    private func finished(_ id: UUID, run: UUID, wave: Int, _ outcome: IntakeService.ReestimateOutcome) {
-        guard let watch = watches[id], watch.run == run else { return }
-        watches[id]?.run = nil
-        if let snapshot = snapshots[id] { snapshots[id] = snapshot.reestimating(false) }
-        if case .deferred = outcome {
-            watches[id]?.pending = max(watch.pending ?? wave, wave)
-        } else {
-            pump(id)
+    private func started(_ id: UUID, token: UUID) {
+        guard runs[id]?.token == token else { return }
+        runs[id]?.started = true
+        if let snapshot = snapshots[id] {
+            snapshots[id] = snapshot.with(reestimating: true, reestimatedAfterWave: snapshot.reestimatedAfterWave)
         }
+    }
+
+    /// An applied run sets the label; a deferred one waits `deferredRetry`, then for the next read
+    /// or sync. Otherwise a request that came in meanwhile runs now.
+    private func finished(_ request: Request, token: UUID, _ outcome: IntakeService.ReestimateOutcome) {
+        let id = request.intake
+        guard runs[id]?.token == token else { return }
+        runs[id] = nil
+        switch outcome {
+        case .applied:
+            deps.noteApplied(id, request.label)
+        case .deferred:
+            pending[id] = max(pending[id] ?? request.wave, request.wave)
+            retryAt[id] = deps.now().addingTimeInterval(Self.deferredRetry)
+        case .failed:
+            break
+        }
+        if let snapshot = snapshots[id] {
+            let next = snapshot.with(reestimating: false, reestimatedAfterWave: deps.intake(id)?.lastReestimatedWave)
+            if next != snapshot { snapshots[id] = next }
+        }
+        if case .deferred = outcome { return }
+        pump(id)
     }
 
     /// The task's latest live status, as the estimator's answer arrives: neither done nor deferred.

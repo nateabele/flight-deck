@@ -54,10 +54,12 @@ final class IntakeStoreTests: XCTestCase {
         let a = UUID(), b = UUID()
         i.swarmIDs = [a, b]
         i.reestimatedWaves = [3, 1]
+        i.lastReestimatedWave = 2
         try store.save(i)
         let loaded = try store.load(id: i.id)
         XCTAssertEqual(loaded.swarmIDs, [a, b])
         XCTAssertEqual(loaded.reestimatedWaves, [1, 3])
+        XCTAssertEqual(loaded.lastReestimatedWave, 2)
 
         // Empty values are not written, and a file without the keys decodes to empty.
         let plain = Intake(projectPath: "/p", intent: "old")
@@ -65,9 +67,11 @@ final class IntakeStoreTests: XCTestCase {
         let json = try String(contentsOf: store.directory(for: plain.id).appendingPathComponent("intake.json"), encoding: .utf8)
         XCTAssertFalse(json.contains("swarmIDs"))
         XCTAssertFalse(json.contains("reestimatedWaves"))
+        XCTAssertFalse(json.contains("lastReestimatedWave"))
         let old = try store.load(id: plain.id)
         XCTAssertEqual(old.swarmIDs, [])
         XCTAssertEqual(old.reestimatedWaves, [])
+        XCTAssertNil(old.lastReestimatedWave)
     }
 
     /// Archiving is a marker beside `intake.json`, never a change to it — an older build reading

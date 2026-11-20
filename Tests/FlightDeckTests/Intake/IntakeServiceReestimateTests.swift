@@ -45,6 +45,8 @@ final class IntakeServiceReestimateTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     private var logged: [SwarmLogEntry] = []
     private var closedDuringRun: Set<String> = []
+    /// How many runs got as far as their first turn (`onStart`).
+    private var started = 0
 
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("IntakeServiceReestimateTests-\(UUID().uuidString)")
@@ -95,8 +97,9 @@ final class IntakeServiceReestimateTests: XCTestCase {
     }
 
     private func run(_ service: IntakeService, _ id: UUID, _ set: TaskSet, _ actuals: TaskActuals,
-                     backend: FakeSwarmBackend) async -> IntakeService.ReestimateOutcome {
-        await service.reestimate(id, wave: 0, set: set, actuals: actuals, now: t0.addingTimeInterval(7200), backend: backend,
+                     backend: FakeSwarmBackend, wave: Int = 0, label: Int = 1) async -> IntakeService.ReestimateOutcome {
+        await service.reestimate(id, wave: wave, label: label, set: set, actuals: actuals, now: t0.addingTimeInterval(7200),
+                                 backend: backend, onStart: { [unowned self] in self.started += 1 },
                                  isOpen: { [closedDuringRun] in !closedDuringRun.contains($0) },
                                  log: { [unowned self] in self.logged.append($0) })
     }
@@ -121,6 +124,7 @@ final class IntakeServiceReestimateTests: XCTestCase {
                                                 reason: "slower than planned", at: t0.addingTimeInterval(7200))])
         XCTAssertEqual(logged.map(\.kind), [.reestimate])
         XCTAssertEqual(logged.first?.detail, "wave 1: 1 changed")
+        XCTAssertEqual(started, 1)
 
         XCTAssertEqual(headless.commands.count, 1)
         let prompt = try XCTUnwrap(headless.commands.first?.last)
@@ -212,6 +216,7 @@ final class IntakeServiceReestimateTests: XCTestCase {
         let outcome = await run(service, id, set, actuals, backend: backend)
 
         XCTAssertEqual(outcome, .deferred("no estimator agent"))
+        XCTAssertEqual(started, 0, "a deferred run never started")
         XCTAssertTrue(headless.commands.isEmpty)
         XCTAssertTrue(backend.estimates.isEmpty)
         XCTAssertTrue(logged.isEmpty)
@@ -226,6 +231,7 @@ final class IntakeServiceReestimateTests: XCTestCase {
         service.accountResolver = refused
         let deferred = await run(service, id, set, actuals, backend: backend)
         XCTAssertEqual(deferred, .deferred("no capacity"))
+        XCTAssertEqual(started, 0)
         XCTAssertTrue(headless.commands.isEmpty)
 
         let lease = SwarmFixtures.lease("codex-subs", "Acct 1")
@@ -233,7 +239,24 @@ final class IntakeServiceReestimateTests: XCTestCase {
         service.accountResolver = leasing
         let applied = await run(service, id, set, actuals, backend: backend)
         XCTAssertEqual(applied, .applied(changed: 1))
+        XCTAssertEqual(started, 1)
         XCTAssertEqual(leasing.released, [lease])
+    }
+
+    /// The prompt names the plan's own wave; the history and the log name it as a person counts
+    /// it, as the released bar does.
+    func testTheHistoryAndLogUseTheLabelThePromptTheWave() async throws {
+        let headless = ScriptedHeadless([Self.valid])
+        let (service, id, set, actuals) = try rig(headless: headless)
+        let backend = FakeSwarmBackend(log: SwarmCallLog())
+
+        let outcome = await run(service, id, set, actuals, backend: backend, wave: 1, label: 1)
+
+        XCTAssertEqual(outcome, .applied(changed: 1))
+        XCTAssertEqual(history(service, id).filter { $0.source.hasPrefix("reestimate") }.map(\.source), ["reestimate:1"])
+        XCTAssertEqual(logged.last?.detail, "wave 1: 1 changed")
+        let prompt = try XCTUnwrap(headless.commands.first?.last)
+        XCTAssertTrue(prompt.contains("wave 2 has"), prompt)
     }
 
     /// Every member over its hard limit and nothing leased: the estimate waits.

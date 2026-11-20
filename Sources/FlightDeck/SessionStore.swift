@@ -2887,28 +2887,31 @@ final class SessionStore: ObservableObject {
     /// intake swarms, so a Mac that never runs one never builds `intakeService` for it.
     private(set) lazy var etaCoordinator: ETACoordinator = {
         // The triage graph a released intake's tasks were written against, read once per intake.
-        var graphs: [UUID: GraphSnapshot?] = [:]
+        // A read that found none is not kept: the next ask reads again.
+        var graphs: [UUID: GraphSnapshot] = [:]
         let triageGraph: (UUID) -> GraphSnapshot? = { [weak self] id in
             if let cached = graphs[id] { return cached }
             let graph = self?.intakeService.triageGraph(id)
-            graphs[id] = .some(graph)
+            graphs[id] = graph
             return graph
         }
         return ETACoordinator(deps: ETACoordinator.Deps(
             intake: { [weak self] id in self?.intakeService.intake(id) },
             taskSet: { [weak self] id, live in self?.intakeService.releasedTaskSet(id, graph: triageGraph(id), live: live) },
             watchIDs: { [weak self] id in self?.intakeService.releasedWatchIDs(id, graph: triageGraph(id)) ?? [] },
-            watcher: { [unowned self] project, ids in self.intakeService.releasedTaskWatcher(project: project, ids: ids) },
+            watcher: { [weak self] project, ids in self?.intakeService.releasedTaskWatcher(project: project, ids: ids) },
             logs: { [weak self] ids in self?.intakeService.swarmLogs(ids) ?? [] },
-            reestimate: { [weak self] intake, swarm, wave, set, actuals, isOpen in
+            reestimate: { [weak self] request, onStart, isOpen in
                 guard let self, let service = self.swarmServiceStorage else { return .deferred("no swarm") }
                 // The run's log lines go to the intake's current swarm.
                 let swarms = service.store
-                return await self.intakeService.reestimate(intake, wave: wave, set: set, actuals: actuals, now: self.now(),
-                                                           backend: service.backend, isOpen: isOpen,
-                                                           log: { swarms.append($0, swarm: swarm) })
+                return await self.intakeService.reestimate(request.intake, wave: request.wave, label: request.label,
+                                                           set: request.set, actuals: request.actuals, now: self.now(),
+                                                           backend: service.backend, onStart: onStart, isOpen: isOpen,
+                                                           log: { swarms.append($0, swarm: request.swarm) })
             },
             markReestimated: { [weak self] id, waves in self?.intakeService.markReestimated(id, waves: waves) },
+            noteApplied: { [weak self] id, label in self?.intakeService.noteReestimateApplied(id, wave: label) },
             now: { [weak self] in self?.now() ?? Date() }))
     }()
 

@@ -7,10 +7,13 @@ import IntakeKit
 extension IntakeService {
     enum ReestimateOutcome: Equatable { case applied(changed: Int), deferred(String), failed(String) }
 
-    /// Runs one estimator turn (plus at most one repair turn), then applies the result.
-    /// `isOpen` reads the coordinator's latest live status when the answer arrives.
-    func reestimate(_ id: UUID, wave: Int, set: TaskSet, actuals: TaskActuals, now: Date,
-                    backend: SwarmBackend, isOpen: @MainActor (String) -> Bool,
+    /// Runs one estimator turn (plus at most one repair turn), then applies the result. `wave` is
+    /// the `TaskSet` wave the prompt names; `label` is the same wave as a person counts it (its
+    /// 1-based place in `WaveProgress.waves`), which the history and the log show. `onStart` is
+    /// called once a seat and a lease are in hand, just before the first turn: a deferred run
+    /// never started. `isOpen` reads the coordinator's latest live status when the answer arrives.
+    func reestimate(_ id: UUID, wave: Int, label: Int, set: TaskSet, actuals: TaskActuals, now: Date,
+                    backend: SwarmBackend, onStart: @MainActor () -> Void, isOpen: @MainActor (String) -> Bool,
                     log: @MainActor (SwarmLogEntry) -> Void) async -> ReestimateOutcome {
         guard let intake = intake(id), let seat = intake.roundConfig?.encoder else { return .deferred("no estimator agent") }
         let project = URL(fileURLWithPath: intake.projectPath, isDirectory: true)
@@ -29,6 +32,7 @@ extension IntakeService {
             guard resolved.notice == nil || resolved.lease != nil else { return .deferred("no capacity") }
             billing = resolved.entry
         }
+        onStart()
 
         let history = EstimateHistory(intakeDirectory: directory(id))
         let changes = history.read()
@@ -90,14 +94,14 @@ extension IntakeService {
                 continue
             }
             written.append(EstimateChange(task: estimate.id, from: before, to: estimate.minutes,
-                                          source: "reestimate:\(wave + 1)", reason: estimate.reason, at: self.now()))
+                                          source: "reestimate:\(label)", reason: estimate.reason, at: self.now()))
         }
         do {
             try history.append(written)
         } catch {
             Self.logger.error("check=estimate_history_write_failed intake=\(id, privacy: .public) error=\(String(describing: error), privacy: .public)")
         }
-        log(SwarmLogEntry(at: self.now(), kind: .reestimate, detail: "wave \(wave + 1): \(written.count) changed"))
+        log(SwarmLogEntry(at: self.now(), kind: .reestimate, detail: "wave \(label): \(written.count) changed"))
         return .applied(changed: written.count)
     }
 

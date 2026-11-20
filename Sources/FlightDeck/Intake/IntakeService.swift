@@ -2351,6 +2351,11 @@ final class IntakeService: ObservableObject {
         mutate(intakeID) { $0.reestimatedWaves.formUnion(waves) }
     }
 
+    /// Records the wave (as a person counts it) after which a re-estimate was applied.
+    func noteReestimateApplied(_ intakeID: UUID, wave label: Int) {
+        mutate(intakeID) { $0.lastReestimatedWave = label }
+    }
+
     // MARK: - Review edits
 
     /// The change set with the human's review edits over it, or nil without one. Every op has a

@@ -12,8 +12,10 @@ struct ETASnapshot: Equatable {
     var etaAt: Date?
     var paused: Bool
     var progress: WaveProgress
-    /// The highest wave re-estimated after, 1-based as "wave n of N" counts (`progress.waves`).
+    /// The wave after which the last re-estimate was applied, as "wave n of N" counts it
+    /// (`Intake.lastReestimatedWave`).
     var reestimatedAfterWave: Int?
+    /// A run is underway: it has its estimator and a lease (a deferred one never was).
     var reestimating: Bool
     var actuals: TaskActuals
     var set: TaskSet
@@ -31,9 +33,9 @@ struct ETASnapshot: Equatable {
     }
 
     /// The same snapshot with a run starting or ending.
-    func reestimating(_ running: Bool) -> ETASnapshot {
+    func with(reestimating: Bool, reestimatedAfterWave: Int?) -> ETASnapshot {
         ETASnapshot(result: result, computedAt: computedAt, etaAt: etaAt, paused: paused, progress: progress,
-                    reestimatedAfterWave: reestimatedAfterWave, reestimating: running, actuals: actuals,
+                    reestimatedAfterWave: reestimatedAfterWave, reestimating: reestimating, actuals: actuals,
                     set: set, fallbacks: fallbacks)
     }
 

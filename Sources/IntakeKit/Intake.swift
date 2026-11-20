@@ -141,6 +141,9 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
     public var swarmIDs: [UUID]
     /// Waves whose estimates have been re-asked once their predecessors finished.
     public var reestimatedWaves: Set<Int>
+    /// The wave, as a person counts it (1-based in the plan's swarm waves), after which the last
+    /// re-estimate was applied; nil until one is.
+    public var lastReestimatedWave: Int?
 
     /// Base indices the review dropped: a view over `reviewPatch.remove`. Setting it rewrites
     /// `remove`, and clears the patch when nothing else is in it. Never encoded on its own.
@@ -194,6 +197,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         self.confirmedDrift = Set<Int>()
         self.swarmIDs = []
         self.reestimatedWaves = Set<Int>()
+        self.lastReestimatedWave = nil
     }
 
     enum CodingKeys: String, CodingKey {
@@ -201,7 +205,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         case chosenPreset, roundConfig
         case triage, exchanges, changeSet, failure, rawFailureOutput, release
         case ratingOverrides, reviewPatch, reviewDrops, droppedOps, confirmedDrift
-        case swarmIDs, reestimatedWaves
+        case swarmIDs, reestimatedWaves, lastReestimatedWave
     }
 
     public init(from decoder: Decoder) throws {
@@ -231,6 +235,7 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         confirmedDrift = Set(confirmedDriftArray)
         swarmIDs = try container.decodeIfPresent([UUID].self, forKey: .swarmIDs) ?? []
         reestimatedWaves = Set(try container.decodeIfPresent([Int].self, forKey: .reestimatedWaves) ?? [])
+        lastReestimatedWave = try container.decodeIfPresent(Int.self, forKey: .lastReestimatedWave)
         // Written before the review patch: the dropped indices are the patch's `remove`.
         let legacyDropped = try container.decodeIfPresent([Int].self, forKey: .droppedOps) ?? []
         if let changeSet, !legacyDropped.isEmpty {
@@ -275,5 +280,6 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
         }
         if !swarmIDs.isEmpty { try container.encode(swarmIDs, forKey: .swarmIDs) }
         if !reestimatedWaves.isEmpty { try container.encode(reestimatedWaves.sorted(), forKey: .reestimatedWaves) }
+        try container.encodeIfPresent(lastReestimatedWave, forKey: .lastReestimatedWave)
     }
 }

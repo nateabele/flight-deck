@@ -12,13 +12,20 @@ final class ETACoordinatorTests: XCTestCase {
         var intake: Intake
         var plan: ChangeSet
         var idMap: [String: String]
+        /// The triage graph the plan was written against: what an outside task comes from.
+        var triage: GraphSnapshot?
         var graph = GraphSnapshot()
         var logs: [SwarmLogEntry] = []
         var now: Date
+        /// Each run's outcome in turn; `.applied` once they run out. A deferred run never starts,
+        /// as `IntakeService.reestimate` defers before its first turn.
         var outcomes: [IntakeService.ReestimateOutcome] = []
         var hold = false
         private var held: [CheckedContinuation<Void, Never>] = []
         private(set) var runs: [Int] = []
+        private(set) var labels: [Int] = []
+        private(set) var inFlight = 0
+        private(set) var mostInFlight = 0
         /// What the intake had marked when each run began.
         private(set) var markedAtRun: [Set<Int>] = []
         private(set) var openAtRun: [[String: Bool]] = []
@@ -39,10 +46,10 @@ final class ETACoordinatorTests: XCTestCase {
             ETACoordinator.Deps(
                 intake: { [unowned self] id in id == intake.id ? intake : nil },
                 taskSet: { [unowned self] _, live in
-                    let set = TaskSet(changeSet: plan, graph: nil, live: live, idMap: idMap)
+                    let set = TaskSet(changeSet: plan, graph: triage, live: live, idMap: idMap)
                     return set.nodes.isEmpty ? nil : set
                 },
-                watchIDs: { [unowned self] _ in Set(idMap.values) },
+                watchIDs: { [unowned self] _ in Set(idMap.values).union(triage.map { Array($0.beads.keys) } ?? []) },
                 watcher: { [unowned self] path, ids in
                     watcherProjects.append(path)
                     let watcher = ReleasedTaskWatcher(project: project, ids: ids, clock: nil, now: { [unowned self] in now },
@@ -51,15 +58,25 @@ final class ETACoordinatorTests: XCTestCase {
                     return watcher
                 },
                 logs: { [unowned self] _ in [logs] },
-                reestimate: { [unowned self] _, _, wave, set, _, isOpen in
-                    runs.append(wave)
+                reestimate: { [unowned self] request, onStart, isOpen in
+                    runs.append(request.wave)
+                    labels.append(request.label)
                     markedAtRun.append(intake.reestimatedWaves)
-                    openAtRun.append(Dictionary(uniqueKeysWithValues: set.nodes.compactMap(\.releasedID).map { ($0, isOpen($0)) }))
+                    openAtRun.append(Dictionary(uniqueKeysWithValues: request.set.nodes.compactMap(\.releasedID).map { ($0, isOpen($0)) }))
+                    let outcome = outcomes.isEmpty ? .applied(changed: 1) : outcomes.removeFirst()
+                    if case .deferred = outcome { return outcome }
+                    onStart()
+                    inFlight += 1
+                    mostInFlight = max(mostInFlight, inFlight)
+                    defer { inFlight -= 1 }
                     if hold { await withCheckedContinuation { held.append($0) } }
-                    return outcomes.isEmpty ? .applied(changed: 1) : outcomes.removeFirst()
+                    return outcome
                 },
                 markReestimated: { [unowned self] id, waves in
                     if id == intake.id { intake.reestimatedWaves = waves }
+                },
+                noteApplied: { [unowned self] id, label in
+                    if id == intake.id { intake.lastReestimatedWave = label }
                 },
                 now: { [unowned self] in now })
         }
@@ -82,16 +99,21 @@ final class ETACoordinatorTests: XCTestCase {
     // MARK: - Fixtures
 
     /// A chain of tasks, each after the one before (one wave each), with the given estimates.
-    private func world(_ estimates: [String: Int?], chain: [String], marked: Set<Int> = []) -> World {
+    /// `outside`: the first waits on an existing task, `fd-x`, which takes raw wave 0.
+    private func world(_ estimates: [String: Int?], chain: [String], marked: Set<Int> = [],
+                       lastLabel: Int? = nil, outside: Bool = false) -> World {
         var ops: [ChangeOp] = chain.map {
             .createBead(NewBead(tempId: $0, title: $0.uppercased(), description: "d", estimateMinutes: estimates[$0] ?? nil))
         }
         ops += zip(chain.dropFirst(), chain).map { .addEdge(from: .new($0), to: .new($1), kind: .blocks) }
+        if outside { ops.append(.addEdge(from: .new(chain[0]), to: .existing("fd-x"), kind: .blocks)) }
         var intake = Intake(projectPath: dir.path, intent: "ship it")
         intake.swarmIDs = [swarmID]
         intake.reestimatedWaves = marked
+        intake.lastReestimatedWave = lastLabel
         let world = World(intake: intake, plan: ChangeSet(graphObservedAt: t0, ops: ops),
                           idMap: Dictionary(uniqueKeysWithValues: chain.map { ($0, "fd-\($0)") }), now: t0)
+        if outside { world.triage = graph(["x": "open"]) }
         world.graph = graph(Dictionary(uniqueKeysWithValues: chain.map { ($0, "open") }))
         return world
     }
@@ -102,8 +124,9 @@ final class ETACoordinatorTests: XCTestCase {
         }))
     }
 
-    private func record(_ world: World, state: SwarmState = .running, filter: SwarmFilter? = nil) -> SwarmRecord {
-        SwarmRecord(id: swarmID, project: dir.path, cap: 2, poolCaps: [:],
+    private func record(_ world: World, state: SwarmState = .running, filter: SwarmFilter? = nil,
+                        id: UUID? = nil) -> SwarmRecord {
+        SwarmRecord(id: id ?? swarmID, project: dir.path, cap: 2, poolCaps: [:],
                     filter: filter ?? .intake(id: world.intake.id, tasks: Array(world.idMap.values)),
                     state: state, agents: [], createdAt: t0)
     }
@@ -178,6 +201,11 @@ final class ETACoordinatorTests: XCTestCase {
         XCTAssertEqual(resumed.etaAt, world.now.addingTimeInterval(32 * 60))
         XCTAssertNotEqual(resumed.tag, paused.tag, "a pause or resume moves the tag")
         XCTAssertEqual(world.watchers.count, 1, "the same watcher keeps going")
+
+        // Running to draining is not a pause: nothing is recomputed.
+        world.now = t0.addingTimeInterval(1200)
+        coordinator.sync(records: [record(world, state: .draining)])
+        XCTAssertEqual(coordinator.snapshots[world.intake.id], resumed)
     }
 
     func testAStoppedSwarmIsDropped() async throws {
@@ -198,6 +226,22 @@ final class ETACoordinatorTests: XCTestCase {
         coordinator.sync(records: [record(world, filter: .allReady)])
         XCTAssertTrue(world.watchers.isEmpty, "no intake, nothing to watch")
         XCTAssertTrue(coordinator.snapshots.isEmpty)
+    }
+
+    func testAWatchThatCannotStartIsAskedAgainOnlyOnceSomethingChanges() async throws {
+        let world = world(["a": 20], chain: ["a"])
+        let known = world.intake
+        world.intake = Intake(projectPath: dir.path, intent: "someone else's")
+        let coordinator = ETACoordinator(deps: world.deps(project: dir))
+        let intakeID = known.id
+        let filter = SwarmFilter.intake(id: intakeID, tasks: ["fd-a"])
+        coordinator.sync(records: [record(world, filter: filter)])
+        coordinator.sync(records: [record(world, filter: filter)])
+        XCTAssertTrue(world.watchers.isEmpty, "an unknown intake has nothing to watch")
+
+        world.intake = known
+        coordinator.sync(records: [record(world, filter: filter)])
+        XCTAssertEqual(world.watchers.count, 1, "the intake appeared: asked again, and started")
     }
 
     func testAnIntakeWithoutEstimatesNeverReestimates() async throws {
@@ -224,10 +268,11 @@ final class ETACoordinatorTests: XCTestCase {
         let sink = coordinator.$snapshots.sink { edges.append($0[world.intake.id]?.reestimating ?? false) }
         try await change(world, ["a": "closed", "b": "open"])
         XCTAssertEqual(world.runs, [0])
+        XCTAssertEqual(world.labels, [1])
         XCTAssertEqual(world.markedAtRun, [[0]], "the wave is marked before the run starts")
         XCTAssertEqual(world.openAtRun.first, ["fd-a": false, "fd-b": true])
         XCTAssertEqual(coordinator.snapshots[world.intake.id]?.reestimating, true)
-        XCTAssertEqual(coordinator.snapshots[world.intake.id]?.reestimatedAfterWave, 1)
+        XCTAssertNil(coordinator.snapshots[world.intake.id]?.reestimatedAfterWave, "not until it applies")
         let running = try XCTUnwrap(coordinator.snapshots[world.intake.id]?.tag)
 
         try await change(world, ["a": "closed", "b": "in_progress"])
@@ -235,6 +280,7 @@ final class ETACoordinatorTests: XCTestCase {
         await settle()
         XCTAssertEqual(world.runs, [0], "the wave fires once")
         XCTAssertEqual(coordinator.snapshots[world.intake.id]?.reestimating, false)
+        XCTAssertEqual(coordinator.snapshots[world.intake.id]?.reestimatedAfterWave, 1)
         XCTAssertNotEqual(coordinator.snapshots[world.intake.id]?.tag, running)
         XCTAssertEqual(edges.last, false)
         XCTAssertTrue(edges.contains(true), "a snapshot at the run's start and one at its end")
@@ -267,8 +313,30 @@ final class ETACoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.snapshots[world.intake.id]?.reestimating, false)
     }
 
+    func testARunOutAcrossAStopAndRelaunchIsTheOnlyOne() async throws {
+        let world = world(["a": 20, "b": 10, "c": 5], chain: ["a", "b", "c"])
+        world.hold = true
+        let coordinator = ETACoordinator(deps: world.deps(project: dir))
+        coordinator.sync(records: [record(world)])
+        try await change(world, ["a": "closed", "b": "open", "c": "open"])
+        XCTAssertEqual(world.runs, [0])
+
+        coordinator.sync(records: [record(world, state: .stopped)])
+        let relaunched = UUID()
+        coordinator.sync(records: [record(world, id: relaunched)])
+        XCTAssertEqual(world.watchers.count, 2)
+        world.hold = true
+        try await change(world, ["a": "closed", "b": "closed", "c": "open"])
+        XCTAssertEqual(world.runs, [0], "wave 0's run is still out: wave 1 waits for it")
+
+        world.release()
+        await settle()
+        XCTAssertEqual(world.runs, [0, 1])
+        XCTAssertEqual(world.mostInFlight, 1, "never two runs at once")
+    }
+
     func testAWaveFiresOnceAcrossARelaunch() async throws {
-        let world = world(["a": 20, "b": 10, "c": 5], chain: ["a", "b", "c"], marked: [0])
+        let world = world(["a": 20, "b": 10, "c": 5], chain: ["a", "b", "c"], marked: [0], lastLabel: 1)
         let coordinator = ETACoordinator(deps: world.deps(project: dir))
         coordinator.sync(records: [record(world, state: .paused)])
         try await change(world, ["a": "closed", "b": "open", "c": "open"])
@@ -278,35 +346,119 @@ final class ETACoordinatorTests: XCTestCase {
         XCTAssertEqual(world.runs, [1])
     }
 
-    func testADeferredRunRetriesOnTheNextChange() async throws {
+    /// An outside blocker takes raw wave 0, so the swarm's first wave is raw wave 1: the label
+    /// the run writes and the one the snapshot shows are both its place, 1.
+    func testTheLabelIsTheWavesPlaceAsAPersonCountsIt() async throws {
+        let world = world(["a": 20, "b": 10], chain: ["a", "b"], outside: true)
+        let coordinator = ETACoordinator(deps: world.deps(project: dir))
+        coordinator.sync(records: [record(world)])
+        try await change(world, ["x": "closed", "a": "closed", "b": "open"])
+        let snapshot = try XCTUnwrap(coordinator.snapshots[world.intake.id])
+        XCTAssertEqual(snapshot.progress.waves, [1, 2])
+        XCTAssertEqual(world.runs, [1], "the prompt names the plan's own wave")
+        XCTAssertEqual(world.labels, [1])
+        XCTAssertEqual(snapshot.reestimatedAfterWave, 1)
+        XCTAssertEqual(snapshot.progress.displayIndex, 2, "wave 2 of 2, after wave 1")
+    }
+
+    func testOnlyAnAppliedRunSetsTheLabel() async throws {
+        let world = world(["a": 20, "b": 10, "c": 5, "d": 5], chain: ["a", "b", "c", "d"])
+        world.outcomes = [.failed("the estimator's answer could not be read"), .deferred("no capacity")]
+        let coordinator = ETACoordinator(deps: world.deps(project: dir))
+        coordinator.sync(records: [record(world)])
+        try await change(world, ["a": "closed", "b": "open", "c": "open", "d": "open"])
+        XCTAssertEqual(world.runs, [0])
+        XCTAssertNil(world.intake.lastReestimatedWave, "a failed run")
+        XCTAssertNil(coordinator.snapshots[world.intake.id]?.reestimatedAfterWave)
+
+        try await change(world, ["a": "closed", "b": "closed", "c": "open", "d": "open"])
+        XCTAssertEqual(world.runs, [0, 1])
+        XCTAssertNil(world.intake.lastReestimatedWave, "a deferred run")
+        XCTAssertNil(coordinator.snapshots[world.intake.id]?.reestimatedAfterWave)
+
+        world.now = t0.addingTimeInterval(ETACoordinator.deferredRetry)
+        try await change(world, ["a": "closed", "b": "closed", "c": "closed", "d": "open"])
+        XCTAssertEqual(world.runs, [0, 1, 2])
+        XCTAssertEqual(world.intake.lastReestimatedWave, 3)
+        XCTAssertEqual(coordinator.snapshots[world.intake.id]?.reestimatedAfterWave, 3)
+    }
+
+    // MARK: - Deferred runs
+
+    func testADeferredRunRetriesOnTheNextChangeAfterTheWait() async throws {
         let world = world(["a": 20, "b": 10], chain: ["a", "b"])
         world.outcomes = [.deferred("no capacity")]
         let coordinator = ETACoordinator(deps: world.deps(project: dir))
         coordinator.sync(records: [record(world)])
         try await change(world, ["a": "closed", "b": "open"])
         XCTAssertEqual(world.runs, [0])
-        await settle()
-        XCTAssertEqual(world.runs, [0], "a deferred run waits for the next event")
         XCTAssertEqual(coordinator.snapshots[world.intake.id]?.reestimating, false)
 
+        world.now = t0.addingTimeInterval(ETACoordinator.deferredRetry - 1)
         try await change(world, ["a": "closed", "b": "in_progress"])
-        XCTAssertEqual(world.runs, [0, 0], "the same wave, again")
-        await settle()
+        XCTAssertEqual(world.runs, [0], "inside the wait nothing is asked")
+
+        world.now = t0.addingTimeInterval(ETACoordinator.deferredRetry)
         try await change(world, ["a": "closed", "b": "open"])
+        XCTAssertEqual(world.runs, [0, 0], "the same wave, again")
+        try await change(world, ["a": "closed", "b": "in_progress"])
         coordinator.sync(records: [record(world)])
         await settle()
         XCTAssertEqual(world.runs, [0, 0], "once applied it is done")
     }
 
-    func testADeferredRunRetriesOnTheNextSync() async throws {
+    func testADeferredRunRetriesOnTheNextSyncAfterTheWait() async throws {
         let world = world(["a": 20, "b": 10], chain: ["a", "b"])
         world.outcomes = [.deferred("no capacity")]
         let coordinator = ETACoordinator(deps: world.deps(project: dir))
         coordinator.sync(records: [record(world)])
         try await change(world, ["a": "closed", "b": "open"])
         XCTAssertEqual(world.runs, [0])
+        world.now = t0.addingTimeInterval(ETACoordinator.deferredRetry)
         coordinator.sync(records: [record(world)])
         await settle()
         XCTAssertEqual(world.runs, [0, 0])
+    }
+
+    /// Every swarm tick syncs: a run that keeps deferring must not churn the snapshot or its tag.
+    func testARunThatKeepsDeferringLeavesTheSnapshotAlone() async throws {
+        let world = world(["a": 20, "b": 10], chain: ["a", "b"])
+        world.outcomes = Array(repeating: .deferred("no estimator agent"), count: 10)
+        let coordinator = ETACoordinator(deps: world.deps(project: dir))
+        coordinator.sync(records: [record(world)])
+        try await change(world, ["a": "closed", "b": "open"])
+        let before = try XCTUnwrap(coordinator.snapshots[world.intake.id])
+        XCTAssertFalse(before.reestimating, "a deferred run never started")
+
+        var published = 0
+        let sink = coordinator.$snapshots.dropFirst().sink { _ in published += 1 }
+        for tick in 1...24 {
+            world.now = t0.addingTimeInterval(Double(tick) * 5)
+            coordinator.sync(records: [record(world)])
+            await settle()
+        }
+        sink.cancel()
+        XCTAssertEqual(world.runs, [0, 0, 0], "asked again once a minute, not every tick")
+        XCTAssertEqual(published, 0)
+        XCTAssertEqual(coordinator.snapshots[world.intake.id], before)
+        XCTAssertEqual(coordinator.snapshots[world.intake.id]?.tag, before.tag)
+    }
+
+    /// §8.1: with no swarm task left unfinished there is nothing to re-estimate.
+    func testAWaitingRunIsDroppedOnceEveryTaskIsFinished() async throws {
+        let world = world(["a": 20, "b": 10], chain: ["a", "b"])
+        world.outcomes = [.deferred("no capacity")]
+        let coordinator = ETACoordinator(deps: world.deps(project: dir))
+        coordinator.sync(records: [record(world)])
+        try await change(world, ["a": "closed", "b": "open"])
+        XCTAssertEqual(world.runs, [0])
+
+        world.now = t0.addingTimeInterval(ETACoordinator.deferredRetry)
+        try await change(world, ["a": "closed", "b": "closed"])
+        XCTAssertEqual(world.runs, [0], "nothing is left to re-estimate")
+        try await change(world, ["a": "closed", "b": "open"])
+        coordinator.sync(records: [record(world)])
+        await settle()
+        XCTAssertEqual(world.runs, [0], "and the dropped request does not come back")
     }
 }

@@ -164,6 +164,9 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         svc.markReestimated(UUID(), waves: [1])   // an unknown intake is a no-op
         XCTAssertEqual(intake(svc, id).reestimatedWaves, [0, 2])
         XCTAssertEqual(service(runner()).intake(id)?.reestimatedWaves, [0, 2])
+        XCTAssertNil(intake(svc, id).lastReestimatedWave, "firing a wave is not applying one")
+        svc.noteReestimateApplied(id, wave: 2)
+        XCTAssertEqual(service(runner()).intake(id)?.lastReestimatedWave, 2)
     }
 
     func testMutatorsNoOpOutsideReview() throws {
