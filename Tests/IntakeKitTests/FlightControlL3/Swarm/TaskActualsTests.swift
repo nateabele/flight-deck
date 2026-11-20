@@ -74,6 +74,30 @@ final class TaskActualsTests: XCTestCase {
         XCTAssertNil(TaskActuals.build([[entry(0, .claim)]]).overheadMinutes)
     }
 
+    func testAReclaimAfterACloseIsRunningNotClosed() {
+        let actuals = TaskActuals.build([[entry(0, .claim), entry(10, .close), entry(20, .claim)]])
+        XCTAssertNil(actuals.actual("b1"))
+        XCTAssertEqual(actuals.elapsed("b1", now: at(25)), 15)
+    }
+
+    func testAReopenWithoutAReclaimIsNotClosed() {
+        let actuals = TaskActuals.build([[entry(0, .claim), entry(10, .close), entry(20, .reopen)]])
+        XCTAssertNil(actuals.actual("b1"))
+        XCTAssertEqual(actuals.byTask["b1"]?.closedMinutes, 10)
+    }
+
+    func testAnErrorEndsTheAttemptWithoutClosing() {
+        let actuals = TaskActuals.build([[entry(0, .claim), entry(7, .error)]])
+        XCTAssertEqual(actuals.byTask["b1"]?.closedMinutes, 7)
+        XCTAssertNil(actuals.byTask["b1"]?.runningSince)
+        XCTAssertNil(actuals.actual("b1"))
+    }
+
+    func testAPromptFromAnotherSessionLeavesTheClaimUnpaired() {
+        let actuals = TaskActuals.build([[entry(0, .claim, session: UUID()), entry(2, .prompt, session: UUID())]])
+        XCTAssertNil(actuals.overheadMinutes)
+    }
+
     func testACloseWithoutAClaimHasNoEntry() {
         let actuals = TaskActuals.build([[entry(5, .close), entry(6, .prompt, nil)]])
         XCTAssertNil(actuals.byTask["b1"])

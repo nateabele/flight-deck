@@ -8,10 +8,19 @@ public struct TaskActuals: Equatable, Sendable {
         public var runningSince: Date?       // open attempt's claim time
         public var firstClaim: Date?
         public var isClosed: Bool            // last attempt ended in .close
+
+        public init(closedMinutes: Double, runningSince: Date? = nil, firstClaim: Date? = nil, isClosed: Bool = false) {
+            self.closedMinutes = closedMinutes; self.runningSince = runningSince
+            self.firstClaim = firstClaim; self.isClosed = isClosed
+        }
     }
 
     public var byTask: [String: Entry]       // bead id
     public var overheadMinutes: Double?      // median claim→prompt over (task, session) pairs
+
+    public init(byTask: [String: Entry] = [:], overheadMinutes: Double? = nil) {
+        self.byTask = byTask; self.overheadMinutes = overheadMinutes
+    }
 
     public static func build(_ logs: [[SwarmLogEntry]]) -> TaskActuals {
         // `sorted` is not guaranteed stable, so ties are broken by input position.
@@ -30,11 +39,15 @@ public struct TaskActuals: Equatable, Sendable {
                 var entry = byTask[task] ?? Entry(closedMinutes: 0, runningSince: nil, firstClaim: log.at, isClosed: false)
                 entry.endAttempt(at: log.at, closed: false)
                 entry.runningSince = log.at
+                entry.isClosed = false
                 byTask[task] = entry
                 if let session = log.session { pendingClaims[PairKey(task: task, session: session)] = log.at }
             case .close:
                 byTask[task]?.endAttempt(at: log.at, closed: true)
-            case .reopen, .stuck, .error:
+            case .reopen:
+                byTask[task]?.endAttempt(at: log.at, closed: false)
+                byTask[task]?.isClosed = false     // a reopen un-closes even with no open attempt
+            case .stuck, .error:
                 byTask[task]?.endAttempt(at: log.at, closed: false)
             case .prompt:
                 guard let session = log.session,
@@ -44,7 +57,7 @@ public struct TaskActuals: Equatable, Sendable {
                 continue
             }
         }
-        return TaskActuals(byTask: byTask, overheadMinutes: lowerMedian(overheads))
+        return TaskActuals(byTask: byTask, overheadMinutes: Median.lower(overheads))
     }
 
     /// Minutes spent so far: finished attempts plus the open one.
@@ -73,8 +86,10 @@ extension TaskActuals.Entry {
     }
 }
 
-/// The lower median: for an even count, the smaller of the two middle values. nil when empty.
-func lowerMedian(_ values: [Double]) -> Double? {
-    guard !values.isEmpty else { return nil }
-    return values.sorted()[(values.count - 1) / 2]
+enum Median {
+    /// The lower median: for an even count, the smaller of the two middle values. nil when empty.
+    static func lower(_ values: [Double]) -> Double? {
+        guard !values.isEmpty else { return nil }
+        return values.sorted()[(values.count - 1) / 2]
+    }
 }

@@ -42,6 +42,12 @@ final class EstimateCalibrationTests: XCTestCase {
             """)
     }
 
+    func testTheRatioRoundsToOneDecimalInThePrompt() throws {
+        let calibration = try XCTUnwrap(EstimateCalibration.from(samples(Array(repeating: (100, 146.0), count: 5))))
+        XCTAssertEqual(calibration.ratio, 1.46, accuracy: 1e-9)
+        XCTAssertTrue(calibration.promptBlock.contains("1.5×"))
+    }
+
     func testCodableRoundTrips() throws {
         let calibration = try XCTUnwrap(EstimateCalibration.from(samples(fiveSamples)))
         let decoded = try JSONDecoder().decode(EstimateCalibration.self, from: JSONEncoder().encode(calibration))

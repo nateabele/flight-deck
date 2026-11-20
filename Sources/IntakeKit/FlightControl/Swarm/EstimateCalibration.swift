@@ -15,17 +15,21 @@ public struct EstimateCalibration: Codable, Equatable, Sendable {
     public var ratio: Double                 // median actual/estimate
     public var medianByKind: [String: Double]
 
+    public init(sampleCount: Int, ratio: Double, medianByKind: [String: Double] = [:]) {
+        self.sampleCount = sampleCount; self.ratio = ratio; self.medianByKind = medianByKind
+    }
+
     static let minimumSamples = 5
 
     public static func from(_ samples: [Sample]) -> EstimateCalibration? {
         let usable = samples.filter { $0.estimate > 0 }
         guard usable.count >= minimumSamples,
-              let ratio = lowerMedian(usable.map { $0.actual / Double($0.estimate) }) else { return nil }
+              let ratio = Median.lower(usable.map { $0.actual / Double($0.estimate) }) else { return nil }
         let byKind = Dictionary(grouping: usable.filter { $0.kind != nil }, by: { $0.kind! })
         return EstimateCalibration(
             sampleCount: usable.count,
             ratio: ratio,
-            medianByKind: byKind.compactMapValues { lowerMedian($0.map(\.actual)) }
+            medianByKind: byKind.compactMapValues { Median.lower($0.map(\.actual)) }
         )
     }
 
