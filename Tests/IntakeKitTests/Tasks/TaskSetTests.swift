@@ -36,7 +36,7 @@ final class TaskSetTests: XCTestCase {
             .addEdge(from: .new("t2"), to: .new("t1"), kind: .blocks),
             .addEdge(from: .new("t1"), to: .existing("fd-12"), kind: .blocks),
             .editBead(id: "fd-9", set: FieldSet(title: "Resolve font at surface init"), pre: open, delivery: nil),
-            .followUp(tempId: "t3", of: "fd-4", title: "Migrate prefs", description: "Move v1 keys.", pre: closed),
+            .followUp(tempId: "t3", of: "fd-4", title: "Migrate prefs", description: "Move v1 keys.", pre: closed, estimateMinutes: nil),
         ]), graph: graph)
         let t1 = try XCTUnwrap(tasks.node("new:t1"))
         XCTAssertEqual(t1.description, "Per project.")
@@ -273,7 +273,7 @@ final class TaskSetTests: XCTestCase {
     }
 
     func testDroppedFollowUpLeavesItsTargetAGhost() {
-        let fu = ChangeOp.followUp(tempId: "fu", of: "fd-9", title: "L", description: "d", pre: open)
+        let fu = ChangeOp.followUp(tempId: "fu", of: "fd-9", title: "L", description: "d", pre: open, estimateMinutes: nil)
         let tasks = TaskSet(changeSet: set([]), graph: graph, dropped: .init(ops: [0: fu]))
         XCTAssertEqual(tasks.node("fd-9")?.isDropped, true)
     }

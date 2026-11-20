@@ -81,7 +81,7 @@ final class ReviseScopeTests: XCTestCase {
     func testRefusesAddedChangeToAnUnchosenTask() {
         let ops: [ChangeOp] = [.editBead(id: "fd-2", set: FieldSet(title: "x"), pre: pre, delivery: nil),
                                .reopen(id: "fd-2", reason: "r", pre: pre),
-                               .followUp(tempId: "f", of: "fd-2", title: "t", description: "d", pre: pre)]
+                               .followUp(tempId: "f", of: "fd-2", title: "t", description: "d", pre: pre, estimateMinutes: nil)]
         let problems = scope().messages(ChangeSetPatch(add: ops))
         XCTAssertEqual(problems.count, 3, "\(problems)")
         XCTAssertTrue(problems.allSatisfy { $0.contains("fd-2") && $0.contains("did not send back") }, "\(problems)")
@@ -92,7 +92,7 @@ final class ReviseScopeTests: XCTestCase {
     func testRefusesAddedChangeToALockedTask() {
         let problems = scope(chosen: ["fd-1"], locked: [2]).messages(ChangeSetPatch(add: [
             .editBead(id: "fd-1", set: FieldSet(title: "again"), pre: pre, delivery: nil),
-            .followUp(tempId: "f", of: "fd-1", title: "t", description: "d", pre: pre),
+            .followUp(tempId: "f", of: "fd-1", title: "t", description: "d", pre: pre, estimateMinutes: nil),
         ]))
         XCTAssertEqual(problems.count, 2, "\(problems)")
         XCTAssertTrue(problems.allSatisfy { $0.contains("fd-1") && $0.contains("locked") }, "\(problems)")

@@ -13,7 +13,7 @@ final class ReviewBarModelTests: XCTestCase {
         [
             .createBead(NewBead(tempId: "t1", title: "Technician skills", description: "")),
             .createBead(NewBead(tempId: "t2", title: "Offline check-in", description: "")),
-            .followUp(tempId: "t3", of: "fd-9-dsp", title: "Auto-assignment mode", description: "", pre: pre),
+            .followUp(tempId: "t3", of: "fd-9-dsp", title: "Auto-assignment mode", description: "", pre: pre, estimateMinutes: nil),
             .editBead(id: "fd-9-sfr", set: FieldSet(description: "soft"), pre: pre, delivery: nil),
             .reopen(id: "fd-9-dsp", reason: "one more pass", pre: pre),
             .addEdge(from: .new("t2"), to: .new("t1"), kind: .blocks),

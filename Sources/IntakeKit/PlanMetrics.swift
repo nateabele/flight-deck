@@ -169,7 +169,7 @@ private func baseOpKey(_ op: ChangeOp) -> BaseOpKey {
     case .addEdge(let from, let to, _): .edge(from.wireValue, to.wireValue)
     case .editBead(let id, _, _, _): .edit(id)
     case .reopen(let id, _, _): .reopen(id)
-    case .followUp(_, let of, _, _, _): .followUp(of)
+    case .followUp(_, let of, _, _, _, _): .followUp(of)
     }
 }
 

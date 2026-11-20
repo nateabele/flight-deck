@@ -83,17 +83,20 @@ public struct ChangeSetPatch: Codable, Equatable, Sendable {
         // A replaced create that leaves `visualRefs` null keeps the refs its tempId had: null is
         // "not mentioned", so a polisher never strips fidelity references by leaving the field
         // out. An explicit `[]` drops them.
-        // `archRefs` follow the same rule.
+        // `archRefs` and `estimateMinutes` follow the same rule.
         var oldRefs: [String: [VisualRef]] = [:]
         var oldArch: [String: [String]] = [:]
+        var oldEstimate: [String: Int] = [:]
         for case .createBead(let b) in base.ops {
             if let refs = b.visualRefs { oldRefs[b.tempId] = refs }
             if let refs = b.archRefs { oldArch[b.tempId] = refs }
+            if let minutes = b.estimateMinutes { oldEstimate[b.tempId] = minutes }
         }
         let replacements = Dictionary(replace.map { r -> (Int, ChangeOp) in
             guard case .createBead(var b) = r.op else { return (r.index, r.op) }
             if b.visualRefs == nil, let refs = oldRefs[b.tempId] { b.visualRefs = refs }
             if b.archRefs == nil, let refs = oldArch[b.tempId] { b.archRefs = refs }
+            if b.estimateMinutes == nil, let minutes = oldEstimate[b.tempId] { b.estimateMinutes = minutes }
             return (r.index, .createBead(b))
         }, uniquingKeysWith: { first, _ in first })
         var ops: [ChangeOp] = base.ops.indices.compactMap { i in

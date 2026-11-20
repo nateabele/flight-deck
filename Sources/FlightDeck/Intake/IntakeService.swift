@@ -207,7 +207,7 @@ struct ReleaseReview {
         if let live = livePre[i] { return live }
         guard let ops = intake.changeSet?.ops, i < ops.count else { return nil }
         return switch ops[i] {
-        case .editBead(_, _, let p, _), .reopen(_, _, let p), .followUp(_, _, _, _, let p): p
+        case .editBead(_, _, let p, _), .reopen(_, _, let p), .followUp(_, _, _, _, let p, _): p
         default: nil
         }
     }
@@ -2737,7 +2737,7 @@ final class IntakeService: ObservableObject {
             if d == nil, live.status == "in_progress" { d = Delivery(rating: rating ?? .scopeChange, reason: reason) }
             return .editBead(id: id, set: set, pre: live, delivery: d)
         case .reopen(let id, let r, _): return .reopen(id: id, reason: r, pre: live)
-        case .followUp(let t, let of, let title, let d, _): return .followUp(tempId: t, of: of, title: title, description: d, pre: live)
+        case .followUp(let t, let of, let title, let d, _, let minutes): return .followUp(tempId: t, of: of, title: title, description: d, pre: live, estimateMinutes: minutes)
         default: return op
         }
     }
@@ -2750,7 +2750,7 @@ final class IntakeService: ObservableObject {
         for n in skipping where n < ops.count {
             switch ops[n] {
             case .createBead(let b): goneTemps.insert(b.tempId)
-            case .followUp(let t, _, _, _, _): goneTemps.insert(t)
+            case .followUp(let t, _, _, _, _, _): goneTemps.insert(t)
             default: break
             }
         }
@@ -2769,7 +2769,7 @@ final class IntakeService: ObservableObject {
         case .addEdge(let from, let to, _):
             [from, to].compactMap { if case .existing(let id) = $0 { id } else { nil } }
         case .editBead(let id, _, _, _), .reopen(let id, _, _): [id]
-        case .followUp(_, let of, _, _, _): [of]
+        case .followUp(_, let of, _, _, _, _): [of]
         }
     }
 

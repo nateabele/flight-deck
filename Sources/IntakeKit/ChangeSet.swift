@@ -39,10 +39,16 @@ public struct FieldSet: Codable, Equatable, Sendable {
     public var description: String?
     public var acceptance: String?
     public var priority: Int?
-    public init(title: String? = nil, description: String? = nil, acceptance: String? = nil, priority: Int? = nil) {
+    /// Minutes one agent needs from claim to close. nil leaves the task's estimate as it is.
+    public var estimateMinutes: Int?
+    public init(title: String? = nil, description: String? = nil, acceptance: String? = nil, priority: Int? = nil,
+                estimateMinutes: Int? = nil) {
         self.title = title; self.description = description; self.acceptance = acceptance; self.priority = priority
+        self.estimateMinutes = estimateMinutes
     }
-    public var isEmpty: Bool { title == nil && description == nil && acceptance == nil && priority == nil }
+    public var isEmpty: Bool {
+        title == nil && description == nil && acceptance == nil && priority == nil && estimateMinutes == nil
+    }
 }
 
 /// A new task kind a planning agent proposes when no listed kind fits (spec L3-R §4). Its
@@ -98,14 +104,18 @@ public struct NewBead: Codable, Equatable, Sendable {
     /// before the architecture view existed, and when the plan has no `fd-arch` block: "cites
     /// nothing". `[]` is an explicit "cites nothing" that a `replace` uses to drop refs.
     public var archRefs: [String]?
+    /// Minutes one coding agent needs from claim to close, tests and verification included.
+    /// nil on every change set written before estimates existed; a `replace` that leaves it nil
+    /// keeps the old one.
+    public var estimateMinutes: Int?
     public init(tempId: String, title: String, type: String = "task", priority: Int = 2,
                 description: String, acceptance: String? = nil, labels: [String] = [],
                 taskKind: KindID? = nil, kindProposal: KindProposal? = nil, visualRefs: [VisualRef]? = nil,
-                archRefs: [String]? = nil) {
+                archRefs: [String]? = nil, estimateMinutes: Int? = nil) {
         self.tempId = tempId; self.title = title; self.type = type; self.priority = priority
         self.description = description; self.acceptance = acceptance; self.labels = labels
         self.taskKind = taskKind; self.kindProposal = kindProposal; self.visualRefs = visualRefs
-        self.archRefs = archRefs
+        self.archRefs = archRefs; self.estimateMinutes = estimateMinutes
     }
 }
 
@@ -114,7 +124,7 @@ public enum ChangeOp: Equatable, Sendable {
     case addEdge(from: BeadRef, to: BeadRef, kind: EdgeKind)
     case editBead(id: String, set: FieldSet, pre: Precondition, delivery: Delivery?)
     case reopen(id: String, reason: String, pre: Precondition)
-    case followUp(tempId: String, of: String, title: String, description: String, pre: Precondition)
+    case followUp(tempId: String, of: String, title: String, description: String, pre: Precondition, estimateMinutes: Int?)
 
     /// The existing bead this op writes to, if any — what drift and release recheck.
     public var existingTarget: String? {
@@ -122,14 +132,14 @@ public enum ChangeOp: Equatable, Sendable {
         case .createBead: nil
         case .addEdge(let from, _, _): if case .existing(let id) = from { id } else { nil }
         case .editBead(let id, _, _, _), .reopen(let id, _, _): id
-        case .followUp(_, let of, _, _, _): of
+        case .followUp(_, let of, _, _, _, _): of
         }
     }
 }
 
 extension ChangeOp: Codable {
     private enum Key: String, CodingKey {
-        case op, tempId, title, type, priority, description, acceptance, labels, taskKind, kindProposal, visualRefs, archRefs
+        case op, tempId, title, type, priority, description, acceptance, labels, taskKind, kindProposal, visualRefs, archRefs, estimateMinutes
         case from, to, kind, id, set, pre, delivery, reason, of
     }
     public struct UnknownOp: Error, Equatable { public let op: String }
@@ -154,7 +164,8 @@ extension ChangeOp: Codable {
                 taskKind: try c.decodeIfPresent(KindID.self, forKey: .taskKind).flatMap { $0.rawValue.isEmpty ? nil : $0 },
                 kindProposal: try c.decodeIfPresent(KindProposal.self, forKey: .kindProposal),
                 visualRefs: try c.decodeIfPresent([VisualRef].self, forKey: .visualRefs),
-                archRefs: try c.decodeIfPresent([String].self, forKey: .archRefs)))
+                archRefs: try c.decodeIfPresent([String].self, forKey: .archRefs),
+                estimateMinutes: try c.decodeIfPresent(Int.self, forKey: .estimateMinutes)))
         case "addEdge":
             self = .addEdge(from: try c.decode(BeadRef.self, forKey: .from),
                             to: try c.decode(BeadRef.self, forKey: .to),
@@ -173,7 +184,8 @@ extension ChangeOp: Codable {
                              of: try c.decode(String.self, forKey: .of),
                              title: try c.decode(String.self, forKey: .title),
                              description: try c.decode(String.self, forKey: .description),
-                             pre: try c.decode(Precondition.self, forKey: .pre))
+                             pre: try c.decode(Precondition.self, forKey: .pre),
+                             estimateMinutes: try c.decodeIfPresent(Int.self, forKey: .estimateMinutes))
         default:
             throw UnknownOp(op: op)
         }
@@ -193,6 +205,7 @@ extension ChangeOp: Codable {
             // Absent when nil, so a change set with no visuals keeps the exact bytes it had.
             try c.encodeIfPresent(b.visualRefs, forKey: .visualRefs)
             try c.encodeIfPresent(b.archRefs, forKey: .archRefs)
+            try c.encodeIfPresent(b.estimateMinutes, forKey: .estimateMinutes)
         case .addEdge(let from, let to, let kind):
             try c.encode("addEdge", forKey: .op)
             try c.encode(from, forKey: .from); try c.encode(to, forKey: .to); try c.encode(kind, forKey: .kind)
@@ -203,11 +216,12 @@ extension ChangeOp: Codable {
         case .reopen(let id, let reason, let pre):
             try c.encode("reopen", forKey: .op)
             try c.encode(id, forKey: .id); try c.encode(reason, forKey: .reason); try c.encode(pre, forKey: .pre)
-        case .followUp(let tempId, let of, let title, let description, let pre):
+        case .followUp(let tempId, let of, let title, let description, let pre, let estimateMinutes):
             try c.encode("followUp", forKey: .op)
             try c.encode(tempId, forKey: .tempId); try c.encode(of, forKey: .of)
             try c.encode(title, forKey: .title); try c.encode(description, forKey: .description)
             try c.encode(pre, forKey: .pre)
+            try c.encodeIfPresent(estimateMinutes, forKey: .estimateMinutes)
         }
     }
 }

@@ -129,7 +129,7 @@ final class TaskSetDiffTests: XCTestCase {
 
     func testAChangedKindOfChangeIsAFieldChange() {
         let old = plan([task("t1", "One")])
-        let new = plan([.followUp(tempId: "t1", of: "fd-4", title: "One", description: "d", pre: Precondition(status: "closed", assignee: nil))])
+        let new = plan([.followUp(tempId: "t1", of: "fd-4", title: "One", description: "d", pre: Precondition(status: "closed", assignee: nil), estimateMinutes: nil)])
         let change = TaskSetDiff(from: old, to: new).entries.first?.fields.first { $0.field == "Kind of change" }
         XCTAssertEqual(change, .init(field: "Kind of change", old: "New task", new: "Follow-up on fd-4"))
     }

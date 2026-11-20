@@ -223,15 +223,15 @@ final class PlanMetricsTests: XCTestCase {
     func testOpsChangedCountsAChangeInADuplicateFollowUpByOccurrence() {
         let old = ChangeSet(graphObservedAt: t0, ops: [
             .followUp(tempId: "n1", of: "br-1", title: "first follow-up", description: "d1",
-                      pre: Precondition(status: "open", assignee: nil)),
+                      pre: Precondition(status: "open", assignee: nil), estimateMinutes: nil),
             .followUp(tempId: "n2", of: "br-1", title: "second follow-up", description: "d2",
-                      pre: Precondition(status: "open", assignee: nil)),
+                      pre: Precondition(status: "open", assignee: nil), estimateMinutes: nil),
         ])
         let new = ChangeSet(graphObservedAt: t0, ops: [
             .followUp(tempId: "n1", of: "br-1", title: "first follow-up, revised", description: "d1",
-                      pre: Precondition(status: "open", assignee: nil)),
+                      pre: Precondition(status: "open", assignee: nil), estimateMinutes: nil),
             .followUp(tempId: "n2", of: "br-1", title: "second follow-up", description: "d2",
-                      pre: Precondition(status: "open", assignee: nil)),
+                      pre: Precondition(status: "open", assignee: nil), estimateMinutes: nil),
         ])
         XCTAssertEqual(PlanMetrics.opsChanged(from: old, to: new), 1)
     }

@@ -233,7 +233,8 @@ final class TerminologyGuardTests: XCTestCase {
     /// says createBead/tempId), `userMessage` is what a twice-failed change set shows the human.
     func testValidationFailuresShownToTheHumanSayTask() {
         let all: [ValidationError] = [.unknownBead("fd-1"), .undefinedTempId("t1"), .duplicateTempId("t1"),
-                                      .selfEdge("fd-1"), .cycle, .missingDelivery("fd-1"), .preconditionMismatch("fd-1")]
+                                      .selfEdge("fd-1"), .cycle, .missingDelivery("fd-1"), .preconditionMismatch("fd-1"),
+                                      .estimateOutOfRange(op: 0, minutes: 0)]
         for error in all {
             let text = error.userMessage.lowercased()
             for word in ["bead", "tempid", "createbead", "followup", "addedge", "editbead", "new:"] {

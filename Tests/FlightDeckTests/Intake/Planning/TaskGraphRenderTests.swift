@@ -347,7 +347,7 @@ final class TaskGraphRenderTests: XCTestCase {
             task("menu", "Font size menu items", "View menu.", "Each item works."),
             task("migrate", "Migrate the global font size", "Copy once.", "Projects get it."),
             task("polish", "Polish the settings pane", "Spacing.", "Looks right."),
-            .followUp(tempId: "fu", of: "fd-12", title: "Follow up on the settings window", description: "Later.", pre: pre),
+            .followUp(tempId: "fu", of: "fd-12", title: "Follow up on the settings window", description: "Later.", pre: pre, estimateMinutes: nil),
             .editBead(id: "fd-9", set: FieldSet(title: "Resolve font at surface init"), pre: pre, delivery: nil),
             .reopen(id: "fd-3", reason: "Regressed", pre: pre),
             .addEdge(from: .new("apply"), to: .new("store"), kind: .blocks),

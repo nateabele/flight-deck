@@ -107,7 +107,7 @@ public struct ReviseScope: Equatable, Sendable {
         let title = base.ops.lazy.compactMap { op -> String? in
             switch op {
             case .createBead(let b) where "new:\(b.tempId)" == id: b.title
-            case .followUp(let tempId, _, let title, _, _) where "new:\(tempId)" == id: title
+            case .followUp(let tempId, _, let title, _, _, _) where "new:\(tempId)" == id: title
             case .editBead(let existing, let set, _, _) where existing == id: set.title
             default: nil
             }
@@ -125,7 +125,7 @@ public struct ReviseScope: Equatable, Sendable {
     private static func existingTarget(of op: ChangeOp) -> String? {
         switch op {
         case .editBead(let id, _, _, _), .reopen(let id, _, _): id
-        case .followUp(_, let of, _, _, _): of
+        case .followUp(_, let of, _, _, _, _): of
         case .createBead, .addEdge: nil
         }
     }
@@ -135,7 +135,7 @@ public struct ReviseScope: Equatable, Sendable {
     static func node(of op: ChangeOp) -> String? {
         switch op {
         case .createBead(let b): "new:\(b.tempId)"
-        case .followUp(let tempId, _, _, _, _): "new:\(tempId)"
+        case .followUp(let tempId, _, _, _, _, _): "new:\(tempId)"
         case .editBead(let id, _, _, _), .reopen(let id, _, _): id
         case .addEdge: nil
         }

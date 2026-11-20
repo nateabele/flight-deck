@@ -130,7 +130,7 @@ struct ReviewBarModel {
         switch op {
         case .createBead(let task):
             return Line(text: task.title, help: "New task")
-        case .followUp(_, let of, let title, _, _):
+        case .followUp(_, let of, let title, _, _, _):
             return Line(text: "\(title) · follow-up to \(name(.existing(of)))", help: "\(title) · \(of)")
         case .editBead(let id, _, _, _):
             return Line(text: name(.existing(id)), help: id)
@@ -164,7 +164,7 @@ struct ReviewBarModel {
             for op in ops {
                 switch op {
                 case .createBead(let task) where task.tempId == tempId: return task.title
-                case .followUp(let t, _, let title, _, _) where t == tempId: return title
+                case .followUp(let t, _, let title, _, _, _) where t == tempId: return title
                 default: continue
                 }
             }

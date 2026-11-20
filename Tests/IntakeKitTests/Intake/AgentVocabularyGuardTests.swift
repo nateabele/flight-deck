@@ -24,7 +24,7 @@ final class AgentVocabularyGuardTests: XCTestCase {
 
     private var errors: [ValidationError] {
         [.unknownBead("fd-1"), .undefinedTempId("t1"), .duplicateTempId("t1"), .selfEdge("fd-1"), .cycle,
-         .missingDelivery("fd-1"), .preconditionMismatch("fd-1")]
+         .missingDelivery("fd-1"), .preconditionMismatch("fd-1"), .estimateOutOfRange(op: 0, minutes: 0)]
     }
 
     private func allPrompts() -> [(String, String)] {

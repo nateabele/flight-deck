@@ -39,7 +39,7 @@ final class TaskInspectorTests: XCTestCase {
 
     /// D4: a follow-up's badge names the task it follows by title, from the set.
     func testFollowUpBadgeNamesItsTargetByTitle() {
-        let s = set([create("a", "Store font"), .followUp(tempId: "b", of: "new:a", title: "B", description: "d", pre: pre)])
+        let s = set([create("a", "Store font"), .followUp(tempId: "b", of: "new:a", title: "B", description: "d", pre: pre, estimateMinutes: nil)])
         let b = s.node("new:b")!
         XCTAssertEqual(words(TaskInspector.badges(b, in: s)).first, "Follow-up on Store font")
     }

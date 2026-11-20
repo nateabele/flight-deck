@@ -39,7 +39,7 @@ extension TaskSet {
             ? Set(zip(stable, amended.ops).filter { index, op in
                 switch op {
                 case .createBead(let b): idMap[b.tempId] != nil
-                case .followUp(let tempId, _, _, _, _): idMap[tempId] != nil
+                case .followUp(let tempId, _, _, _, _, _): idMap[tempId] != nil
                 default: false
                 }
             }.map(\.0))

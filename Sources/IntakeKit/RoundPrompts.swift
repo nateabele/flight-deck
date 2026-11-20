@@ -873,7 +873,7 @@ public enum RoundPrompts {
     private static func reviseTitle(_ op: ChangeOp) -> String? {
         switch op {
         case .createBead(let b): b.title
-        case .followUp(_, _, let title, _, _): title
+        case .followUp(_, _, let title, _, _, _): title
         case .editBead(_, let set, _, _): set.title
         case .reopen, .addEdge: nil
         }

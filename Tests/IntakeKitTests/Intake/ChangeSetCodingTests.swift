@@ -24,6 +24,45 @@ final class ChangeSetCodingTests: XCTestCase {
         XCTAssertEqual(try ChangeSet.decode(try cs.encoded()), cs)
     }
 
+    private let open = Precondition(status: "open", assignee: nil)
+
+    func testEstimateRoundTripsOnCreateFollowUpAndEdit() throws {
+        let cs = ChangeSet(graphObservedAt: .init(timeIntervalSince1970: 0), ops: [
+            .createBead(NewBead(tempId: "n1", title: "t", description: "d", estimateMinutes: 25)),
+            .followUp(tempId: "n2", of: "fd-1", title: "f", description: "d", pre: open, estimateMinutes: 10),
+            .editBead(id: "fd-2", set: FieldSet(estimateMinutes: 40), pre: open, delivery: nil),
+        ])
+        let back = try ChangeSet.decode(try cs.encoded())
+        XCTAssertEqual(back, cs)
+        guard case .createBead(let b) = back.ops[0], case .followUp(_, _, _, _, _, let f) = back.ops[1],
+              case .editBead(_, let set, _, _) = back.ops[2] else { return XCTFail("shape") }
+        XCTAssertEqual([b.estimateMinutes, f, set.estimateMinutes], [25, 10, 40])
+    }
+
+    func testAnOpWithoutEstimateDecodesAsNil() throws {
+        let json = #"""
+        {"graphObservedAt":"2026-09-26T20:00:00Z","ops":[
+          {"op":"createTask","tempId":"n1","title":"t","description":"d"},
+          {"op":"followUp","tempId":"n2","of":"fd-1","title":"f","description":"d","pre":{"status":"open","assignee":null}},
+          {"op":"editTask","id":"fd-2","set":{"title":"x"},"pre":{"status":"open","assignee":null}}]}
+        """#
+        let cs = try ChangeSet.decode(Data(json.utf8))
+        guard case .createBead(let b) = cs.ops[0], case .followUp(_, _, _, _, _, let f) = cs.ops[1],
+              case .editBead(_, let set, _, _) = cs.ops[2] else { return XCTFail("shape") }
+        XCTAssertNil(b.estimateMinutes)
+        XCTAssertNil(f)
+        XCTAssertNil(set.estimateMinutes)
+    }
+
+    func testANilEstimateIsNotEncoded() throws {
+        let cs = ChangeSet(graphObservedAt: .init(timeIntervalSince1970: 0), ops: [
+            .createBead(NewBead(tempId: "n1", title: "t", description: "d")),
+            .followUp(tempId: "n2", of: "fd-1", title: "f", description: "d", pre: open, estimateMinutes: nil),
+            .editBead(id: "fd-2", set: FieldSet(title: "x"), pre: open, delivery: nil),
+        ])
+        XCTAssertFalse(String(decoding: try cs.encoded(), as: UTF8.self).contains("estimateMinutes"))
+    }
+
     func testUnknownOpIsAnError() {
         let data = Data(#"{"graphObservedAt":"2026-09-26T20:00:00Z","ops":[{"op":"deleteEverything"}]}"#.utf8)
         XCTAssertThrowsError(try ChangeSet.decode(data))

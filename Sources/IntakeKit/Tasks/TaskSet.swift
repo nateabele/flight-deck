@@ -145,7 +145,7 @@ public struct TaskSet: Equatable, Sendable {
             }
             let target: String? = switch op {
             case .createBead(let b): "new:\(b.tempId)"
-            case .followUp(let tempId, _, _, _, _): "new:\(tempId)"
+            case .followUp(let tempId, _, _, _, _, _): "new:\(tempId)"
             case .editBead(let id, _, _, _), .reopen(let id, _, _): id
             case .addEdge: nil
             }
@@ -164,7 +164,7 @@ public struct TaskSet: Equatable, Sendable {
                     n.archRefs = b.archRefs ?? []
                     return n
                 }, claim)
-            case .followUp(let tempId, let of, let title, let description, _):
+            case .followUp(let tempId, let of, let title, let description, _, _):
                 upsert("new:\(tempId)", {
                     var n = blank("new:\(tempId)", .followUp(of: of), title: title)
                     n.description = description

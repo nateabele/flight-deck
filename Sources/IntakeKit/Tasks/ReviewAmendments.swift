@@ -82,7 +82,7 @@ public struct ReviewAmendments: Equatable, Sendable {
                 let names: Bool
                 switch op {
                 case .addEdge(let from, let to, _): names = from.wireValue == ref || to.wireValue == ref
-                case .followUp(_, let of, _, _, _): names = of == ref
+                case .followUp(_, let of, _, _, _, _): names = of == ref
                 default: names = false
                 }
                 if names { out.insert(j); queue.append(j) }
@@ -218,7 +218,7 @@ public struct ReviewAmendments: Equatable, Sendable {
     private static func newRef(of op: ChangeOp) -> String? {
         switch op {
         case .createBead(let b): "new:\(b.tempId)"
-        case .followUp(let tempId, _, _, _, _): "new:\(tempId)"
+        case .followUp(let tempId, _, _, _, _, _): "new:\(tempId)"
         default: nil
         }
     }
@@ -246,13 +246,13 @@ public struct ReviewAmendments: Equatable, Sendable {
             case .type: b.type = value ?? ""
             }
             op = .createBead(b)
-        case .followUp(let tempId, let of, var title, var description, let pre):
+        case .followUp(let tempId, let of, var title, var description, let pre, let estimateMinutes):
             switch field {
             case .title: title = try Self.title(value)
             case .description: description = value ?? ""
             default: throw .notEditable
             }
-            op = .followUp(tempId: tempId, of: of, title: title, description: description, pre: pre)
+            op = .followUp(tempId: tempId, of: of, title: title, description: description, pre: pre, estimateMinutes: estimateMinutes)
         case .editBead(let id, var set, let pre, let delivery):
             switch field {
             case .title: set.title = value
@@ -280,13 +280,13 @@ public struct ReviewAmendments: Equatable, Sendable {
             case .type: d.type = s.type
             }
             return .createBead(d)
-        case (.followUp(_, _, let sTitle, let sDescription, _), .followUp(let tempId, let of, var title, var description, let pre)):
+        case (.followUp(_, _, let sTitle, let sDescription, _, _), .followUp(let tempId, let of, var title, var description, let pre, let estimateMinutes)):
             switch field {
             case .title: title = sTitle
             case .description: description = sDescription
             default: break
             }
-            return .followUp(tempId: tempId, of: of, title: title, description: description, pre: pre)
+            return .followUp(tempId: tempId, of: of, title: title, description: description, pre: pre, estimateMinutes: estimateMinutes)
         case (.editBead(_, let s, _, _), .editBead(let id, var d, let pre, let delivery)):
             switch field {
             case .title: d.title = s.title

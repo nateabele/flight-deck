@@ -24,7 +24,7 @@ final class ReviewAmendmentsTests: XCTestCase {
             .addEdge(from: .new("apply"), to: .new("store"), kind: .blocks),
             .addEdge(from: .new("menu"), to: .new("apply"), kind: .blocks),
             .addEdge(from: .new("store"), to: .existing("fd-2"), kind: .blocks),
-            .followUp(tempId: "fu", of: "fd-1", title: "Later", description: "d", pre: open),
+            .followUp(tempId: "fu", of: "fd-1", title: "Later", description: "d", pre: open, estimateMinutes: nil),
             .editBead(id: "fd-1", set: FieldSet(title: "Uno"), pre: open, delivery: nil),
             .reopen(id: "fd-2", reason: "r", pre: open),
         ])
@@ -43,7 +43,7 @@ final class ReviewAmendmentsTests: XCTestCase {
 
     func testDropTaskCascadesToItsFollowUps() {
         let cs = ChangeSet(graphObservedAt: at, ops: [
-            task("a"), .followUp(tempId: "fu", of: "new:a", title: "L", description: "d", pre: open),
+            task("a"), .followUp(tempId: "fu", of: "new:a", title: "L", description: "d", pre: open, estimateMinutes: nil),
             .addEdge(from: .new("fu"), to: .new("a"), kind: .related),
         ])
         XCTAssertEqual(ReviewAmendments(base: cs, patch: nil).cascade(dropping: 0), [0, 1, 2])

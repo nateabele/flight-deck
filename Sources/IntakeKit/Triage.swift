@@ -25,10 +25,13 @@ public enum Triage {
     /// `archRefs` (plan architecture view §5): the `fd-arch` entry keys a new task implements. Every
     /// op carries it (strict mode); only a `createTask` sets it.
     private static let archRefs = #"{"type":["array","null"],"items":{"type":"string"}}"#
+    /// `estimateMinutes`: the minutes one coding agent needs from claim to close. Every op carries it
+    /// (strict mode); a `createTask` or `followUp` sets it, and an `editTask` may inside `set`.
+    private static let estimateMinutes = #"{"type":["integer","null"]}"#
     /// One op's schema — also every op inside a polish-family patch (`RoundSchemas.patch`).
     static let op = """
     {"type":"object","additionalProperties":false,
-     "required":["op","tempId","title","type","priority","description","acceptance","labels","from","to","kind","id","set","pre","delivery","reason","of","taskKind","kindProposal","visualRefs","archRefs"],
+     "required":["op","tempId","title","type","priority","description","acceptance","labels","from","to","kind","id","set","pre","delivery","reason","of","taskKind","kindProposal","visualRefs","archRefs","estimateMinutes"],
      "properties":{
       "op":{"type":"string","enum":["createTask","addEdge","editTask","reopen","followUp"]},
       "tempId":\(nullableString),"title":\(nullableString),"type":\(nullableString),
@@ -37,13 +40,13 @@ public enum Triage {
       "from":\(nullableString),"to":\(nullableString),
       "kind":{"type":["string","null"],"enum":["blocks","related","parent-child",null]},
       "id":\(nullableString),
-      "set":{"type":["object","null"],"additionalProperties":false,"required":["title","description","acceptance","priority"],
-             "properties":{"title":\(nullableString),"description":\(nullableString),"acceptance":\(nullableString),"priority":{"type":["integer","null"]}}},
+      "set":{"type":["object","null"],"additionalProperties":false,"required":["title","description","acceptance","priority","estimateMinutes"],
+             "properties":{"title":\(nullableString),"description":\(nullableString),"acceptance":\(nullableString),"priority":{"type":["integer","null"]},"estimateMinutes":\(estimateMinutes)}},
       "pre":\(pre),
       "delivery":{"type":["object","null"],"additionalProperties":false,"required":["rating","reason"],
                   "properties":{"rating":{"type":"string","enum":["clarifying","scopeChange","invalidating"]},"reason":{"type":"string"}}},
       "reason":\(nullableString),"of":\(nullableString),
-      "taskKind":\(nullableString),"kindProposal":\(kindProposal),"visualRefs":\(visualRefs),"archRefs":\(archRefs)}}
+      "taskKind":\(nullableString),"kindProposal":\(kindProposal),"visualRefs":\(visualRefs),"archRefs":\(archRefs),"estimateMinutes":\(estimateMinutes)}}
     """
 
     /// The `changeSet` object on its own — a nullable `{graphObservedAt, ops}` shape, `ops`
@@ -238,18 +241,21 @@ public enum Triage {
           wrong, and say why in its reason.
         - Before creating a task, check for duplicates against both open and closed tasks,
           not just open ones.
+        - Set `estimateMinutes` on every createTask and followUp: the
+          minutes one coding agent needs from claim to close, including tests and
+          verification (1–1440). Use null on other ops.
 
         Each op must fill in exactly the fields its kind needs, and set every other field
         to null:
         - `createTask`: `tempId`, `title`, `description` are required; `type`, `priority`,
           `acceptance`, and `labels` are optional (null falls back to `task` priority 2
-          with no acceptance or labels).
+          with no acceptance or labels); `estimateMinutes` is set as above.
         - `addEdge`: `from`, `to`, and `kind` — `kind` is required, one of `blocks`,
           `related`, or `parent-child`.
         - `editTask`: `id`, `set` (a non-null object of the fields you are changing), and
           `pre`; also `delivery` when the task you are editing is `in_progress`.
         - `reopen`: `id`, `reason`, and `pre`.
-        - `followUp`: `tempId`, `of`, `title`, `description`, and `pre`.
+        - `followUp`: `tempId`, `of`, `title`, `description`, `pre`, and `estimateMinutes`.
         - `visualRefs`: null keeps a task's references as they are (a new task then has none);
           `[]` drops them. Set them only as a visuals list below says.
         - `archRefs`: the same for the plan's architecture entries; set them only as an
