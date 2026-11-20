@@ -101,12 +101,17 @@ extension IntakeService {
         guard let am = amendments(i.id), let release = i.release else { return review }
         let live = phoneLiveTasks(i)
         let blockers = phoneBlockers(i.projectPath)
-        let set = TaskSet.review(amendments: am, graph: triageGraph(i.id), live: live, idMap: release.idMap,
+        let set = TaskSet.review(amendments: am, graph: phoneTriageGraph(i.id), live: live, idMap: release.idMap,
                                  partial: i.state == .partiallyReleased)
         let marked = blockers.isEmpty ? set : set.markingAgentBlocked(Set(blockers.keys))
         let tasks = reviseDiff(i.id).map { Self.markingRevised(marked, by: $0) } ?? marked
         review.tasks = tasks.nodes.compactMap {
             wireTask($0, in: tasks, intake: i, amendments: am, blocker: $0.isAgentBlocked ? blockers[$0.taskID] : nil)
+        }
+        // Never read: a created task's status would be TaskSet's planned guess (ready), so none is
+        // sent; the phone draws no word rather than a wrong one.
+        if live == nil {
+            for k in review.tasks.indices where ["new", "followUp"].contains(review.tasks[k].origin) { review.tasks[k].status = nil }
         }
         review.contextTasks = tasks.nodes.filter { $0.opIndex == nil && !$0.isDropped && $0.droppedOp == nil }
             .map { Self.contextTask($0, in: tasks) }

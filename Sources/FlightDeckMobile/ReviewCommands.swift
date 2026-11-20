@@ -30,7 +30,7 @@ extension IntakeCommandModel {
     func blockerReply(task: String, blocker: WireTaskBlocker, answers: [String: [String]], note: String,
                       onAck: @escaping () -> Void) {
         let id = intake
-        send(.blockerReply(task: task, answers: answers, note: note),
+        send(.blockerReply(task: task, blockerKey: blocker.key, answers: answers, note: note),
              command: { .intakeBlockerReply(id: id, token: $0, task: task, blockerKey: blocker.key, answers: answers, note: note) },
              onAck: onAck)
     }

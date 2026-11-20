@@ -1395,6 +1395,13 @@ final class IntakeService: ObservableObject {
     /// Released intakes a phone is looking at, each with the watcher keeping its tasks live
     /// (`IntakeService+PhoneLiveTasks`). Stored here because an extension cannot hold state.
     var phoneWatches: [UUID: PhoneReleasedWatch] = [:]
+    /// Each released intake's last live read, kept when its lease ends: a phone back after that
+    /// sees it until the new watcher's first read lands, not every task Ready.
+    var phoneLastLive: [UUID: [String: BeadSnapshot]] = [:]
+    /// Each released intake's triage graph, read once: it never changes after release, so the
+    /// detail poll that starts a lease reads it at most once per intake rather than on every
+    /// lease and review fetch. A missing graph is cached too (`.some(nil)`).
+    var phoneTriageGraphs: [UUID: GraphSnapshot?] = [:]
     /// The leases' sweep on `watchClock`, which keys subscribers by object identity — this
     /// service already ticks there as itself (`pollTapes`), and registering it again would
     /// replace that.

@@ -30,8 +30,10 @@ enum IntakeAction: Hashable {
     /// timed-out Drop is a new press and not the kept one); the release; and a send-back keyed on
     /// what it says, so a token kept from one note is never reused for another.
     case reviewOp(Int, String), release, sendBack(note: String, chosen: [String])
-    /// A blocked agent's answers, keyed on what they say for `sendBack`'s reason.
-    case blockerReply(task: String, answers: [String: [String]], note: String)
+    /// A blocked agent's answers, keyed on what they say for `sendBack`'s reason and on the block
+    /// they answer: a token kept from a timed-out reply to one block, reused for the same answers
+    /// to the next, would be acked by the Mac as already sent while nothing was typed.
+    case blockerReply(task: String, blockerKey: String, answers: [String: [String]], note: String)
 }
 
 enum CommandCopy {

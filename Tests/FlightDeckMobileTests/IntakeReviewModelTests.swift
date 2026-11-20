@@ -221,6 +221,23 @@ final class IntakeReviewModelTests: XCTestCase {
         XCTAssertEqual(commands.message, "This intake has moved on.")
     }
 
+    /// A token kept after a reply timed out is for that block: the same answers to a new block on
+    /// the task are a new press, or the Mac would ack them as the old one and type nothing.
+    func testTheSameAnswersToANewBlockAreANewPress() async {
+        let commander = Commander()
+        let commands = IntakeCommandModel(intake: intake, commander: commander, timeout: .milliseconds(20))
+        let old = WireTaskBlocker(key: "k1", agentName: "A", summary: "s"), new = WireTaskBlocker(key: "k2", agentName: "A", summary: "s")
+        commands.blockerReply(task: "new:t1", blocker: old, answers: [:], note: "Go ahead") {}
+        try? await Task.sleep(for: .milliseconds(80))
+        commands.blockerReply(task: "new:t1", blocker: new, answers: [:], note: "Go ahead") {}
+        commands.blockerReply(task: "new:t1", blocker: old, answers: [:], note: "Go ahead") {}
+        guard commander.commands.count == 3, case .intakeBlockerReply(_, let first, _, "k1", _, _) = commander.commands[0],
+              case .intakeBlockerReply(_, let second, _, "k2", _, _) = commander.commands[1],
+              case .intakeBlockerReply(_, let retry, _, "k1", _, _) = commander.commands[2] else { return XCTFail("\(commander.commands)") }
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(first, retry, "a repeat to the same block carries its kept token")
+    }
+
     func testAnUndoIsANewPressNotTheKeptTokenOfADropThatTimedOut() async {
         let commander = Commander()
         let commands = IntakeCommandModel(intake: intake, commander: commander, timeout: .milliseconds(20))

@@ -29,11 +29,30 @@ extension IntakeService {
     static let phoneWatchIdle: TimeInterval = 15
 
     /// The live snapshots for a released intake a phone is asking about, renewing its lease
-    /// (and starting it on the first ask); nil before the watcher's first read lands, and for an
-    /// intake that is not released.
+    /// (and starting it on the first ask). Until a new watcher's first read lands, the last read
+    /// an earlier lease kept; nil only for an intake never read, and one that is not released.
     @discardableResult
     func phoneLiveTasks(_ i: Intake) -> [String: BeadSnapshot]? {
-        phoneWatch(i)?.watcher.snapshots
+        phoneWatch(i).flatMap { liveSnapshots($0, i.id) }
+    }
+
+    private func liveSnapshots(_ watch: PhoneReleasedWatch, _ id: UUID) -> [String: BeadSnapshot]? {
+        watch.watcher.snapshots ?? phoneLastLive[id]
+    }
+
+    /// Stops `id`'s watcher, keeping what it last read for the next lease to start from.
+    private func endPhoneWatch(_ id: UUID) {
+        guard let watch = phoneWatches.removeValue(forKey: id) else { return }
+        if let live = watch.watcher.snapshots { phoneLastLive[id] = live }
+        watch.watcher.stop()
+    }
+
+    /// The triage graph of a released intake, read once (`phoneTriageGraphs`).
+    func phoneTriageGraph(_ id: UUID) -> GraphSnapshot? {
+        if let cached = phoneTriageGraphs[id] { return cached }
+        let graph = triageGraph(id)
+        phoneTriageGraphs[id] = .some(graph)
+        return graph
     }
 
     /// The lease for `i`, renewed, or started when there is none or the release it watched has
@@ -46,9 +65,9 @@ extension IntakeService {
             phoneWatches[i.id] = watch
             return watch
         }
-        phoneWatches.removeValue(forKey: i.id)?.watcher.stop()
+        endPhoneWatch(i.id)
         guard let am = amendments(i.id) else { return nil }
-        let graph = triageGraph(i.id)
+        let graph = phoneTriageGraph(i.id)
         let tasks = TaskSet.review(amendments: am, graph: graph, idMap: release.idMap, partial: i.state == .partiallyReleased)
         let ids = ReleasedTaskWatcher.watchedIDs(idMap: release.idMap, tasks: tasks, triage: graph)
         let watch = PhoneReleasedWatch(watcher: releasedTaskWatcher(project: i.projectPath, ids: ids), ids: ids,
@@ -65,32 +84,36 @@ extension IntakeService {
         for (id, watch) in phoneWatches {
             let released = intake(id).map { $0.state == .released || $0.state == .partiallyReleased } ?? false
             guard !released || at.timeIntervalSince(watch.lastAsked) > Self.phoneWatchIdle else { continue }
-            watch.watcher.stop()
-            phoneWatches[id] = nil
+            endPhoneWatch(id)
+            if !released { phoneLastLive[id] = nil; phoneTriageGraphs[id] = nil }
         }
         if phoneWatches.isEmpty { phoneWatchClock?.remove(phoneWatchSweeper) }
     }
 
     /// The released review's tag: what the phone shows that can move without the detail moving —
     /// each watched task's status and holder, and the blocks on them (who, what was said, what is
-    /// asked). "-" until the first read, so its landing moves the tag too.
+    /// asked: `blockerKey`). "-" only for an intake never read, so the first read landing moves the
+    /// tag; a new lease shows the last read until its own lands, so a phone back after a while is
+    /// not sent for a view with every task Ready.
     func releasedPhoneTag(_ i: Intake) -> String? {
         guard let watch = phoneWatch(i) else { return nil }
-        let rows = watch.watcher.snapshots.map { live in
+        let rows = liveSnapshots(watch, i.id).map { live in
             live.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.status)/\($0.value.assignee ?? "")" }
         } ?? ["-"]
         let blocks = phoneBlockers(i.projectPath).filter { watch.ids.contains($0.key) }.sorted { $0.key < $1.key }.map {
-            "\($0.key)|\($0.value.session)|\($0.value.summary)|\(($0.value.form?.fields ?? []).map(\.id))"
+            "\($0.key)|\(Self.blockerKey($0.value))"
         }
         return IntakeDetailProjection.hash(Data("\(rows)|\(blocks)".utf8))
     }
 
     // MARK: - Blocker wire
 
-    /// Which block this is: the agent's session and what it said. A new `BLOCKED:` line, or the
-    /// task handed to another agent, is another block.
+    /// Which block this is: the agent's session, what it said and what it asks (each field's id,
+    /// label, kind and options). A new `BLOCKED:` line, a form re-asked under the same summary, or
+    /// the task handed to another agent, is another block.
     static func blockerKey(_ b: TaskBlocker) -> String {
-        IntakeDetailProjection.hash(Data("\(b.session.uuidString)|\(b.summary)".utf8))
+        let form = (b.form?.fields ?? []).map { "\($0.id)/\($0.label)/\($0.kind.rawValue)/\($0.options)" }
+        return IntakeDetailProjection.hash(Data("\(b.session.uuidString)|\(b.summary)|\(form)".utf8))
     }
 
     static func wireBlocker(_ b: TaskBlocker) -> WireTaskBlocker {
@@ -99,15 +122,15 @@ extension IntakeService {
     }
 
     /// The phone's answers as the card's own (`BlockedSection`): by field kind, ignoring ids the
-    /// form does not have. A choice is its option, a multi its options, a check `"true"`, a text
-    /// its value.
+    /// form does not have and options it does not offer. A choice is its option, a multi its
+    /// options, a check `"true"`, a text its value.
     static func blockerAnswers(_ wire: [String: [String]], form: BlockerForm?) -> [String: BlockerAnswer] {
         var out: [String: BlockerAnswer] = [:]
         for field in form?.fields ?? [] {
             guard let values = wire[field.id] else { continue }
             switch field.kind {
-            case .choice: if let v = values.first { out[field.id] = .choice(v) }
-            case .multi: out[field.id] = .multi(Set(values))
+            case .choice: if let v = values.first, field.options.contains(v) { out[field.id] = .choice(v) }
+            case .multi: out[field.id] = .multi(Set(values.filter(field.options.contains)))
             case .check: out[field.id] = .check(values.first == "true")
             case .text, .longText: out[field.id] = .text(values.first ?? "")
             }

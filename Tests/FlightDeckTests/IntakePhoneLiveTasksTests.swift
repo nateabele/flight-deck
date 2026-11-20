@@ -216,6 +216,73 @@ final class IntakePhoneLiveTasksTests: XCTestCase {
         XCTAssertFalse(svc.phoneWatches[id]?.watcher === watcher, "the next ask starts a fresh one")
     }
 
+    /// A phone back after the lease ended starts a new watcher, which has read nothing yet. The
+    /// last read stands until it lands: the tag does not drop to "-" and send the phone back for
+    /// a view with every created task Ready and no progress line.
+    func testAReturnAfterTheLeaseEndedKeepsTheLastLiveRead() async throws {
+        let id = try releasedIntake()
+        var t = Date(timeIntervalSince1970: 2_000_000_000)
+        let svc = service(GraphRunner(Self.list()), now: { t })
+        _ = tag(svc, id)
+        await svc.phoneWatches[id]?.watcher.drain()
+        let read = try XCTUnwrap(tag(svc, id))
+        let before = try await self.read(svc, id)
+
+        t += IntakeService.phoneWatchIdle + 1
+        svc.sweepPhoneWatches()
+        XCTAssertNil(svc.phoneWatches[id], "the lease ended")
+
+        XCTAssertEqual(tag(svc, id), read, "the new watcher has read nothing; the last read stands")
+        XCTAssertNil(svc.phoneWatches[id]?.watcher.snapshots)
+        let after = try await self.read(svc, id)
+        XCTAssertEqual(after.tasks.first { $0.op == 0 }?.status, "inProgress")
+        XCTAssertEqual(after.progress, before.progress)
+        XCTAssertNotNil(after.progress)
+    }
+
+    /// Before any read a created task's status would be a guess (TaskSet calls it ready): none is sent.
+    func testACreatedTaskHasNoStatusBeforeAnyRead() async throws {
+        let id = try releasedIntake()
+        let review = try await read(service(GraphRunner(Self.list())), id)
+        XCTAssertNil(review.tasks.first { $0.op == 0 }?.status)
+        XCTAssertNil(review.tasks.first { $0.op == 1 }?.status)
+    }
+
+    /// The triage graph never changes once released, so the detail poll does not re-read it.
+    func testTheTriageGraphIsReadOnceForAReleasedIntake() async throws {
+        let id = try releasedIntake()
+        let svc = service(GraphRunner(Self.list()))
+        _ = tag(svc, id)
+        let graph = IntakeStore(root: root).directory(for: id).appendingPathComponent("triage/graph.json")
+        try FileManager.default.removeItem(at: graph)
+        let review = try await read(svc, id)
+        XCTAssertEqual(review.tasks.first { $0.op == 3 }?.title, "T b1", "titled from the graph read once")
+    }
+
+    /// The same summary over a re-asked form is a different block: its key and the tag move with a
+    /// field's label, kind or options, and a choice the form no longer offers is no answer.
+    func testAReAskedFormIsANewBlockAndAStaleChoiceIsNoAnswer() throws {
+        let id = try releasedIntake()
+        let svc = service(GraphRunner(Self.list()))
+        let reasked = BlockerForm(fields: [BlockerField(id: "retention", label: "Audit log retention", kind: .choice,
+                                                        options: ["90 days", "1 year"])] + Self.form.fields.dropFirst())
+        var blocks = ["fd-2": Self.blocker()]
+        svc.phoneBlockers = { _ in blocks }
+        let first = tag(svc, id)
+        blocks = ["fd-2": Self.blocker(form: reasked)]
+        XCTAssertNotEqual(tag(svc, id), first)
+        XCTAssertNotEqual(IntakeService.blockerKey(Self.blocker(form: reasked)), IntakeService.blockerKey(Self.blocker()))
+        let relabelled = BlockerForm(fields: [BlockerField(id: "retention", label: "Retention", kind: .choice,
+                                                           options: ["1 year", "7 years"])])
+        let original = BlockerForm(fields: [Self.form.fields[0]])
+        XCTAssertNotEqual(IntakeService.blockerKey(Self.blocker(form: relabelled)), IntakeService.blockerKey(Self.blocker(form: original)))
+
+        XCTAssertNil(IntakeService.blockerAnswers(["retention": ["7 years"]], form: reasked)["retention"],
+                     "7 years is no longer offered")
+        XCTAssertEqual(IntakeService.blockerAnswers(["retention": ["1 year"]], form: reasked)["retention"], .choice("1 year"))
+        XCTAssertEqual(IntakeService.blockerAnswers(["stores": ["S3", "Oracle"]], form: Self.form)["stores"], .multi(["S3"]))
+    }
+
     // MARK: - blocker reply
 
     func testABlockerReplySendsTheMacsWordsAndIsIdempotentPerToken() throws {

@@ -36,7 +36,7 @@ struct BlockedTaskSection: View {
                     Text(message).font(.subheadline).foregroundStyle(.red)
                 }
                 let answers = draft.wire(fields)
-                let sending = commands.inFlight.contains(.blockerReply(task: task, answers: answers, note: draft.note))
+                let sending = commands.inFlight.contains(.blockerReply(task: task, blockerKey: blocker.key, answers: answers, note: draft.note))
                 Button {
                     commands.blockerReply(task: task, blocker: blocker, answers: answers, note: draft.note) {
                         review.clearBlockerDraft(task)
