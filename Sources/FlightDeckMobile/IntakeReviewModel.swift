@@ -180,6 +180,8 @@ final class IntakeReviewModel {
     private(set) var review: WireReleaseReview?
     /// Why the last read failed, in words; cleared by a read that lands.
     private(set) var failure: String?
+    /// When `review` arrived: a running task's elapsed time is as of then, and the badge counts on.
+    private(set) var receivedAt = Date()
     var sendBack = SendBackDraft()
     /// Presentation state lives here, not in the screen, so it is set by decisions a test can make.
     var showingSendBack = false
@@ -209,6 +211,7 @@ final class IntakeReviewModel {
     /// Seeds a read (the render harness; a test).
     func load(_ review: WireReleaseReview) {
         self.review = review
+        receivedAt = Date()
         failure = nil
     }
 
@@ -284,6 +287,7 @@ final class IntakeReviewModel {
             switch result {
             case .success(let fresh):
                 self.review = fresh
+                self.receivedAt = Date()
                 self.failure = nil
             case .failure(.disconnected):
                 break

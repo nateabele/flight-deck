@@ -191,9 +191,10 @@ struct IntakeReviewSections: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline) {
                         Text(task.title).font(.subheadline)
+                        Spacer(minLength: 6)
+                        TaskETABadge(task: task, receivedAt: model.receivedAt)
                         // Review shows what release will write; the status is a released row's news.
                         if !ReviewLayout.isEditable(review), let status = TaskStatusStyle.make(task) {
-                            Spacer(minLength: 6)
                             TaskStatusText(style: status)
                         }
                     }
@@ -246,10 +247,24 @@ struct IntakeReviewSections: View {
                 if let error = review.result?.error { Text(error).font(.subheadline).foregroundStyle(.red) }
             default:
                 Text(Self.releasedLine(review.result, partial: false)).font(.subheadline.weight(.semibold))
+                releasedProgress(review)
             }
             if let progress = review.progress { Text(progress).font(.caption).foregroundStyle(.secondary) }
             ForEach(review.result?.warnings ?? [], id: \.self) { warning in
                 Text(warning).font(.caption).foregroundStyle(.orange)
+            }
+        }
+    }
+
+    /// How long the released plan has left, counting down from the Mac's `etaAt` each minute with
+    /// no traffic, and the wave in progress.
+    @ViewBuilder private func releasedProgress(_ review: WireReleaseReview) -> some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            if let progress = ReleasedProgressModel(review: review, now: context.date) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(progress.line).font(.subheadline)
+                    if let wave = progress.waveLine { Text(wave).font(.caption).foregroundStyle(.secondary) }
+                }
             }
         }
     }
@@ -262,6 +277,28 @@ struct IntakeReviewSections: View {
         case (let count?, true): return "Released \(count), then stopped."
         case (nil, false): return "Released."
         case (nil, true): return "Released part of the plan, then stopped."
+        }
+    }
+}
+
+/// A task's ETA badge ("~25m", "18m / ~25m", "32m (est ~25m)"). A running one counts its minutes
+/// up here, once a minute, from when the review arrived; orange once it runs past its estimate.
+struct TaskETABadge: View {
+    let task: WireReviewTask
+    let receivedAt: Date
+
+    var body: some View {
+        if task.elapsedMinutes != nil {
+            TimelineView(.periodic(from: .now, by: 60)) { context in badge(context.date) }
+        } else {
+            badge(receivedAt)
+        }
+    }
+
+    @ViewBuilder private func badge(_ now: Date) -> some View {
+        if let badge = ReleasedProgressModel.badge(task, receivedAt: receivedAt, now: now) {
+            Text(badge.text).font(.caption.monospacedDigit()).foregroundStyle(badge.overrun ? Color.orange : .secondary)
+                .lineLimit(1).fixedSize()
         }
     }
 }

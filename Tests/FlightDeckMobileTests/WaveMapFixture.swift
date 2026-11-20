@@ -94,6 +94,40 @@ enum WaveMapFixture {
         return r
     }()
 
+    /// When the ETA fixtures were "received": `etaAt` and the running tasks' elapsed are as of then.
+    static let etaNow = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+    /// The plan with estimates and the three-wave spans, for the review's header and wave titles.
+    static let reviewWithETA: WireReleaseReview = {
+        var r = review
+        let estimates = [migrate: 15, surface: 20, store: 40, menu: 25, reset: 10, apply: 30, document: 20]
+        r.tasks = r.tasks.map { var t = $0; t.estimateMinutes = estimates[t.id]; return t }
+        r.projectETA = WireProjectETA(minutes: 135, floorMinutes: 75, cap: 3, unestimated: 0, waitingOutside: 0)
+        r.waveSpans = [WireWaveSpan(wave: 0, minutes: 15), WireWaveSpan(wave: 1, minutes: 40), WireWaveSpan(wave: 2, minutes: 30)]
+        return r
+    }()
+
+    /// The released plan under way: store (40m estimate) is 52 minutes in and over, surface is
+    /// 12 in, migrate took 18; the swarm is in wave 2 of 3 and was re-estimated after wave 1.
+    static let releasedWithETA: WireReleaseReview = {
+        var r = released
+        let estimates = [migrate: 15, surface: 20, store: 40, menu: 25, reset: 10, apply: 30, document: 20]
+        r.tasks = r.tasks.map { var t = $0; t.estimateMinutes = estimates[t.id]; return t }
+        for i in r.tasks.indices {
+            switch r.tasks[i].id {
+            case migrate: r.tasks[i].actualMinutes = 18
+            case surface: r.tasks[i].elapsedMinutes = 12
+            case store: r.tasks[i].elapsedMinutes = 52; r.tasks[i].overrun = true
+            default: break
+            }
+        }
+        r.projectETA = WireProjectETA(minutes: 95, floorMinutes: 60, cap: 3, unestimated: 0, waitingOutside: 0,
+                                      etaAt: etaNow.addingTimeInterval(95 * 60), paused: false, currentWave: 2, waveCount: 3,
+                                      reestimatedAfterWave: 1, reestimating: false)
+        r.waveSpans = [WireWaveSpan(wave: 0, minutes: 18), WireWaveSpan(wave: 1, minutes: 55), WireWaveSpan(wave: 2, minutes: 30)]
+        return r
+    }()
+
     /// The same plan with the reset command dropped: a struck row in its wave, with Undo.
     static let withDrop: WireReleaseReview = {
         var r = review

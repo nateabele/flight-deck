@@ -27,6 +27,19 @@ final class ReviewWaveMapTests: XCTestCase {
         XCTAssertNil(map.neighbour(of: 0, by: -1))
     }
 
+    func testTheTitleCarriesTheWaveSpan() throws {
+        let map = try map(F.reviewWithETA)
+        XCTAssertEqual(map.title(page: 0), "Wave 1 of 3 · ~15m")
+        XCTAssertEqual(map.title(page: 1), "Wave 2 of 3 · ~40m")
+        XCTAssertEqual(try self.map(F.review).title(page: 1), "Wave 2 of 3", "no spans: the title as before")
+    }
+
+    func testTheEtaLineReadsAtTheCap() throws {
+        XCTAssertEqual(try map(F.reviewWithETA).etaLine, "~2h 15m at 3 agents")
+        XCTAssertNil(try map(F.review).etaLine)
+        XCTAssertNil(try map(F.releasedWithETA).etaLine, "released: the progress line says it")
+    }
+
     func testAWaveNothingSitsInIsSqueezedOut() throws {
         var review = F.review
         review.tasks = [F.task(0, "new:a", "A", wave: 0, status: "ready", neededBy: ["new:b"]),

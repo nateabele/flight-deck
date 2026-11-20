@@ -24,6 +24,7 @@ struct ReviewWaveMapView: View {
     var body: some View {
         let page = model.shownPage(in: map)
         VStack(spacing: 10) {
+            if let etaLine = map.etaLine { Text(etaLine).font(.caption).foregroundStyle(.secondary) }
             header(page)
             // The shown page, laid out but not drawn, is what gives the row its height: a short
             // wave does not sit over a tall wave's empty space, and the list resizes the row as
@@ -192,6 +193,7 @@ private struct WaveMapPage: View {
             } else if let shown = item.shownID, item.isContext {
                 Text(shown).font(.caption.monospaced()).foregroundStyle(.secondary)
             }
+            if let task = item.task { TaskETABadge(task: task, receivedAt: model.receivedAt) }
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 44)
@@ -216,6 +218,7 @@ private struct WaveMapPage: View {
                     if !facts.isEmpty { Text(facts).font(.caption).foregroundStyle(.secondary) }
                     ReviewBadge(text: ReviewWaveMap.originBadge(item))
                     ForEach(item.task.map(ReviewLayout.badges) ?? [], id: \.self) { ReviewBadge(text: $0) }
+                    if let task = item.task { TaskETABadge(task: task, receivedAt: model.receivedAt) }
                 }
                 .lineLimit(1)
             }
