@@ -31,6 +31,25 @@ final class ReviewBarModelTests: XCTestCase {
                        export: export, exportRefusal: exportRefusal)
     }
 
+    func testEtaLineAtTheDefaultCap() {
+        let result = TaskGaugeTests.snapshot(paused: false).result
+        let withETA = ReviewBarModel(ops: ops, drift: [:], dropped: [], titles: titles, eta: result)
+        XCTAssertEqual(withETA.etaLine, "~1h 45m at 3 agents")
+        XCTAssertNil(model().etaLine, "no estimates, no line")
+    }
+
+    func testEtaDetails() {
+        var result = TaskGaugeTests.snapshot(paused: false).result
+        result.unestimated = 2
+        let none = ReviewBarModel(ops: ops, drift: [:], dropped: [], titles: titles, eta: result)
+        XCTAssertEqual(none.etaDetails, ["fastest possible: ~1h 45m", "2 tasks without an estimate", "no history yet"])
+        result.unestimated = 1
+        let calibrated = ReviewBarModel(ops: ops, drift: [:], dropped: [], titles: titles, eta: result,
+                                        calibration: EstimateCalibration(sampleCount: 12, ratio: 1.3))
+        XCTAssertEqual(calibrated.etaDetails, ["fastest possible: ~1h 45m", "1 task without an estimate",
+                                               "calibrated on 12 tasks (1.3×)"])
+    }
+
     /// The button, the summary line, the counts line and the dropped caption tie together: the
     /// button's number is the summary's first number, and what was left out is the caption's. It
     /// once read "Release 7 Tasks" (every op) over "Release 2 tasks" (only `createBead`).

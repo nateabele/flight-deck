@@ -243,11 +243,11 @@ struct IntakeDetailView: View {
                 ReviewBar(service: service, intake: intake, review: review, loadFailed: reviewFailed,
                           expanded: reviewExpanded,
                           onDiscard: DetailLayout.closeAction(for: intake.state) != nil ? { confirmingDiscard = true } : nil,
-                          onNextDrifted: showNextDrifted, onRetry: { reviewRetry += 1 }, tasks: taskFocus)
+                          onNextDrifted: showNextDrifted, onRetry: { reviewRetry += 1 }, eta: reviewETA, tasks: taskFocus)
             }
             if sections.contains(.releasedBar) {
                 Divider()
-                ReleasedBar(record: intake.release, counts: liveTasks == nil ? [:] : reviewTasks?.statusCounts ?? [:], primaryKey: DetailLayout.primaryKey(for: intake.state),
+                ReleasedBar(record: intake.release, counts: liveTasks == nil ? [:] : reviewTasks?.statusCounts ?? [:], eta: etaSnapshot, primaryKey: DetailLayout.primaryKey(for: intake.state),
                             onRunTasks: nil, onDismiss: { [service, undoManager, id = intake.id, project = intake.projectPath] in
                                 guard service.dismissReleased(id) else { return }
                                 undoManager?.registerUndo(withTarget: service) { service in

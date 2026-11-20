@@ -1,4 +1,5 @@
 import Combine
+import FleetKit
 import IntakeKit
 import SwiftUI
 
@@ -71,15 +72,21 @@ final class LaunchSheetModel: ObservableObject {
     private var serviceChanges: AnyCancellable?
     /// Called with the record once `launch()` started a swarm, so the intake it ran for can remember it.
     private let onLaunched: (SwarmRecord) -> Void
+    /// The intake's tasks simulated at a cap (`IntakeService.launchETA`); nil for every ready task.
+    var eta: ((Int) -> ETAResult?)?
 
     init(request: SwarmLaunchRequest, backend: SwarmBackend, service: SwarmService,
          registry: RoutingCapabilityRegistry, now: @escaping () -> Date = Date.init,
-         onLaunched: @escaping (SwarmRecord) -> Void = { _ in }) {
+         onLaunched: @escaping (SwarmRecord) -> Void = { _ in }, eta: ((Int) -> ETAResult?)? = nil) {
+        self.eta = eta
         self.request = request; self.backend = backend; self.service = service; self.registry = registry; self.now = now
         self.onLaunched = onLaunched
         // The project's swarm can pause, resume or stop while the sheet is open.
         serviceChanges = service.$revision.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
     }
+
+    /// "~2h 45m": the intake's tasks at the chosen cap, which moves it; nil when there is nothing to estimate.
+    var etaLine: String? { eta?(cap).map { ETAFormat.duration($0.makespan) } }
 
     /// The project's swarm that is not stopped. The service runs one swarm per project, so while
     /// it exists Launch cannot start another: the sheet says so instead of doing nothing.
@@ -283,6 +290,11 @@ struct LaunchSheet: View {
             HStack {
                 Stepper("Agents at once: \(model.cap)", value: $model.cap, in: 1...16)
                     .accessibilityIdentifier("launch-cap")
+                if let line = model.etaLine {
+                    Text(line)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("launch-eta")
+                }
                 ForEach(model.pools, id: \.self) { pool in
                     // How many of this pool's agents may run at once, under the overall cap.
                     Stepper("\(model.poolLabel(pool)): \(model.poolCaps[pool].map(String.init) ?? "—") at once",

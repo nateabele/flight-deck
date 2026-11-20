@@ -1,3 +1,4 @@
+import IntakeKit
 import SwiftUI
 
 /// Root of the window: a split view pairing the repo-grouped session sidebar with the
@@ -106,7 +107,9 @@ struct RootView: View {
                                                     if case .intake(let intakeID, _) = request.filter {
                                                         store.intakeService.noteSwarmLaunched(intakeID, swarm: record.id)
                                                     }
-                                                }),
+                                                },
+                                                eta: { () -> ((Int) -> ETAResult?)? in if case .intake(let id, _) = request.filter { return { cap in store.intakeService.launchETA(id, cap: cap) } }
+                                                       return nil }()),
                         onClose: { store.swarmLaunchRequest = nil })
         }
         // `/switch-account` in a codex or grok tab (`account.pick`). Its keys go to the sheet; the

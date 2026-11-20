@@ -50,6 +50,15 @@ struct ETASnapshot: Equatable {
         return badge.text.isEmpty ? nil : badge
     }
 
+    /// The released bar's and swarm popover's line (spec §9.1): the time left (counting down from
+    /// `etaAt`; the work left while paused), when it lands, and the re-estimate state.
+    func progressLine(now: Date) -> String {
+        let remaining = paused ? result.makespan : max(0, etaAt.map { $0.timeIntervalSince(now) / 60 } ?? result.makespan)
+        return ETAFormat.progressLine(remaining: remaining, etaAt: etaAt, paused: paused,
+                                      reestimatedAfterWave: reestimatedAfterWave, reestimating: reestimating,
+                                      waitingOutside: result.waitingOutside)
+    }
+
     /// A digest of each node's status and estimate, in id order, and the run and pause state.
     static func tag(set: TaskSet, reestimatedAfterWave: Int?, reestimating: Bool, paused: Bool) -> String {
         let nodes = set.nodes.sorted { $0.id < $1.id }

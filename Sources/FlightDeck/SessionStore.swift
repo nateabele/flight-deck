@@ -2813,6 +2813,7 @@ final class SessionStore: ObservableObject {
 
     private var swarmServiceStorage: SwarmService?
     private var swarmChangeForward: AnyCancellable?
+    private var etaChangeForward: AnyCancellable?
 
     /// The routing/capacity conformers (L3-R/L3-U), set by the integration branch or the Debug
     /// fixture backend. Forwarded to the service whenever it changes.
@@ -2880,6 +2881,8 @@ final class SessionStore: ObservableObject {
         flightControlGraph?.attach(swarm: service)
         // A restored swarm announces no change, so its ETAs start here.
         syncETAs()
+        // The header chip shows the ETA: it redraws when a snapshot moves (an event, never a tick).
+        etaChangeForward = etaCoordinator.$snapshots.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
     /// Flight Control's live ETAs and wave trigger (spec §8.1), synced from the swarm's changes.

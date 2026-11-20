@@ -62,6 +62,15 @@ extension IntakeService {
         return ProjectETA.simulate(input, waves: Dictionary(set.nodes.map { ($0.id, $0.wave) }, uniquingKeysWith: { first, _ in first }))
     }
 
+    /// The intake's tasks, as a launch would run them, simulated at `cap` agents; nil when none has an
+    /// estimate. A released intake's tasks are its released set, else the review's.
+    func launchETA(_ id: UUID, cap: Int) -> ETAResult? {
+        let graph = triageGraph(id)
+        let set = releasedTaskSet(id, graph: graph, live: nil)
+            ?? amendments(id).map { TaskSet.review(amendments: $0, graph: graph) }
+        return set.flatMap { Self.reviewETA($0, cap: cap) }
+    }
+
     /// Every change to a task's estimate this intake's plans made, in the order they were made.
     func estimateHistory(_ id: UUID) -> [EstimateChange] {
         EstimateHistory(intakeDirectory: directory(id)).read()
