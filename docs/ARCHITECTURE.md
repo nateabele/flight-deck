@@ -3913,11 +3913,13 @@ The prompt tells agents never to ask for a secret value as a field.
 
 - `AgentOutputScan` emits `.blocked(text)` then `.blockerForm(form)` from the same assistant text; `SwarmService.recordSignals`
   keeps them per session in `SessionSignals`, a new `.blocked` dropping the old form.
-- A block ends when the tab starts a new turn: `SessionStore`'s status writer calls `SwarmService.agentStartedTurn` on every
-  edge to `.busy`. A sent reply clears it at once.
+- A block ends when the tab starts a new turn (`SessionStore`'s status writer calls `SwarmService.agentActivityChanged` on
+  every activity edge after its first commit; an edge to idle publishes so the card appears), when the agent writes words with
+  no `BLOCKED:` line (`.spoke`), or when a reply is sent.
 - The transcript watchers start at a file's end, so after a relaunch the service reads the last 512 KB of each swarm agent's
   transcript once (`seedBlock`, off the main actor) and takes the block the agent's last assistant text declares
-  (`AgentOutputScan.lastBlock`). `blockEpoch` stops a read that lands after a live change from writing over it.
+  (`AgentOutputScan.lastBlock`; nil if a person's prompt follows it). It reads only while the agent is idle, retries when the
+  transcript was not known yet, and `blockEpoch` stops a read that lands after a live change or a new turn from writing over it.
 - `blockers(project:)` returns task id → `TaskBlocker` for agents that hold a task, have an open tab, said BLOCKED: and sit idle.
   `IntakeDetailView` (released intakes) re-reads it on the service's `revision`, marks the task set
   (`TaskSet.markingAgentBlocked`, by `Node.taskID`; never a done task) and hands `TaskInspector` a `BlockedTaskContext`.

@@ -62,6 +62,8 @@ public struct BlockerForm: Codable, Equatable, Sendable {
                 open = (first, run)
             }
         }
+        // Still open at the end: an agent that stopped after the JSON meant it all the same.
+        if open != nil, !body.isEmpty { out.append(body.joined(separator: "\n")) }
         return out
     }
 
@@ -162,7 +164,16 @@ public enum BlockerReply {
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { parts.append(fields.isEmpty ? trimmed : "Notes:\n" + trimmed) }
         parts.append("Continue the task with this. If you are still blocked, say so again in a new BLOCKED: line.")
-        return parts.joined(separator: "\n\n")
+        return clean(parts.joined(separator: "\n\n"))
+    }
+
+    /// CRLF to LF and every other C0 control but tab dropped, with DEL: what `PromptText`
+    /// refuses, which text pasted into the note would otherwise carry.
+    static func clean(_ s: String) -> String {
+        let normalized = s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        return String(String.UnicodeScalarView(normalized.unicodeScalars.filter { scalar in
+            scalar == "\n" || scalar == "\t" || (scalar.value >= 0x20 && scalar.value != 0x7F)
+        }))
     }
 
     static func answerText(_ field: BlockerField, _ answer: BlockerAnswer?) -> String {

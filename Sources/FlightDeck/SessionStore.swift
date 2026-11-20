@@ -12038,8 +12038,9 @@ final class SessionStore: ObservableObject {
             // Flight Deck's own `/reload-plugins` is not activity the row should report.
             if pluginReload.masks(id, from: previous[id]?.activity, to: status.activity, now: stamp) { continue }
             lastActiveAtByID[id] = stamp
-            // A new turn: the swarm agent is no longer waiting on whatever it said blocked it.
-            if status.activity == .busy, previous[id] != nil { swarmServiceStorage?.agentStartedTurn(id) }
+            // A swarm agent's block ends with a new turn, and its card shows once it is idle. Not on
+            // the store's first commit, where a restored tab's first status is no turn at all.
+            if !previous.isEmpty { swarmServiceStorage?.agentActivityChanged(id, busy: status.activity == .busy) }
         }
         let previousOpenPromptAgents = openPromptAgents
         let previousOpenPromptOffers = openPromptOffers

@@ -318,16 +318,28 @@ extension SwarmService {
                 current.blocked = text; current.blockedAt = now(); current.blockerForm = nil
                 blockEpoch[session, default: 0] += 1
             case .blockerForm(let form): current.blockerForm = form
+            case .spoke:
+                guard current.blocked != nil else { continue }
+                current.blocked = nil; current.blockedAt = nil; current.blockerForm = nil
+                blockEpoch[session, default: 0] += 1
             }
         }
+        guard signals[session] != current else { return }
         signals[session] = current
         publish()
     }
 
-    /// A new turn in the tab: whatever the agent said it was blocked on, it is working again.
-    func agentStartedTurn(_ session: UUID) {
-        guard signals[session]?.blocked != nil else { return }
-        clearBlock(session)
+    /// The tab's agent changed activity. A move to busy is a new turn: whatever it said it was
+    /// blocked on, it is working again, and an old block the relaunch read has not found yet is
+    /// past too. Any other move matters only to a blocked agent, whose card shows once it is idle.
+    func agentActivityChanged(_ session: UUID, busy: Bool) {
+        if busy {
+            blockEpoch[session, default: 0] += 1
+            seeded.insert(session)
+            if signals[session]?.blocked != nil { clearBlock(session) }
+        } else if signals[session]?.blocked != nil {
+            publish()
+        }
     }
 
     private func clearBlock(_ session: UUID) {
@@ -346,7 +358,8 @@ extension SwarmService {
         var out: [String: TaskBlocker] = [:]
         for agent in record.agents {
             guard let task = agent.task, host?.sessionExists(agent.session) == true else { continue }
-            seedBlock(agent.session)
+            // A busy agent is working: the transcript's last block, if any, is behind it.
+            if host?.isAgentIdle(agent.session) == true { seedBlock(agent.session) }
             guard let signal = signals[agent.session], let summary = signal.blocked,
                   host?.isAgentIdle(agent.session) == true else { continue }
             out[task] = TaskBlocker(task: task, session: agent.session, agentName: agent.agentName, summary: summary,
@@ -365,9 +378,10 @@ extension SwarmService {
 
     /// Reads the end of the tab's transcript once, off the main actor.
     private func seedBlock(_ session: UUID) {
-        guard !seeded.contains(session) else { return }
+        // Marked read only once there is a file: an identity or a rollout path that lands
+        // after launch is tried again on the next look.
+        guard !seeded.contains(session), let url = transcriptURL(session) else { return }
         seeded.insert(session)
-        guard let url = transcriptURL(session) else { return }
         let epoch = blockEpoch[session, default: 0]
         track { [weak self] in
             let found = await Task.detached(priority: .utility) { Self.lastBlock(in: url) }.value

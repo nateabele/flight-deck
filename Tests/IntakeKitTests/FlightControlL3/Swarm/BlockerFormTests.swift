@@ -30,7 +30,8 @@ final class BlockerFormTests: XCTestCase {
         XCTAssertNil(BlockerForm.parse(in: "BLOCKED: x\n```fd-blocked\n{not json\n```"))
         XCTAssertNil(BlockerForm.parse(in: "BLOCKED: x\n```json\n{\"fields\":[{\"label\":\"A\",\"kind\":\"text\"}]}\n```"),
                      "only an fd-blocked fence")
-        XCTAssertNil(BlockerForm.parse(in: "```fd-blocked\n{\"fields\":[{\"label\":\"A\",\"kind\":\"text\"}]}"), "an unclosed fence")
+        XCTAssertNotNil(BlockerForm.parse(in: "BLOCKED: x\n```fd-blocked\n{\"fields\":[{\"label\":\"A\",\"kind\":\"text\"}]}"),
+                        "a fence left open at the end still counts")
     }
 
     func testFieldsThatCannotShowAreDroppedNotTheForm() throws {
@@ -101,6 +102,12 @@ final class BlockerFormTests: XCTestCase {
             """)
     }
 
+    func testPastedLineEndingsAndControlsAreCleaned() {
+        let text = BlockerReply.text(summary: "s", form: nil, answers: [:], note: "one\r\ntwo\rthree\u{1B}[0m\u{07}")
+        XCTAssertTrue(text.contains("one\ntwo\nthree[0m"))
+        XCTAssertFalse(text.unicodeScalars.contains { $0.value < 0x20 && $0 != "\n" && $0 != "\t" })
+    }
+
     func testHasContent() throws {
         let form = try XCTUnwrap(BlockerForm.parse(in: message))
         XCTAssertFalse(BlockerReply.hasContent(form: form, answers: [:], note: " \n"))
@@ -129,9 +136,13 @@ final class BlockerFormTests: XCTestCase {
         XCTAssertEqual(form.fields.count, 5)
     }
 
-    func testAFenceWithoutABlockedLineIsNoSignal() throws {
+    func testWordsWithoutABlockedLineSaySpoke() throws {
         let line = try claudeLine("```fd-blocked\n{\"fields\":[{\"label\":\"A\",\"kind\":\"text\"}]}\n```")
-        XCTAssertEqual(AgentOutputScan.signals(line: line, record: try object(line)), [])
+        XCTAssertEqual(AgentOutputScan.signals(line: line, record: try object(line)), [.spoke], "a form alone is no block")
+        let tool = #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}"#
+        XCTAssertEqual(AgentOutputScan.signals(line: tool, record: try object(tool)), [], "a tool call is not words")
+        let user = #"{"type":"user","message":{"content":"assistant"}}"#
+        XCTAssertEqual(AgentOutputScan.signals(line: user, record: try object(user)), [])
     }
 
     func testTheLastAssistantTextDecidesTheSeed() throws {
@@ -141,6 +152,13 @@ final class BlockerFormTests: XCTestCase {
         let seed = try XCTUnwrap(AgentOutputScan.lastBlock(inLines: [user, blocked, tool, "not json"]))
         XCTAssertEqual(seed.text, "recovery semantics need decisions")
         XCTAssertEqual(seed.form?.fields.count, 5)
+
+        let answered = #"{"type":"user","message":{"content":[{"type":"text","text":"Use 7 years."}]}}"#
+        XCTAssertNil(AgentOutputScan.lastBlock(inLines: [blocked, answered]), "a person answered after it")
+        let toolResult = #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"ok"}]}}"#
+        XCTAssertNotNil(AgentOutputScan.lastBlock(inLines: [blocked, toolResult]), "a tool result is not an answer")
+        let codexUser = #"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"go on"}]}}"#
+        XCTAssertNil(AgentOutputScan.lastBlock(inLines: [blocked, codexUser]))
 
         let after = try claudeLine("Done: the task is closed.")
         XCTAssertNil(AgentOutputScan.lastBlock(inLines: [blocked, after]), "spoken past")

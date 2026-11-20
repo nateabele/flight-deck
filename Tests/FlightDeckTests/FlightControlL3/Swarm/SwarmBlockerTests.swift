@@ -36,7 +36,7 @@ final class SwarmBlockerTests: XCTestCase {
         s.recordSignals([.blocked("x"), .blockerForm(form)], session: agent.session)
         await s.settle()
         let before = s.revision
-        s.agentStartedTurn(agent.session)
+        s.agentActivityChanged(agent.session, busy: true)
         XCTAssertEqual(s.blockers(project: project), [:])
         XCTAssertGreaterThan(s.revision, before, "the card hears it")
     }
@@ -130,7 +130,7 @@ final class SwarmBlockerTests: XCTestCase {
         s2.transcriptURL = { _ in url }
         _ = s2.blockers(project: project)
         s2.recordSignals([.blocked("live")], session: agent2.session)
-        s2.agentStartedTurn(agent2.session)       // and it moved on
+        s2.agentActivityChanged(agent2.session, busy: true)       // and it moved on
         await s2.settle()
         XCTAssertEqual(s2.blockers(project: project), [:], "the old block does not come back")
     }
@@ -141,6 +141,55 @@ final class SwarmBlockerTests: XCTestCase {
         let url = try transcript(["BLOCKED: old", "Fixed it; the task is closed."])
         let s = service(rig, agents: [agent])
         s.transcriptURL = { _ in url }
+        _ = s.blockers(project: project)
+        await s.settle()
+        XCTAssertEqual(s.blockers(project: project), [:])
+    }
+
+    func testWordsPastTheBlockClearItAndAnIdleEdgeShowsIt() async {
+        let rig = SwarmRig()
+        let agent = rig.agent("BlueLake", task: "fx-1")
+        let s = service(rig, agents: [agent])
+        rig.host.busy.insert(agent.session)
+        s.recordSignals([.blocked("x")], session: agent.session)
+        XCTAssertEqual(s.blockers(project: project), [:], "still finishing its turn")
+        let before = s.revision
+        rig.host.busy.remove(agent.session)
+        s.agentActivityChanged(agent.session, busy: false)
+        XCTAssertGreaterThan(s.revision, before, "the card re-reads once the agent is idle")
+        XCTAssertNotNil(s.blockers(project: project)["fx-1"])
+        s.recordSignals([.spoke], session: agent.session)
+        XCTAssertEqual(s.blockers(project: project), [:], "it went on past the block")
+        let quiet = s.revision
+        s.recordSignals([.spoke], session: agent.session)
+        XCTAssertEqual(s.revision, quiet, "words with no block to clear publish nothing")
+        await s.settle()
+    }
+
+    func testABusyAgentIsNotSeededAndAMissingTranscriptIsTriedAgain() async throws {
+        let rig = SwarmRig()
+        let agent = rig.agent("BlueLake", task: "fx-1")
+        let url = try transcript(["BLOCKED: old"])
+        let s = service(rig, agents: [agent])
+        var known: URL?
+        s.transcriptURL = { _ in known }
+        rig.host.busy.insert(agent.session)
+        _ = s.blockers(project: project)
+        rig.host.busy.remove(agent.session)
+        _ = s.blockers(project: project)          // no file yet
+        known = url
+        _ = s.blockers(project: project)
+        await s.settle()
+        XCTAssertEqual(s.blockers(project: project)["fx-1"]?.summary, "old")
+    }
+
+    func testATurnBeforeTheSeedMeansNoSeed() async throws {
+        let rig = SwarmRig()
+        let agent = rig.agent("BlueLake", task: "fx-1")
+        let url = try transcript(["BLOCKED: old"])
+        let s = service(rig, agents: [agent])
+        s.transcriptURL = { _ in url }
+        s.agentActivityChanged(agent.session, busy: true)    // answered in the terminal after the relaunch
         _ = s.blockers(project: project)
         await s.settle()
         XCTAssertEqual(s.blockers(project: project), [:])

@@ -12,7 +12,8 @@ public enum TaskPrompt {
     public static let blockerFormRules = """
         When a person can unblock you by answering questions, put a fenced block right after the \
         BLOCKED: line, in the same message: three backticks, `fd-blocked`, then JSON like \
-        {"fields":[{"id":"retention","label":"Audit log retention","kind":"choice","options":["1 year","7 years"]}]}. \
+        {"fields":[{"id":"retention","label":"Audit log retention","kind":"choice","options":["1 year","7 years"]}]}, \
+        then three backticks to close it. \
         Kinds: choice (pick one of options), multi (any of options), check (a yes/no the person \
         confirms, such as "I sent the request"), text (a short value), longText (a paragraph). \
         Give each field a short, specific label. Never ask for a password, API key or token as a \

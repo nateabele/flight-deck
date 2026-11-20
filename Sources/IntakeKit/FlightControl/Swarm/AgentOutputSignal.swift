@@ -21,6 +21,9 @@ public enum AgentOutputSignal: Equatable, Sendable {
     /// The `fd-blocked` form in the same message as a `BLOCKED:` line; always right after its
     /// `.blocked`, which clears any earlier form.
     case blockerForm(BlockerForm)
+    /// The agent wrote words with no `BLOCKED:` line: whatever it said blocked it, it has gone
+    /// on past it. The same rule the relaunch seed applies (`lastBlock`).
+    case spoke
 }
 
 /// Scans one transcript/rollout record for the two things contested detection needs. A cheap
@@ -36,7 +39,13 @@ public enum AgentOutputScan {
                 for block in guardBlocks(in: text) where !out.contains(.guardBlock(block)) { out.append(.guardBlock(block)) }
             }
         }
-        if line.contains(blockedMarker) {
+        if !line.contains(blockedMarker) {
+            // Gated on the role's spelling in the raw line, so a tool record costs one `contains`.
+            if line.contains("assistant") || line.contains("agent_message"),
+               assistantTexts(in: record).contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                out.append(.spoke)
+            }
+        } else {
             for text in assistantTexts(in: record) {
                 let lines = blockedLines(in: text)
                 for blocked in lines where !out.contains(.blocked(blocked)) { out.append(.blocked(blocked)) }
@@ -75,12 +84,34 @@ public enum AgentOutputScan {
         for line in lines.reversed() {
             guard let data = line.data(using: .utf8),
                   let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            // A person spoke after the agent's last words: it has been answered.
+            if isHumanPrompt(record) { return nil }
             let texts = assistantTexts(in: record).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             guard let text = texts.last else { continue }
             guard let blocked = blockedLines(in: text).last else { return nil }
             return (blocked, BlockerForm.parse(in: text))
         }
         return nil
+    }
+
+    /// A prompt a person (or Flight Deck for them) typed: a claude `user` record with text, not a
+    /// tool result; a codex user `message` item or `user_message` event; an OpenCode user message.
+    static func isHumanPrompt(_ record: [String: Any]) -> Bool {
+        if record["type"] as? String == "user", let message = record["message"] as? [String: Any] {
+            if let text = message["content"] as? String { return !text.isEmpty }
+            if let parts = message["content"] as? [[String: Any]] { return parts.contains { $0["type"] as? String == "text" } }
+            return false
+        }
+        if record["type"] as? String == "message", record["role"] as? String == "user" { return true }
+        if let payload = record["payload"] as? [String: Any] {
+            if payload["type"] as? String == "message", payload["role"] as? String == "user" {
+                // Codex's own environment and instruction preambles are role user too; they come first.
+                let texts = (payload["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
+                return !texts.contains { $0.hasPrefix("<environment_context>") || $0.hasPrefix("<user_instructions>") || $0.hasPrefix("# AGENTS.md") }
+            }
+            if payload["type"] as? String == "user_message" { return true }
+        }
+        return false
     }
 
     /// Every string leaf, so the guard message is found in whatever field a harness puts tool
