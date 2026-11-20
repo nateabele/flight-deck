@@ -2690,11 +2690,16 @@ final class IntakeService: ObservableObject {
             .apply(steps, project: i.projectPath, agentContexts: contexts)
 
         // What landed is recorded even when the release stopped partway. A failed history write
-        // must not fail a release whose tasks are already written.
+        // must not fail a release whose tasks are already written; it is a release warning instead.
         let changes = Self.estimateChanges(steps: steps, applied: outcome.applied, idMap: outcome.idMap,
                                            ops: validated.changeSet.ops, stable: kept.map { stable[$0] },
                                            reviewEdited: am.editedFields, live: current, intake: id, at: now())
-        try? EstimateHistory(intakeDirectory: directory(id)).append(changes)
+        var historyWarning: String?
+        do { try EstimateHistory(intakeDirectory: directory(id)).append(changes) }
+        catch {
+            Self.logger.error("check=estimate_history_failed intake=\(id, privacy: .public) error=\(String(describing: error), privacy: .public)")
+            historyWarning = "Couldn't save the tasks' estimate history: \(error)"
+        }
 
         // The plan is ordered and BeadWriter stops at the first failure, so exactly
         // `steps[..<applied]` landed. A notice says "this bead changed", so it goes only to
@@ -2707,7 +2712,7 @@ final class IntakeService: ObservableObject {
         let project = i.projectPath
         let planned = DeliveryPlanner.plan(validated.changeSet, ratings: ratings,
                                            hasSession: { [hasSession] in hasSession(project, $0) })
-        var warnings: [String] = validated.warnings + exportWarnings
+        var warnings: [String] = validated.warnings + exportWarnings + [historyWarning].compactMap { $0 }
         var unnotified = Set<String>()
         for action in planned {
             guard case .mail(let to, let bead, _, _) = action, !landed.contains(bead) else { continue }

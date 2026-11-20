@@ -12,10 +12,18 @@ private final class ReplyRunner: FlywheelProcessRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var _calls: [[String]] = []
     var replies: [String: (String, Int32)]
+    /// Ids handed out, in order, to successive `br create` calls; once spent, `replies` answers.
+    private var createIDs: [String] = []
+    func queueCreates(_ ids: [String]) { lock.withLock { createIDs = ids } }
     init(_ replies: [String: (String, Int32)]) { self.replies = replies }
     var calls: [[String]] { lock.withLock { _calls } }
     func run(_ exe: String, _ args: [String], cwd: String?) async throws -> (stdout: String, exitCode: Int32) {
-        lock.withLock { _calls.append([exe] + args) }
+        let key = ([exe] + args.prefix(1)).joined(separator: " ")
+        let queued: String? = lock.withLock {
+            _calls.append([exe] + args)
+            return key == "br create" && !createIDs.isEmpty ? createIDs.removeFirst() : nil
+        }
+        if let queued { return (#"{"id":"\#(queued)"}"#, 0) }
         return replies[([exe] + args.prefix(1)).joined(separator: " ")] ?? ("", 127)
     }
 }
@@ -237,5 +245,49 @@ final class IntakeServiceReviewEditTests: XCTestCase {
 
         XCTAssertFalse(svc.restoreReviewState(released, round: intake(svc, released).changeSet!, patch: nil, drops: [:],
                                               confirmed: [], ratings: [:]))
+    }
+
+    // MARK: - Estimate history
+
+    /// 0 create n1 (plan estimate 25), 1 create n2 (plan estimate 20, edited to 35 in review),
+    /// 2 edit b1's estimate to 40 (b1 is estimated at 30 in the live graph).
+    private func estimateRelease(_ br: ReplyRunner) throws -> (IntakeService, UUID) {
+        let id = try reviewIntake(ops: [
+            .createBead(NewBead(tempId: "n1", title: "First", description: "d", estimateMinutes: 25)),
+            .createBead(NewBead(tempId: "n2", title: "Second", description: "d", estimateMinutes: 20)),
+            .editBead(id: "b1", set: FieldSet(estimateMinutes: 40), pre: Precondition(status: "open", assignee: nil), delivery: nil),
+        ])
+        br.replies["br list"] = (#"{"issues":[{"id":"b1","title":"T b1","status":"open","estimated_minutes":30},{"id":"b2","title":"T b2","status":"open"}]}"#, 0)
+        br.replies["br show"] = (#"[{"id":"b1","title":"T b1","status":"open"}]"#, 0)
+        br.replies["br update"] = ("", 0)
+        br.queueCreates(["b7", "b8"])
+        let svc = service(br)
+        XCTAssertNil(svc.setField(id, op: 1, .estimate, "35"))
+        return (svc, id)
+    }
+
+    func testReleaseRecordsEachEstimateInTheHistory() async throws {
+        let (svc, id) = try estimateRelease(runner())
+        await svc.release(id)
+        XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).release?.error ?? intake(svc, id).failure ?? "")
+        let recorded = EstimateHistory(intakeDirectory: IntakeStore(root: root).directory(for: id)).read()
+        XCTAssertEqual(recorded.sorted { $0.task < $1.task }.map { "\($0.task) \($0.from.map(String.init) ?? "nil")>\($0.to) \($0.source)" },
+                       ["b1 30>40 intake:\(id.uuidString)", "b7 nil>25 plan", "b8 nil>35 review"])
+        XCTAssertEqual(intake(svc, id).release?.warnings, [])
+    }
+
+    func testAFailedHistoryWriteIsAReleaseWarningNotAFailure() async throws {
+        let (svc, id) = try estimateRelease(runner())
+        // A directory where the history file belongs makes the append fail.
+        try FileManager.default.createDirectory(
+            at: IntakeStore(root: root).directory(for: id).appendingPathComponent("estimate-history.jsonl"),
+            withIntermediateDirectories: true)
+        await svc.release(id)
+        let release = try XCTUnwrap(intake(svc, id).release)
+        XCTAssertEqual(intake(svc, id).state, .released)
+        XCTAssertNil(release.error)
+        XCTAssertEqual(release.idMap.count, 2)
+        XCTAssertEqual(release.warnings.count, 1)
+        XCTAssertTrue(release.warnings[0].hasPrefix("Couldn't save the tasks' estimate history"), release.warnings[0])
     }
 }

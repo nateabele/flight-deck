@@ -36,6 +36,15 @@ final class EstimateHistoryTests: XCTestCase {
         XCTAssertNil(EstimateHistory.estimate(of: "b1", at: t0.addingTimeInterval(-1), in: changes))
     }
 
+    func testTwoChangesAtTheSameInstantTakeTheLaterOneInFileOrder() {
+        let changes = [
+            EstimateChange(task: "b1", from: nil, to: 20, source: "plan", reason: nil, at: t0),
+            EstimateChange(task: "b1", from: 20, to: 35, source: "review", reason: nil, at: t0),
+        ]
+        XCTAssertEqual(EstimateHistory.estimate(of: "b1", at: t0, in: changes), 35)
+        XCTAssertEqual(EstimateHistory.estimate(of: "b1", at: t0, in: changes.reversed()), 20)
+    }
+
     func testAGarbageLineIsSkipped() throws {
         let history = EstimateHistory(intakeDirectory: directory)
         let change = EstimateChange(task: "b1", from: nil, to: 20, source: "plan", reason: nil, at: t0)

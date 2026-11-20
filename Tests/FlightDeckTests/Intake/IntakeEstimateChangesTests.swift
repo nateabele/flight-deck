@@ -26,6 +26,16 @@ final class IntakeEstimateChangesTests: XCTestCase {
         XCTAssertEqual(out.map(\.source), ["review"])
     }
 
+    func testAFollowUpRecordsItsEstimate() {
+        let followUp = ChangeOp.followUp(tempId: "f1", of: "b1", title: "T", description: "d",
+                                         pre: Precondition(status: "open", assignee: nil), estimateMinutes: 15)
+        let bead = NewBead(tempId: "f1", title: "T", description: "d", estimateMinutes: 15)
+        XCTAssertEqual(changes(steps: [.create(bead)], idMap: ["f1": "b8"], ops: [followUp]),
+                       [EstimateChange(task: "b8", from: nil, to: 15, source: "plan", at: when)])
+        XCTAssertEqual(changes(steps: [.create(bead)], idMap: ["f1": "b8"], ops: [followUp], edited: [0: [.estimate]]).map(\.source),
+                       ["review"])
+    }
+
     func testATaskWithoutAnEstimateRecordsNothing() {
         let bead = NewBead(tempId: "n1", title: "T", description: "d")
         XCTAssertEqual(changes(steps: [.create(bead)], idMap: ["n1": "b9"], ops: [.createBead(bead)]), [])

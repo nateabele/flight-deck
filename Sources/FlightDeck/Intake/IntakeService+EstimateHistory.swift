@@ -29,6 +29,8 @@ extension IntakeService {
                                           source: edited.contains(bead.tempId) ? "review" : "plan", at: date))
             case .update(let id, let set):
                 guard let minutes = set.estimateMinutes else { continue }
+                // `from` is the live graph read at release: the value this write overwrites, and
+                // fresher than the triage-time `graph.json`.
                 out.append(EstimateChange(task: id, from: live.beads[id]?.estimatedMinutes, to: minutes,
                                           source: "intake:\(intake.uuidString)", at: date))
             default: break

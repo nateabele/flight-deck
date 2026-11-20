@@ -56,6 +56,7 @@ public struct EstimateHistory: Sendable {
 
     /// The latest `to` at or before `date` for `task`.
     public static func estimate(of task: String, at date: Date, in changes: [EstimateChange]) -> Int? {
-        changes.filter { $0.task == task && $0.at <= date }.max { $0.at < $1.at }?.to
+        // `<=` so that of two changes at the same instant the later one in file order wins.
+        changes.filter { $0.task == task && $0.at <= date }.max { $0.at <= $1.at }?.to
     }
 }
