@@ -1,0 +1,44 @@
+import Foundation
+
+/// How a project's real task durations compare with its estimates, fed back into the planning prompt.
+public struct EstimateCalibration: Codable, Equatable, Sendable {
+    public struct Sample: Equatable, Sendable {
+        public var kind: String?
+        public var estimate: Int
+        public var actual: Double
+        public init(kind: String?, estimate: Int, actual: Double) {
+            self.kind = kind; self.estimate = estimate; self.actual = actual
+        }
+    }
+
+    public var sampleCount: Int
+    public var ratio: Double                 // median actual/estimate
+    public var medianByKind: [String: Double]
+
+    static let minimumSamples = 5
+
+    public static func from(_ samples: [Sample]) -> EstimateCalibration? {
+        let usable = samples.filter { $0.estimate > 0 }
+        guard usable.count >= minimumSamples,
+              let ratio = lowerMedian(usable.map { $0.actual / Double($0.estimate) }) else { return nil }
+        let byKind = Dictionary(grouping: usable.filter { $0.kind != nil }, by: { $0.kind! })
+        return EstimateCalibration(
+            sampleCount: usable.count,
+            ratio: ratio,
+            medianByKind: byKind.compactMapValues { lowerMedian($0.map(\.actual)) }
+        )
+    }
+
+    public var promptBlock: String {
+        var lines = [
+            "## Estimate calibration",
+            "In this project, tasks took \(String(format: "%.1f", ratio))× their estimates (median of \(sampleCount) tasks).",
+        ]
+        if !medianByKind.isEmpty {
+            let kinds = medianByKind.keys.sorted().map { "\($0): \(Int(medianByKind[$0]!.rounded()))" }
+            lines.append("Median actual minutes by kind: \(kinds.joined(separator: ", "))")
+        }
+        lines.append("Adjust your estimates for this.")
+        return lines.joined(separator: "\n")
+    }
+}
