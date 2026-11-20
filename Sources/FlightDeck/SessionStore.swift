@@ -2952,6 +2952,13 @@ final class SessionStore: ObservableObject {
         // Resolved at each release, not captured now: this service is built lazily — often
         // before `FlightDeckApp` attaches routing — and must still see it.
         service.encodeRouting = { [weak self] in self?.flightControlRouting }
+        // The phone's live released tasks read the swarm's blocks and answer them (`phoneBlockerReply`).
+        // Resolved at each call, like `encodeRouting`: the swarm is lazy too, and wiring these from
+        // `useSwarmService` instead would build this service on every Mac that runs a swarm.
+        service.phoneBlockers = { [weak self] project in self?.swarmServiceIfBuilt?.blockers(project: project) ?? [:] }
+        service.phoneSendBlockerReply = { [weak self] text, session in
+            self?.swarmServiceIfBuilt?.sendBlockerReply(text, to: session) ?? "No swarm is running on this Mac."
+        }
         service.accountResolver = accounts
         // Triage's visual offer lists the kinds the person's providers can make (wave 2). Only
         // the app names a state directory, so a store a test builds offers none.
@@ -3158,11 +3165,6 @@ final class SessionStore: ObservableObject {
     private(set) var intakeSummaries: [Repo.ID: [WireIntakeSummary]?] = [:]
     private var intakeRefreshScheduled = false
     private var intakeRefreshForward: AnyCancellable?
-    private var lastIntakeRetentionTick = Date.distantPast
-    /// The retention tick's owner on `clock`, which keys subscribers by object identity —
-    /// registering the store itself would replace its other registration. Per store, not
-    /// shared: a test process builds many stores, and a shared owner would leave only the last.
-    private let intakeRetentionTicker = IntakeRetentionTicker()
 
     /// Replaces every session's cloud summary with `next` (a session absent from it has none)
     /// and records one `sessionCloudChanged` per session whose summary differs at all. The
@@ -3185,14 +3187,13 @@ final class SessionStore: ObservableObject {
     /// Control off never touches `intakeService`, so a Mac that never enabled it never builds
     /// the service here.
     func refreshIntakeSummaries() {
-        let now = Date()
         var next: [Repo.ID: [WireIntakeSummary]?] = [:]
         for repo in repos {
             guard preferences?.projectSettings(repo.url.path).flywheelEnabled == true else {
                 next[repo.id] = .some(nil); continue
             }
             let intakes = intakeService.intakes(forProject: repo.url.path)
-            next[repo.id] = IntakeSummaryProjection.summaries(for: intakes, service: intakeService, now: now)
+            next[repo.id] = IntakeSummaryProjection.summaries(for: intakes, service: intakeService)
         }
         let events = IntakeSummaryProjection.changes(from: intakeSummaries, to: next)
         intakeSummaries = next
@@ -3202,7 +3203,7 @@ final class SessionStore: ObservableObject {
     /// Called once by `FleetService` after it installs the replicator. Coalesces every store
     /// change (the store already forwards `IntakeService` and preferences into
     /// `objectWillChange`) into one refresh on the NEXT main-queue turn — `objectWillChange`
-    /// fires before the change lands — plus a 60 s tick so a released intake ages out.
+    /// fires before the change lands.
     ///
     /// Seat files (`run.json`/`result.json`) arrive through `intakeSeatsSettled`, wired where
     /// `intakeService` is built rather than here: this first refresh only builds the service
@@ -3210,11 +3211,6 @@ final class SessionStore: ObservableObject {
     func startIntakeSummaries() {
         refreshIntakeSummaries()
         intakeRefreshForward = objectWillChange.sink { [weak self] _ in self?.scheduleIntakeRefresh() }
-        clock.add(intakeRetentionTicker) { [weak self] in
-            guard let self, Date().timeIntervalSince(self.lastIntakeRetentionTick) >= 60 else { return }
-            self.lastIntakeRetentionTick = Date()
-            self.scheduleIntakeRefresh()
-        }
     }
 
     /// A seat started or finished (`SeatFeed.onSettled`). Only once `startIntakeSummaries` has
@@ -13383,11 +13379,6 @@ enum AnswerAbortLog {
         try? handle.write(contentsOf: Data(record.utf8))
     }
 }
-
-/// A distinct owner for `SessionStore`'s retention tick on its `WatchClock`, which keys
-/// subscribers by object identity — registering the store itself would replace its other
-/// registration.
-final class IntakeRetentionTicker {}
 
 extension SessionStore: SessionCommandSink {}
 

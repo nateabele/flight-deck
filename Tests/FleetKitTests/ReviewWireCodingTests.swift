@@ -39,6 +39,57 @@ final class ReviewWireCodingTests: XCTestCase {
                       keys: ["op", "id", "token", "text", "chosen"])
     }
 
+    func testBlockerReplyRoundTripsItsAnswersByFieldAndItsNote() throws {
+        let command = FleetCommand.intakeBlockerReply(
+            id: intake, token: token, task: "new:t1", blockerKey: "k1",
+            answers: ["retention": ["7 years"], "stores": ["S3", "SQLite"], "keySet": ["true"], "region": ["eu-west-1"]],
+            note: "Use the EU bucket.\nThanks")
+        try roundTrip(command, op: "intake.blockerReply", keys: ["op", "id", "token", "task", "blockerKey", "answers", "text"])
+        // Nothing answered and no note decodes cleanly: the Mac refuses it in words.
+        try roundTrip(.intakeBlockerReply(id: intake, token: token, task: "fd-9", blockerKey: "k", answers: [:], note: ""),
+                      op: "intake.blockerReply", keys: ["op", "id", "token", "task", "blockerKey", "answers", "text"])
+    }
+
+    /// A released task's live fields and its agent's block are additive: a review from a Mac that
+    /// predates them decodes with them nil, and a newer one round-trips them.
+    func testLiveTaskFieldsAreOptionalSoAnOlderMacStaysReadable() throws {
+        let older = Data(#"""
+        {"state":"released","summary":"1 new task","canRelease":false,"releaseButton":"Release 1 New Task",
+         "confirmation":"","visualWarnings":[],"canSendBack":false,
+         "tasks":[{"op":0,"id":"new:t1","title":"First","origin":"new","labels":[],"isDropped":false,
+                   "alsoDrops":0,"revised":false,"reviewEdited":false,"waitsForRelease":false,
+                   "dependsOn":[],"neededBy":[],"status":"inProgress"}]}
+        """#.utf8)
+        let decoded = try JSONDecoder().decode(WireReleaseReview.self, from: older)
+        XCTAssertNil(decoded.progress)
+        XCTAssertNil(decoded.tasks.first?.holder)
+        XCTAssertNil(decoded.tasks.first?.blocker)
+
+        var newer = Self.review
+        newer.state = "released"
+        newer.progress = "Released: 1 in progress · 2 done"
+        newer.tasks[0].holder = "PinkPelican"
+        newer.tasks[0].blocker = WireTaskBlocker(
+            key: "abc", agentName: "PinkPelican", summary: "Need the audit retention period",
+            since: Date(timeIntervalSince1970: 1_800_000_000),
+            fields: [WireBlockerField(id: "retention", label: "Audit log retention", kind: "choice", options: ["1 year", "7 years"]),
+                     WireBlockerField(id: "notes", label: "Anything about S3", kind: "longText")])
+        newer.tasks[1].blocker = WireTaskBlocker(key: "def", agentName: "BlueOtter", summary: "Which region?")
+        XCTAssertEqual(try JSONDecoder().decode(WireReleaseReview.self, from: JSONEncoder().encode(newer)), newer)
+        XCTAssertNil(try object(newer.tasks[2])["blocker"], "no block, no key")
+    }
+
+    func testTheBlockerReplyFlagIsOptionalSoAnOlderMacStaysReadable() throws {
+        var detail = WireIntakeDetail(
+            etag: "e", project: UUID(),
+            summary: WireIntakeSummary(id: UUID(), title: "T", state: "released", needsAttention: false, createdAt: Date(timeIntervalSince1970: 0)),
+            intent: "i", servedAt: Date(timeIntervalSince1970: 0))
+        XCTAssertNil(try object(detail)["blockerReply"])
+        XCTAssertNil(try JSONDecoder().decode(WireIntakeDetail.self, from: JSONEncoder().encode(detail)).blockerReply)
+        detail.blockerReply = true
+        XCTAssertEqual(try JSONDecoder().decode(WireIntakeDetail.self, from: JSONEncoder().encode(detail)).blockerReply, true)
+    }
+
     /// A read, so a request answered on its `cid`, like `intake.plan`.
     func testReviewIsARequestAnsweredWithAReview() throws {
         let request = FleetRequest.intakeReview(id: intake)

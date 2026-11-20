@@ -3,21 +3,14 @@ import Foundation
 import IntakeKit
 
 /// Intakes → the phone's coarse list rows (spec §6.1). `isListed`, `summary` and `changes` are
-/// pure: no I/O, no clock of their own. `summaries(for:service:now:)` is not — it asks the
+/// pure: no I/O, no clock of their own. `summaries(for:service:)` is not — it asks the
 /// service's `needsAttention`, which reads the intake's commands.jsonl.
 enum IntakeSummaryProjection {
-    /// Released intakes stay on the phone's list this long (the maintainer, 2026-09-29), then leave it.
-    static let releasedRetention: TimeInterval = 3 * 24 * 3600
-
-    static func isListed(_ i: Intake, now: Date) -> Bool {
-        switch i.state {
-        case .discarded: return false
-        case .released:
-            guard let at = i.release?.releasedAt else { return true }
-            return now.timeIntervalSince(at) <= releasedRetention
-        default: return true
-        }
-    }
+    /// The phone lists what the Mac's list does (`IntakeService.intakes(forProject:)`: not
+    /// discarded, not archived). A released intake used to leave the phone three days after
+    /// release, which hid plans whose swarm was still running their tasks; archiving is what
+    /// takes one off both lists now.
+    static func isListed(_ i: Intake) -> Bool { i.state != .discarded }
 
     static func summary(_ i: Intake, tape: Tape?, seats: SeatFiles?, needsAttention: Bool,
                         threadsNeedingYou: Int? = nil) -> WireIntakeSummary {
@@ -71,8 +64,8 @@ enum IntakeSummaryProjection {
     }
 
     @MainActor
-    static func summaries(for intakes: [Intake], service: IntakeService, now: Date) -> [WireIntakeSummary] {
-        intakes.filter { isListed($0, now: now) }.map { i in
+    static func summaries(for intakes: [Intake], service: IntakeService) -> [WireIntakeSummary] {
+        intakes.filter(isListed).map { i in
             summary(i, tape: service.tapes[i.id], seats: service.seats.files(i.id), needsAttention: service.needsAttention(i),
                     threadsNeedingYou: IntakeThreadProjection.needingYou(intake: i.id, service: service))
         }

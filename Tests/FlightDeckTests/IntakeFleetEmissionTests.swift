@@ -70,6 +70,26 @@ final class IntakeFleetEmissionTests: XCTestCase {
         XCTAssertEqual(listed[0].questionCount, 1)
     }
 
+    /// The phone lists what the desktop lists: a released intake whose swarm is still running is
+    /// on the wire ten days after release (it used to leave after three), and archiving it is what
+    /// takes it off.
+    func testAReleasedIntakeStaysOnTheWireUntilArchived() throws {
+        let (store, prefs, repo) = makeStore()
+        _ = attachedReplicator(to: store)
+        enable(prefs, repo, true)
+        var i = Intake(projectPath: repo.url.standardizedFileURL.path, intent: "Self-hosted mini-app platform")
+        i.state = .released
+        i.release = ReleaseRecord(releasedAt: Date().addingTimeInterval(-10 * 24 * 3600), appliedSteps: 1,
+                                  idMap: ["a": "fd-1"])
+        try IntakeStore(root: root).save(i)
+        store.refreshIntakeSummaries()
+        XCTAssertEqual(try XCTUnwrap(FleetProjection.snapshot(of: store).projects[0].intakes).map(\.id), [i.id])
+
+        XCTAssertTrue(store.intakeService.archive(i.id, inProject: repo.url.path))
+        store.refreshIntakeSummaries()
+        XCTAssertEqual(try XCTUnwrap(FleetProjection.snapshot(of: store).projects[0].intakes), [])
+    }
+
     /// The store's own change signal drives the refresh once `startIntakeSummaries` runs — on
     /// the NEXT main-queue turn, because `objectWillChange` fires before the change lands.
     func testAStoreChangeRefreshesOnTheNextTurn() async {

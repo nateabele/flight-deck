@@ -143,9 +143,9 @@ final class FlightControlSidebarModel: ObservableObject {
         if next != status { status = next }
     }
 
-    static func read(_ service: IntakeService, path: String, now: Date = Date()) -> FlightControlSidebarStatus {
+    static func read(_ service: IntakeService, path: String) -> FlightControlSidebarStatus {
         .derive(service.intakes(forProject: path)
-            .filter { IntakeSummaryProjection.isListed($0, now: now) }
+            .filter(IntakeSummaryProjection.isListed)
             .map { IntakeSummaryProjection.summary($0, tape: service.tapes[$0.id], seats: nil, needsAttention: service.needsAttention($0)) })
     }
 

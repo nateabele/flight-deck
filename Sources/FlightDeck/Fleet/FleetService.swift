@@ -1826,6 +1826,11 @@ final class FleetService: ObservableObject {
             if let code = store.intakeService.phoneSendBack(id, token: token, note: note, chosen: chosen) {
                 return .err(cid: cid, code: code)
             }
+        case .intakeBlockerReply(let id, let token, let task, let blockerKey, let answers, let note):
+            if let code = store.intakeService.phoneBlockerReply(id, token: token, task: task, blockerKey: blockerKey,
+                                                                answers: answers, note: note) {
+                return .err(cid: cid, code: code)
+            }
         case .swarmPause(let project):
             guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
             guard store.swarmServiceIfBuilt?.pause(project: path) == true else { return .err(cid: cid, code: "no_swarm") }

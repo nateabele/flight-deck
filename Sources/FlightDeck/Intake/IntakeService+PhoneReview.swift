@@ -3,7 +3,7 @@ import FleetKit
 import IntakeKit
 
 /// The phone's Review and Release ops (`intake.review`, `intake.reviewOp`, `intake.release`,
-/// `intake.sendBack`), as `FleetService` dispatches them. Each is a thin call into the same
+/// `intake.sendBack`; `intake.blockerReply` is in `IntakeService+PhoneLiveTasks`), as `FleetService` dispatches them. Each is a thin call into the same
 /// `IntakeService` methods the Mac's review bar presses, and the read is assembled from the
 /// models the bar reads (`ReviewBarModel`, `TaskSet.review`, `ReleaseSummary`) — so the phone
 /// and the Mac count, gate and word the same moment the same way, and the phone derives nothing.
@@ -17,15 +17,18 @@ struct PhoneReviewRefusal: Error { let code: String }
 extension IntakeService {
     // MARK: - read
 
-    /// The review as the phone draws it. In `.review` the whole thing; once release has started
-    /// or finished only the counts and `result`; otherwise `intake_moved_on` (or `unknown_intake`).
+    /// The review as the phone draws it. In `.review` the whole thing; while releasing only the
+    /// counts; once released the counts, `result` and the tasks read-only with their live status,
+    /// as the Mac's Tasks view draws them; otherwise `intake_moved_on` (or `unknown_intake`).
     /// `review_unavailable` when the task graph could not be read for drift: the phone must not
     /// show a Release button over a check that did not run.
     func phoneReview(_ id: UUID) async -> Result<WireReleaseReview, PhoneReviewRefusal> {
         guard let first = intake(id) else { return .failure(PhoneReviewRefusal(code: refuse("unknown_intake", id))) }
         switch first.state {
-        case .releasing, .released, .partiallyReleased:
+        case .releasing:
             return .success(releasedReview(first))
+        case .released, .partiallyReleased:
+            return .success(liveReview(first))
         case .review:
             break
         default:
@@ -88,6 +91,31 @@ extension IntakeService {
             releaseButton: model.releaseButton, confirmation: "", canSendBack: false, result: result)
     }
 
+    /// A released plan's tasks, built the way `IntakeDetailView` builds its released Tasks view:
+    /// the change set over the triage graph with no drift (it is answered once released), the live
+    /// snapshots and the release's ids, the agent-blocked tasks marked. Before the phone's watcher
+    /// has read the graph the tasks go without live status rather than wait for it: the tag moves
+    /// when the read lands, and the phone reads again.
+    private func liveReview(_ i: Intake) -> WireReleaseReview {
+        var review = releasedReview(i)
+        guard let am = amendments(i.id), let release = i.release else { return review }
+        let live = phoneLiveTasks(i)
+        let blockers = phoneBlockers(i.projectPath)
+        let set = TaskSet.review(amendments: am, graph: triageGraph(i.id), live: live, idMap: release.idMap,
+                                 partial: i.state == .partiallyReleased)
+        let marked = blockers.isEmpty ? set : set.markingAgentBlocked(Set(blockers.keys))
+        let tasks = reviseDiff(i.id).map { Self.markingRevised(marked, by: $0) } ?? marked
+        review.tasks = tasks.nodes.compactMap {
+            wireTask($0, in: tasks, intake: i, amendments: am, blocker: $0.isAgentBlocked ? blockers[$0.taskID] : nil)
+        }
+        review.contextTasks = tasks.nodes.filter { $0.opIndex == nil && !$0.isDropped && $0.droppedOp == nil }
+            .map { Self.contextTask($0, in: tasks) }
+        // The released bar's gauge words, shown only once there is a live read to count (as the bar).
+        let counts = tasks.statusCounts
+        if live != nil, counts.values.contains(where: { $0 > 0 }) { review.progress = TaskGauge.text(counts) }
+        return review
+    }
+
     /// The bar's model over the intake's live drops and confirms and the read's drift, titles and
     /// export — assembled exactly as `ReviewBar.model` does.
     private func reviewBar(_ i: Intake, _ review: ReleaseReview) -> ReviewBarModel {
@@ -114,7 +142,8 @@ extension IntakeService {
     private static func canSendBack(_ i: Intake) -> Bool { i.chosenPreset != .bead && i.roundConfig != nil }
 
     /// One row, or nil for a task only an edge names (it is no op of the review's).
-    private func wireTask(_ node: TaskSet.Node, in set: TaskSet, intake i: Intake, amendments am: ReviewAmendments) -> WireReviewTask? {
+    private func wireTask(_ node: TaskSet.Node, in set: TaskSet, intake i: Intake, amendments am: ReviewAmendments,
+                          blocker: TaskBlocker? = nil) -> WireReviewTask? {
         guard let op = node.opIndex else { return nil }
         let drift: WireTaskDrift? = switch node.drift {
         case .drifted(let reason, _)?: WireTaskDrift(kind: "drifted", reason: reason, confirmed: i.confirmedDrift.contains(op))
@@ -145,13 +174,15 @@ extension IntakeService {
             dependsOn: set.dependsOn(node.id).map(\.title), neededBy: set.neededBy(node.id).map(\.title),
             shownID: TaskItemStyle.shownID(node), wave: Self.shownWave(node, in: set),
             dependsOnIDs: set.dependsOn(node.id).map(\.id), neededByIDs: set.neededBy(node.id).map(\.id),
-            status: node.status.rawValue)
+            status: node.status.rawValue, holder: node.holder, blocker: blocker.map(Self.wireBlocker))
     }
 
     /// Moves with every review edit, so a phone showing the review hears about one made on the Mac
     /// (`WireIntakeDetail.reviewTag`). Hand-built from the pieces because an `Int`-keyed dictionary
-    /// encodes in no fixed order.
+    /// encodes in no fixed order. Once released it follows the live tasks instead
+    /// (`releasedPhoneTag`), which is also what keeps the phone's watcher leased.
     func phoneReviewTag(_ i: Intake) -> String? {
+        if i.state == .released || i.state == .partiallyReleased { return releasedPhoneTag(i) }
         guard i.state == .review else { return nil }
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys

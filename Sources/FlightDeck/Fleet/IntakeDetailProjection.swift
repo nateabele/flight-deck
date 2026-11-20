@@ -181,7 +181,9 @@ enum IntakeDetailProjection {
             // here changes nothing the phone can see.
             comps: service.visualsAvailable,
             // Architecture blocks (plan architecture view §4): drawn from the plan's own text, no fetch.
-            arch: true)
+            arch: true,
+            // Answering a released task's blocked agent (`intake.blockerReply`).
+            blockerReply: true)
         detail.etag = etag(detail)
         return detail
     }

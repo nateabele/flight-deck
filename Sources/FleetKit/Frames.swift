@@ -404,6 +404,13 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// ids (`WireReviewTask.id`). The Mac's refusal is a sentence ("Write a note saying what to
     /// change.") and answers as `refused: <sentence>` (`RoundsRefusal`).
     case intakeSendBack(id: UUID, token: UUID, note: String, chosen: [String])
+    /// The phone answering a released task's blocked swarm agent (`intake.blockerReply`). `task`
+    /// is the row's node id (`WireReviewTask.id`, as `intakeSendBack` addresses it), `blockerKey`
+    /// the `WireTaskBlocker.key` answered. `answers` by field id: a choice's option, a multi's options, a check's `"true"`
+    /// (or none), a text's value. The Mac words the reply and types it into the agent's tab;
+    /// `not_blocked` when that block is over or has changed, and a failed send answers as
+    /// `refused: <sentence>`. **Sent only when the detail has `blockerReply == true`.**
+    case intakeBlockerReply(id: UUID, token: UUID, task: String, blockerKey: String, answers: [String: [String]], note: String)
 
     /// Pause or resume project `project`'s swarm (L3-S §8). Idempotent by state, so no token.
     /// Sent only for a project whose snapshot carries `swarm`, which an older Mac never sends —
@@ -437,6 +444,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case threadID, anchor, diffID, accept, turn
         case intent, report
         case action, chosen
+        case task, blockerKey
         case model, effort, worktree
         case voice
     }
@@ -474,6 +482,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case intakeReviewOp = "intake.reviewOp"
         case intakeRelease = "intake.release"
         case intakeSendBack = "intake.sendBack"
+        case intakeBlockerReply = "intake.blockerReply"
         case swarmPause = "swarm.pause"
         case swarmResume = "swarm.resume"
         case handoffConfirm = "handoff.confirm"
@@ -666,6 +675,14 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(token, forKey: .token)
             try c.encode(note, forKey: .text)
             try c.encode(chosen, forKey: .chosen)
+        case .intakeBlockerReply(let id, let token, let task, let blockerKey, let answers, let note):
+            try c.encode(Op.intakeBlockerReply, forKey: .op)
+            try c.encode(id, forKey: .id)
+            try c.encode(token, forKey: .token)
+            try c.encode(task, forKey: .task)
+            try c.encode(blockerKey, forKey: .blockerKey)
+            try c.encode(answers, forKey: .answers)
+            try c.encode(note, forKey: .text)
         case .swarmPause(let project):
             try c.encode(Op.swarmPause, forKey: .op); try c.encode(project, forKey: .project)
         case .swarmResume(let project):
@@ -905,6 +922,15 @@ public enum FleetCommand: Codable, Equatable, Sendable {
                 token: try c.decode(UUID.self, forKey: .token),
                 note: try c.decode(String.self, forKey: .text),
                 chosen: try c.decode([String].self, forKey: .chosen)
+            )
+        case .intakeBlockerReply:
+            self = .intakeBlockerReply(
+                id: try c.decode(UUID.self, forKey: .id),
+                token: try c.decode(UUID.self, forKey: .token),
+                task: try c.decode(String.self, forKey: .task),
+                blockerKey: try c.decode(String.self, forKey: .blockerKey),
+                answers: try c.decode([String: [String]].self, forKey: .answers),
+                note: try c.decode(String.self, forKey: .text)
             )
         case .swarmPause: self = .swarmPause(project: try c.decode(UUID.self, forKey: .project))
         case .swarmResume: self = .swarmResume(project: try c.decode(UUID.self, forKey: .project))

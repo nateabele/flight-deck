@@ -43,17 +43,18 @@ final class IntakeSummaryProjectionTests: XCTestCase {
         XCTAssertEqual(s.preset, "fullPlan")
     }
 
-    func testReleasedIntakesAreListedForThreeDaysThenLeave() {
+    /// A released intake stays listed however long ago it was released: its swarm may still be
+    /// running its tasks, and the desktop's list never drops it either.
+    func testReleasedIntakesStayListed() {
         var i = intake(.released)
-        let released = Date(timeIntervalSinceReferenceDate: 10_000)
-        i.release = ReleaseRecord(releasedAt: released, appliedSteps: 1, idMap: ["a": "fd-1", "b": "fd-2"])
-        XCTAssertTrue(IntakeSummaryProjection.isListed(i, now: released.addingTimeInterval(3 * 24 * 3600 - 1)))
-        XCTAssertFalse(IntakeSummaryProjection.isListed(i, now: released.addingTimeInterval(3 * 24 * 3600 + 1)))
+        i.release = ReleaseRecord(releasedAt: Date(timeIntervalSinceReferenceDate: 10_000), appliedSteps: 1,
+                                  idMap: ["a": "fd-1", "b": "fd-2"])
+        XCTAssertTrue(IntakeSummaryProjection.isListed(i))
         XCTAssertEqual(IntakeSummaryProjection.summary(i, tape: nil, seats: nil, needsAttention: false).releasedTaskCount, 2)
     }
 
     func testDiscardedIntakesAreNeverListed() {
-        XCTAssertFalse(IntakeSummaryProjection.isListed(intake(.discarded), now: Date()))
+        XCTAssertFalse(IntakeSummaryProjection.isListed(intake(.discarded)))
     }
 
     func testChangesEmitOnlyForProjectsWhoseListDiffers() {
