@@ -3,8 +3,9 @@ import SwiftUI
 
 /// Review and Release as the intake screen's List sections (spec §4.5): what release will write,
 /// what needs a decision, the tasks with Drop and Undo, and Send Back…. Releasing, Released and
-/// Partially released draw a status. Everything it says or gates came from the Mac in
-/// `WireReleaseReview`; editing tasks and links stays on the Mac.
+/// Partially released draw a status, and once released the same Map and List of tasks read-only,
+/// with their live status and the agents blocked on you. Everything it says or gates came from
+/// the Mac in `WireReleaseReview`; editing tasks and links stays on the Mac.
 struct IntakeReviewSections: View {
     let intake: UUID
     let detail: WireIntakeDetail
@@ -21,6 +22,7 @@ struct IntakeReviewSections: View {
                 reviewSections(review)
             } else {
                 statusSection(review)
+                taskSections(review, rows: ReviewLayout(review).tasks)
             }
         } else if let failure = model.failure {
             Section {
@@ -64,11 +66,23 @@ struct IntakeReviewSections: View {
                 }
             }
         }
-        // The map holds every task, a drifted one too, so its lines have both ends; the list
-        // keeps the rows the sections above have not already shown.
+        taskSections(review, rows: layout.tasks)
+        if review.canSendBack {
+            Section {
+                Button { model.showingSendBack = true } label: { Text("Send Back…").font(.subheadline) }
+                    .disabled(!live)
+            }
+        }
+    }
+
+    /// The tasks as a map or a list. The map holds every task, a drifted one too, so its lines
+    /// have both ends; the list keeps `rows`, the ones the sections above have not already shown.
+    /// Read-only once released.
+    @ViewBuilder private func taskSections(_ review: WireReleaseReview, rows: [WireReviewTask]) -> some View {
         let map = ReviewWaveMap(review)
         if let map, model.taskView == .map {
             Section {
+                blockedHint(review)
                 taskViewPicker
                 ReviewWaveMapView(map: map, review: review, intake: intake, model: model, commands: commands, live: live,
                                   drop: requestDrop, undo: undo)
@@ -80,22 +94,27 @@ struct IntakeReviewSections: View {
             } footer: {
                 tasksFooter(review)
             }
-        } else if !layout.tasks.isEmpty || map != nil {
+        } else if !rows.isEmpty || map != nil {
             // With a map the section stays even with no rows left for it, so the picker back is.
             Section {
+                blockedHint(review)
                 if map != nil { taskViewPicker }
-                ForEach(layout.tasks) { taskRow($0) }
+                ForEach(rows) { taskRow($0, in: review) }
             } header: {
-                Text("Tasks · \(layout.tasks.count)")
+                Text("Tasks · \(rows.count)")
             } footer: {
                 tasksFooter(review)
             }
         }
-        if review.canSendBack {
-            Section {
-                Button { model.showingSendBack = true } label: { Text("Send Back…").font(.subheadline) }
-                    .disabled(!live)
-            }
+    }
+
+    /// One line over a released plan's tasks while any agent waits on you; each blocked task says
+    /// Blocked in red, and its screen holds the agent's questions.
+    @ViewBuilder private func blockedHint(_ review: WireReleaseReview) -> some View {
+        if let line = ReviewLayout.blockedLine(review) {
+            Label(line, systemImage: "exclamationmark.octagon.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.red)
         }
     }
 
@@ -113,7 +132,7 @@ struct IntakeReviewSections: View {
     private func tasksFooter(_ review: WireReleaseReview) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(review.visualWarnings, id: \.self) { Text($0) }
-            Text("Edit tasks and links on your Mac.")
+            if ReviewLayout.isEditable(review) { Text("Edit tasks and links on your Mac.") }
         }
     }
 
@@ -150,7 +169,8 @@ struct IntakeReviewSections: View {
         }
     }
 
-    @ViewBuilder private func taskRow(_ task: WireReviewTask) -> some View {
+    @ViewBuilder private func taskRow(_ task: WireReviewTask, in review: WireReleaseReview) -> some View {
+        let actions = ReviewLayout.actions(task, in: review)
         if task.isDropped {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
@@ -159,15 +179,24 @@ struct IntakeReviewSections: View {
                 }
                 .foregroundStyle(.secondary)
                 Spacer()
-                Button("Undo") { undo(task) }
-                    .font(.subheadline)
-                    .buttonStyle(.borderless)
-                    .disabled(!live || commands.inFlight.contains(.reviewOp(task.undoOp ?? task.op, "restore")))
+                if actions.contains(.undo) {
+                    Button("Undo") { undo(task) }
+                        .font(.subheadline)
+                        .buttonStyle(.borderless)
+                        .disabled(!live || commands.inFlight.contains(.reviewOp(task.undoOp ?? task.op, "restore")))
+                }
             }
         } else {
             NavigationLink(value: IntakeRoute.reviewTask(intake: intake, task: task.id)) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(task.title).font(.subheadline)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(task.title).font(.subheadline)
+                        // Review shows what release will write; the status is a released row's news.
+                        if !ReviewLayout.isEditable(review), let status = TaskStatusStyle.make(task) {
+                            Spacer(minLength: 6)
+                            TaskStatusText(style: status)
+                        }
+                    }
                     let facts = ReviewLayout.facts(task)
                     if !facts.isEmpty { Text(facts).font(.caption).foregroundStyle(.secondary) }
                     let badges = ReviewLayout.badges(task)
@@ -179,8 +208,10 @@ struct IntakeReviewSections: View {
                 }
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                Button("Drop", role: .destructive) { requestDrop(task) }
-                    .disabled(!live)
+                if actions.contains(.drop) {
+                    Button("Drop", role: .destructive) { requestDrop(task) }
+                        .disabled(!live)
+                }
             }
         }
     }
@@ -216,6 +247,7 @@ struct IntakeReviewSections: View {
             default:
                 Text(Self.releasedLine(review.result, partial: false)).font(.subheadline.weight(.semibold))
             }
+            if let progress = review.progress { Text(progress).font(.caption).foregroundStyle(.secondary) }
             ForEach(review.result?.warnings ?? [], id: \.self) { warning in
                 Text(warning).font(.caption).foregroundStyle(.orange)
             }
@@ -230,6 +262,29 @@ struct IntakeReviewSections: View {
         case (let count?, true): return "Released \(count), then stopped."
         case (nil, false): return "Released."
         case (nil, true): return "Released part of the plan, then stopped."
+        }
+    }
+}
+
+/// A task's status word in the Mac's colour; Blocked (an agent waiting on you) is bold red.
+struct TaskStatusText: View {
+    let style: TaskStatusStyle
+    var body: some View {
+        Text(style.word)
+            .font(style.tint == .red ? .caption.weight(.bold) : .caption)
+            .foregroundStyle(style.color)
+    }
+}
+
+extension TaskStatusStyle {
+    var color: Color {
+        switch tint {
+        case .green: .green
+        case .orange: .orange
+        case .blue: .blue
+        case .gray: .gray
+        case .secondary: .secondary
+        case .red: .red
         }
     }
 }
@@ -374,7 +429,9 @@ struct SendBackSheet: View {
     }
 }
 
-/// One review task in full, read-only: the text the row only names, and what it depends on.
+/// One review task in full, read-only: the text the row only names, and what it depends on. Once
+/// released, its live status and holder too, and while its agent waits on you the Blocked section
+/// with the agent's questions.
 struct ReviewTaskScreen: View {
     let intake: UUID
     let taskID: String
@@ -405,6 +462,15 @@ struct ReviewTaskScreen: View {
                         Text(drift.reason).font(.subheadline).foregroundStyle(drift.kind == "impossible" ? Color.secondary : .orange)
                     }
                 }
+                // The holder is in the facts above; the status is a released task's news.
+                if let state = review.review?.state, state != "review", let status = TaskStatusStyle.make(task) {
+                    Section("Status") { TaskStatusText(style: status) }
+                }
+                if let blocker = task.blocker {
+                    BlockedTaskSection(task: task.id, blocker: blocker, review: review,
+                                       commands: flightControl.commands(for: intake),
+                                       canReply: model.detail?.blockerReply == true, refresh: { model.refresh(); review.refresh() })
+                }
                 if let description = task.description, !description.isEmpty {
                     Section("Description") { Text(description).font(.subheadline).textSelection(.enabled) }
                 }
@@ -417,7 +483,9 @@ struct ReviewTaskScreen: View {
                 if !task.neededBy.isEmpty {
                     Section("Needed by") { ForEach(task.neededBy, id: \.self) { Text($0).font(.subheadline) } }
                 }
-                Section { Text("Edit tasks and links on your Mac.").font(.caption).foregroundStyle(.secondary) }
+                if review.review.map(ReviewLayout.isEditable) ?? true {
+                    Section { Text("Edit tasks and links on your Mac.").font(.caption).foregroundStyle(.secondary) }
+                }
             } else {
                 Section { Text("This task is no longer in the plan.").font(.subheadline).foregroundStyle(.secondary) }
             }
@@ -425,5 +493,9 @@ struct ReviewTaskScreen: View {
         .navigationTitle("Task")
         .navigationBarTitleDisplayMode(.inline)
         .intakePresence(id: intake, model: model, flightControl: flightControl)
+        // The detail poll's tag is what says a status or a block moved; this screen may be the
+        // only one of the intake's on screen (`observe` reads once per cue, however many ask).
+        .onChange(of: model.detail) { _, detail in review.observe(detail) }
+        .onAppear { review.observe(model.detail) }
     }
 }

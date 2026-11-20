@@ -30,6 +30,8 @@ enum IntakeAction: Hashable {
     /// timed-out Drop is a new press and not the kept one); the release; and a send-back keyed on
     /// what it says, so a token kept from one note is never reused for another.
     case reviewOp(Int, String), release, sendBack(note: String, chosen: [String])
+    /// A blocked agent's answers, keyed on what they say for `sendBack`'s reason.
+    case blockerReply(task: String, answers: [String: [String]], note: String)
 }
 
 enum CommandCopy {
@@ -74,6 +76,7 @@ enum CommandCopy {
             case "unknown_action": return "Your Mac couldn't do that to this task."
             case "release_blocked": return "Release is blocked right now. Check the review and try again."
             case "review_unavailable": return "Your Mac couldn't check the task graph for changes. Try again."
+            case "not_blocked": return "This task isn't waiting on that any more."
             // The Mac's own sentence, as the Rounds editor words it ("The reviewer already ran…").
             case _ where code.hasPrefix(RoundsRefusal.prefix): return String(code.dropFirst(RoundsRefusal.prefix.count))
             default: return "Your Mac wouldn't do that (\(code))."

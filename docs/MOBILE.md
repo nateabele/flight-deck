@@ -1145,6 +1145,15 @@ long answer into a grey wall, and a `.toolResult` rendered through the command s
     sentence inline; a drop made on the Mac appears on the phone within a poll; Release shows
     the Mac's confirmation sentence, then "Releasing…" and "Released N tasks." without waiting
     on the ack; with `docs/plans/<slug>/` dirty the red notice shows and Release stays off.
+17. **Follow a released plan's live tasks and answer a blocked agent.** Needs a released intake
+    whose swarm is running. The phone lists it however long ago it was released; its screen
+    keeps "Released N tasks." with the Mac's "Released: …" line, then the same Map and List,
+    read-only (no Drop, Undo or Send Back). A task an agent claims turns "in progress" with
+    "held by <agent>" within a couple of polls; an agent that says BLOCKED: turns its task
+    "Blocked" in red with "N tasks blocked, waiting on you" over the section. Open it: the
+    agent's summary, its form, "Anything else" (or "Reply" with no form), and "Send to
+    <agent>". Answers survive the screen refreshing; Send types the reply into the agent's tab
+    on the Mac and the block clears; a closed tab reads the Mac's sentence in red.
 
 ## Lost-message reports
 

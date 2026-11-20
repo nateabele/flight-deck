@@ -173,16 +173,20 @@ private struct WaveMapPage: View {
 
     @ViewBuilder private func row(_ item: ReviewWaveMap.Item) -> some View {
         HStack(spacing: 8) {
-            StatusDot(status: item.isDropped ? nil : item.status)
+            StatusDot(style: item.isDropped ? nil : item.task.flatMap(TaskStatusStyle.make) ?? TaskStatusStyle.make(status: item.status))
             Text(item.title).font(.subheadline).lineLimit(1)
                 .strikethrough(item.isDropped)
                 .foregroundStyle(item.isDropped ? .secondary : .primary)
             Spacer(minLength: 4)
             if let task = item.task, task.isDropped {
-                let op = task.undoOp ?? task.op
-                Button("Undo") { undo(task) }
-                    .font(.subheadline)
-                    .disabled(!live || commands.inFlight.contains(.reviewOp(op, "restore")))
+                if ReviewLayout.actions(task, in: review).contains(.undo) {
+                    let op = task.undoOp ?? task.op
+                    Button("Undo") { undo(task) }
+                        .font(.subheadline)
+                        .disabled(!live || commands.inFlight.contains(.reviewOp(op, "restore")))
+                }
+            } else if item.task?.blocker != nil {
+                Text("Blocked").font(.caption2.weight(.bold)).foregroundStyle(.red)
             } else if item.task?.drift?.kind == "drifted" {
                 Text("Drifted").font(.caption2).foregroundStyle(.orange)
             } else if let shown = item.shownID, item.isContext {
@@ -219,6 +223,11 @@ private struct WaveMapPage: View {
                 Text(drift.confirmed ? "\(drift.reason) · confirmed" : drift.reason)
                     .font(.caption).foregroundStyle(drift.kind == "impossible" ? Color.secondary : .orange)
             }
+            if let blocker = item.task?.blocker {
+                // The questions themselves are on the task's screen, through the title.
+                Label("\(blocker.agentName): \(blocker.summary)", systemImage: "exclamationmark.octagon.fill")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.red).lineLimit(3)
+            }
             if let description = item.task?.description, !description.isEmpty {
                 Text(description).font(.subheadline).foregroundStyle(.secondary).lineLimit(6)
             } else if item.isContext {
@@ -226,7 +235,7 @@ private struct WaveMapPage: View {
             }
             chips(item.dependsOn, out: false)
             chips(item.neededBy, out: true)
-            if let task = item.task, !item.isContext {
+            if let task = item.task, !item.isContext, !ReviewLayout.actions(task, in: review).isEmpty {
                 actions(task)
             }
         }
@@ -275,12 +284,15 @@ private struct WaveMapPage: View {
     }
 
     @ViewBuilder private func actions(_ task: WireReviewTask) -> some View {
+        let offered = ReviewLayout.actions(task, in: review)
         HStack(spacing: 10) {
-            Button(role: .destructive) { drop(task) } label: {
-                Text("Drop").font(.subheadline).frame(maxWidth: .infinity)
+            if offered.contains(.drop) {
+                Button(role: .destructive) { drop(task) } label: {
+                    Text("Drop").font(.subheadline).frame(maxWidth: .infinity)
+                }
+                .disabled(!live || commands.inFlight.contains(.reviewOp(task.op, "drop")))
             }
-            .disabled(!live || commands.inFlight.contains(.reviewOp(task.op, "drop")))
-            if review.canSendBack {
+            if offered.contains(.sendBack) {
                 Button {
                     model.sendBack.chosen.insert(task.id)
                     model.showingSendBack = true
@@ -313,19 +325,13 @@ private struct WaveChip: View {
     }
 }
 
-/// The task's status as a dot: green can start, orange waits, blue under way.
+/// The task's status as a dot in the Mac's colours: green can start, orange waits, blue under
+/// way, gray done, red an agent waiting on you.
 private struct StatusDot: View {
-    let status: String?
+    let style: TaskStatusStyle?
     var body: some View {
-        Circle().fill(color).frame(width: 8, height: 8)
-    }
-    private var color: Color {
-        switch status {
-        case "ready": .green
-        case "blocked": .orange
-        case "inProgress": .blue
-        default: Color.secondary.opacity(0.5)
-        }
+        Circle().fill(style.map { $0.tint == .secondary ? Color.secondary.opacity(0.5) : $0.color } ?? Color.secondary.opacity(0.5))
+            .frame(width: 8, height: 8)
     }
 }
 

@@ -60,6 +60,40 @@ enum WaveMapFixture {
         confirmation: "Writes 6 new tasks · 1 edit · 9 dependencies.",
         tasks: tasks, contextTasks: context)
 
+    /// The same plan released and under way: live statuses and holders, the store task's agent
+    /// blocked on a form, and the released bar's progress line.
+    static let storeBlocker = WireTaskBlocker(
+        key: "store-block", agentName: "PinkPelican",
+        summary: "The settings schema has no per-project section yet. Which file should hold it, and may I migrate old values?",
+        since: Date().addingTimeInterval(-2 * 3600),
+        fields: [WireBlockerField(id: "file", label: "Where the per-project value lives", kind: "choice",
+                                  options: [".flightdeck/settings.json", "the project's .editorconfig"]),
+                 WireBlockerField(id: "migrate", label: "Migrate existing global values", kind: "check"),
+                 WireBlockerField(id: "key", label: "Settings key name", kind: "text")])
+    static let released: WireReleaseReview = {
+        var r = review
+        r.state = "released"
+        r.canRelease = false
+        r.canSendBack = false
+        r.confirmation = ""
+        r.result = WireReleaseResult(taskCount: 6)
+        r.progress = "Released: 2 ready · 2 in progress · 2 blocked · 1 done"
+        let live: [String: (String, String?, String)] = [
+            migrate: ("done", nil, "fd-20"), surface: ("inProgress", "BlueFalcon", "fd-7"),
+            store: ("inProgress", "PinkPelican", "fd-21"), menu: ("ready", nil, "fd-22"), reset: ("ready", nil, "fd-23"),
+            apply: ("blocked", nil, "fd-24"), document: ("blocked", nil, "fd-25"),
+        ]
+        r.tasks = r.tasks.map { task in
+            var t = task
+            t.drift = nil
+            t.reviewEdited = false
+            if let (status, holder, shown) = live[t.id] { t.status = status; t.holder = holder; t.shownID = shown }
+            if t.id == store { t.blocker = storeBlocker }
+            return t
+        }
+        return r
+    }()
+
     /// The same plan with the reset command dropped: a struck row in its wave, with Undo.
     static let withDrop: WireReleaseReview = {
         var r = review

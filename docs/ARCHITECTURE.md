@@ -3371,6 +3371,14 @@ from `.review` on.
   a read itself touches) and only on a moved mtime reads the graph (`br list` + `br graph`),
   filtered to the released tasks and what they wait on. A failing read backs off 2 s to 60 s. The
   Board, node colours, holders and the "Released: …" gauge follow it; leaving Tasks stops it.
+  The phone gets the same view through `intake.review` (`IntakeService+PhoneLiveTasks`): its own
+  watcher, started by the first detail or review request for a released intake and leased for
+  15 s past the last (swept on `WatchClock`), so nothing reads `br` once no phone looks. The detail
+  path never reads the graph; `reviewTag` hashes the watched snapshots and the blocks on those
+  tasks, which is what sends the phone back for a fresh read. `intake.blockerReply` answers a
+  blocked agent: the Mac looks the block up live, refuses `not_blocked` when it has changed, and
+  words the reply with `BlockerReply` exactly as the card's Send does. The phone lists every
+  intake the Mac lists (not discarded, not archived); there is no released retention.
 
 **Held edges.** An edge from an *existing* bead onto a *new* one is always held — written last
 in a release, after every create, edit and reopen has landed and been rechecked — because
