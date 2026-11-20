@@ -237,22 +237,37 @@ final class RoundPromptsTests: XCTestCase {
 
     private let calibration = EstimateCalibration(sampleCount: 7, ratio: 1.5, medianByKind: ["ui": 40])
 
+    /// The five prompts that write estimates, by stage name.
+    private func calibrationPrompts(_ c: RoundContext) -> [(String, String)] {
+        let revision = Revision(number: 1, note: "n", chosen: [], locked: [], droppedSignatures: [])
+        return [
+            ("encode", RoundPrompts.encode(c, planFile: "/i/plan.md")),
+            ("polish", RoundPrompts.polish(c, planFile: "/i/plan.md", changeSetFile: "/i/cs.json", round: 1)),
+            ("freshEyes", RoundPrompts.freshEyes(c, planFile: "/i/plan.md", changeSetFile: "/i/cs.json")),
+            ("dedup", RoundPrompts.dedup(c, changeSetFile: "/i/cs.json")),
+            ("revise", RoundPrompts.revise(c, planFile: "/i/plan.md", changeSetFile: "/i/cs.json", revision: revision,
+                                           base: ChangeSet(graphObservedAt: observedAt, ops: []), graph: nil)),
+        ]
+    }
+
     func testEncodeCarriesTheCalibrationBlockWhenThereIsOne() {
         var c = context()
         c.calibration = calibration
-        for p in [RoundPrompts.encode(c, planFile: "/i/plan.md"),
-                  RoundPrompts.polish(c, planFile: "/i/plan.md", changeSetFile: "/i/cs.json", round: 1)] {
-            XCTAssertTrue(p.contains(calibration.promptBlock), p)
+        for (stage, p) in calibrationPrompts(c) {
+            XCTAssertTrue(p.contains(calibration.promptBlock), "\(stage): \(p)")
         }
     }
 
+    /// The block follows the steering text directly, and a prompt with no calibration has none.
     func testNoCalibrationAddsNothing() {
-        var c = context()
-        let plain = RoundPrompts.encode(c, planFile: "/i/plan.md")
-        XCTAssertFalse(plain.contains("Estimate calibration"))
+        var c = context(annotations: ["Keep it Mac-only"])
+        for (stage, p) in calibrationPrompts(c) {
+            XCTAssertFalse(p.contains("Estimate calibration"), stage)
+        }
         c.calibration = calibration
-        let with = RoundPrompts.encode(c, planFile: "/i/plan.md")
-        XCTAssertEqual(with.replacingOccurrences(of: "\n\n" + calibration.promptBlock, with: ""), plain)
+        for (stage, p) in calibrationPrompts(c) {
+            XCTAssertTrue(p.contains("- Keep it Mac-only\n\n" + calibration.promptBlock), "\(stage): \(p)")
+        }
     }
 
     // MARK: - Thread decisions (spec §11)

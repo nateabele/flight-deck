@@ -14,13 +14,37 @@ extension IntakeService {
         return EstimateCalibration.from(samples)
     }
 
+    /// How long a computed calibration is reused: finished tasks change it slowly, and the runner
+    /// is started again on every tick while it is not ready.
+    static let calibrationTTL: TimeInterval = 5 * 60
+
+    /// `calibration(project:)`, reused for `calibrationTTL`.
+    private func cachedCalibration(project: String) -> EstimateCalibration? {
+        let key = Self.projectKey(project)
+        if let hit = calibrationCache[key], now().timeIntervalSince(hit.computedAt) < Self.calibrationTTL {
+            return hit.value
+        }
+        let value = calibration(project: project)
+        calibrationCache[key] = (value, now())
+        return value
+    }
+
     /// Writes the project's calibration where the round runner reads it, or removes a stale one.
+    /// The file is touched only when it differs from what the runner would read now. A failed
+    /// write removes the old file: a stale calibration misleads more than none.
     func writeCalibration(_ id: UUID, project: String) {
         let url = directory(id).appendingPathComponent(Self.calibrationFile)
-        if let calibration = calibration(project: project),
-           let data = try? IntakeJSON.encoder.encode(calibration) {
-            try? data.write(to: url, options: .atomic)
-        } else {
+        let onDisk = (try? Data(contentsOf: url)).flatMap { try? IntakeJSON.decoder.decode(EstimateCalibration.self, from: $0) }
+        let wanted = cachedCalibration(project: project)
+        guard wanted != onDisk || (wanted == nil && FileManager.default.fileExists(atPath: url.path)) else { return }
+        do {
+            if let wanted {
+                try IntakeJSON.encoder.encode(wanted).write(to: url, options: .atomic)
+            } else {
+                try FileManager.default.removeItem(at: url)
+            }
+        } catch {
+            Self.logger.error("check=calibration_write_failed intake=\(id, privacy: .public) error=\(String(describing: error), privacy: .public)")
             try? FileManager.default.removeItem(at: url)
         }
     }

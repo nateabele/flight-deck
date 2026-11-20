@@ -41,9 +41,16 @@ final class IntakeServiceCalibrationTests: XCTestCase {
         return (intake, log)
     }
 
+    private var clock = Date(timeIntervalSince1970: 1_900_000_000)
+    private var logReads = 0
+
     private func service(_ store: IntakeStore, logs: [UUID: [SwarmLogEntry]]) -> IntakeService {
-        let service = IntakeService(store: store, inject: { _, _, _, _ in true }, hasSession: { _, _ in false })
-        service.swarmLogs = { ids in ids.map { logs[$0] ?? [] } }
+        let service = IntakeService(store: store, inject: { _, _, _, _ in true }, hasSession: { _, _ in false },
+                                    now: { [unowned self] in self.clock })
+        service.swarmLogs = { [unowned self] ids in
+            self.logReads += 1
+            return ids.map { logs[$0] ?? [] }
+        }
         return service
     }
 
@@ -78,7 +85,66 @@ final class IntakeServiceCalibrationTests: XCTestCase {
         XCTAssertEqual(written.sampleCount, 6)
 
         svc.swarmLogs = { _ in [] }
+        clock.addTimeInterval(IntakeService.calibrationTTL + 1)
         svc.writeCalibration(a.id, project: "/p")
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    /// The runner start path runs on every tick while the runner is not ready: within the window
+    /// it must not read the logs again, nor rewrite an unchanged file.
+    func testRepeatedRunnerStartsWithinTheWindowReadTheLogsOnce() throws {
+        let store = IntakeStore(root: root)
+        let (a, logA) = try releasedIntake(project: "/p", prefix: "a", count: 3, store: store)
+        let (b, logB) = try releasedIntake(project: "/p", prefix: "b", count: 3, store: store)
+        let svc = service(store, logs: [a.swarmIDs[0]: logA, b.swarmIDs[0]: logB])
+        let file = store.directory(for: a.id).appendingPathComponent("calibration.json")
+
+        svc.writeCalibration(a.id, project: "/p")
+        let readsAfterFirst = logReads
+        XCTAssertGreaterThan(readsAfterFirst, 0)
+        let written = try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
+
+        clock.addTimeInterval(IntakeService.calibrationTTL - 1)
+        svc.writeCalibration(a.id, project: "/p/")
+        XCTAssertEqual(logReads, readsAfterFirst)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date, written)
+
+        clock.addTimeInterval(2)
+        svc.writeCalibration(a.id, project: "/p")
+        XCTAssertEqual(logReads, readsAfterFirst * 2)
+    }
+
+    func testAFailedWriteLeavesNoStaleCalibration() throws {
+        let store = IntakeStore(root: root)
+        let (a, logA) = try releasedIntake(project: "/p", prefix: "a", count: 3, store: store)
+        let (b, logB) = try releasedIntake(project: "/p", prefix: "b", count: 3, store: store)
+        let svc = service(store, logs: [a.swarmIDs[0]: logA, b.swarmIDs[0]: logB])
+        // A non-empty folder where the file goes: it cannot be replaced by a write.
+        let file = store.directory(for: a.id).appendingPathComponent("calibration.json")
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        try Data().write(to: file.appendingPathComponent("blocker"))
+
+        svc.writeCalibration(a.id, project: "/p")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    /// 20 released intakes of 30 tasks each, the cost of one uncached `calibration(project:)`.
+    func testCalibrationCostOnALargeProject() throws {
+        let store = IntakeStore(root: root)
+        // The real swarm store, so the cost includes reading and decoding each log file.
+        let swarms = SwarmStore(root: root.appendingPathComponent("swarms"))
+        for k in 0..<20 {
+            let (intake, log) = try releasedIntake(project: "/p", prefix: "i\(k)", count: 30, store: store)
+            for entry in log { swarms.append(entry, swarm: intake.swarmIDs[0]) }
+        }
+        let svc = service(store, logs: [:])
+        svc.swarmLogs = { ids in ids.map { swarms.log(swarm: $0) } }
+        XCTAssertNotNil(svc.calibration(project: "/p"))
+        let runs = 20
+        let start = Date()
+        for _ in 0..<runs { _ = svc.calibration(project: "/p") }
+        let average = Date().timeIntervalSince(start) / Double(runs)
+        print("calibration(project:) 20 intakes x 30 tasks: \(String(format: "%.1f", average * 1000)) ms per call")
+        XCTAssertLessThan(average, 0.5)
     }
 }

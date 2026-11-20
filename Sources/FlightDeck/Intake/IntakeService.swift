@@ -483,6 +483,9 @@ final class IntakeService: ObservableObject {
     /// The swarm logs of the given swarms, one list each, for `calibration(project:)`. None until
     /// the app binds the swarm store (`SessionStore`), so a service a test builds reads none.
     var swarmLogs: ([UUID]) -> [[SwarmLogEntry]] = { _ in [] }
+    /// `calibration(project:)`'s last answer per `projectKey`, so a runner restarted on every tick
+    /// does not re-read every swarm log.
+    var calibrationCache: [String: (value: EstimateCalibration?, computedAt: Date)] = [:]
     /// `tape.json`'s modification date at the last read, per intake, so an idle tick costs one
     /// stat per shaping intake rather than a decode.
     private var tapeDates: [UUID: Date] = [:]
@@ -1386,7 +1389,7 @@ final class IntakeService: ObservableObject {
 
     /// The phone's refusals land in the fleet log beside `FleetService`'s own `check=` lines, so
     /// one `log stream --predicate 'category == "fleet"'` shows a whole phone exchange.
-    private static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "fleet")
+    static let logger = Logger(subsystem: "dev.flightdeck.FlightDeck", category: "fleet")
 
     /// Phone command tokens already accepted, per intake — a repeat is acked without being
     /// applied twice (a retry after a lost ack must not queue a second Step). Last 16 kept.

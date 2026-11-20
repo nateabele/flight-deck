@@ -394,6 +394,17 @@ final class RoundExecutorTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(runner.calls("polisher").first).prompt.contains(calibration.promptBlock))
     }
 
+    func testACorruptCalibrationJSONMeansNoCalibration() async throws {
+        try FileManager.default.createDirectory(at: store.intakeDirectory, withIntermediateDirectories: true)
+        try Data("{not json".utf8).write(to: store.intakeDirectory.appendingPathComponent("calibration.json"))
+        let runner = ScriptedHarnessRunner { [unowned self] call in
+            ok(call, "pol", self.patchReply(ChangeSetPatch(add: [self.newBead])))
+        }
+        _ = try checkpoint(try await executor(runner).run(PlannedRound(stage: .polish, round: 1, major: true),
+                                                          inputs(config(), tape: try polishTape())))
+        XCTAssertFalse(try XCTUnwrap(runner.calls("polisher").first).prompt.contains("Estimate calibration"))
+    }
+
     func testDraftConsumesAnnotations() async throws {
         let runner = ScriptedHarnessRunner { call in ok(call, "d", json(DraftOutput(plan: "# P"))) }
         var tape = Tape()
