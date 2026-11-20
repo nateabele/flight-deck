@@ -16,8 +16,9 @@ phone wire, wave re-estimates). Left:
   - the review bar and launch sheet show an ETA, and the released bar shows "left · done ≈";
   - after wave 1 closes the swarm log has a `.reestimate` entry, `br show <id> --json` has the
     new `estimated_minutes`, and the inspector history says "after wave 1";
-  - read the `eta` category's `simulate N tasks in X ms` lines with
-    `log show --last 1h --predicate 'subsystem == "dev.flightdeck.FlightDeck" AND category == "eta" AND eventMessage BEGINSWITH "simulate"'`
+  - read the `eta` category's `refresh N tasks in X ms` lines (the whole recompute: log read
+    and decode, task set build, simulation) with
+    `log show --last 1h --predicate 'subsystem == "dev.flightdeck.FlightDeck" AND category == "eta" AND eventMessage BEGINSWITH "refresh"'`
     (the line is logged at notice, so no `--info` is needed)
     (under 5 ms expected);
   - count `project.swarm` pushes against closes, claims, re-estimates and pause/resume events
@@ -34,6 +35,19 @@ phone wire, wave re-estimates). Left:
   (plan, review, re-estimate). Joined to the actual minutes in the swarm log, a report of
   estimate against actual (per agent, per wave, per re-estimate source) would show whether the
   calibration and the re-estimates are earning their keep.
+- **Three watchers per running intake swarm.** While the swarm runs, `ETACoordinator` keeps a
+  `ReleasedTaskWatcher` on the intake's tasks, and the Mac's Tasks view and a phone lease each
+  start their own over the same ids, so one `br` change is read up to three times. The detail view
+  and the phone should take the coordinator's live read while it has one.
+- **The swarm wire's ETA fields are unused on the phone.** `WireSwarm` carries `etaMinutes`,
+  `etaAt`, `currentWave`, `waveCount`, `reestimatedAfterWave` and `reestimating`, but the phone's
+  swarm card does not show them yet (the released review's card does). Show them on the swarm card.
+- **The launch sheet has no ETA after a relaunch.** With no swarm running there is no coordinator
+  snapshot, and `phoneLastLive` is empty after a relaunch, so `launchETA` knows no live set for an
+  intake a swarm already ran and shows none. The sheet should read the live graph once itself.
+- **A "no estimator agent" deferral is retried every 60 s for good.** An intake with no encoder
+  seat can never run a re-estimate, but `ETACoordinator` treats it like a missing lease and asks
+  again each minute while the swarm runs. That deferral should be terminal for the intake.
 
 ## Parallel permission dialogs: a keyboard answer can leave the next one misnamed (2026-11-15)
 

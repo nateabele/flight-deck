@@ -38,4 +38,27 @@ extension IntakeService {
         }
         return out
     }
+
+    /// Each change with the intake whose history it goes in, the releasing intake first. An update
+    /// (`intake:<id>`) to a task an earlier intake of the project created (the task is in that
+    /// intake's `release.idMap`) is that intake's, so its calibration and its inspector see it; every
+    /// other line, and an update to a task no intake created, stays with the releasing intake.
+    func historyOwners(_ changes: [EstimateChange], releasing id: UUID, project: String) -> [(intake: UUID, changes: [EstimateChange])] {
+        let key = Self.projectKey(project)
+        var creator: [String: UUID] = [:]
+        for intake in intakes where intake.id != id && Self.projectKey(intake.projectPath) == key {
+            guard let release = intake.release else { continue }
+            for task in release.idMap.values where creator[task] == nil { creator[task] = intake.id }
+        }
+        var out: [(intake: UUID, changes: [EstimateChange])] = [(id, [])]
+        for change in changes {
+            let owner = change.source.hasPrefix("intake:") ? creator[change.task] ?? id : id
+            if let at = out.firstIndex(where: { $0.intake == owner }) {
+                out[at].changes.append(change)
+            } else {
+                out.append((owner, [change]))
+            }
+        }
+        return out
+    }
 }

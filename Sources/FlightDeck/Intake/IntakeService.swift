@@ -483,6 +483,12 @@ final class IntakeService: ObservableObject {
     /// The swarm logs of the given swarms, one list each, for `calibration(project:)`. None until
     /// the app binds the swarm store (`SessionStore`), so a service a test builds reads none.
     var swarmLogs: ([UUID]) -> [[SwarmLogEntry]] = { _ in [] }
+    /// The actual task times over the given swarms' logs, cached by their files (`SwarmLogCache`);
+    /// nil builds them from `swarmLogs` on every ask (`swarmActuals(_:)`).
+    var cachedSwarmActuals: (([UUID]) -> TaskActuals)?
+    /// The files the commits citing a done task changed, by project and task id, for the
+    /// re-estimate prompt: `git log` runs once per task while the app runs.
+    var changedFilesCache: [String: [String]] = [:]
     /// `calibration(project:)`'s last answer per `projectKey`, so a runner restarted on every tick
     /// does not re-read every swarm log.
     var calibrationCache: [String: (value: EstimateCalibration?, computedAt: Date)] = [:]
@@ -2721,10 +2727,12 @@ final class IntakeService: ObservableObject {
                                            ops: validated.changeSet.ops, stable: kept.map { stable[$0] },
                                            reviewEdited: am.editedFields, live: current, intake: id, at: now())
         var historyWarning: String?
-        do { try EstimateHistory(intakeDirectory: directory(id)).append(changes) }
-        catch {
-            Self.logger.error("check=estimate_history_failed intake=\(id, privacy: .public) error=\(String(describing: error), privacy: .public)")
-            historyWarning = "Couldn't save the tasks' estimate history: \(error)"
+        for (owner, lines) in historyOwners(changes, releasing: id, project: i.projectPath) {
+            do { try EstimateHistory(intakeDirectory: directory(owner)).append(lines) }
+            catch {
+                Self.logger.error("check=estimate_history_failed intake=\(owner, privacy: .public) error=\(String(describing: error), privacy: .public)")
+                historyWarning = historyWarning ?? "Couldn't save the tasks' estimate history: \(error)"
+            }
         }
 
         // The plan is ordered and BeadWriter stops at the first failure, so exactly

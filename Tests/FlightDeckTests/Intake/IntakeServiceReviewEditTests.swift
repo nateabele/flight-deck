@@ -301,6 +301,31 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         XCTAssertEqual(intake(svc, id).release?.warnings, [])
     }
 
+    /// b1 was created by an earlier intake of the project: this release's change to its estimate is
+    /// that intake's history (its calibration and inspector read it), not the releasing one's. A
+    /// task no intake created (b1 above) stays with the release that changed it.
+    func testALaterIntakesEstimateChangeGoesToTheTasksOwner() async throws {
+        var owner = Intake(projectPath: "/p", intent: "Made b1")
+        owner.state = .released
+        owner.release = ReleaseRecord(releasedAt: Date(timeIntervalSince1970: 1_700_000_000), appliedSteps: 1, idMap: ["t1": "b1"])
+        try IntakeStore(root: root).save(owner)
+        var elsewhere = Intake(projectPath: "/other", intent: "Another project's b1")
+        elsewhere.state = .released
+        elsewhere.release = ReleaseRecord(releasedAt: Date(timeIntervalSince1970: 1_700_000_000), appliedSteps: 1, idMap: ["t1": "b1"])
+        try IntakeStore(root: root).save(elsewhere)
+
+        let (svc, id) = try estimateRelease(runner())
+        await svc.release(id)
+        XCTAssertEqual(intake(svc, id).state, .released, intake(svc, id).release?.error ?? intake(svc, id).failure ?? "")
+        func lines(_ intake: UUID) -> [String] {
+            EstimateHistory(intakeDirectory: IntakeStore(root: root).directory(for: intake)).read()
+                .sorted { $0.task < $1.task }.map { "\($0.task) \($0.from.map(String.init) ?? "nil")>\($0.to) \($0.source)" }
+        }
+        XCTAssertEqual(lines(owner.id), ["b1 30>40 intake:\(id.uuidString)"])
+        XCTAssertEqual(lines(id), ["b7 nil>25 plan", "b8 nil>35 review"])
+        XCTAssertEqual(lines(elsewhere.id), [], "the same id in another project is another task")
+    }
+
     func testAFailedHistoryWriteIsAReleaseWarningNotAFailure() async throws {
         let (svc, id) = try estimateRelease(runner())
         // A directory where the history file belongs makes the append fail.

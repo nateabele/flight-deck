@@ -9,14 +9,28 @@ extension IntakeService {
 
     /// Runs one estimator turn (plus at most one repair turn), then applies the result. `wave` is
     /// the `TaskSet` wave the prompt names; `label` is the same wave as a person counts it (its
-    /// planned wave, `wave + 1`), which the history and the log show. `onStart` is
-    /// called once a seat and a lease are in hand, just before the first turn: a deferred run
-    /// never started. `isOpen` reads the coordinator's latest live status when the answer arrives.
+    /// planned wave, `wave + 1`), which the history and the log show. The facts (`git log` per done
+    /// task included) are gathered before the lease is taken, so the lease is held only for the
+    /// turns. `onStart` is called once a seat and a lease are in hand, just before the first turn: a
+    /// deferred run never started. `isOpen` reads the coordinator's latest live status when the
+    /// answer arrives.
     func reestimate(_ id: UUID, wave: Int, label: Int, set: TaskSet, actuals: TaskActuals, now: Date,
                     backend: SwarmBackend, onStart: @MainActor () -> Void, isOpen: @MainActor (String) -> Bool,
                     log: @MainActor (SwarmLogEntry) -> Void) async -> ReestimateOutcome {
         guard let intake = intake(id), let seat = intake.roundConfig?.encoder else { return .deferred("no estimator agent") }
         let project = URL(fileURLWithPath: intake.projectPath, isDirectory: true)
+
+        let history = EstimateHistory(intakeDirectory: directory(id))
+        let changes = history.read()
+        let swarm = set.swarmNodes(released: true)
+        var facts: [Reestimate.TaskFacts] = []
+        for node in swarm {
+            facts.append(await reestimateFacts(node, changes: changes, actuals: actuals, now: now, project: project))
+        }
+        let open = Set(facts.filter { !$0.isClosed }.map(\.id))
+        let prompt = Reestimate.prompt(plan: finalPlanText(id), wave: wave, tasks: facts,
+                                       calibration: cachedCalibration(project: intake.projectPath),
+                                       swarmRatio: Reestimate.swarmRatio(facts))
 
         // A lease like any planning seat's (§8.2), held only while the run lasts. With none to
         // be had the coordinator asks again on its next event.
@@ -33,18 +47,6 @@ extension IntakeService {
             billing = resolved.entry
         }
         onStart()
-
-        let history = EstimateHistory(intakeDirectory: directory(id))
-        let changes = history.read()
-        let swarm = set.swarmNodes(released: true)
-        var facts: [Reestimate.TaskFacts] = []
-        for node in swarm {
-            facts.append(await reestimateFacts(node, changes: changes, actuals: actuals, now: now, project: project))
-        }
-        let open = Set(facts.filter { !$0.isClosed }.map(\.id))
-        let prompt = Reestimate.prompt(plan: finalPlanText(id), wave: wave, tasks: facts,
-                                       calibration: cachedCalibration(project: intake.projectPath),
-                                       swarmRatio: Reestimate.swarmRatio(facts))
 
         func fail(_ message: String) -> ReestimateOutcome {
             log(SwarmLogEntry(at: self.now(), kind: .error, detail: "re-estimate: " + message))
@@ -122,13 +124,18 @@ extension IntakeService {
     }
 
     /// The files the commits citing `task` (the whole id) changed, unique, at most 30. Flight Deck
-    /// runs `git`: the estimator cannot. None when git fails.
+    /// runs `git`: the estimator cannot. None when git fails, and then asked again next run; an
+    /// answer is kept (`changedFilesCache`), since a done task's commits are made.
     private func changedFiles(_ task: String, project: URL) async -> [String] {
+        let key = "\(project.path)|\(task)"
+        if let known = changedFilesCache[key] { return known }
         let args = ["log", "--all", "--name-only", "--format=", "-E", "--grep=" + Reestimate.commitGrepPattern(task)]
         guard let out = try? await processRunner.run("git", args, cwd: project.path),
               out.exitCode == 0 else { return [] }
         var seen = Set<String>()
-        return Array(out.stdout.split(separator: "\n").map(String.init).filter { seen.insert($0).inserted }.prefix(30))
+        let files = Array(out.stdout.split(separator: "\n").map(String.init).filter { seen.insert($0).inserted }.prefix(30))
+        changedFilesCache[key] = files
+        return files
     }
 
     /// The intake's final plan, as the Tasks | Plan toggle shows it; "" when there is none.

@@ -139,10 +139,12 @@ public struct Intake: Codable, Identifiable, Equatable, Sendable {
     public var confirmedDrift: Set<Int>
     /// The swarms launched for this intake's tasks, oldest first.
     public var swarmIDs: [UUID]
-    /// Waves whose estimates have been re-asked once their predecessors finished.
+    /// The waves a re-estimate has fired for, so a relaunch never fires one twice: raw `TaskSet`
+    /// waves (0-based), where `lastReestimatedWave` holds the label a person reads.
     public var reestimatedWaves: Set<Int>
-    /// The wave, as a person counts it (1-based in the plan's swarm waves), after which the last
-    /// re-estimate was applied; nil until one is.
+    /// The wave after which the last re-estimate was applied, as a person counts it: the planned
+    /// wave number (the raw `TaskSet` wave + 1), as the graph's bands and "wave n of N" number it.
+    /// Nil until one is applied.
     public var lastReestimatedWave: Int?
 
     /// Base indices the review dropped: a view over `reviewPatch.remove`. Setting it rewrites

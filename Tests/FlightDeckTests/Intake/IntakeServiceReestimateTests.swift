@@ -33,10 +33,12 @@ final class IntakeServiceReestimateTests: XCTestCase {
     private final class LeaseResolver: AccountResolving {
         var result: Result<ResolvedAccount, AccountResolutionError>
         private(set) var released: [AccountLease] = []
+        /// Called on each acquire, before it answers.
+        var onAcquire: () -> Void = {}
         init(_ result: Result<ResolvedAccount, AccountResolutionError>) { self.result = result }
         func billing(_ agent: AgentID, project: String) -> AccountBilling { AccountBilling(text: "stub") }
-        func acquire(_ agent: AgentID, project: String) -> Result<ResolvedAccount, AccountResolutionError> { result }
-        func acquire(_ choice: AccountChoice, agent: AgentID) -> Result<ResolvedAccount, AccountResolutionError> { result }
+        func acquire(_ agent: AgentID, project: String) -> Result<ResolvedAccount, AccountResolutionError> { onAcquire(); return result }
+        func acquire(_ choice: AccountChoice, agent: AgentID) -> Result<ResolvedAccount, AccountResolutionError> { onAcquire(); return result }
         func release(_ lease: AccountLease) { released.append(lease) }
         func adopt(_ lease: AccountLease) {}
     }
@@ -257,6 +259,27 @@ final class IntakeServiceReestimateTests: XCTestCase {
         XCTAssertEqual(logged.last?.detail, "wave 1: 1 changed")
         let prompt = try XCTUnwrap(headless.commands.first?.last)
         XCTAssertTrue(prompt.contains("wave 2 has"), prompt)
+    }
+
+    /// The facts, `git log` included, are gathered before the lease is taken, so the lease is held
+    /// only for the estimator's turns; a done task's files are read once, not on every run.
+    func testFactsAreGatheredBeforeTheLeaseAndEachTasksFilesAreReadOnce() async throws {
+        let headless = ScriptedHeadless([Self.valid])
+        let git = GitRunner()
+        let (service, id, set, actuals) = try rig(headless: headless, git: git)
+        let lease = SwarmFixtures.lease("codex-subs", "Acct 1")
+        let leasing = LeaseResolver(.success(ResolvedAccount(agent: .codex, account: nil, lease: lease, label: "Acct 1")))
+        var gitCallsAtLease: [Int] = []
+        leasing.onAcquire = { gitCallsAtLease.append(git.calls.count) }
+        service.accountResolver = leasing
+
+        _ = await run(service, id, set, actuals, backend: FakeSwarmBackend(log: SwarmCallLog()))
+        _ = await run(service, id, set, actuals, backend: FakeSwarmBackend(log: SwarmCallLog()))
+
+        XCTAssertEqual(gitCallsAtLease, [1, 1], "git ran before the first lease, and not again")
+        XCTAssertEqual(git.calls.count, 1)
+        XCTAssertTrue(try XCTUnwrap(headless.commands.last?.last).contains("Sources/A.swift, Sources/B.swift"),
+                      "the second prompt has the files from the cache")
     }
 
     /// Every member over its hard limit and nothing leased: the estimate waits.

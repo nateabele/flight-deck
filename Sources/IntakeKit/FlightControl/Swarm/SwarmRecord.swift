@@ -174,7 +174,9 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
         self.banner = nil; self.waiting = []; self.unroutable = []; self.spawnFailures = [:]
     }
 
-    /// A record saved before `ranking` existed has none.
+    /// A record saved before `ranking` existed has none. Hand-written so an older `swarms.json`
+    /// still decodes: every new stored field must be decoded here too (with `decodeIfPresent` and a
+    /// default), or it is silently dropped on every load.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)

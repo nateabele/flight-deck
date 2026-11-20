@@ -12,7 +12,9 @@ import IntakeKit
 ///
 /// The view starts one while a released intake's Tasks view is on screen and stops it when it
 /// leaves (`IntakeDetailView`), and a phone's lease does the same while a phone looks
-/// (`IntakeService+PhoneLiveTasks`); nothing polls a released intake nobody is looking at.
+/// (`IntakeService+PhoneLiveTasks`). `ETACoordinator` runs one for each intake whose swarm is
+/// running, paused or draining, for its ETA and wave trigger. Otherwise nothing polls a released
+/// intake: not one nobody is looking at and no swarm is running.
 @MainActor
 final class ReleasedTaskWatcher: ObservableObject {
     /// The files `br` writes a change to, by backend: the SQLite store and its write-ahead log,
