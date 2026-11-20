@@ -140,6 +140,11 @@ final class SwarmController {
         case .success(let tasks): ready = tasks
         case .failure(let error): log(.error, detail: error.message); return
         }
+        let ranking = ready.map(\.id)
+        if record.ranking != ranking {
+            record.ranking = ranking
+            changed()
+        }
         let taken = Set(record.agents.compactMap(\.task))
             .union(record.agents.compactMap(\.pendingClaim))
             .union(inFlightTasks)

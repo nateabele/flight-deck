@@ -101,7 +101,12 @@ struct RootView: View {
         }
         .sheet(item: $store.swarmLaunchRequest) { request in
             LaunchSheet(model: LaunchSheetModel(request: request, backend: store.swarmService.backend,
-                                                service: store.swarmService, registry: store.routingCapabilities),
+                                                service: store.swarmService, registry: store.routingCapabilities,
+                                                onLaunched: { record in
+                                                    if case .intake(let intakeID, _) = request.filter {
+                                                        store.intakeService.noteSwarmLaunched(intakeID, swarm: record.id)
+                                                    }
+                                                }),
                         onClose: { store.swarmLaunchRequest = nil })
         }
         // `/switch-account` in a codex or grok tab (`account.pick`). Its keys go to the sheet; the

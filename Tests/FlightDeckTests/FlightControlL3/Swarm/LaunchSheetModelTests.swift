@@ -92,6 +92,20 @@ final class LaunchSheetModelTests: XCTestCase {
         XCTAssertNotNil(service.record(forProject: project))
     }
 
+    func testLaunchReportsTheRecordOnlyWhenASwarmStarted() async throws {
+        let (rig, service, _, _) = try rig()
+        var launched: [UUID] = []
+        let model = LaunchSheetModel(request: SwarmLaunchRequest(project: project, filter: .allReady, title: "p"),
+                                     backend: rig.backend, service: service, registry: service.registry, now: { rig.now },
+                                     onLaunched: { launched.append($0.id) })
+        await model.load()
+        let first = await model.launch()
+        XCTAssertEqual(launched, [first?.id].compactMap { $0 })
+        XCTAssertEqual(launched.count, 1)
+        _ = await model.launch()   // the project already has a swarm: refused, so nothing is reported
+        XCTAssertEqual(launched.count, 1)
+    }
+
     func testALocalPoolDefaultsToItsOwnSlotCount() async throws {
         let (rig, _, model, _) = try rig()
         rig.capacity.byPool["codex-subs"] = [

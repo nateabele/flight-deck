@@ -94,6 +94,14 @@ final class BrSwarmBackendTests: XCTestCase {
         XCTAssertEqual(try ExecutionBlockCodec.decode(agentContext: argv[4]).get(), block)
     }
 
+    func testSetEstimateRunsUpdate() async {
+        let fake = MultiRunner()
+        fake.responses["br update t-1"] = ("", 0)
+        let ok = await BrSwarmBackend(runner: fake).setEstimate("t-1", minutes: 30, project: project)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(fake.argv.last, ["br", "update", "t-1", "--estimate", "30"])
+    }
+
     func testReleaseReservationsArgv() async {
         let fake = MultiRunner()
         fake.responses["am file_reservations"] = ("", 0)

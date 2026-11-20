@@ -21,6 +21,15 @@ final class SwarmControllerFillTests: XCTestCase {
         XCTAssertEqual(c.freeSlots, 0)
     }
 
+    func testFillKeepsTheSchedulerRanking() async {
+        let rig = SwarmRig()
+        rig.leases("codex-subs", 1)
+        rig.backend.ready = ["b", "a"].map { SwarmFixtures.task($0, SwarmFixtures.block()) }
+        let c = rig.controller(rig.record(cap: 1, filter: .intake(id: UUID(), tasks: ["a"])))
+        await rig.run(c)
+        XCTAssertEqual(c.record.ranking, ["b", "a"], "the whole ready list, before the filter")
+    }
+
     func testSpawnThenClaimThenPrompt() async {
         let rig = SwarmRig()
         rig.leases("codex-subs", 1)

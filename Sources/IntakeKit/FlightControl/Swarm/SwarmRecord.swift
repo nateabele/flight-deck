@@ -163,12 +163,33 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
     public var unroutable: [WaitingTask]
     /// Config key → consecutive spawn failures (spec §10: three in a row pause the swarm).
     public var spawnFailures: [String: Int]
+    /// The scheduler-ordered ready task ids the last fill saw, before the filter: the order the
+    /// project's tasks are expected to start in.
+    public var ranking: [String] = []
 
     public init(id: UUID, project: String, cap: Int, poolCaps: [String: Int], filter: SwarmFilter,
                 state: SwarmState, agents: [SwarmAgentRecord], createdAt: Date) {
         self.id = id; self.project = project; self.cap = cap; self.poolCaps = poolCaps
         self.filter = filter; self.state = state; self.agents = agents; self.createdAt = createdAt
         self.banner = nil; self.waiting = []; self.unroutable = []; self.spawnFailures = [:]
+    }
+
+    /// A record saved before `ranking` existed has none.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        project = try c.decode(String.self, forKey: .project)
+        cap = try c.decode(Int.self, forKey: .cap)
+        poolCaps = try c.decode([String: Int].self, forKey: .poolCaps)
+        filter = try c.decode(SwarmFilter.self, forKey: .filter)
+        state = try c.decode(SwarmState.self, forKey: .state)
+        agents = try c.decode([SwarmAgentRecord].self, forKey: .agents)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        banner = try c.decodeIfPresent(String.self, forKey: .banner)
+        waiting = try c.decode([WaitingTask].self, forKey: .waiting)
+        unroutable = try c.decode([WaitingTask].self, forKey: .unroutable)
+        spawnFailures = try c.decode([String: Int].self, forKey: .spawnFailures)
+        ranking = try c.decodeIfPresent([String].self, forKey: .ranking) ?? []
     }
 
     public func agent(_ session: UUID) -> SwarmAgentRecord? { agents.first { $0.session == session } }
@@ -192,7 +213,7 @@ public struct SwarmRecord: Codable, Equatable, Sendable, Identifiable {
 public struct SwarmLogEntry: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable {
         case launch, claim, conflict, spawn, spawnFailed, reuse, resetFailed, prompt, stuck
-        case close, reopen, released, handoff, spill, pause, resume, drain, stop, error
+        case close, reopen, released, handoff, spill, pause, resume, drain, stop, error, reestimate
     }
     public var at: Date
     public var kind: Kind

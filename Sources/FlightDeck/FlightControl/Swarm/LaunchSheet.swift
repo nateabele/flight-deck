@@ -69,10 +69,14 @@ final class LaunchSheetModel: ObservableObject {
     private let now: () -> Date
     private var projectURL: URL { URL(fileURLWithPath: request.project, isDirectory: true) }
     private var serviceChanges: AnyCancellable?
+    /// Called with the record once `launch()` started a swarm, so the intake it ran for can remember it.
+    private let onLaunched: (SwarmRecord) -> Void
 
     init(request: SwarmLaunchRequest, backend: SwarmBackend, service: SwarmService,
-         registry: RoutingCapabilityRegistry, now: @escaping () -> Date = Date.init) {
+         registry: RoutingCapabilityRegistry, now: @escaping () -> Date = Date.init,
+         onLaunched: @escaping (SwarmRecord) -> Void = { _ in }) {
         self.request = request; self.backend = backend; self.service = service; self.registry = registry; self.now = now
+        self.onLaunched = onLaunched
         // The project's swarm can pause, resume or stop while the sheet is open.
         serviceChanges = service.$revision.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
     }
@@ -221,6 +225,7 @@ final class LaunchSheetModel: ObservableObject {
             error = notice ?? "Flight Control could not start the swarm."
             return nil
         }
+        onLaunched(record)
         return record
     }
 

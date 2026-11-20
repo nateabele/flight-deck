@@ -48,6 +48,28 @@ final class IntakeStoreTests: XCTestCase {
         XCTAssertEqual(loaded.confirmedDrift, [7, 2])
     }
 
+    func testSwarmIDsAndReestimatedWavesRoundTripAndOldFilesDecode() throws {
+        let store = IntakeStore(root: root)
+        var i = Intake(projectPath: "/p", intent: "t")
+        let a = UUID(), b = UUID()
+        i.swarmIDs = [a, b]
+        i.reestimatedWaves = [3, 1]
+        try store.save(i)
+        let loaded = try store.load(id: i.id)
+        XCTAssertEqual(loaded.swarmIDs, [a, b])
+        XCTAssertEqual(loaded.reestimatedWaves, [1, 3])
+
+        // Empty values are not written, and a file without the keys decodes to empty.
+        let plain = Intake(projectPath: "/p", intent: "old")
+        try store.save(plain)
+        let json = try String(contentsOf: store.directory(for: plain.id).appendingPathComponent("intake.json"), encoding: .utf8)
+        XCTAssertFalse(json.contains("swarmIDs"))
+        XCTAssertFalse(json.contains("reestimatedWaves"))
+        let old = try store.load(id: plain.id)
+        XCTAssertEqual(old.swarmIDs, [])
+        XCTAssertEqual(old.reestimatedWaves, [])
+    }
+
     /// Archiving is a marker beside `intake.json`, never a change to it — an older build reading
     /// (and rewriting) `intake.json` must neither choke on nor drop the archive.
     func testArchiveIsAMarkerThatLeavesIntakeJSONUntouched() throws {

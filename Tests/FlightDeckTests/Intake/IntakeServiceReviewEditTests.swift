@@ -144,6 +144,18 @@ final class IntakeServiceReviewEditTests: XCTestCase {
         XCTAssertTrue(intake(svc, id).ratingOverrides.isEmpty)
     }
 
+    func testNoteSwarmLaunchedRecordsEachSwarmOnceAndSurvivesRelaunch() throws {
+        let id = try reviewIntake(state: .released)
+        let svc = service(runner())
+        let first = UUID(), second = UUID()
+        svc.noteSwarmLaunched(id, swarm: first)
+        svc.noteSwarmLaunched(id, swarm: first)
+        svc.noteSwarmLaunched(id, swarm: second)
+        svc.noteSwarmLaunched(UUID(), swarm: UUID())   // an unknown intake is a no-op
+        XCTAssertEqual(intake(svc, id).swarmIDs, [first, second])
+        XCTAssertEqual(service(runner()).intake(id)?.swarmIDs, [first, second])
+    }
+
     func testMutatorsNoOpOutsideReview() throws {
         let id = try reviewIntake(state: .released)
         let svc = service(runner())
