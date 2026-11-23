@@ -23,6 +23,13 @@ phone wire, wave re-estimates). Left:
     (under 5 ms expected);
   - count `project.swarm` pushes against closes, claims, re-estimates and pause/resume events
     (no per-tick pushes);
+  - **Partly done 2026-11-23** on the 0.3.4 Release swap, against the paused larkOS intake swarm
+    (101 tasks, planned before estimates, so no simulation ran): one refresh at launch, 3.52 ms
+    (log decode and task set build); then 0 `project.swarm` pushes and 0 further refreshes in
+    10 minutes while nothing changed. Still owed: everything that needs an estimated intake and
+    a launched swarm (the steps above and below). There is no CLI or socket verb to launch a
+    swarm, so it needs the Mac launch sheet. Use `/usr/bin/log`: in zsh, `log` is a builtin
+    and the command above fails with "too many arguments";
   - on the phone, the released card shows the ETA, the wave line and the per-task badges, and
     the line counts down.
 - **Critical-path-first dispatch.** `ProjectETA` simulates the ready queue in the swarm's rank
