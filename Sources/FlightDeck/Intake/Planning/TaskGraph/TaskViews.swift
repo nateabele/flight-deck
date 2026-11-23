@@ -141,6 +141,9 @@ struct TaskViews: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .focusable()
+            // The system ring is drawn outside the frame, over the inspector on the trailing
+            // edge; the focused task's own accent ring already shows where the keys go.
+            .focusEffectDisabled()
             .onKeyPress(.upArrow) { move(.up) }
             .onKeyPress(.downArrow) { move(.down) }
             .onKeyPress(.leftArrow) { move(.left) }
