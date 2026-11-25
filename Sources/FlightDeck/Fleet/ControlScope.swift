@@ -131,7 +131,7 @@ enum ControlScope {
              .intakeChoose(let id, _, _), .intakeAnswer(let id, _, _, _, _), .intakeStart(let id, _, _, _, _),
              .intakeRounds(let id, _, _, _), .intakeThreadSend(let id, _, _, _, _), .intakeThreadAnswer(let id, _, _, _, _),
              .intakeThreadResolve(let id, _, _), .intakeDiffDecide(let id, _, _, _, _), .intakeReviewOp(let id, _, _, _),
-             .intakeRelease(let id, _), .intakeSendBack(let id, _, _, _), .intakeBlockerReply(let id, _, _, _, _, _):
+             .intakeReviewEdit(let id, _, _, _, _, _), .intakeRelease(let id, _), .intakeSendBack(let id, _, _, _), .intakeBlockerReply(let id, _, _, _, _, _):
             return .intake(id)
         case .intakeCreate(_, _, let project, _), .swarmPause(let project), .swarmResume(let project),
              .swarmStart(let project, _, _, _, _), .swarmStop(let project):
@@ -205,7 +205,7 @@ enum ControlScope {
             return true
         case .intakeTape, .intakeRetry, .intakeDefaultPlay, .intakeNote, .intakeRemoveNote, .intakeSetNoteKind, .intakeChoose,
              .intakeAnswer, .intakeStart, .intakeRounds, .intakeThreadSend, .intakeThreadAnswer, .intakeThreadResolve, .intakeDiffDecide,
-             .intakeCreate, .intakeReviewOp, .intakeRelease, .intakeSendBack, .intakeBlockerReply:
+             .intakeCreate, .intakeReviewOp, .intakeReviewEdit, .intakeRelease, .intakeSendBack, .intakeBlockerReply:
             // An intake is a project's, not the asking session's: no session id names it. Its
             // ask threads too — a thread's agent is not the tab that asked.
             return false

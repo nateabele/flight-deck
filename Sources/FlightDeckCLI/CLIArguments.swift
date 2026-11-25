@@ -100,6 +100,8 @@ public enum CLICommand: Equatable {
     case intake(IntakeCommand)
     /// `swarm pause|resume P`: `project` as typed, resolved by the runner against the fleet.
     case swarmControl(project: String, pause: Bool)
+    /// `intake edit|link|unlink|undo|redo`: a review edit (`IntakeEditCommands.swift`).
+    case intakeEdit(IntakeEditCommand)
 }
 
 /// A fully parsed command line: the command itself, plus the two globals (`--json`,
@@ -589,6 +591,9 @@ public enum CLIArguments {
             guard let root else { throw CLIUsageError("intake \(sub): --root DIR is required") }
             return sub == "run" ? .intakeRun(id: id, root: root) : .intakeThreads(id: id, root: root)
 
+        case "edit", "link", "unlink", "undo", "redo":
+            return try IntakeEditArguments.parse(sub, &c)
+
         default:
             return try IntakeArguments.parse(sub, &c)
         }
@@ -625,9 +630,9 @@ public enum CLIArguments {
         "--cap", "--pool-cap",
         // Canvas (CanvasArguments): a value flag the partition does not know leaves its value behind as an operand, and `require(after:)` refuses it.
         "--out", "--screen", "--viewport", "--intake", "--visual",
-        // Flight Control (IntakeArguments).
+        // Flight Control (IntakeArguments, IntakeEditArguments).
         "--token", "--state", "--note", "--chosen", "--field", "--kind", "--checkpoint", "--quote", "--thread",
-        "--answer", "--remove", "--retype", "--config", "--refinement-cap", "--polish-cap", "--fresh-eyes",
+        "--answer", "--remove", "--retype", "--config", "--refinement-cap", "--polish-cap", "--fresh-eyes", "--needs",
     ]
 
     /// One verb's tokens, split up front into two streams: operands (session, text, …) and

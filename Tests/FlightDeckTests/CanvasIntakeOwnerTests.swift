@@ -142,7 +142,8 @@ final class CanvasIntakeOwnerTests: XCTestCase {
             .setProjectCollapsed(id: me, isCollapsed: true), .newSession(project: me), .prompt(id: me, token: token, text: "x"), .abortPrompt(id: me, token: token), .intakeTape(id: intake, token: token, command: "play", stage: nil),
             .intakeDefaultPlay(id: intake, token: token, mode: "x"), .intakeRemoveNote(id: intake, token: token, noteID: me), .intakeSetNoteKind(id: intake, token: token, noteID: me, kind: "x"), .intakeChoose(id: intake, token: token, preset: "sketch"),
             .intakeStart(id: intake, token: token, preset: "sketch", config: IntakeWireCodingTests.config, base: IntakeWireCodingTests.config), .intakeRounds(id: intake, token: token, config: IntakeWireCodingTests.config, base: IntakeWireCodingTests.config),
-            .intakeCreate(id: intake, token: token, project: me, intent: "x"), .intakeReviewOp(id: intake, token: token, op: 0, action: "drop"), .intakeRelease(id: intake, token: token), .intakeSendBack(id: intake, token: token, note: "x", chosen: []),
+            .intakeCreate(id: intake, token: token, project: me, intent: "x"), .intakeReviewOp(id: intake, token: token, op: 0, action: "drop"),
+            .intakeReviewEdit(id: intake, token: token, action: "undo", task: nil, fields: nil, other: nil), .intakeRelease(id: intake, token: token), .intakeSendBack(id: intake, token: token, note: "x", chosen: []),
             .swarmStart(project: me, token: token, intake: nil, cap: nil, poolCaps: nil), .swarmStop(project: me)]
         let canvasRead = WireCanvasRequest(operation: "status", canvasId: "c"), canvasWrite = WireCanvasRequest(operation: "apply", canvasId: "c", json: "{}")
         let requests: [FleetRequest] = [.peer(WirePeerRequest(operation: "list")), .peer(WirePeerRequest(operation: "send", target: "x", message: "y")), .peer(WirePeerRequest(operation: "receive")),

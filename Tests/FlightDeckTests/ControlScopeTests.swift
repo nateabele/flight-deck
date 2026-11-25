@@ -53,6 +53,15 @@ final class ControlScopeTests: XCTestCase {
                        "openConversation opens a tab, which is a write")
     }
 
+    /// A review edit is an intake's, not the asking session's: only a human shell reaches it once scoped.
+    func testReviewEditsAreAnIntakesNotASessions() {
+        let edit = FleetCommand.intakeReviewEdit(id: UUID(), token: UUID(), action: "undo", task: nil, fields: nil, other: nil)
+        XCTAssertTrue(ControlScope.permits(edit, level: .full, caller: .session(me)))
+        XCTAssertTrue(ControlScope.permits(edit, level: .ownSession, caller: .human))
+        XCTAssertFalse(ControlScope.permits(edit, level: .ownSession, caller: .session(me)))
+        XCTAssertFalse(ControlScope.permits(edit, level: .readOnly, caller: .session(me)))
+    }
+
     func testReadOnlyRefusesEveryWriteButStillReads() {
         for c in commands(targeting: me) + fleetWide {
             XCTAssertFalse(ControlScope.permits(c, level: .readOnly, caller: .session(me)), "\(c)")

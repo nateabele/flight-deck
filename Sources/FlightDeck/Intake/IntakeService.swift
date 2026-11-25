@@ -1404,6 +1404,10 @@ final class IntakeService: ObservableObject {
     var phoneTokens: [UUID: [UUID]] = [:]
     static let maxRememberedPhoneTokens = 16
 
+    /// Each intake's review edits, newest last (`IntakeService+ReviewEdits`): what `intake.reviewEdit`
+    /// undoes. The window's undo manager keeps its own steps; this is the one a socket can reach.
+    var reviewHistory: [UUID: [ReviewStep]] = [:]
+
     /// Released intakes a phone is looking at, each with the watcher keeping its tasks live
     /// (`IntakeService+PhoneLiveTasks`). Stored here because an extension cannot hold state.
     var phoneWatches: [UUID: PhoneReleasedWatch] = [:]
@@ -2446,6 +2450,16 @@ final class IntakeService: ObservableObject {
         i.reviewDrops = drops
         i.confirmedDrift = confirmed
         i.ratingOverrides = ratings
+        save(i)
+        return true
+    }
+
+    /// Applies one step's change to the review's edit state, or its inverse, leaving every other
+    /// edit as it is (`ReviewDelta`). False, changing nothing, when review is over, the plan is a
+    /// later round than the step's, or a later edit touched what the step changed.
+    @discardableResult
+    func applyReviewDelta(_ id: UUID, round: ChangeSet, _ delta: ReviewDelta, undo: Bool) -> Bool {
+        guard var i = intake(id), i.state == .review, i.changeSet == round, delta.apply(to: &i, undo: undo) else { return false }
         save(i)
         return true
     }

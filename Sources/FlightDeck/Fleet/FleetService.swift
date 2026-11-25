@@ -1865,6 +1865,10 @@ final class FleetService: ObservableObject {
             if let code = store.intakeService.phoneReviewOp(id, token: token, op: op, action: action) {
                 return .err(cid: cid, code: code)
             }
+        case .intakeReviewEdit(let id, let token, let action, let task, let fields, let other):
+            if let code = store.intakeService.phoneReviewEdit(id, token: token, action: action, task: task, fields: fields, other: other) {
+                return .err(cid: cid, code: code)
+            }
         case .intakeRelease:
             // Routed to `handleCommand`'s own arm before `apply` is ever reached.
             assertionFailure("intake.release is answered by handleCommand")

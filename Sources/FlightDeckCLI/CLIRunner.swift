@@ -81,6 +81,7 @@ final class CLIRunner {
     private var canvasRunner: CanvasCommandRunner?
     /// The Flight Control verb in flight, which `wait` keeps alive across frames.
     private var intakeRunner: IntakeCommandRunner?
+    private var intakeEditRunner: IntakeEditRunner?
     /// Raw run output to the CLI's own stdout/stderr, and `route-exec`'s exec of the real binary.
     private let write: (String, Data) throws -> Void
     private let execReal: (String, [String]) -> Void
@@ -397,6 +398,15 @@ final class CLIRunner {
                 intake = resolved
             }
             swarm(command.wire(project: id, intake: intake))
+        case .intakeEdit(let command):
+            guard let id = intakeID(command.intake) else { return }
+            let runner = IntakeEditRunner(
+                command: command, id: id, wantsJSON: wantsJSON,
+                hooks: IntakeEditRunnerHooks(send: { self.transport.send($0) }, request: { self.transport.send($0) },
+                                             expect: { cid, handler in self.replies[cid] = handler },
+                                             out: out, err: err, finish: { self.finish($0) }))
+            intakeEditRunner = runner
+            runner.start()
         case .providerCheck, .index, .accountPromptHook:
             // Local, like `intakeRun`: main.swift runs them before a transport exists (the hook
             // builds its own runner, for `account pick`/`switch`, once it knows the tab).

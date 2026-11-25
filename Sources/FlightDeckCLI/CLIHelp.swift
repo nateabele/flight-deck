@@ -970,6 +970,51 @@ public enum CLIHelp {
                     arguments: [projectArg],
                     options: [("--intake I", "the tasks of this released intake (named as for intake show); default every ready task")]
                 ),
+                Page(
+                    name: "intake edit", summary: "change a task's fields in review",
+                    usage: ["flightdeck intake edit I TASK --field NAME=VALUE [--field NAME=VALUE]…"],
+                    about: """
+                    Changes fields of one task in an intake that is in review. All the fields take or none \
+                    do. An empty value clears an optional field. A task a plan creates takes every \
+                    field; an existing task takes title, description, acceptance, priority and estimate.
+                    """,
+                    arguments: [intakeArg, ("TASK", "the task's id, or its exact title")],
+                    options: [
+                        ("--field NAME=VALUE", "title, description, acceptance, priority, labels (comma-separated), type or estimate (whole minutes)"),
+                        ("--token UUID", "make a retry harmless: the same token is applied once"),
+                    ],
+                    examples: ["flightdeck intake edit 3f2a \"Add the cache\" --field estimate=45 --field priority=1"]
+                ),
+                Page(
+                    name: "intake link", summary: "make a task depend on another in review",
+                    usage: ["flightdeck intake link I TASK --needs OTHER"],
+                    about: "Adds the dependency, refused if it would make the plan go round in a circle.",
+                    arguments: [intakeArg, ("TASK", "the task that waits, by id or exact title"),
+                                ("OTHER", "the task it waits for, by id or exact title")],
+                    options: [("--token UUID", "make a retry harmless: the same token is applied once")]
+                ),
+                Page(
+                    name: "intake unlink", summary: "remove a dependency in review",
+                    usage: ["flightdeck intake unlink I TASK --needs OTHER"],
+                    about: "Removes the dependency of TASK on OTHER from the plan.",
+                    arguments: [intakeArg, ("TASK", "the task that waits, by id or exact title"),
+                                ("OTHER", "the task it waits for, by id or exact title")],
+                    options: [("--token UUID", "make a retry harmless: the same token is applied once")]
+                ),
+                Page(
+                    name: "intake undo", summary: "undo the last review edit",
+                    usage: ["flightdeck intake undo I"],
+                    about: "Undoes the last review edit, whether it was made here or in the window, and nothing else: edits made since stay. Drops and restores count as edits. The window's undo and this one share one history.",
+                    arguments: [intakeArg],
+                    options: [("--token UUID", "make a retry harmless: the same token is applied once")]
+                ),
+                Page(
+                    name: "intake redo", summary: "redo the review edit undone last",
+                    usage: ["flightdeck intake redo I"],
+                    about: "Puts back the review edit that was undone last, until another edit is made.",
+                    arguments: [intakeArg],
+                    options: [("--token UUID", "make a retry harmless: the same token is applied once")]
+                ),
             ]
         ),
         Section(
