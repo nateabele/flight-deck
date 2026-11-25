@@ -247,6 +247,36 @@ public struct AgentMicroVM: Sendable {
         return "Preparing the agent VM (Linux kernel, init and agent image, downloaded once). Try again when it finishes."
     }
 
+    // MARK: - Named files
+
+    /// Where the staged copies of named files appear in the VM.
+    public static let namedTarget = "/run/fd-named"
+
+    /// Copies each of `files` into `folder` (made empty first, so a seat never sees an earlier one's
+    /// copies) as a numbered read-only file; returns the path each is given inside the VM.
+    public static func stageNamedFiles(_ files: [String], into folder: URL) throws -> [String: String] {
+        let fm = FileManager.default
+        try? fm.removeItem(at: folder)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var staged: [String: String] = [:]
+        for (i, file) in files.enumerated() where staged[file] == nil {
+            let name = String(format: "%02d-", i) + URL(fileURLWithPath: file).lastPathComponent
+            let copy = folder.appendingPathComponent(name)
+            try fm.copyItem(atPath: file, toPath: copy.path)
+            try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: copy.path)
+            staged[file] = namedTarget + "/" + name
+        }
+        return staged
+    }
+
+    /// `arguments` with each named file's Mac path replaced by its staged path, so the prompt names
+    /// what the VM can read. Longer paths first: one file's path can start another's.
+    public static func restage(_ arguments: [String], _ staged: [String: String]) -> [String] {
+        guard !staged.isEmpty else { return arguments }
+        let ordered = staged.sorted { $0.key.count > $1.key.count }
+        return arguments.map { argument in ordered.reduce(argument) { $0.replacingOccurrences(of: $1.key, with: $1.value) } }
+    }
+
     // MARK: - The launch
 
     /// `command` in a micro-VM, or why it can't run in one (the caller refuses the agent).
@@ -257,8 +287,12 @@ public struct AgentMicroVM: Sendable {
         let agent = AgentID.allCases.first { AgentProfiles.profile(for: $0).binaryName == command.executable }
         if let agent, refusedAgents.contains(agent) { throw .unavailable("\(agent.displayName) can't go through Flight Deck's login proxy") }
         let real = { (url: URL) in AgentSandbox.real(url.path) }
-        var readable = policy.readable.map(real)
+        var readable = NamedPaths.grantable(urls: policy.readable).map(real)
         readable += readable.compactMap(AgentSandbox.commonGitFolder)
+        // A share is a folder (virtiofs cannot share one file), and a named file's parent holds
+        // everything else beside it, so the VM is given read-only COPIES of the named files in a
+        // folder of their own (`stageNamedFiles`), shared as `/run/fd-named`.
+        let namedFiles = NamedPaths.grantable(urls: policy.readableFiles).map(real)
         let named = (policy.readable + policy.writable).map { AgentSandbox.lexical($0.path) }
         let writable = policy.writable.map(real)
         let mounts = try AgentContainer.mounts(readable: readable, writable: writable, scratch: scratch.path, userHome: userHome.path)
@@ -273,6 +307,7 @@ public struct AgentMicroVM: Sendable {
             do { _ = try AgentProxyRules(plan) } catch { throw .loginUnavailable(agent!, "its proxy plan is malformed (\(error))") }
         }
         let folders = AgentContainer.TurnFolders(scratch: scratch)
+        let stagedFolder = scratch.appendingPathComponent("named-files", isDirectory: true)
         let store = agent.map { homesRoot.appendingPathComponent(AgentContainer.homeKey(agent: $0, environment: environment, project: real(cwd)), isDirectory: true) }
         let roots = agent.map { AgentSessions.roots($0, cwd: real(cwd)) } ?? []
         // The owner marker last (final review W-1): a turn's folders are never left unowned.
@@ -295,6 +330,12 @@ public struct AgentMicroVM: Sendable {
             for (relative, data) in plan?.placeholders ?? [:] where !SafeFiles.write(data, under: folders.seed, at: relative) {
                 throw AgentContainerError.unavailable("could not write the placeholder login")
             }
+            // The named files, as read-only copies in a folder of their own, made fresh for this seat.
+            var staged: [String: String] = [:]
+            if !namedFiles.isEmpty {
+                do { staged = try Self.stageNamedFiles(namedFiles, into: stagedFolder) }
+                catch { throw AgentContainerError.unavailable("could not stage the named files: \(error.localizedDescription)") }
+            }
             // Final review W-2: the one session the turn resumes, and the files every session shares.
             if let store { AgentSessions.seed(roots, session: policy.resumeSessionID, from: store, to: folders.seed) }
             var proxy: AgentVMTurnSpec.Proxy?
@@ -314,9 +355,10 @@ public struct AgentMicroVM: Sendable {
                 cpus: Self.cpus, memoryMiB: Self.memoryMiB,
                 shares: mounts.map { .init(source: $0.source, target: $0.target, readOnly: $0.readOnly) }
                     + [.init(source: folders.seed.path, target: "/run/fd-seed", readOnly: true),
-                       .init(source: folders.out.path, target: "/run/fd-out", readOnly: false)],
+                       .init(source: folders.out.path, target: "/run/fd-out", readOnly: false)]
+                    + (staged.isEmpty ? [] : [.init(source: stagedFolder.path, target: Self.namedTarget, readOnly: true)]),
                 links: links, seed: "/run/fd-seed", out: "/run/fd-out", proxy: proxy, cwd: real(cwd), environment: env,
-                command: AgentContainer.command(command.executable, command.arguments, agent: agent, proxy: plan?.arguments ?? []),
+                command: AgentContainer.command(command.executable, Self.restage(command.arguments, staged), agent: agent, proxy: plan?.arguments ?? []),
                 sessionPaths: roots.map(\.path), rootProbe: nil)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]

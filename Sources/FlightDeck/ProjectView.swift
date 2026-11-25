@@ -39,7 +39,9 @@ struct ProjectView: View {
 
     private enum PlanConfirmation: Identifiable {
         case stopAndArchive(UUID), trash(UUID)
-        var id: UUID { switch self { case .stopAndArchive(let id), .trash(let id): id } }
+        /// Triage refused a request for the files it names outside the project.
+        case namedPaths(UUID, IntakeService.CaptureRefusal)
+        var id: UUID { switch self { case .stopAndArchive(let id), .trash(let id), .namedPaths(let id, _): id } }
     }
 
     init(store: SessionStore, repo: Repo) {
@@ -126,6 +128,12 @@ struct ProjectView: View {
             case .trash(let id):
                 Button("Move to Trash", role: .destructive) { trash(id) }
                 Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
+            case .namedPaths(_, .outside(let paths)):
+                // The list shown is the list approved: a path named since is asked about again.
+                Button("Allow read-only access") { triage(allowedNamedPaths: paths) }
+                Button("Cancel", role: .cancel) {}
+            case .namedPaths:
+                Button("OK", role: .cancel) {}
             }
         } message: { confirmation in
             switch confirmation {
@@ -135,6 +143,18 @@ struct ProjectView: View {
                 Text(intakeService.isRoundRunning(id)
                      ? "Its drafts, notes and round history go with it. The running round stops first."
                      : "Its drafts, notes and round history go with it.")
+            case .namedPaths(_, .outside(let paths)):
+                Text("Planning reads only this project, so it could not read:\n"
+                     + paths.map { "• \($0)" }.joined(separator: "\n")
+                     + "\nAllow it to read them, read-only?")
+            case .namedPaths(_, .denied(let denials)):
+                Text("These are never shared with planning:\n"
+                     + denials.map { "• \($0.path): it is \($0.reason)" }.joined(separator: "\n")
+                     + "\nRemove them from the request, or copy what is needed into the project.")
+            case .namedPaths(_, .unchecked(let paths)):
+                Text("These could not be checked in time (is a volume stalled?):\n"
+                     + paths.map { "• \($0)" }.joined(separator: "\n")
+                     + "\nTry again, or remove them from the request.")
             }
         }
         .flywheelEnableConfirmations(
@@ -209,7 +229,7 @@ struct ProjectView: View {
         return ZStack(alignment: .topLeading) {
             Group {
                 if composerExpanded {
-                    ExpandedIntakeComposer(intent: $intent, onTriage: triage, onCollapse: { composerExpanded = false },
+                    ExpandedIntakeComposer(intent: $intent, onTriage: { triage() }, onCollapse: { composerExpanded = false },
                                            scroll: intakeService.composerScroll(forProject: projectPath))
                 } else if let id = selectionBinding.wrappedValue, let intake = intakes.first(where: { $0.id == id }) {
                     // Keyed on the intake's id, not just present: selecting a different row
@@ -272,7 +292,7 @@ struct ProjectView: View {
         ZStack(alignment: .topLeading) {
             if collapsed {
                 IntakeRail(intakes: intakes, tapes: intakeService.tapes, selection: selectionBinding,
-                           intent: $intent, onTriage: triage, onExpand: { composerExpanded = true })
+                           intent: $intent, onTriage: { triage() }, onExpand: { composerExpanded = true })
                     .transition(.opacity)
             } else {
                 expandedList
@@ -326,7 +346,7 @@ struct ProjectView: View {
                     .frame(maxWidth: .infinity, minHeight: 60, alignment: .center)
                     .accessibilityIdentifier("intake-composer-placeholder")
             } else {
-                IntakeComposer(intent: $intent, onTriage: triage, onExpand: { composerExpanded = true })
+                IntakeComposer(intent: $intent, onTriage: { triage() }, onExpand: { composerExpanded = true })
             }
         }
         .padding(16)
@@ -445,6 +465,7 @@ struct ProjectView: View {
         case .trash(let id):
             let title = intakeService.intakes.first { $0.id == id }.map { IntakeTitle(intake: $0).title } ?? "this plan"
             return "Move “\(title)” to the Trash?"
+        case .namedPaths: return "This request names files outside the project"
         case nil: return ""
         }
     }
@@ -471,10 +492,21 @@ struct ProjectView: View {
         intakeService.moveToTrash(id, inProject: projectPath)
     }
 
-    private func triage() {
-        intakeService.capture(intent: intent, project: projectPath)
-        intent = ""
-        composerExpanded = false
+    /// Refused when the request names files outside the project: the draft stays, and the alert
+    /// offers to send it again with read-only access to them.
+    private func triage(allowedNamedPaths: [String]? = nil) {
+        let text = intent, path = projectPath, service = intakeService
+        // The look at the named files is off the main actor, within a bound: a stalled volume costs a
+        // sentence, not a frozen window.
+        Task {
+            let detection = await service.checkNamedPaths(intent: text, project: path)
+            if let refusal = service.capture(intent: text, project: path, allowedNamedPaths: allowedNamedPaths, detection: detection) {
+                confirming = .namedPaths(UUID(), refusal)
+            } else {
+                intent = ""
+                composerExpanded = false
+            }
+        }
     }
 }
 

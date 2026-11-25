@@ -207,11 +207,16 @@ public enum FleetCapability {
     /// reason `flightControl` gives.
     public static let hosts = "hosts"
 
+    /// This peer understands the `named_paths_outside`, `named_path_denied` and `named_path_unchecked`
+    /// refusals of `intake.create` and answers them with `allowedNamedPaths`. The Mac refuses a create
+    /// that way only to a peer that claims this; any other creates the intake with no grant.
+    public static let namedPaths = "namedPaths"
+
     /// Everything this build of FleetKit can answer when asked. Sent verbatim in `hello`.
     ///
     /// Claimed by the FleetKit half rather than by the app, because the frame handling is
     /// what is actually being advertised: a phone whose app forgot to install a log provider
     /// still answers, with `unhandled`, which is a refusal the Mac can print rather than a
     /// request that never comes back.
-    public static let supported = [logs, flightControl, swarm, caughtUp, cloud, hosts]
+    public static let supported = [logs, flightControl, swarm, caughtUp, cloud, hosts, namedPaths]
 }

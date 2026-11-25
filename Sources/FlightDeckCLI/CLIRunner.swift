@@ -79,6 +79,9 @@ final class CLIRunner {
     /// The `infra` verb in flight, whose `up` and `down` stream progress.
     private var infraRunner: InfraCommandRunner?
     private var canvasRunner: CanvasCommandRunner?
+    /// The Flight Control verb in flight, which `wait` keeps alive across frames.
+    private var intakeRunner: IntakeCommandRunner?
+    private var intakeEditRunner: IntakeEditRunner?
     /// Raw run output to the CLI's own stdout/stderr, and `route-exec`'s exec of the real binary.
     private let write: (String, Data) throws -> Void
     private let execReal: (String, [String]) -> Void
@@ -240,6 +243,12 @@ final class CLIRunner {
                 guard !self.finished else { return }
                 self.transport.connect(lastSeq: self.lastSeq)
             }
+        case .intake(let command) where command.survivesReconnect:
+            // `intake wait`, for `wait`'s reason: it re-evaluates against the replay.
+            schedule(Self.reconnectDelay) {
+                guard !self.finished else { return }
+                self.transport.connect(lastSeq: self.lastSeq)
+            }
         default:
             fail("disconnected")
         }
@@ -322,6 +331,23 @@ final class CLIRunner {
             request(.hostList)
         case .hostInfo(let name):
             request(.hostInfo(name: name))
+        case .intakeTasks(let name, let fresh):
+            // Named the way every Flight Control verb names an intake (`CLIIntakeResolver`).
+            guard let id = intakeID(name) else { return }
+            // Its own reply handler rather than `request`: a refusal is a sentence here, and
+            // `--json` carries the code.
+            let cid = transport.send(.intakeTasks(id: id, fresh: fresh))
+            replies[cid] = { frame in
+                switch frame {
+                case .intakeTasks(_, let tasks):
+                    self.out(self.wantsJSON ? CLIOutput.json(tasks) : IntakeTasksOutput.text(tasks))
+                case .err(_, let code, let message):
+                    let sentence = IntakeRefusal.sentence(code: code, message: message)
+                    if self.askedForJSON { self.out(IntakeTasksOutput.refusalJSON(code, sentence)) }
+                    self.fail(code, sentence)
+                default: self.fail("unexpected_reply", "The Mac answered with something other than tasks.")
+                }
+            }
         case .accountList(let token):
             guard let id = sessionID(token) else { return }
             request(.accountList(session: id))
@@ -357,6 +383,41 @@ final class CLIRunner {
                                         out: out, err: err, finish: { self.finish($0) },
                                         confirm: SeedKeySteps.confirmOnTerminal, exec: SeedKeySteps.execute))
             infraRunner = runner
+            runner.start()
+        case .intake(let command):
+            let runner = flightControlRunner()
+            runner.start(command)
+        case .swarmControl(let project, let pause):
+            let runner = flightControlRunner()
+            runner.swarm(project: project, pause: pause)
+        case .swarm(let command):
+            guard let id = project(command.project) else { return }
+            var intake: UUID?
+            if let name = command.intake {
+                guard let resolved = intakeID(name) else { return }
+                intake = resolved
+            }
+            swarm(command.wire(project: id, intake: intake))
+        case .intakeEdit(let command):
+            guard let id = intakeID(command.intake) else { return }
+            let runner = IntakeEditRunner(
+                command: command, id: id, wantsJSON: wantsJSON,
+                hooks: IntakeEditRunnerHooks(send: { self.transport.send($0) }, request: { self.transport.send($0) },
+                                             expect: { cid, handler in self.replies[cid] = handler },
+                                             out: out, err: err, finish: { self.finish($0) }))
+            intakeEditRunner = runner
+            runner.start()
+        case .lifecycle(.archived(let token)):
+            guard let id = project(token) else { return }
+            request(.intakeArchived(project: id))
+        case .lifecycle(let command):
+            // The question only goes to a person at a terminal, never to a script's stdin.
+            let runner = LifecycleCommandRunner(
+                command: command, wantsJSON: askedForJSON,
+                hooks: LifecycleRunnerHooks(
+                    send: { self.transport.send($0) }, expect: { cid, handler in self.replies[cid] = handler },
+                    out: out, err: err, finish: { self.finish($0) },
+                    resolveProject: { self.project($0) }, resolveIntake: { self.intakeID($0) }, confirm: SeedKeySteps.confirmOnTerminal))
             runner.start()
         case .providerCheck, .index, .accountPromptHook:
             // Local, like `intakeRun`: main.swift runs them before a transport exists (the hook
@@ -398,6 +459,23 @@ final class CLIRunner {
                 schedule: schedule))
         delegateRunner = runner
         runner.start()
+    }
+
+    /// The Flight Control verbs' state machine (`IntakeCommands.swift`), wired to this runner's
+    /// socket, fleet and outputs.
+    private func flightControlRunner() -> IntakeCommandRunner {
+        let runner = IntakeCommandRunner(
+            wantsJSON: wantsJSON, askedJSON: askedForJSON, cwd: context.cwd,
+            hooks: IntakeRunnerHooks(
+                send: { self.transport.send($0) }, request: { self.transport.send($0) },
+                expect: { cid, handler in self.replies[cid] = handler },
+                watch: { changed in
+                    self.onEvent = { _ in changed() }
+                    self.onSnapshot = { _ in changed() }
+                },
+                fleet: { self.fleet }, out: out, err: err, finish: { self.finish($0) }, schedule: schedule))
+        intakeRunner = runner
+        return runner
     }
 
     /// Ctrl-C, forwarded to the attached run (§6.1) or the `infra up` in flight. Anything
@@ -709,6 +787,26 @@ final class CLIRunner {
         }
     }
 
+    /// `swarm start|stop|options`: the Mac's refusal in a sentence for a person, and the bare code
+    /// for `--json` (like `open`'s). `start` answers once the swarm has started, so exit 0 means it runs.
+    private func swarm(_ wire: SwarmStartCommand.Wire) {
+        let cid: Int
+        switch wire {
+        case .command(let command): cid = transport.send(command)
+        case .request(let request): cid = transport.send(request)
+        }
+        replies[cid] = { frame in
+            switch frame {
+            case .err(_, let code, let message):
+                self.fail(code, self.askedForJSON ? message : IntakeRefusal.sentence(code: code, message: message))
+            case .swarmOptions(_, let options):
+                self.out(self.askedForJSON ? CLIOutput.json(options) : SwarmStartOutput.options(options))
+                self.finish(0)
+            default: self.finish(0)
+            }
+        }
+    }
+
     private func request(_ request: FleetRequest) {
         let cid = transport.send(request)
         replies[cid] = { frame in
@@ -724,12 +822,15 @@ final class CLIRunner {
                     return self.fail(code, friendly)
                 }
                 return self.fail(code, repo == nil ? message : nil)
+            case .swarmOptions(_, let options): self.out(CLIOutput.json(options))
             case .page(_, let page): self.out(CLIOutput.json(page))
             case .newSessionOptions(_, let options): self.out(CLIOutput.json(options))
             case .intakeDetail(_, let detail): self.out(CLIOutput.json(detail))
             case .intakePlan(_, let plan): self.out(CLIOutput.json(plan))
             case .intakeThread(_, let page): self.out(CLIOutput.json(page))
             case .intakeReview(_, let review): self.out(CLIOutput.json(review))
+            case .intakeTasks(_, let tasks): self.out(CLIOutput.json(tasks))
+            case .archivedIntakes(_, let archived): self.out(CLIOutput.json(archived))
             case .fileChunk(_, let file): self.out(CLIOutput.json(file))
             case .macEndpoints(_, let endpoints): self.out(CLIOutput.json(endpoints))
             case .recentlyClosed(_, let closed): self.out(CLIOutput.json(closed))
@@ -839,6 +940,18 @@ final class CLIRunner {
             let candidates = ids.map { "  \($0.uuidString)  \(names[$0] ?? "")" }
             usage((["\"\(token)\" matches \(ids.count) \(kind)s:"] + candidates).joined(separator: "\n"))
         }
+    }
+
+    /// An intake named by id, 4+ leading characters or exact title, against this snapshot.
+    private func intakeID(_ name: String) -> UUID? {
+        switch CLIIntakeResolver.intake(name, in: fleet) {
+        case .success(let id): return id
+        case .failure(.notFound(let token)): usage("no intake matches \"\(token)\"")
+        case .failure(.ambiguous(let token, let ids)):
+            usage((["\"\(token)\" matches \(ids.count) intakes:"] + ids.map { "  \($0.uuidString)" }).joined(separator: "\n"))
+        case .failure(.noSelf): usage("an intake is not a tab; name it by id or title")
+        }
+        return nil
     }
 
     private func usage(_ message: String) {

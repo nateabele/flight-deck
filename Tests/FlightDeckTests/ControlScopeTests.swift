@@ -53,6 +53,15 @@ final class ControlScopeTests: XCTestCase {
                        "openConversation opens a tab, which is a write")
     }
 
+    /// A review edit is an intake's, not the asking session's: only a human shell reaches it once scoped.
+    func testReviewEditsAreAnIntakesNotASessions() {
+        let edit = FleetCommand.intakeReviewEdit(id: UUID(), token: UUID(), action: "undo", task: nil, fields: nil, other: nil)
+        XCTAssertTrue(ControlScope.permits(edit, level: .full, caller: .session(me)))
+        XCTAssertTrue(ControlScope.permits(edit, level: .ownSession, caller: .human))
+        XCTAssertFalse(ControlScope.permits(edit, level: .ownSession, caller: .session(me)))
+        XCTAssertFalse(ControlScope.permits(edit, level: .readOnly, caller: .session(me)))
+    }
+
     func testReadOnlyRefusesEveryWriteButStillReads() {
         for c in commands(targeting: me) + fleetWide {
             XCTAssertFalse(ControlScope.permits(c, level: .readOnly, caller: .session(me)), "\(c)")
@@ -94,5 +103,147 @@ final class ControlScopeTests: XCTestCase {
         XCTAssertEqual(ControlScope.level(defaults), .readOnly)
         defaults.set("bogus", forKey: ControlScope.defaultsKey)
         XCTAssertEqual(ControlScope.level(defaults), .full)
+    }
+
+    // MARK: Flight Control reach
+
+    private let mine = UUID(), theirs = UUID()
+    private let myIntake = UUID(), theirIntake = UUID(), myHandoff = UUID()
+    private var owners: FlightControlOwners {
+        let sessions = [me: mine, myHandoff: mine, other: theirs]
+        let intakes = [myIntake: mine, theirIntake: theirs]
+        return FlightControlOwners(projectOfSession: { sessions[$0] }, projectOfIntake: { intakes[$0] })
+    }
+
+    private func flightControl(for intake: UUID, project: UUID) -> [FleetCommand] {
+        [.intakeRelease(id: intake, token: UUID()), .intakeSendBack(id: intake, token: UUID(), note: "n", chosen: []),
+         .intakeRetry(id: intake, token: UUID()), .intakeChoose(id: intake, token: UUID(), preset: "p"),
+         .intakeCreate(id: UUID(), token: UUID(), project: project, intent: "i"),
+         .swarmPause(project: project), .swarmResume(project: project),
+         .swarmStart(project: project, token: UUID(), intake: nil, cap: nil, poolCaps: nil), .swarmStop(project: project),
+         .intakeReviewEdit(id: intake, token: UUID(), action: "undo", task: nil, fields: nil, other: nil),
+         .intakeDiscard(id: intake, token: UUID()), .intakeArchive(id: intake, token: UUID()), .intakeUnarchive(id: intake, token: UUID())]
+    }
+
+    /// Turning Flight Control on or off changes the project itself: refused for a tab once narrowed, even for its own project.
+    func testTurningFlightControlOnOrOffIsRefusedForTabsUnderANarrowedReach() {
+        let toggle = FleetCommand.setFlightControl(project: mine, enabled: true)
+        XCTAssertTrue(permits(toggle, .full, .followsLevel, .session(me)))
+        XCTAssertFalse(permits(toggle, .ownSession, .followsLevel, .session(me)))
+        for fc in [FlightControlScopeLevel.ownProject, .readOnly] {
+            XCTAssertFalse(permits(toggle, .full, fc, .session(me)), "\(fc)")
+        }
+        for fc in FlightControlScopeLevel.allCases {
+            XCTAssertTrue(permits(toggle, .readOnly, fc, .human), "\(fc)")
+            XCTAssertFalse(permits(toggle, .full, fc, .intakeRunner(myIntake)), "\(fc)")
+        }
+        XCTAssertEqual(ControlScope.flightControlTarget(of: toggle), .project(mine))
+    }
+
+    private func permits(_ c: FleetCommand, _ level: ControlScopeLevel, _ fc: FlightControlScopeLevel,
+                         _ caller: ControlCaller) -> Bool {
+        ControlScope.permits(c, level: level, caller: caller, flightControl: fc, owners: owners)
+    }
+
+    func testOwnProjectLetsATabManageItsOwnProjectAtEveryUnreadOnlyLevel() {
+        for level in [ControlScopeLevel.full, .ownSession] {
+            for c in flightControl(for: myIntake, project: mine) {
+                XCTAssertTrue(permits(c, level, .ownProject, .session(me)), "\(level) \(c)")
+            }
+        }
+        XCTAssertTrue(permits(.handoffConfirm(id: myHandoff), .ownSession, .ownProject, .session(me)))
+    }
+
+    func testOwnProjectRefusesAnotherProjectEvenAtFull() {
+        for level in [ControlScopeLevel.full, .ownSession] {
+            for c in flightControl(for: theirIntake, project: theirs) {
+                XCTAssertFalse(permits(c, level, .ownProject, .session(me)), "\(level) \(c)")
+            }
+        }
+        XCTAssertFalse(permits(.handoffConfirm(id: other), .full, .ownProject, .session(me)))
+    }
+
+    func testOwnProjectRefusesAnUnknownIntakeAndAnUnknownCaller() {
+        XCTAssertFalse(permits(.intakeRelease(id: UUID(), token: UUID()), .full, .ownProject, .session(me)))
+        let stranger = UUID()
+        XCTAssertFalse(permits(.intakeRelease(id: myIntake, token: UUID()), .full, .ownProject, .session(stranger)))
+        XCTAssertFalse(permits(.intakeRelease(id: myIntake, token: UUID()), .full, .ownProject, .invalid))
+    }
+
+    func testOwnProjectStaysRefusedWhenTheLevelIsReadOnly() {
+        for c in flightControl(for: myIntake, project: mine) {
+            XCTAssertFalse(permits(c, .readOnly, .ownProject, .session(me)), "\(c)")
+        }
+    }
+
+    func testOwnProjectDoesNotWidenAnythingButFlightControl() {
+        for c in fleetWide + commands(targeting: other) {
+            XCTAssertFalse(permits(c, .ownSession, .ownProject, .session(me)), "\(c)")
+        }
+        for c in commands(targeting: me) {
+            XCTAssertTrue(permits(c, .ownSession, .ownProject, .session(me)), "\(c)")
+        }
+    }
+
+    func testFlightControlReadOnlyRefusesMutationsAndKeepsEverythingElse() {
+        for c in flightControl(for: myIntake, project: mine) {
+            XCTAssertFalse(permits(c, .full, .readOnly, .session(me)), "\(c)")
+        }
+        let reads: [FleetRequest] = [.intakeDetail(id: myIntake, ifNot: nil), .intakePlan(id: myIntake, checkpoint: nil, changes: false)]
+        for r in reads {
+            XCTAssertTrue(ControlScope.permits(r, level: .full, caller: .session(me)), "\(r)")
+        }
+        for c in commands(targeting: other) + fleetWide {
+            XCTAssertTrue(permits(c, .full, .readOnly, .session(me)), "\(c)")
+        }
+    }
+
+    func testAHumanShellIsNeverScopedForFlightControl() {
+        for fc in FlightControlScopeLevel.allCases {
+            for level in ControlScopeLevel.allCases {
+                for c in flightControl(for: theirIntake, project: theirs) {
+                    XCTAssertTrue(permits(c, level, fc, .human), "\(fc) \(level) \(c)")
+                }
+            }
+        }
+    }
+
+    func testTheDefaultFlightControlReachIsUnchanged() {
+        for c in flightControl(for: theirIntake, project: theirs) {
+            XCTAssertTrue(ControlScope.permits(c, level: .full, caller: .session(me)), "\(c)")
+            XCTAssertFalse(ControlScope.permits(c, level: .ownSession, caller: .session(me)), "\(c)")
+            XCTAssertFalse(ControlScope.permits(c, level: .readOnly, caller: .session(me)), "\(c)")
+            XCTAssertTrue(permits(c, .full, .followsLevel, .invalid), "\(c)")
+        }
+    }
+
+    func testAnIntakeRunnerIsRefusedEverythingAtEveryReach() {
+        let runner = ControlCaller.intakeRunner(myIntake)
+        for fc in FlightControlScopeLevel.allCases {
+            for level in ControlScopeLevel.allCases {
+                for c in flightControl(for: myIntake, project: mine) {
+                    XCTAssertFalse(permits(c, level, fc, runner), "\(fc) \(level) \(c)")
+                }
+            }
+        }
+    }
+
+    func testEveryFlightControlCommandNamesATarget() {
+        let intake = UUID()
+        XCTAssertEqual(ControlScope.flightControlTarget(of: .intakeRelease(id: intake, token: UUID())), .intake(intake))
+        XCTAssertEqual(ControlScope.flightControlTarget(of: .swarmPause(project: project)), .project(project))
+        XCTAssertEqual(ControlScope.flightControlTarget(of: .handoffDecline(id: me)), .session(me))
+        XCTAssertNil(ControlScope.flightControlTarget(of: .closeSession(id: me)))
+    }
+
+    func testFlightControlLevelDefaultsToFollowingTheLevel() {
+        let suite = "ControlScopeTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(ControlScope.flightControlLevel(defaults), .followsLevel)
+        defaults.set("ownProject", forKey: ControlScope.flightControlDefaultsKey)
+        XCTAssertEqual(ControlScope.flightControlLevel(defaults), .ownProject)
+        defaults.set("bogus", forKey: ControlScope.flightControlDefaultsKey)
+        XCTAssertEqual(ControlScope.flightControlLevel(defaults), .followsLevel)
     }
 }

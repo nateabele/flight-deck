@@ -67,6 +67,9 @@ public enum CLICommand: Equatable {
     /// `intake threads`: the detached ThreadRunner for one intake's ask threads, intercepted in
     /// `main.swift` exactly as `intakeRun` is.
     case intakeThreads(id: UUID, root: String)
+    /// `intake tasks ID [--fresh]`: the Tasks view for an intake in review or released.
+    /// `fresh` asks the Mac for current live status (`IntakeTasksCommand.swift`).
+    case intakeTasks(intake: String, fresh: Bool)
     case hostList
     /// `name` is passed through unresolved: only the Mac's registry knows which hosts exist.
     case hostInfo(name: String)
@@ -87,9 +90,20 @@ public enum CLICommand: Equatable {
     case delegate(DelegateCommand)
     /// `infra up|down|ls|doctor|extend`: cloud machines (`InfraCommands.swift`).
     case infra(InfraCommand)
+    /// `swarm start|stop|options` (`SwarmStartCommand.swift`).
+    case swarm(SwarmStartCommand)
+    /// `intake discard|archive|unarchive` and `project flight-control` (`IntakeLifecycleCommands.swift`).
+    case lifecycle(LifecycleCommand)
     /// `index ARGS…`: everything after `index`, for `fdindex` (`IndexCommand`). Local: `main.swift`
     /// runs it before any transport exists.
     case index([String])
+    /// `intake ls|show|create|wait|…` over the wire ops the phone sends (`IntakeArguments.swift`).
+    /// `intake run` and `intake threads` stay `intakeRun` and `intakeThreads` above.
+    case intake(IntakeCommand)
+    /// `swarm pause|resume P`: `project` as typed, resolved by the runner against the fleet.
+    case swarmControl(project: String, pause: Bool)
+    /// `intake edit|link|unlink|undo|redo`: a review edit (`IntakeEditCommands.swift`).
+    case intakeEdit(IntakeEditCommand)
 }
 
 /// A fully parsed command line: the command itself, plus the two globals (`--json`,
@@ -422,6 +436,10 @@ public enum CLIArguments {
 
         case "infra":
             return try InfraArguments.parse(&c)
+        case "swarm":
+            return try SwarmStartArguments.parse(&c)
+        case "project":
+            return try LifecycleArguments.parseProject(&c)
         case "index":
             // Only the bare word gets here (see `parse`): its page.
             return .help(topic: "index")
@@ -559,6 +577,8 @@ public enum CLIArguments {
     private static func parseIntake(_ c: inout Cursor) throws -> CLICommand {
         let sub = try c.requirePositional("intake: missing subcommand")
         switch sub {
+        case "tasks":
+            return try IntakeTasksArguments.parse(&c)
         case "run", "threads":
             // Both detached runners take the same arguments: the intake's id and its root.
             let token = try c.requirePositional("intake \(sub): missing id")
@@ -575,8 +595,13 @@ public enum CLIArguments {
             guard let root else { throw CLIUsageError("intake \(sub): --root DIR is required") }
             return sub == "run" ? .intakeRun(id: id, root: root) : .intakeThreads(id: id, root: root)
 
+        case "edit", "link", "unlink", "undo", "redo":
+            return try IntakeEditArguments.parse(sub, &c)
+        case "discard", "archive", "unarchive", "archived":
+            return try LifecycleArguments.parseIntake(sub, &c)
+
         default:
-            throw CLIUsageError("intake: unknown subcommand \"\(sub)\"")
+            return try IntakeArguments.parse(sub, &c)
         }
     }
 
@@ -598,7 +623,7 @@ public enum CLIArguments {
     /// Every flag, across all verbs, that takes a value. The partition in `Cursor` needs it to
     /// know that `--before -1`'s `-1` is a value, not a flag of its own; a value flag a verb
     /// does not know still reaches that verb's loop and is refused there by name.
-    private static let valueFlags: Set<String> = [
+    static let valueFlagList: [String] = [
         "--session", "--since", "--for", "--timeout", "--file", "--agent", "--account", "--call",
         "--before", "--after", "--around", "--limit", "--project", "--feedback", "--block",
         "--root", "--model", "--effort", "--worktree", "--base",
@@ -607,9 +632,15 @@ public enum CLIArguments {
         "--pool", "--repo", "--from",
         // Cloud machines (InfraArguments).
         "--orphan",
+        // Swarm start (SwarmStartArguments).
+        "--cap", "--pool-cap",
         // Canvas (CanvasArguments): a value flag the partition does not know leaves its value behind as an operand, and `require(after:)` refuses it.
         "--out", "--screen", "--viewport", "--intake", "--visual",
+        // Flight Control (IntakeArguments, IntakeEditArguments).
+        "--token", "--state", "--note", "--chosen", "--field", "--kind", "--checkpoint", "--quote", "--thread",
+        "--answer", "--remove", "--retype", "--config", "--refinement-cap", "--polish-cap", "--fresh-eyes", "--needs",
     ]
+    private static let valueFlags = Set(valueFlagList)
 
     /// One verb's tokens, split up front into two streams: operands (session, text, …) and
     /// flags with their values. Split rather than walked left to right so a verb's flags may

@@ -25,6 +25,11 @@ final class NewIntakeModel {
     }
     /// Why the last Triage did not take, in words; cleared by the next one.
     private(set) var refusal: String?
+    /// The refusal is the Mac's: the request names files outside the project. The sheet then offers
+    /// to send it again with read-only access to exactly these (`triage(allowedNamedPaths:)`). Only a
+    /// Mac that refuses this way understands that list, so an older one is never sent it.
+    private(set) var namedPathsOffered: [String] = []
+    var namedPathsRefused: Bool { !namedPathsOffered.isEmpty }
 
     @ObservationIgnored private weak var flightControl: FlightControlModel?
     @ObservationIgnored private let drafts: DraftStore?
@@ -61,6 +66,7 @@ final class NewIntakeModel {
     /// Opens the sheet on `project` with its saved draft.
     func present(project: UUID) {
         refusal = nil
+        namedPathsOffered = []
         select(project)
         isPresented = true
     }
@@ -72,19 +78,20 @@ final class NewIntakeModel {
         text = drafts?.draft(for: project) ?? ""
     }
 
-    func triage() {
+    func triage(allowedNamedPaths: [String]? = nil) {
         guard canTriage, let project, let flightControl else { return }
         let intent = text
         let id = unsettled.flatMap { $0.project == project && $0.intent == intent ? $0.id : nil } ?? UUID()
         let commands = flightControl.commands(for: id)
         guard !commands.inFlight.contains(.create) else { return }
         refusal = nil
+        namedPathsOffered = []
         let detail = flightControl.detailModel(for: id)
         detail.awaitingCreation = true
         var failedBeforeOpening = false
         commands.send(
             .create,
-            command: { .intakeCreate(id: id, token: $0, project: project, intent: intent) },
+            command: { .intakeCreate(id: id, token: $0, project: project, intent: intent, allowedNamedPaths: allowedNamedPaths) },
             onAck: { [weak self] in
                 detail.awaitingCreation = false
                 self?.unsettled = nil
@@ -99,6 +106,7 @@ final class NewIntakeModel {
                 // Only a definitive refusal settles the id; anything else may have landed.
                 if case .server? = error { self.unsettled = nil } else { self.unsettled = (id, project, intent) }
                 self.refusal = commands.message
+                if case .server(let code)? = error { self.namedPathsOffered = NamedPathsRefusal.paths(in: code) ?? [] }
                 if let depth = self.opened.removeValue(forKey: id) {
                     self.close(depth)
                 } else {
@@ -120,6 +128,7 @@ final class NewIntakeModel {
         project = nil
         text = ""
         refusal = nil
+        namedPathsOffered = []
         opened = [:]
         unsettled = nil
     }

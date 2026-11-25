@@ -4472,20 +4472,27 @@ final class SessionStore: ObservableObject {
 
     /// Runs the one-time flywheel repo setup, then marks the project flywheel-enabled on success.
     /// On failure, reports and leaves the flag unset (no partial enable).
+    ///
+    /// Returns the failure's words, nil on success. `reportingFailure: false` is the wire's: its
+    /// caller is told, and an alert on a Mac nobody may be sitting at helps no one.
     @MainActor
-    func enableFlywheel(for repo: URL) async {
+    @discardableResult
+    func enableFlywheel(for repo: URL, reportingFailure: Bool = true) async -> String? {
         do {
             _ = try await flywheelSetup.enable(repo: repo)
             var settings = preferences?.projectSettings(repo.path) ?? ProjectSettings()
             settings.flywheelEnabled = true
             preferences?.setProjectSettings(repo.path, settings)
             startObserving(project: repo.path)
+            return nil
         } catch {
             // `FlywheelError.guardInstall` (the only error `FlywheelSetup.enable` throws) is
             // already handled by `launchError(from:)`'s generic `default` branch — see its own
             // doc comment — so this reaches the user through the same reporter/alert every
             // other tab-creation failure does, without a second error-surface for one method.
-            launchFailureReporter.report(launchError(from: error))
+            let failure = launchError(from: error)
+            if reportingFailure { launchFailureReporter.report(failure) }
+            return failure.errorDescription ?? "\(failure)"
         }
     }
 
@@ -4521,15 +4528,19 @@ final class SessionStore: ObservableObject {
     /// report and leave the flag unset — a repo that only got partway through `initialize`
     /// stays un-enabled rather than being marked ready when it isn't.
     @MainActor
-    func setupFlywheel(for repo: URL) async {
+    @discardableResult
+    func setupFlywheel(for repo: URL, reportingFailure: Bool = true) async -> String? {
         do {
             _ = try await flywheelSetup.initialize(repo: repo)
             var settings = preferences?.projectSettings(repo.path) ?? ProjectSettings()
             settings.flywheelEnabled = true
             preferences?.setProjectSettings(repo.path, settings)
             startObserving(project: repo.path)
+            return nil
         } catch {
-            launchFailureReporter.report(launchError(from: error))
+            let failure = launchError(from: error)
+            if reportingFailure { launchFailureReporter.report(failure) }
+            return failure.errorDescription ?? "\(failure)"
         }
     }
 
@@ -11239,6 +11250,17 @@ final class SessionStore: ObservableObject {
     /// The project half of `sessionExists`, for the commands whose only precondition is that
     /// their target still exists. A phone can hold a snapshot older than a project's removal.
     func projectExists(_ id: Repo.ID) -> Bool { repos.contains { $0.id == id } }
+
+    /// The project a tab belongs to, for `ControlScope`'s own-project Flight Control reach.
+    func projectID(ofSession id: UUID) -> Repo.ID? {
+        repos.first { $0.sessions.contains { $0.id == id } }?.id
+    }
+
+    /// The project an intake was filed in, or nil if the intake or its project is gone.
+    func projectID(ofIntake id: UUID) -> Repo.ID? {
+        guard let path = intakeService.intake(id)?.projectPath else { return nil }
+        return repos.first { $0.url.path == path }?.id
+    }
 
     /// Where project `id` lives, or nil if there is no such project. The path is what the
     /// preference lookups are keyed on — agent order and resolved accounts are both per

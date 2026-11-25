@@ -50,7 +50,7 @@ extension IntakeService {
 
     func applyPhoneThreadSend(_ id: UUID, token: UUID, threadID: UUID?, anchor: WireThreadAnchor?, text: String,
                               reader: any ThreadStoreReading) -> String? {
-        if alreadyAccepted(token, for: id) { return nil }
+        if alreadyAccepted(token, for: id, op: "threadSend") { return nil }
         if let refusal = notShaping(id) { return refusal }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return refuse("empty_message", id) }
@@ -101,7 +101,7 @@ extension IntakeService {
         if !landed {
             do { try store.append(message) } catch { return refuse("write_failed", id) }
         }
-        accept(token, for: id)
+        accept(token, for: id, op: "threadSend")
         kickThreads(id)
         return nil
     }

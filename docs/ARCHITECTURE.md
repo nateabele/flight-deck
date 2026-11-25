@@ -2185,6 +2185,23 @@ A shaping refusal is the Mac's own sentence in the `err` code after `RoundsRefus
 Compatibility: all additive; `editRounds` is the licence to send either op, and a phone without the
 menu, or against a Mac without the flag, keeps the read-only inspector.
 
+**Files a request names outside its project.** Planning reads the project and the intake's own files only,
+so `IntakeService.capture` (the one capture the Mac's Triage, the phone's `intake.create` and the CLI all
+use) first asks `NamedPaths.outside` for the absolute and `~/` paths in the intent that exist on disk and
+resolve (realpath) outside the project; a path that does not exist, a relative one and the project's own are
+ignored. Any hit refuses the submission with code `named_paths_outside`, creating nothing (the phone's id and
+token stay unused). The `err` frame's `message` lists each path and says to resubmit with
+`--allow-named-paths`; the connector's ack path keeps only the code, so it carries the sentence on the code
+(`NamedPathsRefusal`) and the phone reads the paths back. `intake.create` takes an optional
+`allowNamedPaths` (omitted when false; an older Mac never refuses, so never prompts for it). Allowed, the
+real paths persist on the intake as `Intake.namedPaths` (omitted when empty) and every planning seat
+(round seats via `RoundExecutor.attempt`, triage, ask threads, re-estimate) carries them read-only:
+folders in `readableDirs`, files in `HeadlessRequest.readableFiles`, which the sandbox grants as a literal
+`FILE` (never its folder) and Docker binds as a single read-only file. The micro-VM can only share
+folders (virtiofs), so a named file there shares its parent folder, read-only. A CLI's own `--add-dir`
+can only name a folder, so a file's parent is passed to it; the sandbox keeps the grant to the file. The
+planning prompt lists the paths (`NamedPaths.promptSection`). The visual-drafting job does not get them.
+
 **The phone runs.** It takes a code off the Mac's screen — scanned, or twelve characters typed —
 finds the Mac over Bonjour or by racing remembered addresses, and shows the running fleet in the
 terminal's own idiom: one project section per open project, one row per session, renamed, marked
@@ -2495,7 +2512,7 @@ fleet. Everything above the
 transport — frame types, handlers, the event/timeline/request plumbing — is unchanged; only
 `FleetSocketServer.startLocal(path:)` (server side) and `FleetClient(localCaller:)` /
 `connect(toLocal:lastSeq:)` (client side, used by the CLI) dial line parameters instead of
-TLS-PSK and WebSocket. Authorization is the filesystem: the socket file is `0600`, and by
+TLS-PSK and WebSocket. A local client claims no capabilities unless its command needs them: `FleetClient(localCaller:caps:)` is given `flightControl` and `swarm` by the `flightdeck intake` and `swarm` verbs, because the Mac withholds `project.intakes` and `project.swarm` events from a peer without them and `intake wait` is driven by those events (every other command, `tail` included, sees the stream it always did). Authorization is the filesystem: the socket file is `0600`, and by
 default it sits inside `~/Library` (0700), which is the real boundary — the mode is set after
 bind, so for a moment the file has only the umask's. A `-FlightDeckStateDir` outside
 `~/Library` relies on the mode alone, which is why a failed `chmod` fails `startLocal` rather
@@ -2607,6 +2624,15 @@ request's). Refusal is `err(cid, "out_of_scope")`. **This is a
 guardrail, not a sandbox**, and both the preference caption and the code comments say so: any
 process running as the user can already read the environment or the defaults domain and mint
 its own token.
+
+Flight Control has a second preference, `FlightDeckAgentFlightControlScope`
+(`FlightControlScopeLevel`: `followsLevel` default · `ownProject` · `readOnly`), because the
+levels above are all-or-nothing for intakes and swarms (no session owns an intake). It binds
+session callers only. `ownProject` lets a tab's agent issue an intake, swarm or hand-off command
+whose target resolves (`ControlScope.flightControlTarget(of:)`, then `FlightControlOwners`, backed by
+`SessionStore.projectID(ofSession:)` / `projectID(ofIntake:)`) to the project its own tab is in, and
+refuses every other project, even at `full`; it never overrides a read-only `ControlScopeLevel`.
+`readOnly` refuses every Flight Control mutation. Requests (reads) are never narrowed.
 
 The CLI itself lives in `Sources/FlightDeckCLI` (the pure core: argument parsing, session
 resolution, the runner that drives `FleetClient`) and `Sources/FlightDeckTool` (the executable's
@@ -3365,6 +3391,16 @@ from `.review` on.
   answers with a `ChangeSetPatchOutput` that `ReviseScope` keeps to the chosen tasks and away from
   anything locked or dropped. Back in review, `IntakeService.reviseDiff` marks what the round changed
   `.revised`. A failed Revise returns to review with the edits kept and the reason on the bar.
+- **Review edits over the socket.** `intake.reviewEdit` (`IntakeService+ReviewEdits`; CLI:
+  `intake edit|link|unlink|undo`) makes the edits the task views make, by node id, through the same
+  `setField` / `addEdge` / `removeEdge` amendments, so the window follows live and release applies
+  them. `set` takes several fields, all or none. Refusals are codes (`not_in_review`, `unknown_task`,
+  `unknown_field`, `not_editable`, `cycle`, `duplicate_link`, `no_such_link`, `nothing_to_undo`,
+  `stale`; the plan's own checks come as `refused: <sentence>`); tokens are remembered with the
+  phone ops'. Undo reaches the window's edits too: `TaskEditActions.record` and the socket's edits
+  both leave a step in `IntakeService.reviewHistory`, and undo is `restoreReviewState`, refused
+  `stale` once the review has moved on. The plan text is not editable in review (the plan section
+  is read-only there), so there is no op for it.
 - **Live status after release.** While a released intake's Tasks view is on screen,
   `ReleasedTaskWatcher` (on `WatchClock`, like `FlywheelWatcher`) stats the `br` store's files
   (`beads.db`, its WAL, the `dolt` files, `issues.jsonl` — never the lock or `-shm`/`ns-use` files
@@ -3379,6 +3415,38 @@ from `.review` on.
   blocked agent: the Mac looks the block up live, refuses `not_blocked` when it has changed, and
   words the reply with `BlockerReply` exactly as the card's Send does. The phone lists every
   intake the Mac lists (not discarded, not archived); there is no released retention.
+- **The task view over the control socket** (`flightdeck intake tasks ID [--fresh] [--json]`).
+  `intake.tasks` answers `WireIntakeTasks` (`FleetKit/IntakeTasksWire.swift`): the phone's
+  `WireReleaseReview` verbatim (every task with status, holder, blocker, wave, edges as ids,
+  drift, estimate and actual times, the project ETA and wave spans — built by `phoneReview` from
+  the desktop's own `TaskSet`/`ReviewBarModel`/`ETA` code) plus the estimate history
+  (`EstimateHistory`). `fresh` (absent on the wire unless true) is for an occasional reader: the
+  lease above only runs while something looks, so the first request after a lapse would answer
+  with stale or no live status. With `fresh`, `IntakeService.phoneTasks` takes the same lease,
+  kicks the watcher's first read at once and suspends (off the main actor's turn, never a
+  synchronous `br`) in `ReleasedTaskWatcher.firstRead(within:)`, at most
+  `IntakeService.freshReadWait` (5 s); then it answers, `liveStatus: "fresh"`, or with what it
+  has and `liveStatus: "stale"`. In review the drift check is already a fresh read, so
+  `liveStatus` is absent. The phone never sends it and its own path is unchanged. A read at every
+  scope level; refused for an intake's runner like the other intake reads.
+- **Lifecycle over the wire (CLI only).** `intake.discard`, `intake.archive` and `intake.unarchive`
+  (`IntakeService+PhoneLifecycle`) call the Mac's `discard`, `archive` and `unarchive` behind their
+  own preconditions: Discard is `DetailLayout.closeAction`'s set (refused `release_in_progress`
+  while releasing, `intake_released` for a released one, which is archived instead,
+  `intake_moved_on` once discarded); Archive is `canArchive`'s (any state but releasing or
+  discarded); while `isRoundRunning` (the state "Stop and archive?" asks on) it answers
+  `round_running` and changes nothing unless the command carries `stop: true`. `intake.archived`
+  (a read: `FleetRequest.intakeArchived(project)`, answered `archivedIntakes` with id, title, state
+  and archivedAt, the marker's mtime) lists a project's archived intakes, which the snapshot omits.
+  Token-idempotent; Archive and
+  Unarchive are also idempotent by state (already there is an ack). `project.flightControl`
+  (`FleetService.setFlightControl`) is the project menu's Enable, Set Up and Turn Off: the probe
+  picks `enableFlywheel` or `setupFlywheel`, off is `turnOffFlightControl`, and the answer waits
+  for the end of either. A failed setup answers `flight_control_setup_failed` with its words and
+  raises no alert on the Mac. Whether Flight Control is on is the snapshot's
+  `WireProject.intakes != nil`. The phone sends none of these. `flightdeck intake discard ID --yes`,
+  `intake archive ID [--yes]`, `intake unarchive ID`, `intake archived P`,
+  `project flight-control P on|off`.
 
 **Held edges.** An edge from an *existing* bead onto a *new* one is always held — written last
 in a release, after every create, edit and reopen has landed and been rechecked — because
@@ -3910,6 +3978,28 @@ appearance and applies `ArchTone` (brightness and saturation times 0.9, in HSB);
 - *Mac, inspector.* `ArchInspectorSection` after the description, when the head plan has a block (`IntakeDetailView.archBody`).
 - *Phone.* `WireIntakeDetail.arch` gates it (set by `IntakeDetailProjection`); `TimelineSegmenter.clamp(arch:)` makes `.arch(body:)`
   segments, drawn by `ArchBlockCard`. `WireIntakePlan.archTasks` (entry key to shown task ids) carries the chips, which select nothing.
+
+### Starting a swarm over the control socket (`swarm.start`, `swarm.stop`, `swarm.options`)
+
+`flightdeck swarm start P [--intake ID] [--cap N] [--pool-cap POOL=N]…`, `swarm stop P` and `swarm options P [--intake ID]`
+(`SwarmStartCommand.swift`). `swarm.start` is a `FleetCommand` (`project`, `token`, and optional `intake`, `cap`, `poolCaps`,
+each absent on the wire when the CLI took the sheet's default); `swarm.stop` the same without options; `swarm.options` is a
+`FleetRequest` answered with `WireSwarmOptions` (`SwarmControlWire.swift`). Local CLI only: the phone sends none of them, so no
+capability flag is needed and an older Mac simply never sees the ops.
+
+- *One path with the sheet.* `SwarmWireStarter` (`SwarmWireStart.swift`) builds the launch sheet's own `LaunchSheetModel` with no
+  window, `load()`s it, sets `cap` / `poolCaps` only when given, and calls its `launch()`. So the sheet's defaults (cap
+  `ProjectETA.defaultCap`, a local pool's cap = its slot count), its routing, its write-back of changed routing and its
+  refusals are the sheet's. `LaunchSheetModel.capRange` (1...16) is the steppers' range and the `bad_option` bound. The sheet has
+  no model option (a model belongs to one task's routing, its Override), so neither does the verb.
+- *Refusals* (`err` code, the CLI prints a sentence unless `--json`): `unknown_project`, `no_flight_control` (checked in
+  `FleetService` as `intake.create` does), `unknown_intake` (unknown, or another project's), `not_released`, `bad_option`,
+  `already_running` (a swarm that is not stopped, paused included), `not_ready`, `tasks_unreadable`, `no_tasks` (nothing routes),
+  `launch_failed`; `swarm.stop`: `no_swarm`. Stopping is idempotent by state.
+- *Idempotency.* The starter remembers the last 16 tokens that launched a swarm; a resend acks without a second swarm, even after
+  the first has stopped. A refusal does not burn its token. The reply comes once the swarm has started, as `intake.release`'s does.
+- *Scope.* `swarm.start` / `swarm.stop` are `ControlScope` writes of the project (`.full` or a human shell only, never a runner);
+  `swarm.options` only reads.
 
 ### Blocked swarm tasks (`BlockerForm`, `SwarmService.blockers(project:)`, `BlockedSection`)
 

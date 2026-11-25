@@ -894,6 +894,9 @@ public final class FleetConnector: @unchecked Sendable {
         case .intakeReview(let cid, let review):
             resolveIntakeReview(cid, with: .success(review))
             return
+        case .archivedIntakes:
+            // Only the CLI asks (`intake archived`); a phone has no request to answer.
+            return
         case .fileChunk(let cid, let file):
             resolveFile(cid, with: .success(file))
             return
@@ -910,7 +913,7 @@ public final class FleetConnector: @unchecked Sendable {
             // `code` is carried through verbatim rather than interpreted: `unhandled` (no
             // handler wired) and `unsupported` (a request this Mac cannot parse) are both on
             // this wire today, and a newer Mac may invent more.
-            if resolveAck(cid, with: .failure(.server(code: code))) { return }
+            if resolveAck(cid, with: .failure(.server(code: NamedPathsRefusal.carried(code: code, message: message)))) { return }
             if pendingOptions[cid] != nil {
                 resolveOptions(cid, with: .failure(.server(code: code)))
                 return
@@ -1002,10 +1005,12 @@ public final class FleetConnector: @unchecked Sendable {
             return
         case .delegateStarted, .delegateNotice, .delegateOutput, .delegateExit, .delegateRuns,
              .delegatePatch, .delegateApplied, .recipes, .recipeCheck, .hostDisk,
-             .accountSwitched, .projectMoved, .sessionWorktree:
-            // Delegated execution's, `account.switch` and worktree `session.new` replies, which
-            // answer only requests the phone never sends (`delegate.*`, `recipe.*`,
-            // `account.switch`, `session.new` with a worktree), and go only to the
+             .accountSwitched, .projectMoved, .sessionWorktree, .intakeTasks, .swarmOptions:
+            // Delegated execution's, `account.switch`, worktree `session.new`, `intake.tasks` and
+            // `swarm.options` replies, which answer only requests the phone never sends
+            // (`delegate.*`, `recipe.*`, `account.switch`, `session.new` with a worktree,
+            // `swarm.options`, `intake.tasks`: the phone reads the same tasks through
+            // `intake.review`), and go only to the
             // connection that asked. A
             // stray is dropped like the host replies above: never folded, never moving the
             // resume point. (An installed phone from before these tags cannot decode them at

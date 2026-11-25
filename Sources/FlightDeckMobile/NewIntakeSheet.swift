@@ -33,6 +33,10 @@ struct NewIntakeSheet: View {
                     VStack(alignment: .leading, spacing: 8) {
                         if let refusal = model.refusal {
                             Text(refusal).font(.footnote).foregroundStyle(.orange)
+                            if model.namedPathsRefused {
+                                Button("Allow read-only access") { model.triage(allowedNamedPaths: model.namedPathsOffered) }
+                                    .font(.footnote.weight(.semibold))
+                            }
                         }
                         Text("Triage runs on the Mac, reads the repo and asks what it needs to know. Your draft is kept if you leave.")
                     }

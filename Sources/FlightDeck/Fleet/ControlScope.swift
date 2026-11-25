@@ -23,6 +23,47 @@ enum ControlScopeLevel: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// How far a tab's agent may reach into Flight Control (intakes, tasks, swarms), on top of
+/// `ControlScopeLevel`. A second preference because the levels are all-or-nothing for Flight
+/// Control: no session owns an intake, so `.ownSession` refuses all of it, and `.full` allows
+/// all of it. Applies to a session caller only; a human shell is never scoped.
+enum FlightControlScopeLevel: String, CaseIterable, Identifiable {
+    /// Flight Control commands follow `ControlScopeLevel` like any other write. The default.
+    case followsLevel
+    /// A tab's agent manages Flight Control for the project its tab belongs to, and no other,
+    /// unless `ControlScopeLevel` is read-only.
+    case ownProject
+    /// A tab's agent reads Flight Control (requests are never refused) but changes none of it.
+    case readOnly
+
+    var id: String { rawValue }
+}
+
+/// What a Flight Control command names, before it is known which project that is.
+enum FlightControlTarget: Equatable {
+    case intake(UUID)
+    case project(UUID)
+    /// A swarm hand-off, named by the session it moves.
+    case session(UUID)
+}
+
+/// Looks up the project a session or an intake belongs to, for `FlightControlScopeLevel.ownProject`.
+/// Closures so the policy stays pure and a test can supply a table; the app backs them with the store.
+struct FlightControlOwners {
+    var projectOfSession: (UUID) -> UUID?
+    var projectOfIntake: (UUID) -> UUID?
+
+    static let none = FlightControlOwners(projectOfSession: { _ in nil }, projectOfIntake: { _ in nil })
+
+    func project(of target: FlightControlTarget) -> UUID? {
+        switch target {
+        case .intake(let id): return projectOfIntake(id)
+        case .project(let id): return id
+        case .session(let id): return projectOfSession(id)
+        }
+    }
+}
+
 /// Who is asking: a human typing at a real terminal, a launched tab presenting a valid token
 /// for itself, or a token that named no session this secret recognises.
 enum ControlCaller: Equatable {
@@ -69,6 +110,42 @@ enum ControlScope {
         return level
     }
 
+    static let flightControlDefaultsKey = "FlightDeckAgentFlightControlScope"
+
+    /// Defaults to `.followsLevel` for the same reason `level` defaults to `.full`: narrowing is
+    /// the user's choice, never what an unset or unrecognised value imposes.
+    static func flightControlLevel(_ defaults: UserDefaults = .standard) -> FlightControlScopeLevel {
+        guard let raw = defaults.string(forKey: flightControlDefaultsKey),
+              let level = FlightControlScopeLevel(rawValue: raw)
+        else { return .followsLevel }
+        return level
+    }
+
+    /// What `command` acts on, or nil when it is not a Flight Control command. Exhaustive with no
+    /// `default`, like `permits`: a new intake or swarm command cannot compile until it says
+    /// which intake, project or session it names.
+    static func flightControlTarget(of command: FleetCommand) -> FlightControlTarget? {
+        switch command {
+        case .intakeTape(let id, _, _, _), .intakeDefaultPlay(let id, _, _), .intakeRetry(let id, _),
+             .intakeNote(let id, _, _, _, _, _, _, _), .intakeRemoveNote(let id, _, _), .intakeSetNoteKind(let id, _, _, _),
+             .intakeChoose(let id, _, _), .intakeAnswer(let id, _, _, _, _), .intakeStart(let id, _, _, _, _),
+             .intakeRounds(let id, _, _, _), .intakeThreadSend(let id, _, _, _, _), .intakeThreadAnswer(let id, _, _, _, _),
+             .intakeThreadResolve(let id, _, _), .intakeDiffDecide(let id, _, _, _, _), .intakeReviewOp(let id, _, _, _),
+             .intakeReviewEdit(let id, _, _, _, _, _), .intakeDiscard(let id, _), .intakeArchive(let id, _, _), .intakeUnarchive(let id, _),
+             .intakeRelease(let id, _), .intakeSendBack(let id, _, _, _), .intakeBlockerReply(let id, _, _, _, _, _):
+            return .intake(id)
+        case .intakeCreate(_, _, let project, _, _), .swarmPause(let project), .swarmResume(let project),
+             .swarmStart(let project, _, _, _, _), .swarmStop(let project), .setFlightControl(let project, _):
+            // A new intake has no project yet; the one it is created in is the target.
+            return .project(project)
+        case .handoffConfirm(let session), .handoffDecline(let session):
+            return .session(session)
+        case .markRead, .markUnread, .closeSession, .renameSession, .prompt, .answerPrompt, .annotatePlan, .resolvePlan,
+             .abortPrompt, .interruptSession, .viewing, .reportLostMessage, .newSession, .reopenClosed, .setProjectCollapsed:
+            return nil
+        }
+    }
+
     /// `nil` means no token was presented (`.human`); a token that fails to resolve is
     /// `.invalid` rather than `.human` — a forged or stale token should fail closed under a
     /// scoped level, not fall back to a human's unrestricted trust.
@@ -85,13 +162,29 @@ enum ControlScope {
 
     /// Exhaustive with no `default`, so a new `FleetCommand` case cannot compile until someone
     /// here decides whether it is a write reachable only by its own session, or fleet-wide.
-    static func permits(_ command: FleetCommand, level: ControlScopeLevel, caller: ControlCaller) -> Bool {
+    static func permits(
+        _ command: FleetCommand, level: ControlScopeLevel, caller: ControlCaller,
+        flightControl: FlightControlScopeLevel = .followsLevel, owners: FlightControlOwners = .none
+    ) -> Bool {
         // An intake's runner is not a tab and not a person: no command is its to issue (not even
         // presence), at any scope level, so this comes before every shortcut below. Its own
         // intake's commands included: both runners write their files directly, so an allowance
         // would be unused reach for anything that gets the runner's environment.
         if case .intakeRunner = caller { return false }
         if case .viewing = command { return true }
+        // Turning Flight Control on or off for a project changes what the project is, not a step within
+        // it, so a tab's agent never does it once Flight Control is narrowed, not even for its own project.
+        if flightControl != .followsLevel, caller != .human, case .setFlightControl = command { return false }
+        // Before the full-scope shortcut, so a narrowed Flight Control reach binds at `.full` too.
+        if flightControl != .followsLevel, caller != .human, let target = flightControlTarget(of: command) {
+            guard case .session(let me) = caller else { return false }
+            switch flightControl {
+            case .followsLevel, .readOnly: return false
+            case .ownProject:
+                guard level != .readOnly, let mine = owners.projectOfSession(me) else { return false }
+                return owners.project(of: target) == mine
+            }
+        }
         if level == .full || caller == .human { return true }
         guard case .session(let me) = caller, level == .ownSession else { return false }
 
@@ -116,14 +209,15 @@ enum ControlScope {
             return true
         case .intakeTape, .intakeRetry, .intakeDefaultPlay, .intakeNote, .intakeRemoveNote, .intakeSetNoteKind, .intakeChoose,
              .intakeAnswer, .intakeStart, .intakeRounds, .intakeThreadSend, .intakeThreadAnswer, .intakeThreadResolve, .intakeDiffDecide,
-             .intakeCreate, .intakeReviewOp, .intakeRelease, .intakeSendBack, .intakeBlockerReply:
+             .intakeCreate, .intakeReviewOp, .intakeReviewEdit, .intakeRelease, .intakeSendBack, .intakeBlockerReply,
+             .intakeDiscard, .intakeArchive, .intakeUnarchive, .setFlightControl:
             // An intake is a project's, not the asking session's: no session id names it. Its
             // ask threads too — a thread's agent is not the tab that asked.
             return false
         case .reportLostMessage:
             // A phone's report about its own link; no tab's agent has any business filing one.
             return false
-        case .swarmPause, .swarmResume, .handoffConfirm, .handoffDecline:
+        case .swarmPause, .swarmResume, .swarmStart, .swarmStop, .handoffConfirm, .handoffDecline:
             // A swarm and its hand-offs are a project's, not the asking session's.
             return false
         case .newSession, .reopenClosed, .setProjectCollapsed:
@@ -140,8 +234,8 @@ enum ControlScope {
         switch request {
         case .canvas(let canvas): return canvas.isReadOnly || level != .readOnly
         case .peer, .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search, .openConversation,
-             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
-             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove:
+             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch, .fileRead, .hostList, .hostInfo, .delegate,
+             .infra, .accountList, .accountSwitch, .accountPick, .sessionMove, .swarmOptions:
             // `.intakeVisualFetch` included: the fetch serves the phone, and a runner (the one
             // process that writes `visuals/` and checkpoints) reads those files from disk itself.
             return false
@@ -175,10 +269,15 @@ enum ControlScope {
             // Messaging another tab is a cross-tab write, not a read disguised as a request.
             return level == .full || caller == .human
         case .timeline, .newSessionOptions, .recentlyClosed, .macEndpoints, .conversations, .search,
-             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeVisualFetch:
+             .intakeDetail, .intakePlan, .intakeThreadGet, .intakeReview, .intakeTasks, .intakeArchived, .intakeVisualFetch:
+            // `.intakeTasks` reads; with `fresh` it may start the intake's watcher, which costs a
+            // `br` read and changes nothing. `.intakeArchived` lists the archive markers.
             return true
         case .fileRead:
             // A read, and of nothing a local caller cannot already `cat` from its own shell.
+            return true
+        case .swarmOptions:
+            // Reads what the launch sheet shows; the start it informs is a command and scoped as one.
             return true
         case .hostList, .hostInfo:
             // Reads too: `host.info` crosses to the host, but asks it only for facts and

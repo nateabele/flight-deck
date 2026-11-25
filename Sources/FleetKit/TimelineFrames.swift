@@ -236,6 +236,17 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// out on the Mac. A request, not a `FleetCommand`, because it answers with data on its `cid`
     /// and writes nothing — `intakePlan`'s shape. Sent only when the detail has `review == true`.
     case intakeReview(id: UUID)
+    /// An intake's full task view (`intake.tasks`), answered with `WireIntakeTasks`: what the Mac's
+    /// Tasks view shows once the plan is in review or released, plus the estimate history. `fresh`
+    /// asks for current live status: the Mac starts reading the graph if nothing is and answers
+    /// after that first read, within a bound. Absent on the wire unless true. A request, not a
+    /// `FleetCommand`: it writes nothing. The phone never sends it.
+    case intakeTasks(id: UUID, fresh: Bool = false)
+    /// The project's archived intakes (`intake.archived`), answered with `[WireArchivedIntake]`:
+    /// what `intake.unarchive` needs ids for, since the snapshot lists only active ones. A
+    /// request, not a `FleetCommand`: it answers with data on its `cid` and writes nothing.
+    /// The phone does not send it.
+    case intakeArchived(project: UUID)
     /// A byte range of one visual revision's snapshot or listed file (`intake.visual.fetch`), answered
     /// with `WireFileChunk` as `fileRead` is. A request, not a `FleetCommand`: it answers with
     /// bytes on its `cid` and writes nothing. Not a `fileRead` either, which is scoped to a tab
@@ -281,17 +292,26 @@ public enum FleetRequest: Codable, Equatable, Sendable {
     /// wrote the link meant by it. `maxPixel`: the file is an image, and one larger than this
     /// on its long side comes back re-encoded to fit (`WireFileChunk.downsampled`).
     case fileRead(session: UUID, path: String, offset: Int64, limit: Int, maxPixel: Int? = nil)
+    /// What the launch sheet offers for project `project` (`flightdeck swarm options`): the
+    /// caps it opens with and their range, the agents, models and pools it offers, and the
+    /// tasks it would show — an intake's when `intake` is set, every ready task otherwise.
+    /// Answered with `WireSwarmOptions`; reads only. **A request rather than snapshot state**, for
+    /// the reason `newSessionOptions` records. Only the local CLI asks.
+    case swarmOptions(project: UUID, intake: UUID?)
 
     enum CodingKeys: String, CodingKey {
         case op, session, anchor, cursor, limit, project, peer, canvas
         case query, conversationID, projectPath, allowPicker
         case intake, ifNot, checkpoint, changes, name, agent, target
         case path, offset, maxPixel
-        case threadID, since
+        case threadID, since, fresh
         case visualID, revision, part
     }
 
-    private enum Op: String, Codable {
+    /// Every `op` this type's frames carry, for `flightdeck raw --help`.
+    public static var opNames: [String] { Op.allCases.map(\.rawValue) }
+
+    private enum Op: String, Codable, CaseIterable {
         case peer = "peer.request"
         case canvas = "canvas.request"
         case timeline = "timeline.page"
@@ -305,6 +325,8 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case intakePlan = "intake.plan"
         case intakeThreadGet = "intake.thread.get"
         case intakeReview = "intake.review"
+        case intakeTasks = "intake.tasks"
+        case intakeArchived = "intake.archived"
         case intakeVisualFetch = "intake.visual.fetch"
         case hostList = "host.list"
         case hostInfo = "host.info"
@@ -313,6 +335,7 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case accountPick = "account.pick"
         case sessionMove = "session.move"
         case fileRead = "file.read"
+        case swarmOptions = "swarm.options"
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -370,6 +393,13 @@ public enum FleetRequest: Codable, Equatable, Sendable {
         case .intakeReview(let id):
             try c.encode(Op.intakeReview, forKey: .op)
             try c.encode(id, forKey: .intake)
+        case .intakeTasks(let id, let fresh):
+            try c.encode(Op.intakeTasks, forKey: .op)
+            try c.encode(id, forKey: .intake)
+            if fresh { try c.encode(true, forKey: .fresh) }
+        case .intakeArchived(let project):
+            try c.encode(Op.intakeArchived, forKey: .op)
+            try c.encode(project, forKey: .project)
         case .intakeVisualFetch(let id, let visualID, let revision, let part, let offset, let limit):
             try c.encode(Op.intakeVisualFetch, forKey: .op)
             try c.encode(id, forKey: .intake)
@@ -404,6 +434,10 @@ public enum FleetRequest: Codable, Equatable, Sendable {
             try c.encode(offset, forKey: .offset)
             try c.encode(limit, forKey: .limit)
             try c.encodeIfPresent(maxPixel, forKey: .maxPixel)
+        case .swarmOptions(let project, let intake):
+            try c.encode(Op.swarmOptions, forKey: .op)
+            try c.encode(project, forKey: .project)
+            try c.encodeIfPresent(intake, forKey: .intake)
         case .delegate(let request):
             try request.encode(to: encoder)
         case .infra(let request):
@@ -480,6 +514,11 @@ public enum FleetRequest: Codable, Equatable, Sendable {
                                     since: try c.decodeIfPresent(Int.self, forKey: .since))
         case .intakeReview:
             self = .intakeReview(id: try c.decode(UUID.self, forKey: .intake))
+        case .intakeTasks:
+            self = .intakeTasks(id: try c.decode(UUID.self, forKey: .intake),
+                                fresh: try c.decodeIfPresent(Bool.self, forKey: .fresh) ?? false)
+        case .intakeArchived:
+            self = .intakeArchived(project: try c.decode(UUID.self, forKey: .project))
         case .intakeVisualFetch:
             self = .intakeVisualFetch(id: try c.decode(UUID.self, forKey: .intake),
                                       visualID: try c.decode(String.self, forKey: .visualID),
@@ -507,6 +546,9 @@ public enum FleetRequest: Codable, Equatable, Sendable {
                              offset: try c.decodeIfPresent(Int64.self, forKey: .offset) ?? 0,
                              limit: try c.decode(Int.self, forKey: .limit),
                              maxPixel: try c.decodeIfPresent(Int.self, forKey: .maxPixel))
+        case .swarmOptions:
+            self = .swarmOptions(project: try c.decode(UUID.self, forKey: .project),
+                                 intake: try c.decodeIfPresent(UUID.self, forKey: .intake))
         }
     }
 }

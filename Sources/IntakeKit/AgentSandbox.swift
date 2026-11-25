@@ -9,14 +9,17 @@ import SQLite3
 /// stand-in tests' control run.
 public struct AgentSandboxPolicy: Sendable, Equatable {
     public var readable: [URL]
+    /// Single files readable beside `readable`: granted by their exact path, not their folder.
+    public var readableFiles: [URL]
     public var writable: [URL]
     public var network: Bool
     /// The session the turn resumes (final review W-2): the only one a container's fresh home is
     /// seeded with. Nil starts a new one.
     public var resumeSessionID: String?
 
-    public init(readable: [URL], writable: [URL] = [], network: Bool = true, resumeSessionID: String? = nil) {
-        self.readable = readable; self.writable = writable; self.network = network; self.resumeSessionID = resumeSessionID
+    public init(readable: [URL], writable: [URL] = [], network: Bool = true, resumeSessionID: String? = nil,
+                readableFiles: [URL] = []) {
+        self.readable = readable; self.readableFiles = readableFiles; self.writable = writable; self.network = network; self.resumeSessionID = resumeSessionID
     }
 
     /// A headless request's policy: its working directory and `readableDirs` readable; the
@@ -26,7 +29,8 @@ public struct AgentSandboxPolicy: Sendable, Equatable {
         if case .writeInWork(let dir) = request.access { writable.append(dir) }
         // A visual job's draft (spec §5): the one folder its thread turn writes.
         if case .threadWrite(let dir) = request.access { writable.append(dir) }
-        self.init(readable: [request.cwd] + request.readableDirs, writable: writable, resumeSessionID: request.resumeSessionID)
+        self.init(readable: [request.cwd] + request.readableDirs, writable: writable, resumeSessionID: request.resumeSessionID,
+                  readableFiles: request.readableFiles)
     }
 }
 
@@ -319,10 +323,10 @@ public struct AgentSandbox: Sendable {
                                          cwd: Self.real(cwd.path))
         for folder in runtime.prepare { try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true) }
 
-        var readFolders = policy.readable.map { Self.real($0.path) } + runtime.readFolders
+        var readFolders = NamedPaths.grantable(urls: policy.readable).map { Self.real($0.path) } + runtime.readFolders
         readFolders += readFolders.compactMap(Self.commonGitFolder)
         let writeFolders = policy.writable.map { Self.real($0.path) }
-        let readFiles = runtime.readFiles
+        let readFiles = runtime.readFiles + NamedPaths.grantable(urls: policy.readableFiles).map { Self.real($0.path) }
         let granted = [scratch.path] + readFolders + readFiles + writeFolders + runtime.agentReadFolders
             + runtime.agentReadFiles + runtime.agentWriteFolders + runtime.agentWriteFiles
         let plan = AgentSandboxPlan(homeDir: home, userVarDir: Self.userVarFolder(), scratch: scratch.path,

@@ -73,6 +73,8 @@ final class FleetService: ObservableObject {
     /// in Settings applies to the next command without restarting the socket, and so tests can
     /// pin a level without touching `UserDefaults`.
     var scopeLevel: () -> ControlScopeLevel = { ControlScope.level() }
+    /// How far a tab's agent reaches into Flight Control, read fresh for the same reason.
+    var flightControlLevel: () -> FlightControlScopeLevel = { ControlScope.flightControlLevel() }
     private let replicator: FleetReplicator
     /// The socket queue's copy of `replicator.log`, kept in step batch by batch from
     /// `onEvents` and replaced whole on `onResync`. What a `hello` is answered from — see
@@ -94,6 +96,12 @@ final class FleetService: ObservableObject {
     /// the single instance every `FleetProjection` call site reads — the oracle snapshot
     /// below included — so a gate can never be present in one and absent in the other.
     private let planGates: PlanGateService
+    /// Starts swarms for `swarm.start` and reads the launch options for `swarm.options` (built on
+    /// first use: the swarm service is, and its token memory has to outlive one command).
+    private lazy var swarmStarter = SwarmWireStarter(
+        service: store.swarmService,
+        intake: { [store] in store.intakeService.intake($0) },
+        onLaunched: { [store] intake, record in store.intakeService.noteSwarmLaunched(intake, swarm: record.id) })
     /// Records what this Mac decides about each session's dialog and what it pushes about it.
     /// Observability only — it reads the store and the frames already sent, and changes
     /// nothing. See `PromptLifecycleObserver` for why the push side needs its own witness.
@@ -761,11 +769,40 @@ final class FleetService: ObservableObject {
         // or stale one is `.invalid` and fails closed — see `ControlScope.caller`.
         if client.isLocal {
             let caller = controlCaller(client)
-            guard ControlScope.permits(command, level: scopeLevel(), caller: caller) else {
+            let owners = FlightControlOwners(
+                projectOfSession: { [store] in store.projectID(ofSession: $0) },
+                projectOfIntake: { [store] in store.projectID(ofIntake: $0) })
+            guard ControlScope.permits(
+                command, level: scopeLevel(), caller: caller, flightControl: flightControlLevel(), owners: owners
+            ) else {
                 return reply(.err(cid: cid, code: "out_of_scope"))
             }
             // Presence is a phone's, and a CLI tailing a tab is not a phone looking at it.
             if case .viewing = command { return reply(.ack(cid: cid)) }
+        }
+        // `intake.create` looks at the files its request names before it answers, and that look is off
+        // the main actor (a stalled network volume must not freeze the window).
+        if case .intakeCreate(let id, let token, let project, let intent, let allowed) = command {
+            // The two refusals that need what only the store knows — which project this id is,
+            // and whether Flight Control is on for it — are made here; the rest is the service's.
+            guard let path = store.projectPath(project) else { return reply(.err(cid: cid, code: "unknown_project")) }
+            guard store.preferences?.projectSettings(path).flywheelEnabled == true else {
+                return reply(.err(cid: cid, code: "no_flight_control"))
+            }
+            // Only a client that says it understands the refusals is refused with them.
+            let enforces = client.caps.contains(FleetCapability.namedPaths)
+            Task { @MainActor in
+                let service = self.store.intakeService
+                let detection = await service.checkNamedPaths(intent: intent, project: path)
+                if let refusal = service.phoneCreateRefusal(id, token: token, project: path, intent: intent, allowedNamedPaths: allowed,
+                                                            enforcesNamedPaths: enforces, detection: detection) {
+                    // The sentence names the paths, for the phone and the CLI to show as it is.
+                    reply(.err(cid: cid, code: refusal.code, message: refusal.message))
+                } else {
+                    reply(.ack(cid: cid))
+                }
+            }
+            return
         }
         // `session.new` answers AFTER the tab exists, with its id (spec §5), so the CLI and the
         // phone can address what they started. The one command whose reply waits.
@@ -794,6 +831,29 @@ final class FleetService: ObservableObject {
             }
             return
         }
+        // `swarm.start` answers once the swarm HAS started: the sheet's Launch reads the tasks and
+        // writes their routing back first, so a refusal (`no_tasks`, `already_running`) is the reply.
+        if case .swarmStart(let project, let token, let intake, let cap, let poolCaps) = command {
+            // The two refusals that need what only the store knows, as `intake.create` makes them.
+            guard let path = store.projectPath(project) else { return reply(.err(cid: cid, code: "unknown_project")) }
+            guard store.preferences?.projectSettings(path).flywheelEnabled == true else {
+                return reply(.err(cid: cid, code: "no_flight_control"))
+            }
+            Task { @MainActor in
+                if let code = await self.swarmStarter.start(project: path, token: token, intake: intake, cap: cap, poolCaps: poolCaps) {
+                    reply(.err(cid: cid, code: code))
+                } else {
+                    reply(.ack(cid: cid))
+                }
+            }
+            return
+        }
+        // Turning Flight Control on runs the repo setup (`br`/`am`) and turning it off drains the
+        // swarm, so the answer waits for the end of either, as `session.new` does.
+        if case .setFlightControl(let project, let enabled) = command {
+            Task { @MainActor in reply(await self.setFlightControl(project: project, enabled: enabled, cid: cid)) }
+            return
+        }
         // A plan verdict or comment answers once the gate has been driven, so a refusal
         // (`not_waiting`, a stale call, a screen that could not be read) reaches the caller as
         // an `err` instead of only the log. A phone ignores the reply, so the wait costs it
@@ -820,6 +880,30 @@ final class FleetService: ObservableObject {
             return
         }
         reply(self.apply(command, from: client, cid: cid))
+    }
+
+    /// `project.flightControl`: what the project menu does, by the same store methods. On is
+    /// "Enable" for a repo that already carries `.beads`/`.agent-mail.yaml` and "Set Up" for a
+    /// plain one (`FlywheelEnableResolution`); the menu's confirmation dialog only lists the steps,
+    /// which a caller who asked by name has no use for. Already in the asked state is an ack.
+    @MainActor
+    private func setFlightControl(project: UUID, enabled: Bool, cid: Int) async -> ServerFrame {
+        guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
+        let isOn = store.preferences?.projectSettings(path).flywheelEnabled == true
+        guard isOn != enabled else { return .ack(cid: cid) }
+        guard enabled else {
+            await store.turnOffFlightControl(project: path)
+            return .ack(cid: cid)
+        }
+        let repo = URL(fileURLWithPath: path, isDirectory: true)
+        let failure: String?
+        if FlywheelEnableResolution.status(for: repo, store: store, cached: nil).isFlywheelProject {
+            failure = await store.enableFlywheel(for: repo, reportingFailure: false)
+        } else {
+            failure = await store.setupFlywheel(for: repo, reportingFailure: false)
+        }
+        guard let failure else { return .ack(cid: cid) }
+        return .err(cid: cid, code: "flight_control_setup_failed", message: failure)
     }
 
     /// The reply to a driven plan command: `ack` when the gate took it, its refusal otherwise.
@@ -942,6 +1026,18 @@ final class FleetService: ObservableObject {
                 case .failure(let refusal): reply(.err(cid: cid, code: refusal.code))
                 }
             }
+        case .intakeTasks(let id, let fresh):
+            // `phoneReview`'s read plus the estimate history; `fresh` may wait (bounded) for the
+            // released tasks' first live read, so a `Task`: the main actor is never held for it.
+            Task { @MainActor in
+                switch await self.store.intakeService.phoneTasks(id, fresh: fresh) {
+                case .success(let tasks): reply(.intakeTasks(cid: cid, tasks))
+                case .failure(let refusal): reply(.err(cid: cid, code: refusal.code))
+                }
+            }
+        case .intakeArchived(let project):
+            guard let path = store.projectPath(project) else { return reply(.err(cid: cid, code: "unknown_project")) }
+            reply(.archivedIntakes(cid: cid, store.intakeService.phoneArchivedIntakes(project: path)))
         case .intakeVisualFetch(let id, let visualID, let revision, let part, let offset, let limit):
             // Bytes from `visuals/`, which only ThreadRunner writes; nothing here writes and
             // nothing enters `FleetSnapshot`. Replies `fileChunk`, as `fileRead` does. A `Task`
@@ -1111,6 +1207,14 @@ final class FleetService: ObservableObject {
             // is a later `requestAccountSwitch` made by the picker itself.
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             reply(.accountSwitched(cid: cid, store.requestAccountPick(session)))
+        case .swarmOptions(let project, let intake):
+            guard let path = store.projectPath(project) else { return reply(.err(cid: cid, code: "unknown_project")) }
+            guard store.preferences?.projectSettings(path).flywheelEnabled == true else {
+                return reply(.err(cid: cid, code: "no_flight_control"))
+            }
+            Task { @MainActor in
+                reply(.swarmOptions(cid: cid, await self.swarmStarter.options(project: path, intake: intake)))
+            }
         case .sessionMove(let session, let projectPath):
             guard client.isLocal else { return reply(.err(cid: cid, code: "out_of_scope")) }
             // Synchronous for `accountSwitch`'s reason: the move starts after this reply.
@@ -1804,18 +1908,16 @@ final class FleetService: ObservableObject {
                                                                accept: accept) {
                 return .err(cid: cid, code: code)
             }
-        case .intakeCreate(let id, let token, let project, let intent):
-            // The two refusals that need what only the store knows — which project this id is,
-            // and whether Flight Control is on for it — are made here; the rest is the service's.
-            guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
-            guard store.preferences?.projectSettings(path).flywheelEnabled == true else {
-                return .err(cid: cid, code: "no_flight_control")
-            }
-            if let code = store.intakeService.phoneCreate(id, token: token, project: path, intent: intent) {
-                return .err(cid: cid, code: code)
-            }
+        case .intakeCreate:
+            // Routed to `handleCommand`'s own arm before `apply` is ever reached.
+            assertionFailure("intake.create is answered by handleCommand")
+            return .err(cid: cid, code: "unhandled")
         case .intakeReviewOp(let id, let token, let op, let action):
             if let code = store.intakeService.phoneReviewOp(id, token: token, op: op, action: action) {
+                return .err(cid: cid, code: code)
+            }
+        case .intakeReviewEdit(let id, let token, let action, let task, let fields, let other):
+            if let code = store.intakeService.phoneReviewEdit(id, token: token, action: action, task: task, fields: fields, other: other) {
                 return .err(cid: cid, code: code)
             }
         case .intakeRelease:
@@ -1831,12 +1933,31 @@ final class FleetService: ObservableObject {
                                                                 answers: answers, note: note) {
                 return .err(cid: cid, code: code)
             }
+        case .intakeDiscard(let id, let token):
+            if let code = store.intakeService.phoneDiscard(id, token: token) { return .err(cid: cid, code: code) }
+        case .intakeArchive(let id, let token, let stopRunning):
+            if let code = store.intakeService.phoneArchive(id, token: token, stopRunning: stopRunning) {
+                return .err(cid: cid, code: code)
+            }
+        case .intakeUnarchive(let id, let token):
+            if let code = store.intakeService.phoneUnarchive(id, token: token) { return .err(cid: cid, code: code) }
+        case .setFlightControl:
+            // Routed to `handleCommand`'s own arm before `apply` is ever reached.
+            assertionFailure("project.flightControl is answered by handleCommand")
+            return .err(cid: cid, code: "unhandled")
         case .swarmPause(let project):
             guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
             guard store.swarmServiceIfBuilt?.pause(project: path) == true else { return .err(cid: cid, code: "no_swarm") }
         case .swarmResume(let project):
             guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
             guard store.swarmServiceIfBuilt?.resume(project: path) == true else { return .err(cid: cid, code: "no_swarm") }
+        case .swarmStart:
+            // Routed to `handleCommand`'s own arm before `apply` is ever reached.
+            assertionFailure("swarm.start is answered by handleCommand")
+            return .err(cid: cid, code: "unhandled")
+        case .swarmStop(let project):
+            guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
+            guard store.swarmServiceIfBuilt?.stop(project: path) == true else { return .err(cid: cid, code: "no_swarm") }
         case .handoffConfirm(let id):
             guard store.swarmServiceIfBuilt?.confirmHandoff(session: id) == true else { return .err(cid: cid, code: "no_handoff") }
         case .handoffDecline(let id):

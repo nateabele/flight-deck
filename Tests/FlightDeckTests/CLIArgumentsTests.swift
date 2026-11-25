@@ -8,6 +8,25 @@ final class CLIArgumentsTests: XCTestCase {
         XCTAssertEqual(try parse("ls", "--json"), CLIInvocation(command: .ls(project: nil), json: true, socket: nil))
         XCTAssertEqual(try parse("--socket", "/s", "ls").socket, "/s")
     }
+    /// `valueFlags` is a Set literal: a flag listed twice (two streams each adding `--token`) traps the first time any
+    /// verb is parsed, so one parse that uses it is the guard.
+    func testNoValueFlagIsListedTwice() {
+        let dupes = Dictionary(grouping: CLIArguments.valueFlagList, by: { $0 }).filter { $0.value.count > 1 }.keys.sorted()
+        XCTAssertEqual(dupes, [], "a flag listed twice in valueFlagList")
+    }
+    func testTheValueFlagTableBuilds() throws {
+        let token = UUID()
+        XCTAssertEqual(try parse("swarm", "start", "app", "--cap", "2", "--token", token.uuidString).command,
+                       .swarm(.start(project: "app", intake: nil, cap: 2, poolCaps: nil, token: token)))
+    }
+    func testHelpHasOneFlightControlSectionAndEveryPageAndFamilyOnce() {
+        XCTAssertEqual(CLIHelp.sections.filter { $0.title == "Flight Control" }.count, 1)
+        let pages = CLIHelp.pages.map(\.name)
+        XCTAssertEqual(pages.count, Set(pages).count, "a page listed twice: \(pages.filter { n in pages.filter { $0 == n }.count > 1 })")
+        let families = CLIHelp.families.map(\.name)
+        XCTAssertEqual(families.count, Set(families).count)
+        XCTAssertFalse(CLIHelp.families.first { $0.name == "intake" }?.about.contains("Flight Deck itself") ?? true)
+    }
     func testNoArgumentsIsHelp() throws { XCTAssertEqual(try CLIArguments.parse([]).command, .help()) }
     func testHelpForms() throws {
         XCTAssertEqual(try parse("--help").command, .help())

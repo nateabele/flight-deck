@@ -182,6 +182,34 @@ final class IntakeServiceTests: XCTestCase {
 
     // MARK: tests
 
+    /// Triage is a planning seat: for an intake the human allowed named paths on, it reads the
+    /// named file (that file, not its folder), never writes it, and its prompt says it may.
+    func testTriageOfAnAllowedIntakeReadsTheNamedFileReadOnlyAndIsToldSo() async throws {
+        let project = root.appendingPathComponent("project", isDirectory: true)
+        let elsewhere = root.appendingPathComponent("elsewhere", isDirectory: true)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let named = elsewhere.appendingPathComponent("CONTEXT.md")
+        try Data("context".utf8).write(to: named)
+        let real = URL(fileURLWithPath: try XCTUnwrap(realpath(named.path, nil).map { p in defer { free(p) }; return String(cString: p) }))
+
+        let headless = FakeHeadlessRunner([Self.codex(Self.questions)])
+        let svc = makeService(headless: headless, br: MutableRunner(Self.brReplies(Self.openGraph)))
+        let intent = "Plan from \(named.path)"
+        XCTAssertEqual(svc.capture(intent: intent, project: project.path), .outside([real.path]), "refused first")
+        XCTAssertTrue(svc.intakes.isEmpty)
+        XCTAssertNil(svc.capture(intent: intent, project: project.path, allowedNamedPaths: [real.path]))
+        let id = svc.intakes[0].id
+        await svc.task(for: id)?.value
+
+        let policy = try XCTUnwrap(headless.policies.first)
+        XCTAssertEqual(policy.readableFiles.map(\.path), [real.path])
+        XCTAssertFalse(policy.readable.contains { $0.path == elsewhere.path }, "the file, not its folder")
+        XCTAssertFalse(policy.writable.contains { $0.path.hasPrefix(elsewhere.path) })
+        XCTAssertTrue(try XCTUnwrap(headless.commands.first).arguments.joined(separator: "\n").contains("- \(real.path)"))
+    }
+
+
     /// Unify brief R9: triage bills the project's account for its agent, binds that home, records
     /// the account on its activity, and hands a pool lease back when the turn ends.
     /// The start of an intake refreshes the model lists: detection runs again (which re-reads claude's

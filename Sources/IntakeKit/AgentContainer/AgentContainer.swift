@@ -172,6 +172,8 @@ public struct AgentContainer: Sendable {
             return lexical.count > 1 && lexical.hasSuffix("/") ? String(lexical.dropLast()) : lexical
         }
         let home = clean(userHome)
+        // Credentials and Flight Deck's own data are never mounted, whoever asked.
+        if let denied = readable.first(where: { NamedPaths.denial(of: $0, home: userHome) != nil }) { throw .refusedMount(denied) }
         for path in (readable + writable).map(clean) where path == "/" || path == "/Users" || path == "/Volumes"
             || path == home || home.hasPrefix(path + "/") {
             throw .refusedMount(path)
@@ -315,8 +317,10 @@ public struct AgentContainer: Sendable {
         let agent = AgentID.allCases.first { AgentProfiles.profile(for: $0).binaryName == command.executable }
         if let agent, refusedAgents.contains(agent) { throw .unavailable("\(agent.displayName) can't go through Flight Deck's login proxy") }
         let real = { (url: URL) in AgentSandbox.real(url.path) }
-        var readable = policy.readable.map(real)
+        var readable = NamedPaths.grantable(urls: policy.readable).map(real)
         readable += readable.compactMap(AgentSandbox.commonGitFolder)
+        // A named file is bound read-only as itself: Docker can bind one file.
+        readable += NamedPaths.grantable(urls: policy.readableFiles).map(real)
         // A path the caller named through a link (`/var/folders` for `/private/var/folders`) is
         // mounted at that name too, so a path in a prompt resolves inside as it does on the Mac.
         let named = policy.readable.map { AgentSandbox.lexical($0.path) }.filter { !readable.contains($0) }

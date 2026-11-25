@@ -11,9 +11,9 @@ final class LocalFleetTransport: CLITransport {
     var onDisconnect: ((Error?) -> Void)? { didSet { client.onDisconnect = onDisconnect } }
     private let client: FleetClient
     private let path: String
-    init(path: String, caller: String?) {
+    init(path: String, caller: String?, caps: [String] = []) {
         self.path = path
-        client = FleetClient(localCaller: caller)
+        client = FleetClient(localCaller: caller, caps: caps)
     }
     func connect(lastSeq: Int) { client.connect(toLocal: path, lastSeq: lastSeq) }
     func send(_ command: FleetCommand) -> Int { client.send(command) }
