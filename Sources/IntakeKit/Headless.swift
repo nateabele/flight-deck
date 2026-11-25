@@ -35,13 +35,26 @@ public struct HeadlessRequest: Sendable {
     /// a thread drafting a visual passes the draft's folder. The integrator's work dir comes
     /// from `access` and need not be listed. No argv changes with it: the sandbox is the boundary.
     public var writable: [URL]
+    /// Single files the agent may read besides `readableDirs` (the files an intake's request names
+    /// outside its project, `NamedPaths`). The sandbox and the mounts grant exactly the file; an
+    /// agent's own directory flag can only name a folder, so it gets the file's parent
+    /// (`addDirectories`), which the sandbox still keeps to the one file.
+    public var readableFiles: [URL]
     public init(agent: AgentID, model: String, effort: String, cwd: URL, readableDirs: [URL],
                 prompt: String, schemaFile: URL, schemaJSON: String, resumeSessionID: String?,
-                access: HeadlessAccess = .readOnly, account: AgentAccountRef? = nil, writable: [URL] = []) {
+                access: HeadlessAccess = .readOnly, account: AgentAccountRef? = nil, writable: [URL] = [],
+                readableFiles: [URL] = []) {
+        self.readableFiles = readableFiles
         self.agent = agent; self.model = model; self.effort = effort; self.cwd = cwd
         self.readableDirs = readableDirs; self.prompt = prompt; self.schemaFile = schemaFile
         self.schemaJSON = schemaJSON; self.resumeSessionID = resumeSessionID; self.access = access
         self.account = account; self.writable = writable
+    }
+
+    /// The folders an agent's `--add-dir` is given: `readableDirs`, and the parent of each readable file.
+    public var addDirectories: [URL] {
+        var seen = Set<String>()
+        return (readableDirs + readableFiles.map { $0.deletingLastPathComponent() }).filter { seen.insert($0.path).inserted }
     }
 }
 
@@ -342,7 +355,7 @@ public enum HeadlessCommand {
                 args = claudeHead(r) + claudeStreaming + [
                         "--json-schema", r.schemaJSON, "--permission-mode", "dontAsk",
                         "--tools", claudeReadOnlyBuiltins, "--allowedTools", claudeReadOnlyTools, "--disallowedTools", claudeDeniedTools]
-                for d in r.readableDirs { args += ["--add-dir", d.path] }
+                for d in r.addDirectories { args += ["--add-dir", d.path] }
             case .threadRead:
                 // The read-only seat's shape, with the read commands allowed instead of `br`'s:
                 // a thread reads the graph from its workspace, and the repo through git and rg.
@@ -351,7 +364,7 @@ public enum HeadlessCommand {
                         "--json-schema", r.schemaJSON, "--permission-mode", "dontAsk",
                         "--tools", claudeReadOnlyBuiltins, "--allowedTools", claudeThreadReadTools,
                         "--disallowedTools", claudeThreadDeniedTools]
-                for d in r.readableDirs { args += ["--add-dir", d.path] }
+                for d in r.addDirectories { args += ["--add-dir", d.path] }
             case .threadWrite(let draft):
                 // `.threadRead` with the two file-writing tools made to exist, and allowed only
                 // under the draft. `dontAsk` denies every write no rule allows, the repo's
@@ -362,7 +375,7 @@ public enum HeadlessCommand {
                         "--tools", claudeReadOnlyBuiltins + " Write Edit",
                         "--allowedTools", ([claudeThreadReadTools] + claudeDraftWriteRules(draft)).joined(separator: " "),
                         "--disallowedTools", claudeThreadDeniedTools + " NotebookEdit WebFetch WebSearch Task"]
-                for d in r.readableDirs { args += ["--add-dir", d.path] }
+                for d in r.addDirectories { args += ["--add-dir", d.path] }
                 args += ["--add-dir", draft.path]
             case .writeInWork(let dir):
                 // readableDirs is deliberately NOT added here: every `--add-dir` also grants
@@ -504,7 +517,7 @@ public enum HeadlessCommand {
             // boundary: they allow the reading commands and deny every writer by name, and an
             // unsandboxed retry of a denied command is checked against them too (probed).
             args = ["-p", r.prompt + geminiReadOnlyNote] + args + ["--project", GeminiPlanningProject.id]
-            for d in r.readableDirs { args += ["--add-dir", d.path] }
+            for d in r.addDirectories { args += ["--add-dir", d.path] }
         case .writeInWork:
             // `accept-edits` approves edits inside the workspace — the cwd, which `validate`
             // pins to the work dir — and still denies a write outside it (probed: an edit to

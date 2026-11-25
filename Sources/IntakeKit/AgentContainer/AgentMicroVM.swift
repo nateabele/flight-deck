@@ -259,6 +259,9 @@ public struct AgentMicroVM: Sendable {
         let real = { (url: URL) in AgentSandbox.real(url.path) }
         var readable = policy.readable.map(real)
         readable += readable.compactMap(AgentSandbox.commonGitFolder)
+        // A share is a folder (virtiofs cannot share one file), so a named file shares its parent,
+        // read-only: the narrowest the VM can grant.
+        readable += policy.readableFiles.map { URL(fileURLWithPath: real($0)).deletingLastPathComponent().path }
         let named = (policy.readable + policy.writable).map { AgentSandbox.lexical($0.path) }
         let writable = policy.writable.map(real)
         let mounts = try AgentContainer.mounts(readable: readable, writable: writable, scratch: scratch.path, userHome: userHome.path)

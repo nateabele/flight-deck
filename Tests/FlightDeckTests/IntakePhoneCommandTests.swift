@@ -172,6 +172,53 @@ final class IntakePhoneCommandTests: XCTestCase {
         XCTAssertEqual(svc.intakes.count, 1)
     }
 
+    // MARK: named paths
+
+    /// A project folder, and a file outside it that a request can name.
+    private func namedFixture() throws -> (project: String, outside: URL) {
+        let project = root.appendingPathComponent("project", isDirectory: true)
+        let elsewhere = root.appendingPathComponent("elsewhere", isDirectory: true)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let outside = elsewhere.appendingPathComponent("CONTEXT.md")
+        try Data("context".utf8).write(to: outside)
+        return (project.path, URL(fileURLWithPath: outside.path).resolvingSymlinksInPath())
+    }
+
+    /// Refused with its code and nothing made: no intake, no file, and the phone's minted id and
+    /// token stay clean for the resubmission that carries the grant.
+    func testCreateNamingFilesOutsideTheProjectIsRefusedAndMakesNothing() async throws {
+        let (project, outside) = try namedFixture()
+        let svc = await makeService()
+        let id = UUID(), token = UUID()
+        XCTAssertEqual(svc.phoneCreate(id, token: token, project: project, intent: "Read \(outside.path) first"),
+                       "named_paths_outside")
+        XCTAssertTrue(svc.intakes.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: IntakeStore(root: root).directory(for: id).path))
+        XCTAssertFalse(svc.alreadyAccepted(token, for: id))
+        XCTAssertEqual(svc.namedPathsOutside(intent: "Read \(outside.path) first", project: project).count, 1)
+
+        XCTAssertNil(svc.phoneCreate(id, token: token, project: project, intent: "Read \(outside.path) first",
+                                     allowNamedPaths: true), "the same id and token, now allowed")
+        let made = try XCTUnwrap(svc.intakes.first { $0.id == id })
+        XCTAssertEqual(made.namedPaths.count, 1)
+        XCTAssertTrue(made.namedPaths[0].hasSuffix("/elsewhere/CONTEXT.md"))
+    }
+
+    func testTheDesktopsCaptureRefusesTheSameWayAndAnAllowedOneKeepsTheGrantOnDisk() async throws {
+        let (project, outside) = try namedFixture()
+        let svc = await makeService()
+        let intent = "Read \(outside.path) first"
+        XCTAssertEqual(svc.capture(intent: intent, project: project).count, 1)
+        XCTAssertTrue(svc.intakes.isEmpty)
+        XCTAssertEqual(svc.capture(intent: "Add dark mode", project: project), [], "nothing named, nothing refused")
+        XCTAssertEqual(svc.capture(intent: intent, project: project, allowNamedPaths: true), [])
+        let granted = try XCTUnwrap(svc.intakes.first { $0.intent == intent })
+        let saved = try Data(contentsOf: IntakeStore(root: root).directory(for: granted.id).appendingPathComponent("intake.json"))
+        XCTAssertTrue(String(decoding: saved, as: UTF8.self).contains("namedPaths"))
+        XCTAssertEqual(try XCTUnwrap(svc.intakes.first { $0.intent == "Add dark mode" }).namedPaths, [])
+    }
+
     func testAPauseWhileRunningIsQueued() async throws {
         let i = try seedTape(.running)
         let svc = await makeService()

@@ -26,9 +26,13 @@ private final class Commander: IntakeCommanding {
 
     var created: [(id: UUID, token: UUID, project: UUID, intent: String)] {
         commands.compactMap {
-            if case .intakeCreate(let id, let token, let project, let intent) = $0 { return (id, token, project, intent) }
+            if case .intakeCreate(let id, let token, let project, let intent, _) = $0 { return (id, token, project, intent) }
             return nil
         }
+    }
+    /// The `allowNamedPaths` of each create sent.
+    var allowed: [Bool] {
+        commands.compactMap { if case .intakeCreate(_, _, _, _, let allow) = $0 { return allow }; return nil }
     }
 }
 
@@ -130,6 +134,38 @@ final class NewIntakeModelTests: XCTestCase {
         XCTAssertEqual(model.refusal, "Flight Control isn't turned on for that project on your Mac.")
         let id = try XCTUnwrap(commander.created.first).id
         XCTAssertFalse(flightControl.detailModel(for: id).awaitingCreation)
+    }
+
+    /// The Mac refuses a request that names files outside the project: the sheet shows them and
+    /// offers the read-only grant, which a second Triage sends as `allowNamedPaths` — the flag an
+    /// older Mac never gets, since only a Mac that refused this way understands it.
+    func testANamedPathsRefusalListsThePathsAndTheGrantResendsWithTheFlag() throws {
+        model.present(project: a)
+        model.text = "Plan from /Users/me/notes/context.md"
+        model.triage()
+        XCTAssertEqual(commander.allowed, [false])
+        let carried = NamedPathsRefusal.carried(
+            code: "named_paths_outside",
+            message: "This request names files outside the project that planning cannot read:\n  /Users/me/notes/context.md\nResubmit with --allow-named-paths to let planning read these paths read-only.")
+        commander.answer(.failure(.server(code: carried)))
+        XCTAssertTrue(model.namedPathsRefused)
+        XCTAssertTrue(try XCTUnwrap(model.refusal).contains("• /Users/me/notes/context.md"), model.refusal ?? "")
+        XCTAssertTrue(model.isPresented)
+        XCTAssertEqual(model.text, "Plan from /Users/me/notes/context.md")
+
+        model.triage(allowNamedPaths: true)
+        XCTAssertEqual(commander.allowed, [false, true])
+        XCTAssertFalse(model.namedPathsRefused, "cleared by the next send")
+        commander.answer(.success(()))
+        XCTAssertEqual(model.text, "")
+    }
+
+    func testAnOrdinaryRefusalOffersNoGrant() {
+        model.present(project: a)
+        model.text = "Add dark mode"
+        model.triage()
+        commander.answer(.failure(.server(code: "no_flight_control")))
+        XCTAssertFalse(model.namedPathsRefused)
     }
 
     /// Not connected: nothing was sent, so the sheet never closes and no screen opens.

@@ -596,15 +596,17 @@ struct TurnContext: Sendable {
         var lastReply: String?
         for attempt in 0...ThreadRunner.retries {
             let session = await keeper.record(id)?.sessionID
+            let named = NamedPaths.split(intake.namedPaths)
             let request = ThreadTurnRequest(thread: id, agent: record.agent, model: record.model, effort: record.effort,
                                             project: project,
                                             readable: ThreadRunner.turnReadable(workspace: workspace.directory,
-                                                                        visuals: listsVisuals ? tapeStore.visualsRoot : nil),
-                                            prompt: prompt,
+                                                                        visuals: listsVisuals ? tapeStore.visualsRoot : nil)
+                                                + named.folders,
+                                            prompt: prompt + NamedPaths.promptSection(intake.namedPaths),
                                             resumeSessionID: session,
                                             runDirectory: store.runDirectory(id, name: "\(seq)-\(attempt)"),
                                             activityURL: store.activityURL(id), account: account?.ref,
-                                            accountID: account?.accountID)
+                                            accountID: account?.accountID, readableFiles: named.files)
             let outcome: ThreadTurnOutcome
             do { outcome = try await executor.run(request) }
             catch is CancellationError { return } // Shut down: the turn stays queued for the next runner.

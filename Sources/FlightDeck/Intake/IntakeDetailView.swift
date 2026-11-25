@@ -387,7 +387,7 @@ struct IntakeDetailView: View {
     private func headerBlock(_ sections: [DetailLayout.Section]) -> some View {
         let linked = sections.contains(.clarifications) && summary.contains { $0.label == ProgressSummary.triageLabel }
         HStack(alignment: .top, spacing: 16) {
-            DetailHeader(state: intake.state, title: IntakeTitle(intake: intake), intent: intake.intent, summary: summary,
+            DetailHeader(state: intake.state, title: IntakeTitle(intake: intake), intent: intake.intent, namedPaths: intake.namedPaths, summary: summary,
                          requestShown: requestExpanded, clarificationsLinked: linked,
                          clarificationsShown: clarificationsShown,
                          setRequestShown: { requestExpanded = $0 }, setClarificationsShown: { clarificationsShown = $0 })
@@ -1612,6 +1612,8 @@ private struct DetailHeader: View, Equatable {
     let state: IntakeState
     let title: IntakeTitle
     let intent: String
+    /// Files outside the project the human let planning read (`Intake.namedPaths`).
+    let namedPaths: [String]
     let summary: [ProgressItem]
     let requestShown: Bool
     /// The Triage item opens the rounds of questions (there are answered ones, and triage is done).
@@ -1621,7 +1623,8 @@ private struct DetailHeader: View, Equatable {
     let setClarificationsShown: (Bool) -> Void
 
     static func == (a: Self, b: Self) -> Bool {
-        a.state == b.state && a.title == b.title && a.intent == b.intent && a.summary == b.summary
+        a.state == b.state && a.title == b.title && a.intent == b.intent && a.namedPaths == b.namedPaths
+            && a.summary == b.summary
             && a.requestShown == b.requestShown && a.clarificationsLinked == b.clarificationsLinked
             && a.clarificationsShown == b.clarificationsShown
     }
@@ -1647,6 +1650,14 @@ private struct DetailHeader: View, Equatable {
                     .background(Capsule().fill(.quaternary))
                     .accessibilityLabel("State: \(IntakeStatePill.stateName(state))")
                     .accessibilityIdentifier("intake-state-eyebrow")
+            }
+            if !namedPaths.isEmpty {
+                Text("Planning may read, read-only: " + namedPaths.joined(separator: ", "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("intake-named-paths")
             }
             if hasRequest || !summary.isEmpty {
                 WrappingRow(spacing: 18, lineSpacing: 4) {

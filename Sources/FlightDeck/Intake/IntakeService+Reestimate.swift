@@ -60,7 +60,8 @@ extension IntakeService {
             Self.logger.error("check=reestimate_schema_write_failed intake=\(id, privacy: .public) error=\(String(describing: error), privacy: .public)")
             return fail("the answer's schema could not be written")
         }
-        let turn = EstimatorTurn(seat: seat, project: project, schema: schema, account: billing?.ref, open: open)
+        let turn = EstimatorTurn(seat: seat, project: project, schema: schema, account: billing?.ref, open: open,
+                                 namedPaths: intake.namedPaths)
 
         var reply: EstimatorReply
         switch await estimatorTurn(turn, prompt: prompt, resume: nil) {
@@ -151,10 +152,11 @@ extension IntakeService {
     private func estimatorTurn(_ turn: EstimatorTurn, prompt: String,
                                resume: String?) async -> Result<EstimatorReply, EstimatorFailure> {
         let seat = turn.seat
+        let named = NamedPaths.split(turn.namedPaths)
         let request = HeadlessRequest(agent: seat.agent, model: seat.model, effort: seat.effort, cwd: turn.project,
-                                      readableDirs: [], prompt: prompt, schemaFile: turn.schema,
-                                      schemaJSON: Reestimate.schemaJSON, resumeSessionID: resume,
-                                      access: .readOnly, account: turn.account)
+                                      readableDirs: named.folders, prompt: prompt + NamedPaths.promptSection(turn.namedPaths),
+                                      schemaFile: turn.schema, schemaJSON: Reestimate.schemaJSON, resumeSessionID: resume,
+                                      access: .readOnly, account: turn.account, readableFiles: named.files)
         let out: (stdout: Data, stderr: String, exitCode: Int32)
         do {
             out = try await headless.run(HeadlessCommand.build(request), cwd: turn.project, account: request.account,
@@ -190,6 +192,8 @@ private struct EstimatorTurn {
     var schema: URL
     var account: AgentAccountRef?
     var open: Set<String>
+    /// What the intake's request named outside the project (`Intake.namedPaths`), readable.
+    var namedPaths: [String]
 }
 
 private struct EstimatorReply {
