@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { build } from 'esbuild';
 import { readFile } from 'node:fs/promises';
+import { hashJson } from '../src/engine/hash.ts';
 const transport = await build({ entryPoints: ['browser/native-fixture.ts'], bundle: true, write: false, format: 'iife' });
 const files = JSON.parse(await readFile('production/manifest.json', 'utf8')).files;
 const resourceBytes = Object.fromEntries(await Promise.all(Object.keys(files).map(async file => [file, (await readFile('production/' + file)).toString('base64')])));
@@ -115,4 +116,27 @@ test('R4 production shell stale batch preserves typing after composition drains'
   await expect(input).toHaveValue('new local input after IME');
   expect(await page.evaluate(() => (window as any).testHost.bundle.lastSeq)).toBe(3);
   expect(await page.evaluate(() => (window as any).testHost.receipts.size)).toBe(0);
+});
+
+// Ruling 2: history's own before/source captures are bookkeeping. The shell commands native and the page call refuse them.
+test('production shell: a history capture ID is refused by checkpoint.inspect, checkpoint.export and restore.preview, and never listed', async ({ page }) => {
+  await boot(page);
+  const revision = await page.evaluate(() => JSON.parse((window as any).flightdeckCanvas.inspect()).state.revision);
+  await apply(page, { eventId: 'seed', actorId: 'a', transactionId: 'seed', branchId: 'main', baseRevision: revision, scopeId: 'root', operations: [
+    { op: 'insert', parentId: 'root', beforeId: null, node: { id: 'sidebar', type: 'VStack', props: {}, children: [] } }] });
+  const c1 = await apply(page, { kind: 'scope.inspect', scopeId: 'sidebar' });
+  await apply(page, { kind: 'checkpoint.create', eventId: 'cp', actorId: 'a', checkpointId: 'C1', scopeId: 'sidebar', expectedRevision: c1.revision, label: 'C1', parentCheckpointId: null, capture: null });
+  const info = await apply(page, { kind: 'scope.inspect', scopeId: 'sidebar' });
+  await apply(page, { eventId: 'edit', actorId: 'a', transactionId: 'edit', branchId: info.branchId, baseRevision: info.revision, scopeId: 'sidebar', operations: [{ op: 'setProps', nodeId: 'sidebar', set: { gap: 4 }, unset: [] }] });
+  const scope = await apply(page, { kind: 'scope.inspect', scopeId: 'sidebar' });
+  const request = { eventId: 'restore', actorId: 'a', checkpointId: 'C1', scopeId: 'sidebar', expectedRevision: scope.revision, expectedScopeHash: scope.scopeHash, statePolicy: 'preserve-compatible', insertion: null };
+  const preview = await apply(page, { kind: 'restore.preview', request });
+  expect((await apply(page, { kind: 'restore.apply', request, planHash: preview.plan.planHash })).refusal).toBeUndefined();
+  const capture = `history-${hashJson({ eventId: 'restore', purpose: 'Before restore' })}`;
+  const now = await apply(page, { kind: 'scope.inspect', scopeId: 'sidebar' });
+  for (const command of [{ kind: 'checkpoint.inspect', checkpointId: capture }, { kind: 'checkpoint.export', checkpointId: capture },
+    { kind: 'restore.preview', request: { ...request, eventId: 'peek', checkpointId: capture, expectedRevision: now.revision, expectedScopeHash: now.scopeHash } }])
+    expect((await apply(page, command)).refusal?.code, JSON.stringify(command.kind)).toBe('checkpoint_internal');
+  expect(JSON.stringify(await apply(page, { kind: 'checkpoint.list' }))).not.toContain(capture);
+  expect((await apply(page, { kind: 'checkpoint.inspect', checkpointId: 'C1' })).refusal).toBeUndefined();   // a user checkpoint is unaffected
 });

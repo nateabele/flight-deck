@@ -216,7 +216,7 @@ final class SessionBudgetTests: XCTestCase {
             frames.append(frame)
             if !frame.continuesStream { done.fulfill() }
         }
-        await fulfillment(of: [done], timeout: 10)
+        await fulfillment(of: [done], timeout: InfraHarness.waitDeadline)
         return frames
     }
 

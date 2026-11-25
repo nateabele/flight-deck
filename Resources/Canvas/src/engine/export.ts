@@ -10,6 +10,8 @@ import { profiles } from '../kit/profiles.ts';
 import { createRenderPlan } from '../renderer/plan.ts';
 import { renderStaticPage } from '../renderer/static.ts';
 import { hashBytes } from '../host/storage.ts';
+import { PLAYER_FILES, PLAYER_FORMAT, playerDocument } from '../player/document.ts';
+import { renderPlayerHtml } from '../player/html.ts';
 // Export of ONE checkpoint: static, script-less pages (one per screen x viewport) beside the exact kit bytes the
 // checkpoint pinned. Nothing here reads the live document, so later edits cannot change it, and nothing falls back
 // to the bundled kit: a checkpoint whose pinned kit this build cannot draw (or whose bytes are gone) is refused with
@@ -17,6 +19,10 @@ import { hashBytes } from '../host/storage.ts';
 export const EXPORT_FORMAT = 'flightdeck-checkpoint-export';
 export const STATIC_STYLESHEET = 'assets/kit.css';
 export const MAX_PAGES = 256, MAX_HTML_BYTES = 8 * 1024 * 1024, MAX_ASSET_BYTES = 32 * 1024 * 1024;
+// An export that carries the player is meant to be opened from a phone's cache, so it is held to a smaller whole: every file and every byte.
+export const MAX_PLAYER_EXPORT_FILES = 64, MAX_PLAYER_EXPORT_BYTES = 10 * 1024 * 1024;
+/** The player script, already built. The shell embeds it; nothing here builds or fetches code. */
+export type PlayerBundle = { js: string };
 // The scripts are the engine and the live renderer; a static page needs neither, so neither is exported.
 const SHIPPED = new Set(['kit.css', 'kit-catalog.json', 'NOTICES.txt']);
 const IMPLICIT_SCREEN: Screen = { id: 'root', label: 'Document' };
@@ -24,9 +30,11 @@ const IMPLICIT_VIEWPORT: Viewport = { id: 'default', profile: 'default', width: 
 export type CheckpointExport = {
   checkpointId: string; treeHash: string; entry: string; pages: Record<string, string>;
   html: { path: string; html: string }[]; assets: { path: string; blobHash: string; byteLength: number }[]; checkpointJson: string;
+  /** Only with `options.player`: the player's entry file, one of the `html` files. */
+  player?: string;
 };
 const stable = (value: unknown) => new TextDecoder().decode(jsonBytes(value)) + '\n';
-export async function buildCheckpointExport(source: HydratedCheckpoint, read: (hash: string) => Promise<Uint8Array>, canvasId: string): Promise<CheckpointExport> {
+export async function buildCheckpointExport(source: HydratedCheckpoint, read: (hash: string) => Promise<Uint8Array>, canvasId: string, options: { player?: PlayerBundle } = {}): Promise<CheckpointExport> {
   const missing = (why: string) => fail('version_missing', `${why}; this checkpoint cannot be exported until its pinned resources are available (the current kit is never substituted)`);
   const record = source.checkpoint;
   let checkpoint: HydratedCheckpoint;
@@ -75,6 +83,16 @@ export async function buildCheckpointExport(source: HydratedCheckpoint, read: (h
     html.push({ path, html: page }); pages[`${screen.id}@${viewport.id}`] = path; files[path] = hashBytes(bytes);
   }
   const engine = bundledResourceDefinitions.find(d => d.resourceId === 'builtin.engine')!.version;
+  let player: Record<string, string> | undefined;
+  if (options.player) {
+    const document = playerDocument({ checkpointId: record.id, treeHash: record.treeHash, engineVersion: manifest.resources.find(p => p.file === 'shell.js')!.resource.version, rendererVersion: manifest.rendererVersion,
+      state, viewports, defaultViewport, interaction: checkpoint.interaction, stylesheet: STATIC_STYLESHEET });
+    const documentJson = stable(document as unknown as Json), pageWidth = document.viewports[0].width;
+    const playerHtml = renderPlayerHtml(documentJson, { title: record.label || record.id, stylesheet: STATIC_STYLESHEET, width: pageWidth });
+    const extra = [[PLAYER_FILES.entry, playerHtml], [PLAYER_FILES.index, playerHtml], [PLAYER_FILES.script, options.player.js], [PLAYER_FILES.document, documentJson]];
+    for (const [path, body] of extra) { html.push({ path, html: body }); files[path] = hashBytes(new TextEncoder().encode(body)); }
+    player = { entry: PLAYER_FILES.entry, index: PLAYER_FILES.index, script: PLAYER_FILES.script, document: PLAYER_FILES.document, format: PLAYER_FORMAT };
+  }
   const notices = assets.find(a => a.path === 'assets/NOTICES.txt')!;
   const entry = `${defaultScreen}@${defaultViewport}.html`;
   const checkpointJson = stable({
@@ -84,7 +102,12 @@ export async function buildCheckpointExport(source: HydratedCheckpoint, read: (h
     versions: { kit: manifest.kitVersion, renderer: manifest.rendererVersion, profiles: Object.keys(manifest.profiles).sort(), exporter: engine,
       engine: manifest.resources.find(p => p.file === 'shell.js')!.resource.version },
     licenses: [{ file: notices.path, sha256: notices.blobHash }],
-    screens, viewports, defaultScreen, defaultViewport, implicit: implicitScreens || implicitViewports, pages, entry,
+    screens, viewports, defaultScreen, defaultViewport, implicit: implicitScreens || implicitViewports, pages, entry, ...(player ? { player } : {}),
   } as unknown as Json);
-  return { checkpointId: record.id, treeHash: record.treeHash, entry, pages, html, assets, checkpointJson };
+  if (player) {
+    const bytes = html.reduce((sum, page) => sum + new TextEncoder().encode(page.html).length, 0) + assets.reduce((sum, asset) => sum + asset.byteLength, 0) + new TextEncoder().encode(checkpointJson).length;
+    if (html.length + assets.length + 1 > MAX_PLAYER_EXPORT_FILES) fail('export_too_large', `a player export holds at most ${MAX_PLAYER_EXPORT_FILES} files (${html.length + assets.length + 1} here); declare fewer screens or viewports`);
+    if (bytes > MAX_PLAYER_EXPORT_BYTES) fail('export_too_large', `a player export holds at most ${MAX_PLAYER_EXPORT_BYTES} bytes (${bytes} here)`);
+  }
+  return { checkpointId: record.id, treeHash: record.treeHash, entry: player ? PLAYER_FILES.index : entry, pages, html, assets, checkpointJson, ...(player ? { player: PLAYER_FILES.entry } : {}) };
 }

@@ -6,6 +6,7 @@ import { defaultEnvironment, environment } from '../kit/layout.ts';
 import type { Environment } from '../kit/layout.ts';
 import { prepareControl } from '../kit/controls.ts';
 import { DECLARATION_KEYS } from '../engine/screens.ts';
+import { flowsOf, navigateIssue } from './flow.ts';
 export type RenderNode = { node: PreviewNode; type: string; tag: string; identity: string; resetFingerprint: string[]; props: ReturnType<typeof prepareControl>; };
 export type RenderPlan = { state: DocumentState; nodes: Map<string, RenderNode>; };
 export function createRenderPlan(input: DocumentState): RenderPlan {
@@ -27,5 +28,7 @@ export function createRenderPlan(input: DocumentState): RenderPlan {
     for (const child of node.children) visit(child, type, env);
   };
   visit(state.rootId, null, defaultEnvironment);
+  // A flow link is a reference to a screen of this document, refused here with the other structural errors, before anything is drawn.
+  for (const { from, to } of flowsOf(state)) { const issue = navigateIssue(state, to); if (issue) throw new Error(`invalid_navigate: ${from} -> ${to}; ${issue}`); }
   return { state, nodes };
 }

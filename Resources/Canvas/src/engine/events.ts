@@ -8,6 +8,7 @@ import { adopt } from './tree.ts';
 import { checkpointRecordSchema } from './checkpoints.ts';
 import type { HydratedCheckpoint } from './checkpoints.ts';
 import { restorePreviewSchema, planRestore, applyRestore, currentScopeHash } from './restore.ts';
+import type { RollbackRetention } from './restore.ts';
 import { captureDependencies, dependencyHash, registerDependency } from './dependencies.ts';
 import type { Resource, Action, Json, InteractionSnapshot } from './protocol.ts';
 import { validateKitManifest } from '../kit/resources.ts';
@@ -94,6 +95,12 @@ export function advance(state: DocumentState, event: EventEnvelope, checkpoints:
 export const chainDigest = (previous: string, event: EventEnvelope) => hashJsonTrusted({ previous, event: hashJsonTrusted(event as unknown as Json) });
 /** One full document state is kept per this many events; any other revision is rebuilt from the nearest one on demand. */
 export const KEYFRAME_EVERY = 32;
+/** The incarnation an ID had at journal position `at`: its last change at or before it, or 0 (the initial document's). */
+function incarnationAt(changes: [number, number][] | undefined, at: number): number {
+  let value = 0;
+  for (const [position, incarnation] of changes ?? []) { if (position > at) break; value = incarnation; }
+  return value;
+}
 /**
  * Incremental, validating replay. `apply` checks one event against everything before it and advances; a caller that must not
  * commit an event until storage accepts it validates against `fork()`, which is a cheap copy of the bookkeeping (never of
@@ -117,6 +124,7 @@ export class Replayer {
   private resources = new Map<string, Resource>(); private actions = new Map<string, Action>();
   private seenCheckpoints = new Map<string, HydratedCheckpoint>(); private scopedHeads = new Map<string, string>();
   private annotationVersions = new Map<string, Set<string>>();
+  private timeline: { done: number; byId: Map<string, [number, number][]> } | undefined;
   private registered = new Map<string, Resource | Action>();
   private captured = new Map<string, { revision: string; control: InteractionSnapshot['controls'][number] }>();
   private index = new Map<string, number>(); private keyframes = new Map<number, DocumentState>();
@@ -151,6 +159,102 @@ export class Replayer {
     return next;
   }
   /** The state after the last event that left the document at `revision`, rebuilt from the nearest keyframe. */
+  /**
+   * What a rollback to `source` leaves tombstoned, from the journal so far. These records, and only these, keep a removed node ID tombstoned:
+   * - a checkpoint made by `checkpoint.create`: every node ID in it, and every node its dependencies reference (external and inherited cross-node edges), on any branch;
+   * - an annotation: its `nodeId` and its `fallback.ancestry` IDs;
+   * - a sent comment (`feedback.sent`, the delivery outbox's frozen context): its selection node and its threads' `nodeId` and ancestry.
+   * The before/source captures history takes of itself (`history-` checkpoints, carried by `restore.applied` lineage and `history.applied`) do NOT count. That is an explicit,
+   * approved exception: the maintainer's ruling "Bookkeeping, not public" (rollback-ids brief, Ruling 2; Kepler P2-2). They are rollback bookkeeping, never public: every public
+   * entry point that takes a checkpoint ID refuses one (`CanvasEngine.requireUserCheckpoint`, code `checkpoint_internal`), and only undo and history apply read them. Counting
+   * them would hold every abandoned node, so no rollback could free an ID.
+   */
+  rollbackRetention(source: HydratedCheckpoint): RollbackRetention {
+    const referenced = new Set<string>(), thread = (t: Annotation) => { referenced.add(t.nodeId); for (const id of t.fallback.ancestry) referenced.add(id); };
+    for (const event of this.events) {
+      if (event.kind === 'checkpoint.created') {
+        for (const id of Object.keys(event.payload.nodes)) referenced.add(id);
+        // The nodes its semantic dependencies point at (external and inherited references) are not in its node set but it still names them.
+        const held = this.seenCheckpoints.get(event.payload.id)?.dependencies;
+        for (const ref of held?.nodeReferences ?? []) referenced.add(ref.to);
+        for (const id of held?.inheritedContext.nodeRefs ?? []) referenced.add(id);
+      }
+      else if (event.kind === 'annotation.changed') thread(event.payload);
+      else if (event.kind === 'feedback.sent') {
+        const { selection, threads } = event.originalIntent.context;
+        if (selection) referenced.add(selection.nodeId);
+        threads.forEach(thread);
+      }
+    }
+    // Where each span-deleted ID was when it was deleted. An ID's tombstone may be one of several (a rollback frees an ID, which can then be deleted again), so
+    // the deletion that counts is the LATEST event whose result tombstones it and whose pre-state did not. Within a mutation the operations are replayed in order
+    // over the pre-state's parent links, so a node moved out and removed in one command locates as outside. An ID the journal cannot place stays out of the answer.
+    const deletedWithin = (scopeId: string, ids: readonly string[]) => {
+      const pending = new Set(ids), inside = new Set<string>();
+      const within = (parents: Map<string, string>, id: string) => { for (let at: string | undefined = id; at !== undefined; at = parents.get(at)) if (at === scopeId) return true; return false; };
+      for (let i = this.events.length - 1; i >= 0 && pending.size; i--) {
+        const event = this.events[i];
+        if (event.kind !== 'mutation' && event.kind !== 'restore.applied' && event.kind !== 'history.applied') continue;
+        if (event.kind === 'mutation' && !event.payload.operations.some(op => op.op === 'remove')) continue;
+        const before = this.stateAt(event.baseRevision), after = this.stateAt(event.revision);
+        if (!before || !after) continue;
+        const was = new Set(before.tombstones), now = new Set(after.tombstones);
+        const here = [...pending].filter(id => now.has(id) && !was.has(id));
+        if (!here.length) continue;
+        const parents = new Map<string, string>(), kids = new Map<string, string[]>();
+        for (const node of Object.values(before.nodes)) { kids.set(node.id, [...node.children]); for (const child of node.children) parents.set(child, node.id); }
+        const found = new Set<string>();
+        if (event.kind === 'mutation') {
+          const subtree = (id: string): string[] => [id, ...(kids.get(id) ?? []).flatMap(subtree)];
+          for (const op of event.payload.operations) {
+            if (op.op === 'insert') { parents.set(op.node.id, op.parentId); kids.set(op.node.id, []); kids.set(op.parentId, [...(kids.get(op.parentId) ?? []), op.node.id]); }
+            else if (op.op === 'move' || op.op === 'remove') {
+              const from = parents.get(op.nodeId);
+              if (from !== undefined) kids.set(from, (kids.get(from) ?? []).filter(id => id !== op.nodeId));
+              if (op.op === 'move') { parents.set(op.nodeId, op.parentId); kids.set(op.parentId, [...(kids.get(op.parentId) ?? []), op.nodeId]); }
+              else for (const id of subtree(op.nodeId)) if (here.includes(id) && !found.has(id)) { found.add(id); if (within(parents, id)) inside.add(id); }
+            }
+          }
+        } else for (const id of here) if (Object.hasOwn(before.nodes, id)) { found.add(id); if (within(parents, id)) inside.add(id); }
+        for (const id of found) pending.delete(id);
+        // An ID this event tombstoned that the walk never reached is unplaceable; it is the current lifetime, so it stays retired.
+        for (const id of here) pending.delete(id);
+      }
+      return inside;
+    };
+    return { referenced, baseTombstones: this.stateAt(source.checkpoint.revision)?.tombstones ?? null, deletedWithin };
+  }
+  /**
+   * Whether `nodeId` as it is now is the node that existed at `subjectRevision`: the same incarnation. An incarnation is named by the journal position of the event that made it:
+   * a mutation's insert of the ID starts a new one, and a restore, undo, history apply or branch adoption that brings the ID back gives it the incarnation it had in the source
+   * it restores from (the source's revision S: `incarnationAt(S)`). A removal leaves nothing to track, since only an insert or a restore can bring an ID back. The initial
+   * document's nodes are incarnation 0. So an anchor made against incarnation B is orphaned once undo restores incarnation A, and a late anchor of A attaches again. Nothing
+   * is stored in the document; it is derived from the journal prefix, so replay and sealed-snapshot recovery agree. Journals recorded before rollbacks freed IDs never insert an ID twice and
+   * restore it only from its own incarnation, so for them this is always true.
+   */
+  sameIncarnation(nodeId: string, subjectRevision: string): boolean {
+    const at = this.index.get(subjectRevision);
+    if (at === undefined) return true;
+    const changes = this.incarnations().byId.get(nodeId);
+    return incarnationAt(changes, at) === incarnationAt(changes, Infinity);
+  }
+  /** Per ID, the (journal position, incarnation) changes in order; extended event by event, never rebuilt. */
+  private incarnations() {
+    const timeline = this.timeline ??= { done: 0, byId: new Map<string, [number, number][]>() };
+    for (; timeline.done < this.events.length; timeline.done++) {
+      const event = timeline.done, position = event + 1, e = this.events[event];
+      const set = (id: string, incarnation: number) => { const list = timeline.byId.get(id) ?? []; list.push([position, incarnation]); timeline.byId.set(id, list); };
+      const restored = (scopeId: string, operations: readonly { op: string; node?: { id: string } }[], sourceId: string) => {
+        const source = this.checkpoints.get(sourceId)?.checkpoint.revision, sourceAt = source === undefined ? undefined : this.index.get(source);
+        if (sourceAt === undefined) return;
+        for (const id of new Set([scopeId, ...operations.flatMap(op => op.op === 'insert' && op.node ? [op.node.id] : [])])) set(id, incarnationAt(timeline.byId.get(id), sourceAt));
+      };
+      if (e.kind === 'mutation') for (const op of e.payload.operations) { if (op.op === 'insert') set(op.node.id, position); }
+      else if (e.kind === 'restore.applied') restored(e.originalIntent.request.scopeId, e.payload.plan.operations, e.payload.sourceCheckpointId);
+      else if (e.kind === 'history.applied' && e.payload.plan.restore) restored(e.scopeId, e.payload.plan.restore.operations, e.payload.sourceCheckpointId);
+    }
+    return timeline;
+  }
   stateAt(revision: string): DocumentState | undefined {
     const at = this.index.get(revision);
     return at === undefined ? undefined : this.stateAtPosition(at);
@@ -315,7 +419,7 @@ export class Replayer {
       const intent = event.originalIntent, request = intent.request, c = this.seenCheckpoints.get(request.checkpointId);
       if (!c || request.eventId !== event.eventId || request.actorId !== event.actorId || request.scopeId !== event.scopeId || event.transactionId !== event.eventId || event.payload.sourceCheckpointId !== c.checkpoint.id || event.payload.previousEntryId !== (this.scopedHeads.get(request.scopeId) ?? null)) fail('identity', 'restore intent/provenance mismatch');
       const pinnedKit = event.payload.plan.dependencyResolution.kit;
-      const plan = planRestore(state, c, request, { resources: [...this.resources.values()], actions: [...this.actions.values()], kit: pinnedKit ? validateKitManifest(pinnedKit, 'retained') : null }, event.payload.plan.discardedState, event.payload.plan.dependencyResolution.schemaVersion);
+      const plan = planRestore(state, c, request, { resources: [...this.resources.values()], actions: [...this.actions.values()], kit: pinnedKit ? validateKitManifest(pinnedKit, 'retained') : null }, event.payload.plan.discardedState, event.payload.plan.dependencyResolution.schemaVersion, event.payload.plan.released && this.rollbackRetention(c));
       if (intent.planHash !== plan.planHash || hashJson(plan as unknown as Json) !== hashJson(event.payload.plan as unknown as Json)) fail('hash', 'restore plan differs');
       const next = applyRestore(state, c, plan);
       if (event.payload.lineage) {
@@ -359,8 +463,8 @@ export class Replayer {
       const pinned = p.plan.restore?.dependencyResolution.kit ?? null;
       if (p.source && request.direction !== 'branch' && !(['back', 'forward', 'select'].includes(request.direction) && selectHistoryTarget(state, projection, request).synthetic)) fail('identity', 'unexpected embedded history source');
       const restoreRequest = { eventId: request.eventId, actorId: request.actorId, checkpointId: source.checkpoint.id, scopeId: request.scopeId, expectedRevision: request.expectedRevision, expectedScopeHash: currentScopeHash(state, request.scopeId), statePolicy: request.statePolicy, insertion: request.insertion };
-      const restore = p.plan.restore ? planRestore(state, source, restoreRequest, this.environment(pinned), p.plan.restore.discardedState, p.plan.restore.dependencyResolution.schemaVersion) : undefined;
-      const plan = planHistory(state, source, request, cursorId, this.environment(pinned), restore);
+      const restore = p.plan.restore ? planRestore(state, source, restoreRequest, this.environment(pinned), p.plan.restore.discardedState, p.plan.restore.dependencyResolution.schemaVersion, (p.plan.restore.released ?? p.plan.released) && this.rollbackRetention(source)) : undefined;
+      const plan = planHistory(state, source, request, cursorId, this.environment(pinned), restore, (p.plan.restore?.released ?? p.plan.released) && this.rollbackRetention(source));
       if (intent.planHash !== plan.planHash || hashJson(plan as unknown as Json) !== hashJson(p.plan as unknown as Json) || hashJson(p.branch) !== hashJson(forkRecord(state, event.eventId, sourceId, 'Restore'))) fail('hash', 'history plan/branch differs');
       const next = applyHistory(state, source, plan); next.branchId = p.branch.id;
       if (next.revision !== event.revision) fail('hash', 'history revision differs');
@@ -380,7 +484,7 @@ export class Replayer {
       }
       if (event.kind === 'feedback.sent') {
         const c = event.originalIntent;
-        validateFrozenFeedback(c.context, event.canvasId, this.annotations, (revision, nodeId) => { const at = this.stateAt(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId)); }, thread => this.annotationVersions.get(thread.threadId)?.has(hashJson(thread)) ?? false);
+        validateFrozenFeedback(c.context, event.canvasId, this.annotations, (revision, nodeId) => { const at = this.stateAt(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId) && (!Object.hasOwn(state.nodes, nodeId) || this.sameIncarnation(nodeId, revision))); }, thread => this.annotationVersions.get(thread.threadId)?.has(hashJson(thread)) ?? false);
         const named = c.context.checkpointId;
         if (named && this.seenCheckpoints.get(named)?.checkpoint.revision !== c.context.subjectRevision) fail('feedback-context', 'context names a checkpoint that is not of its subject revision');
         if (event.eventId !== c.eventId || event.actorId !== c.actorId || event.scopeId !== state.rootId || event.transactionId !== c.eventId || hashJson(c.descriptor) !== hashJson(event.payload) || hashBytes(contextBytes(c.context)) !== c.descriptor.contextHash || c.descriptor.action === 'revise-selection' && !c.context.selection || c.context.action !== undefined && c.context.action !== c.descriptor.action) fail('feedback-context', 'feedback intent/descriptor differs');

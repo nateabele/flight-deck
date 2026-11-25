@@ -464,10 +464,21 @@ final class InfraHarness {
     /// What `env.baseEnvironment` answers; a test may make it slow or record where it ran.
     var baseEnvironment: @Sendable () async -> [String: String] = { ["PATH": "/usr/bin:/bin:/login/shell/bin"] }
 
+    /// How long a fake `tofu` or `tailscale` may take to answer. Production's short limits tell a
+    /// wedged tool from a working one; here every tool is a shell script, and on a loaded full run
+    /// starting one took longer than those limits, which read as "missing" or "not running".
+    nonisolated static let processTimeout: TimeInterval = 60
+    /// How long a test waits for something that runs in its own task (a timer-driven pass, a
+    /// streamed reply). A deadline, so it costs nothing when the thing happens; generous, because
+    /// on a loaded full run a pass that takes milliseconds alone took seconds.
+    nonisolated static let waitDeadline: TimeInterval = 60
+
     lazy var service: InfraService = InfraService(registry: registry, ledger: ledger, budgets: budgets, provenance: provenance,
                                                   hosts: hosts, env: environment())
 
-    init() throws {
+    /// `tofuProbeDelay` slows the fake `tofu`'s version check, as a loaded machine slows the
+    /// start of every process.
+    init(tofuProbeDelay: TimeInterval = 0) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("infra-h-\(UUID().uuidString)")
         repo = root.appendingPathComponent("repo")
         let presets = root.appendingPathComponent("presets")
@@ -483,11 +494,12 @@ final class InfraHarness {
         provenance = ResourceProvenance(fileURL: root.appendingPathComponent("infra-provenance.json"))
         hosts = HostService(registry: HostRegistry(fileURL: root.appendingPathComponent("hosts.json"), secrets: InMemoryHostSecretStore()),
                             controllerName: "test-mac", dial: dialer, clock: clock)
-        tailnet = TailnetIntegration(cli: nil, http: FakeHTTP(), secrets: MemoryTailnetSecrets())
-        let tofuBinary = try FakeExecutable.make("tofu", script: "echo 'OpenTofu v1.8.11'")
+        tailnet = TailnetIntegration(cli: nil, http: FakeHTTP(), secrets: MemoryTailnetSecrets(), cliTimeout: Self.processTimeout)
+        let tofuBinary = try FakeExecutable.make("tofu", script: "sleep \(tofuProbeDelay); echo 'OpenTofu v1.8.11'")
         resolver = ToolResolver(searchPath: [tofuBinary.deletingLastPathComponent()], managedRoot: root.appendingPathComponent("tools"),
                                 runner: SystemCommandRunner(), downloader: ToolResolverTests.NoDownload(),
-                                environment: ["PATH": "/usr/bin:/bin"], spaceFreeRoot: root.appendingPathComponent("tools-nospace"))
+                                versionTimeout: Self.processTimeout, environment: ["PATH": "/usr/bin:/bin"],
+                                spaceFreeRoot: root.appendingPathComponent("tools-nospace"))
     }
 
     deinit { try? FileManager.default.removeItem(at: root) }
@@ -517,7 +529,9 @@ final class InfraHarness {
             controllerName: "test-mac",
             controllerID: controllerID,
             now: { [clock] in clock.now },
-            budget: { [unowned self] in self.budget },
+            // Weak: an `up` a test left running (its wait gave up) can outlive the harness, and
+            // an unowned read here then crashed the whole xctest process.
+            budget: { [weak self] in self?.budget ?? .default },
             notifier: hookNotifier,
             onOnline: spawner,
             seeder: seeder,
@@ -545,9 +559,10 @@ final class InfraHarness {
 
     /// A running tailnet with an OAuth client for it, on which the machine `fd-<name>` has
     /// joined with `nodeIP`.
-    func tailnetAvailable(nodeIP: String) {
+    /// `cliDelay` slows each run of the fake `tailscale`, as a loaded machine does.
+    func tailnetAvailable(nodeIP: String, cliDelay: TimeInterval = 0) {
         let status = #"{"BackendState":"Running","CurrentTailnet":{"Name":"example-tailnet.ts.net"},"Self":{"TailscaleIPs":["100.64.0.2"]}}"#
-        let cli = try! FakeExecutable.make("tailscale", script: "echo '\(status)'")
+        let cli = try! FakeExecutable.make("tailscale", script: "sleep \(cliDelay); echo '\(status)'")
         let api = "https://api.tailscale.com/api/v2/"
         let http = FakeHTTP(responses: [
             api + "oauth/token": #"{"access_token":"tok"}"#,
@@ -556,7 +571,7 @@ final class InfraHarness {
             api + "device/7": "",
         ])
         tailnet = TailnetIntegration(cli: cli, http: http, secrets: MemoryTailnetSecrets(
-            TailscaleOAuthClient(id: "k", secret: "s", tailnet: "example-tailnet.ts.net")))
+            TailscaleOAuthClient(id: "k", secret: "s", tailnet: "example-tailnet.ts.net")), cliTimeout: Self.processTimeout)
     }
 
     /// `fd.auto.tfvars.json` as `up` wrote it.
@@ -698,7 +713,7 @@ final class CloudSetupHarness {
             cli = try Self.runningCLI(local)
         }
         secrets = MemoryTailnetSecrets(client)
-        tailnet = TailnetIntegration(cli: cli, http: http, secrets: secrets)
+        tailnet = TailnetIntegration(cli: cli, http: http, secrets: secrets, cliTimeout: InfraHarness.processTimeout)
         infra.tailnet = tailnet
     }
 

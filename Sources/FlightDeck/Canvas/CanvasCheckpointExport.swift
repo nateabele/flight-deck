@@ -12,6 +12,8 @@ struct CanvasCheckpointExportPlan {
     struct Asset { let path: String; let blobHash: String; let byteLength: Int }
     static let maxPages = 256, maxHTMLBytes = 8 * 1024 * 1024, maxAssets = 64, maxAssetBytes = 32 * 1024 * 1024, maxManifestBytes = 32 * 1024 * 1024
     static let manifestName = "checkpoint.json"
+    /// With the player: exactly these four files join the pages (`index.html` is `player.html` under the name the phone viewer opens first), and the whole export holds at most this many files and bytes.
+    static let playerNames = ["index.html", "player.html", "player.js", "document.json"], playerEntry = "player.html", playerIndex = "index.html", maxPlayerFiles = 64, maxPlayerBytes = 10 * 1024 * 1024
     let checkpointId: String
     let treeHash: String
     let entry: String
@@ -36,7 +38,7 @@ struct CanvasCheckpointExportPlan {
             }
         }
     }
-    init(reply: String, canvas: String, document: String) throws {
+    init(reply: String, canvas: String, document: String, player: Bool = false) throws {
         func refuse(_ why: String) -> CanvasControlError { CanvasControlError(code: "export_invalid", message: "The engine's export plan was refused: \(why).") }
         let value = try CanvasJSON.parse(Data(reply.utf8), maxBytes: Self.maxHTMLBytes + Self.maxManifestBytes + 1024 * 1024)
         guard let id = value["checkpointId"]?.text, let tree = value["treeHash"]?.text, CanvasBlobStore.validHash(tree), let entry = value["entry"]?.text,
@@ -44,11 +46,18 @@ struct CanvasCheckpointExportPlan {
         guard !html.isEmpty, html.count <= Self.maxPages, assets.count <= Self.maxAssets, manifest.utf8.count <= Self.maxManifestBytes else { throw refuse("counts") }
         var total = 0
         pages = try html.map { page in
-            guard let path = page["path"]?.text, let body = page["html"]?.text, Self.isSafe(path), !path.contains("/"), path.hasSuffix(".html"), path.contains("@") else { throw refuse("page name") }
+            guard let path = page["path"]?.text, let body = page["html"]?.text, Self.isSafe(path), !path.contains("/"),
+                  (player && Self.playerNames.contains(path)) || (path.hasSuffix(".html") && path.contains("@")) else { throw refuse("page name") }
             total += body.utf8.count
             return Page(path: path, html: body)
         }
-        guard total <= Self.maxHTMLBytes else { throw refuse("page bytes") }
+        guard total <= (player ? Self.maxPlayerBytes : Self.maxHTMLBytes) else { throw refuse("page bytes") }
+        // The plan names its player exactly when this request asked for it, and then carries all three files and no other non-page file.
+        guard value["player"]?.text == (player ? Self.playerEntry : nil), !player || Set(Self.playerNames).isSubset(of: pages.map(\.path)) else { throw refuse("the player files do not match the request") }
+        if player {
+            // The entry of a player export is index.html, and it is player.html's bytes exactly.
+            guard entry == Self.playerIndex, pages.first(where: { $0.path == Self.playerIndex })?.html == pages.first(where: { $0.path == Self.playerEntry })?.html else { throw refuse("a player export's entry is index.html, identical to player.html") }
+        }
         var assetTotal = 0
         self.assets = try assets.map { asset in
             guard let path = asset["path"]?.text, path.hasPrefix("assets/"), Self.isSafe(path), let hash = asset["blobHash"]?.text, CanvasBlobStore.validHash(hash),
@@ -57,6 +66,9 @@ struct CanvasCheckpointExportPlan {
             return Asset(path: path, blobHash: hash, byteLength: Int(length))
         }
         guard assetTotal <= Self.maxAssetBytes else { throw refuse("asset bytes") }
+        if player {
+            guard pages.count + self.assets.count + 1 <= Self.maxPlayerFiles, total + assetTotal + manifest.utf8.count <= Self.maxPlayerBytes else { throw refuse("a player export holds at most \(Self.maxPlayerFiles) files and \(Self.maxPlayerBytes) bytes") }
+        }
         // Names must stay unique on a case-insensitive disk too, and all of this is decided before the first byte is written.
         let names = (pages.map(\.path) + self.assets.map(\.path) + [Self.manifestName]).map { $0.lowercased() }
         guard Set(names).count == names.count, pages.contains(where: { $0.path == entry }) else { throw refuse("duplicate name (ignoring case) or entry") }

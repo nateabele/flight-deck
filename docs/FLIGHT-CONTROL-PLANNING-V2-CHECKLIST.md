@@ -128,7 +128,7 @@ Needs a real Mac with Canvas on (Settings → Devices), an intake with a comp, a
 
 ### Phone: interactive comps (wave 2 player)
 
-Blocked until the canvas's atomic stream (W2A-17: agents make no comps) and the canvas player's merge. Needs a build that has the canvas player (`flightdeck canvas --help` lists `--player`) and a comp made after it, with at least two screens joined by a `navigate` control.
+Blocked until the canvas's atomic stream (W2A-17: agents make no comps); the canvas player has merged (`integrate/canvas-player-3`). Needs a build that has the canvas player (`flightdeck canvas --help` lists `--player`) and a comp made after it, with at least two screens joined by a `navigate` control.
 
 - [ ] Unverified. The comp's card shows the comp at its first screen, live, and a tap on the card opens the viewer (the card's own controls do not respond).
 - [ ] Unverified. In the viewer, tapping a button, list row or segment that names another screen switches to that screen at once, with no reload flash.

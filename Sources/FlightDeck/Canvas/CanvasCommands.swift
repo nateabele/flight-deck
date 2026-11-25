@@ -12,6 +12,7 @@ enum CanvasCommands {
             throw CanvasControlError(code: "canvas_request", message: "Unsupported Canvas transport version or operation.")
         }
         let writes = ["export-checkpoint", "snapshot"].contains(request.operation)
+        guard request.player == nil || request.operation == "export-checkpoint" else { throw CanvasStorageError.invalid("player on a non-export operation") }
         if request.operation == "create" {
             guard request.canvasId == nil, request.json == nil, request.checkpointId == nil, request.out == nil, request.screens == nil, request.viewports == nil, request.after == nil, request.limit == nil,
                   (request.intake == nil) == (request.visual == nil), request.intake == nil || request.session == nil,

@@ -442,7 +442,12 @@ public struct CanvasCompMaker: CanvasCompMaking {
             guard let name, !name.contains("/"), !name.hasPrefix(".") else { return false }
             return FileManager.default.fileExists(atPath: export.appendingPathComponent(name).path)
         } ? entryName : nil
-        return ExportManifest(screens: screens, viewports: viewports, defaultScreen: defaultScreen, defaultViewport: defaultViewport, entry: entry,
+        // A player export also writes `index.html` (the player's own page, named in `player.index`): the phone opens that, so it
+        // is the revision's entry. `checkpoint.json`'s `entry` stays the static default page for a reader without the player.
+        let index = declared?["index"] as? String
+        let opened = player != nil && index == "index.html" && FileManager.default.fileExists(atPath: export.appendingPathComponent("index.html").path)
+            ? "index.html" : entry
+        return ExportManifest(screens: screens, viewports: viewports, defaultScreen: defaultScreen, defaultViewport: defaultViewport, entry: opened,
                               player: player)
     }
 

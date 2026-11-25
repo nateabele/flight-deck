@@ -22,6 +22,7 @@ import type { HistoryPlan } from './branches.ts';
 import { captureKitResources, validateKitManifest } from '../kit/resources.ts';
 import { declarationOf } from './screens.ts';
 import { buildCheckpointExport, STATIC_STYLESHEET } from './export.ts';
+import type { PlayerBundle } from './export.ts';
 import { renderStaticPage } from '../renderer/static.ts';
 import { createRenderPlan } from '../renderer/plan.ts';
 
@@ -47,6 +48,14 @@ export class CanvasEngine {
   private requestIndex = new Map<string, RequestRecord>();
   private eventIndex = new Map<string, EventEnvelope>();
   private checkpointIndex = new Map<string, HydratedCheckpoint>();
+  /**
+   * History's before/source captures (`history-…`, made by restore, history and undo commits) sit in the index beside user checkpoints, and the index has no origin field,
+   * so a user checkpoint is one a `checkpoint.created` event made (a user ID that merely looks like `history-…` is a user checkpoint). A capture is rollback bookkeeping, not
+   * public (the maintainer's ruling "Bookkeeping, not public", rollback-ids brief Ruling 2): no path that takes a checkpoint ID from a caller may use one. Undo and history apply read them internally.
+   */
+  private requireUserCheckpoint(id: string) {
+    if (this.checkpointIndex.has(id) && !this.current.events.some(e => e.kind === 'checkpoint.created' && e.payload.id === id)) fail('checkpoint_internal', 'history captures are internal rollback bookkeeping; name a checkpoint you created');
+  }
   private historyPreviews = new Map<string, { plan: HistoryPlan; source: HydratedCheckpoint; blobs: BlobWrite[] }>();
   private previews = new Map<string, RestorePreview>();
   private uncertainAppend = false;
@@ -84,7 +93,7 @@ export class CanvasEngine {
   }
   /** Committed events whose producer-chosen IDs start with `prefix`, for a producer that binds a family of steps to one intent. */
   committedEventsWithPrefix(prefix: string) { return [...this.eventIndex.values()].filter(e => e.eventId.startsWith(prefix)).map(e => ({ eventId: e.eventId, seq: e.seq, revision: e.revision })); }
-  get annotations() { return annotationView(this.threads().values(), this.current.state); }
+  get annotations() { return annotationView(this.threads().values(), this.current.state, (nodeId, revision) => this.replayer.sameIncarnation(nodeId, revision)); }
   feedbackContext(messageId: string) { const event = this.current.events.find(e => e.kind === 'feedback.sent' && e.payload.messageId === messageId); return event?.kind === 'feedback.sent' ? structuredClone(event.originalIntent.context) : null; }
   get feedback() { return structuredClone(this.current.events.flatMap(e => e.kind === 'feedback.sent' ? [e.payload] : [])); }
   private subject(revision: string) { return this.replayer.stateAt(revision); }
@@ -93,7 +102,7 @@ export class CanvasEngine {
     // The latest retained checkpoint of the subject revision, so a message can name what was reviewed.
     const checkpointId = this.checkpoints.filter(c => c.revision === subjectRevision).at(-1)?.id;
     const frozen = freezeFeedback(this.canvasId, subjectRevision, selection, threads, action, checkpointId);
-    validateFrozenFeedback(frozen.context, this.canvasId, this.threads(), (revision, nodeId) => { const at = this.subject(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId)); });
+    validateFrozenFeedback(frozen.context, this.canvasId, this.threads(), (revision, nodeId) => { const at = this.subject(revision); return !!at && (!nodeId || Object.hasOwn(at.nodes, nodeId) && (!Object.hasOwn(this.current.state.nodes, nodeId) || this.replayer.sameIncarnation(nodeId, revision))); });
     return frozen;
   }
   get state(): DocumentState { return structuredClone(this.current.state); }
@@ -152,6 +161,7 @@ export class CanvasEngine {
     const request = structuredClone(input);
     return this.serialize(async () => {
       await this.verified();
+      this.requireUserCheckpoint(request.checkpointId);
       const c = this.checkpointIndex.get(request.checkpointId); if (!c) fail('identity', 'unknown checkpoint');
       const plan = await this.deriveRestore(c, request);
       this.previews.set(plan.planHash, structuredClone(plan));
@@ -162,6 +172,7 @@ export class CanvasEngine {
   inspectCheckpoint(id: string) {
     return this.serialize(async () => {
       await this.verified();
+      this.requireUserCheckpoint(id);
       const checkpoint = this.checkpointIndex.get(id);
       if (!checkpoint) fail('identity', 'unknown checkpoint');
       const reasons = compareDependencies(checkpoint.dependencies, await this.dependencies(), this.current.state, new Set(Object.keys(checkpoint.nodes))).map(c => c.explanation);
@@ -193,12 +204,13 @@ export class CanvasEngine {
       html: renderStaticPage(state, { screenId: screen.id, viewport, title: `${screen.label} (${viewport.id})`, stylesheet: STATIC_STYLESHEET }, createRenderPlan(state)) };
   }
   /** Read-only: pages, assets and checkpoint.json of one retained checkpoint. Never touches the head, a branch or the journal. */
-  exportCheckpoint(id: string) {
+  exportCheckpoint(id: string, options: { player?: PlayerBundle } = {}) {
     return this.serialize(async () => {
       await this.verified();
+      this.requireUserCheckpoint(id);
       const checkpoint = this.checkpointIndex.get(id);
       if (!checkpoint) fail('checkpoint_missing', `no checkpoint named ${id}`);
-      return buildCheckpointExport(checkpoint, hash => this.host.getBlob(this.canvasId, hash), this.canvasId);
+      return buildCheckpointExport(checkpoint, hash => this.host.getBlob(this.canvasId, hash), this.canvasId, options);
     });
   }
   private projection() { return this.replayer.projector; }
@@ -256,7 +268,7 @@ export class CanvasEngine {
       eventId: request.eventId, actorId: request.actorId, checkpointId: selected.source.checkpoint.id, scopeId: request.scopeId,
       expectedRevision: request.expectedRevision, expectedScopeHash: Object.hasOwn(this.current.state.nodes, request.scopeId) ? hashScope(this.current.state, request.scopeId) : hashJson(null),
       statePolicy: request.statePolicy, insertion: request.insertion }, selected.blobs) : undefined;
-    const plan = planHistory(this.current.state, selected.source, request, selected.cursorId, await this.dependencies(), restore);
+    const plan = planHistory(this.current.state, selected.source, request, selected.cursorId, await this.dependencies(), restore, this.replayer.rollbackRetention(selected.source));
     if (!plan.conflicts.length) this.options.preflight?.(applyHistory(this.current.state, selected.source, plan));
     return { ...selected, plan };
   }
@@ -275,7 +287,8 @@ export class CanvasEngine {
     return { before: this.state, after: selected.plan.conflicts.length ? null : applyHistory(this.current.state, selected.source, selected.plan) };
   }
   private async deriveRestore(c: HydratedCheckpoint, request: RestoreRequest, ephemeral: BlobWrite[] = []): Promise<RestorePreview> {
-    let plan = planRestore(this.current.state, c, request, await this.dependencies());
+    const retention = this.replayer.rollbackRetention(c);
+    let plan = planRestore(this.current.state, c, request, await this.dependencies(), [], 2, retention);
     try { const pending = new Map(ephemeral.map(b => [b.hash, b.bytes])); await loadCheckpoint(c.checkpoint, async hash => pending.get(hash) ?? await this.host.getBlob(this.canvasId, hash)); }
     catch (error) { plan.conflicts.push({ code: 'dependency', nodeIds: [], explanation: `missing/corrupt checkpoint resource: ${String(error)}; read-only/export or explicit migration required` }); }
     if (!plan.conflicts.length) {
@@ -284,7 +297,7 @@ export class CanvasEngine {
         this.options.preflight?.(candidate);
         if (this.options.previewInteraction) {
           const discards = await this.options.previewInteraction(this.current.state.revision, candidate, request.scopeId, plan.interaction);
-          plan = planRestore(this.current.state, c, request, await this.dependencies(), discards);
+          plan = planRestore(this.current.state, c, request, await this.dependencies(), discards, 2, retention);
         }
       } catch (error) { plan.conflicts.push({ code: 'stale', nodeIds: [request.scopeId], explanation: `preview unavailable: ${String(error)}; preview again after the rendered revision catches up` }); }
     }
@@ -333,7 +346,8 @@ export class CanvasEngine {
         const bytes = contextBytes(command.context);
         if (hashBytes(bytes) !== command.descriptor.contextHash) fail('feedback-context', 'context bytes changed');
         if (command.context.action !== undefined && command.context.action !== command.descriptor.action) fail('feedback-context', 'context action differs from descriptor');
-        const named = command.context.checkpointId, retained = named ? this.checkpointIndex.get(named) : undefined;
+        const named = command.context.checkpointId; if (named) this.requireUserCheckpoint(named);
+        const retained = named ? this.checkpointIndex.get(named) : undefined;
         if (named && retained?.checkpoint.revision !== command.context.subjectRevision) fail('feedback-context', 'context names a checkpoint that is not of its subject revision');
         return { event: pendingEventSchema.parse({ ...common, kind: 'feedback.sent', eventId: command.eventId, actorId: command.actorId, scopeId: state.rootId, transactionId: command.eventId, originalIntent: command, payload: command.descriptor }),
           blobs: [{ hash: command.descriptor.contextHash, bytes }], blobRefs: [command.descriptor.contextHash, ...feedbackBlobRefs(command.context)], deliveries: [command.descriptor] };
@@ -362,6 +376,7 @@ export class CanvasEngine {
         if (this.checkpointIndex.has(command.checkpointId)) fail('identity', 'checkpoint ID already exists');
         this.options.preflight?.(state);
         if (command.parentCheckpointId) {
+          this.requireUserCheckpoint(command.parentCheckpointId);
           const parent = this.checkpointIndex.get(command.parentCheckpointId);
           if (!parent || parent.checkpoint.scopeId === command.scopeId || !Object.hasOwn(parent.nodes, command.scopeId)) fail('identity', 'grouping checkpoint must be an ancestor containing the selected scope');
         }
@@ -381,6 +396,7 @@ export class CanvasEngine {
       }
       const previous = this.previews.get(command.planHash);
       if (!previous || hashJson(previous.request) !== hashJson(command.request)) fail('stale', 'comparison expired or request differs; refresh before Apply');
+      this.requireUserCheckpoint(command.request.checkpointId);
       const c = this.checkpointIndex.get(command.request.checkpointId); if (!c) fail('identity', 'unknown checkpoint');
       const plan = await this.deriveRestore(c, command.request);
       if (plan.conflicts.length) fail('restore-conflict', JSON.stringify(plan.conflicts));

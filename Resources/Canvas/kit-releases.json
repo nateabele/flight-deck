@@ -344,6 +344,74 @@
     "builtin.engine@canvas-engine-1+recovery-1.2.1": {
       "blobHash": "32bf6d8c98d8aad4789002d75a82ad1ae7848fef99fecc26c2cc0d12aff0615d",
       "dependencyHash": "bcd737c459fcb79c9c681bece71f880eaf6e1e9b91fc9bf564af1f75f9a94b07"
+    },
+    "builtin.kit.css@apple-kit-1.4.0": {
+      "blobHash": "b03e22e73ccf4411e3091e3279d8690deb68c7346d48bf7f2795d383ab23e82f",
+      "dependencyHash": "18ddf2da0a685ccb97779b7871d50ad40243790eb46fb8639a905b13fa5721bd"
+    },
+    "builtin.kit.catalog@apple-kit-1.4.0": {
+      "blobHash": "e3563f03bf1c8d651c64487cac67f3a234037d655e938953a68feeb2f90a15ab",
+      "dependencyHash": "fbca6b1c94f94b2bb1f3b718582e4cdea1042604010f6bd651e252e4da83e4fd"
+    },
+    "builtin.renderer@canvas-renderer-2.6.0": {
+      "blobHash": "d1968efef72e9bd3ca55b5aa94beb2f6e3bb040fc17db992cdfab036663c2bf3",
+      "dependencyHash": "87119e7272e471ca09212b0e78a7198f28728515c704dda35b2a255d5a2ceb2d"
+    },
+    "builtin.engine@canvas-engine-1+recovery-1.3.0": {
+      "blobHash": "441a634960ef0f6b221ac2ce9c0f1151fec48ccbfdfa1a5a8dece5a322cc3c80",
+      "dependencyHash": "afe2f7fcb09773d5aba5da44127f5ff9266c528cc810f20655051f8aaac79539"
+    },
+    "builtin.notices@apple-kit-1.4.0": {
+      "blobHash": "8873888ae340fcd4cdcb83e181b5898d0279e11100812994ada14aa7b05902ae",
+      "dependencyHash": "6c0a76990cc5da49333c6c75faaaed04b4a69810da534a023c045ecf70e3e89f"
+    },
+    "builtin.renderer@canvas-renderer-2.6.1": {
+      "blobHash": "c1257cbec44b52a9a364d195c608e187a7afaf69bf3f6737243a99808cd361d8",
+      "dependencyHash": "9e6e911204961e7137208c5762e06310435f72646b625d672988b170e9789350"
+    },
+    "builtin.engine@canvas-engine-1+recovery-1.3.1": {
+      "blobHash": "a9c924836c2cb9583f7e172bc4269e926cd9dd7ea926308ac51f691609e9748e",
+      "dependencyHash": "51468b3ebbaa0ca39c2e0ca534f0dd0ba86c32f8bd6abab1fbd710df7f0e91ee"
+    },
+    "builtin.renderer@canvas-renderer-2.6.2": {
+      "blobHash": "fde5dc47cabd1105b57a77d5161f50d84e6b1a613f39f9dfdc9234dc606c5b25",
+      "dependencyHash": "9b505fb570b36ac294065c932a0c486779c577be4ee13635e4ad0dda039c410d"
+    },
+    "builtin.engine@canvas-engine-1+recovery-1.4.0": {
+      "blobHash": "2347ac773b0e3b4dce8932ee831c973b0d7fc156dd1687dc6e6c64331885b7ca",
+      "dependencyHash": "3b2f8f8017a2b3bc37a4a53c8488af89ae453a96991916ef2a6e0f55cc3671f6"
+    },
+    "builtin.renderer@canvas-renderer-2.6.3": {
+      "blobHash": "bea5b6f1f12001482c4246f8832c940580cc271dba435c84b807b2d1f26c2311",
+      "dependencyHash": "85867f4a149db496e6cd2b4833f4c355677fac6fdf59cfd8caccb44e0b0d7925"
+    },
+    "builtin.engine@canvas-engine-1+recovery-1.4.1": {
+      "blobHash": "8fe9c725c31659538042fbcdb5f3303920bfd6b0a11e4005ba727c345ed79b76",
+      "dependencyHash": "a6639515e008c1e621b67496896f1f7a1fe61b54e5ebecef30d06bdccdc35296"
+    },
+    "builtin.renderer@canvas-renderer-2.6.4": {
+      "blobHash": "213986054c9b9904514be3702b34015c4ab38c91661305a40506682ad53b3319",
+      "dependencyHash": "fba2aeded16c086ef5c7a316b7bf404e0de1dcffc4456b627ba739fdfdd3eea6"
+    },
+    "builtin.engine@canvas-engine-1+recovery-1.4.2": {
+      "blobHash": "83c97e08f4d8479b3ba33466aeb5ee9e633a58815100f1abfcbce27005d64e16",
+      "dependencyHash": "d3416fdc5d28cddf870fd991edaf85c71873786cb29924555907322eeb669a9c"
+    },
+    "builtin.renderer@canvas-renderer-2.6.5": {
+      "blobHash": "4c1587c128192e9a0f5d90e5b8cdcf6b0650fa3c50c33c53da26cc547bb2be5c",
+      "dependencyHash": "61a827fe5a43f9e70eaa7ef9bbacfac15f7a074716909cf069902a71560a75e7"
+    },
+    "builtin.engine@canvas-engine-1+recovery-1.4.3": {
+      "blobHash": "2995ddf512a888dd879cf6446aaced8b15e53a8230902e3a9cfa3aad68c5adc9",
+      "dependencyHash": "da0f673a147693d864334cc29449673dcaf74ccd0291c976a979bfbd82fd7d5d"
+    },
+    "builtin.renderer@canvas-renderer-2.6.6": {
+      "blobHash": "c3fbef094857202d84197608415ee21f555480e6d001f4a3a3f972522570f594",
+      "dependencyHash": "ad7b9f2b4ceec2a8e43030af5dca8c59df1469c84ad8ddcfc36a655fed828f90"
+    },
+    "builtin.engine@canvas-engine-1+recovery-1.4.4": {
+      "blobHash": "c5737369b98adde7ec422937a1a5e2f9c4889d2771aa7311a3197c130ced975e",
+      "dependencyHash": "ce165a4626c883a12e8258af9aa3a9145588a0914a9c1da85951995a4ba3e4ce"
     }
   }
 }

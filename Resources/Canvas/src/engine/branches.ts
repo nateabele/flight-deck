@@ -4,7 +4,8 @@ import type { BranchRecord, DocumentState, HistoryRequest, Json } from './protoc
 import type { EventEnvelope } from './events.ts';
 import type { HydratedCheckpoint } from './checkpoints.ts';
 import type { RestorePreview } from './restore.ts';
-import { restorePreviewSchema, planRestore, applyRestore, currentScopeHash } from './restore.ts';
+import { restorePreviewSchema, planRestore, applyRestore, currentScopeHash, releasableIds } from './restore.ts';
+import type { RollbackRetention } from './restore.ts';
 import type { DependencyEnvironment } from './dependencies.ts';
 import { danglingReferences } from './dependencies.ts';
 import { descendants, fail, validateDocument } from './model.ts';
@@ -13,6 +14,8 @@ import { hashJson, hashJsonTrusted, hashScope } from './hash.ts';
 const id = z.string().min(1), hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const historyPlanSchema = z.strictObject({ request: historyRequestSchema, sourceCheckpointId: id,
   cursorId: id.nullable(), restore: restorePreviewSchema.nullable(), beforeHash: hash, afterHash: hash,
+  // The IDs a scope removal (no source restore) frees; absent on plans recorded before rollbacks freed IDs, which tombstone them all.
+  released: z.array(id).optional(),
   conflicts: z.array(z.strictObject({ code: z.enum(['stale', 'identity', 'ownership', 'dependency', 'missing-parent']), nodeIds: z.array(id), explanation: z.string() })), planHash: hash });
 export type HistoryPlan = z.infer<typeof historyPlanSchema>;
 export type HistoryEntry = { id: string; checkpointId: string; scopeId: string; previousEntryId: string | null;
@@ -165,30 +168,31 @@ export function scopedEditEntries(before: DocumentState, after: DocumentState, p
 }
 export function sealHistoryPlan(plan: Omit<HistoryPlan, 'planHash'>): HistoryPlan { return { ...plan, planHash: hashJson(plan as unknown as Json) }; }
 export function planHistory(state: DocumentState, source: HydratedCheckpoint, request: HistoryRequest, cursorId: string | null, environment: DependencyEnvironment,
-  restore?: RestorePreview): HistoryPlan {
+  restore?: RestorePreview, retention?: RollbackRetention): HistoryPlan {
   const beforeHash = currentScopeHash(state, request.scopeId);
   if (Object.hasOwn(source.nodes, request.scopeId)) {
     const plan = restore ?? planRestore(state, source, { eventId: request.eventId, actorId: request.actorId, checkpointId: source.checkpoint.id,
-      scopeId: request.scopeId, expectedRevision: request.expectedRevision, expectedScopeHash: beforeHash, statePolicy: request.statePolicy, insertion: request.insertion }, environment);
+      scopeId: request.scopeId, expectedRevision: request.expectedRevision, expectedScopeHash: beforeHash, statePolicy: request.statePolicy, insertion: request.insertion }, environment, [], 2, retention);
     return sealHistoryPlan({ request, sourceCheckpointId: source.checkpoint.id, cursorId, restore: restorePreviewSchema.parse(plan), beforeHash, afterHash: plan.afterHash, conflicts: plan.conflicts });
   }
   const conflicts: HistoryPlan['conflicts'] = [];
   if (source.checkpoint.documentId !== state.documentId || source.checkpoint.scopeId !== state.rootId) conflicts.push({ code: 'identity', nodeIds: [request.scopeId], explanation: 'source checkpoint does not contain this scope' });
   if (request.expectedRevision !== state.revision) conflicts.push({ code: 'stale', nodeIds: [request.scopeId], explanation: 'history revision changed; refresh comparison' });
   if (request.scopeId === state.rootId || !Object.hasOwn(state.nodes, request.scopeId)) conflicts.push({ code: 'identity', nodeIds: [request.scopeId], explanation: 'removing a retained scope requires a surviving non-document root' });
-  if (!conflicts.length) conflicts.push(...danglingReferences(removeScope(state, request.scopeId)));
-  return sealHistoryPlan({ request, sourceCheckpointId: source.checkpoint.id, cursorId, restore: null, beforeHash, afterHash: hashJson(null), conflicts });
+  const released = retention && Object.hasOwn(state.nodes, request.scopeId) ? releasableIds(state, request.scopeId, descendants(state, request.scopeId), new Set(), retention) : undefined;
+  if (!conflicts.length) conflicts.push(...danglingReferences(removeScope(state, request.scopeId, released)));
+  return sealHistoryPlan({ request, sourceCheckpointId: source.checkpoint.id, cursorId, restore: null, beforeHash, afterHash: hashJson(null), conflicts, ...(released ? { released } : {}) });
 }
-function removeScope(state: DocumentState, scopeId: string) {
-  const next = structuredClone(state), ids = descendants(state, scopeId);
+function removeScope(state: DocumentState, scopeId: string, released?: readonly string[]) {
+  const next = structuredClone(state), ids = descendants(state, scopeId), freed = new Set(released);
   for (const node of Object.values(next.nodes)) node.children = node.children.filter(id => id !== scopeId);
-  for (const id of ids) { delete next.nodes[id]; next.tombstones.push(id); }
-  next.tombstones = [...new Set(next.tombstones)].sort(); validateDocument(next); return next;
+  for (const id of ids) { delete next.nodes[id]; if (!freed.has(id)) next.tombstones.push(id); }
+  next.tombstones = [...new Set(next.tombstones.filter(id => !freed.has(id)))].sort(); validateDocument(next); return next;
 }
 export function applyHistory(state: DocumentState, source: HydratedCheckpoint, plan: HistoryPlan) {
   if (plan.conflicts.length) fail('restore-conflict', JSON.stringify(plan.conflicts));
   if (plan.request.expectedRevision !== state.revision || plan.beforeHash !== currentScopeHash(state, plan.request.scopeId)) fail('stale', 'history comparison changed; refresh');
-  const next = plan.restore ? applyRestore(state, source, plan.restore) : removeScope(state, plan.request.scopeId);
+  const next = plan.restore ? applyRestore(state, source, plan.restore) : removeScope(state, plan.request.scopeId, plan.released);
   next.revision = hashJson({ parent: state.revision, history: plan.request, planHash: plan.planHash, treeHash: hashScope(next, next.rootId), tombstones: next.tombstones });
   return next;
 }

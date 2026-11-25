@@ -21,12 +21,14 @@ public struct WireCanvasRequest: Codable, Equatable, Sendable {
     /// `read` only: the journal is returned a bounded page at a time, starting after this sequence and holding at most `limit` events.
     public let after: Int?
     public let limit: Int?
+    /// `export-checkpoint` only: also write the interactive player (player.html, player.js, document.json) beside the static pages. Absent from older clients.
+    public let player: Bool?
     public init(version: Int = 1, operation: String, canvasId: String? = nil, session: UUID? = nil, json: String? = nil,
                 intake: UUID? = nil, visual: String? = nil, checkpointId: String? = nil, out: String? = nil,
-                screens: [String]? = nil, viewports: [String]? = nil, after: Int? = nil, limit: Int? = nil) {
+                screens: [String]? = nil, viewports: [String]? = nil, after: Int? = nil, limit: Int? = nil, player: Bool? = nil) {
         self.version = version; self.operation = operation; self.canvasId = canvasId; self.session = session; self.json = json
         self.intake = intake; self.visual = visual; self.checkpointId = checkpointId; self.out = out
-        self.screens = screens; self.viewports = viewports; self.after = after; self.limit = limit
+        self.screens = screens; self.viewports = viewports; self.after = after; self.limit = limit; self.player = player
     }
     /// What a read-only scope may ask. An archive written to a folder is a write to the caller's disk, so only the inline form counts.
     public var isReadOnly: Bool { ["read", "status"].contains(operation) || (operation == "export" && out == nil) }

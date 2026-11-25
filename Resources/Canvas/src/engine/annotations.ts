@@ -34,6 +34,7 @@ export function changeAnnotation(threads: Map<string, Annotation>, command: Anno
   else next.status = command.kind === 'annotation.resolve' ? 'resolved' : 'open';
   return annotationSchema.parse(next);
 }
-export function annotationView(threads: Iterable<Annotation>, current: DocumentState) {
-  return [...threads].map(thread => ({ ...structuredClone(thread), orphan: !Object.hasOwn(current.nodes, thread.nodeId) }));
+/** A thread is an orphan when its node is gone, or when the node there now is another incarnation of the ID than the one its subject revision showed. */
+export function annotationView(threads: Iterable<Annotation>, current: DocumentState, sameIncarnation: (nodeId: string, subjectRevision: string) => boolean = () => true) {
+  return [...threads].map(thread => ({ ...structuredClone(thread), orphan: !Object.hasOwn(current.nodes, thread.nodeId) || !sameIncarnation(thread.nodeId, thread.subjectRevision) }));
 }

@@ -6,13 +6,14 @@ import { build } from 'esbuild';
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { playerModulePlugin } from '../player-bundle.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const RUNTIME_PACKAGES = new Set(['zod', '@noble/hashes']);
 
 test('the runtime bundles contain exactly the audited packages, all MIT, and the shipped notices carry each license text', async () => {
   // The same entry points and options as build-production.mjs, kept in memory.
-  const result = await build({ absWorkingDir: root, metafile: true, write: false, entryPoints: { shell: `${root}src/shell.ts`, preview: `${root}src/renderer/preview.ts` }, outdir: `${root}production`, bundle: true, format: 'iife', target: 'safari17', minify: true, legalComments: 'inline' });
+  const result = await build({ absWorkingDir: root, plugins: [await playerModulePlugin()], metafile: true, write: false, entryPoints: { shell: `${root}src/shell.ts`, preview: `${root}src/renderer/preview.ts` }, outdir: `${root}production`, bundle: true, format: 'iife', target: 'safari17', minify: true, legalComments: 'inline' });
   const packages = new Set<string>();
   for (const input of Object.keys(result.metafile.inputs)) {
     const match = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(input);

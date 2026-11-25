@@ -93,3 +93,7 @@
 
 .kit-Slider[data-kit-profile="macOS-26-v2"] { --kit-slider-thumb-fill:var(--kit-tahoe-slider-thumb-fill,#fff); }
 .kit-ManagedHTML { display:block;border:0;width:100%;min-height:120px;background:var(--kit-plate);color-scheme:light dark; }
+
+/* Flow links: a control that names a screen is a pointer target. Nodes outside the shown screen (Play mode, the exported player) are removed from layout. */
+[data-kit-navigate]:not([aria-disabled="true"]) { cursor:pointer; }
+[data-fd-off] { display:none !important; }

@@ -13,6 +13,7 @@ export function prepareControl(node: PreviewNode, type: string, env: Environment
   const label = p.accessibilityLabel ?? p.title ?? p.label ?? p.text;
   if (label !== undefined) attributes['aria-label'] = String(label);
   if (type === 'Button') attributes['data-kit-role'] = String(p.role ?? 'normal');
+  if (typeof p.navigate === 'string') attributes['data-kit-navigate'] = p.navigate;
   if (p.help !== undefined) attributes.title = String(p.help);
   const roles: Record<string, string> = { RadioGroup: 'radiogroup', RadioButton: 'radio', SegmentedControl: 'radiogroup', Segment: 'radio', List: 'listbox', ListRow: 'option', Toolbar: 'toolbar', Sheet: 'dialog', Popover: 'dialog' };
   if (roles[type]) attributes.role = roles[type];

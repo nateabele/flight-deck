@@ -51,7 +51,7 @@ engines immediately; native `read`, `export`, and `status` still work. `read` re
 and an opaque replay journal, not a second Swift reduction of the document. Status reports the
 latest live engine acknowledgment when one exists. History survives closing the originating tab.
 
-The built-in `apple-kit-1.3.0` supplies semantic SwiftUI-style names with bounded AppKit
+The built-in `apple-kit-1.4.0` supplies semantic SwiftUI-style names with bounded AppKit
 aliases: Button/NSButton, text/search/secure fields and editor, checkbox/radio/toggle,
 slider/stepper, segments/popup, progress, keyed lists/tables, toolbar/sidebar/window,
 sheet/popover, NavigationSplitView, stacks/forms/group boxes/text, scrolling and disclosure, and the
@@ -213,6 +213,40 @@ original intent separately from the derived plan, source checkpoint, scoped prev
 state policy and reset report. Later checkpoints and revisions remain addressable. Original
 command fingerprints survive both full journal and snapshot recovery; known retries cross native
 permission/lease checks and return the original acknowledgment before stale/preview/CAS checks.
+A rollback frees IDs; a delete retires them. An explicit `remove` tombstones its IDs permanently, but a restore
+(and history select, undo and branch adoption, which are rollbacks too) leaves the IDs it removes untombstoned,
+so an agent comp retry can restore to its base checkpoint and stream the same IDs again. Exactly these records keep a
+removed ID tombstoned: every node ID of a checkpoint made by `checkpoint.create`, plus every node its dependencies reference (external and inherited cross-node edges, which are not in its node set), on any branch; an annotation's `nodeId` and its
+`fallback.ancestry` IDs; and a sent comment's selection node and its threads' `nodeId` and ancestry (the delivery
+outbox's frozen contexts). The before/source captures history takes of itself (the `history-` checkpoint
+records restore, history and undo commits make) never reserve IDs: this is an explicit exception, approved by the maintainer as "Bookkeeping,
+not public" (rollback-ids brief, Ruling 2). They are rollback bookkeeping and are not public. Every entry point that takes a checkpoint ID
+refuses one with `checkpoint_internal`: the engine's `previewRestore`, `inspectCheckpoint`, `exportCheckpoint`, `restore.apply`, a
+feedback context's `checkpointId` and a new checkpoint's `parentCheckpointId`; the shell commands `restore.preview`,
+`checkpoint.inspect` and `checkpoint.export`; and native control and the CLI (`canvas apply`, `canvas export-checkpoint`, `canvas snapshot`),
+which forward to those and pass the refusal on unchanged. Native's verified export cache is classified before it is served: a cached folder (one a build before this rule
+could have made for a capture) is served only if the engine's `checkpoint.list` names the ID, else it is refused `checkpoint_internal`, under the same
+caller, ownership and engine-readiness checks as an uncached request; a user checkpoint's cache is served as before. A capture is told from a user checkpoint by its origin, not its name: the index
+has no origin field, so a user checkpoint is one a `checkpoint.created` event made, and a user checkpoint whose ID happens to look like
+`history-…` is an ordinary checkpoint. Undo and history apply still read their captures internally, through the event that made them. No
+list, summary, history entry or export names one. Counting
+them would hold every abandoned node, so no rollback could free an ID. A restore of the whole document also frees the IDs
+the abandoned span (the events after the checkpoint) deleted. A scoped restore frees the IDs it removes plus the span-deleted
+IDs that were inside the restored scope when they were deleted: the deletion that counts is the latest one (a freed ID can be
+deleted again), located by replaying the removing command's operations in order over its pre-state, so a node moved out and removed
+in one command is outside (an ID deleted outside the scope, or whose location the journal cannot establish, stays tombstoned). IDs tombstoned before the
+checkpoint stay tombstoned in both. The freed IDs are recorded in the event's plan (`released`), so replay and snapshot
+recovery reproduce them exactly; plans recorded without `released` replay with the earlier rule (every removed ID
+tombstoned) and keep their hashes. An anchor names an incarnation of its node. An incarnation is named by the journal position of the event that made it: a mutation's
+insert of the ID starts a new one, and a restore, undo, history apply or branch adoption that brings the ID back gives it the
+incarnation it had in the source it restores from (the incarnation at the source checkpoint's revision). The initial document's nodes
+are incarnation 0, and a removal needs no entry because only an insert or a restore can bring an ID back. An annotation is an orphan
+when the node there now is another incarnation than its subject revision showed (the comment stays, tied to the removed node): a
+comment on the reborn B is orphaned once undo restores the earlier A, and a late comment on A attaches again; a frozen sent selection
+cannot name a node by a revision of another incarnation. Nothing is stored in the document: it is derived from the journal prefix, so
+replay and snapshot recovery agree, and journals recorded earlier (which never insert an ID twice) are unaffected. A reborn ID may match an abandoned branch tip's node of the same ID in a comparison,
+which is accepted: the same screen ID means the same screen.
+
 No deliveries or control actions are executed by restore/replay. The mounted History panel
 and the semantic commands below add navigation/fork/undo without Swift branch semantics.
 Catch-up rendering starts at the preview's actual applied revision and follows committed
@@ -995,3 +1029,26 @@ Real WebKit on the test Mac (macOS 15.7.2, `--long-boot`, 1,000 nodes, 1,510 eve
 - The digest pass encodes less: strings are encoded once (bounded memo), hex comes from tables, and events that came out of the envelope schema skip the second validation pass in `hashJsonTrusted`; bytes are unchanged (`test/canonical-equivalence.test.ts` against the previous encoder).
 - A canvas that is opened after a long full replay and never edited gets its snapshot at once: the engine writes the blob and calls the leased `recordSnapshot` bridge method, which native accepts only with the current lease, writes enabled, a stored blob and `throughSeq` equal to the head, and seals exactly as an append does (`CanvasStorage.recordSnapshot`). No event is appended; a refusal leaves the snapshot to the next commit.
 
+## Flows, the exported player and Play mode
+
+Engine `canvas-engine-1+recovery-1.3.1`, renderer `canvas-renderer-2.6.1`, kit `apple-kit-1.4.0` (1.3.0 / 2.6.0 were recorded first; the review fixes moved the bytes; the catalog gained `navigate`, the kit CSS a pointer cursor for flow links and the `[data-fd-off]` rule); three ledger entries appended, none edited.
+As with every renderer bump, checkpoints pinned to `canvas-renderer-2.5.9` or older are not exportable by this build (`version_missing`; see Export one checkpoint above): their journal, blobs and `checkpoint.inspect` are unchanged.
+
+Engine `canvas-engine-1+recovery-1.4.4` and renderer `canvas-renderer-2.6.6` (the renderer bundle contains the engine code): rollbacks free the IDs they remove, and a scoped restore also frees the IDs the span deleted inside its scope (see Checkpoints and restore). 1.4.0 / 2.6.2 and 1.4.1 / 2.6.3 were recorded first, and the review fixes (current-lifetime and in-order deletion location, dependency-target reservation, incarnation-aware anchors) moved the bytes again; history captures became internal (`checkpoint_internal`); incarnations follow what a restore brings back; ten ledger entries appended (93 to 103), none edited. Restore and history plans gain an optional `released` list; journals recorded earlier have none, replay with the earlier rule and keep their revisions, state hashes and journal digests (`test/fixtures/restore-old-rule-v1.json` was recorded at `cc81d86d`).
+
+**`navigate: <screenId>`.** An activatable control (Button, ListRow, TableRow, Segment; the catalog has no Link or toolbar-item type, a toolbar item is a Button in a Toolbar) may name a screen. It is
+validated like `nodeRefs`: the kit refuses it on any other component (`unsupported_prop`), and the render plan refuses a target that is not one of the document's screens (`invalid_navigate`; a document that declares none has one, the root). The live edit is committed and the renderer
+refuses it, exactly as for every kit prop (preflight runs at checkpoint creation and restore, not per edit). For checkpoints it is a v2 node reference (`semanticNodeReferences`), so a target that is missing at capture is `missing cross-node reference` and a restore that would dangle one is a
+dependency conflict; v1 reference semantics, which only validate recorded history, are unchanged. A declared screen cannot be removed while it is declared, so a flow cannot dangle in the live tree. Rendered, the control carries `data-kit-navigate`.
+
+**`export-checkpoint --player`** (opt-in; the static `<screen>@<viewport>.html` pages and `assets/` are written exactly as before) adds `player.html`, `index.html` (the same bytes: the phone viewer opens `export/index.html` before any other page, so a player export's reply `entry` is `index.html`), `player.js` and `document.json`, and `checkpoint.json` gains `player: {entry, index, script, document, format}` (its own `entry` still names the static default page). `player.js` is one esbuild IIFE
+(`src/player/player.ts`): the render plan's DOM draw plus a small player. The engine, journal, storage, bridge, history, annotation and stream modules are not in it (a test checks the bundle's inputs), nor is any `eval`, `new Function`, worker or I/O call; zod runs on its interpreter (`z.config({ jitless: true })` in
+`protocol.ts`). The bundle is built before the engine bundle and embedded in `shell.js` as text (`virtual:player-js` in `build-production.mjs`), so the engine writes it into a plan without fetching code. `player.html` embeds `document.json` as an inert `<script type="application/json">` block (`<` is written `\u003c`), so
+the page makes no request but `player.js` and `assets/kit.css`; its policy is the static policy with `script-src 'self'` and `connect-src 'none'`. `#<screenId>` selects the screen, `?size=<viewportId>` the viewport (unknown: the entry screen, the first viewport; the default viewport is listed first), `hashchange` is followed, and activating a flow control sets
+`location.hash`. Inputs are the live controls of the plan (the same bindings as the canvas), seeded from the checkpoint's captured interaction values; they change only on the page and a reload resets them. The only frame is `<iframe sandbox="" srcdoc>` for a ManagedHTML node; `contentWindow` is never touched. An export with the player holds at most 64 files and 10 MB
+(`export_too_large`, checked in TypeScript and again in `CanvasCheckpointExportPlan`, which admits exactly these four names, only when the request asked for the player, the plan names `player.html`, its entry is `index.html` and `index.html` equals `player.html` byte for byte).
+
+`document.json` (`fd-canvas-player-1`): `format`, `checkpointId`, `treeHash`, `engineVersion`, `rendererVersion`, `entryScreen`, `screens` `[{id, title}]`, `viewports` `[{id, width, height}]`, `flows` `[{from, to}]` (derived from `navigate`, for verification), `document` (`documentId`, `revision`, `branchId`, `rootId`, `nodes`, `tombstones`), `interaction` (the captured snapshot or `null`) and `stylesheet`.
+
+**Play mode** (Mac canvas header, "Play"): a view setting of the preview frame. Entering it ends an open history comparison first (a comparison that answers after Play was entered is not drawn, and the panel drops its plan). `PlayMode` (`src/play-mode.ts`) is handed the preview channel only, so it cannot submit to the engine. The preview shows one screen (`data-fd-off` hides the rest), a click on a flow control switches it, controls work locally, the history and comment panels are hidden and
+element picking is off. Edit mode is unchanged. Tests: `test/play-mode.test.ts` (no engine, journal or head change), `browser/play.spec.ts` (the production shell sends no transport message while playing) and `browser/player.spec.ts` (the player, under the phone's policy and lockdown).

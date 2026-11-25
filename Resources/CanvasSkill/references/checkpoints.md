@@ -37,6 +37,13 @@ parent/slot and leaves current siblings intact. A deleted root needs an explicit
 `insertion:{"parentId":"parent","beforeId":null}` (or an existing sibling anchor). Its missing
 scope hash comes from `scope.inspect`; ancestors are never resurrected implicitly. Moved-out
 descendants/ID collisions require a scope decision or cancellation, never stealing identities.
+A rollback frees the IDs it removes: a restore, history select, undo or branch adoption leaves a node
+that was added after the checkpoint untombstoned, so a retry may add the same ID again (restore to the base
+checkpoint, then stream the corrected delta). An explicit `remove`/`del` still retires its ID for good, and a
+removed ID stays refused while a durable record names it: a checkpoint you created, an annotation anchor (or its
+ancestry), or a sent comment's selection or threads. A restore of the whole document also frees IDs the
+abandoned span deleted; a scoped restore frees the IDs it removes plus the span-deleted IDs that were inside that scope
+when deleted. IDs deleted outside the scope or before the checkpoint stay refused.
 Inherited ancestor profiles/tokens/providers/action context are captured too. A changed outside
 profile blocks restore unless the captured root explicitly isolates that profile itself.
 Changed shared tokens/providers/actions, missing referenced nodes/resources or concurrent
@@ -127,3 +134,6 @@ for retries after lost acknowledgments: recovery indexes original intent before 
 then native permission/lease checks and deduplication precede stale-sequence checks. A genuinely
 new comparison needs a new event ID. Replay/Undo/branch adoption never execute control actions
 or agent deliveries. Exact unavailable historical kit versions remain read-only/exportable.
+
+History's own undo copies (`history-…` IDs) are internal: preview, inspect, export, snapshot and restore refuse them with
+`checkpoint_internal`. Name a checkpoint you created.

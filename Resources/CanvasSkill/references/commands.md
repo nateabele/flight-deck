@@ -25,6 +25,9 @@ For subsequent edits retain stable node IDs. After a restore/fork, use the retur
 `history.list` (in the checkpoint/history reference) also reports the current branch. Operations are insert(parentId,beforeId,node),
 move(nodeId,parentId,beforeId), remove(nodeId), setProps(nodeId,set,unset), setType(nodeId,type),
 and text(nodeId,text). Every intermediate operation must leave a valid document.
+An ID is never reused after `remove`/`del`. A checkpoint restore (rollback) is different: it frees the IDs it
+removes, so after restoring to a base checkpoint a retry may insert the same IDs again, unless a checkpoint,
+annotation or sent comment still names one (see the checkpoint reference).
 The built-in Apple-style kit adds semantic controls, lists/tables, window chrome,
 and explicit macOS profiles; read [kit recipes](kit.md) when needed. Unknown components,
 props and styles refuse rendering. Authored
@@ -137,9 +140,18 @@ checkpoint `<visualID>-r<n>`; `checkpoint.list` and `checkpoint.inspect` return 
 
 ```sh
 flightdeck canvas export-checkpoint CANVAS_ID pairing-r2 --out DIR          # home@phone.html ..., assets/, checkpoint.json
+flightdeck canvas export-checkpoint CANVAS_ID pairing-r2 --out DIR --player # the same, plus index.html (= player.html), player.html, player.js, document.json
 flightdeck canvas snapshot CANVAS_ID pairing-r2 --out DIR [--screen ID]... [--viewport ID]...
 ```
 
 Both read one retained checkpoint and never change the canvas. They refuse `version_missing` when the checkpoint's pinned kit is not the one
 this build draws (the current kit is never substituted), `checkpoint_missing` for an unknown ID, and `engine_not_ready` while the engine loads.
 `--out` must be empty or an earlier export of the same checkpoint (snapshots only add `snapshot@SCREEN-VIEWPORT.png`).
+
+### Clickable flows and the player
+
+Give activatable controls a `navigate` prop (kit.md, Flows) to link screens. `--player` adds an interactive, read-only player to the export:
+open `player.html` or its copy `index.html` (the entry the phone viewer opens first; the reply's `entry` is `index.html`) (`#SCREEN_ID` picks the screen, `?size=VIEWPORT_ID` the viewport; an unknown one is the entry screen and the first viewport).
+Activating a control with `navigate` changes the screen; inputs work on the page and are never saved. The static pages are still written.
+A player export holds at most 64 files (`index.html` counts) and 10 MB (`export_too_large`). On the Mac canvas, the Play button in the header does the same
+live: controls respond locally, flows switch screens, and nothing is edited or committed.
