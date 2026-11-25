@@ -271,6 +271,23 @@ final class CodexRuntimeAttachmentTests: XCTestCase {
         XCTAssertEqual(seen.count, detachedCount)
     }
 
+    /// A tab on codex's startup hook review is `waiting`, not `idle`: the phone shows the tab as
+    /// blocked and offers the menu, instead of letting a prompt wait behind a screen it cannot see.
+    func testHooksReviewScreenReadsAsWaiting() throws {
+        let runtime = CodexRuntime(indexURL: index)
+        let tab = UUID(), id = UUID()
+        let url = try rollout(named: "hooks-review.jsonl")
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/Codex/hooks-review.captured.txt")
+        let viewport = try String(contentsOf: fixture, encoding: .utf8)
+        runtime.readViewport = { requested in requested == tab ? viewport : nil }
+        var seen: [AgentEvent] = []
+        let token = runtime.attach(AgentBinding(conversationID: id, transcriptURL: url), for: tab) { seen.append($0) }
+        runtime.drainForTesting()
+        XCTAssertEqual(seen.last, .activity(.waiting))
+        runtime.detach(token)
+    }
+
     func testSharedClockObservesCapturedApprovalAndStopsAfterDetach() throws {
         let clock = WatchClock(appIsActive: { false })
         let runtime = CodexRuntime(clock: clock, indexURL: index)
