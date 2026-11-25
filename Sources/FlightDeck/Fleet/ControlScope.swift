@@ -23,6 +23,47 @@ enum ControlScopeLevel: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// How far a tab's agent may reach into Flight Control (intakes, tasks, swarms), on top of
+/// `ControlScopeLevel`. A second preference because the levels are all-or-nothing for Flight
+/// Control: no session owns an intake, so `.ownSession` refuses all of it, and `.full` allows
+/// all of it. Applies to a session caller only; a human shell is never scoped.
+enum FlightControlScopeLevel: String, CaseIterable, Identifiable {
+    /// Flight Control commands follow `ControlScopeLevel` like any other write. The default.
+    case followsLevel
+    /// A tab's agent manages Flight Control for the project its tab belongs to, and no other,
+    /// unless `ControlScopeLevel` is read-only.
+    case ownProject
+    /// A tab's agent reads Flight Control (requests are never refused) but changes none of it.
+    case readOnly
+
+    var id: String { rawValue }
+}
+
+/// What a Flight Control command names, before it is known which project that is.
+enum FlightControlTarget: Equatable {
+    case intake(UUID)
+    case project(UUID)
+    /// A swarm hand-off, named by the session it moves.
+    case session(UUID)
+}
+
+/// Looks up the project a session or an intake belongs to, for `FlightControlScopeLevel.ownProject`.
+/// Closures so the policy stays pure and a test can supply a table; the app backs them with the store.
+struct FlightControlOwners {
+    var projectOfSession: (UUID) -> UUID?
+    var projectOfIntake: (UUID) -> UUID?
+
+    static let none = FlightControlOwners(projectOfSession: { _ in nil }, projectOfIntake: { _ in nil })
+
+    func project(of target: FlightControlTarget) -> UUID? {
+        switch target {
+        case .intake(let id): return projectOfIntake(id)
+        case .project(let id): return id
+        case .session(let id): return projectOfSession(id)
+        }
+    }
+}
+
 /// Who is asking: a human typing at a real terminal, a launched tab presenting a valid token
 /// for itself, or a token that named no session this secret recognises.
 enum ControlCaller: Equatable {
@@ -69,6 +110,40 @@ enum ControlScope {
         return level
     }
 
+    static let flightControlDefaultsKey = "FlightDeckAgentFlightControlScope"
+
+    /// Defaults to `.followsLevel` for the same reason `level` defaults to `.full`: narrowing is
+    /// the user's choice, never what an unset or unrecognised value imposes.
+    static func flightControlLevel(_ defaults: UserDefaults = .standard) -> FlightControlScopeLevel {
+        guard let raw = defaults.string(forKey: flightControlDefaultsKey),
+              let level = FlightControlScopeLevel(rawValue: raw)
+        else { return .followsLevel }
+        return level
+    }
+
+    /// What `command` acts on, or nil when it is not a Flight Control command. Exhaustive with no
+    /// `default`, like `permits`: a new intake or swarm command cannot compile until it says
+    /// which intake, project or session it names.
+    static func flightControlTarget(of command: FleetCommand) -> FlightControlTarget? {
+        switch command {
+        case .intakeTape(let id, _, _, _), .intakeDefaultPlay(let id, _, _), .intakeRetry(let id, _),
+             .intakeNote(let id, _, _, _, _, _, _, _), .intakeRemoveNote(let id, _, _), .intakeSetNoteKind(let id, _, _, _),
+             .intakeChoose(let id, _, _), .intakeAnswer(let id, _, _, _, _), .intakeStart(let id, _, _, _, _),
+             .intakeRounds(let id, _, _, _), .intakeThreadSend(let id, _, _, _, _), .intakeThreadAnswer(let id, _, _, _, _),
+             .intakeThreadResolve(let id, _, _), .intakeDiffDecide(let id, _, _, _, _), .intakeReviewOp(let id, _, _, _),
+             .intakeRelease(let id, _), .intakeSendBack(let id, _, _, _), .intakeBlockerReply(let id, _, _, _, _, _):
+            return .intake(id)
+        case .intakeCreate(_, _, let project, _), .swarmPause(let project), .swarmResume(let project):
+            // A new intake has no project yet; the one it is created in is the target.
+            return .project(project)
+        case .handoffConfirm(let session), .handoffDecline(let session):
+            return .session(session)
+        case .markRead, .markUnread, .closeSession, .renameSession, .prompt, .answerPrompt, .annotatePlan, .resolvePlan,
+             .abortPrompt, .interruptSession, .viewing, .reportLostMessage, .newSession, .reopenClosed, .setProjectCollapsed:
+            return nil
+        }
+    }
+
     /// `nil` means no token was presented (`.human`); a token that fails to resolve is
     /// `.invalid` rather than `.human` — a forged or stale token should fail closed under a
     /// scoped level, not fall back to a human's unrestricted trust.
@@ -85,13 +160,26 @@ enum ControlScope {
 
     /// Exhaustive with no `default`, so a new `FleetCommand` case cannot compile until someone
     /// here decides whether it is a write reachable only by its own session, or fleet-wide.
-    static func permits(_ command: FleetCommand, level: ControlScopeLevel, caller: ControlCaller) -> Bool {
+    static func permits(
+        _ command: FleetCommand, level: ControlScopeLevel, caller: ControlCaller,
+        flightControl: FlightControlScopeLevel = .followsLevel, owners: FlightControlOwners = .none
+    ) -> Bool {
         // An intake's runner is not a tab and not a person: no command is its to issue (not even
         // presence), at any scope level, so this comes before every shortcut below. Its own
         // intake's commands included: both runners write their files directly, so an allowance
         // would be unused reach for anything that gets the runner's environment.
         if case .intakeRunner = caller { return false }
         if case .viewing = command { return true }
+        // Before the full-scope shortcut, so a narrowed Flight Control reach binds at `.full` too.
+        if flightControl != .followsLevel, caller != .human, let target = flightControlTarget(of: command) {
+            guard case .session(let me) = caller else { return false }
+            switch flightControl {
+            case .followsLevel, .readOnly: return false
+            case .ownProject:
+                guard level != .readOnly, let mine = owners.projectOfSession(me) else { return false }
+                return owners.project(of: target) == mine
+            }
+        }
         if level == .full || caller == .human { return true }
         guard case .session(let me) = caller, level == .ownSession else { return false }
 
