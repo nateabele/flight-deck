@@ -3379,6 +3379,19 @@ from `.review` on.
   blocked agent: the Mac looks the block up live, refuses `not_blocked` when it has changed, and
   words the reply with `BlockerReply` exactly as the card's Send does. The phone lists every
   intake the Mac lists (not discarded, not archived); there is no released retention.
+- **Lifecycle over the wire (CLI only).** `intake.discard`, `intake.archive` and `intake.unarchive`
+  (`IntakeService+PhoneLifecycle`) call the Mac's `discard`, `archive` and `unarchive` behind their
+  own preconditions: Discard is `DetailLayout.closeAction`'s set (refused `release_in_progress`
+  while releasing, `intake_released` for a released one, which is archived instead,
+  `intake_moved_on` once discarded); Archive is `canArchive`'s (any state but releasing or
+  discarded) and stops a running round as "Stop and archive?" does. Token-idempotent; Archive and
+  Unarchive are also idempotent by state (already there is an ack). `project.flightControl`
+  (`FleetService.setFlightControl`) is the project menu's Enable, Set Up and Turn Off: the probe
+  picks `enableFlywheel` or `setupFlywheel`, off is `turnOffFlightControl`, and the answer waits
+  for the end of either. A failed setup answers `flight_control_setup_failed` with its words and
+  raises no alert on the Mac. Whether Flight Control is on is the snapshot's
+  `WireProject.intakes != nil`. The phone sends none of these. `flightdeck intake discard ID --yes`,
+  `intake archive|unarchive ID`, `project flight-control P on|off`.
 
 **Held edges.** An edge from an *existing* bead onto a *new* one is always held — written last
 in a release, after every create, edit and reopen has landed and been rechecked — because

@@ -411,6 +411,22 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// `not_blocked` when that block is over or has changed, and a failed send answers as
     /// `refused: <sentence>`. **Sent only when the detail has `blockerReply == true`.**
     case intakeBlockerReply(id: UUID, token: UUID, task: String, blockerKey: String, answers: [String: [String]], note: String)
+    /// Throwing an intake away (`intake.discard`), the Mac's Discard: it leaves the list, and nothing
+    /// already written to tasks is undone. Refused while releasing (`release_in_progress`) and for a
+    /// released intake (`intake_released`: archive it instead). Not offered by the phone.
+    case intakeDiscard(id: UUID, token: UUID)
+    /// Archiving an intake (`intake.archive`), the Mac's Archive and a released bar's Dismiss: it
+    /// leaves the active list and stays on disk. A running round is stopped, as the Mac's "Stop and
+    /// archive?" does once confirmed. Refused while releasing; already archived is an ack.
+    case intakeArchive(id: UUID, token: UUID)
+    /// Bringing an archived intake back (`intake.unarchive`). A plan stopped by its archive stays
+    /// stopped. Not archived is an ack.
+    case intakeUnarchive(id: UUID, token: UUID)
+    /// Turning Flight Control on or off for a project (`project.flightControl`), as the project
+    /// menu's "Enable"/"Set Up"/"Turn Off Flight Control…" do. Idempotent by state, so no token.
+    /// Answered once the setup (or the swarm's drain) has finished, so it can take a while.
+    /// Whether it is on is the snapshot's `WireProject.intakes != nil`.
+    case setFlightControl(project: UUID, enabled: Bool)
 
     /// Pause or resume project `project`'s swarm (L3-S §8). Idempotent by state, so no token.
     /// Sent only for a project whose snapshot carries `swarm`, which an older Mac never sends —
@@ -447,6 +463,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case task, blockerKey
         case model, effort, worktree
         case voice
+        case enabled
     }
 
     private enum Op: String, Codable {
@@ -483,6 +500,10 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case intakeRelease = "intake.release"
         case intakeSendBack = "intake.sendBack"
         case intakeBlockerReply = "intake.blockerReply"
+        case intakeDiscard = "intake.discard"
+        case intakeArchive = "intake.archive"
+        case intakeUnarchive = "intake.unarchive"
+        case setFlightControl = "project.flightControl"
         case swarmPause = "swarm.pause"
         case swarmResume = "swarm.resume"
         case handoffConfirm = "handoff.confirm"
@@ -683,6 +704,16 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(blockerKey, forKey: .blockerKey)
             try c.encode(answers, forKey: .answers)
             try c.encode(note, forKey: .text)
+        case .intakeDiscard(let id, let token):
+            try c.encode(Op.intakeDiscard, forKey: .op); try c.encode(id, forKey: .id); try c.encode(token, forKey: .token)
+        case .intakeArchive(let id, let token):
+            try c.encode(Op.intakeArchive, forKey: .op); try c.encode(id, forKey: .id); try c.encode(token, forKey: .token)
+        case .intakeUnarchive(let id, let token):
+            try c.encode(Op.intakeUnarchive, forKey: .op); try c.encode(id, forKey: .id); try c.encode(token, forKey: .token)
+        case .setFlightControl(let project, let enabled):
+            try c.encode(Op.setFlightControl, forKey: .op)
+            try c.encode(project, forKey: .project)
+            try c.encode(enabled, forKey: .enabled)
         case .swarmPause(let project):
             try c.encode(Op.swarmPause, forKey: .op); try c.encode(project, forKey: .project)
         case .swarmResume(let project):
@@ -932,6 +963,15 @@ public enum FleetCommand: Codable, Equatable, Sendable {
                 answers: try c.decode([String: [String]].self, forKey: .answers),
                 note: try c.decode(String.self, forKey: .text)
             )
+        case .intakeDiscard:
+            self = .intakeDiscard(id: try c.decode(UUID.self, forKey: .id), token: try c.decode(UUID.self, forKey: .token))
+        case .intakeArchive:
+            self = .intakeArchive(id: try c.decode(UUID.self, forKey: .id), token: try c.decode(UUID.self, forKey: .token))
+        case .intakeUnarchive:
+            self = .intakeUnarchive(id: try c.decode(UUID.self, forKey: .id), token: try c.decode(UUID.self, forKey: .token))
+        case .setFlightControl:
+            self = .setFlightControl(project: try c.decode(UUID.self, forKey: .project),
+                                     enabled: try c.decode(Bool.self, forKey: .enabled))
         case .swarmPause: self = .swarmPause(project: try c.decode(UUID.self, forKey: .project))
         case .swarmResume: self = .swarmResume(project: try c.decode(UUID.self, forKey: .project))
         case .handoffConfirm: self = .handoffConfirm(id: try c.decode(UUID.self, forKey: .id))

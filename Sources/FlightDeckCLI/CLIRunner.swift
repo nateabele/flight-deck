@@ -358,6 +358,15 @@ final class CLIRunner {
                                         confirm: SeedKeySteps.confirmOnTerminal, exec: SeedKeySteps.execute))
             infraRunner = runner
             runner.start()
+        case .lifecycle(let command):
+            // The question only goes to a person at a terminal, never to a script's stdin.
+            let runner = LifecycleCommandRunner(
+                command: command, wantsJSON: askedForJSON,
+                hooks: LifecycleRunnerHooks(
+                    send: { self.transport.send($0) }, expect: { cid, handler in self.replies[cid] = handler },
+                    out: out, err: err, finish: { self.finish($0) },
+                    resolveProject: { self.project($0) }, confirm: SeedKeySteps.confirmOnTerminal))
+            runner.start()
         case .providerCheck, .index, .accountPromptHook:
             // Local, like `intakeRun`: main.swift runs them before a transport exists (the hook
             // builds its own runner, for `account pick`/`switch`, once it knows the tab).

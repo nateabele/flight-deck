@@ -782,6 +782,56 @@ public enum CLIHelp {
             ]
         ),
         Section(
+            title: "Flight Control",
+            blurb: "Manage Flight Control intakes and turn it on or off for a project.",
+            pages: [
+                Page(
+                    name: "intake discard", summary: "throw an intake away",
+                    usage: ["flightdeck intake discard ID [--yes] [--token T]"],
+                    about: """
+                    Discards the intake, as the app's Discard does: it leaves the list and a running round is stopped. \
+                    Nothing already written to tasks is undone. Destructive, so it asks first; pass --yes to skip the \
+                    question (required without a terminal). Refused while the intake is releasing, and for a released \
+                    intake: archive that instead.
+                    """,
+                    arguments: [("ID", "the intake's full id")],
+                    options: [("--yes", "do not ask"), ("--token T", "an idempotency key: the same T twice does it once")],
+                    examples: ["flightdeck intake discard 3f2a9c1e-… --yes"]
+                ),
+                Page(
+                    name: "intake archive", summary: "move an intake off the active list",
+                    usage: ["flightdeck intake archive ID [--token T]"],
+                    about: """
+                    Archives the intake, as the app's Archive (and a released intake's Dismiss) does: it leaves the \
+                    active list and stays on disk. A running round is stopped. Refused while the intake is releasing. \
+                    Already archived is not an error. Undo with intake unarchive.
+                    """,
+                    arguments: [("ID", "the intake's full id")],
+                    options: [("--token T", "an idempotency key: the same T twice does it once")]
+                ),
+                Page(
+                    name: "intake unarchive", summary: "bring an archived intake back",
+                    usage: ["flightdeck intake unarchive ID [--token T]"],
+                    about: "Returns an archived intake to the active list. A round its archive stopped stays stopped. Not archived is not an error.",
+                    arguments: [("ID", "the intake's full id")],
+                    options: [("--token T", "an idempotency key: the same T twice does it once")]
+                ),
+                Page(
+                    name: "project flight-control", summary: "turn Flight Control on or off for a project",
+                    usage: ["flightdeck project flight-control P on|off"],
+                    about: """
+                    Does what the project's menu does. on installs the Agent Mail commit guard and the task sync hook \
+                    (and, for a project with no task workspace yet, initializes one, writing AGENTS.md), then marks the \
+                    project enabled; it can take a while. off drains and stops the swarm, hands back its claims and \
+                    reservations and stops watching; the repo is not edited. Already in that state is not an error. \
+                    Without it, intake creation is refused.
+                    """,
+                    arguments: [projectArg, ("on|off", "the state to put it in")],
+                    examples: ["flightdeck project flight-control . on"]
+                ),
+            ]
+        ),
+        Section(
             title: "Plumbing",
             blurb: "For Flight Deck itself and for scripts that need an operation with no verb yet.",
             pages: [
@@ -822,8 +872,10 @@ public enum CLIHelp {
                about: "Cloud hosts created in your own AWS or GCP account. They cost money by the hour."),
         Family(name: "provider", summary: "check a visual provider",
                about: "Visual providers draw the visuals Flight Control planning shows. Check one before you use it."),
-        Family(name: "intake", summary: "Flight Control intake runner",
-               about: "Used by Flight Deck itself."),
+        Family(name: "intake", summary: "Flight Control intakes",
+               about: "Manage a Flight Control intake. run and threads are Flight Deck's own."),
+        Family(name: "project", summary: "per-project settings",
+               about: "Settings of a project open in Flight Deck."),
     ]
 
     static var pages: [Page] { sections.flatMap(\.pages) }

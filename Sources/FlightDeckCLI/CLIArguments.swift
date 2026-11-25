@@ -87,6 +87,8 @@ public enum CLICommand: Equatable {
     case delegate(DelegateCommand)
     /// `infra up|down|ls|doctor|extend`: cloud machines (`InfraCommands.swift`).
     case infra(InfraCommand)
+    /// `intake discard|archive|unarchive` and `project flight-control` (`IntakeLifecycleCommands.swift`).
+    case lifecycle(LifecycleCommand)
     /// `index ARGS…`: everything after `index`, for `fdindex` (`IndexCommand`). Local: `main.swift`
     /// runs it before any transport exists.
     case index([String])
@@ -422,6 +424,8 @@ public enum CLIArguments {
 
         case "infra":
             return try InfraArguments.parse(&c)
+        case "project":
+            return try LifecycleArguments.parseProject(&c)
         case "index":
             // Only the bare word gets here (see `parse`): its page.
             return .help(topic: "index")
@@ -575,6 +579,9 @@ public enum CLIArguments {
             guard let root else { throw CLIUsageError("intake \(sub): --root DIR is required") }
             return sub == "run" ? .intakeRun(id: id, root: root) : .intakeThreads(id: id, root: root)
 
+        case "discard", "archive", "unarchive":
+            return try LifecycleArguments.parseIntake(sub, &c)
+
         default:
             throw CLIUsageError("intake: unknown subcommand \"\(sub)\"")
         }
@@ -601,7 +608,7 @@ public enum CLIArguments {
     private static let valueFlags: Set<String> = [
         "--session", "--since", "--for", "--timeout", "--file", "--agent", "--account", "--call",
         "--before", "--after", "--around", "--limit", "--project", "--feedback", "--block",
-        "--root", "--model", "--effort", "--worktree", "--base",
+        "--root", "--model", "--effort", "--worktree", "--base", "--token",
         // Delegation (DelegateArguments).
         "--on", "--include", "--include-repo", "--fetch", "--env", "--port", "--host", "--run", "--down", "--apply",
         "--pool", "--repo", "--from",

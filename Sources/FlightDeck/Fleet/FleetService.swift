@@ -794,6 +794,12 @@ final class FleetService: ObservableObject {
             }
             return
         }
+        // Turning Flight Control on runs the repo setup (`br`/`am`) and turning it off drains the
+        // swarm, so the answer waits for the end of either, as `session.new` does.
+        if case .setFlightControl(let project, let enabled) = command {
+            Task { @MainActor in reply(await self.setFlightControl(project: project, enabled: enabled, cid: cid)) }
+            return
+        }
         // A plan verdict or comment answers once the gate has been driven, so a refusal
         // (`not_waiting`, a stale call, a screen that could not be read) reaches the caller as
         // an `err` instead of only the log. A phone ignores the reply, so the wait costs it
@@ -820,6 +826,30 @@ final class FleetService: ObservableObject {
             return
         }
         reply(self.apply(command, from: client, cid: cid))
+    }
+
+    /// `project.flightControl`: what the project menu does, by the same store methods. On is
+    /// "Enable" for a repo that already carries `.beads`/`.agent-mail.yaml` and "Set Up" for a
+    /// plain one (`FlywheelEnableResolution`); the menu's confirmation dialog only lists the steps,
+    /// which a caller who asked by name has no use for. Already in the asked state is an ack.
+    @MainActor
+    private func setFlightControl(project: UUID, enabled: Bool, cid: Int) async -> ServerFrame {
+        guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
+        let isOn = store.preferences?.projectSettings(path).flywheelEnabled == true
+        guard isOn != enabled else { return .ack(cid: cid) }
+        guard enabled else {
+            await store.turnOffFlightControl(project: path)
+            return .ack(cid: cid)
+        }
+        let repo = URL(fileURLWithPath: path, isDirectory: true)
+        let failure: String?
+        if FlywheelEnableResolution.status(for: repo, store: store, cached: nil).isFlywheelProject {
+            failure = await store.enableFlywheel(for: repo, reportingFailure: false)
+        } else {
+            failure = await store.setupFlywheel(for: repo, reportingFailure: false)
+        }
+        guard let failure else { return .ack(cid: cid) }
+        return .err(cid: cid, code: "flight_control_setup_failed", message: failure)
     }
 
     /// The reply to a driven plan command: `ack` when the gate took it, its refusal otherwise.
@@ -1831,6 +1861,16 @@ final class FleetService: ObservableObject {
                                                                 answers: answers, note: note) {
                 return .err(cid: cid, code: code)
             }
+        case .intakeDiscard(let id, let token):
+            if let code = store.intakeService.phoneDiscard(id, token: token) { return .err(cid: cid, code: code) }
+        case .intakeArchive(let id, let token):
+            if let code = store.intakeService.phoneArchive(id, token: token) { return .err(cid: cid, code: code) }
+        case .intakeUnarchive(let id, let token):
+            if let code = store.intakeService.phoneUnarchive(id, token: token) { return .err(cid: cid, code: code) }
+        case .setFlightControl:
+            // Routed to `handleCommand`'s own arm before `apply` is ever reached.
+            assertionFailure("project.flightControl is answered by handleCommand")
+            return .err(cid: cid, code: "unhandled")
         case .swarmPause(let project):
             guard let path = store.projectPath(project) else { return .err(cid: cid, code: "unknown_project") }
             guard store.swarmServiceIfBuilt?.pause(project: path) == true else { return .err(cid: cid, code: "no_swarm") }

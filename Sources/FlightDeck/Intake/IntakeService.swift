@@ -3125,6 +3125,10 @@ final class IntakeService: ObservableObject {
 
     func intake(_ id: UUID) -> Intake? { intakes.first { $0.id == id } }
 
+    /// Puts an intake in a state only a live run reaches: launch recovery turns a stored
+    /// `.releasing` into `.interrupted`, so a test cannot load one.
+    func setStateForTesting(_ id: UUID, _ state: IntakeState) { mutate(id) { $0.state = state } }
+
     // MARK: - Title
 
     /// What writes `Intake.title`: one short headless turn per intake, on the agent triage uses.
