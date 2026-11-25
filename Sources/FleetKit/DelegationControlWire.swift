@@ -280,11 +280,13 @@ public struct WireDelegateRun: Codable, Equatable, Sendable {
     /// The CLI's terminal size when it has one, for `--pty`.
     public var columns: Int?
     public var rows: Int?
+    /// `--lane`: the host checkout to run in.
+    public var lane: Int?
 
     public init(cwd: String, host: String? = nil, recipe: String? = nil, command: [String] = [],
                 include: [String] = [], fetch: [String] = [], env: [String: String] = [:],
                 ports: [String] = [], includeRepos: [String] = [], pty: Bool = false, screen: Bool = false,
-                detach: Bool = false, columns: Int? = nil, rows: Int? = nil) {
+                detach: Bool = false, columns: Int? = nil, rows: Int? = nil, lane: Int? = nil) {
         self.cwd = cwd
         self.host = host
         self.recipe = recipe
@@ -299,10 +301,11 @@ public struct WireDelegateRun: Codable, Equatable, Sendable {
         self.detach = detach
         self.columns = columns
         self.rows = rows
+        self.lane = lane
     }
 
     enum CodingKeys: String, CodingKey {
-        case cwd, host, recipe, command, include, fetch, env, ports, includeRepos, pty, screen, detach, columns, rows
+        case cwd, host, recipe, command, include, fetch, env, ports, includeRepos, pty, screen, detach, columns, rows, lane
     }
 
     /// Lenient: every flag left off the command line may be absent, so a CLI that never sends
@@ -323,7 +326,8 @@ public struct WireDelegateRun: Codable, Equatable, Sendable {
             screen: try c.decodeIfPresent(Bool.self, forKey: .screen) ?? false,
             detach: try c.decodeIfPresent(Bool.self, forKey: .detach) ?? false,
             columns: try c.decodeIfPresent(Int.self, forKey: .columns),
-            rows: try c.decodeIfPresent(Int.self, forKey: .rows))
+            rows: try c.decodeIfPresent(Int.self, forKey: .rows),
+            lane: try c.decodeIfPresent(Int.self, forKey: .lane))
     }
 }
 

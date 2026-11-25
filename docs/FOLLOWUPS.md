@@ -3613,8 +3613,8 @@ capability assertion (`DelegationRouterTests`) was updated but needs Docker to r
     apply), then the slot directory's mtime, and that time becomes its marker. A checkout that
     was leased often but rarely re-applied (the same snapshot run again and again) reads older
     than it is on that first pass and may go a little early; the next run rebuilds it.
-  - **The TTL is not configurable** outside the `Workspace` initializer: no `delegate.toml` or
-    hostd flag sets it, and every host uses 3 days.
+  - **The TTL is configurable only per host** (2026-11-08): `FLIGHTDECK_CHECKOUT_IDLE_MINUTES` in
+    hostd's environment (default 30 minutes, was 3 days); no `delegate.toml` key sets it.
   - **The high-water pass deletes idle checkouts a user may still want warm** (a big
     DerivedData) when the disk is tight, oldest first. It never deletes a leased slot, so a
     disk filled by a single running build stays full until that run ends.
@@ -4940,3 +4940,18 @@ these files.
 - optionally support an encrypted state backend for infra modules.
 
 Found while designing a cloud store seed. That design was dropped in favour of a hostd-side Repo Seed.
+
+## The idle-repo reaper and companion stores (2026-11-25, checkout lanes merged after `--include-repo`)
+
+Checkout lanes (`37ed186a3`) added `pruneStaleRepos`: a repo directory with no checkout and no use for
+`snapshotTTL` (24 h by default) is deleted whole. A companion repo (`--include-repo`) has its own repo
+directory, but its worktree lives inside the main repo's slot, so the reaper sees it as having no checkout,
+and a lease's `touch` stamps only the main repo.
+
+Each run syncs its companions first, which stamps them, so a normal run is safe. A run that holds its lease
+longer than `snapshotTTL` can lose its companion's `store.git` mid-run, and the companion checkout's git breaks.
+
+Fix: treat a repo as held while a live lease's slot lists it in `.fd-companions`, or have `touch` stamp each
+placed companion's repo too. Test: a lease with a companion held past `snapshotTTL` keeps the companion store.
+`CompanionRepoTests.testGCEvictsTheSlotWithItsCompanionAndTheNextRunRebuildsBoth` now pins `snapshotTTL` the
+way the retention tests do, so it still tests slot eviction rather than the reaper.

@@ -402,7 +402,10 @@ final class CompanionRepoTests: XCTestCase {
 
     func testGCEvictsTheSlotWithItsCompanionAndTheNextRunRebuildsBoth() async throws {
         let t0 = Date()
-        let store = Workspace(root: TempRepo.scratch(), poolSize: 1, checkoutIdleTTL: 3 * 24 * 3600, clock: { t0 },
+        // snapshotTTL pinned past the gc, as the retention tests pin it: this checks that the
+        // store outlives an evicted slot, not the idle-repo reaper that would delete it whole.
+        let store = Workspace(root: TempRepo.scratch(), poolSize: 1, checkoutIdleTTL: 3 * 24 * 3600,
+                              snapshotTTL: 30 * 24 * 3600, clock: { t0 },
                               freeSpace: { _ in VolumeSpace(available: 1 << 50, total: 1 << 50) })
         let (_, _, ref, _) = try await makePair(store)
         let lease = try await store.checkout(controller: controller, ref: ref, pin: false)

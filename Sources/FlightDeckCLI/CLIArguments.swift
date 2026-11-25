@@ -629,7 +629,7 @@ public enum CLIArguments {
         "--root", "--model", "--effort", "--worktree", "--base",
         // Delegation (DelegateArguments).
         "--on", "--include", "--include-repo", "--fetch", "--env", "--port", "--host", "--run", "--down", "--apply",
-        "--pool", "--repo", "--from",
+        "--pool", "--lane", "--repo", "--from",
         // Cloud machines (InfraArguments).
         "--orphan",
         // Swarm start (SwarmStartArguments).

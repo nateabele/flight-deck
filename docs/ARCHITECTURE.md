@@ -363,14 +363,25 @@ checkouts (two per worktree by default), each a `git worktree` named after the l
 before anything runs. Refused up front: LFS repos (`lfs_unsupported`) and git older than 2.40
 (`git_too_old`).
 
-**Checkout retention** (`Workspace.gc`, run hourly by `DelegationHost.standard`; no scheduling of
-its own). Checkouts are the host's real disk cost: each slot carries its build output, and one
+**Checkout lanes and the reaper.** A worktree keeps up to 10 checkouts per host (`Workspace.Limits`;
+a host sets `FLIGHTDECK_MAX_CHECKOUTS`, `FLIGHTDECK_CHECKOUT_IDLE_MINUTES` and
+`FLIGHTDECK_SNAPSHOT_TTL_HOURS` in hostd's environment, a recipe's `pool` overrides the maximum for
+one worktree). `flightdeck run --lane N` (`RunSpec.lane`) pins a run to checkout `<wt-key>-N`: held
+alone (no sharing of a same-snapshot slot, in either direction), waiting for that lane only while it
+is busy, refused (`invalid_lane`) at or past the maximum. `reapIdle` runs every five minutes from
+`DelegationHost.standard` (`gc`, with the same reaping first, every hour): it deletes checkouts idle
+past `checkoutIdleTTL` (30 minutes), then a whole repo directory (store, snapshots, results) with no
+checkout left and no sync or lease for `snapshotTTL` (24 hours; stamped in `<repo>/.fd-last-used`).
+A leased checkout, and a repo holding one, is never reaped.
+
+**Checkout retention** (`Workspace.gc`, run hourly by `DelegationHost.standard`; the idle pass also
+runs every five minutes as `reapIdle`). Checkouts are the host's real disk cost: each slot carries its build output, and one
 per worktree accumulates, for worktrees the host cannot know are gone. A jeeves hostd filled its
 disk with 60 GB of them, because nothing but `host prune` ever deleted one. Each lease and each
 release now stamps `checkouts/<wt-key>-<slot>/.fd-last-used` with the time (never the directory's
 mtime, which builds keep bumping). gc then:
 1. deletes every slot whose marker is older than `checkoutIdleTTL` (a `Workspace` init parameter,
-   3 days by default), and
+   30 minutes by default; was 3 days), and
 2. if free space on the state root's volume is below `max(15%, 10 GiB)`, deletes unleased slots
    oldest first by marker until it is back above (`Workspace.volumeSpace`: `statvfs` on Linux, the
    volume resource keys on macOS, Foundation only).

@@ -80,20 +80,26 @@ public final class DelegationHost: @unchecked Sendable {
 
     /// hostd's wiring: the workspace store and the run spools under the state root, the
     /// runner releasing its slot only after the result and artifacts are taken (the order
-    /// `RunLifecycle.workspace` keeps), and the store's hourly expiry of results nobody fetched.
+    /// `RunLifecycle.workspace` keeps), the store's hourly expiry of results nobody fetched, and its five-minute idle reaper.
     /// `power` and `console` are HostKitDarwin's on a Mac, HostKit's own (Linux) elsewhere.
     public static func standard(root: URL,
                                 power: any PowerAsserting = PowerAssertion.platformDefault,
                                 console: any ConsoleSessionProbing = ConsoleSession.platformDefault,
                                 screenSupported: Bool, idle: IdleTracker? = nil) -> DelegationHost {
-        let workspace = Workspace(root: root)
+        let limits = Workspace.Limits.from(environment: ProcessInfo.processInfo.environment)
+        let workspace = Workspace(root: root, poolSize: limits.maxCheckouts, checkoutIdleTTL: limits.checkoutIdleTTL,
+                                  snapshotTTL: limits.snapshotTTL)
         let screen = ScreenLease()
         let runner = Runner(runsRoot: root.appendingPathComponent("runs"), power: power, console: console,
                             screen: screen, lifecycle: .workspace(workspace))
         Task.detached(priority: .background) {
+            // The idle reaper every five minutes (a checkout's TTL is minutes, so an hourly pass
+            // would hold its disk up to twice as long), `gc`'s git housekeeping every twelfth.
+            var tick = 0
             while !Task.isCancelled {
-                try? await workspace.gc()
-                try? await Task.sleep(nanoseconds: 3600 * 1_000_000_000)
+                if tick % 12 == 0 { try? await workspace.gc() } else { await workspace.reapIdle() }
+                tick += 1
+                try? await Task.sleep(nanoseconds: 300 * 1_000_000_000)
             }
         }
         return DelegationHost(runner: runner, workspace: workspace, screen: screen, portCheck: PortCheck(),
@@ -316,7 +322,8 @@ public final class DelegationHost: @unchecked Sendable {
             return {
                 // A recipe's `pool` is the concrete store's knob; the protocol has none.
                 if let store = workspace as? Workspace {
-                    return try await store.checkout(controller: controller, ref: ref, pin: spec.service, pool: spec.pool)
+                    return try await store.checkout(controller: controller, ref: ref, pin: spec.service, pool: spec.pool,
+                                                    lane: spec.lane)
                 }
                 return try await workspace.checkout(controller: controller, ref: ref, pin: spec.service)
             }

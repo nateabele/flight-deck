@@ -58,6 +58,17 @@ final class DelegationWireTests: XCTestCase {
                        + #""pty":true,"ptySize":{"columns":120,"rows":40},"screen":false,"service":true,"subdir":"pkg"}},"t":"req"}"#)
     }
 
+    func testRunSpecLaneRoundTripsAndIsOmittedWhenNil() throws {
+        let spec = RunSpec(command: "make", subdir: "", env: [:], pty: false, screen: false, service: false,
+                           downCommand: nil, ports: [], lane: 2)
+        let data = try JSONEncoder().encode(spec)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains(#""lane":2"#))
+        XCTAssertEqual(try JSONDecoder().decode(RunSpec.self, from: data).lane, 2)
+        var none = spec
+        none.lane = nil
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(none), as: UTF8.self).contains("lane"))
+    }
+
     /// The optionals are omitted, not `null`: a hostd reading `"downCommand":null` and one
     /// reading no key must not be two different contracts.
     func testRunSpecOmitsAbsentOptionals() throws {

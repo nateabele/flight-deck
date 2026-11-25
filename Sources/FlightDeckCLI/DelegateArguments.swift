@@ -91,6 +91,7 @@ enum DelegateArguments {
                 case "--env":
                     let (key, value) = try env(try c.require(after: flag), verb: verb)
                     run.env[key] = value
+                case "--lane": run.lane = try c.int(after: flag)
                 case "--pty": run.pty = true
                 case "--screen": run.screen = true
                 case "--detach" where verb != "up": run.detach = true
