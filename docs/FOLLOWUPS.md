@@ -4940,3 +4940,18 @@ these files.
 - optionally support an encrypted state backend for infra modules.
 
 Found while designing a cloud store seed. That design was dropped in favour of a hostd-side Repo Seed.
+
+## The idle-repo reaper and companion stores (2026-11-25, checkout lanes merged after `--include-repo`)
+
+Checkout lanes (`37ed186a3`) added `pruneStaleRepos`: a repo directory with no checkout and no use for
+`snapshotTTL` (24 h by default) is deleted whole. A companion repo (`--include-repo`) has its own repo
+directory, but its worktree lives inside the main repo's slot, so the reaper sees it as having no checkout,
+and a lease's `touch` stamps only the main repo.
+
+Each run syncs its companions first, which stamps them, so a normal run is safe. A run that holds its lease
+longer than `snapshotTTL` can lose its companion's `store.git` mid-run, and the companion checkout's git breaks.
+
+Fix: treat a repo as held while a live lease's slot lists it in `.fd-companions`, or have `touch` stamp each
+placed companion's repo too. Test: a lease with a companion held past `snapshotTTL` keeps the companion store.
+`CompanionRepoTests.testGCEvictsTheSlotWithItsCompanionAndTheNextRunRebuildsBoth` now pins `snapshotTTL` the
+way the retention tests do, so it still tests slot eviction rather than the reaper.
