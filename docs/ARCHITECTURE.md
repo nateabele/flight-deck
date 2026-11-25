@@ -3365,6 +3365,16 @@ from `.review` on.
   answers with a `ChangeSetPatchOutput` that `ReviseScope` keeps to the chosen tasks and away from
   anything locked or dropped. Back in review, `IntakeService.reviseDiff` marks what the round changed
   `.revised`. A failed Revise returns to review with the edits kept and the reason on the bar.
+- **Review edits over the socket.** `intake.reviewEdit` (`IntakeService+ReviewEdits`; CLI:
+  `intake edit|link|unlink|undo`) makes the edits the task views make, by node id, through the same
+  `setField` / `addEdge` / `removeEdge` amendments, so the window follows live and release applies
+  them. `set` takes several fields, all or none. Refusals are codes (`not_in_review`, `unknown_task`,
+  `unknown_field`, `not_editable`, `cycle`, `duplicate_link`, `no_such_link`, `nothing_to_undo`,
+  `stale`; the plan's own checks come as `refused: <sentence>`); tokens are remembered with the
+  phone ops'. Undo reaches the window's edits too: `TaskEditActions.record` and the socket's edits
+  both leave a step in `IntakeService.reviewHistory`, and undo is `restoreReviewState`, refused
+  `stale` once the review has moved on. The plan text is not editable in review (the plan section
+  is read-only there), so there is no op for it.
 - **Live status after release.** While a released intake's Tasks view is on screen,
   `ReleasedTaskWatcher` (on `WatchClock`, like `FlywheelWatcher`) stats the `br` store's files
   (`beads.db`, its WAL, the `dolt` files, `issues.jsonl` — never the lock or `-shm`/`ns-use` files

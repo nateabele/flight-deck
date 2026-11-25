@@ -395,6 +395,15 @@ public enum FleetCommand: Codable, Equatable, Sendable {
     /// `FleetRequest.intakeReview`. **Sent only when the detail has `review == true`** — an older
     /// Mac drops the socket on this unknown op, as on the two below. `action` decodes unjudged.
     case intakeReviewOp(id: UUID, token: UUID, op: Int, action: String)
+    /// A review edit the Mac's task views make, by node id (`WireReviewTask.id`), through the
+    /// same amendments (`intake.reviewEdit`): `set` changes `fields` (name to value, an empty
+    /// value clearing it; all or none) of `task`, `link` makes `task` depend on `other`, `unlink`
+    /// removes that dependency, `undo` puts back the review as it was before the last edit
+    /// (the Mac's own edits included). Refused with `not_in_review`, `unknown_task`,
+    /// `unknown_field`, `not_editable`, `cycle`, `duplicate_link`, `no_such_link`,
+    /// `nothing_to_undo`, `stale`, …; a sentence the plan's own checks gave answers as
+    /// `refused: <sentence>`. The CLI sends it; the phone does not. `action` decodes unjudged.
+    case intakeReviewEdit(id: UUID, token: UUID, action: String, task: String?, fields: [String: String]?, other: String?)
     /// The phone releasing a reviewed plan as tasks (`intake.release`): the Mac's own
     /// `IntakeService.release`, after re-checking the whole gate (undecided drift, nothing to
     /// write, an export that would refuse). Acked once release has STARTED, not when it ends —
@@ -445,6 +454,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case intent, report
         case action, chosen
         case task, blockerKey
+        case fields, other
         case model, effort, worktree
         case voice
     }
@@ -480,6 +490,7 @@ public enum FleetCommand: Codable, Equatable, Sendable {
         case intakeDiffDecide = "intake.diff.decide"
         case intakeCreate = "intake.create"
         case intakeReviewOp = "intake.reviewOp"
+        case intakeReviewEdit = "intake.reviewEdit"
         case intakeRelease = "intake.release"
         case intakeSendBack = "intake.sendBack"
         case intakeBlockerReply = "intake.blockerReply"
@@ -665,6 +676,14 @@ public enum FleetCommand: Codable, Equatable, Sendable {
             try c.encode(token, forKey: .token)
             try c.encode(op, forKey: .index)
             try c.encode(action, forKey: .action)
+        case .intakeReviewEdit(let id, let token, let action, let task, let fields, let other):
+            try c.encode(Op.intakeReviewEdit, forKey: .op)
+            try c.encode(id, forKey: .id)
+            try c.encode(token, forKey: .token)
+            try c.encode(action, forKey: .action)
+            try c.encodeIfPresent(task, forKey: .task)
+            try c.encodeIfPresent(fields, forKey: .fields)
+            try c.encodeIfPresent(other, forKey: .other)
         case .intakeRelease(let id, let token):
             try c.encode(Op.intakeRelease, forKey: .op)
             try c.encode(id, forKey: .id)
@@ -910,6 +929,15 @@ public enum FleetCommand: Codable, Equatable, Sendable {
                 token: try c.decode(UUID.self, forKey: .token),
                 op: try c.decode(Int.self, forKey: .index),
                 action: try c.decode(String.self, forKey: .action)
+            )
+        case .intakeReviewEdit:
+            self = .intakeReviewEdit(
+                id: try c.decode(UUID.self, forKey: .id),
+                token: try c.decode(UUID.self, forKey: .token),
+                action: try c.decode(String.self, forKey: .action),
+                task: try c.decodeIfPresent(String.self, forKey: .task),
+                fields: try c.decodeIfPresent([String: String].self, forKey: .fields),
+                other: try c.decodeIfPresent(String.self, forKey: .other)
             )
         case .intakeRelease:
             self = .intakeRelease(

@@ -423,4 +423,134 @@ final class IntakePhoneReviewTests: XCTestCase {
         // The lost-ack retry finds the intake already back in shaping: acked, not moved on.
         XCTAssertNil(svc.phoneSendBack(id, token: token, note: "Split the first task", chosen: ["new:n1"]))
     }
+
+    // MARK: - review edits
+
+    private func title(_ svc: IntakeService, _ id: UUID, op: Int = 0) -> String? {
+        if case .createBead(let b) = svc.reviewOps(id)[op] { return b.title }
+        return nil
+    }
+
+    private func edit(_ svc: IntakeService, _ id: UUID, _ action: String, task: String? = nil, fields: [String: String]? = nil,
+                      other: String? = nil, token: UUID = UUID()) -> String? {
+        svc.phoneReviewEdit(id, token: token, action: action, task: task, fields: fields, other: other)
+    }
+
+    func testReviewEditSetsFieldsAsTheDesktopsAmendmentAndReplaysByToken() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        let token = UUID()
+        XCTAssertNil(edit(svc, id, "set", task: "new:n1", fields: ["title": "Renamed", "estimate": "55"], token: token))
+        XCTAssertEqual(title(svc, id), "Renamed")
+        guard case .createBead(let b) = svc.reviewOps(id)[0] else { return XCTFail() }
+        XCTAssertEqual(b.estimateMinutes, 55)
+        XCTAssertEqual(svc.amendments(id)?.editedFields[0], [.title, .estimate], "marked as edited in review, as the inspector's edit is")
+        XCTAssertNil(edit(svc, id, "set", task: "new:n1", fields: ["title": "Other"], token: token), "a replay is acked")
+        XCTAssertEqual(title(svc, id), "Renamed")
+        // An empty estimate clears it, as the inspector's empty field does.
+        XCTAssertNil(edit(svc, id, "set", task: "new:n1", fields: ["estimate": ""]))
+        guard case .createBead(let cleared) = svc.reviewOps(id)[0] else { return XCTFail() }
+        XCTAssertNil(cleared.estimateMinutes)
+    }
+
+    func testReviewEditOfSeveralFieldsIsAllOrNone() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        XCTAssertEqual(edit(svc, id, "set", task: "new:n1", fields: ["title": "Renamed", "estimate": "abc"]), "bad_estimate")
+        XCTAssertEqual(title(svc, id), "First")
+        XCTAssertEqual(edit(svc, id, "set", task: "new:n1", fields: ["title": "Renamed", "estimate": "0"]),
+                       RoundsRefusal.prefix + ValidationError.estimateOutOfRange(op: 0, minutes: 0).userMessage)
+        XCTAssertEqual(title(svc, id), "First")
+        // The title lands before the type is refused (they are taken in name order): it is put back.
+        XCTAssertEqual(edit(svc, id, "set", task: "b1", fields: ["title": "Z", "type": "bug"]), "not_editable")
+        guard case .editBead(_, let set, _, _) = svc.reviewOps(id)[3] else { return XCTFail() }
+        XCTAssertEqual(set.title, "Edited b1")
+        XCTAssertNil(svc.intake(id)?.reviewPatch.flatMap { $0.replace.isEmpty ? nil : $0 }, "nothing was left behind")
+        XCTAssertEqual(edit(svc, id, "undo"), "nothing_to_undo", "a refused edit leaves no step")
+    }
+
+    func testReviewEditRefusalsNameTheirCause() throws {
+        let id = try reviewIntake()
+        let shaping = try reviewIntake(state: .shaping)
+        let svc = service(runner())
+        XCTAssertEqual(edit(svc, UUID(), "undo"), "unknown_intake")
+        XCTAssertEqual(edit(svc, shaping, "set", task: "new:n1", fields: ["title": "x"]), "not_in_review")
+        XCTAssertEqual(edit(svc, id, "explode"), "unknown_action")
+        XCTAssertEqual(edit(svc, id, "set", task: "new:nope", fields: ["title": "x"]), "unknown_task")
+        XCTAssertEqual(edit(svc, id, "set", task: nil, fields: ["title": "x"]), "unknown_task")
+        XCTAssertEqual(edit(svc, id, "set", task: "new:n1", fields: ["colour": "x"]), "unknown_field")
+        XCTAssertEqual(edit(svc, id, "set", task: "new:n1", fields: [:]), "no_fields")
+        XCTAssertEqual(edit(svc, id, "set", task: "new:n1", fields: ["title": "  "]), "empty_title")
+        XCTAssertEqual(edit(svc, id, "set", task: "b1", fields: ["labels": "a"]), "not_editable", "an edit of an existing task takes no labels")
+        XCTAssertEqual(edit(svc, id, "set", task: "b2", fields: ["title": "x"]), "unknown_task", "no edge of the plan names it yet")
+        XCTAssertNil(edit(svc, id, "link", task: "new:n3", other: "b2"))
+        XCTAssertEqual(edit(svc, id, "set", task: "b2", fields: ["title": "x"]), "not_editable", "a task only an edge names has no fields")
+        svc.dropTask(id, op: 4)
+        XCTAssertEqual(edit(svc, id, "set", task: "new:n3", fields: ["title": "x"]), "not_editable", "a dropped task")
+        XCTAssertEqual(title(svc, id), "First", "a refusal changes nothing")
+    }
+
+    func testReviewLinkAndUnlinkGoThroughTheAmendmentsAndRefuseWhatBreaksThePlan() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        XCTAssertNil(edit(svc, id, "link", task: "new:n3", other: "new:n1"))
+        XCTAssertTrue(svc.reviewOps(id).contains(.addEdge(from: .new("n3"), to: .new("n1"), kind: .blocks)))
+        XCTAssertNil(edit(svc, id, "link", task: "new:n3", other: "b2"), "an existing task outside the plan's own is a candidate too")
+        XCTAssertEqual(edit(svc, id, "link", task: "new:n3", other: "new:n1"), "duplicate_link")
+        XCTAssertEqual(edit(svc, id, "link", task: "new:n1", other: "new:n2"), "cycle", "n2 already waits on n1")
+        XCTAssertEqual(edit(svc, id, "link", task: "new:n1", other: "new:n1"), "same_task")
+        XCTAssertEqual(edit(svc, id, "link", task: "new:n1", other: "new:ghost"), "unknown_task")
+        XCTAssertEqual(edit(svc, id, "link", task: "new:n1", other: nil), "unknown_task")
+
+        XCTAssertNil(edit(svc, id, "unlink", task: "new:n3", other: "new:n1"))
+        XCTAssertFalse(svc.reviewOps(id).contains(.addEdge(from: .new("n3"), to: .new("n1"), kind: .blocks)))
+        XCTAssertEqual(edit(svc, id, "unlink", task: "new:n3", other: "new:n1"), "no_such_link")
+        // The plan's own dependency comes out the same way the graph's Delete removes it.
+        XCTAssertNil(edit(svc, id, "unlink", task: "new:n2", other: "new:n1"))
+        XCTAssertNil(svc.amendments(id)?.amended.ops.first { $0 == .addEdge(from: .new("n2"), to: .new("n1"), kind: .blocks) })
+    }
+
+    func testReviewUndoPutsBackTheLastEditTheMacsOwnIncluded() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        XCTAssertEqual(edit(svc, id, "undo"), "nothing_to_undo")
+        XCTAssertNil(edit(svc, id, "set", task: "new:n1", fields: ["title": "Renamed"]))
+        XCTAssertNil(edit(svc, id, "link", task: "new:n3", other: "new:n1"))
+        let token = UUID()
+        XCTAssertNil(edit(svc, id, "undo", token: token))
+        XCTAssertFalse(svc.reviewOps(id).contains(.addEdge(from: .new("n3"), to: .new("n1"), kind: .blocks)))
+        XCTAssertEqual(title(svc, id), "Renamed", "one edit back, not two")
+        XCTAssertNil(edit(svc, id, "undo", token: token), "a replayed undo is acked, not applied again")
+        XCTAssertEqual(title(svc, id), "Renamed")
+        XCTAssertNil(edit(svc, id, "undo"))
+        XCTAssertEqual(title(svc, id), "First")
+        XCTAssertNil(svc.intake(id)?.reviewPatch.flatMap { $0.replace.isEmpty ? nil : $0 })
+
+        // An edit made on the Mac's task views is on the same history.
+        TaskEditActions(service: svc, intakeID: id, undo: nil).drop(4)
+        XCTAssertEqual(svc.intake(id)?.droppedOps, [4])
+        XCTAssertNil(edit(svc, id, "undo"))
+        XCTAssertTrue(svc.intake(id)!.droppedOps.isEmpty)
+    }
+
+    func testReviewUndoRefusesAStepTheReviewHasMovedOnFrom() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        XCTAssertNil(edit(svc, id, "set", task: "new:n1", fields: ["title": "Renamed"]))
+        svc.dropTask(id, op: 4)  // not recorded: as a new round or an unseen change would be
+        XCTAssertEqual(edit(svc, id, "undo"), "stale")
+        XCTAssertEqual(title(svc, id), "Renamed")
+        XCTAssertEqual(edit(svc, id, "undo"), "nothing_to_undo", "the stale steps are gone")
+    }
+
+    func testReviewUndoSkipsAStepTheWindowAlreadyUndid() throws {
+        let id = try reviewIntake()
+        let svc = service(runner())
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        TaskEditActions(service: svc, intakeID: id, undo: undo).setField(0, .title, "Renamed")
+        undo.undo()
+        XCTAssertEqual(title(svc, id), "First")
+        XCTAssertEqual(edit(svc, id, "undo"), "nothing_to_undo")
+    }
 }

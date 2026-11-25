@@ -1404,6 +1404,10 @@ final class IntakeService: ObservableObject {
     var phoneTokens: [UUID: [UUID]] = [:]
     static let maxRememberedPhoneTokens = 16
 
+    /// Each intake's review edits, newest last (`IntakeService+ReviewEdits`): what `intake.reviewEdit`
+    /// undoes. The window's undo manager keeps its own steps; this is the one a socket can reach.
+    var reviewHistory: [UUID: [ReviewStep]] = [:]
+
     /// Released intakes a phone is looking at, each with the watcher keeping its tasks live
     /// (`IntakeService+PhoneLiveTasks`). Stored here because an extension cannot hold state.
     var phoneWatches: [UUID: PhoneReleasedWatch] = [:]

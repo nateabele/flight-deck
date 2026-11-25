@@ -156,27 +156,17 @@ struct TaskEditActions {
 
     // MARK: - Undo
 
-    /// The part of the intake an edit can change, and the round it was taken in.
-    private struct Snapshot: Equatable {
-        /// The change set under the review; a new round replaces it, and the step goes stale.
-        var round: ChangeSet
-        var patch: ChangeSetPatch?
-        var drops: [Int: ReviewDrop]
-        var confirmed: Set<Int>
-        var ratings: [Int: DeliveryRating]
-    }
+    private typealias Snapshot = ReviewSnapshot
 
     /// Review only: outside it the mutators change nothing, and nothing is registered.
-    private var snapshot: Snapshot? {
-        guard let i = service.intake(intakeID), i.state == .review, let round = i.changeSet else { return nil }
-        return Snapshot(round: round, patch: i.reviewPatch, drops: i.reviewDrops, confirmed: i.confirmedDrift, ratings: i.ratingOverrides)
-    }
+    private var snapshot: Snapshot? { service.reviewSnapshot(intakeID) }
 
-    /// Runs `edit` and registers one undo step for it, if it changed anything.
+    /// Runs `edit` and registers one undo step for it, if it changed anything. The service keeps
+    /// the step too (`recordReviewEdit`), which is what `intake.reviewEdit`'s undo reaches.
     @discardableResult
     private func record<T>(_ name: String, _ edit: () -> T) -> T {
         let before = snapshot
-        let out = edit()
+        let out = service.recordReviewEdit(intakeID, name, edit)
         if let before, let after = snapshot, after != before { register(name, back: before, forward: after) }
         return out
     }

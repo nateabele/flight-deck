@@ -26,6 +26,25 @@ final class ReviewWireCodingTests: XCTestCase {
         }
     }
 
+    func testReviewEditRoundTripsEachActionWithOnlyWhatItCarries() throws {
+        try roundTrip(.intakeReviewEdit(id: intake, token: token, action: "set", task: "new:n1",
+                                        fields: ["title": "Renamed", "estimate": ""], other: nil),
+                      op: "intake.reviewEdit", keys: ["op", "id", "token", "action", "task", "fields"])
+        try roundTrip(.intakeReviewEdit(id: intake, token: token, action: "link", task: "new:n2", fields: nil, other: "fd-9"),
+                      op: "intake.reviewEdit", keys: ["op", "id", "token", "action", "task", "other"])
+        try roundTrip(.intakeReviewEdit(id: intake, token: token, action: "undo", task: nil, fields: nil, other: nil),
+                      op: "intake.reviewEdit", keys: ["op", "id", "token", "action"])
+        // An action this build does not know decodes: the Mac refuses it in a code, not by ending the socket.
+        try roundTrip(.intakeReviewEdit(id: intake, token: token, action: "somethingNewer", task: nil, fields: nil, other: nil),
+                      op: "intake.reviewEdit", keys: ["op", "id", "token", "action"])
+    }
+
+    func testReviewEditDecodesFromTheBytesTheCLISends() throws {
+        let json = #"{"op":"intake.reviewEdit","id":"\#(intake.uuidString)","token":"\#(token.uuidString)","action":"unlink","task":"a","other":"b"}"#
+        XCTAssertEqual(try JSONDecoder().decode(FleetCommand.self, from: Data(json.utf8)),
+                       .intakeReviewEdit(id: intake, token: token, action: "unlink", task: "a", fields: nil, other: "b"))
+    }
+
     func testReleaseRoundTrips() throws {
         try roundTrip(.intakeRelease(id: intake, token: token), op: "intake.release", keys: ["op", "id", "token"])
     }

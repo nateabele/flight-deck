@@ -90,6 +90,8 @@ public enum CLICommand: Equatable {
     /// `index ARGS…`: everything after `index`, for `fdindex` (`IndexCommand`). Local: `main.swift`
     /// runs it before any transport exists.
     case index([String])
+    /// `intake edit|link|unlink|undo`: a review edit (`IntakeEditCommands.swift`).
+    case intakeEdit(IntakeEditCommand)
 }
 
 /// A fully parsed command line: the command itself, plus the two globals (`--json`,
@@ -575,6 +577,9 @@ public enum CLIArguments {
             guard let root else { throw CLIUsageError("intake \(sub): --root DIR is required") }
             return sub == "run" ? .intakeRun(id: id, root: root) : .intakeThreads(id: id, root: root)
 
+        case "edit", "link", "unlink", "undo":
+            return try IntakeEditArguments.parse(sub, &c)
+
         default:
             throw CLIUsageError("intake: unknown subcommand \"\(sub)\"")
         }
@@ -609,6 +614,8 @@ public enum CLIArguments {
         "--orphan",
         // Canvas (CanvasArguments): a value flag the partition does not know leaves its value behind as an operand, and `require(after:)` refuses it.
         "--out", "--screen", "--viewport", "--intake", "--visual",
+        // Review edits (IntakeEditArguments).
+        "--field", "--needs", "--token",
     ]
 
     /// One verb's tokens, split up front into two streams: operands (session, text, …) and
